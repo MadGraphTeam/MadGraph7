@@ -5495,7 +5495,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
     def raised_power_tirust(self):
         """The TIRust library directory for P-wave virtuals: $TIRUST_LIB, else
         the configured installation. Skips the test unless it has raised
-        propagator powers (the pinned installation does not yet)."""
+        propagator powers (the pinned installation has them)."""
         import madgraph.various.tirust_install as tirust_install
         tirust = os.environ.get('TIRUST_LIB') or self.cmd.options.get('tirust')
         if not tirust or str(tirust) == 'None' or not os.path.isdir(str(tirust)):
@@ -5640,14 +5640,13 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                         max(5e-9, r['accuracy']))
 
     def pinned_tirust(self):
-        """The TIRust library directory: $TIRUST_LIB as given, else the
-        configured installation, which must be of the pinned revision
-        (tirust_install.UPSTREAM_REVISION). Skips the test otherwise."""
+        """The TIRust library directory of the pinned revision
+        (tirust_install.UPSTREAM_REVISION): $TIRUST_LIB, else the configured
+        installation. Skips the test unless it is installed and of that
+        revision (a scratch build of another revision, as $TIRUST_LIB may
+        hold for older runs of the two-P-wave tests, is skipped too)."""
         import madgraph.various.tirust_install as tirust_install
-        tirust = os.environ.get('TIRUST_LIB')
-        if tirust:
-            return tirust
-        tirust = self.cmd.options.get('tirust')
+        tirust = os.environ.get('TIRUST_LIB') or self.cmd.options.get('tirust')
         if not tirust or str(tirust) == 'None' or not tirust_install.is_available(str(tirust)):
             self.skipTest('TIRust is not installed (install tirust)')
         try:
@@ -5655,8 +5654,9 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         except (MadGraph5Error, KeyError, TypeError):
             revision = None
         if revision != tirust_install.UPSTREAM_REVISION:
-            self.skipTest('TIRust in %s is %s, not the pinned %s (install tirust --update, or '
-                          'set TIRUST_LIB)' % (tirust, revision, tirust_install.UPSTREAM_REVISION))
+            self.skipTest('TIRust in %s is %s, not the pinned %s (install tirust --update, '
+                          'and unset TIRUST_LIB)' % (tirust, revision,
+                                                     tirust_install.UPSTREAM_REVISION))
         return str(tirust)
 
     def test_bc_pair_loop_standalone(self):
@@ -5676,27 +5676,28 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         import onia_loop_check
         tirust = self.pinned_tirust()
         outdir = pjoin(self.tmpdir, 'bcbc_gg')
-        try:
-            onia_loop_check.output_process(
-                'loop_sm_onia-c_mass', 'g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]',
-                outdir, extra=['set tirust %s --no_save' % tirust], regenerate=True)
-            onia_loop_check.set_masses(outdir, {4: 1.49, 5: 4.6})
-            pdir = onia_loop_check.subprocess_dir(outdir)
-            onia_loop_check.build_driver(pdir)
-            onia_loop_check.set_reduction(outdir, [9])
-            # g g Bc+ Bc-: each B_c the sum of its constituents' momenta
-            momenta = [[350.0, 0.0, 0.0, 350.0],
-                       [350.0, -5.755e-13, 8.313e-13, -350.0],
-                       [349.9999999999991, -229.20775303095272, -258.6538413026777,
-                        54.9991657197668],
-                       [349.99999999999955, 229.20775303095218, 258.65384130267853,
-                        -54.999165719768015]]
-            r, = onia_loop_check.run_points(pdir, [momenta], mu=350., warmup=0)
-        finally:
-            if not self.debugging:
-                shutil.rmtree(outdir, ignore_errors=True)
-                if os.path.exists(outdir + '.log'):
-                    os.remove(outdir + '.log')
+        onia_loop_check.output_process(
+            'loop_sm_onia-c_mass', 'g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]',
+            outdir, extra=['set tirust %s --no_save' % tirust], regenerate=True)
+        onia_loop_check.set_masses(outdir, {4: 1.49, 5: 4.6})
+        pdir = onia_loop_check.subprocess_dir(outdir)
+        onia_loop_check.build_driver(pdir)
+        onia_loop_check.set_reduction(outdir, [9])
+        # g g Bc+ Bc-: each B_c the sum of its constituents' momenta
+        momenta = [[350.0, 0.0, 0.0, 350.0],
+                   [350.0, -5.755e-13, 8.313e-13, -350.0],
+                   [349.9999999999991, -229.20775303095272, -258.6538413026777,
+                    54.9991657197668],
+                   [349.99999999999955, 229.20775303095218, 258.65384130267853,
+                    -54.999165719768015]]
+        r, = onia_loop_check.run_points(pdir, [momenta], mu=350., warmup=0)
+        # the output and its logs are kept when the output, build or run
+        # fails (their errors name them)
+        if not self.debugging:
+            shutil.rmtree(outdir, ignore_errors=True)
+            for log in (outdir + '.log', outdir + '.log.mg'):
+                if os.path.exists(log):
+                    os.remove(log)
         self.assertEqual(r['ret_code'] // 100, 2, r)
         self.assertLess(abs(r['double'] / r['predicted_double'] - 1.), 1e-9, r)
         self.assertLess(abs(r['single'] - r['predicted_single']),
@@ -5704,6 +5705,44 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertLess(abs(r['finite'] / 9.091718568084454e-14 - 1.),
                         max(5e-9, r['accuracy']), r)
 
+    def test_one_pwave_ep_loop_standalone(self):
+        """One-loop QCD virtual of a a > chic0 (one P-wave bound state) on the
+        pinned TIRust, whose extended inputs (raised_power_extended_inputs)
+        make the output carry the 80-bit code of #PWaveExtendedPrecision:
+        the output compiles (before the generator declared the kind EPK of
+        its EP arrays, every one-P-wave output on such an installation failed
+        to compile), and with the switch off (the default) and on the finite
+        part at threshold is 2 C_F (pi^2/4 - 7/3) per Born * alpha_s/(2 pi)
+        (1511.06288 eq. (7)), with no pole. Needs the pinned TIRust."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        import madgraph.loop.onia_ep as onia_ep
+        tirust = self.pinned_tirust()
+        if not onia_ep.tirust_supports_extended_inputs(tirust):
+            self.skipTest('TIRust in %s has no extended inputs' % tirust)
+        outdir = pjoin(self.tmpdir, 'pw_aa_chic0')
+        onia_loop_check.output_process(
+            'loop_sm_onia-c_mass', 'a a > chic0(1|3P01) [virt=QCD]', outdir,
+            extra=['set tirust %s --no_save' % tirust], regenerate=True)
+        pdir = onia_loop_check.subprocess_dir(outdir)
+        self.assertTrue(os.path.exists(pjoin(pdir, 'ep_loop_matrix.f')))
+        onia_loop_check.build_driver(pdir)
+        momenta = [[1.55, 0., 0., 1.55], [1.55, 0., 0., -1.55], [3.1, 0., 0., 0.]]
+        results = {}
+        for switch in ('.FALSE.', '.TRUE.'):
+            onia_loop_check.set_reduction(outdir, [9], {'PWaveExtendedPrecision': switch})
+            results[switch], = onia_loop_check.run_points(pdir, [momenta], warmup=0)
+        if not self.debugging:
+            shutil.rmtree(outdir, ignore_errors=True)
+            for log in (outdir + '.log', outdir + '.log.mg'):
+                if os.path.exists(log):
+                    os.remove(log)
+        for switch, r in results.items():
+            self.assertIn(r['ret_code'] // 100, (1, 2), (switch, r))
+            self.assertLess(abs(r['finite_norm'] / 0.3575140451706827 - 1.), 1e-8, (switch, r))
+            self.assertLess(abs(r['single_norm']), 1e-12, (switch, r))
+            self.assertLess(abs(r['double_norm']), 1e-12, (switch, r))
 
     @staticmethod
     def _onia_check_me(proc_dir, momenta=None):

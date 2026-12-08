@@ -386,6 +386,11 @@ class TestLoopOniaGeneration(unittest.TestCase):
                                        key='unequal')
         self.assertEqual(warnings('g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 1)
+        # the deprecated no-op kept for onia_fks's FKS branch
+        legs = self.cmd._curr_amps[0].get('process').get('legs')
+        for option in ('virt', 'sqrvirt', 'all', 'real'):
+            self.assertIsNone(loop_onia.unequal_mass_onia_warning(
+                legs, self.cmd._curr_model, option))
         self.assertEqual(warnings(
             'l+ l- > Bc+(1|1S01) Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 2)
@@ -396,7 +401,6 @@ class TestLoopOniaGeneration(unittest.TestCase):
         for amp in self.cmd._curr_amps:
             self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
             self.assertTrue(amp.get('process').get('perturbation_couplings'))
-        self.assertFalse(hasattr(loop_onia, 'unequal_mass_onia_warning'))
 
     def test_multiparticle_keeps_bound_states(self):
         """A multiparticle label with bound states in a loop mode: the

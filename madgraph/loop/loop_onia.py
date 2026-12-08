@@ -61,6 +61,15 @@ class OniaLoopError(MadGraph5Error):
     """A loop process with bound states outside of what MadLoop supports."""
 
 
+def unequal_mass_onia_warning(legs, model, loop_option):
+    """Deprecated, always None. Until the TIRust pin e4f03f1 this was the
+    warning about two bound states with constituents of unequal masses
+    (B_c pairs) in a process with a one-loop virtual; the pin serves them.
+    Kept only because the FKS branch of onia_fks's _extract_process still
+    calls it: remove it once that call is gone."""
+    return None
+
+
 def has_onia(matrix_element):
     """True if the (loop) matrix element has bound states."""
     try:
