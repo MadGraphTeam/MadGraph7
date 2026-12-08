@@ -19,7 +19,8 @@ c*****************************************************************************
       parameter       (max_fail=0.3d0)
       integer i,j,k,n,l,jj,bs_min,bs_max,iconfig_in,nsofttests
      $     ,ncolltests,imax,iflag,iret,ntry,fks_conf_number
-     $     ,fks_loop_min,fks_loop_max,fks_loop,ilim
+     $     ,fks_loop_min,fks_loop_max,fks_loop,ilim,idens,idens_in
+     $     ,idens_min,idens_max,n_dens_test
       double precision fxl(15),wfxl(15),limit(15),wlimit(15),lxp(0:3
      $     ,nexternal+1),xp(15,0:3,nexternal+1),p(0:3,nexternal),wgt
      $     ,x(99),fx,totmass,xi_i_fks_fix_save,y_ij_fks_fix_save
@@ -76,7 +77,7 @@ C split orders stuff
       include 'orders.inc'
       integer iamp
       integer orders(nsplitorders)
-      integer nerr(0:amp_split_size)
+      integer nerr(0:amp_split_size),nvan(0:amp_split_size)
       double precision fail_frac(0:amp_split_size)
       double precision fxl_split(15,amp_split_size),wfxl_split(15
      $     ,amp_split_size)
@@ -86,6 +87,10 @@ C split orders stuff
       common /to_amp_split_mc/amp_split_mc
       double precision ran2
       external         ran2
+      integer density_n_active
+      external density_n_active
+      character*40 dens_label
+      integer iconfig_in_save(fks_configs)
       integer              MCcntcalled
       common/c_MCcntcalled/MCcntcalled
 c
@@ -169,6 +174,43 @@ c
          fks_loop_max=fks_conf_number
       endif
 
+c With density_weights (an output made with --density), the limits can
+c be tested on Tr(W R) for the projector W of each element of the
+c density matrix: 0 is the helicity sum, k>0 element k, -1 the helicity
+c sum and then every element.
+      n_dens_test=density_n_active()
+      idens_min=0
+      idens_max=0
+      if (n_dens_test.gt.0) then
+         write (*,*) 'Density-matrix element to project on (0: '/
+     $        /'helicity sum, 1..',n_dens_test,': element, -1: all)'
+         read (*,*) idens_in
+         if (idens_in.lt.0) then
+            idens_max=n_dens_test
+         elseif (idens_in.le.n_dens_test) then
+            idens_min=idens_in
+            idens_max=idens_in
+         else
+            write (*,*) 'ERROR: no density-matrix element',idens_in
+            stop 1
+         endif
+      endif
+
+      do idens=idens_min,idens_max
+      if (idens.gt.0) then
+         call density_set_element(idens)
+         call density_element_label(idens,dens_label)
+      else
+         if (n_dens_test.gt.0) call density_unset()
+         dens_label='helicity sum'
+      endif
+      if (n_dens_test.gt.0) then
+         write (*,*) ''
+         write (*,*) '#################################################'
+         write (*,*) 'DENSITY PROJECTOR: ',idens,' ',trim(dens_label)
+         write (*,*) '#################################################'
+      endif
+
       do fks_loop=fks_loop_min,fks_loop_max
       nFKSprocess=fks_loop
       call fks_inc_chooser()
@@ -222,9 +264,16 @@ c Note that tests are always performed at fixed energy with Bjorken x=1.
       
       write(*,*)'  '
       write(*,*)'  '
-      write(*,*)"Enter graph number (iconfig), "
-     &     //"'0' loops over all graphs"
-      read(*,*) iconfig_in
+c asked once per FKS configuration, also when looping over the density
+c projectors
+      if (idens.eq.idens_min) then
+         write(*,*)"Enter graph number (iconfig), "
+     &        //"'0' loops over all graphs"
+         read(*,*) iconfig_in
+         iconfig_in_save(fks_loop)=iconfig_in
+      else
+         iconfig_in=iconfig_in_save(fks_loop)
+      endif
       
       if (iconfig_in.eq.0) then
          bs_min=1
@@ -285,6 +334,7 @@ c Note that tests are always performed at fixed energy with Bjorken x=1.
          softtest=.true.
          colltest=.false.
          nerr(:)=0
+         nvan(:)=0
          imax=10
          do j=1,nsofttests
             do iamp=1,amp_split_size
@@ -462,6 +512,8 @@ c would compare the single xmcsubt_wrap call below with itself.
      $                    ,iamp),wlimit_split(1,iamp),wfxl_split(1,iamp)
      $                    ,xp,lxp,iflag,imax,j,i_fks,j_fks
      $                    ,iret)
+                     call density_vanishing(idens,limit_split(1,iamp)
+     $                    ,fxl_split(1,iamp),imax,iret,nvan(iamp))
                      write(*,*) 'RETURN CODE', iret
                   endif
                enddo
@@ -483,6 +535,7 @@ c
                iflag=0
                call checkres2(limit,fxl,wlimit,wfxl,xp,lxp,
      &              iflag,imax,j,i_fks,j_fks,iret)
+               call density_vanishing(idens,limit,fxl,imax,iret,nvan(0))
                nerr(0)=nerr(0)+iret
            ! check the contributions coming from each splitorders
            ! only look at the non vanishing ones
@@ -493,6 +546,8 @@ c
      $                    ,iamp),wlimit_split(1,iamp),wfxl_split(1,iamp)
      $                    ,xp,lxp,iflag,imax,j,i_fks,j_fks
      $                    ,iret)
+                     call density_vanishing(idens,limit_split(1,iamp)
+     $                    ,fxl_split(1,iamp),imax,iret,nvan(iamp))
                      nerr(iamp)=nerr(iamp)+iret
                   endif
                enddo
@@ -501,6 +556,8 @@ c
          if(nsofttests.gt.10)then
             write(*,*)'Soft tests done for (Born) config',iconfig
             write(*,*)'Failures:',nerr
+            if (idens.gt.0) write(*,*)'Passed as vanishing at '/
+     $           /'Born level (projector',idens,'):',nvan
             do iamp = 0, amp_split_size
                 if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle
                 fail_frac(iamp)= nerr(iamp)/dble(nsofttests)
@@ -534,6 +591,7 @@ c
          colltest=.true.
 
          nerr(:)=0
+         nvan(:)=0
          imax=10
          do j=1,ncolltests
             do iamp=1,amp_split_size
@@ -690,6 +748,8 @@ c Same as in the soft test: the collinear limit is the i=1 reference.
      $                    ,iamp),wlimit_split(1,iamp),wfxl_split(1,iamp)
      $                    ,xp,lxp,iflag,imax,j,i_fks,j_fks
      $                    ,iret)
+                     call density_vanishing(idens,limit_split(1,iamp)
+     $                    ,fxl_split(1,iamp),imax,iret,nvan(iamp))
                      write(*,*) 'RETURN CODE', iret
                   endif
                enddo
@@ -711,6 +771,7 @@ c
                iflag=1
                call checkres2(limit,fxl,wlimit,wfxl,xp,lxp,
      &              iflag,imax,j,i_fks,j_fks,iret)
+               call density_vanishing(idens,limit,fxl,imax,iret,nvan(0))
                nerr(0)=nerr(0)+iret
            ! check the contributions coming from each splitorders
            ! only look at the non vanishing ones
@@ -720,6 +781,8 @@ c
                      call checkres2(limit_split(1,iamp),fxl_split(1,iamp),
      &                    wlimit_split(1,iamp),wfxl_split(1,iamp),xp,lxp,
      &                    iflag,imax,j,i_fks,j_fks,iret)
+                     call density_vanishing(idens,limit_split(1,iamp)
+     $                    ,fxl_split(1,iamp),imax,iret,nvan(iamp))
                      nerr(iamp)=nerr(iamp)+iret
                   endif
                enddo
@@ -728,6 +791,8 @@ c
          if(ncolltests.gt.10)then
             write(*,*)'Collinear tests done for (Born) config', iconfig
             write(*,*)'Failures:',nerr
+            if (idens.gt.0) write(*,*)'Passed as vanishing at '/
+     $           /'Born level (projector',idens,'):',nvan
             do iamp = 0, amp_split_size
                 if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle
                 fail_frac(iamp)= nerr(iamp)/dble(nsofttests)
@@ -752,6 +817,8 @@ c
          
       enddo                     ! Loop over Born configurations
       enddo                     ! Loop over nFKSprocess
+      enddo                     ! Loop over density projectors
+      if (n_dens_test.gt.0) call density_unset()
 
 
       return
@@ -765,3 +832,28 @@ c
      & f4.2) 
       end
 
+
+
+      subroutine density_vanishing(idens,xsecvc,xseclvc,imax,iret,nvan)
+c With a density projector W (idens>0), an element of the density matrix
+c can vanish at Born level (symmetry, or a T-odd element at tree level).
+c Its soft or collinear limit is then zero, and checkres2, which tests
+c the ratio of the real to the limit, fails although the subtraction is
+c right. Such a point passes when the limit is negligible against the
+c real at the first point (1d-8) and the real itself vanishes along the
+c sequence (by 1d3 at least): Tr(W R) is then less singular than the
+c counterterm, and integrable. nvan counts the points passed this way.
+      implicit none
+      integer idens,imax,iret,nvan,i
+      double precision xsecvc(15),xseclvc(15),xlmax
+      if (idens.le.0 .or. iret.eq.0) return
+      if (xsecvc(1).eq.0d0) return
+      xlmax=0d0
+      do i=1,imax
+         xlmax=max(xlmax,abs(xseclvc(i)))
+      enddo
+      if (xlmax.gt.1d-8*abs(xsecvc(1))) return
+      if (abs(xsecvc(imax)).gt.1d-3*abs(xsecvc(1))) return
+      iret=0
+      nvan=nvan+1
+      end

@@ -268,6 +268,21 @@ C (the re-evaluations of the density-matrix weights of aMC@NLO).
       %(real_dp_format)s DENS_LAST_P(0:3,NEXTERNAL), DENS_LAST_MUR, DENS_LAST_G
       %(real_dp_format)s DENS_LAST_ANS(0:3,0:ANS_DIMENSION)
       SAVE DENS_LAST_OK, DENS_LAST_P, DENS_LAST_MUR, DENS_LAST_G, DENS_LAST_ANS
+C The three routines of the density-matrix projector (compute_color_flows.inc):
+C  - DENSITY_SET_W(WIN,N,ON): called from outside MadLoop (density_virt_set_w
+C    of the aMC@NLO density_virt.f) to store the N x N projector W, over the
+C    helicity combinations of the density legs, in the common block
+C    DENSITY_W_API, and to switch it on or off. Once called, it takes
+C    precedence over the file density_w.dat.
+C  - DENSITY_W_ACTIVE(): .TRUE. when DENSITY_SET_W has been called and the
+C    projector is on. Used below to decide whether a call at the same PS
+C    point, scale and coupling as the last one can skip the loop evaluation
+C    and only project again.
+C  - DENSITY_PROJECT_ANS(ANS): replaces ANS(0:3,*) (Born, finite part, single
+C    and double poles) by Re Tr(W rho), with rho built from the colour flows
+C    of each helicity stored during the last evaluation:
+C      sum over C1,C2 of W(C2,C1) * M(C1) M(C2)^*,
+C    over the helicities of the other legs.
       LOGICAL %(proc_prefix)sDENSITY_W_ACTIVE
       EXTERNAL %(proc_prefix)sDENSITY_W_ACTIVE
 ## }
@@ -493,6 +508,8 @@ C     If KEEP_OFFSHELL_MASS is .false., then its mass is taken from pmass.inc
 %(keep_offshell_mass)s
 
 ## if(UseDensity) {
+C Re-evaluation shortcut: aMC@NLO calls the virtual once per element of the
+C density matrix at the same PS point, changing only W (DENSITY_SET_W).
 IF (DENS_LAST_OK) THEN
   IF (%(proc_prefix)sDENSITY_W_ACTIVE().AND.ALL(P_USER.EQ.DENS_LAST_P).AND.MU_R.EQ.DENS_LAST_MUR.AND.G.EQ.DENS_LAST_G) THEN
     ANS(:,:)=DENS_LAST_ANS(:,:)
