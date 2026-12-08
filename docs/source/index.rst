@@ -26,16 +26,16 @@ If you need a stable release, use the
    :hidden:
 
    installation
-   tirust
    first_steps
-   standalone
    run_card
-   custom_functions
-   diagram_filters
+   madevent_to_mg7
    gridpacks
    cluster
+   custom_functions
+   standalone
+   diagram_filters
+   tirust
    event_stream
-   madevent_to_mg7
 
 .. toctree::
    :maxdepth: 1
