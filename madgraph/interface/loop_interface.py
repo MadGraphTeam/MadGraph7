@@ -718,6 +718,10 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
 
         # Fortran MadGraph7 Standalone
         if self._export_format in self.supported_ML_format:
+            # S-wave and P-wave bound states (a bare etac) cannot share one
+            # HELAS library: refused before any P directory is written
+            import madgraph.loop.loop_onia as loop_onia
+            loop_onia.check_pwave_output(matrix_elements)
             for unique_id, me in enumerate(matrix_elements):
                 calls = calls + \
                         self._curr_exporter.generate_subprocess_directory(\

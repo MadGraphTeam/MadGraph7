@@ -354,6 +354,30 @@ def has_pwave(matrix_element):
     return False
 
 
+# The standalone outputs whose HELAS library cannot serve all their matrix
+# elements (LoopProcessExporterFortranSA.write_aloha_library): a P-wave bound
+# state needs the dual-number library, with one direction per P-wave state.
+PWAVE_MIX_ERROR = (
+    'A process with a P-wave bound state must be output alone (or with other '
+    'P-wave processes): its HELAS library is in dual numbers. Output the P-wave '
+    'processes apart from the others (a bare label such as etac or Jpsi stands '
+    'for S-wave and P-wave Fock states: give the Fock states explicitly).')
+NPWAVE_MIX_ERROR = (
+    'Processes with one and with two P-wave bound states must be output '
+    'separately: their HELAS libraries differ.')
+
+
+def check_pwave_output(matrix_elements):
+    """Refuse the matrix elements that cannot share one standalone output
+    (PWAVE_MIX_ERROR, NPWAVE_MIX_ERROR), before any P directory is written:
+    LoopInterface checks them first, write_aloha_library again at finalize."""
+    pwave = [has_pwave(me) for me in matrix_elements]
+    if any(pwave) and not all(pwave):
+        raise OniaLoopError(PWAVE_MIX_ERROR)
+    if len(set(npwave(me) for me, pw in zip(matrix_elements, pwave) if pw)) > 1:
+        raise OniaLoopError(NPWAVE_MIX_ERROR)
+
+
 def loop_rank_increase(matrix_element):
     """The ranks the P-wave bound states add to the loop numerators: each
     derivative in a relative momentum can double a propagator and bring one

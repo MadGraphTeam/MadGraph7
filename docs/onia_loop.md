@@ -19,7 +19,16 @@ output standalone gg_etac
 Multiparticle labels work as in MadLoop's ordinary processes: `generate p p >
 Jpsi(1|3S11) Jpsi(1|3S11) / t t~ QED=0 [virt=QCD]` adds one process per initial
 state that has diagrams (`g g`, `u u~`, `d d~` and `s s~`), each with its bound
-states.
+states. A bare label (`Jpsi`, `etac`, `Bc+`) stands for all the Fock states of
+the model: `generate g g > etac g QCD=3 [virt=QCD]` adds four processes
+(`etac(1|1S01)`, `etac(1|1S08)`, `etac(1|3S18)`, `etac(1|1P18)`), each with
+the rest of the line (`/`, `$`, orders, the bracket, `@N`). Each is its own
+matrix element and its own `P` directory. As `etac(1|1P18)` is a P wave, these
+four need two outputs (S waves and P waves, see "Supported" below): `output`
+refuses the mix before it writes any `P` directory, so give the Fock states
+explicitly, one output each. Decay
+chains, interference lines and `check` take one combination of Fock states
+only: give the Fock states explicitly there.
 
 `loop_sm_onia` is `loop_sm` with the Fock states of `sm_onia`; it is written by
 `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`, which works for

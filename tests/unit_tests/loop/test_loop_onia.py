@@ -410,6 +410,16 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertEqual(len(self.cmd._curr_amps), 2)
         self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
+        # a bare label: four combinations of Fock states, each with its own
+        # names, one warning (per kind, not per text)
+        found = warnings('e+ e- > Bc+ Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]')
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(len(self.cmd._curr_amps), 4)
+        # all four with their bracket (before, three came back as tree
+        # processes and the fourth was the only loop one)
+        for amp in self.cmd._curr_amps:
+            self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
+            self.assertTrue(amp.get('process').get('perturbation_couplings'))
 
     def test_unequal_mass_warning_text(self):
         """The text of loop_onia.unequal_mass_onia_warning: one unequal-mass
@@ -463,10 +473,82 @@ class TestLoopOniaGeneration(unittest.TestCase):
             legs = amp.get('process').get('legs')
             self.assertEqual([leg.get('onium').get('name') for leg in legs
                               if leg.get('onium')], ['Jpsi(1|3S11)'] * 2)
-        self.assertRaises(diagram_generation.NoDiagramException,
-                          lambda: self.cmd.exec_cmd(
-                              'generate l+ l- > Jpsi(1|3S11) / z QED=1 [virt=QCD]',
-                              printcmd=False, errorhandling=False))
+        try:
+            self.cmd.exec_cmd('generate l+ l- > Jpsi(1|3S11) / z QED=1 [virt=QCD]',
+                              printcmd=False, errorhandling=False)
+        except diagram_generation.NoDiagramException as error:
+            message = str(error)
+        else:
+            self.fail('no NoDiagramException')
+        # the error names the bound state (ProcessDefinition.nice_string),
+        # not its constituents
+        self.assertIn('> Jpsi(1|3S11) ', message)
+        self.assertNotIn('c c~', message)
+
+    def test_fock_states_are_distinct_processes(self):
+        """The Fock states of one quark pair are distinct processes
+        (Process.__eq__ compares the bound states, onium_signature): a bare
+        label in a loop mode keeps all of them. LoopInterface.do_add dropped
+        all but the first as 'Already in processes', since list_for_sort sees
+        only the constituent ids (g g > etac g QCD=3 [virt=QCD]: 1 of 4)."""
+        amps = self.generate('g g > etac g QCD=3 [virt=QCD]')
+        names = [[l.get('onium').get('name') for l in a.get('process').get('legs')
+                  if l.get('onium')][0] for a in amps]
+        self.assertEqual(sorted(names), ['etac(1|1P18)', 'etac(1|1S01)',
+                                         'etac(1|1S08)', 'etac(1|3S18)'])
+        singlet = amps[names.index('etac(1|1S01)')].get('process')
+        octet = amps[names.index('etac(1|1S08)')].get('process')
+        self.assertEqual(singlet.list_for_sort(), octet.list_for_sort())
+        self.assertNotEqual(singlet, octet)
+        import copy
+        self.assertEqual(singlet, copy.copy(singlet))
+        self.assertEqual(singlet.onium_signature(),
+                         [(True, 'etac(1|1S01)')] * 2)
+        # loop processes, each its own matrix element with its own Fock
+        # state (IdentifyMETag.create_tag: the diagram legs of a LoopAmplitude
+        # carry no onium; merged, all four had the 1S01 projector)
+        import madgraph.loop.loop_diagram_generation as loop_diagram_generation
+        for amp in amps:
+            self.assertIsInstance(amp, loop_diagram_generation.LoopAmplitude)
+        mes = loop_helas_objects.LoopHelasProcess(amps, optimized_output=True)
+        mes = mes.get_matrix_elements()
+        self.assertEqual(len(mes), 4)
+        me_names = []
+        for me in mes:
+            self.assertEqual(len(me.get('processes')), 1)
+            me_names.append(set(l.get('onium').get('name') for l in
+                                me.get('processes')[0].get('legs') if l.get('onium')))
+            onia = set(wf.get('onium').get('name') for wf in me.get_external_wavefunctions()
+                       if wf.get('onium'))
+            self.assertEqual(onia, me_names[-1])
+        self.assertEqual(sorted(n for s in me_names for n in s), sorted(names))
+        # nor are the matrix elements equal (HelasWavefunction.__eq__ does
+        # not compare the onium): list.remove and 'in' find the right one
+        for i, me in enumerate(mes):
+            self.assertEqual([j for j, other in enumerate(mes) if other == me], [i])
+        # S and P waves cannot share one standalone output (one HELAS
+        # library): refused before any P directory is written
+        try:
+            loop_onia.check_pwave_output(mes)
+        except loop_onia.OniaLoopError as error:
+            self.assertIn('give the Fock states explicitly', str(error))
+        else:
+            self.fail('S and P waves in one output')
+        swave = [me for me in mes if not loop_onia.has_pwave(me)]
+        self.assertEqual(len(swave), 3)
+        loop_onia.check_pwave_output(swave)
+        loop_onia.check_pwave_output([me for me in mes if loop_onia.has_pwave(me)])
+        # 'check' takes one combination of Fock states only (Switcher.do_check)
+        before = len(self.cmd._curr_amps)
+        try:
+            self.cmd.exec_cmd('check g g > etac g QCD=3 [virt=QCD]', printcmd=False,
+                              errorhandling=False)
+        except madgraph.InvalidCmd as error:
+            self.assertIn("stands for 4 combinations of Fock states, which 'check' "
+                          "cannot take", str(error))
+        else:
+            self.fail("'check' took a bare label")
+        self.assertEqual(len(self.cmd._curr_amps), before)
 
     def test_constituent_width_warning(self):
         """A constituent with a nonzero width (here the charm given the top's
