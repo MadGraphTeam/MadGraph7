@@ -36,8 +36,13 @@ remain unchanged and do not qualify the new source automatically.
 
 ## Numerical contract
 
-The qualified first version accepts one through six propagators and cumulative
-tensor ranks zero through six, ordinary undotted integrals in D=4-2 epsilon.
+The bridge serves the tensors it has validated: one through six propagators at
+cumulative tensor ranks zero through six, and seven propagators at ranks zero
+through seven, within what TIRust itself admits; the poles-only path stays at
+six propagators and rank six. `ml_tirust_supports` reports this domain, and
+MadLoop's `DETECT_TIRUST` and plan warm-up ask it, so an older bridge leaves
+larger loops to the next library. Integrals are ordinary and undotted, in
+D=4-2 epsilon.
 Shifts are time-first, the metric is (+,-,-,-), and denominators are
 `(q+p_i)^2-m_i^2`. Exact supplied invariants, squared masses with nonpositive
 imaginary parts, and positive real mu squared are required.
@@ -183,7 +188,7 @@ audit and the Fortran smoke. Installed
 validation runs `smoke --require-poles`, so a build missing the accelerated
 feature cannot be published as a complete installation. Tests cover binary128's
 last mantissa bit, directed rounding, split scaleless poles, rank-six tensor
-ordering/signs, selection/cache changes and error recovery. Physics and timing
+ordering/signs, the qualified domain including seven propagators, selection/cache changes and error recovery. Physics and timing
 qualification is performed by the repository's benchmark campaign, separately
 from these interface checks.
 

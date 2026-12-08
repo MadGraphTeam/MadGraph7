@@ -247,17 +247,19 @@ contains
     if (present(cache_enabled)) cache = merge(1_c_int,0_c_int,cache_enabled)
   end subroutine
 
-  logical function valid_shapes(n,rank,p_shape,s_shape,m_size,out_shape,status) result(valid)
+  logical function valid_shapes(n,rank,finite,p_shape,s_shape,m_size,out_shape,status) result(valid)
     integer, intent(in) :: n,rank,p_shape(2),s_shape(2),m_size,out_shape(2)
+    integer(c_int), intent(in) :: finite
     integer, intent(out) :: status
     integer :: count
     valid = .false.
     status = TIRUST_ERROR
     local_error = 'TIRust input or output dimensions do not match n and rank.'
     count = tirust_coefficient_count(rank)
-    if (n < 1 .or. n > 6 .or. rank < 0 .or. rank > 6 .or. count < 1) then
+    ! The qualified domain is the installed bridge's (ml_tirust_supports).
+    if (count < 1 .or. supports(int(n,c_int),int(rank,c_int),finite) /= TIRUST_SUCCESS) then
       status = TIRUST_UNSUPPORTED
-      local_error = 'TIRust bridge v1 qualifies n=1..6 and rank=0..6.'
+      local_error = 'The installed TIRust bridge does not qualify this n and rank.'
       return
     endif
     if (any(p_shape /= [4,n]) .or. any(s_shape /= [n,n]) .or. m_size /= n) return
@@ -278,8 +280,8 @@ contains
     logical, intent(in), optional :: compute_finite,check_pass,cache_enabled
     integer(c_int) :: poles,finite,check,cache
     coefs = cmplx(0,0,kind=KI_TIR)
-    if (.not.valid_shapes(n,rank,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
     call options(pole_mode,compute_finite,check_pass,cache_enabled,poles,finite,check,cache)
+    if (.not.valid_shapes(n,rank,finite,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
     call ensure_context(status)
     if (status /= TIRUST_SUCCESS) return
     status = evaluate_dp(context,int(n,c_int),int(rank,c_int),shifts,size(shifts,kind=c_size_t), &
@@ -333,7 +335,8 @@ contains
     real(KI_QTIR), allocatable :: values(:)
     integer :: i,j,k,count,ios
     coefs = cmplx(0,0,kind=KI_QTIR)
-    if (.not.valid_shapes(n,rank,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
+    call options(pole_mode,compute_finite,check_pass,cache_enabled,poles,finite,check,cache)
+    if (.not.valid_shapes(n,rank,finite,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
     status = TIRUST_UNSUPPORTED
     local_error = 'TIRust quadruple precision requires a binary128 kind with 113 significand bits.'
     if (radix(mu2) /= 2 .or. digits(mu2) /= 113) return
@@ -361,7 +364,6 @@ contains
     enddo
     call pack(mu2,scale_text,ios)
     if (ios /= 0) return
-    call options(pole_mode,compute_finite,check_pass,cache_enabled,poles,finite,check,cache)
     call ensure_context(status)
     if (status /= TIRUST_SUCCESS) return
     status = evaluate_mp(context,int(n,c_int),int(rank,c_int),p_text,size(p_text,kind=c_size_t), &

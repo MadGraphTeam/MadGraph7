@@ -19,7 +19,8 @@ int32_t ml_tirust_context_destroy(ml_tirust_context *context);
 /* Clear retained integral values at each new phase-space point. Plans survive. */
 int32_t ml_tirust_clear_cache(ml_tirust_context *context);
 int32_t ml_tirust_register_plan(ml_tirust_context *context, int32_t n, int32_t rank);
-/* Pure capability query; the qualified v1 range is n=1..6 and rank=0..6. */
+/* Pure capability query: the bridge's validated domain (n <= 6 at rank <= 6,
+ * n = 7 at rank <= 7; poles-only n, rank <= 6) within what TIRust admits. */
 int32_t ml_tirust_supports(int32_t n, int32_t rank, int32_t compute_finite);
 /* bytes >= 0; zero disables insertion. Default total numerical cache budget:
  * 256 MiB. Half is reserved for QP whole-tensor results and a quarter for the

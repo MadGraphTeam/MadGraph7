@@ -33,7 +33,8 @@ program smoke
   call require_success('register bubble')
   if (tirust_context_generation() /= first_generation) stop 28
   if (.not.tirust_supports(1,0,.true.)) stop 22
-  if (tirust_supports(7,0,.true.) .or. tirust_supports(1,7,.true.)) stop 23
+  if (.not.tirust_supports(7,7,.true.) .or. tirust_supports(7,8,.true.) .or. tirust_supports(6,7,.true.) &
+      .or. tirust_supports(8,0,.true.) .or. tirust_supports(7,0,.false.)) stop 23
   call tirust_tensor_evaluate(1,0,p,s,m,4.0_KI_TIR,r,status)
   call require_success('DP tadpole')
   call tirust_dp_route_statistics(route_counts,status)
@@ -163,6 +164,7 @@ program smoke
   call require_success('recreate context')
   if (tirust_context_generation() <= first_generation) stop 34
   if (any(abs(r-reference)>1e-12_KI_TIR)) stop 20
+  call check_seven()
   call tirust_finalize(status)
   call require_success('final teardown')
   if (tirust_context_generation() /= -1) stop 35
@@ -189,4 +191,50 @@ contains
     call ieee_set_rounding_mode(original)
     if (total /= nearest(1.0_KI_QTIR,1.0_KI_QTIR)) stop 21
   end subroutine
+
+  subroutine check_seven()
+    ! Seven propagators reach TIRust through rank seven, in binary64 and
+    ! binary128; eight propagators and rank seven below seven propagators
+    ! stay outside the qualified domain and leave the output zero.
+    real(KI_TIR) :: hp(0:3,7),hs(7,7)
+    complex(KI_TIR) :: hm(7),h7(330,4),h0(1,4)
+    real(KI_QTIR) :: qhp(0:3,7),qhs(7,7)
+    complex(KI_QTIR) :: qhm(7),qh0(1,4)
+    integer :: i,j
+    hp = reshape([real(KI_TIR) :: 0,0,0,0, 1.3,0.2,-0.4,0.5, 2.1,-0.7,0.3,1.1, 0.4,1.2,0.9,-0.6, &
+                  -1.5,0.8,-0.2,0.7, 0.9,-1.1,1.4,0.3, -0.6,-0.5,-1.3,-0.9],[4,7])
+    hm = [(cmplx(0.8_KI_TIR+0.35_KI_TIR*i,0,kind=KI_TIR), i=1,7)]
+    qhp = real(hp,KI_QTIR)
+    qhm = cmplx(hm,kind=KI_QTIR)
+    do j = 1,7
+      do i = 1,7
+        hs(i,j) = minkowski(hp(:,i)-hp(:,j))
+        qhs(i,j) = qminkowski(qhp(:,i)-qhp(:,j))
+      enddo
+    enddo
+    call tirust_tensor_evaluate(7,7,hp,hs,hm,4.0_KI_TIR,h7,status)
+    call require_success('heptagon at rank 7')
+    if (.not.all(ieee_is_finite(real(h7))) .or. .not.all(ieee_is_finite(aimag(h7))) .or. abs(h7(1,4)) == 0) stop 60
+    call tirust_tensor_evaluate(7,0,hp,hs,hm,4.0_KI_TIR,h0,status)
+    call require_success('scalar heptagon')
+    if (abs(h0(1,4)-h7(1,4)) > 1e-10_KI_TIR*abs(h0(1,4))) stop 61
+    call tirust_tensor_evaluate(7,0,qhp,qhs,qhm,4.0_KI_QTIR,qh0,status)
+    call require_success('binary128 scalar heptagon')
+    if (abs(cmplx(qh0(1,4),kind=KI_TIR)-h0(1,4)) > 1e-10_KI_TIR*abs(h0(1,4))) stop 62
+    call tirust_tensor_evaluate(8,0,hp,hs,hm,4.0_KI_TIR,h0,status)
+    if (status /= TIRUST_UNSUPPORTED .or. any(abs(h0) > 0.0_KI_TIR)) stop 63
+    call tirust_tensor_evaluate(6,7,hp(:,1:6),hs(1:6,1:6),hm(1:6),4.0_KI_TIR,h7,status)
+    if (status /= TIRUST_UNSUPPORTED .or. any(abs(h7) > 0.0_KI_TIR)) stop 64
+    print *, 'TIRust seven-propagator checks passed'
+  end subroutine
+
+  pure real(KI_TIR) function minkowski(d) result(square)
+    real(KI_TIR), intent(in) :: d(0:3)
+    square = d(0)**2-d(1)**2-d(2)**2-d(3)**2
+  end function
+
+  pure real(KI_QTIR) function qminkowski(d) result(square)
+    real(KI_QTIR), intent(in) :: d(0:3)
+    square = d(0)**2-d(1)**2-d(2)**2-d(3)**2
+  end function
 end program smoke

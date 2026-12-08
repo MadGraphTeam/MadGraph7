@@ -151,9 +151,10 @@ success through ``STABLE``. They perform no numerator contraction or
 counterterm addition. Normal amplitude and Monte Carlo entrypoints reject
 this partial mode with a nonzero error exit.
 
-The initial interface domain is ordinary undotted integrals with one through
-six propagators and ranks zero through six. Unsupported requests are
-reported to the reduction dispatcher. The QP bridge preserves binary128
+The interface domain is ordinary undotted integrals with one through six
+propagators at ranks zero through six, and seven propagators at ranks zero
+through seven. ``DETECT_TIRUST`` asks the installed bridge for this domain,
+so a loop outside it goes to the next library in ``MLReductionLib``. The QP bridge preserves binary128
 input values and evaluates with 256-bit MPFR working precision; final
 numerator contraction remains in Fortran QP. Independent MadLoop checks
 remain responsible for deciding numerical stability.
