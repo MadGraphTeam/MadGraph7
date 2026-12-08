@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 INSERT = "FPE_IN_DP_REDUCTION=.FALSE.\nFPE_IN_QP_REDUCTION=.FALSE.\n"
 INIT = "MP_DONE=.FALSE.\nMP_DONE_ONCE=.FALSE.\nMP_PS_SET=.FALSE.\nSTAB_INDEX=0\nDOING_QP_EVALS=.FALSE.\n"
 AUTO = "IF(.NOT.CHECKPHASE.AND.HELDOUBLECHECKED.AND.(CTMODERUN.EQ.-1)) THEN"
+ONIA = re.compile(r"## if\(Onia\w*( and \w+)*\) \{")
 SCOPE = "Compiled source-bound software-latch stubs only; no complete host, physical amplitude, reducer, accuracy or performance qualification."
 
 
@@ -68,12 +69,16 @@ def fragments(source):
 
 
 def conditional(source, available):
-    """Render only the actual NinjaRS availability conditional, fail closed."""
+    """Render the actual NinjaRS availability conditional with onium blocks off
+    (the stub is an ordinary process); fail closed on any other conditional."""
     result, stack, active = [], [], True
     for line in source.splitlines():
         if line.startswith("## if(ninjars_available)"):
             stack.append((active, available))
             active = active and available
+        elif ONIA.fullmatch(line):
+            stack.append((active, False))
+            active = False
         elif line == "## } else {":
             require(bool(stack), "Unmatched template else")
             parent, selected = stack[-1]
@@ -308,7 +313,8 @@ def render(source, available):
     common = parts["latch_common"] % substitutions
     policy = conditional(parts["automatic_policy"], available) % substitutions
     return (MAIN + fixed(wrapper) + DECLARATIONS + fixed(common)
-            + fixed(parts["call_initialization"]) + BODY.replace("@POLICY@", fixed(policy)))
+            + fixed(conditional(parts["call_initialization"], available))
+            + BODY.replace("@POLICY@", fixed(policy)))
 
 
 def parse(stdout):

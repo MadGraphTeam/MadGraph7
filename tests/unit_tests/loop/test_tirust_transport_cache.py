@@ -249,6 +249,8 @@ int ml_tirust_evaluate_mp(void *ctx, int n, int rank, const char *p,
 int ml_tirust_supports_powers(int n, int rank, const int *powers, size_t plen,
     int finite) { return 3; }
 int ml_tirust_evaluate_dp_powers(void) { return 3; }
+int ml_tirust_evaluate_dp_powers_ext(void) { return 3; }
+int ml_tirust_evaluate_dp_powers_dd(void) { return 3; }
 int ml_tirust_evaluate_mp_powers(void) { return 3; }
 """
 
