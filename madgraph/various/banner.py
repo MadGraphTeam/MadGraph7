@@ -7385,8 +7385,6 @@ class RunCardMG7(RunCard):
         self.custom_function_parameters = collections.OrderedDict()
         # set while read(from_banner=True) fills the card, see __setitem__
         self._from_banner = False
-        # the groups the header line of the card read lists as hidden
-        self.hidden_groups_read = []
         super(RunCardMG7, self).__init__(*args, **opts)
 
     # ------------------------------------------------------------------
@@ -8629,9 +8627,6 @@ class RunCardMG7(RunCard):
             self._from_banner = False
         if option_groups:
             self.display_block = self.groups_shown_in(text, data)
-            match = re.search(r'^%s([\w, ]*)' % re.escape(self.HIDDEN_GROUPS_LINE), text, re.M)
-            self.hidden_groups_read = [name.strip() for name in match.group(1).split(',')
-                                       if name.strip()] if match else []
 
         if consistency:
             try:
@@ -8684,11 +8679,6 @@ class RunCardMG7(RunCard):
                 entries.update('%s.%s' % (section.lower(), key.lower()) for key in content)
         return [name for name, (sections, params) in groups.items()
                 if entries & (set(sections) | params)]
-
-    def gridpack_turned_on_by_hand(self):
-        """Whether save_gridpack was turned on by editing the card read: it
-        is on, but the card was written with the gridpack group hidden."""
-        return bool(self['gridpack.save_gridpack']) and 'gridpack' in self.hidden_groups_read
 
     def show_group(self, name):
         """Show the option group ``name`` in the card from now on."""

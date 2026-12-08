@@ -119,8 +119,8 @@ Gridpacks are self-contained event generators created after the survey and train
 See :doc:`gridpacks` for details.
 
 ``save_gridpack`` (``false``)
-    Create a gridpack at the end of the run. Turning it on, with ``set save_gridpack true`` or
-    by editing the card, raises ``madnis.train_batches`` from its default to 10000.
+    Create a gridpack at the end of the run. Turning it on with ``set save_gridpack true``
+    raises ``madnis.train_batches`` from its default to 10000, see :doc:`gridpacks`.
 
 ``include_source`` (``false``)
     Ship the process source code instead of the compiled libraries.
@@ -777,7 +777,7 @@ Training
     Train MadNIS networks.
 
 ``train_batches`` (``1000``)
-    Number of training batches. Turning on ``save_gridpack`` raises the default to 10000.
+    Number of training batches. ``set save_gridpack true`` raises the default to 10000.
 
 ``batch_size_per_channel`` (``"auto"``)
     Minimum number of training events per active channel.

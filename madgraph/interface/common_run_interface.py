@@ -5908,8 +5908,7 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.update_block += [b.name for b in self.run_card.blocks]
         # the option groups of an mg7 run_card.toml
         self.update_block += list(getattr(self.run_card, 'option_groups', ()))
-        self.check_gridpack_edited_by_hand()
-
+        
         return self.run_set
 
     def init_onia(self, cards):
@@ -7380,12 +7379,13 @@ class AskforEditCard(cmd.OneLinePathCompletion):
     
     # MadNIS training batches of a run that makes a gridpack, when not set
     GRIDPACK_TRAIN_BATCHES = 10000
+    # train_batches set in this session; raised by set save_gridpack true
+    train_batches_set = False
+    train_batches_raised = False
 
     def setR(self, name, value):
 
-        gridpack_turned_on = (isinstance(self.run_card, banner_mod.RunCardMG7)
-                              and name.lower() == 'gridpack.save_gridpack'
-                              and not self.run_card['gridpack.save_gridpack'])
+        was_on = self.mg7_save_gridpack()
         with misc.TMP_variable(banner_mod.RunCard, 'allow_scan', True):
             try:
                 self.run_card.set(name, value, user=True, raiseerror=self._scripted())
@@ -7395,33 +7395,61 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.invalid_set("invalid 'set %s %s': %s" % (name, value, error))
                 return
             new_value = self.run_card.get(name)
-            logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')        
-        if gridpack_turned_on and self.run_card['gridpack.save_gridpack']:
-            self.set_gridpack_train_batches()
+            logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')
+        self.run_card_param_set(name, was_on)
 
-    def check_gridpack_edited_by_hand(self):
-        """save_gridpack turned on by editing the mg7 card file: as with
-        `set save_gridpack true`, raise train_batches and show the section."""
-        if not isinstance(self.run_card, banner_mod.RunCardMG7) or \
-                not self.run_card.gridpack_turned_on_by_hand():
+    def mg7_save_gridpack(self):
+        """save_gridpack of an mg7 run card, None for another card."""
+        if not isinstance(self.run_card, banner_mod.RunCardMG7):
+            return None
+        return bool(self.run_card['gridpack.save_gridpack'])
+
+    def run_card_param_set(self, name, was_on):
+        """After a set of the mg7 run card parameter name: raise
+        madnis.train_batches when save_gridpack is turned on, restore it
+        when it is turned off. was_on is mg7_save_gridpack() before."""
+        if was_on is None:
             return
-        self.set_gridpack_train_batches()
-        self.run_card.hidden_groups_read = []
-        self.write_card_run()
+        key = name.lower().rsplit('.', 1)[-1]
+        if key == 'train_batches':
+            self.train_batches_set = True
+            self.train_batches_raised = False
+        elif key == 'save_gridpack':
+            is_on = self.mg7_save_gridpack()
+            if is_on and not was_on:
+                self.raise_gridpack_train_batches()
+            elif was_on and not is_on:
+                self.restore_train_batches()
 
-    def set_gridpack_train_batches(self):
+    def raise_gridpack_train_batches(self):
         """A gridpack is for large-scale runs: raise madnis.train_batches from
-        its default, which is meant for a single run."""
+        its default, which is meant for a single run, unless it was set or
+        MadNIS is off."""
         key = 'madnis.train_batches'
-        if self.run_card[key] != self.run_card.toml_defaults[key]:
+        default = self.run_card.toml_defaults[key]
+        if self.train_batches_set or self.run_card[key] != default or \
+                self.run_card['madnis.enable'] is False:
             return
         self.run_card.set(key, self.GRIDPACK_TRAIN_BATCHES, user=True)
+        self.train_batches_raised = True
         logger.warning(
-            'save_gridpack is on: madnis.train_batches changed from %s to %s. '
-            'For large-scale runs of the gridpack, consider training even longer '
-            '(set madnis.train_batches <n>). For guidance on the training time, '
-            'see Sec. 4.2 and Figs. 5 and 6 of arXiv:2610.17177.',
-            self.run_card.toml_defaults[key], self.GRIDPACK_TRAIN_BATCHES)
+            'save_gridpack is on: madnis.train_batches changed from %s to %s '
+            '(used only if MadNIS trains). For large-scale runs of the gridpack, '
+            'consider training even longer (set madnis.train_batches <n>). For '
+            'guidance on the training time, see Sec. 4.2 and Figs. 5 and 6 of '
+            'arXiv:2610.17177.', default, self.GRIDPACK_TRAIN_BATCHES)
+
+    def restore_train_batches(self):
+        """Undo raise_gridpack_train_batches when save_gridpack is turned off."""
+        key = 'madnis.train_batches'
+        if not self.train_batches_raised:
+            return
+        self.train_batches_raised = False
+        if self.run_card[key] != self.GRIDPACK_TRAIN_BATCHES:
+            return
+        default = self.run_card.toml_defaults[key]
+        self.run_card.set(key, default, user=True)
+        logger.info('save_gridpack is off: madnis.train_batches changed back to %s', default)
 
 
     def setML(self, name, value, default=False):
@@ -9031,7 +9059,6 @@ You can also copy/paste, your event file here.''')
         elif path == self.paths['run']:
             with misc.TMP_variable(banner_mod.RunCard, 'allow_scan', True):
                 self.run_card = banner_mod.RunCard(path)
-            self.check_gridpack_edited_by_hand()
         elif path == self.paths['shower']:
             self.shower_card = shower_card_mod.ShowerCard(path)
         elif path == self.paths['onia']:
