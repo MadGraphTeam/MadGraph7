@@ -18,6 +18,7 @@ from madgraph.various import misc
 from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
 from madgraph.models.model_reader import Alphas_Runner
+from madgraph.iolibs import amplicol_generation
 from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
@@ -3247,7 +3248,9 @@ class MadgraphProcess:
             os.path.dirname(meta["artifact"])
             for meta in subprocess_data if is_amplicol(meta)
         }):
-            for name in ("lc", "full"):
+            for name in amplicol_generation.ARTIFACTS:
+                if not os.path.isdir(os.path.join(artifact_dir, name)):
+                    continue  # lc_all_flows is missing in outputs made before it
                 shutil.copytree(
                     os.path.join(artifact_dir, name),
                     os.path.join(gridpack_path, artifact_dir, name),

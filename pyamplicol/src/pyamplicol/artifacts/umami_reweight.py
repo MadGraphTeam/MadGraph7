@@ -345,6 +345,24 @@ def _process_lookup(documents: Sequence[Mapping[str, Any]]) -> dict:
     return lookup
 
 
+def _register(
+    match: tuple[Mapping[str, Any], str | None],
+    processes: list[Mapping[str, Any]],
+    ids: list[str | None],
+    indices: dict,
+) -> tuple[int, dict]:
+    """Index of a matched process in ``processes`` (appended on first use) and
+    its helicity ids by index, cached in ``indices`` by the process pdgs."""
+    process, artifact_id = match
+    key = tuple(process["pdgs"])
+    if key not in indices:
+        helicities = {h: i for i, h in enumerate(process["helicity_ids"])}
+        indices[key] = (len(processes), helicities)
+        processes.append(process)
+        ids.append(artifact_id)
+    return indices[key]
+
+
 def reweight_header(
     reference: Mapping[str, Any],
     targets: Sequence[Mapping[str, Any]],
@@ -364,9 +382,11 @@ def reweight_header(
     target_processes: list[Mapping[str, Any]] = []
     target_ids: list[str | None] = []
     target_lookup = _process_lookup(targets)
+    target_indices: dict = {}
     denominator_processes: list[Mapping[str, Any]] = []
     denominator_ids: list[str | None] = []
     denominator_lookup = _process_lookup(denominators or [])
+    denominator_indices: dict = {}
     reference_processes = reference["runtime_processes"]
     lines = [
         "/* SPDX-License-Identifier: 0BSD */",
@@ -394,36 +414,30 @@ def reweight_header(
                 raise ValueError(
                     f"no process of the target artifact matches {process['id']!r}"
                 )
-            target, target_id = match
-            if target not in target_processes:
-                target_processes.append(target)
-                target_ids.append(target_id)
-            target_index = target_processes.index(target)
-            denominator = None
+            target_index, target_helicities = _register(
+                match, target_processes, target_ids, target_indices
+            )
+            denominator_index, denominator_helicities = process_index, None
             if denominators is not None:
                 match = denominator_lookup.get(tuple(process["pdgs"]))
                 if match is None:
                     raise ValueError(
                         f"no process of the denominator artifact matches {process['id']!r}"
                     )
-                denominator, denominator_id = match
-                if denominator not in denominator_processes:
-                    denominator_processes.append(denominator)
-                    denominator_ids.append(denominator_id)
+                denominator_index, denominator_helicities = _register(
+                    match, denominator_processes, denominator_ids, denominator_indices
+                )
             reference_helicity = [-1] * exported_count
             target_helicity = [-1] * exported_count
             denominator_helicity = [-1] * exported_count
             for runtime_index, exported in enumerate(runtime["helicity_export"]):
                 reference_helicity[exported] = runtime_index
                 identifier = process["helicity_ids"][runtime_index]
-                if identifier in target["helicity_ids"]:
-                    target_helicity[exported] = target["helicity_ids"].index(identifier)
-                if denominator is None:
+                target_helicity[exported] = target_helicities.get(identifier, -1)
+                if denominator_helicities is None:
                     denominator_helicity[exported] = runtime_index
-                elif identifier in denominator["helicity_ids"]:
-                    denominator_helicity[exported] = denominator["helicity_ids"].index(
-                        identifier
-                    )
+                elif identifier in denominator_helicities:
+                    denominator_helicity[exported] = denominator_helicities[identifier]
                 else:
                     # the same leading colour: a missing helicity would zero the ratio
                     raise ValueError(
@@ -438,11 +452,6 @@ def reweight_header(
             lines.append(_int_array(f"{prefix}_target", "int", target_helicity))
             lines.append(
                 _int_array(f"{prefix}_denominator", "int", denominator_helicity)
-            )
-            denominator_index = (
-                process_index
-                if denominator is None
-                else denominator_processes.index(denominator)
             )
             flavour_rows.append(
                 f"    {{{process_index}, {target_index}, "
@@ -462,10 +471,7 @@ def reweight_header(
         match = target_lookup.get(tuple(process["pdgs"]))
         if match is None:
             raise ValueError(f"no process of the target artifact matches {process['id']!r}")
-        if match[0] not in target_processes:
-            target_processes.append(match[0])
-            target_ids.append(match[1])
-        return target_processes.index(match[0])
+        return _register(match, target_processes, target_ids, target_indices)[0]
 
     switch = (
         "NULL"

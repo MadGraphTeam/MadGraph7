@@ -311,9 +311,11 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
         umami_free(instance); return UMAMI_ERROR;
     }
     strcpy(instance->base, param_card_path);
-    /* Validate the artifacts now; other processes are loaded lazily on first use. */
+    /* Validate the artifacts used by every event now; other processes are loaded lazily.
+     * With a denominator artifact, the reference is only used by the flavour switch. */
     for (int side = 0; side < SIDE_COUNT; ++side) {
         if (side_process_count(side) == 0) continue;
+        if (side == SIDE_REFERENCE && denominator_side() != SIDE_REFERENCE) continue;
         UmamiStatus status = ensure_loaded(instance, side, 0);
         if (status != UMAMI_SUCCESS) { umami_free(instance); return status; }
     }
