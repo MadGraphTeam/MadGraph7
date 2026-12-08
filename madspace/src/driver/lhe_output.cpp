@@ -222,7 +222,7 @@ void LHEEvent::format_to(std::string& buffer) const {
         // format exactly, only the element and its two values.
         std::format_to(
             insert_iter,
-            "<beamstrahlung>{:15.7e}{:15.7e} </beamstrahlung>\n",
+            "<beamstrahlung>{:22.14e}{:22.14e} </beamstrahlung>\n",
             beamstrahlung->first,
             beamstrahlung->second
         );

@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: beamstrahlung split of dressed-lepton beams (<beamstrahlung> in the LHE): madevent
+       drew it from the unseeded, single-precision ran1, which biased x_BS (6.57% instead
+       of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
+       generator, seeded per job from the run seed. The element is written with 14
+       significant digits (was 7) by madevent, mg7 and MadSpin.
    OM: madevent unweighting: the accept/reject numbers came from a generator that was never
        seeded (same sequence in every job and run), which biased the polar angle of
        e+ e- > z h by 0.3%. They now come from the seeded phase-space generator.
