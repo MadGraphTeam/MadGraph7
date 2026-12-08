@@ -688,8 +688,25 @@ def test_fake_darwin_libproc_handles_success_race_and_unexpected_error() -> None
     )
 
     assert probe((1, 2)) == {1: 987_654_321}
-    with pytest.raises(watchdog.ProbeError, match="Permission denied"):
-        probe((3,))
+    # A living process that refuses is reported with the footprints read.
+    with pytest.raises(watchdog.FootprintAccessDenied, match="Permission denied") as (
+        denied
+    ):
+        probe((1, 2, 3))
+    assert denied.value.footprints == {1: 987_654_321}
+    assert denied.value.refused == {3: errno.EACCES}
+    assert denied.value.names == {}
+
+
+def test_darwin_footprint_probe_raises_on_unexpected_errno() -> None:
+    library = _FakeLibproc({1: 5}, refused={2}, errors={3: errno.EIO})
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+
+    with pytest.raises(watchdog.ProbeError, match="Input/output error") as error:
+        probe((1, 2, 3))
+    assert not isinstance(error.value, watchdog.FootprintAccessDenied)
 
 
 def test_darwin_footprint_probe_retries_transient_permission_race() -> None:
@@ -785,6 +802,311 @@ def test_darwin_footprint_probe_omits_exited_pid_after_permission_retries() -> N
 
     assert probe((7,)) == {}
     assert library.proc_pid_rusage.calls == 3
+
+
+class _FakeProcPidRusage:
+    argtypes: object = None
+    restype: object = None
+
+    def __init__(
+        self,
+        footprints: dict[int, int],
+        refused: set[int],
+        errors: dict[int, int],
+    ) -> None:
+        self.footprints = footprints
+        self.refused = refused
+        self.errors = errors
+
+    def __call__(self, pid: int, _flavor: int, buffer: object) -> int:
+        if pid in self.footprints:
+            payload = struct.pack("=Q", self.footprints[pid])
+            ctypes.memmove(ctypes.addressof(buffer) + 72, payload, len(payload))
+            return 0
+        if pid in self.refused:
+            ctypes.set_errno(errno.EPERM)
+        else:
+            ctypes.set_errno(self.errors.get(pid, errno.ESRCH))
+        return -1
+
+
+class _FakeProcName:
+    """``proc_name`` or ``proc_pidpath``: the text for a pid in ``names``,
+    0 for a pid in ``empty`` and an exception otherwise."""
+
+    argtypes: object = None
+    restype: object = None
+
+    def __init__(self, names: dict[int, str], empty: set[int] | None = None) -> None:
+        self.names = names
+        self.empty = empty or set()
+        self.sizes: list[int] = []
+
+    def __call__(self, pid: int, buffer: object, size: int) -> int:
+        self.sizes.append(size)
+        if pid in self.empty:
+            return 0
+        if pid not in self.names:
+            raise OSError("synthetic libproc failure")
+        name = self.names[pid].encode()
+        ctypes.memmove(ctypes.addressof(buffer), name, len(name))
+        return len(name)
+
+
+class _FakeLibproc:
+    """``proc_pid_rusage``: a footprint for ``footprints``, EPERM for
+    ``refused``, the given errno for ``errors`` and ESRCH otherwise;
+    ``proc_name`` raises for a pid missing from ``names``. ``proc_pidpath``
+    exists only when ``paths`` is given."""
+
+    def __init__(
+        self,
+        footprints: dict[int, int],
+        *,
+        refused: set[int] | None = None,
+        errors: dict[int, int] | None = None,
+        names: dict[int, str] | None = None,
+        paths: _FakeProcName | None = None,
+    ) -> None:
+        self.proc_pid_rusage = _FakeProcPidRusage(
+            footprints, refused or set(), errors or {}
+        )
+        self.proc_name = _FakeProcName(names or {})
+        if paths is not None:
+            self.proc_pidpath = paths
+
+
+def test_refused_living_helper_is_counted_by_its_rss() -> None:
+    records = {
+        100: watchdog.ProcessInfo(100, 1, 100, 3 * watchdog.MIB),
+        101: watchdog.ProcessInfo(101, 100, 100, 5 * watchdog.MIB),
+        102: watchdog.ProcessInfo(102, 100, 100, 2 * watchdog.MIB),
+    }
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({100: 7 * watchdog.MIB}, refused={101, 102}, names={101: "ps"}),
+        pid_exists=lambda _pid: True,
+    )
+
+    sample = watchdog.ProcessTreeSampler(100, 100).sample(
+        records, physical_footprint_probe=probe
+    )
+
+    assert sample.physical_footprint_bytes == (7 + 5 + 2) * watchdog.MIB
+    # The name is best effort: a failing proc_name only loses the name.
+    assert sample.footprint_refused == ((101, "ps"), (102, None))
+
+
+def test_refused_helper_is_named_by_its_path_then_its_name() -> None:
+    records = {
+        100: watchdog.ProcessInfo(100, 1, 100, 3 * watchdog.MIB),
+        101: watchdog.ProcessInfo(101, 100, 100, watchdog.MIB),
+        102: watchdog.ProcessInfo(102, 100, 100, watchdog.MIB),
+        103: watchdog.ProcessInfo(103, 100, 100, watchdog.MIB),
+        104: watchdog.ProcessInfo(104, 100, 100, watchdog.MIB),
+    }
+    # 101: path; 102: no path (0), name; 103: path lookup raises, name;
+    # 104: neither.
+    paths = _FakeProcName({101: "/bin/ps"}, empty={102})
+    library = _FakeLibproc(
+        {100: watchdog.MIB},
+        refused={101, 102, 103, 104},
+        names={101: "ps", 102: "helper", 103: "other"},
+        paths=paths,
+    )
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+
+    sample = watchdog.ProcessTreeSampler(100, 100).sample(
+        records, physical_footprint_probe=probe
+    )
+
+    assert sample.footprint_refused == (
+        (101, "/bin/ps"),
+        (102, "helper"),
+        (103, "other"),
+        (104, None),
+    )
+    # libproc refuses a path buffer outside [MAXPATHLEN, 4096].
+    assert set(paths.sizes) == {4096}
+    assert library.proc_name.sizes == [256, 256, 256]
+
+
+def test_refused_living_root_fails_closed() -> None:
+    records = {
+        100: watchdog.ProcessInfo(100, 1, 100, 3 * watchdog.MIB),
+        101: watchdog.ProcessInfo(101, 100, 100, 5 * watchdog.MIB),
+    }
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({101: watchdog.MIB}, refused={100}),
+        pid_exists=lambda _pid: True,
+    )
+
+    with pytest.raises(watchdog.ProbeError, match="guarded command") as error:
+        watchdog.ProcessTreeSampler(100, 100).sample(
+            records, physical_footprint_probe=probe
+        )
+    assert not isinstance(error.value, watchdog.FootprintAccessDenied)
+
+
+class _FakeChild:
+    """A guarded command; it exits when a test sets ``returncode`` or when
+    it is signalled."""
+
+    pid = 43300
+
+    def __init__(self, exit_code: int | None = None) -> None:
+        self.returncode: int | None = exit_code
+        self.signals: list[int] = []
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float) -> int:
+        del timeout
+        self.returncode = self.returncode or -9
+        return self.returncode
+
+
+def _install_child(monkeypatch: pytest.MonkeyPatch, child: _FakeChild) -> None:
+    monkeypatch.setattr(watchdog.subprocess, "Popen", lambda *_a, **_k: child)
+
+    def record_signal(_pgid: int, selected_signal: int) -> None:
+        child.signals.append(selected_signal)
+        child.returncode = -selected_signal
+
+    monkeypatch.setattr(watchdog.os, "killpg", record_signal)
+    monkeypatch.setattr(watchdog.os, "kill", lambda *_args: None)
+
+
+def _tree_with_helper(
+    child: _FakeChild, helper_rss: int
+) -> dict[int, watchdog.ProcessInfo]:
+    return {
+        child.pid: watchdog.ProcessInfo(child.pid, 1, child.pid, watchdog.MIB),
+        child.pid + 1: watchdog.ProcessInfo(
+            child.pid + 1, child.pid, child.pid, helper_rss
+        ),
+    }
+
+
+def test_refused_root_still_ends_the_run_after_three_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = _FakeChild()
+    _install_child(monkeypatch, child)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({}, refused={child.pid, child.pid + 1}),
+        pid_exists=lambda _pid: True,
+    )
+    stderr = io.StringIO()
+
+    returncode = watchdog.run_guarded(
+        ("sudo-child",),
+        limit_bytes=16 * watchdog.MIB,
+        poll_interval=0.001,
+        terminate_grace=0,
+        snapshotter=lambda: _tree_with_helper(child, watchdog.MIB),
+        physical_footprint_probe=probe,
+        stderr=stderr,
+    )
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert child.signals
+    assert "memory probe failed (3/3)" in stderr.getvalue()
+    assert f"proc_pid_rusage({child.pid}) failed" in stderr.getvalue()
+    assert "terminating after repeated memory probe failures" in stderr.getvalue()
+
+
+def test_refused_helper_in_every_sample_keeps_the_command_running(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = _FakeChild()
+    _install_child(monkeypatch, child)
+    snapshots = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 6:
+            child.returncode = 3
+        return _tree_with_helper(child, 2 * watchdog.MIB)
+
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        pid_exists=lambda _pid: True,
+    )
+    stderr = io.StringIO()
+
+    returncode = watchdog.run_guarded(
+        ("generation",),
+        limit_bytes=16 * watchdog.MIB,
+        poll_interval=0.001,
+        terminate_grace=0,
+        snapshotter=snapshotter,
+        physical_footprint_probe=probe,
+        stderr=stderr,
+    )
+
+    text = stderr.getvalue()
+    assert returncode == 3
+    assert not child.signals
+    assert "memory probe failed" not in text
+    assert text.count("physical footprint refused") == 1
+    assert f"pid(process)={child.pid + 1}(?)" in text
+    assert "command finished exit=3" in text
+    assert "footprint_rss_fallback_samples=6" in text
+
+
+def test_exit_after_a_sample_with_a_refused_helper_keeps_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = _FakeChild(exit_code=7)
+    _install_child(monkeypatch, child)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        pid_exists=lambda _pid: True,
+    )
+    stderr = io.StringIO()
+
+    returncode = watchdog.run_guarded(
+        ("short-generation",),
+        limit_bytes=16 * watchdog.MIB,
+        poll_interval=0.001,
+        snapshotter=lambda: _tree_with_helper(child, watchdog.MIB),
+        physical_footprint_probe=probe,
+        stderr=stderr,
+    )
+
+    assert returncode == 7
+    assert "enforcement was unavailable" not in stderr.getvalue()
+
+
+def test_limit_acts_on_the_rss_of_a_refused_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = _FakeChild()
+    _install_child(monkeypatch, child)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({child.pid: 2 * watchdog.MIB}, refused={child.pid + 1}),
+        pid_exists=lambda _pid: True,
+    )
+    stderr = io.StringIO()
+
+    returncode = watchdog.run_guarded(
+        ("growing-helper",),
+        limit_bytes=16 * watchdog.MIB,
+        poll_interval=0.001,
+        terminate_grace=0,
+        snapshotter=lambda: _tree_with_helper(child, 20 * watchdog.MIB),
+        physical_footprint_probe=probe,
+        stderr=stderr,
+    )
+
+    assert returncode == watchdog.MEMORY_LIMIT_EXIT_CODE
+    assert child.signals
+    # 2 MiB read for the command + 20 MiB resident for the helper.
+    assert "physical_footprint=0.021 GiB" in stderr.getvalue()
 
 
 def test_darwin_probe_constructor_rejects_missing_symbol() -> None:
