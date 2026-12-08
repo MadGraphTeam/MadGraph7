@@ -11,6 +11,8 @@ C derivative):
 C   VEC(:,K,H)   = sum over the S-wave daughters S' of the cross vectors
 C                  M^mu_{J,K[C C']}(r, r') of Born leg K (the onium
 C                  included): -2 Re{A^* T_K . Q_eff(CC') P^mu A(r')}
+C                  (-2 Im{...} in the same sums, factors and signs:
+C                  BORN_ONIA_SOFT_IMAG)
 C   TEN(:,:,H)   = sum over S' of C_eff(CC') M_J^{mu nu}(r')
 C   BAUX(S',H)   = -g_{mu nu} M_J^{mu nu}(r')
 C and for each pair IP = (H1, H2), H1 < H2 (BORN_ONIA_INFO), mu of H1 and
@@ -92,10 +94,13 @@ C
       REAL*8 PLAST(0:3,NB), VEC_S(0:3,NB,NPQ), BAUX_S(NAUXMAX,NPQ)
       COMPLEX*16 TEN_S(0:3,0:3,NPQ), VPAR_S(0:3,0:3,NPAIRX)
       REAL*8 DD_S(0:3,0:3,NPAIRX)
+      REAL*8 VECI_S(0:3,NB,NPQ)
+      COMMON /BORN_ONIA_SOFT_IM/ VECI_S
       LOGICAL FIRSTTIME
       DATA FIRSTTIME /.TRUE./
       SAVE FIRSTTIME, XM, CFS, LINKED, CEFF, MQQ, YM, ZM, ZNZ
       SAVE PLAST, VEC_S, BAUX_S, TEN_S, VPAR_S, DD_S
+      SAVE /BORN_ONIA_SOFT_IM/
 %(helicity_lines)s
       DOUBLE PRECISION ONIA_SOFT_AMPPFAC
       EXTERNAL ONIA_SOFT_AMPPFAC
@@ -214,6 +219,7 @@ C       dipole-dipole colour matrices of the pairs (fks_onia.dipole_matrices)
         RETURN
       ENDIF
       VEC(:,:,:) = 0D0
+      VECI_S(:,:,:) = 0D0
       TEN(:,:,:) = (0D0,0D0)
       BAUX(:,:) = 0D0
       DD(:,:,:) = 0D0
@@ -241,7 +247,7 @@ C           V^mu(J_z) of the S-wave daughter, colour flow by colour flow
      &            +CG*EPS%%W(MU+1)*JS(1:NCOLS(A,H))
               ENDDO
             ENDDO
-C           the cross vectors -2 Re{ A_P^* T_K Q_eff V^mu }
+C           the cross vectors -2 Re{ A_P^* T_K Q_eff V^mu }, and -2 Im
             DO K = 1, NB
               IF (.NOT.LINKED(K,A,H)) CYCLE
               DO MU = 0, 3
@@ -252,6 +258,7 @@ C           the cross vectors -2 Re{ A_P^* T_K Q_eff V^mu }
                   ENDDO
                 ENDDO
                 VEC(MU,K,H) = VEC(MU,K,H)-2D0*DBLE(Z)
+                VECI_S(MU,K,H) = VECI_S(MU,K,H)-2D0*DIMAG(Z)
               ENDDO
             ENDDO
 C           the self tensor sum_colours V^mu V^nu*
@@ -342,12 +349,14 @@ C             the parallel class: A_P^* Z P_1^mu P_2^nu A(r'_12)
       FAC = ONIA_SOFT_AMPPFAC()/DBLE(IDEN)
       DO H = 1, NPQ
         VEC(:,:,H) = VEC(:,:,H)*ISV(H)
+        VECI_S(:,:,H) = VECI_S(:,:,H)*ISV(H)
       ENDDO
       DO IP = 1, NPAIR
         DD(:,:,IP) = DD(:,:,IP)*ISV(IPAIR(1,IP))*ISV(IPAIR(2,IP))
         VPAR(:,:,IP) = VPAR(:,:,IP)*ISV(IPAIR(1,IP))*ISV(IPAIR(2,IP))
       ENDDO
       VEC(:,:,:) = VEC(:,:,:)*FAC
+      VECI_S(:,:,:) = VECI_S(:,:,:)*FAC
       TEN(:,:,:) = TEN(:,:,:)*FAC
       BAUX(:,:) = BAUX(:,:)*FAC
       DD(:,:,:) = DD(:,:,:)*FAC
@@ -358,6 +367,33 @@ C             the parallel class: A_P^* Z P_1^mu P_2^nu A(r'_12)
       BAUX_S(:,:) = BAUX(:,:)
       DD_S(:,:,:) = DD(:,:,:)
       VPAR_S(:,:,:) = VPAR(:,:,:)
+      END
+
+
+      SUBROUTINE BORN_ONIA_SOFT_IMAG(P_IN,VECI)
+C     The imaginary parts of the cross vectors of BORN_ONIA_SOFT,
+C     at the Born momenta P_IN:
+C       VECI(:,K,H) = -2 Im{A^* T_K . Q_eff(CC') P^mu A(r')},
+C     with the sums, factors and signs of VEC(:,K,H), so that
+C     VEC + i VECI = -2 A^* T_K . Q_eff P^mu A(r'). After the sums
+C     over helicities and colours, VECI is zero (within rounding)
+C     unless the Born has parity-violating couplings (with four
+C     independent momenta: a Z in a 2 -> 3 process) or absorptive
+C     parts (widths, complex couplings). It multiplies the i pi of
+C     the massive-leg kernel of the virtual (ONIA_COULOMB_POLE,
+C     fks_onia_soft.f).
+      IMPLICIT NONE
+      INCLUDE 'born_onia.inc'
+      INTEGER    NB
+      PARAMETER (NB=%(nb)d)
+      REAL*8 P_IN(0:3,NB), VECI(0:3,NB,NPQ)
+      REAL*8 VEC(0:3,NB,NPQ), BAUX(NAUXMAX,NPQ), DD(0:3,0:3,NPAIRX)
+      COMPLEX*16 TEN(0:3,0:3,NPQ), VPAR(0:3,0:3,NPAIRX)
+      REAL*8 VECI_S(0:3,NB,NPQ)
+      COMMON /BORN_ONIA_SOFT_IM/ VECI_S
+      SAVE /BORN_ONIA_SOFT_IM/
+      CALL BORN_ONIA_SOFT(P_IN,VEC,TEN,BAUX,DD,VPAR)
+      VECI(:,:,:) = VECI_S(:,:,:)
       END
 
 

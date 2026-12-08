@@ -1691,6 +1691,95 @@ class TestOniaFixedOrder(unittest.TestCase):
                         standalone(stag, momenta)
                     self.assertAlmostEqual(baux / expected, 1., delta=1e-9, msg=(tag, label))
 
+    def test_onia_fo_coulomb_pole_identities(self):
+        """The imaginary parts VECI of the P-wave cross vectors (born_onia.f,
+        BORN_ONIA_SOFT_IMAG) and the i pi term T_C of the virtual's pole
+        (onia_coulomb_pole, fks_onia_soft.f) at Born points of
+        e+ e- > chi_c0 c c~ with the Z (a 2 -> 3 Born with parity-violating
+        couplings and the Z width: VECI /= 0) and of g g > chi_c0 c c~
+        (parity-conserving: VECI zero within rounding), at 20 GeV:
+        - colour conservation, sum_K VECI(K) = 0, and transversality,
+          P.VECI(K) = 0;
+        - VECI of the e+ e- Born a sizeable fraction of VEC, zero within
+          rounding for g g;
+        - T_C = -pi sum_k k.VECI(k)/(P.k) m_k^2 P^2/(v_k^3 (P.k)^2) over the
+          outgoing massive coloured legs k (c and c~), recomputed here from the
+          momenta and VECI.
+        Driver: tests/input_files/onia_fks/born_onia_identities.f."""
+        processes = {'ee': 'e+ e- > chic0(1|3P01) c c~ / h QED=2 QCD=2',
+                     'gg': 'g g > chic0(1|3P01) c c~ QED=0'}
+
+        def dot(a, b):
+            return a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3]
+
+        for tag, process in processes.items():
+            path = pjoin(self.tmpdir, 'out_' + tag)
+            lines = ['set automatic_html_opening False --no_save',
+                     'set notification_center False --no_save',
+                     'import model sm_onia-c_mass',
+                     'generate %s [real=QCD]' % process,
+                     'output %s' % path]
+            open(pjoin(self.tmpdir, 'cmd'), 'w').write('\n'.join(lines) + '\n')
+            interface = MGCmd.MasterCmd()
+            interface.no_notification()
+            interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
+            if tag == 'gg':
+                card = pjoin(path, 'Cards', 'run_card.dat')
+                text = open(card).read()
+                open(card, 'w').write(re.sub(r'^(\s*)\S+(\s*=\s*pdlabel\b)', r'\1nn23nlo\2',
+                                             text, flags=re.M))
+            open(pjoin(self.tmpdir, 'compile'), 'w').write(
+                'set automatic_html_opening False\ncompile FO -f\n')
+            subprocess.run([pjoin(path, 'bin', 'aMCatNLO'), pjoin(self.tmpdir, 'compile')],
+                           cwd=path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True)
+            pdir = glob.glob(pjoin(path, 'SubProcesses', 'P0_*'))[0]
+            shutil.copy(pjoin(_pickle_path, 'onia_fks', 'born_onia_identities.f'), pdir)
+            shutil.copy(pjoin(_pickle_path, 'onia_fks', 'born_onia_identities.mk'), pdir)
+            subprocess.run(['make', '-f', 'born_onia_identities.mk', 'born_onia_identities'],
+                           cwd=pdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True)
+            out = subprocess.run(['./born_onia_identities'], cwd=pdir, input='3 20\n',
+                                 capture_output=True, text=True).stdout
+            pts = []
+            for line in out.splitlines():
+                w = line.split()
+                if not w:
+                    continue
+                if w[0] == 'POINT':
+                    pts.append(dict(mom={}, vec={}, veci={}))
+                elif not pts:
+                    continue
+                elif w[0] in ('MOM', 'VEC', 'VECI'):
+                    pts[-1][w[0].lower()][int(w[1])] = [float(x) for x in w[2:6]]
+                elif w[0] == 'TC':
+                    pts[-1]['tc'] = float(w[1])
+            self.assertEqual(len(pts), 3, (tag, out[-2000:]))
+            for pt in pts:
+                onium = pt['mom'][3]
+                m2 = dot(onium, onium)
+                scale = max(abs(x) for v in pt['vec'].values() for x in v)
+                iscale = max(abs(x) for v in pt['veci'].values() for x in v)
+                expected, size = 0., 0.
+                for k in (4, 5):
+                    pk = pt['mom'][k]
+                    pkk = dot(onium, pk)
+                    mk2 = dot(pk, pk)
+                    v = math.sqrt(1. - mk2 * m2 / pkk ** 2)
+                    kernel = math.pi / pkk * mk2 * m2 / (v ** 3 * pkk ** 2)
+                    expected -= kernel * dot(pk, pt['veci'][k])
+                    size += kernel * abs(dot(pk, pt['vec'][k]))
+                if tag == 'gg':
+                    self.assertLess(iscale, 1e-12 * scale, pt['veci'])
+                    self.assertLess(abs(pt['tc']), 1e-10 * size)
+                    continue
+                self.assertGreater(iscale, 1e-4 * scale, pt['veci'])
+                for mu in range(4):
+                    self.assertLess(abs(sum(v[mu] for v in pt['veci'].values())), 1e-10 * iscale)
+                for v in pt['veci'].values():
+                    self.assertLess(abs(dot(onium, v)), 1e-8 * onium[0] * iscale)
+                self.assertAlmostEqual(pt['tc'] / expected, 1., delta=1e-8)
+
     def test_onia_fo_leptonium(self):
         """p p > ditauonium(3S1) at NLO: the light-quark form factor"""
         sig, err = self.run_fo('p p > tata(1|3S1) [QCD]', 3.554, ['req_acc_FO 0.01'])

@@ -9,7 +9,9 @@ c       BORN   born                 (sborn_frame, the FKS Born)
 c       INFO   ionium spin jtot naux mq mqb
 c       AUX    a label ceff baux
 c       VEC    k  v0 v1 v2 v3
+c       VECI   k  v0 v1 v2 v3       (imaginary parts, born_onia_soft_imag)
 c       TEN    mu  t(mu,0..3)       (real part)
+c       TC     tc                   (onia_coulomb_pole)
 c     The first P-wave quarkonium of born_onia.inc. Linked like
 c     test_soft_col_limits, from a P* directory of a compiled aMC@NLO output
 c     (born_onia_identities.mk). Input: the number of points and sqrt(shat)
@@ -43,6 +45,7 @@ c**************************************************************************
       integer ipair(2,npairx)
       character*2 label(nauxmax,npq)
       double precision ceff(nauxmax,npq),mq(npq),mqb(npq)
+      double precision veci(0:3,nexternal-1,npq),tc(npq)
 
       call setrun
       call setpara('param_card.dat')
@@ -86,6 +89,8 @@ c**************************************************************************
          call born_onia_soft(p_born,vec,ten,baux,dd,vpar)
          call born_onia_info(ionium,naux,spin,jtot,label,ceff,mq,mqb,
      &        ipair)
+         call born_onia_soft_imag(p_born,veci)
+         call onia_coulomb_pole(tc)
          write(*,'(a,i6)') ' POINT ',ipoint
          do k=1,nexternal-1
             write(*,'(a,i3,4(1x,es24.16))') ' MOM ',k,p_born(0:3,k)
@@ -100,9 +105,13 @@ c**************************************************************************
          do k=1,nexternal-1
             write(*,'(a,i3,4(1x,es24.16))') ' VEC ',k,vec(0:3,k,1)
          enddo
+         do k=1,nexternal-1
+            write(*,'(a,i3,4(1x,es24.16))') ' VECI ',k,veci(0:3,k,1)
+         enddo
          do mu=0,3
             write(*,'(a,i3,4(1x,es24.16))') ' TEN ',mu,
      &           (dble(ten(mu,i,1)),i=0,3)
          enddo
+         write(*,'(a,1x,es24.16)') ' TC ',tc(1)
       enddo
       end

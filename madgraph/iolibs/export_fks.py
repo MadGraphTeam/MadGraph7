@@ -3327,7 +3327,10 @@ As a result, the default card will not be tailored to the process generated.""")
         tensor sum_S' C_eff(S') M_J^{mu nu}(S') and -g_{mu nu} M_J^{mu nu}(S')
         per S', and per pair of P-wave quarkonia the dipole-dipole tensors of
         the cross and parallel classes, with the LDME and average factors of
-        the P-wave Born. Its amplitudes are those of the Born diagrams: the
+        the P-wave Born. BORN_ONIA_SOFT_IMAG returns the imaginary parts of
+        the cross vectors (non-zero for parity-violating or absorptive Borns),
+        for the i pi term of the virtual's pole (onia_coulomb_pole in
+        fks_onia_soft.f). Its amplitudes are those of the Born diagrams: the
         P-wave kernel, the kernels with one onium in a daughter (and the
         others in their own Fock states), and the kernels with the two onia
         of a pair in daughters (parallel class), with colour flows from the

@@ -13,7 +13,10 @@ c     and per pair IP = (H1, H2), mu of H1, nu of H2:
 c       DD(:,:,IP)   the dipole-dipole interference of the real emission
 c                    (cross class, eq. Mdipdip),
 c       VPAR(:,:,IP) the doubly-dipole-linked Born of the virtual
-c                    (parallel class, eq. MV).
+c                    (parallel class, eq. MV),
+c     and the imaginary parts VECI(:,K,H) of the cross vectors
+c     (BORN_ONIA_SOFT_IMAG), for the i pi term of the virtual's pole
+c     (onia_coulomb_pole).
 c**************************************************************************
 
       subroutine sbornsoft_onia(pp,xi_i_fks,y_ij_fks,wgt)
@@ -166,7 +169,8 @@ c     shat, Q_ES and xicut_used; (alpha_s/2 pi) times
 c
 c       sum_H { sum_K [E(K,P) K_mu/(P.K) - E_mu({1,2},{K,P})] VEC^mu(K,H)
 c               - [g_mu nu E(P,P)/P^2 + E_mu nu({2,2},{P,P})] TEN^{mu nu}(H)
-c               + 2/P^2 sum_S' C_eff(S') eta_SJ M(r_S') log(Q_ES^2/mu_N^2) }
+c               + 2/P^2 sum_S' C_eff(S') eta_SJ M(r_S') log(Q_ES^2/mu_N^2)
+c               - T_C(H) log(Q_ES^2/mu_N^2) }
 c     + sum_IP { Dbar_mu nu(P_1,P_2) DD^{mu nu}
 c               - 2/(M_1 M_2) [f1 g_mu nu + f2 v2_mu v1_nu] DD^{mu nu}
 c                 log(Q_ES^2/mu_N^2)
@@ -191,6 +195,16 @@ c     pole of Dbar) and parallel class (eq. CTparallel, which cancels the
 c     dipole-dipole pole of the virtual). mu_N = mu_nrqcd_ref_fixed, or by
 c     default the mean constituent mass (m_Q+m_Qbar)/2 of the quarkonium
 c     (M_1+M_2)/4 for a pair).
+c     T_C(H) is the i pi (Coulomb) term of the virtual's pole
+c     (onia_coulomb_pole: a P-wave quarkonium and a massive coloured leg
+c     both outgoing, with an absorptive or parity-violating Born); its
+c     MS-bar counterterm, the fourth line, cancels it. The operator that
+c     absorbs it is not an NRQCD operator of the quarkonium alone: it is
+c     off-diagonal (the P wave on one side of the cut, its S-wave
+c     daughter on the other), T-odd, and gauge-completed by a Wilson line
+c     along the velocity of the coloured leg (colour transfer, Nayak, Qiu
+c     and Sterman, arXiv:0707.2973). As for the eight-quark operators,
+c     its matrix element is set to zero at mu_N.
 c     There is no extra 1P1 term. The self term contracts the
 c     d-dimensional rank-2 eikonal integral (its angular average
 c     <n_i n_j> = delta_ij/(d-1)) with the 4-dimensional TEN: the
@@ -225,7 +239,7 @@ c**************************************************************************
       double precision t2(0:3,0:3),eik,contr,metric(0:3),onia_dot
       double precision mr,eta,mun2,ktot2,mm1,mm2,omega,f1,f2,f1i,f2i
       double precision k1(0:3),k2(0:3),v1l(0:3),v2l(0:3),dpole(0:3,0:3)
-      double precision dfin(0:3,0:3),x1d,x2d,lnmu
+      double precision dfin(0:3,0:3),x1d,x2d,lnmu,tc(npq)
       double complex x1p,x2p
       external onia_dot
       data metric /1d0,-1d0,-1d0,-1d0/
@@ -233,6 +247,7 @@ c**************************************************************************
       wgt=0d0
       call born_onia_soft(p_born,vec,ten,baux,dd,vpar)
       call born_onia_info(ionium,naux,spin,jtot,label,ceff,mq,mqb,ipair)
+      call onia_coulomb_pole(tc)
       contr=0d0
       do h=1,npq
          ir=ionium(h)
@@ -280,6 +295,8 @@ c the LDME counterterms
             contr=contr+2d0*ceff(a,h)/(mq(h)+mqb(h))**2*eta*mr
      &           *dlog(qes2/mun2)
          enddo
+c the counterterm of the i pi term of the virtual's pole (same mu_N)
+         contr=contr-tc(h)*dlog(qes2/mun2)
       enddo
 c the dipole-dipole terms of the pairs of P-wave quarkonia
       do ip=1,npair
@@ -366,12 +383,14 @@ c     belong in the virtual): the pole of the integrated self term,
 c     -2/(3 P^2) g_mu nu TEN^{mu nu}, and that of the LDME counterterm,
 c     2/P^2 sum_S' C_eff eta_SJ M(r_S'), cancel each other in bsv_onia and
 c     are left out, as are the cross-class poles (Dbar and its eight-quark
-c     counterterm). The iPi parts of the massive-leg kernel, left out as in
-c     appendix B, vanish after the spin and colour sums in
-c     parity-conserving processes. The last line is
-c     the dipole-dipole pole of the virtual (eq. Vdipdip), cancelled by
-c     the parallel eight-quark counterterm of bsv_onia. There is no double
-c     pole. Born momenta p_born.
+c     counterterm). The last line is the dipole-dipole pole of the
+c     virtual (eq. Vdipdip), cancelled by the parallel eight-quark
+c     counterterm of bsv_onia. To these adds sum_H T_C(H), the i pi of the
+c     massive-leg kernel (onia_coulomb_pole), cancelled by its
+c     counterterm in bsv_onia: zero after the spin and colour sums unless
+c     the Born has parity-violating couplings (2 -> 3 and more) or
+c     absorptive parts (widths). There is no double pole. Born momenta
+c     p_born.
 c**************************************************************************
       use fks_phase_space_data, only: p_born
       implicit none
@@ -391,7 +410,7 @@ c**************************************************************************
       double precision ponium(0:3),pk(0:3)
       double precision contr,metric(0:3),onia_dot,ktot2,pkk,mk2,v
       double precision mm1,mm2,omega,f1,f2,f1i,f2i,v1l(0:3)
-      double precision v2l(0:3)
+      double precision v2l(0:3),tc(npq)
       double complex x1p,x2p
       external onia_dot
       data metric /1d0,-1d0,-1d0,-1d0/
@@ -420,6 +439,9 @@ c the cross vectors
             endif
          enddo
       enddo
+c the i pi of the massive-leg kernel
+      call onia_coulomb_pole(tc)
+      contr=contr+sum(tc(1:npq))
 c the dipole-dipole pole of the virtual (parallel class)
       do ip=1,npair
          h1=ipair(1,ip)
@@ -451,5 +473,70 @@ c        outgoing particle); f1, f2 at the physical omega >= 1
      &        +f2*dble(x2p)-f2i*dimag(x2p))
       enddo
       single=g**2/(8d0*pi**2)*contr
+      return
+      end
+
+
+      subroutine onia_coulomb_pole(tc)
+c**************************************************************************
+c     The i pi (Coulomb) part of the massive-leg kernel of the P -> S
+c     term of the virtual's pole, per P-wave quarkonium H, in the
+c     normalisation of getpoles_onia (without g^2/(8 pi^2)). For a
+c     massive coloured Born leg k and the onium both outgoing (sigma = 1),
+c     W_c = W - i pi w/s (JHEP_2Pwave, eq. Wc), w = P.k/(M m_k),
+c     s = sqrt(w^2-1) = w v_k, so that w W_c' = w W' + i pi w/s^3 and the
+c     pole Re{[k.VEC + i k.VECI]/(P.k) w W_c'} has, beyond the real part
+c     of getpoles_onia,
+c
+c       T_C(H) = - pi sum_k k.VECI(k,H)/(P.k) m_k^2 P^2/(v_k^3 (P.k)^2)
+c
+c     (= 2 w f1i(w) k.VECI/(P.k), f1i of onia_f12). VECI is the
+c     imaginary part of the cross vectors (BORN_ONIA_SOFT_IMAG), zero
+c     after the spin and colour sums unless the Born is parity-violating
+c     (a Z in a 2 -> 3 process) or absorptive (widths, complex
+c     couplings). Massless legs have no such term (their
+c     i pi does not depend on the relative momentum), nor have incoming
+c     legs and decaying onia (sigma = 0). k is contracted as
+c     k_perp = k - (P.k/P^2) P, the same since P.VECI = 0, so that the
+c     rounding of VECI (parity-conserving Borns) is not enhanced near
+c     the threshold v_k -> 0. Born momenta p_born.
+c**************************************************************************
+      use fks_phase_space_data, only: p_born
+      implicit none
+      include "nexternal.inc"
+      include "born_onia.inc"
+      double precision tc(npq)
+      double precision pi
+      parameter (pi=3.1415926535897932385d0)
+      double precision veci(0:3,nexternal-1,npq)
+      integer ionium(npq),naux(npq),spin(npq),jtot(npq),ipair(2,npairx)
+      character*2 label(nauxmax,npq)
+      double precision ceff(nauxmax,npq),mq(npq),mqb(npq)
+      integer h,kb
+      double precision ponium(0:3),pk(0:3),kperp(0:3),ktot2,pkk,mk2,v2
+      double precision onia_dot
+      external onia_dot
+
+      call born_onia_soft_imag(p_born,veci)
+      call born_onia_info(ionium,naux,spin,jtot,label,ceff,mq,mqb,ipair)
+      do h=1,npq
+         tc(h)=0d0
+         if (ionium(h).le.nincoming) cycle
+         ponium(0:3)=p_born(0:3,ionium(h))
+         ktot2=onia_dot(ponium,ponium)
+         do kb=nincoming+1,nexternal-1
+            if (kb.eq.ionium(h)) cycle
+            if (all(veci(0:3,kb,h).eq.0d0)) cycle
+            pk(0:3)=p_born(0:3,kb)
+            mk2=onia_dot(pk,pk)
+            if (abs(mk2).lt.1d-8*pk(0)**2) cycle
+            pkk=onia_dot(ponium,pk)
+            v2=1d0-mk2*ktot2/pkk**2
+            if (v2.le.0d0) cycle
+            kperp(0:3)=pk(0:3)-pkk/ktot2*ponium(0:3)
+            tc(h)=tc(h)-pi*onia_dot(kperp,veci(0,kb,h))/pkk
+     &           *mk2*ktot2/(dsqrt(v2)**3*pkk**2)
+         enddo
+      enddo
       return
       end
