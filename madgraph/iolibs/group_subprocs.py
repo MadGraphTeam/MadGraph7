@@ -773,13 +773,20 @@ class DecayChainSubProcessGroup(SubProcessGroup):
         #  diagram_map (updated), len(mapping_diagrams)]
 
         group_assignments = []
-        
+
+        # The bound state of a leg is part of its key: the Fock states of one
+        # quark pair (Jpsi(1|3S11), Jpsi(1|3S18), etac(1|1S01)) have the same
+        # constituent ids but are in different subprocess groups
+        def onium_name(leg):
+            return str(leg['onium'].get('name')) \
+                   if 'onium' in leg and leg['onium'] else None
+
         for decay in process.get('decay_chains'):
             # Find decay group that has this decay in it
-            ids = [l.get('id') for l in decay.get('legs')]
+            ids = [(l.get('id'), onium_name(l)) for l in decay.get('legs')]
             decay_groups = [(i, group) for (i, group) in \
                            enumerate(self.get('decay_groups')) \
-                           if any([ids in [[l.get('id') for l in \
+                           if any([ids in [[(l.get('id'), onium_name(l)) for l in \
                                             a.get('process').get('legs')] \
                                            for a in g.get('amplitudes')] \
                                    for g in group.get('core_groups')])]
@@ -799,12 +806,13 @@ class DecayChainSubProcessGroup(SubProcessGroup):
 
         # Find core process group; the groups are split by gauge as well (an
         # output whose process lines are in two gauges, --gauge=FD): two lines
-        # with the same core process in two gauges have a group each
-        ids = [(l.get('id'),l.get('onshell')) for l in process.get('legs')]
+        # with the same core process in two gauges have a group each. The legs
+        # are keyed by their bound state too (two Fock states of one pair)
+        ids = [(l.get('id'),l.get('onshell'),onium_name(l)) for l in process.get('legs')]
         gauge = process.get_gauge()
         core_groups = [(i, group) for (i, group) in \
                       enumerate(self.get('core_groups')) \
-                      if [ids, gauge] in [[[(l.get('id'),l.get('onshell')) for l in \
+                      if [ids, gauge] in [[[(l.get('id'),l.get('onshell'),onium_name(l)) for l in \
                                   a.get('process').get('legs')],
                                   a.get('process').get_gauge()] \
                                  for a in group.get('amplitudes')] \

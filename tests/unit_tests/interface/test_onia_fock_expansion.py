@@ -55,6 +55,7 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         for p in self.processes('e+ e- > a > Bc+ Bc-(1|1S01) QED^2<=4'):
             self.assertEqual(p['required_s_channels'], [[22]])
             self.assertEqual(p['squared_orders'], {'QED': 4})
+            self.assertEqual(p['sqorders_types'], {'QED': '<='})
         for p in self.processes('e+ e- > Bc+ Bc-(1|1S01) $ z $$ h QCD=2'):
             self.assertEqual(p['forbidden_onsh_s_channels'], [23])
             self.assertEqual(p['forbidden_s_channels'], [25])
@@ -194,11 +195,19 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                           ('generate e+ e- > z a, z > Jpsi a', 'a decay chain'),
                           # a bare label with parentheses of its own
                           ('generate e+ e- > z a, (z > psi(2S) a)', 'a decay chain'),
+                          ('generate g g > etac g [treextree] g g > etac g',
+                           'an interference line (treextree)'),
                           ('check e+ e- > Bc+ Bc-(1|1S01)', "'check'")):
             with self.assertRaises(madgraph.InvalidCmd) as error:
                 self.cmd.exec_cmd(line)
             self.assertIn(why, str(error.exception))
             self.assertIn('give the Fock states explicitly', str(error.exception))
+            if line.startswith('generate'):
+                # refused before any combination is re-added
+                self.assertEqual(len(self.cmd._curr_amps), 0, line)
+        # one combination is fine in an interference line
+        self.cmd.exec_cmd('generate g g > etac(1|1S01) g [treextree] g g > etac(1|1S01) g')
+        self.assertEqual(len(self.cmd._curr_amps), 1)
         self.assertIn("e.g. 'z > psi(2|3S11) a' in place of 'z > psi(2S) a'",
                       self._refusal('generate e+ e- > z a, (z > psi(2S) a)'))
         # check gauge evaluates no bound state in a decay chain
@@ -243,6 +252,22 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertIn('[sqrvirt=QCD]', flat)
             self.assertIn('/tt~z', flat)
             self.assertIn('QED=0', flat)
+        # the real command: every combination is a loop-induced process with
+        # the line's restrictions (onia_decay, where onia are LO only, refuses
+        # it and leaves nothing behind)
+        del cmd.do_add
+        cmd.exec_cmd('generate g g > Bc+ Bc-(1|1S01) / t t~ z QED=0 [sqrvirt=QCD]')
+        self.assertEqual(len(cmd._curr_amps), 4)
+        names = set()
+        for amp in cmd._curr_amps:
+            proc = amp['process']
+            self.assertEqual(set(proc['forbidden_particles']), set([6, 23]))
+            self.assertEqual(proc['perturbation_couplings'], ['QCD'])
+            self.assertFalse(proc['has_born'])
+            self.assertEqual(proc['orders'], {'QED': 0})
+            self.assertTrue(amp['loop_diagrams'])
+            names.add(proc['legs'][2]['onium']['name'])
+        self.assertEqual(len(names), 4, names)
         # an interference line takes one combination only
         import madgraph
         with self.assertRaises(madgraph.InvalidCmd) as error:
@@ -314,3 +339,133 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         self.assertEqual(sorted(sorted(set(name for _, name in onia(me))) for me in mes),
                          [['Jpsi(1|3S11)'], ['Jpsi(1|3S11)', 'etac(1|1S01)'],
                           ['Jpsi(1|3S11)', 'etac(1|1S01)'], ['etac(1|1S01)']])
+
+    def test_grouped_decay_chains_of_fock_states(self):
+        """madevent's subprocess groups of decay chains: two Fock states of
+        one quark pair in the core process are two groups, each with its own
+        bound state (assign_group_to_decay_process keys the legs by their
+        bound state too; with the constituent ids alone, both groups matched
+        and 'output madevent' stopped on an AssertionError)"""
+        import madgraph.iolibs.group_subprocs as group_subprocs
+        import madgraph.core.diagram_generation as diagram_generation
+        self.cmd.exec_cmd('generate g g > Jpsi(1|3S11) z, z > mu+ mu-')
+        self.cmd.exec_cmd('add process g g > Jpsi(1|3S18) z, z > mu+ mu-')
+        dc_amps = diagram_generation.DecayChainAmplitudeList(self.cmd._curr_amps)
+        groups = group_subprocs.DecayChainSubProcessGroup.group_amplitudes(
+                       dc_amps, 'madevent').generate_helas_decay_chain_subproc_groups()
+        onia = sorted(sorted(set(wf.get('onium').get('name')
+                                 for wf in me.get_external_wavefunctions()
+                                 if wf.get('onium')))
+                      for g in groups for me in g.get('matrix_elements'))
+        self.assertEqual(onia, [['Jpsi(1|3S11)'], ['Jpsi(1|3S18)']])
+
+    def test_onium_in_a_decay_is_refused_at_output(self):
+        """A bound state made in a decay of a decay chain is refused by
+        'output' before anything is written (the outputs read bound states
+        from the core process only: madevent stopped on a TypeError, and
+        standalone_fortran on a FlavorTagError or with unchecked code); one in
+        the core process, with decays of its elementary particles, is
+        written. A decay chain cannot decay a bound state, nor a particle of
+        the flavour of a constituent (the decay would act on the constituent
+        too)"""
+        import os
+        import tempfile
+        import madgraph
+        tmp = tempfile.mkdtemp(prefix='onia_dc_')
+        try:
+            self.cmd.exec_cmd('generate e+ e- > z, z > Jpsi(1|3S11) a')
+            out = os.path.join(tmp, 'refused')
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                self.cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            self.assertIn("a decay of a decay chain ('z > Jpsi(1|3S11) a')",
+                          str(error.exception))
+            self.assertFalse(os.path.exists(out))
+            self.cmd.exec_cmd('generate e+ e- > Jpsi(1|3S11) z, z > mu+ mu-')
+            out = os.path.join(tmp, 'written')
+            self.cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            self.assertTrue(any(d.startswith('P') for d in
+                                os.listdir(os.path.join(out, 'SubProcesses'))))
+            # a refused ungrouped madevent output keeps the existing directory
+            out = os.path.join(tmp, 'kept')
+            os.makedirs(os.path.join(out, 'keep'))
+            # (setting it clears the generated processes: before generate)
+            self.cmd.exec_cmd('set group_subprocesses False')
+            try:
+                self.cmd.exec_cmd('generate z > Jpsi(1|3S11) a')
+                with self.assertRaises(madgraph.InvalidCmd) as error:
+                    self.cmd.exec_cmd('output madevent %s -f' % out)
+            finally:
+                self.cmd.exec_cmd('set group_subprocesses Auto')
+            self.assertIn('need grouped subprocesses', str(error.exception))
+            self.assertTrue(os.path.isdir(os.path.join(out, 'keep')))
+        finally:
+            import shutil
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_optimize_of_onium_decays(self):
+        """--optimize (1 > N: skip final states heavier than the decaying
+        particle) counts a decaying bound state as its two constituents, at
+        m1 + m2. It took the mass of one constituent and subtracted the
+        other's: every onium decay had no diagram"""
+        self.cmd.exec_cmd('generate etac(1|1S01) > g g --optimize')
+        self.assertEqual(len(self.cmd._curr_amps), 1)
+        self.cmd.exec_cmd('generate Jpsi > g g g --optimize')
+        self.assertEqual(len(self.cmd._curr_amps), 6)
+        # a final state heavier than m1 + m2 is still skipped
+        with self.assertRaises(Exception) as error:
+            self.cmd.exec_cmd('generate etac(1|1S01) > b b~ --optimize')
+        self.assertIn('No amplitudes generated', str(error.exception))
+
+    def test_errors_of_bound_state_lines(self):
+        """A '>' glued to the next particle after a required s-channel is the
+        usual unknown-particle error (the re-added line crashed in
+        parts.index('>')); a process definition in an error message names its
+        bound states, not their constituents (ProcessDefinition.nice_string)"""
+        import madgraph
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            self.cmd.exec_cmd('generate e+ e- > a >Bc+ Bc-')
+        self.assertIn('No particle >bc+', str(error.exception))
+        with self.assertRaises(Exception) as error:
+            self.cmd.exec_cmd('generate e+ e- > Jpsi(1|3S11) QCD=0 QED=0')
+        self.assertIn('e+ e- > Jpsi(1|3S11) QCD=0 QED=0', str(error.exception))
+
+    def test_decays_refused_in_decay_chains(self):
+        """In a decay chain, a bound state cannot decay (it said 'exactly one
+        incoming particle'), and a particle of the flavour of a constituent of
+        a bound state cannot either: the decay applied to the constituent too
+        ('Odd number of quarkonia constituents' at output)"""
+        import madgraph
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            self.cmd.exec_cmd('generate g g > Jpsi(1|3S11) g, Jpsi(1|3S11) > mu+ mu-')
+        self.assertIn('A bound state (Jpsi(1|3S11)) cannot decay in a decay chain',
+                      str(error.exception))
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model sm_onia-lepton_masses')
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('generate e+ e- > tata(1|1S0) ta+ ta-, ta+ > e+ ve vt~')
+        self.assertIn('The decay of ta+ would also apply to the ta+ of a bound state',
+                      str(error.exception))
+        self.assertEqual(len(cmd._curr_amps), 0)
+
+    def test_multiparticles_after_the_flavours_are_unmerged(self):
+        """The first bound state reloads the model without flavour grouping:
+        the multiparticles keep their flavours, not the merged particles the
+        reloaded model has no more ('etac > all all', and then every line
+        using 'all', stopped on an AttributeError)"""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model sm_onia-c_mass')
+        if not cmd._curr_model.get('merged_particles'):
+            self.skipTest('no flavour grouping in this setup')
+        cmd.exec_cmd('define myq = u d~ g')
+        cmd.exec_cmd('generate etac(1|1S01) > all all')
+        self.assertFalse(cmd._curr_model.get('merged_particles'))
+        known = set(cmd._curr_model.get('particle_dict').keys())
+        for name, ids in cmd._multiparticles.items():
+            self.assertTrue(set(ids) <= known, (name, ids))
+        self.assertEqual(sorted(cmd._multiparticles['myq']), [-1, 2, 21])
+        cmd.exec_cmd('generate z > all all')
+        self.assertTrue(len(cmd._curr_amps) > 0)

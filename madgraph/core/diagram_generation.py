@@ -2344,12 +2344,39 @@ class DecayChainAmplitude(Amplitude):
                 process.set('decay_chains', base_objects.ProcessList())
                 self['amplitudes'][0].set('process', process)
 
+            # the constituents of the bound states of this process: a decay
+            # applies to every final-state particle of its PDG code
+            # (MultiLeg of a ProcessDefinition, or Leg of a Process)
+            def leg_ids(leg):
+                return leg.get('ids') if 'ids' in leg else [leg.get('id')]
+            constituents = set()
+            for leg in argument.get('legs'):
+                if leg.get('state') and leg.get('onium'):
+                    constituents.update(leg_ids(leg))
             for process in argument.get('decay_chains'):
                 if process.get('perturbation_couplings'):
                     raise MadGraph5Error("Decay processes can not be perturbed")
                 process.set('overall_orders', argument.get('overall_orders'))
                 if not process.get('is_decay_chain'):
                     process.set('is_decay_chain',True)
+                initial = [leg for leg in process.get('legs') if not leg.get('state')]
+                onia = [leg.get('onium').get('name') for leg in initial
+                        if leg.get('onium')]
+                if onia:
+                    raise InvalidCmd("A bound state (%s) cannot decay in a decay "
+                          "chain: decay it with MadSpin (e.g. 'decay Jpsi > mu+ mu-'), "
+                          "or generate its decay on its own (e.g. 'Jpsi(1|3S11) > "
+                          "mu+ mu-')." % onia[0])
+                decaying = set(leg_ids(initial[0])) & constituents if \
+                           len(initial) == 1 else set()
+                if decaying:
+                    model = argument.get('model')
+                    name = model.get_particle(decaying.pop()).get_name()
+                    raise InvalidCmd("The decay of %s would also apply to the %s "
+                          "of a bound state of the process (a decay acts on every "
+                          "particle of its PDG code), which a decay chain does not "
+                          "support: write the decay products in the final state "
+                          "instead." % (name, name))
                 if not process.get_ninitial() == 1:
                     raise InvalidCmd("Decay chain process must have exactly one" + \
                           " incoming particle")
@@ -2845,11 +2872,22 @@ class MultiProcess(base_objects.PhysicsObject):
 
                 # If allowed check mass validity [assume 1->N]
                 if use_numerical:
-                    # check that final state has lower mass than initial state
-                    initial_mass = abs(model['parameter_dict'][model.get_particle(legs[0].get('id')).get('mass')])
+                    # check that final state has lower mass than initial state.
+                    # A decaying bound state is its two constituents (the
+                    # first two legs), at m1 + m2: the mass the matrix element
+                    # gives it at LO in v (legs[1] is no final-state particle)
+                    ninitial = 1
+                    if len(legs) > 2 and legs[0].get('onium') and \
+                           legs[1].get('onium') and not legs[1].get('state') and \
+                           legs[0].get('onium').get('index') == \
+                                              legs[1].get('onium').get('index'):
+                        ninitial = 2
+                    initial_mass = sum(abs(model['parameter_dict'][model.get_particle(
+                                                    leg.get('id')).get('mass')])
+                                       for leg in legs[:ninitial])
                     if initial_mass == 0:
                          continue
-                    for leg in legs[1:]:
+                    for leg in legs[ninitial:]:
                         m = model['parameter_dict'][model.get_particle(leg.get('id')).get('mass')]
                         initial_mass -= abs(m)
                     if initial_mass.real <= 0:

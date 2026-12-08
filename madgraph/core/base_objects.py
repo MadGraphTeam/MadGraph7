@@ -4939,7 +4939,10 @@ for that coupling to be this maximal one. '''%(k,self.get('sqorders_types')[k],
         of process id and legs is being done, using compare_for_sort,
         and of the bound states (onium_signature): two Fock states of the
         same constituents are two processes. Before, LoopInterface.do_add
-        dropped all but the first one as 'Already in processes'."""
+        dropped all but the first one as 'Already in processes', and in decay
+        chains the dedupe of the decay combinations (HelasDecayChainProcess)
+        kept only one of the Fock states (e+ e- > z z z, z > Jpsi(1|3S11) a,
+        z > etac(1|1S01) a gave the JJJ combination only)."""
 
         if not isinstance(other, Process):
             return False

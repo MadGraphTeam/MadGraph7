@@ -10055,6 +10055,29 @@ This implies that with decay chains:
                 continue
         return False
 
+    def onium_in_decay_chain(self):
+        """The first process of a decay of a decay chain (not of its core
+        process) with a bound state, or None. The exporters place bound states
+        in the core process only (onia pairs, helicities and projectors are
+        read from its legs): such a decay fails in every output."""
+
+        def search(chain):
+            for decay in chain.get('decay_chains'):
+                for amp in decay.get('amplitudes'):
+                    if any(leg.get('onium') for leg in amp.get('process').get('legs')):
+                        return amp.get('process')
+                found = search(decay)
+                if found:
+                    return found
+            return None
+
+        for amp in self._curr_amps or []:
+            if isinstance(amp, diagram_generation.DecayChainAmplitude):
+                found = search(amp)
+                if found:
+                    return found
+        return None
+
     def get_rge_parameters_used(self):
         """Parameters evolved by the RGE of the model (running.py, aS excluded)
         on which a coupling of the generated diagrams depends."""
@@ -10161,12 +10184,29 @@ This implies that with decay chains:
         saved_multiparticles = copy.deepcopy(self._multiparticles)
         saved_fockstates = list(self._fockstates)
         saved_boundstates = dict(self._boundstates)
+        merged = dict(self._curr_model.get('merged_particles'))
         # the import resets the generate line, which output needs for the
         # proc card (procdef_mg5.dat)
         saved_generate_info = self._generate_info
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
+        # the multiparticles hold the merged particles (81: the flavours
+        # [1, 2, 3], -81 their antiparticles), which the reloaded model has no
+        # more: each becomes its flavours ('all', 'p', 'j', 'l+', ... and the
+        # user's own definitions; a line such as 'etac > all all' stopped on
+        # an unknown particle, and so did every later line using them)
+        def unmerged(ids):
+            out = []
+            for pdg in ids:
+                flavours = merged.get(abs(pdg))
+                for one in ([pdg] if flavours is None else
+                            [f if pdg > 0 else -f for f in flavours]):
+                    if one not in out:
+                        out.append(one)
+            return out
+        for name, ids in saved_multiparticles.items():
+            saved_multiparticles[name] = unmerged(ids)
         self._multiparticles = saved_multiparticles
         self._fockstates = saved_fockstates
         self._boundstates = saved_boundstates
@@ -14696,6 +14736,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self._export_plugin = None
         self.check_output(args)
 
+        # a bound state in a decay of a decay chain: the core process only
+        # may have one (with decays of its elementary particles)
+        onium_decay = self._export_format != 'aloha' and self.onium_in_decay_chain()
+        if onium_decay:
+            raise self.InvalidCmd("A bound state in a decay of a decay chain ('%s') "
+                    "cannot be written out: the outputs place bound states in the "
+                    "core process only, whose elementary particles may decay "
+                    "('p p > Jpsi(1|3S11) z, z > mu+ mu-'). Generate the process "
+                    "without the decay chain, with the decaying particle as a required "
+                    "s-channel ('e+ e- > z > Jpsi(1|3S11) a'), or the decay on its own "
+                    "('z > Jpsi(1|3S11) a'); a bound state decays with MadSpin "
+                    "('decay Jpsi > mu+ mu-')."
+                    % onium_decay.nice_string(print_weighted=False, prefix=False).strip())
+
         if self._export_format not in self._onia_formats + ['aloha'] and \
                 self.has_onium_amplitude():
             raise self.InvalidCmd("Bound states (onia) can only be written out "
@@ -14915,6 +14969,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         "return |A_left + A_right|^2): use one of %s."
                         % (format, ', '.join(
                                diagram_generation.TREE_INTERFERENCE_FORMATS)))
+
+        # Only the grouped madevent exporter writes the onium files: refuse
+        # 'set group_subprocesses False' here, before an existing directory
+        # is cleaned (the check after the choice of grouping below came after
+        # 'output madevent DIR -f' had deleted DIR)
+        if self.options['group_subprocesses'] is False and \
+           self._export_format == 'madevent' and self.has_onium_amplitude():
+            raise self.InvalidCmd("Bound states (onia) need grouped subprocesses "
+                "with 'output madevent': set group_subprocesses to Auto or True.")
 
         # check: never write into the current directory itself (e.g. 'output
         # matrix auto', for the formats without an automatic directory name),
