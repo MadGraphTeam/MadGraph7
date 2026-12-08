@@ -148,8 +148,16 @@ of rank 7:
   MadGraph's own bridge, up to seven propagators and rank 7; e4f03f1
   contains TIRust PR #71, 654045f). It serves `e+ e- > chic0 hc`,
   `g g > chic0 chic0` and `u u~ > chic0 Jpsi(1|3P08)`: the three acceptance
-  tests below pass on it. The processes with a jet (rank-7 pentagons) were
-  checked on da7902b with the bridge patch v16 (below), not yet on the pin.
+  tests below pass on it. The bridge also serves the heptagons (N = 7) and
+  the rank-7 pentagons of the processes with a jet, but MadLoop's
+  `DETECT_TIRUST`
+  (`Template/loop_material/StandAlone/SubProcesses/MadLoopCommons.inc`)
+  still admits only N, rank <= 6. So on the pin these processes stop at the
+  first heptagon with "No dp loop library can deal with this integral".
+  With `DETECT_TIRUST` widened by hand in the output, as for the checks on
+  da7902b with the bridge patch v16 (below), the pin serves
+  `u u~ > chic0 chic0 g` at 20 GeV (two points: return code 213, poles to
+  2e-8). Widening the template is with the MadLoop+TIRust interface session.
 - **With the earlier pin 6ba4b53** (2026-11-27 to 2026-12-08), whose bridge
   refused loops with more than six propagators or rank above 6, the three
   acceptance tests passed and the processes with a jet were not served. With
@@ -778,6 +786,8 @@ at a time. The pieces are:
   time. This needs TIRust's check pass to shift extended inputs at their own
   precision (bridge v2); with the earlier bridge, whose shift is 2^-52, the
   gain is about one digit. Details in `research/pwave_stability/README.md`.
+  On the pin e4f03f1, one P-wave bound state with a jet at high energy needs
+  the switch: with it off, TIRust refuses most points (Status, below).
 
 Status:
 - At zero relative momentum, TIRust 48958d1 (part of huashengshao/TIRust PR #56,
@@ -806,10 +816,23 @@ Status:
   those of 48958d1 and 370b632: at 1 TeV MadLoop's stability test sent 75%
   of the `u u~ > chic0 g` points and 40% of the `g g > chic0 g` points to
   quadruple precision. TIRust's relation tiers (PR #56), which the bridge v16
-  of the pin e4f03f1 enables for raised powers, brought every point below the
-  threshold on scratch builds with the bridge patch (stability profiles in
-  `docs/benchmarkfolder/benchmark.pdf`); the profiles were not rerun on the
-  pin.
+  enables for raised powers, brought every point below the threshold on
+  da7902b with the bridge patch v16 (stability profiles in
+  `docs/benchmarkfolder/benchmark.pdf`).
+- **Known issue of the pin e4f03f1.** With `#PWaveExtendedPrecision .FALSE.`
+  (the default), TIRust e4f03f1 refuses most of these points at 1 TeV, in
+  double and in quadruple precision. These are dotted pentagons in DP, and
+  unit-power triangles to pentagons in QP whose lines carry P/2 ("the
+  denominator identity ... holds only to ..."). In the 2000-point profiles at
+  1 TeV, 1154 `u u~ > chic0 g` points and 1212 `g g > chic0 g` points are
+  unstable. da7902b refused none; on 6ba4b53 most of them went to the QP
+  rescue, which e4f03f1 refuses too (21 of 24 points checked). At 20 GeV no
+  point is refused. With the switch on, the 24 checked points at 1 TeV are
+  all served, with the values of da7902b. Traces and profiles:
+  `references/tirust_traces/pwave_jet_pin_e4f03f1/` (in the onia_loop
+  workspace, outside the repository).
+  The TIRust fix is scheduled; until then, switch it on for one P-wave state
+  with a jet at high energy.
 - `docs/benchmarkfolder/research/pwave_fd/` checks the derivative, doubled
   lines included, against finite differences at a relative momentum
   `q0 != 0`.

@@ -155,9 +155,15 @@ ANNOUNCEMENT:
        poles). The warning that 'generate' gave for them in the meantime is removed
        (loop_onia.unequal_mass_onia_warning stays as a no-op for onia_fks's FKS branch).
        The bridge v16 also serves loops of up to seven propagators and rank 7 (TIRust PR
-       #71: two P waves with a jet), returns the low words of raised-power results and
+       #71: two P waves with a jet), but MadLoop's DETECT_TIRUST still admits N, rank <= 6,
+       so it does not use them yet. It returns the low words of raised-power results and
        takes extended (hi + lo) inputs, so outputs with one P-wave bound state now carry
        the code of #PWaveExtendedPrecision (off by default).
+       Known issue on this pin: with #PWaveExtendedPrecision off, TIRust e4f03f1 refuses
+       most points of one P-wave bound state with a jet at high energy, in double and in
+       quadruple precision (u u~ > chic0(1|3P01) g at 1 TeV: 1154 of 2000 points unstable;
+       20 GeV is not affected). With the switch on, the 24 points checked at 1 TeV are
+       all served. Reported to TIRust; switch it on for these processes until the fix.
    HS: Bug fix: on a TIRust installation with extended inputs (the pin e4f03f1), an output
        with one P-wave bound state did not compile: the module of its dual arrays (PW_DUAL
        in polynomial.f) declared the EP arrays of #PWaveExtendedPrecision with the kind EPK
