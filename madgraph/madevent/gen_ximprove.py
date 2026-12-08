@@ -1607,10 +1607,15 @@ class gen_ximprove_v4(gen_ximprove):
           all the channels (raised where it costs the fewest additional points).
         A channel left with fewer events than its share gets additional refine
         jobs, pooled with its events (one unit per job), until its share is
-        reached or ow_max_rounds is exhausted. Events are never discarded for
-        their weight: the large weights stay in the pool. A topped-up channel
-        keeps its first-pass cross-section (ow_keep_first_pass): whether it gets
-        top-up jobs depends on that estimate, so pooling the estimates is biased."""
+        reached or overweight_limit_max_rounds (default ow_max_rounds) is
+        exhausted. Events are never discarded for their weight: the large weights
+        stay in the pool. A topped-up channel keeps its first-pass cross-section
+        (ow_keep_first_pass): whether it gets top-up jobs depends on that
+        estimate, so pooling the estimates is biased.
+        With overweight_limit_max_rounds = 0 no top-up job is run: the budget is
+        met by raising the maximum weights only, which is unbiased for every
+        observable (the sample does not depend on its own outcome), at the price
+        of fewer events than requested in the channels whose maximum rose."""
 
         trunc = self.run_card['max_overweight_truncation']
         if trunc <= 0:
@@ -1619,6 +1624,8 @@ class gen_ximprove_v4(gen_ximprove):
         if not hasattr(self, 'ow_channels'):
             return # not an event generation (refine for a precision)
         mode = self.run_card['overweight_limit_mode']
+        max_rounds = max(0, int(self.run_card.get('overweight_limit_max_rounds',
+                                                  self.ow_max_rounds)))
         channels = list(self.ow_collect_channels().values())
         if not channels:
             return
@@ -1641,7 +1648,7 @@ class gen_ximprove_v4(gen_ximprove):
         start = time.time()
         nb_jobs = 0
         active = channels
-        for round in range(self.ow_max_rounds + 1):
+        for round in range(max_rounds + 1):
             # the channels' events (and those of their new jobs) under the budget;
             # in channel mode, only the channels with new jobs can change
             if mode == 'process':
@@ -1672,7 +1679,7 @@ class gen_ximprove_v4(gen_ximprove):
             # the others' unit, the event combination would raise the common maximum
             short = [e for e in channels if e['nunwgt'] <
                      (self.ow_short_margin if e['raised'] else 1.) * e['share']]
-            if not short or round == self.ow_max_rounds:
+            if not short or round == max_rounds:
                 break
             jobs = []
             for e in short:
@@ -1706,9 +1713,11 @@ class gen_ximprove_v4(gen_ximprove):
             shutil.rmtree(pjoin(e['gdir'], 'ow_grid'), ignore_errors=True)
         open(ow_marker_path(self.me_dir, getattr(self, 'readonly', False)), 'w').close()
         if still:
-            logger.warning('enforce_overweight_limit: %i channel(s) still below their share of '
-                           'events after %i rounds (%s): fewer events than requested may be '
-                           'generated', len(still), self.ow_max_rounds,
+            logger.warning('enforce_overweight_limit: %i channel(s) below their share of '
+                           'events %s (%s): fewer events than requested may be generated',
+                           len(still),
+                           'after %i rounds' % max_rounds if max_rounds else
+                           '(overweight_limit_max_rounds = 0: no top-up job)',
                            ', '.join('%s/%s %i/%i' % (e['P'], e['G'], e['nunwgt'], e['share'])
                                      for e in still[:5]))
 

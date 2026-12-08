@@ -332,6 +332,57 @@ class TestEnforceOverweightLimit(unittest.TestCase):
     def test_first_pass_kept_process(self):
         self.check_first_pass_kept('process')
 
+    def check_no_top_up(self, mode):
+        # overweight_limit_max_rounds = 0: the budget is met by raising the maximum
+        # only. No job, the first pass untouched (same estimate, points and error),
+        # the 30-unit event kept, G2 left short of its share (warned)
+        x = self.make_ximprove({'max_overweight_truncation': 0.001,
+                                'overweight_limit_min_events': -1,
+                                'overweight_limit_mode': mode,
+                                'overweight_limit_max_rounds': 0})
+        with self.assertLogs('madgraph.madevent.gen_ximprove', 'WARNING') as logs:
+            x.enforce_overweight_limit()
+        self.assertEqual(self.jobs, [])
+        entries = dict((k[1], e) for k, e in x.ow_channels.items())
+        self.assertFalse(entries['G2'].get('topped_up'))
+        self.assertTrue(entries['G2']['raised'])
+        self.assertFalse(entries['G1']['raised'])
+        r = sum_html.OneResult('G2')
+        r.read_results(os.path.join(self.pdir, 'G2', 'results.dat'))
+        self.assertAlmostEqual(r.axsec, 1., 14)
+        self.assertAlmostEqual(r.xerru, 0.01, 14)
+        self.assertEqual(r.nevents, 6600)
+        w = combine_runs.read_abs_weights(os.path.join(self.pdir, 'G2', 'events.lhe'))
+        self.assertEqual(len(w), r.nunwgt)
+        self.assertLess(r.nunwgt, entries['G2']['share'])
+        m = min(w)
+        self.assertAlmostEqual(m / r.maxwgt, 1., 6)
+        # the large event is kept with its own weight, within the budget
+        self.assertAlmostEqual(max(w) * 689, 30., 4)
+        above = sum(v for v in w if v > m * (1 + 1e-6))
+        if mode == 'channel':
+            self.assertLessEqual(above, 0.001 * entries['G2']['n_budget'] * m * (1 + 1e-6))
+        else:
+            self.assertLessEqual(above, 0.001 * 2. * (1 + 1e-6))
+        self.assertTrue(os.path.exists(gen_ximprove.ow_marker_path(self.me_dir)))
+        self.assertTrue(any('no top-up job' in l and 'G2' in l for l in logs.output))
+        # G1 untouched: its 660 clean unit events
+        self.assertEqual(len(combine_runs.read_abs_weights(
+            os.path.join(self.pdir, 'G1', 'events.lhe'))), 660)
+
+    def test_no_top_up(self):
+        self.check_no_top_up('channel')
+
+    def test_no_top_up_process(self):
+        self.check_no_top_up('process')
+
+    def test_max_rounds_default(self):
+        # the run card default keeps the top-up rounds of ow_max_rounds
+        import madgraph.various.banner as banner_mod
+        card = banner_mod.RunCardLO()
+        self.assertEqual(card['overweight_limit_max_rounds'],
+                         gen_ximprove.gen_ximprove_v4.ow_max_rounds)
+
     def test_not_event_generation(self):
         # refine for a precision: no channel bookkeeping, nothing to do
         x = self.make_ximprove({'max_overweight_truncation': 0.001,
