@@ -771,13 +771,20 @@ class DecayChainSubProcessGroup(SubProcessGroup):
         #  diagram_map (updated), len(mapping_diagrams)]
 
         group_assignments = []
-        
+
+        # The bound state of a leg is part of its key: the Fock states of one
+        # quark pair (Jpsi(1|3S11), Jpsi(1|3S18), etac(1|1S01)) have the same
+        # constituent ids but are in different subprocess groups
+        def onium_name(leg):
+            return str(leg['onium'].get('name')) \
+                   if 'onium' in leg and leg['onium'] else None
+
         for decay in process.get('decay_chains'):
             # Find decay group that has this decay in it
-            ids = [l.get('id') for l in decay.get('legs')]
+            ids = [(l.get('id'), onium_name(l)) for l in decay.get('legs')]
             decay_groups = [(i, group) for (i, group) in \
                            enumerate(self.get('decay_groups')) \
-                           if any([ids in [[l.get('id') for l in \
+                           if any([ids in [[(l.get('id'), onium_name(l)) for l in \
                                             a.get('process').get('legs')] \
                                            for a in g.get('amplitudes')] \
                                    for g in group.get('core_groups')])]
@@ -796,10 +803,10 @@ class DecayChainSubProcessGroup(SubProcessGroup):
         # Now calculate the corresponding properties for process
 
         # Find core process group
-        ids = [(l.get('id'),l.get('onshell')) for l in process.get('legs')]
+        ids = [(l.get('id'),l.get('onshell'),onium_name(l)) for l in process.get('legs')]
         core_groups = [(i, group) for (i, group) in \
                       enumerate(self.get('core_groups')) \
-                      if ids in [[(l.get('id'),l.get('onshell')) for l in \
+                      if ids in [[(l.get('id'),l.get('onshell'),onium_name(l)) for l in \
                                   a.get('process').get('legs')] \
                                  for a in group.get('amplitudes')] \
                        and process.get('id') == group.get('number')]

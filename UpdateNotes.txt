@@ -285,6 +285,48 @@ ANNOUNCEMENT:
          did not compile: the Coulomb LDME took alpha from the photon coupling GC_3, which
          is declared only when an amplitude uses it. It now uses GAL(1), the QED coupling
          that every output declares.
+       - Bug fix (from onia_fks): a bare onium label (Bc+, Jpsi, psi(2S)) expanded into its
+         Fock states kept the restrictions of the line only in its last combination of Fock
+         states: the others were re-added without '/', '$', '$$', the required s-channels
+         and '@N', with squared orders turned into amplitude orders and the bracket dropped
+         (e.g. "e+ e- > Bc+ Bc-(1|1S01) / z h": three of the four combinations without
+         '/ z h'). Each combination now keeps all the line had besides its particles, and
+         the options of add process (--optimize, ...). A decay chain, an interference line
+         and 'check' cannot be re-added combination by combination: there a bare label with
+         more than one combination is an error that spells out the explicit Fock states to
+         use. Explicit Fock states now work in decay chains ("e+ e- > Jpsi(1|3S11) z, z >
+         mu+ mu-": the ')' of the label ended the decay group), and [amplicol] refuses bound
+         states (it would have computed open c c~).
+       - With Fock states in decay chains (from onia_loop): the Fock states of one quark
+         pair are distinct processes and matrix elements (Process.onium_signature; the legs
+         of the base amplitude of a decay chain carry no onium). Without this, "u u~ > z a,
+         z > Jpsi(1|3S11) a, z > etac(1|1S01) a" would drop the etac decay, and "e+ e- > z h,
+         z > Jpsi(1|3S11) a, h > etac(1|1S01) a" and the same with Jpsi and etac swapped
+         would be one matrix element (which decay makes which bound state is part of the
+         process). The decays of identical particles into Fock states of one quark pair
+         ("e+ e- > z z z, z > Jpsi(1|3S11) a, z > etac(1|1S01) a") are one process per
+         combination (JJJ, JJe, Jee, eee), not one per order. Process definitions print
+         their bound states (error messages named the free constituent quarks).
+         Two Fock states of one quark pair in the core process of decay chains ("p p >
+         Jpsi(1|3S11) z, z > mu+ mu-" and the same with Jpsi(1|3S18)) are two madevent
+         subprocess groups: the groups of decay chains are found by the bound states of
+         the legs too (with the ids alone both matched, an AssertionError). A bound state
+         made in a decay of a decay chain ("e+ e- > z, z > Jpsi(1|3S11) a") is refused by
+         'output', which does not support it (the outputs read bound states from the core
+         process only): generate "e+ e- > z > Jpsi(1|3S11) a" or "z > Jpsi(1|3S11) a"
+         instead. A bound state cannot decay in a decay chain (MadSpin decays it), nor can
+         a particle of the flavour of a constituent ("e+ e- > tata(1|1S0) ta+ ta-, ta+ >
+         e+ ve vt~": the decay acted on the constituent too).
+       - Bug fix: the first bound state of a session reloads the model without flavour
+         grouping, but kept the multiparticles of the grouped model: 'all', 'p', 'l+', ...
+         held merged particles the reloaded model does not have, so "generate etac > all
+         all" and every later line using them stopped on an AttributeError. They now hold
+         the flavours. 'output madevent DIR -f' with group_subprocesses False refuses onia
+         before it deletes DIR (it deleted it, then refused).
+       - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
+         diagram: the mass check of --optimize took the decaying particle as one
+         constituent and subtracted the other's mass. A decaying bound state now counts as
+         its two constituents, at m1 + m2.
    OM: bin/madgraph, bin/madevent, bin/aMCatNLO and bin/generate_events (madevent, aMC@NLO
        and mg7 outputs) no longer read their commands, or the answers to the questions of
        a command given on the command line, from a pipe or a redirected file (e.g.

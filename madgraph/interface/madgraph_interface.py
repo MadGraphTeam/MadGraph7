@@ -4042,6 +4042,15 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     _second_exporter = None
     _done_export = False
     _curr_decaymodel = None
+    # a bare onium label (Bc+, Jpsi) expanded into its combinations of Fock
+    # states by extract_process, each but the last re-added through do_add:
+    # the options of the line being added (MasterCmd.do_add: --optimize,
+    # --diagram_filter, --loop_filter=...), given back to each re-added line;
+    # and, for a line that cannot be re-added piece by piece (a decay chain,
+    # an interference line, 'check'), the reason more than one combination is
+    # refused
+    _fock_line_options = None
+    _fock_expansion_refused = None
 
     helporder = ['Main commands', 'Documented commands']
 
@@ -4300,7 +4309,27 @@ This implies that with decay chains:
                 nb_proc = len([l for l in self.history if l.startswith(('generate','add process'))])
                 nb_proc += counter
                 line, backend = split_backend_line(line)
+                if backend and self.line_has_bound_state(line):
+                    # (before extract_process, which would add every
+                    # combination of Fock states but the last)
+                    raise self.InvalidCmd(
+                        "[%s] does not handle bound states (it would compute "
+                        "the open heavy quarks): generate the process without "
+                        "it." % backend)
+                before = (len(self._curr_amps), len(self._curr_proc_defs),
+                          list(aloha.npwave))
                 myprocdef = self.extract_process(line, proc_number=nb_proc)
+                if backend and self.procdef_has_onium(myprocdef):
+                    # (a spelling line_has_bound_state did not foresee): what
+                    # extract_process added is taken back, the combinations
+                    # of Fock states it re-added and their P waves
+                    del self._curr_amps[before[0]:]
+                    del self._curr_proc_defs[before[1]:]
+                    aloha.npwave = before[2]
+                    raise self.InvalidCmd(
+                        "[%s] does not handle bound states (it would compute "
+                        "the open heavy quarks): generate the process without "
+                        "it." % backend)
                 if backend:
                     return self.add_backend_process(myprocdef, backend, warning_duplicate)
                 # 'left [treextree] right': hidden order selecting the
@@ -5419,6 +5448,12 @@ This implies that with decay chains:
     def do_check(self, line):
         """Check a given process or set of processes"""
 
+        # a bare onium label would be expanded into combinations of Fock
+        # states added to the session's processes, and only the last checked
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            with misc.TMP_variable(self, '_fock_expansion_refused', "'check'"):
+                return MadGraphCmd.do_check(self, line)
+
         def create_lambda_values_list(lower_bound, N):
             """ Returns a list of values spanning the range [1.0, lower_bound] with
              lower_bound < 1.0 and with each interval [1e-i, 1e-(i+1)] covered
@@ -6354,7 +6389,30 @@ This implies that with decay chains:
     def extract_process(self, line, proc_number = 0, overall_orders = {},
                         avoid_squared_orders=False):
         """Extract a process definition from a string. Returns
-        a ProcessDefinition."""
+        a ProcessDefinition.
+
+        The bound-state warnings share one set of the warnings given,
+        self._onia_warnings_seen, for the whole call (unless an outer command
+        holds one), also when a bare onium label is expanded into its Fock
+        states, each re-added through do_add (the loop and NLO branches warn
+        there; keyed by kind, a warning comes once per call)."""
+        # the parentheses of explicit Fock states, masked by
+        # extract_decay_chain_process
+        line = line.replace('\x01', '(').replace('\x02', ')')
+        first = getattr(self, '_onia_warnings_seen', None) is None
+        if first:
+            self._onia_warnings_seen = set()
+        try:
+            return self._extract_process(line, proc_number=proc_number,
+                                         overall_orders=overall_orders,
+                                         avoid_squared_orders=avoid_squared_orders)
+        finally:
+            if first:
+                self._onia_warnings_seen = None
+
+    def _extract_process(self, line, proc_number = 0, overall_orders = {},
+                         avoid_squared_orders=False):
+        """extract_process without the set of onium warnings"""
 
         # 'left [LIxtree=QCD] right' / 'left [treextree] right': two processes
         # on one line, see extract_interference_process
@@ -6395,6 +6453,7 @@ This implies that with decay chains:
                                r"(?P<pertOrders>(\w+\s*)*)\s*\]\s*(?P<rest>.*)$")
         perturbation_couplings_re = perturbation_couplings_pattern.match(line)
         perturbation_couplings = ""
+        perturbation_tag = ""
         LoopOption= 'tree'
         HasBorn= True
         if perturbation_couplings_re:
@@ -6414,6 +6473,10 @@ This implies that with decay chains:
             else:
                 LoopOption='all'
 
+            # as written ([sqrvirt=QCD] stays sqrvirt): for the other
+            # combinations of Fock states of a bare onium label
+            perturbation_tag = line[perturbation_couplings_re.end("proc"):
+                                    perturbation_couplings_re.start("rest")].strip()
             line = perturbation_couplings_re.group("proc")+\
                      perturbation_couplings_re.group("rest")
 
@@ -6452,7 +6515,12 @@ This implies that with decay chains:
         ## defined from the orders specified in between [] and any order for
         ## which there are squared order constraints.
         split_orders = []
+        written_orders = []
         while order_re:
+            # as written (QED^2<=4 stays a squared order), for the other
+            # combinations of Fock states of a bare onium label
+            written_orders.insert(0, '%s%s%s' % (order_re.group('name'),
+                                  order_re.group('type'), order_re.group('value')))
             type = order_re.group('type')
             name =  order_re.group('name')
             value = int(order_re.group('value'))
@@ -6619,6 +6687,23 @@ This implies that with decay chains:
                     unique_combinations.append(fockstates)
                     already_generated.append(state)
 
+            refused = getattr(self, '_fock_expansion_refused', None)
+            if refused and len(unique_combinations) > 1:
+                written, example = list(args), list(args)
+                for index in boundstates:
+                    written[index] = boundstates_keys[boundstates_keys_lower.index(args[index])]
+                for index, fockstate in unique_combinations[0]:
+                    example[index] = fockstate
+                bare = sorted(set(written[i] for i in boundstates))
+                raise self.InvalidCmd(
+                    "The bare onium label %s stands for %d combinations of "
+                    "Fock states, which %s cannot take (each would be generated "
+                    "on its own, without the rest of the line): give the Fock "
+                    "states explicitly, one combination per line, e.g. '%s' "
+                    "in place of '%s'."
+                    % (', '.join(bare), len(unique_combinations), refused,
+                       ' '.join(example), ' '.join(written)))
+
             # add processes
             last = len(unique_combinations)-1
             for idx,fockstates in enumerate(unique_combinations):
@@ -6628,16 +6713,34 @@ This implies that with decay chains:
                 process = f" ".join(["process"]+copy_args)
                 logger.info("INFO: Trying to generate "+process)
                 if not idx==last:
-                    for order in model_orders:
-                        try:
-                            (order_val,order_op) = squared_orders[order]
-                        except KeyError:
-                            try:
-                                order_val = orders[order]
-                                order_op = '='
-                            except KeyError:
-                                continue
-                        process += " "+order+order_op+str(order_val)
+                    # every combination but the last is re-added with all
+                    # the line had besides its particles, as written: the
+                    # required s-channels, '$', '$$', '/', the [..] tag
+                    # (the NLO mode, [sqrvirt=] included), the orders
+                    # (squared ones stay squared), the process number of the
+                    # last combination ('@0' too) and the options of the
+                    # line (MasterCmd.do_add). A decay chain, an interference
+                    # line or 'check' refuses more than one combination
+                    # (_fock_expansion_refused, above).
+                    parts = list(copy_args)
+                    if required_schannels and '>' in parts:
+                        # (no '>' token: a mistyped line, refused below as
+                        # for the last combination)
+                        cut = parts.index('>') + 1
+                        parts[cut:cut] = required_schannels.split() + ['>']
+                    process = " ".join(["process"] + parts)
+                    if forbidden_onsh_schannels:
+                        process += " $ " + forbidden_onsh_schannels
+                    if forbidden_schannels:
+                        process += " $$ " + forbidden_schannels
+                    if forbidden_particles:
+                        process += " / " + forbidden_particles
+                    if perturbation_tag:
+                        process += " " + perturbation_tag
+                    process += "".join(" " + o for o in written_orders)
+                    process += " @%d" % proc_number
+                    process += "".join(" " + o for o in
+                                       getattr(self, '_fock_line_options', None) or [])
                     self.do_add(process)
                 else:
                     args = [arg.lower() for arg in copy_args]
@@ -7150,6 +7253,16 @@ This implies that with decay chains:
         constraint and no exclusion is carried over from the loop process.
         """
 
+        # a bare onium label would be expanded into combinations of Fock
+        # states re-added one by one as plain processes
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            with misc.TMP_variable(self, '_fock_expansion_refused',
+                                   'an interference line (%s)' % mode):
+                return MadGraphCmd.extract_interference_process(self, left, mode, right,
+                                    proc_number=proc_number,
+                                    overall_orders=overall_orders,
+                                    avoid_squared_orders=avoid_squared_orders)
+
         # An amplitude-level '==' or '>' constraint on the left-hand process
         # constrains the left-hand amplitudes only: unlike for an ordinary
         # process, it must not turn into a squared-order constraint, which
@@ -7604,9 +7717,38 @@ This implies that with decay chains:
         pdg_list.sort(key = lambda i: \
                       model.get_particle(i).get('mass').lower() != 'zero')
 
+    def mask_onium_parentheses(self, line):
+        """The line with \\x01 and \\x02 in place of the parentheses of its
+        bound-state labels, which extract_decay_chain_process would read as
+        those of a decay chain: the Fock states and bare labels of the
+        session (Jpsi(1|3S11), psi(2S)), and any 'name(n|xxx)' (an unknown
+        Fock state, refused later by name). extract_process puts them back.
+        Masking a masked line changes nothing."""
+
+        names = set(f.get('name') for f in getattr(self, '_fockstates', None) or [])
+        names.update(getattr(self, '_boundstates', None) or {})
+        for name in sorted((n for n in names if '(' in n), key=len, reverse=True):
+            if name.lower() not in line.lower():
+                continue
+            line = re.sub(r"(?<![^\s,(>])" + re.escape(name) + r"(?=[\s,)@/$*{]|$)",
+                          lambda m: m.group(0).replace('(', '\x01').replace(')', '\x02'),
+                          line, flags=re.IGNORECASE)
+        return re.sub(r"(?<=[\w+\-~*'])\((\d+\|\w+)\)", '\x01\\1\x02', line)
+
     def extract_decay_chain_process(self, line, level_down=False, proc_number=0):
         """Recursively extract a decay chain process definition from a
         string. Returns a ProcessDefinition."""
+
+        # the parentheses of a bound-state label (Jpsi(1|3S11), psi(2S)) are
+        # not those of a decay chain: masked on every call, whoever called
+        # (also 'check', which holds _fock_expansion_refused already)
+        line = self.mask_onium_parentheses(line)
+        # a bare onium label would be expanded into combinations of Fock
+        # states re-added one by one without their decays
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            with misc.TMP_variable(self, '_fock_expansion_refused', 'a decay chain'):
+                return MadGraphCmd.extract_decay_chain_process(self, line,
+                                level_down=level_down, proc_number=proc_number)
 
         # Start with process number (identified by "@") and overall orders
         proc_number_pattern = re.compile(r"^(.+)@\s*(\d+)\s*((\w+\s*\<?=\s*\d+\s*)*)$")
@@ -7623,7 +7765,7 @@ This implies that with decay chains:
                     overall_orders[order_re.group(2)] = int(order_re.group(3))
                     order_line = order_re.group(1)
                     order_re = order_pattern.match(order_line)            
-            logger.info(line)
+            logger.info(line.replace('\x01', '(').replace('\x02', ')'))
             
 
         index_comma = line.find(",")
@@ -8234,6 +8376,16 @@ This implies that with decay chains:
             "order. Ask for it with the coupling orders, e.g. 'generate %s QCD=0'."
             % (what, '\n    '.join(names), example))
 
+    @staticmethod
+    def procdef_has_onium(procdef):
+        """True if a leg of the process definition, or of one of its decay
+        chains, is a bound state."""
+
+        if any(leg.get('onium') for leg in procdef.get('legs')):
+            return True
+        return any(MadGraphCmd.procdef_has_onium(decay)
+                   for decay in procdef.get('decay_chains'))
+
     def has_onium_amplitude(self):
         """True if one of the generated processes has a bound state."""
 
@@ -8248,6 +8400,29 @@ This implies that with decay chains:
                 # hold a bound state: onia are refused there at generation
                 continue
         return False
+
+    def onium_in_decay_chain(self):
+        """The first process of a decay of a decay chain (not of its core
+        process) with a bound state, or None. The exporters place bound states
+        in the core process only (onia pairs, helicities and projectors are
+        read from its legs): such a decay fails in every output."""
+
+        def search(chain):
+            for decay in chain.get('decay_chains'):
+                for amp in decay.get('amplitudes'):
+                    if any(leg.get('onium') for leg in amp.get('process').get('legs')):
+                        return amp.get('process')
+                found = search(decay)
+                if found:
+                    return found
+            return None
+
+        for amp in self._curr_amps or []:
+            if isinstance(amp, diagram_generation.DecayChainAmplitude):
+                found = search(amp)
+                if found:
+                    return found
+        return None
 
     def get_rge_parameters_used(self):
         """Parameters evolved by the RGE of the model (running.py, aS excluded)
@@ -8290,6 +8465,42 @@ This implies that with decay chains:
             "runs. Use 'output madevent' to include the running."
             % (', '.join(sorted(used)), self._export_format))
 
+    def line_has_bound_state(self, line):
+        """True if a particle of the process line (without a decay chain) is
+        a bound state (has_fock_state), read as _extract_process reads it:
+        whatever the spacing around '/', '$', '>' and '@'; the process number
+        '@N' is no particle, what follows it is (the orders aside); the
+        forbidden particles and s-channels after '/' and '$' are none; a
+        number is a pdg code ('020443' is 20443), a polarisation '{0}' is
+        not part of the name."""
+
+        # the steps of _extract_process, with its patterns: spaces around
+        # '/', ',', '$', '>' ('|' aside: it keeps a Fock-state name whole),
+        # '@N' dropped (what surrounds it joined as it is: 'Jps@3i' is
+        # 'Jpsi'), the orders dropped one by one (what follows one stays a
+        # particle: 'QCD=3Jpsi' is 'Jpsi')
+        line = re.sub(r"(?P<carac>\S)(?P<tag>[/,$>])(?P<carac2>\S)",
+                      r'\g<carac> \g<tag> \g<carac2>', line)
+        number = re.match(r"^(.+)@\s*(\d+)\s*(.*)$", line)
+        if number:
+            line = number.group(1) + number.group(3)
+        order_pattern = re.compile(
+            r"^(?P<before>.+>.+)\s+(?P<name>(\w|(\^2))+)\s*(?P<type>"
+            r"(=|(<=)|(==)|(===)|(!=)|(>=)|<|>))\s*(?P<value>-?\d+)\s*?(?P<after>.*)")
+        order = order_pattern.match(line)
+        while order:
+            line = '%s %s' % (order.group('before'), order.group('after'))
+            order = order_pattern.match(line)
+        particles = []
+        for token in re.split(r'[/$]', line)[0].split():
+            if token == '>' or re.search(r'[=<>!]', token):
+                continue    # '>', or what is left of a malformed order
+            token = re.sub(r'\{[^{}]*\}$', '', token)
+            if re.match(r'^[+-]?\d+$', token):
+                token = str(int(token))
+            particles.append(token)
+        return self.has_fock_state(particles)
+
     def has_fock_state(self, args):
         """True if one of the process tokens names a Fock state or a bound-state
         label (which expands into Fock states)."""
@@ -8319,12 +8530,29 @@ This implies that with decay chains:
         saved_multiparticles = copy.deepcopy(self._multiparticles)
         saved_fockstates = list(self._fockstates)
         saved_boundstates = dict(self._boundstates)
+        merged = dict(self._curr_model.get('merged_particles'))
         # the import resets the generate line, which output needs for the
         # proc card (procdef_mg5.dat)
         saved_generate_info = self._generate_info
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
+        # the multiparticles hold the merged particles (81: the flavours
+        # [1, 2, 3], -81 their antiparticles), which the reloaded model has no
+        # more: each becomes its flavours ('all', 'p', 'j', 'l+', ... and the
+        # user's own definitions; a line such as 'etac > all all' stopped on
+        # an unknown particle, and so did every later line using them)
+        def unmerged(ids):
+            out = []
+            for pdg in ids:
+                flavours = merged.get(abs(pdg))
+                for one in ([pdg] if flavours is None else
+                            [f if pdg > 0 else -f for f in flavours]):
+                    if one not in out:
+                        out.append(one)
+            return out
+        for name, ids in saved_multiparticles.items():
+            saved_multiparticles[name] = unmerged(ids)
         self._multiparticles = saved_multiparticles
         self._fockstates = saved_fockstates
         self._boundstates = saved_boundstates
@@ -12709,6 +12937,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self._export_plugin = None
         self.check_output(args)
 
+        # a bound state in a decay of a decay chain: the core process only
+        # may have one (with decays of its elementary particles)
+        onium_decay = self._export_format != 'aloha' and self.onium_in_decay_chain()
+        if onium_decay:
+            raise self.InvalidCmd("A bound state in a decay of a decay chain ('%s') "
+                    "cannot be written out: the outputs place bound states in the "
+                    "core process only, whose elementary particles may decay "
+                    "('p p > Jpsi(1|3S11) z, z > mu+ mu-'). Generate the process "
+                    "without the decay chain, with the decaying particle as a required "
+                    "s-channel ('e+ e- > z > Jpsi(1|3S11) a'), or the decay on its own "
+                    "('z > Jpsi(1|3S11) a'); a bound state decays with MadSpin "
+                    "('decay Jpsi > mu+ mu-')."
+                    % onium_decay.nice_string(print_weighted=False, prefix=False).strip())
+
         if self._export_format not in self._onia_formats + ['aloha'] and \
                 self.has_onium_amplitude():
             raise self.InvalidCmd("Bound states (onia) can only be written out "
@@ -12891,6 +13133,15 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                         "return |A_left + A_right|^2): use one of %s."
                         % (format, ', '.join(
                                diagram_generation.TREE_INTERFERENCE_FORMATS)))
+
+        # Only the grouped madevent exporter writes the onium files: refuse
+        # 'set group_subprocesses False' here, before an existing directory
+        # is cleaned (the check after the choice of grouping below came after
+        # 'output madevent DIR -f' had deleted DIR)
+        if self.options['group_subprocesses'] is False and \
+           self._export_format == 'madevent' and self.has_onium_amplitude():
+            raise self.InvalidCmd("Bound states (onia) need grouped subprocesses "
+                "with 'output madevent': set group_subprocesses to Auto or True.")
 
         # check
         if os.path.realpath(self._export_dir) == os.getcwd():

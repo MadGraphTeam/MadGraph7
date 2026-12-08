@@ -241,6 +241,21 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_unused_onia_set_warns_in_scripted_runs test_width_of_unknown_code test_onium_width_key test_octets_of_fock_states_only -t0
 
+      # ---- unittest_onia_fock_expansion ----
+      # tests/unit_tests/interface/test_onia_fock_expansion.py: a bare onium
+      # label expanded into its Fock states keeps the whole line in every
+      # combination ('/', '$', s-channels, '@N', orders, bracket, options);
+      # decay chains, interference lines and 'check' refuse more than one
+      # combination; [amplicol] refuses bound states; Fock states in decay
+      # chains are distinct processes, matrix elements and madevent groups;
+      # 'output' refuses a bound state in a decay of a decay chain;
+      # --optimize of onium decays
+      - name: "unittest_onia_fock_expansion: run the bare-label Fock-expansion unit tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_restrictions_of_every_combination test_options_of_every_combination test_amplicol_refuses_bound_states test_mask_onium_parentheses test_lines_that_take_one_combination test_loop_mode_of_every_combination test_decay_chain_fock_states_stay_apart test_decay_chains_pair_fock_states test_grouped_decay_chains_of_fock_states test_onium_in_a_decay_is_refused_at_output test_optimize_of_onium_decays test_errors_of_bound_state_lines test_decays_refused_in_decay_chains test_multiparticles_after_the_flavours_are_unmerged -t0
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp

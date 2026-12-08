@@ -4835,16 +4835,41 @@ for that coupling to be this maximal one. '''%(k,self.get('sqorders_types')[k],
             else:
                 orders[k] = v
 
+    def onium_signature(self):
+        """The bound states of the legs and of the decay chains, for __eq__
+        and IdentifyMETag.create_tag: list_for_sort sees only the constituent
+        ids, which are the same for every Fock state of one quark pair
+        (Jpsi(1|3S11) and Jpsi(1|3S18) are both c c~). Each decay with a bound
+        state is paired with its own list_for_sort, so that swapping which
+        decay makes which Fock state (z > Jpsi a, h > etac a against
+        z > etac a, h > Jpsi a) changes the signature. Empty without bound
+        states, also with decay chains."""
+
+        signature = sorted((leg.get('state'), str(leg['onium'].get('name')))
+                           for leg in self.get('legs')
+                           if 'onium' in leg and leg['onium'])
+        decays = sorted(repr((decay.list_for_sort(), decay.onium_signature()))
+                        for decay in self.get('decay_chains')
+                        if decay.onium_signature())
+        if decays:
+            signature.append(decays)
+        return signature
+
     def __eq__(self, other):
         """Overloading the equality operator, so that only comparison
-        of process id and legs is being done, using compare_for_sort."""
+        of process id and legs is being done, using compare_for_sort,
+        and of the bound states (onium_signature): two Fock states of the
+        same constituents are two processes. In decay chains, the dedupe of
+        the decay combinations (HelasDecayChainProcess) kept only one of the
+        Fock states otherwise (e+ e- > z z z, z > Jpsi(1|3S11) a,
+        z > etac(1|1S01) a gave the JJJ combination only)."""
 
         if not isinstance(other, Process):
             return False
 
         #misc.sprint("can we speed up this computation? Yes we can!")
-        return self.compare_for_sort(other) == 0
-        return self.list_for_sort() == other.list_for_sort()
+        return self.compare_for_sort(other) == 0 and \
+               self.onium_signature() == other.onium_signature()
 
     def __ne__(self, other):
         return not self.__eq__(other)
@@ -5080,6 +5105,7 @@ class ProcessDefinition(Process):
         else:
             mystr=""
         prevleg = None
+        onia = []
         for leg in self['legs']:
             myparts = \
                    "/".join([self['model'].get('particle_dict')[id].get_name() \
@@ -5097,6 +5123,14 @@ class ProcessDefinition(Process):
                                     for id_list in self['required_s_channels']])
                     mystr = mystr + '> '
 
+            if leg.get('onium'):
+                # a bound state is named once, at its first constituent, as
+                # Process.nice_string does (not as its free constituents)
+                if leg.get('onium').get('index') not in onia:
+                    onia.append(leg.get('onium').get('index'))
+                    mystr = mystr + leg.get('onium').get('name') + ' '
+                prevleg = leg
+                continue
             mystr = mystr + myparts
             if leg.get('polarization'):
                 if leg.get('polarization') in [[-1,1],[1,-1]]:

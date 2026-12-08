@@ -219,7 +219,19 @@ class Switcher(object):
     # Wrapping functions possibly switching to new interfaces
 
     def do_add(self, line, *args, **opts):
-        
+        """The options of the line (--optimize, --diagram_filter,
+        --loop_filter=..., which do_add removes before extract_process) are
+        kept for the combinations of Fock states a bare onium label is
+        expanded into (MadGraphCmd._fock_line_options); not --gauge= (on
+        branches that have it, its model and gauge hold for the whole line,
+        the re-added combinations included)."""
+        options = [a for a in cmd.Cmd.split_arg(line)
+                   if a.startswith('--') and not a.startswith('--gauge=')]
+        with misc.TMP_variable(self, '_fock_line_options', options):
+            return self._do_add(line, *args, **opts)
+
+    def _do_add(self, line, *args, **opts):
+
         allow_switch = True
         if self._curr_amps:
             allow_switch = False
@@ -279,8 +291,11 @@ class Switcher(object):
                 self.change_principal_cmd('MadLoop')
         else:
             self.change_principal_cmd('MadGraph')
-        
-        return self.cmd.do_check(self, line, *args, **opts)
+
+        # a bare onium label: one combination of Fock states only
+        # (MadGraphCmd.do_check)
+        with misc.TMP_variable(self, '_fock_expansion_refused', "'check'"):
+            return self.cmd.do_check(self, line, *args, **opts)
 
     def do_generate(self, line, *args, **opts):
 
