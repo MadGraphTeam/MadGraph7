@@ -98,9 +98,8 @@ def test_weight_histogram_alone():
 
 
 def test_threads_merge_into_one_sample():
-    """Concurrent fills land in separate slots: to_json merges them into the
-    histograms of one fill with all the events (each fill repeated, which
-    leaves the bin values unchanged)."""
+    """Concurrent fills add up to the histograms of one fill with all the
+    events (each fill repeated, which leaves the bin values unchanged)."""
     n = 120
     momenta = random_momenta(n, seed=13)
     rng = np.random.default_rng(14)

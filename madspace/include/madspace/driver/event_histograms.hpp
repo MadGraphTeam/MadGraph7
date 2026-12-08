@@ -77,17 +77,36 @@ public:
     /// The histogram definitions passed to the constructor.
     const std::vector<EventHistogramSpec>& specs() const { return _specs; }
     /// Number of systematic variation weights per event, in addition to the
-    /// nominal weight. Zero until @ref fill first adds a batch.
+    /// nominal weight. Zero until @ref add first merges a batch.
     std::size_t weight_count() const;
 
+    /// Bin sums of one batch of events, filled by @ref fill and merged by @ref add.
+    struct BatchSums {
+        std::size_t weight_count = 0;
+        std::size_t event_count = 0;
+        // [spec][bin][weight column], bins: underflow, bin_count, overflow;
+        // column 0 is the nominal weight
+        std::vector<double> sums;
+        std::vector<double> square_sums;
+    };
+
     /**
-     * Fill from a batch of combined events.
+     * Fill `batch` from a batch of combined events.
      *
      * `syst_weights` holds `weight_count` variation weights per event
      * (row-major), as computed by @ref SystematicsCalculator; the nominal
-     * weight is taken from `buffer`. Thread-safe: each concurrent call fills its
-     * own slot of runtimes and partial sums, merged by @ref to_json.
+     * weight is taken from `buffer`. Thread-safe for distinct batches.
      */
+    void fill(
+        EventBuffer& buffer,
+        const std::vector<double>& syst_weights,
+        std::size_t weight_count,
+        BatchSums& batch
+    );
+    /// Merge `batch` into the histograms and clear it. Thread-safe. Adding the
+    /// batches in a fixed order makes the histograms bitwise reproducible.
+    void add(BatchSums& batch);
+    /// @ref fill and @ref add one batch.
     void fill(
         EventBuffer& buffer,
         const std::vector<double>& syst_weights,
@@ -104,18 +123,9 @@ private:
         Function function;
         std::size_t particle_count;
     };
-    // sums[spec][weight column][bin], bins: underflow, bin_count, overflow;
-    // column 0 is the nominal weight
-    using Sums = std::vector<std::vector<std::vector<double>>>;
     // Leased to one fill at a time; there are as many as concurrent fills.
     struct Slot {
         std::vector<RuntimePtr> runtimes; // per subprocess, built on first use
-        // weight count this slot checked against _weight_count, owner-only
-        std::optional<std::size_t> weight_count;
-        std::mutex mutex; // guards the sums, read by to_json during fills
-        Sums sums;        // empty until the slot's first batch
-        Sums square_sums;
-        std::size_t event_count = 0;
     };
     class SlotLease;
 
@@ -124,16 +134,16 @@ private:
     // spec index -> its position in the observable runtime's outputs; unset
     // for a from_weight spec, which has no observable
     std::vector<std::optional<std::size_t>> _observable_index;
+    // spec index -> its first row in BatchSums; last entry: row count
+    std::vector<std::size_t> _row_offsets;
     double _reference_weight = 1.;
     std::vector<std::optional<ObservableFunction>> _functions;
-    // guards _weight_count and the slot lists (lock before a slot's mutex)
+    // guards _total and the slot lists
     mutable std::mutex _mutex;
-    std::optional<std::size_t> _weight_count;  // set by the first batch added
-    std::vector<std::unique_ptr<Slot>> _slots; // in creation order
+    BatchSums _total;
+    std::vector<std::unique_ptr<Slot>> _slots;
     std::vector<Slot*> _free_slots;
     std::mutex _build_mutex; // serializes build_runtime
-
-    Sums zero_sums(std::size_t weight_count) const;
 };
 
 } // namespace madspace
