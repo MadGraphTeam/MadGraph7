@@ -408,7 +408,7 @@ ColorOrderedMapping::ColorOrderedMapping(
     _dr_min(dr_min),
     _has_cut(has_any_cut(pt_min, m_inv_min, dr_min)),
     _rapidity_window(bounds.active()),
-    _mass_invariant(0.5),
+    _mass_invariant(options.mass_invariant_power.value_or(0.5)),
     _com_scattering(
         true,
         chain_power(options, pt_min, m_inv_min, dr_min),
@@ -432,8 +432,8 @@ ColorOrderedMapping::ColorOrderedMapping(
         0.,
         0.,
         has_any_cut(pt_min, m_inv_min, dr_min),
-        bounds.chain_rest,
         bounds.chain_peeled,
+        bounds.chain_rest,
         bounds.chain_beam_sign
     ),
     _two_to_three(
@@ -769,30 +769,30 @@ Mapping::Result ColorOrderedMapping::build_forward_impl(
                 Value m_rest = (j < k - 2) ? rest_masses[j] : m_out.at(s.at(k - 1));
                 Value m_peel = m_out.at(s.at(j));
                 // Block convention: the first output is the chain (mass m_rest),
-                // the second the peeled particle (mass m_peel). Each block returns
-                // chain + peeled = its incoming system by construction, so the
-                // outgoing momenta add up to P_set, and the chain is handed on as
-                // the system of the next block.
+                // the second the peeled particle (mass m_peel), except in the first
+                // peel. Each block returns chain + peeled = its incoming system by
+                // construction, so the outgoing momenta add up to P_set, and the
+                // chain is handed on as the system of the next block.
                 if (first) {
                     // First peel is a 2->2 LAB block, projecting the own-side on-z
-                    // beam R_a (AmpliCol: gent_one_step beam i). Cut: ETmin of the
-                    // recoil chain (etmin_1) then the peeled particle (etmin_2).
+                    // beam R_a (AmpliCol: gent_one_step beam i). The peeled particle
+                    // is its first output, so it samples t = (R_a - peeled)^2.
                     ValueVec cond{R_a, R_b};
                     if (_has_cut) {
-                        cond.push_back(etmin_suffix.at(j + 1));
                         cond.push_back(etmin_particle(s.at(j)));
+                        cond.push_back(etmin_suffix.at(j + 1));
                     }
                     // in a single chain R_a, R_b are the beams themselves
                     const auto& first_peel =
                         _use_single_chain ? _chain_scattering : _lab_scattering;
                     append_beam_fractions(cond, first_peel, x1, x2);
                     auto ks = first_peel.build_forward(
-                        fb, {next_random(), next_random(), m_rest, m_peel}, cond
+                        fb, {next_random(), next_random(), m_peel, m_rest}, cond
                     );
-                    Value peeled = ks.at(1);
+                    Value peeled = ks.at(0);
                     p_out.at(s.at(j)) = peeled;
                     im1 = peeled;
-                    chain = ks.at(0);
+                    chain = ks.at(1);
                     dets.push_back(ks["det"]);
                     first = false;
                 } else {
@@ -1138,17 +1138,17 @@ Mapping::Result ColorOrderedMapping::build_inverse_impl(
                     : m_out.at(s.at(k - 1));
                 Value m_peel = m_out.at(s.at(j));
                 if (first) {
-                    // Same projection as the forward 2->2 block: own-side beam R_a.
+                    // Same projection and output order as the forward 2->2 block.
                     ValueVec cond{R_a, R_b};
                     if (_has_cut) {
-                        cond.push_back(etmin_suffix.at(j + 1));
                         cond.push_back(etmin_particle(s.at(j)));
+                        cond.push_back(etmin_suffix.at(j + 1));
                     }
                     const auto& first_peel =
                         _use_single_chain ? _chain_scattering : _lab_scattering;
                     append_beam_fractions(cond, first_peel, x1, x2);
                     auto rs = first_peel.build_inverse_with_masses(
-                        fb, {p1_out, peeled}, cond, m_rest, m_peel
+                        fb, {peeled, p1_out}, cond, m_peel, m_rest
                     );
                     random_out.push_back(rs.at(0));
                     random_out.push_back(rs.at(1));
