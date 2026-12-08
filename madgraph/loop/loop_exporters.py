@@ -1928,6 +1928,21 @@ C               ENDIF""")%replace_dict
             # Return it to be written along with the others
             return file
 
+
+def tirust_plan_registration(plans):
+    """Fortran lines of INITIALIZE_TIRUST that register the (N, rank) plans.
+
+    Only the plans the installed bridge qualifies are registered: a refused
+    registration would abort the warm-up for every loop. The bridge registers
+    any other plan lazily, at its first evaluation."""
+    return '\n'.join(
+        '      IF(TIRUST_SUPPORTS(%d,%d,.TRUE.)) THEN\n'
+        '        CALL TIRUST_REGISTER_PLAN(%d,%d,STATUS)\n'
+        '        IF(STATUS.NE.TIRUST_SUCCESS) RETURN\n'
+        '      ENDIF' % (tuple(pair) + tuple(pair))
+        for pair in plans)
+
+
 #===============================================================================
 # LoopProcessOptimizedExporterFortranSA
 #===============================================================================
@@ -2709,10 +2724,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                             amp.get_analytic_info('wavefunction_rank'))
                            for diagram in matrix_element.get_loop_diagrams()
                            for amp in diagram.get_loop_amplitudes()))
-        replace_dict['tirust_plan_registration'] = '\n'.join(
-            '      CALL TIRUST_REGISTER_PLAN(%d,%d,STATUS)\n'
-            '      IF(STATUS.NE.TIRUST_SUCCESS) RETURN' % pair
-            for pair in plans if 1 <= pair[0] <= 6 and 0 <= pair[1] <= 6)
+        replace_dict['tirust_plan_registration'] = tirust_plan_registration(plans)
         with open(os.path.join(self.template_dir, 'TIRUST_interface.inc')) as stream:
             source = stream.read() % replace_dict
         if writer:
