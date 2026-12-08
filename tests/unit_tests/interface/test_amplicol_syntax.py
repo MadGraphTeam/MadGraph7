@@ -538,7 +538,9 @@ class AmplicolLeadingColourFlavoursTest(unittest.TestCase):
                 'incoming': [21, 21], 'outgoing': [21, 21], 'path': 'P1'}
         for mode, count in [('two_lines_resample', 5), ('all', 6)]:
             subprocess = SimpleNamespace(meta=meta, process=SimpleNamespace(
-                run_card={'amplicol': {'lc_flavors': mode, 'color_accuracy': 'full'}}),
+                run_card={'amplicol': {'lc_flavors': mode, 'color_accuracy': 'full'},
+                          'beam': {'clustering_history': 'all_diagrams'},
+                          'scale.dynamical_scale_choice': 'mlm'}),
                 incoming_masses=[0., 0.], outgoing_masses=[0., 0.])
             with mock.patch.object(module.os.path, 'exists', return_value=True), \
                     mock.patch.object(module, 'vertex_table'), \
