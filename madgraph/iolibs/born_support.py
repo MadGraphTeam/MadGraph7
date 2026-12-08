@@ -50,12 +50,14 @@ def context_record(exporter, me):
     born = me.born_me
     proc = born['processes'][0]
     tag = evaluator_tag(born['base_amplitude'])
-    # bound states (fks_onia): the HELAS tag sees the constituent legs and
-    # the diagrams only, which several Fock states share (g g > chic0(1|3P01)
-    # g and g g > Jpsi(1|3P08) g, or the 3S1[8] and 1S0[8] states of a J/psi);
-    # their projections, colours and LDMEs differ, so the Fock state of each
-    # onium is part of the signature (the processes of one matrix element
-    # share it, FKSHelasProcess.__eq__; empty without bound states)
+    # bound states (fks_onia): the diagrams of several Fock states are the
+    # same (g g > chic0(1|3P01) g and g g > Jpsi(1|3P08) g, or the 3S1[8] and
+    # 1S0[8] states of a J/psi); their projections, colours and LDMEs differ,
+    # so the Fock state of each onium is part of the signature (the processes
+    # of one matrix element share it, FKSHelasProcess.__eq__; empty without
+    # bound states). Since onia_loop e6431d4903 the HELAS tag, which prepare
+    # compares as well, holds them too (Process.onium_signature, by name);
+    # the signature keeps them by quantum numbers
     onia = fks_onia.fock_signature(proc)
     signature = (
         onia,

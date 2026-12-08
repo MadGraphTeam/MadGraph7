@@ -867,8 +867,9 @@ class FKSHelasProcess(object):
         if selftag != othertag:
             return False
 
-        # bound states: the tag does not see the Fock states (see
-        # fks_onia.fock_signature), which must agree
+        # bound states: the Fock states must agree (fks_onia.fock_signature,
+        # by quantum numbers; the tag holds them too since onia_loop
+        # e6431d4903, Process.onium_signature, by name)
         def fock(me):
             processes = me.born_me.get('processes')
             return fks_onia.fock_signature(processes[0]) if processes else ()

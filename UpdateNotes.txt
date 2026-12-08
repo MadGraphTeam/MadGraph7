@@ -9,7 +9,9 @@ ANNOUNCEMENT:
        restrictions of the line only in its last combination of Fock states: the others
        were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
        orders turned into amplitude orders and [sqrvirt=] into [virt=] (e.g. e+ e- > Bc+
-       Bc- / z h [QCD]: 15 of the 16 Borns without '/ z h'). Each combination now keeps all
+       Bc- / z h [QCD]: 15 of the 16 Borns without '/ z h'; e+ e- > Bc+ Bc-(1|1S01) / z t t~
+       QED=2 [virt=QCD]: three of the four combinations without '/ z t t~' and without the
+       bracket). Each combination now keeps all
        the line had besides its particles, the options of add process (--optimize, ...)
        included (not --gauge=, which holds for the whole line). A decay chain, an
        interference line and 'check' cannot be re-added combination by combination: there a
@@ -240,20 +242,6 @@ ANNOUNCEMENT:
        the free constituent quarks (g g > c c~ c c~): the processes re-added one by one
        from ProcessDefinition.__iter__ lost the bound states. When none of them is
        generated, the error of the last one is shown (it was a RuntimeError).
-   HS: Bug fix (from onia_fks): a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
-       restrictions of the line only in its last combination of Fock states: the others
-       were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
-       orders turned into amplitude orders and the bracket dropped (e.g. e+ e- > Bc+
-       Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]: three of the four combinations without
-       '/ z t t~' and without the bracket). Each combination now keeps all
-       the line had besides its particles, the options of add process (--optimize, ...)
-       included (not --gauge=, which holds for the whole line). A decay chain, an
-       interference line and 'check' cannot be re-added combination by combination: there a
-       bare label with more than one combination is an error that spells out the explicit
-       Fock states to use. Explicit Fock states now work in decay chains (e+ e- > Jpsi(1|3S11)
-       z, z > mu+ mu-); 'check' refuses a bound state in a decay chain, and [amplicol] refuses
-       bound states. The combinations of a line make one range of amplitudes for the automatic
-       choice of the gauge, and a refused --gauge=FD line leaves nothing behind.
    HS: Bug fix: the Fock states of one quark pair are distinct processes and matrix elements
        (Process.onium_signature; list_for_sort sees only the constituent ids). With the fix
        above alone, LoopInterface.do_add would keep only the first Fock state of a bare label

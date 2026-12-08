@@ -380,11 +380,14 @@ def physical_pdgs(legs):
 def fock_signature(process):
     """The Fock states of the bound states of process (state, PDG, N, L, S,
     J, colour per onium, sorted), empty without onia. Matrix elements with
-    different signatures are different, also when their HELAS tags agree:
-    the Born amplitude that a HelasMatrixElement rebuilds from its diagrams
-    has no Fock state on its legs, so its tag is the same for e.g.
-    g g > etac(1|1S08) g and g g > Jpsi(1|3S18) g, or g g > chic0(1|3P01) g
-    and g g > Jpsi(1|3P08) g."""
+    different signatures are different: the Born amplitude that a
+    HelasMatrixElement rebuilds from its diagrams has no Fock state on its
+    legs, so its diagram tags are the same for e.g. g g > etac(1|1S08) g and
+    g g > Jpsi(1|3S18) g, or g g > chic0(1|3P01) g and g g > Jpsi(1|3P08) g.
+    Since onia_loop e6431d4903 IdentifyMETag.create_tag also holds
+    Process.onium_signature (the Fock-state names of the process), so the
+    tags differ too; this signature, by quantum numbers, is kept as the
+    check of the FKS grouping (FKSHelasProcess.__eq__, born_support)."""
     states = {}
     for leg in process.get('legs'):
         onium = onium_of(leg)
