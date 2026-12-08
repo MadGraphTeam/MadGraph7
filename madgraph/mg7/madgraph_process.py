@@ -375,6 +375,7 @@ class MadgraphProcess:
         else:
             self.merged_subprocess_data = None
             self.drop_amplicol_without_lc_flavors()
+        self.warn_amplicol_many_quark_lines()
 
         self.init_decay_mode()
         self.init_me_frame()
@@ -536,6 +537,26 @@ class MadgraphProcess:
                 len(self.subprocess_data) - len(kept),
             )
         self.subprocess_data = kept
+
+    def warn_amplicol_many_quark_lines(self) -> None:
+        """Warn under lc_flavors = all about [amplicol] subprocesses with
+        flavours of more than two quark lines, whose events can be slow."""
+        if lc_flavor_mode(self.run_card) != "all":
+            return
+        count = sum(
+            1 for meta in self.subprocess_data
+            if is_amplicol(meta)
+            and any(quark_lines(f["options"][0]) > 2 for f in meta["flavors"])
+        )
+        if count:
+            logger.warning(
+                "lc_flavors = all: %d [amplicol] subprocesses have flavours with more "
+                "than two quark lines; in the current version their event generation "
+                "might be slow. lc_flavors = two_lines neglects these flavours and "
+                "fixes this, at the cost of a bias that is typically at the per-mille "
+                "level.",
+                count,
+            )
 
     def drop_closed_channels(self) -> None:
         """Remove subprocesses the decaying particle is too light to produce.

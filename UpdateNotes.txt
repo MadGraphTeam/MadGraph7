@@ -411,7 +411,12 @@ ANNOUNCEMENT:
        $ on a massless particle is refused. check language evaluates every backend at the
        same phase-space point, and the C++ FD vxxxxx has the FD longitudinal polarisation.
 
-   TH: [amplicol] lc_flavors = two_lines_resample (the new default): the leading-colour
+   TH: [amplicol] lc_flavors = all is the default again: the flavour switch of
+       two_lines_resample is experimental and, in its current form, too slow. A launch with
+       [amplicol] flavours of more than two quark lines warns that their event generation
+       might be slow; lc_flavors = two_lines neglects them, at the cost of a bias that is
+       typically at the per-mille level.
+   TH: [amplicol] lc_flavors = two_lines_resample (experimental): the leading-colour
        pass only samples the flavours with at most two quark lines, and the full-colour
        pass switches events to the others (all initial states and both beam
        orientations), in proportion to the leading colour of all flavours at the event,
