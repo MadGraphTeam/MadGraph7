@@ -9,6 +9,7 @@ than in test_systematics.py.
 """
 
 import json
+import threading
 
 import numpy as np
 import pytest
@@ -94,3 +95,66 @@ def test_weight_histogram_alone():
     values = data[0]["bin_values"]
     assert sum(values) == approx(2.0)
     assert values[3] == approx(2.0)  # the bin holding w/<w> = 1
+
+
+def test_threads_merge_into_one_sample():
+    """Fills from several threads land in per-thread sums: to_json merges
+    them into the histograms of one fill with all the events."""
+    n = 120
+    momenta = random_momenta(n, seed=13)
+    rng = np.random.default_rng(14)
+    weight = rng.uniform(1.0, 4.0, n)
+    syst = np.stack([weight * 0.8, weight * 1.3], axis=1)
+    ctx = ms.Context(device=ms.cpu_device(), thread_count=1)
+    obs = ms.ObservableValues(
+        [
+            ms.Observable(
+                [2, 2, 2, 2], observable="sqrt_s", select_pids=[], name="sqrt_s"
+            )
+        ]
+    )
+    specs = [
+        ms.EventHistogramSpec("sqrt_s", 0.0, 2000.0, 8),
+        ms.EventHistogramSpec("weight", 0.0, 5.0, 10, from_weight=True),
+    ]
+
+    def make():
+        return ms.EventHistograms(
+            ctx, specs, [ms.SubprocessObservables(obs, 4)], reference_weight=2.0
+        )
+
+    single = make()
+    single.fill(list(weight), [0] * n, momenta, syst.tolist())
+    threaded = make()
+    chunks = np.array_split(np.arange(n), 4)
+    # all threads alive at once: distinct thread ids, so distinct partial sums
+    barrier = threading.Barrier(len(chunks))
+
+    def fill(*args):
+        barrier.wait()
+        threaded.fill(*args)
+
+    threads = [
+        threading.Thread(
+            target=fill,
+            args=(
+                list(weight[c]),
+                [0] * len(c),
+                [momenta[i] for i in c],
+                syst[c].tolist(),
+            ),
+        )
+        for c in chunks
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert threaded.weight_count == 2
+    expected = json.loads(single.to_json())
+    merged = json.loads(threaded.to_json())
+    for exp, got in zip(expected, merged):
+        assert got["bin_values"] == approx(exp["bin_values"], rel=1e-12)
+        assert got["bin_errors"] == approx(exp["bin_errors"], rel=1e-9, abs=1e-14)
+        for exp_w, got_w in zip(exp["weights"], got["weights"]):
+            assert got_w["bin_values"] == approx(exp_w["bin_values"], rel=1e-12)

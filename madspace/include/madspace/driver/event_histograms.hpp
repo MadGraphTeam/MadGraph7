@@ -3,6 +3,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -84,7 +86,8 @@ public:
      *
      * `syst_weights` holds `weight_count` variation weights per event
      * (row-major), as computed by @ref SystematicsCalculator; the nominal
-     * weight is taken from `buffer`. Thread-safe.
+     * weight is taken from `buffer`. Thread-safe: each calling thread fills its
+     * own runtimes and partial sums, merged by @ref to_json.
      */
     void fill(
         EventBuffer& buffer,
@@ -98,24 +101,34 @@ public:
     nlohmann::json to_json(const SystematicsCalculator* systematics = nullptr) const;
 
 private:
-    struct RuntimeData {
-        RuntimePtr runtime;
+    struct ObservableFunction {
+        Function function;
         std::size_t particle_count;
     };
+    // sums[spec][weight column][bin], bins: underflow, bin_count, overflow;
+    // column 0 is the nominal weight
+    using Sums = std::vector<std::vector<std::vector<double>>>;
+    struct ThreadData {
+        std::vector<RuntimePtr> runtimes; // per subprocess, built on first use
+        Sums sums;
+        Sums square_sums;
+        std::size_t event_count = 0;
+    };
 
+    ContextPtr _context;
+    std::size_t _id;
     std::vector<EventHistogramSpec> _specs;
     // spec index -> its position in the observable runtime's outputs; unset
     // for a from_weight spec, which has no observable
     std::vector<std::optional<std::size_t>> _observable_index;
     double _reference_weight = 1.;
-    std::vector<std::optional<RuntimeData>> _runtimes;
+    std::vector<std::optional<ObservableFunction>> _functions;
     std::size_t _weight_count = 0;
-    // sums[spec][weight column][bin], bins: underflow, bin_count, overflow;
-    // column 0 is the nominal weight
-    std::vector<std::vector<std::vector<double>>> _sums;
-    std::vector<std::vector<std::vector<double>>> _square_sums;
-    std::size_t _event_count = 0;
-    std::mutex _mutex;
+    mutable std::mutex _mutex;
+    std::unordered_map<std::thread::id, ThreadData> _thread_data;
+
+    Sums zero_sums(std::size_t weight_count) const;
+    ThreadData& thread_data(std::size_t weight_count);
 };
 
 } // namespace madspace
