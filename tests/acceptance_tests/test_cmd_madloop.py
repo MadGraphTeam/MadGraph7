@@ -714,6 +714,32 @@ class TestCmdLoop(unittest.TestCase):
                     'ImprovePSPoint=%s): %s = %s'
                     % (leg, label, entry, mode, label, value))
 
+    def _run_improve_ps_driver(self, out_dir, proc_dir, prefix, driver_name):
+        """Compile a driver of tests/input_files against the improve_ps.f
+        of proc_dir and return its output."""
+        driver = open(pjoin(_pickle_path, driver_name)).read()
+        driver = driver.replace('__PFX__', prefix)
+        driver_path = pjoin(proc_dir, driver_name)
+        open(driver_path, 'w').write(driver)
+
+        exe = pjoin(proc_dir, driver_name[:-2])
+        compile = subprocess.Popen(
+            ['gfortran', '-ffixed-line-length-132',
+             '-I%s' % proc_dir, '-I%s' % pjoin(out_dir, 'SubProcesses'),
+             driver_path, pjoin(proc_dir, 'improve_ps.f'), '-o', exe],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=proc_dir)
+        (out, _) = compile.communicate()
+        self.assertEqual(compile.returncode, 0,
+                         'could not build the improve_ps driver:\n%s'
+                         % out.decode())
+
+        run = subprocess.Popen([exe], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, cwd=proc_dir)
+        (out, _) = run.communicate()
+        out = out.decode()
+        self.assertEqual(run.returncode, 0, out)
+        return out
+
     def test_improve_ps_spares_the_density_legs(self):
         """In density mode, IMPROVE_PS_POINT_PRECISION must not rebuild the
         three-momentum of a leg of the density matrix.
@@ -752,28 +778,8 @@ class TestCmdLoop(unittest.TestCase):
         self.assertIn('DENS_POS(I) = POS(I)', get_density[:call])
         self.assertIn('DENS_NPOS = 0', get_density[call:])
 
-        driver = open(pjoin(_pickle_path,
-                            'improve_ps_density_driver.f')).read()
-        driver = driver.replace('__PFX__', prefix)
-        driver_path = pjoin(proc_dir, 'improve_ps_density_driver.f')
-        open(driver_path, 'w').write(driver)
-
-        exe = pjoin(proc_dir, 'improve_ps_density')
-        compile = subprocess.Popen(
-            ['gfortran', '-ffixed-line-length-132',
-             '-I%s' % proc_dir, '-I%s' % pjoin(out_dir, 'SubProcesses'),
-             driver_path, pjoin(proc_dir, 'improve_ps.f'), '-o', exe],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=proc_dir)
-        (out, _) = compile.communicate()
-        self.assertEqual(compile.returncode, 0,
-                         'could not build the improve_ps driver:\n%s'
-                         % out.decode())
-
-        run = subprocess.Popen([exe], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, cwd=proc_dir)
-        (out, _) = run.communicate()
-        out = out.decode()
-        self.assertEqual(run.returncode, 0, out)
+        out = self._run_improve_ps_driver(out_dir, proc_dir, prefix,
+                                          'improve_ps_density_driver.f')
 
         results = [l.split() for l in out.split('\n')
                    if l.startswith('RESULT ')]
@@ -792,6 +798,59 @@ class TestCmdLoop(unittest.TestCase):
                     'px = %s, py = %s' % (leg, point, density_legs[case],
                                           mode, entry, px, py))
         # without the fix the residual lands on leg 3 or 4: the check bites
+        self.assertGreater(control_twisted, 0, out)
+
+    def test_improve_ps_spares_the_density_legs_ttg(self):
+        """Same as test_improve_ps_spares_the_density_legs, for the t t~
+        density of g g > t t~ g in the helicity frame of the top: the
+        momenta are boosted to the t t~ rest frame, where t and t~ are
+        back-to-back along z while the beams and the gluon are not.
+
+        The V.H. method needs the beams along z, so it fails on every
+        point there (error 200) and PSMC takes over. In density mode that
+        fallback is expected: it must not print the 'Attempting to rescue'
+        message nor use up the 20 warnings. The driver runs the density
+        cases first and the control (no density legs, where the message
+        is still printed and the residual lands on a top) after the line
+        CONTROL, so that the capped warnings cannot hide a message.
+        """
+        out_dir = pjoin(self.tmpdir, 'ML_improve_ps_density_ttg')
+        self.do('import model loop_sm')
+        self.do('generate g g > t t~ g [virt=QCD]')
+        self.do('output standalone %s --density=1 -f' % out_dir)
+
+        proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_gg_ttxg')
+        prefix = open(pjoin(proc_dir, 'proc_prefix.txt')).read().strip()
+        out = self._run_improve_ps_driver(out_dir, proc_dir, prefix,
+                                          'improve_ps_density_driver_ttg.f')
+
+        self.assertNotIn('BADFRAME', out)
+        self.assertEqual(out.count('\nCONTROL\n'), 1, out)
+        density_log, control_log = out.split('\nCONTROL\n')
+        logs = [l for l in density_log.split('\n')
+                if l.strip() and not l.startswith('RESULT ')]
+        self.assertEqual(logs, [],
+            'improve_ps logged in density mode:\n%s' % '\n'.join(logs))
+        # the message is only silenced in density mode
+        self.assertIn('INFO:: Attempting to rescue', control_log)
+
+        results = [l.split() for l in out.split('\n')
+                   if l.startswith('RESULT ')]
+        # 10 points x 4 cases x 2 ImprovePSPoint x 2 entry points x 2 legs
+        self.assertEqual(len(results), 320, out)
+        density_legs = {'2': ('3', '4'), '3': ('3',), '4': ('4',)}
+        control_twisted = 0
+        for _, entry, point, case, mode, leg, px, py in results:
+            pt_is_zero = float(px) == 0.0 and float(py) == 0.0
+            if case == '1':
+                control_twisted += not pt_is_zero
+            elif leg in density_legs[case]:
+                self.assertTrue(pt_is_zero,
+                    'improve_ps gave the density leg %s a p_T (point %s, '
+                    'density legs %s, ImprovePSPoint=%s, entry %s): '
+                    'px = %s, py = %s' % (leg, point, density_legs[case],
+                                          mode, entry, px, py))
+        # without the fix the residual lands on a top: the check bites
         self.assertGreater(control_twisted, 0, out)
 
     def test_polarised_rotation_stability_leg_at_rest(self):

@@ -1005,6 +1005,14 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_improve_ps_spares_the_density_legs -pA -t0 -l INFO
 
+      # ---- acceptancetest_improve_ps_spares_the_density_legs_ttg
+      # same as test_improve_ps_spares_the_density_legs but with the process p p > t t~ j [QCD] instead of p p > t t~ [QCD]
+      - name: "test_improve_ps_spares_the_density_legs_ttg: test improve_ps (with a Born jet) in density mode does not use a density leg to restore momentum conservation"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_improve_ps_spares_the_density_legs_ttg -pA -t0 -l INFO
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp

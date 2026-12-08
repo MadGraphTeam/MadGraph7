@@ -74,6 +74,12 @@ C FUNCTIONS
 C
       LOGICAL %(proc_prefix)s%(mp_prefix)sIS_PHYSICAL
 C
+C GLOBAL VARIABLES
+C
+C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS
+C
 C SAVED VARIABLES
 C
 	  include 'MadLoopParams.inc'
@@ -118,9 +124,13 @@ C Now restore the precision
 	    CALL %(proc_prefix)s%(mp_prefix)sORIG_IMPROVE_PS_POINT_PRECISION(NEWP,ERRCODE,WARNED)
 	  ENDIF
 	  IF (ERRCODE.NE.0) THEN
-C     ERRCODE=600: ORIG declined since its P1 is a density leg.
-C     Expected fallback to PSMC, so no message and no WARNED count.
-        IF ((ERRCODE.NE.600).AND.(WARNED.LT.20)) THEN
+C     In density mode (DENS_NPOS>0), a failure of ORIG tried first
+C     is expected: the momenta are in the helicity frame of a density
+C     leg, where the beams generically have a p_T (ERRCODE=200), and
+C     ORIG declines if its P1 is a density leg (ERRCODE=600). PSMC is
+C     the method meant for it: no message and no WARNED count, so
+C     that the 20 warnings stay for real failures.
+        IF (((DENS_NPOS.EQ.0).OR.(ImprovePSPoint.eq.1)).AND.(WARNED.LT.20)) THEN
 		  WRITE(*,*) 'INFO:: Attempting to rescue the precision improvement with an alternative method.'
 		  WARNED=WARNED+1
 		ENDIF
