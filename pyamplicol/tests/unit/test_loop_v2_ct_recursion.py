@@ -403,7 +403,13 @@ def test_lowered_couplings_are_exact_model_expressions(lowered_ct_model):
         "multi-trace colour state" in reason for reason in reasons
     ), reasons
     model.check_parameters({"MT": 173.0, "MU_R": 91.188})
-    with pytest.raises(ValueError, match="vanish"):
+    # A parameter at zero where the lowering took it nonzero: the listed
+    # refusal (``ct_assumptions``), still a ValueError, naming the guard
+    # that vanished and its value.
+    with pytest.raises(
+        ValueError,
+        match=r"counterterm-parameter-branch: .*makes MT vanish \(MT = 0\)",
+    ):
         model.check_parameters({"MT": 0.0})
 
 
@@ -456,11 +462,10 @@ def test_lowered_model_compile_is_cached_by_content(
     entry.write_text("{", encoding="utf-8")
     assert compile_ir() == cold and calls == ["full"]
     assert compile_ir() == cold and calls == ["full"]
-    assert compile_ir("transverse").tree_kernel_variant == "transverse"
     fewer = {**payload, "vertex_rules": payload["vertex_rules"][:-1]}
     assert len(compile_ir(data=fewer).vertex_terms) < len(cold.vertex_terms)
-    assert calls == ["full", "transverse", "full"]
-    assert len(list(tmp_path.glob(f"*{COUNTERTERM_IR_CACHE_SUFFIX}"))) == 3
+    assert calls == ["full", "full"]
+    assert len(list(tmp_path.glob(f"*{COUNTERTERM_IR_CACHE_SUFFIX}"))) == 2
 
 
 @pytest.mark.loop_fast
@@ -648,12 +653,13 @@ def test_constant_factors_are_decided_not_assumed():
     )
     model.check_parameters({})
     model.check_parameters({"MT": 4.5, "MU_R": 1000.0})
-    with pytest.raises(ValueError, match=re.escape("make UFO::{}::MT vanish")):
+    with pytest.raises(ValueError, match=re.escape("makes MT vanish (MT = 0)")):
         model.check_parameters({"MT": 0.0})
-    with pytest.raises(ValueError, match="singular"):
+    # MT in a denominator: its base MT is the guard, refused at MT = 0 too.
+    with pytest.raises(ValueError, match=re.escape("makes MT vanish (MT = 0)")):
         replace(model, assumptions=model.assumptions[2:3]).check_parameters({"MT": 0.0})
     undecided = replace(model, assumptions=("sin(𝜋)*UFO::{}::MT",))
-    with pytest.raises(ValueError, match="cannot decide"):
+    with pytest.raises(ValueError, match="undecided"):
         undecided.check_parameters({})
 
     from pyamplicol.loops.v2.ct_recursion import decide_constant

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: 0BSD
+# Sections folded or renamed when the site review was answered.
+"/user/artifacts-and-portability/#prepared-models-and-standalone-process-artifacts": /user/artifacts-and-portability/#three-related-but-different-objects
+"/user/artifacts-and-portability/#common-compatibility-failures": /user/troubleshooting/#loading-an-artifact
+"/user/electroweak-and-madloop/#madloop-process-syntax": /user/one-loop/#madloop-process-syntax
+"/user/electroweak-and-madloop/#refusals": /user/electroweak-and-madloop/#limits-and-refusals
+"/user/loop-sm-and-madloop/#madloop-process-syntax": /user/one-loop/#madloop-process-syntax
+"/user/loop-sm-and-madloop/#refusals": /user/loop-sm-and-madloop/#limits-and-refusals
+"/user/runtime-and-selectors/#shared-handle-state": /user/runtime-and-selectors/#limits
+"/user/examples-gallery/#execution-modes-and-lc-layouts-on-u-u--z--6g": /user/examples-gallery/#execution-modes-and-lc-layouts-on-u-u--z-6g
+"/user/examples-gallery/#see-also": /user/examples-gallery/#where-next
+"/user/installation/#build-a-wheel-from-a-checkout-and-run-the-loop-examples": /development/#build-a-release-wheel-from-a-checkout
+"/user/installation/#contributor-installation": /development/#contributor-installation
+"/user/installation/#nativeplatformerror-a-native-library-needs-a-newer-glibc": /user/installation/#native-libraries-and-glibc
+"/user/process-selection-and-permutations/#failure-guide": /user/processes/#limits
+"/user/processes/#failure-guide": /user/processes/#limits
+"/user/troubleshooting/#counterterm-parameter-branch": /user/troubleshooting/#a-one-loop-request-is-refused-with-a-key
+"/user/troubleshooting/#a-complex-mass-request-is-refused": /user/troubleshooting/#a-one-loop-request-is-refused-with-a-key

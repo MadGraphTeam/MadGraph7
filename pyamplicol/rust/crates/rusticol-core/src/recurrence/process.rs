@@ -701,6 +701,28 @@ pub enum ProcessLCSectorKind {
     Singlet = 0,
     OpenLines = 1,
     SingleTrace = 2,
+    /// Open colour lines times closed adjoint traces: one or more open
+    /// strings plus one or more closed traces of adjoint sources, the colour
+    /// of a colour singlet exchanged between a group of adjoint sources with
+    /// no open line and a part carrying the open lines.
+    LinesAndTraces = 3,
+}
+
+impl ProcessLCSectorKind {
+    /// Whether the sector's components are an unordered product of
+    /// independent strands (open strings, and closed traces when present).
+    pub const fn has_open_strings(self) -> bool {
+        matches!(self, Self::OpenLines | Self::LinesAndTraces)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Singlet => "singlet",
+            Self::OpenLines => "open-lines",
+            Self::SingleTrace => "single-trace",
+            Self::LinesAndTraces => "lines-and-traces",
+        }
+    }
 }
 
 impl TryFrom<u8> for ProcessLCSectorKind {
@@ -711,6 +733,7 @@ impl TryFrom<u8> for ProcessLCSectorKind {
             0 => Ok(Self::Singlet),
             1 => Ok(Self::OpenLines),
             2 => Ok(Self::SingleTrace),
+            3 => Ok(Self::LinesAndTraces),
             _ => Err(invalid(format!(
                 "unsupported recurrence LC sector kind {value}"
             ))),
@@ -943,6 +966,16 @@ pub struct ProcessLCOpenStringRow {
     pub antifundamental_source_slot: u32,
     pub adjoint_sequence_id: u32,
     pub singlet_sequence_id: u32,
+}
+
+/// One closed adjoint trace of a lines-and-traces sector.  The table holding
+/// these rows is present in the builder input only when some sector has a
+/// closed trace, so every other input keeps its exact table inventory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcessLCClosedTraceRow {
+    pub sector_id: u32,
+    pub ordinal: u32,
+    pub adjoint_sequence_id: u32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1329,6 +1362,7 @@ define_process_inputs! {
     external_legs: ProcessExternalLegRow,
     header: ProcessHeaderRow,
     header_digests: ProcessHeaderDigestRow,
+    lc_closed_traces: ProcessLCClosedTraceRow,
     lc_open_strings: ProcessLCOpenStringRow,
     normalization: ProcessNormalizationRow,
     parameter_projection: ProcessParameterProjectionRow,
@@ -1484,6 +1518,26 @@ impl<'a> ValidatedFermionPairingCatalog<'a> {
 impl ValidatedRecurrenceProcessInput {
     pub const fn input(&self) -> &OwnedRecurrenceProcessInput {
         &self.input
+    }
+
+    /// The convention string of the process normalization row.
+    pub fn normalization_convention(&self) -> RusticolResult<&str> {
+        let row = self
+            .input
+            .normalization
+            .first()
+            .ok_or_else(|| invalid("recurrence process normalization row is absent"))?;
+        let range = *self
+            .input
+            .string_ranges
+            .get(row.convention_string_id as usize)
+            .ok_or_else(|| invalid("process normalization convention string is absent"))?;
+        let bytes = &self.input.string_bytes[range.as_usize_range(
+            self.input.string_bytes.len(),
+            "process normalization convention",
+        )?];
+        std::str::from_utf8(bytes)
+            .map_err(|error| invalid(format!("process normalization convention: {error}")))
     }
 
     pub const fn summary(&self) -> &RecurrenceProcessValidationSummary {
@@ -2061,6 +2115,11 @@ impl<'a> RecurrenceProcessInputView<'a> {
                 .lc_open_strings
                 .iter()
                 .flat_map(|row| [row.adjoint_sequence_id, row.singlet_sequence_id])
+                .chain(
+                    self.lc_closed_traces
+                        .iter()
+                        .map(|row| row.adjoint_sequence_id),
+                )
                 .chain(self.physical_lc_sectors.iter().flat_map(|row| {
                     [
                         row.trace_sequence_id,
@@ -2280,6 +2339,7 @@ impl<'a> RecurrenceProcessInputView<'a> {
             &ranges,
             self.lc_open_strings.len(),
         )?;
+        let closed_traces_by_sector = self.validated_closed_traces()?;
 
         let mut public_ids = BTreeSet::new();
         for (sector_index, sector) in self.physical_lc_sectors.iter().copied().enumerate() {
@@ -2356,12 +2416,27 @@ impl<'a> RecurrenceProcessInputView<'a> {
                     )));
                 }
                 if closure_algorithm == "canonical-lc-closure-anchor-v3"
-                    && kind != ProcessLCSectorKind::OpenLines
+                    && !kind.has_open_strings()
                     && sector.closure_source_slot != expected_anchor
                 {
                     return Err(invalid(format!(
                         "physical LC sector {sector_index} v3 non-open-line closure source slot {} does not match terminal color-word endpoint {expected_anchor}",
                         sector.closure_source_slot
+                    )));
+                }
+            } else if kind == ProcessLCSectorKind::LinesAndTraces {
+                // A traces-only sector (no open line): v2 anchoring on the
+                // terminal endpoint of its first closed trace.
+                let expected_anchor = closed_traces_by_sector
+                    .get(&sector.sector_id)
+                    .and_then(|traces| traces.first())
+                    .and_then(|trace| trace.last())
+                    .copied();
+                if closure_algorithm != "canonical-lc-closure-anchor-v2"
+                    || Some(sector.closure_source_slot) != expected_anchor
+                {
+                    return Err(invalid(format!(
+                        "traces-only LC sector {sector_index} must anchor its v2 closure on the terminal endpoint of its first closed trace"
                     )));
                 }
             } else if kind != ProcessLCSectorKind::Singlet {
@@ -2398,7 +2473,29 @@ impl<'a> RecurrenceProcessInputView<'a> {
                         "singlet LC sector {sector_index} carries colored strings"
                     )));
                 }
+                ProcessLCSectorKind::LinesAndTraces
+                    if !trace.is_empty()
+                        || (sector.open_string_range.count == 0
+                            && closed_traces_by_sector
+                                .get(&sector.sector_id)
+                                .is_none_or(|traces| traces.len() < 2)) =>
+                {
+                    return Err(invalid(format!(
+                        "lines-and-traces LC sector {sector_index} needs an open string or two closed traces and carries its traces only as closed-trace rows"
+                    )));
+                }
                 _ => {}
+            }
+            let closed_traces = closed_traces_by_sector
+                .get(&sector.sector_id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if (kind == ProcessLCSectorKind::LinesAndTraces) == closed_traces.is_empty() {
+                return Err(invalid(format!(
+                    "LC sector {sector_index} of kind {:?} has {} closed traces",
+                    kind.as_str(),
+                    closed_traces.len()
+                )));
             }
 
             let rows = sector.open_string_range.as_usize_range(
@@ -2520,7 +2617,7 @@ impl<'a> RecurrenceProcessInputView<'a> {
                 }
             }
             if closure_algorithm == "canonical-lc-closure-anchor-v3" {
-                if kind != ProcessLCSectorKind::OpenLines {
+                if !kind.has_open_strings() {
                     return Err(invalid(format!(
                         "physical LC sector {sector_index} uses v3 closure anchoring outside an open-line sector"
                     )));
@@ -2611,12 +2708,8 @@ impl<'a> RecurrenceProcessInputView<'a> {
                         u32::try_from(slot).map_err(|_| invalid("external source slot exceeds u32"))
                     })
                     .collect::<RusticolResult<Vec<_>>>()?;
-                let sector_kind = match kind {
-                    ProcessLCSectorKind::OpenLines => "open-lines",
-                    ProcessLCSectorKind::SingleTrace => "single-trace",
-                    ProcessLCSectorKind::Singlet => "singlet",
-                };
-                let payload = json!({
+                let sector_kind = kind.as_str();
+                let mut payload = json!({
                     "algorithm": "canonical-lc-closure-anchor-v3",
                     "closure_block_source_slots": closure_blocks,
                     "closure_source_slot": sector.closure_source_slot,
@@ -2644,6 +2737,11 @@ impl<'a> RecurrenceProcessInputView<'a> {
                     "singlet_source_slots": singlets,
                     "word_source_slots": word,
                 });
+                if kind == ProcessLCSectorKind::LinesAndTraces {
+                    // Only the new sector kind binds its closed traces; every
+                    // other sector keeps the established v3 payload exactly.
+                    payload["closed_trace_source_slots"] = json!(closed_traces);
+                }
                 let canonical = serde_json::to_vec(&payload).map_err(|error| {
                     invalid(format!(
                         "physical LC sector {sector_index} v3 closure proof cannot be canonicalized: {error}"
@@ -2853,6 +2951,28 @@ impl<'a> RecurrenceProcessInputView<'a> {
                     target_word,
                     &format!("replay target row {row_index}"),
                 )?;
+                let representative_sector =
+                    self.physical_lc_sectors[partition.representative_sector_id as usize];
+                let target_sector = self.physical_lc_sectors[target.sector_id as usize];
+                if representative_sector.kind != target_sector.kind {
+                    return Err(invalid(format!(
+                        "replay target row {row_index} maps a sector onto one of another kind"
+                    )));
+                }
+                let mapped_traces = mapped_closed_traces(
+                    &self.closed_trace_words(representative_sector.sector_id)?,
+                    source_permutation,
+                )?;
+                let target_traces = self.closed_trace_words(target_sector.sector_id)?;
+                if !mapped_traces
+                    .iter()
+                    .map(Vec::as_slice)
+                    .eq(target_traces.iter().copied())
+                {
+                    return Err(invalid(format!(
+                        "replay target row {row_index} does not map the representative closed traces onto the target's"
+                    )));
+                }
                 let target_anchor =
                     self.physical_lc_sectors[target.sector_id as usize].closure_source_slot;
                 let mapped_anchor = *source_permutation
@@ -3171,6 +3291,121 @@ impl<'a> RecurrenceProcessInputView<'a> {
         Ok(Some(summary))
     }
 
+    /// Closed traces of every lines-and-traces sector, keyed by sector ID.
+    ///
+    /// Rows are in strict `(sector_id, ordinal)` order with dense ordinals;
+    /// each trace has at least two distinct source slots, starts at its
+    /// minimum slot, and the traces of one sector are ordered by that first
+    /// slot.  Traces of one sector are disjoint from each other and from the
+    /// sector's open-line word and singlets.
+    fn validated_closed_traces(self) -> RusticolResult<BTreeMap<u32, Vec<&'a [u32]>>> {
+        let mut result = BTreeMap::<u32, Vec<&'a [u32]>>::new();
+        let mut previous = None;
+        for (row_index, row) in self.lc_closed_traces.iter().copied().enumerate() {
+            let sector = self
+                .physical_lc_sectors
+                .get(required_reference(
+                    row.sector_id,
+                    self.physical_lc_sectors.len(),
+                    "LC closed-trace sector",
+                )?)
+                .copied()
+                .ok_or_else(|| invalid("validated closed-trace sector disappeared"))?;
+            if sector.kind()? != ProcessLCSectorKind::LinesAndTraces {
+                return Err(invalid(format!(
+                    "LC closed-trace row {row_index} belongs to sector {} which is not a lines-and-traces sector",
+                    row.sector_id
+                )));
+            }
+            let expected_ordinal = match previous {
+                Some((sector_id, ordinal)) if sector_id == row.sector_id => ordinal + 1,
+                Some((sector_id, _)) if sector_id > row.sector_id => {
+                    return Err(invalid(format!(
+                        "LC closed-trace rows are not ordered by sector at row {row_index}"
+                    )));
+                }
+                _ => 0,
+            };
+            if row.ordinal != expected_ordinal {
+                return Err(invalid(format!(
+                    "LC closed-trace row {row_index} has ordinal {}, expected {expected_ordinal}",
+                    row.ordinal
+                )));
+            }
+            previous = Some((row.sector_id, row.ordinal));
+            let trace = self.sequence(
+                row.adjoint_sequence_id,
+                &format!("LC closed-trace row {row_index}"),
+            )?;
+            validate_source_slot_sequence(
+                trace,
+                self.external_legs.len(),
+                &format!("LC closed-trace row {row_index}"),
+            )?;
+            if trace.len() < 2 || trace.iter().min() != trace.first() {
+                return Err(invalid(format!(
+                    "LC closed-trace row {row_index} must have at least two sources and start at its minimum source slot"
+                )));
+            }
+            let traces = result.entry(row.sector_id).or_default();
+            if traces
+                .last()
+                .is_some_and(|previous_trace| previous_trace[0] >= trace[0])
+            {
+                return Err(invalid(format!(
+                    "LC closed traces of sector {} are not ordered by their first source slot",
+                    row.sector_id
+                )));
+            }
+            traces.push(trace);
+        }
+        for (sector_id, traces) in &result {
+            let sector = self.physical_lc_sectors[*sector_id as usize];
+            let mut seen = BTreeSet::new();
+            seen.extend(
+                self.sequence(sector.word_sequence_id, "lines-and-traces sector word")?
+                    .iter()
+                    .copied(),
+            );
+            let word_len = seen.len();
+            seen.extend(
+                self.sequence(
+                    sector.singlet_sequence_id,
+                    "lines-and-traces sector singlets",
+                )?
+                .iter()
+                .copied(),
+            );
+            let mut expected_len = word_len
+                + self
+                    .sequence(
+                        sector.singlet_sequence_id,
+                        "lines-and-traces sector singlets",
+                    )?
+                    .len();
+            for trace in traces {
+                seen.extend(trace.iter().copied());
+                expected_len += trace.len();
+            }
+            if seen.len() != expected_len {
+                return Err(invalid(format!(
+                    "lines-and-traces sector {sector_id} repeats a source slot across its word, singlets and closed traces"
+                )));
+            }
+        }
+        Ok(result)
+    }
+
+    /// The closed traces of one sector (empty for every sector kind other
+    /// than lines-and-traces).
+    pub fn closed_trace_words(self, sector_id: u32) -> RusticolResult<Vec<&'a [u32]>> {
+        self.lc_closed_traces
+            .iter()
+            .filter(|row| row.sector_id == sector_id)
+            .map(|row| self.sequence(row.adjoint_sequence_id, "LC closed trace"))
+            .collect()
+    }
+
     fn sequence(self, sequence_id: u32, label: &str) -> RusticolResult<&'a [u32]> {
         let range = self
             .u32_sequence_ranges
@@ -3398,6 +3633,38 @@ fn validate_permutation(values: &[u32], expected_len: usize, label: &str) -> Rus
     Ok(())
 }
 
+/// Image of closed cyclic traces under a source-slot gather permutation:
+/// every slot is mapped, each trace is re-anchored at its minimum slot and the
+/// traces are ordered by that first slot, the canonical form of the plan.
+pub fn mapped_closed_traces(
+    traces: &[&[u32]],
+    permutation: &[u32],
+) -> RusticolResult<Vec<Vec<u32>>> {
+    let mut mapped = traces
+        .iter()
+        .map(|trace| {
+            let mut image = trace
+                .iter()
+                .map(|slot| {
+                    permutation.get(*slot as usize).copied().ok_or_else(|| {
+                        invalid("closed-trace source slot is outside the permutation")
+                    })
+                })
+                .collect::<RusticolResult<Vec<_>>>()?;
+            let anchor = image
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, slot)| **slot)
+                .map(|(position, _)| position)
+                .ok_or_else(|| invalid("closed trace is empty"))?;
+            image.rotate_left(anchor);
+            Ok(image)
+        })
+        .collect::<RusticolResult<Vec<_>>>()?;
+    mapped.sort_unstable();
+    Ok(mapped)
+}
+
 fn validate_mapped_word(
     source_word: &[u32],
     permutation: &[u32],
@@ -3559,6 +3826,7 @@ mod tests {
             external_legs: &external_legs,
             header: &[],
             header_digests: &[],
+            lc_closed_traces: &[],
             lc_open_strings: open_strings,
             normalization: &[],
             parameter_projection: &[],
@@ -3648,6 +3916,7 @@ mod tests {
             external_legs: &external_legs,
             header: &[],
             header_digests: &[],
+            lc_closed_traces: &[],
             lc_open_strings: &[],
             normalization: &[],
             parameter_projection: &[],
@@ -3722,6 +3991,334 @@ mod tests {
                 .to_string()
                 .contains("v3 public word")
         );
+    }
+
+    /// `g(0) g(1) > t(2) t~(3)` through a colour singlet: one open string
+    /// `[2, 3]` and one closed trace `[0, 1]`.
+    fn lines_and_traces_v3_digest(closed_traces: serde_json::Value) -> [u8; 32] {
+        let mut payload = json!({
+            "algorithm": "canonical-lc-closure-anchor-v3",
+            "closure_block_source_slots": [[2, 3]],
+            "closure_source_slot": 3,
+            "closure_traversal_source_slots": [2, 3],
+            "component_order_policy": "exact-ordered-components",
+            "distinguished_source_block": [2, 3],
+            "distinguished_source_slot": 2,
+            "external_source_count": 4,
+            "fermionic_source_slots": [2, 3],
+            "open_string_count": 1,
+            "physical_block_source_slots": [[2, 3]],
+            "policy": "minimum-coloured-source-slot-open-line-block-rotation",
+            "process_source_label_order": [1, 2, 3, 4],
+            "sector_id": 0,
+            "sector_kind": "lines-and-traces",
+            "selected_closure_block": [2, 3],
+            "singlet_source_slots": [],
+            "word_source_slots": [2, 3],
+        });
+        if !closed_traces.is_null() {
+            payload["closed_trace_source_slots"] = closed_traces;
+        }
+        Sha256::digest(serde_json::to_vec(&payload).expect("test v3 payload must canonicalize"))
+            .into()
+    }
+
+    /// Sequences: 0 = [], 1 = word [2, 3], 2 = trace [0, 1], 3 = [1, 0],
+    /// 4 = [0], 5 = [0, 2].
+    fn validate_lines_and_traces_fixture(
+        kind: ProcessLCSectorKind,
+        closed_traces: &[ProcessLCClosedTraceRow],
+        closure_digest: [u8; 32],
+    ) -> RusticolResult<()> {
+        let external_legs = (0..4_u32)
+            .map(|source_slot| ProcessExternalLegRow {
+                source_slot,
+                public_label: source_slot + 1,
+                physical_pdg: if source_slot < 2 { 21 } else { 6 },
+                outgoing_pdg: 21,
+                is_initial: u8::from(source_slot < 2),
+                is_fermionic: u8::from(source_slot >= 2),
+                source_state_range: test_range(0, 0),
+                momentum_mask_id: 0,
+                support_mask_id: 0,
+            })
+            .collect::<Vec<_>>();
+        let open_strings = [ProcessLCOpenStringRow {
+            sector_id: 0,
+            ordinal: 0,
+            fundamental_source_slot: 2,
+            antifundamental_source_slot: 3,
+            adjoint_sequence_id: 0,
+            singlet_sequence_id: 0,
+        }];
+        let physical_sectors = [ProcessPhysicalLCSectorRow {
+            sector_id: 0,
+            public_id_string_id: 0,
+            kind: kind as u8,
+            closure_source_slot: 3,
+            closure_proof_algorithm_string_id: 1,
+            closure_proof_digest_id: 0,
+            open_string_range: test_range(0, 1),
+            trace_sequence_id: 0,
+            singlet_sequence_id: 0,
+            word_sequence_id: 1,
+            support_mask_id: 0,
+        }];
+        let sequence_values = [2, 3, 0, 1, 1, 0, 0, 0, 2];
+        let sequence_ranges = [
+            test_range(0, 0),
+            test_range(0, 2),
+            test_range(2, 2),
+            test_range(4, 2),
+            test_range(6, 1),
+            test_range(7, 2),
+        ];
+        let catalogs = ProcessCatalogs {
+            strings: vec!["flow:3,4|1,2", "canonical-lc-closure-anchor-v3"],
+            digests: vec![
+                SemanticDigest::new(closure_digest).expect("test closure digest must be nonzero"),
+            ],
+            factors: Vec::new(),
+        };
+        let input = RecurrenceProcessInputView {
+            input_abi: RECURRENCE_BUILDER_INPUT_ABI,
+            declared_input_digest: SemanticDigest::new(test_digest(34))
+                .expect("test process digest is nonzero"),
+            fermion_pairing: None,
+            bitset_ranges: &[],
+            bitset_words: &[],
+            coupling_limits: &[],
+            digest_catalog: &[],
+            exact_factors: &[],
+            external_legs: &external_legs,
+            header: &[],
+            header_digests: &[],
+            lc_closed_traces: closed_traces,
+            lc_open_strings: &open_strings,
+            normalization: &[],
+            parameter_projection: &[],
+            physical_lc_sectors: &physical_sectors,
+            public_lc_flows: &[],
+            replay_partitions: &[],
+            replay_targets: &[],
+            selected_public_flow_coverage: &[],
+            selected_source_coverage: &[],
+            semantic_template_references: &[],
+            source_states: &[],
+            string_ranges: &[],
+            string_bytes: &[],
+            u32_sequence_ranges: &sequence_ranges,
+            u32_sequence_values: &sequence_values,
+        };
+        input.validate_color_sectors(&catalogs)
+    }
+
+    fn closed_trace_row(ordinal: u32, adjoint_sequence_id: u32) -> ProcessLCClosedTraceRow {
+        ProcessLCClosedTraceRow {
+            sector_id: 0,
+            ordinal,
+            adjoint_sequence_id,
+        }
+    }
+
+    #[test]
+    fn lines_and_traces_sector_binds_its_closed_traces() {
+        let digest = lines_and_traces_v3_digest(json!([[0, 1]]));
+        let trace = [closed_trace_row(0, 2)];
+        validate_lines_and_traces_fixture(ProcessLCSectorKind::LinesAndTraces, &trace, digest)
+            .expect("valid lines-and-traces sector must pass");
+        assert_eq!(
+            ProcessLCSectorKind::try_from(3).unwrap(),
+            ProcessLCSectorKind::LinesAndTraces
+        );
+        assert_eq!(
+            ProcessLCSectorKind::LinesAndTraces.as_str(),
+            "lines-and-traces"
+        );
+        assert!(ProcessLCSectorKind::try_from(4).is_err());
+
+        let cases: [(
+            &str,
+            ProcessLCSectorKind,
+            Vec<ProcessLCClosedTraceRow>,
+            [u8; 32],
+        ); 7] = [
+            (
+                "proof without the closed traces",
+                ProcessLCSectorKind::LinesAndTraces,
+                trace.to_vec(),
+                lines_and_traces_v3_digest(serde_json::Value::Null),
+            ),
+            (
+                "trace not anchored at its minimum",
+                ProcessLCSectorKind::LinesAndTraces,
+                vec![closed_trace_row(0, 3)],
+                lines_and_traces_v3_digest(json!([[1, 0]])),
+            ),
+            (
+                "one-source trace",
+                ProcessLCSectorKind::LinesAndTraces,
+                vec![closed_trace_row(0, 4)],
+                lines_and_traces_v3_digest(json!([[0]])),
+            ),
+            (
+                "trace overlapping the open line",
+                ProcessLCSectorKind::LinesAndTraces,
+                vec![closed_trace_row(0, 5)],
+                lines_and_traces_v3_digest(json!([[0, 2]])),
+            ),
+            (
+                "no closed trace",
+                ProcessLCSectorKind::LinesAndTraces,
+                Vec::new(),
+                lines_and_traces_v3_digest(json!([])),
+            ),
+            (
+                "non-dense ordinal",
+                ProcessLCSectorKind::LinesAndTraces,
+                vec![closed_trace_row(1, 2)],
+                digest,
+            ),
+            (
+                "closed trace on an open-lines sector",
+                ProcessLCSectorKind::OpenLines,
+                trace.to_vec(),
+                digest,
+            ),
+        ];
+        for (label, kind, rows, case_digest) in cases {
+            assert!(
+                validate_lines_and_traces_fixture(kind, &rows, case_digest).is_err(),
+                "{label} must be refused"
+            );
+        }
+    }
+
+    /// `g(0) g(1) > g(2) g(3)` through a Higgs between two gluon pairs: no
+    /// open line, closed traces `[0, 1]` and `[2, 3]` (sequences 1 and 2),
+    /// v2 anchored on the terminal endpoint of the first trace.
+    fn validate_traces_only_fixture(
+        closure_source_slot: u32,
+        closed_traces: &[ProcessLCClosedTraceRow],
+        algorithm: &'static str,
+    ) -> RusticolResult<()> {
+        let external_legs = (0..4_u32)
+            .map(|source_slot| ProcessExternalLegRow {
+                source_slot,
+                public_label: source_slot + 1,
+                physical_pdg: 21,
+                outgoing_pdg: 21,
+                is_initial: u8::from(source_slot < 2),
+                is_fermionic: 0,
+                source_state_range: test_range(0, 0),
+                momentum_mask_id: 0,
+                support_mask_id: 0,
+            })
+            .collect::<Vec<_>>();
+        let physical_sectors = [ProcessPhysicalLCSectorRow {
+            sector_id: 0,
+            public_id_string_id: 0,
+            kind: ProcessLCSectorKind::LinesAndTraces as u8,
+            closure_source_slot,
+            closure_proof_algorithm_string_id: 1,
+            closure_proof_digest_id: 0,
+            open_string_range: test_range(0, 0),
+            trace_sequence_id: 0,
+            singlet_sequence_id: 0,
+            word_sequence_id: 0,
+            support_mask_id: 0,
+        }];
+        let sequence_values = [0, 1, 2, 3];
+        let sequence_ranges = [test_range(0, 0), test_range(0, 2), test_range(2, 2)];
+        let catalogs = ProcessCatalogs {
+            strings: vec!["flow:|1,2|3,4", algorithm],
+            digests: vec![SemanticDigest::new(test_digest(35)).unwrap()],
+            factors: Vec::new(),
+        };
+        let input = RecurrenceProcessInputView {
+            input_abi: RECURRENCE_BUILDER_INPUT_ABI,
+            declared_input_digest: SemanticDigest::new(test_digest(36)).unwrap(),
+            fermion_pairing: None,
+            bitset_ranges: &[],
+            bitset_words: &[],
+            coupling_limits: &[],
+            digest_catalog: &[],
+            exact_factors: &[],
+            external_legs: &external_legs,
+            header: &[],
+            header_digests: &[],
+            lc_closed_traces: closed_traces,
+            lc_open_strings: &[],
+            normalization: &[],
+            parameter_projection: &[],
+            physical_lc_sectors: &physical_sectors,
+            public_lc_flows: &[],
+            replay_partitions: &[],
+            replay_targets: &[],
+            selected_public_flow_coverage: &[],
+            selected_source_coverage: &[],
+            semantic_template_references: &[],
+            source_states: &[],
+            string_ranges: &[],
+            string_bytes: &[],
+            u32_sequence_ranges: &sequence_ranges,
+            u32_sequence_values: &sequence_values,
+        };
+        input.validate_color_sectors(&catalogs)
+    }
+
+    #[test]
+    fn traces_only_sector_needs_two_traces_and_the_first_trace_anchor() {
+        let two = [closed_trace_row(0, 1), closed_trace_row(1, 2)];
+        validate_traces_only_fixture(1, &two, "canonical-lc-closure-anchor-v2")
+            .expect("two closed traces without an open line");
+        for (label, slot, rows, algorithm) in [
+            (
+                "anchor not on the first trace",
+                3,
+                &two[..],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "anchor at the trace's start",
+                0,
+                &two[..],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "one trace only",
+                1,
+                &two[..1],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "v3 without an open line",
+                1,
+                &two[..],
+                "canonical-lc-closure-anchor-v3",
+            ),
+        ] {
+            assert!(
+                validate_traces_only_fixture(slot, rows, algorithm).is_err(),
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn closed_traces_map_to_their_reanchored_images() {
+        // Gather map 0->3, 1->0, 2->4, 3->1, 4->2.
+        let permutation = [3, 0, 4, 1, 2];
+        let traces: [&[u32]; 2] = [&[0, 1, 2], &[3, 4]];
+        assert_eq!(
+            mapped_closed_traces(&traces, &permutation).unwrap(),
+            vec![vec![0, 4, 3], vec![1, 2]]
+        );
+        assert_eq!(
+            mapped_closed_traces(&[], &permutation).unwrap(),
+            Vec::<Vec<u32>>::new()
+        );
+        assert!(mapped_closed_traces(&[&[0, 7]], &permutation).is_err());
     }
 
     fn encode_test_strings(
@@ -4071,6 +4668,7 @@ mod tests {
             external_legs,
             header,
             header_digests: &[],
+            lc_closed_traces: &[],
             lc_open_strings: &[],
             normalization: &[],
             parameter_projection: &[],

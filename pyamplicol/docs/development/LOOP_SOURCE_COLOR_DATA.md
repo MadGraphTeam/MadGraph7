@@ -1,3 +1,9 @@
+---
+title: "Source color data"
+nav_order: 11
+parent: Development
+---
+<!-- SPDX-License-Identifier: 0BSD -->
 # Source colour data in model bundles
 
 `LoopColorDeclaration` in `pyamplicol.models.loop_color_declaration` carries an
@@ -6,6 +12,11 @@ explicit SU(Nc) continuation in the existing raw-model metadata key
 snapshot or a compiled model. The ordinary model JSON writer persists it; the
 compiled copy drops its cached serialization. Other source metadata, exact
 expressions and model capabilities remain intact.
+
+The package ships the complete declaration of `loop_sm`
+(`pyamplicol/models/loop_color_declarations`), so LC and NLC requests on it need
+no declaration of their own. A declaration in the model's own metadata takes
+precedence.
 
 This is model input, not a certificate inferred from a model name. In particular,
 the presence of parameters called `CA`, `CF` or `Ncol` does not admit every
@@ -46,10 +57,6 @@ prepared = prepare_loop_request_model(raw, fixed_parameters=fixed, **order_bound
 prepared, colour = prepare_declared_source_color(
     prepared, data, scheme=effective_loop_declaration.scheme,
 )
-program = prepared.compile(
-    incoming, outgoing, selected_corrections=corrections,
-    source_color=colour, color_accuracy="lc", **numerical_options,
-)
 ```
 
 The fixed-map helper compares exact values before merging. A conflicting user
@@ -71,8 +78,8 @@ including source species/group and HV constraints. It is then bound to the
 request-owned source entries, never objects retained from a previous model load.
 Recipes outside the admitted order scope remain unused. Unknown groups, partial
 groups or conflicting pre-existing counterterm replacements fail. Selected
-ordinary/UV/R2/field coverage and ordinary scalar Nc-independence are still
-checked by the process compiler.
+ordinary/UV/R2/field coverage and ordinary scalar Nc-independence are checked at
+generation; missing coverage is the typed refusal `colour-declaration-coverage`.
 
 A full-colour request without this declaration retains its original preparation
 path. This data boundary adds neither a model-name dispatch nor a new numerical
@@ -87,22 +94,11 @@ through the existing exact restriction/fixed-value boundary. A source restrictio
 cannot be silently undone. One continuation belongs to each actual prepared
 order-scope owner; source entries from different preparations are never mixed.
 
-The compiler checks selected ordinary, UV/R2 and field coverage, then saves the
-actual projected instructions and accuracy in the existing artifact. LC resolved
-outputs carry signed canonical Born-tensor components; NLC uses a contracted
-component. Inclusive identity-history spin/correlation artifacts use a single
-contracted component at either accuracy; see `LOOP_PUBLIC_SPIN.md`. The leading degree is shared across the complete squared-order sector
-before those Born rows are partitioned.
-
-Dry-run reports the requested accuracy and whether source colour data are present.
-It explicitly defers process-wide formal-colour coverage, numerator/reducer checks
-and LC canonicalization. A missing declaration identifies the
-`with_loop_color_declaration` preparation helper. A dependency canonicalization
-that changes physical ports fails explicitly; it never supplies a guessed
-partition.
+Generation checks the coverage of the request's own counterterms and fields, then
+saves the projected data and the accuracy in the artifact. LC resolved outputs have
+one component per Born basis element; NLC uses one contracted component. The
+leading degree is shared across the complete squared-order sector.
 
 See `examples/loop/source_colour` for concrete source data covering the validated
 Drell–Yan and four-gluon QCD controls. That example does not declare every entry
-of the supplied model. The README separates the ordinary installed package proof
-from the corrected isolated FeynKit/Community proof needed by affected open
-fundamental tensors.
+of the supplied model.

@@ -1,7 +1,7 @@
 ---
-title: "Public API Contract"
+title: "Public API contract"
 nav_order: 1
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Public API Contract
@@ -37,27 +37,43 @@ review.
   `VirtualColorContraction`, `VirtualLaneDiagnostic`,
   `VirtualFailureDiagnostic`, `VirtualReduction`, `VirtualRescuePolicy`,
   `VirtualRescueLevel`, `VirtualRescueRecord`, `VirtualRescueAttempt`,
-  `VirtualVerificationAttempt`, and `VirtualVerificationDiagnostic`
-  (`VirtualStabilityChecks` and the other one-loop types are exported by
-  `pyamplicol.api`).
+  `VirtualVerificationAttempt`, `VirtualVerificationDiagnostic`, and
+  `VirtualBestEffort` (`VirtualStabilityChecks` and the other one-loop types
+  are exported by `pyamplicol.api`).
+- Warnings carried by results: `ResultWarning` and `NumericalAccuracyWarning`.
 - Process metadata: `ProcessAlias`.
-- Helpers: `generate`, `load`, `benchmark`, and `group_processes`.
+- Helpers: `generate`, `load`, `benchmark`, `group_processes`, and
+  `reserve_symbols` (reserve pyAmpliCol's aligned Symbolica symbols in this
+  process now, as its first reserving call otherwise does).
 - Package metadata: `__version__`.
 - Errors: `PyAmpliColError`, `ConfigurationError`, `ModelError`,
   `GenerationError`, `ArtifactError`, `CompatibilityError`,
-  `EvaluationError`, `DependencyError`, and `NativePlatformError` (a
+  `EvaluationError`, `DependencyError`, `NoTreeDiagramError`,
+  `RequestFilterError` and `ProcessIdCollisionError` (`GenerationError`s),
+  `ProcessSelectionError` (an `EvaluationError`), `NativePlatformError` (a
   `DependencyError`: the running glibc lacks a version a native library
   needs; raised before the library is loaded, or in place of the dynamic
-  loader's missing-version error), and `ReductionUnavailable` (a
+  loader's missing-version error), `ReductionUnavailable` (a
   `CompatibilityError` with key `reduction-unavailable`: an explicitly
-  requested one-loop reduction backend cannot serve the call).
+  requested one-loop reduction backend cannot serve the call),
+  `ResourceExhaustedError` (the process ran out of an operating-system
+  resource native code needs, at present its memory maps; raised by
+  `generate` and `Runtime.load` in place of the failure it caused: a new
+  process is needed), and `SymbolTableError` (this process's Symbolica
+  symbol table cannot hold pyAmpliCol's aligned symbols: a stored state
+  naming them was loaded with Symbolica directly before their reservation,
+  another thread created symbols during it, or a pool cannot grow past a
+  name a load put out of place; never a wrong value, a new process is
+  needed) with `SymbolTableForkError` (forked during the reservation).
 
 No DAG, evaluator, stage, color-sector, Symbolica, or legacy-reference class is
 exported from the package root.
 
 ## Model And Process Requests
 
-`ModelSource.built_in_sm()` identifies the built-in Standard Model.
+`ModelSource.built_in_sm()` identifies the built-in Standard Model, and
+`ModelSource.built_in_sm_heft(restriction=None)` the same model with the scalar
+effective Higgs-gluon couplings.
 `ModelSource.from_path(path, restriction=None, simplify=True)` accepts a UFO
 directory, serialized JSON, or compiled-model file and records a resolved
 source kind without importing Symbolica.
@@ -119,7 +135,9 @@ generation semantics.
 
 `correlators=None` leaves ordinary generation unchanged. Passing
 `CorrelatorConfig(color_correlations=(), spin_correlations=(),
-all_color_through_order=None)` opts into tree-level correlated Born generation.
+all_color_through_order=None)` opts into correlated generation, of the Born for a tree request and of the
+one-loop value for a one-loop request; the restrictions below are the tree
+path's.
 This declaration is separate from `RunConfig` and is not an argument to
 `Generator.plan()`.
 
@@ -152,13 +170,18 @@ without helicity-specific parity/zero reductions or replay. Partial
 colour/helicity generation, nonidentity process permutations, and append mode
 are unsupported. A previously generated ordinary artifact cannot acquire this
 capability merely by setting spin vectors. See
-[Born Correlations](../correlators.md) for conventions and examples.
+[Born Correlations](../user/correlations.md) for conventions and examples.
 
 ## Runtime
 
 `Runtime.load(artifact, *, process=None, model_parameters=None,
-mute_warnings=False) -> Runtime` validates the schema and identity-contract
-marker, confined references, target, and ABI before loading executable state.
+mute_warnings=False, ...) -> Runtime` validates the writer (package version and
+every format number, the runtime physics version among them, by equality),
+the identity-contract marker, confined references, target, and ABI before
+loading executable state. An artifact of another build is refused with the
+advice to regenerate it; nothing is converted. The further keywords
+(`threads`, `options` and the one-loop settings below) are described in
+[Python API](../user/python-api.md).
 Call `pyamplicol.artifacts.validate_payloads()` for an explicit full checksum
 audit.
 
@@ -166,16 +189,17 @@ audit.
 helicity IDs, physical color-flow IDs, contraction metadata, coverage, and
 selector capabilities. LC advertises `("helicity", "color_flow")`; NLC/full
 advertise only `("helicity",)`. Their singleton contracted-color output axis is
-metadata, not a selectable color flow. For an on-the-fly runtime, requesting
+metadata, not a selectable color flow (graded artifacts have one contracted
+component per power of `N_c`). For an on-the-fly runtime, requesting
 `physics` explicitly materializes the complete compact helicity and color-flow
 axes and retains that compatibility view until the runtime is released;
 `Runtime.clear()` does not discard it.
 
 `Runtime.artifact_id` returns the lowercase 64-hex manifest identity
 authenticated by the native loader. `Runtime.execution_mode` returns exactly
-`"compiled"`, `"eager"`, `"recurrence"`, or `"on-the-fly"` from authenticated
-runtime metadata. Both fail with `EvaluationError` when an injected backend
-cannot supply a valid identity.
+`"compiled"`, `"eager"`, `"recurrence"`, `"on-the-fly"`, or `"loop_recurrence"`
+(one-loop artifacts) from authenticated runtime metadata. Both fail with
+`EvaluationError` when an injected backend cannot supply a valid identity.
 
 `Runtime.inspect() -> Mapping[str, object]` is the compact, observational
 inspection path implemented by the built-in backend. It returns the
@@ -191,9 +215,10 @@ The OTF state reports `family_cache_policy == "last-family-only"` and
 current-family binding cardinality rather than an all-seen cumulative count.
 
 `Runtime.evaluate(momenta, *, helicities=None, color_flows=None,
-helicity_by_point=None, color_flow_by_point=None, precision=16)` returns one
-fully summed value per point. Global and per-point selectors are mutually
-exclusive within each selector dimension. Momenta have shape
+helicity_by_point=None, color_flow_by_point=None, precision=None, ...)` returns
+one fully summed value per point (`precision=None` is binary64 for a tree).
+Global and per-point selectors are mutually exclusive within each selector
+dimension. Momenta have shape
 `(point, particle, [E, px, py, pz])`. On-the-fly execution currently supports
 only `precision=16` (native f64); every other precision fails before selector
 resolution or dense metadata access.
@@ -224,10 +249,18 @@ an unfinished construction. Ordinary non-OTF evaluation is unchanged.
 The Rust core and C/C++/Fortran/Rust SDKs expose the same operations.
 
 `Runtime.evaluate_resolved(momenta, *, helicities=None, color_flows=None,
-precision=16) -> ResolvedEvaluation` returns LC values with shape `(point,
+precision=None, ...) -> ResolvedEvaluation` returns LC values with shape `(point,
 physical_helicity, physical_color_flow)` and NLC/full values with shape
 `(point, physical_helicity, 1)`. `ResolvedEvaluation.total()` must reproduce
 `evaluate()`.
+
+`Runtime.evaluate_orders(...)` splits a value by squared coupling order
+(`TreeOrderEvaluation`, or `VirtualOrderEvaluation` for a one-loop runtime).
+`Runtime.evaluate_graded(...)` and `Runtime.evaluate_correlated_graded(...)`
+split a tree value and a correlation of a graded artifact by power of `N_c`.
+`Runtime.export_recurrence(...)` returns the
+[recurrence export](../reference/recurrence-export.md) of an LC recurrence
+process.
 
 `Runtime.set_spin_correlation_vectors(vectors)` sets the numerical vectors for
 `evaluate_correlated()` and inherited requests in `evaluate_correlated_many()`.
@@ -246,7 +279,7 @@ catalogue without initializing the amplitude executor; original leg ordering
 and a correlation-enabled artifact are required.
 
 `Runtime.evaluate_correlated(momenta, *, color_correlation="born",
-helicities=None, precision=16, arithmetic="arbitrary") -> tuple[CorrelatedValue, ...]` selects a declared
+helicities=None, precision=None, arithmetic=None, ...) -> tuple[CorrelatedValue, ...]` selects a declared
 colour ID and returns one value per point using the current model parameters
 and spin vectors. Global helicity IDs or `HelicityConfiguration` records may
 be selected; LC-flow and per-point selectors are not arguments to this method.
@@ -257,7 +290,7 @@ once, spectator helicities are summed incoherently, and ordinary initial-state
 averages and identical-particle factors remain in place.
 
 `Runtime.evaluate_correlated_many(momenta, requests, *, helicities=None,
-precision=16, arithmetic="arbitrary") -> dict[str, tuple[CorrelatedValue, ...]]` accepts an ordered
+precision=None, arithmetic=None, ...) -> dict[str, tuple[CorrelatedValue, ...]]` accepts an ordered
 mapping of user result labels to `CorrelatedRequest` records. Each record has
 `color_correlation="born"` and `spin_vectors=None` defaults. `None` inherits a
 snapshot of the setter; `{}` explicitly selects physical helicities. Request
@@ -268,9 +301,9 @@ one colour operator. The output preserves label order and input point order;
 Every series has `len(momenta)` entries. Spectator helicities are summed or
 selected globally, not an additional output axis.
 
-Both methods accept `arithmetic="double-double"` for genuine DoubleFloat
-arithmetic with at most 31 output digits (`precision=31`). Their default
-`"arbitrary"` retains arbitrary precision. Spin-vector real components may be
+On tree artifacts both methods accept `arithmetic="double-double"` for genuine
+DoubleFloat arithmetic with at most 31 output digits (`precision=31`). Their
+default there is `"arbitrary"` at 16 decimal digits. Spin-vector real components may be
 `Decimal`; complex components may be `(Decimal(real), Decimal(imaginary))`
 pairs. Setter and request validation preserve their digits until conversion
 to the selected arithmetic, and results always use plain `Decimal` fields.
@@ -279,8 +312,8 @@ Identical spin assignments share coherent amplitudes across colour IDs;
 unchanged complete stage inputs can share stage outputs across assignments.
 Numerical sharing is exact, signed-zero preserving, call-local and streamed
 point by point. There is no persistent numerical cache or full spin-response
-tensor. The underlying ordinary `evaluate()` remains full-colour; the
-correlated `"born"` request uses the chosen correlated accuracy.
+tensor. Ordinary `evaluate()` on the artifact contracts the same amplitudes at
+the requested colour accuracy and equals the correlated `"born"` request.
 
 Python correlated evaluation uses the Symbolica-backed exact executor even
 at `precision=16`. The C/C++/Fortran/Rust SDKs provide a separate binary64
@@ -288,9 +321,11 @@ RustiCol executor, catalogue enumeration, spin defaults and grouped requests.
 Both paths require an explicitly correlated artifact and its original leg
 ordering; both use the generation-time LC/NLC/full inserted colour matrices.
 Native results are complex and request-major, with point-major Fortran array
-access `values(point,request)`. Native APIs do not expose Python's arbitrary
-precision or double-double arithmetic. Recurrence, eager, on-the-fly and FFT
-correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#correlated-born-evaluations)
+access `values(point,request)`. The SDKs do not expose Python's arbitrary
+precision or double-double arithmetic; a Rust program linking `rusticol-core`
+with its `symbolica-runtime` feature has
+`NativeRuntime::evaluate_correlated_many_with_precision`. Recurrence, eager, on-the-fly and FFT
+correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#spin-and-color-correlations)
 for the typed SDK request and spin-vector conventions.
 
 `Runtime.set_model_parameters(mapping)` validates the complete update before
@@ -309,7 +344,8 @@ vectors. The next correlated call reloads that state; use
 
 A one-loop artifact (Born-interfered virtual or loop-induced |A_loop|^2)
 loads through the same `Runtime.load`, which also takes the one-loop
-settings `reduction=`, `reduction_target=`, `reduction_unchecked=`,
+settings `arithmetic=`, `precision=`, `r2_strategy=`, `reduction=`,
+`reduction_target=`, `reduction_unchecked=`, `lane_rescue=`,
 `kinematics_improvement=`, `kinematics_improvement_binary64=` and
 `stability=` (a `VirtualRescuePolicy`); its `evaluate*` calls return
 `VirtualEvaluation` / `ResolvedVirtualEvaluation` results (a loop-induced
@@ -318,8 +354,9 @@ one with `contribution = "loop-induced"` and empty Born fields). See
 
 ## Benchmarking
 
-`BenchmarkRunner(config=None, progress=None).run(target, *, points=None)
--> BenchmarkResult` accepts a runtime or artifact path. Results contain
+`BenchmarkRunner(config=None, progress=None).run(target, *, points=None)`
+accepts a runtime or artifact path and returns a `BenchmarkResult` (a
+`VirtualProfileResult` for a one-loop artifact). `BenchmarkResult`s contain
 requested/effective configuration, sample count, wall time per point, pure
 evaluator time where available, uncertainty statistics, and environment
 provenance. When native profiling is available,

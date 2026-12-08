@@ -1017,7 +1017,8 @@ def test_a_mixed_scale_batch_of_a_running_coupling_is_refused_by_name(
     # form), not by the key's repr.
     assert "'param'" not in str(refused.value), str(refused.value)
     # So do the Python API's colour-correlated and helicity-resolved calls,
-    # which take one scale per call (``docs/user/configuration.md``).
+    # which take one scale per call (``docs/user/one-loop.md``, "The
+    # renormalization scale").
     from pyamplicol import Runtime
 
     runtime = Runtime.load(artifact, process="gg")

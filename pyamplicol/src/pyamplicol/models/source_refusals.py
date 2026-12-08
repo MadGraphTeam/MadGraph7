@@ -22,6 +22,13 @@ code raised. The rules read the source's code, never a model name:
   index) has fewer positions than the model declares coupling orders, or
   non-zero powers past them. Extra zero positions are read positionally, as
   MG5_aMC does (``loops.wavefunction``).
+* ``restriction-card-entries``: the selected restriction card
+  (``restrict_<name>.dat``) assigns one entry two different values, as the
+  reader the import itself uses parses it (``conflicting_card_entry``:
+  ufo-model-loader's ``ParamCard``, which rejects it untyped; MG5_aMC 3.7.0
+  rejects it too): loop_qcd_qed_sm_Gmu's ``restrict_parallel_test.dat``
+  assigns ``SMINPUTS 1`` both ``0.0`` and ``1.32506980e+02``. Checked before
+  the model is loaded.
 """
 
 from __future__ import annotations
@@ -67,6 +74,13 @@ MODEL_SOURCE_REFUSALS = (
         "them), for one-loop requests",
         "write one power per coupling order (in coupling_orders.py order) "
         "followed by the loop-group index in every particle.counterterm key",
+    ),
+    ModelSourceRefusal(
+        "restriction-card-entries",
+        "a restriction card that assigns one SLHA entry two different values",
+        "remove one of the two assignments from the card (for "
+        "loop_qcd_qed_sm_Gmu's restrict_parallel_test.dat the leftover "
+        "'1 0.00000000e+00' line of SMINPUTS), or select another restriction",
     ),
 )
 _REFUSALS = {refusal.key: refusal for refusal in MODEL_SOURCE_REFUSALS}
@@ -193,6 +207,63 @@ def refuse_value_writes(model: str, source: dict) -> None:
         )
 
 
+def conflicting_card_entry(text: str) -> str | None:
+    """The import's own reading of the restriction card ``text``: None when
+    ufo-model-loader's ``ParamCard`` (the reader the model import uses) reads
+    it, else, when it refuses the card because one entry is assigned two
+    different values, that reader's own message naming the entry. Its
+    addresses and record kinds are the reader's: integer SLHA codes (``1``
+    and ``01`` are one entry), DECAY tables (decay channels are no block
+    entries), equal repeated values accepted. Any other error of the reader
+    is left to the import, as before."""
+
+    import io
+
+    from ufo_model_loader.param_card import InvalidParamCard, ParamCard
+
+    try:
+        ParamCard().read(io.StringIO(text))
+    except InvalidParamCard as error:
+        message = str(error)
+        # ``Block.append``'s refusal of a second, different value of one
+        # (integer) address.
+        if " is already define to " in message:
+            return message
+        return None
+    return None
+
+
+def refuse_conflicting_card_entries(card: str, text: str, model: str) -> None:
+    """Raise ``restriction-card-entries`` when the import's reader refuses
+    the restriction card ``card`` (its file name) of the UFO ``model``, of
+    contents ``text``, for one entry assigned two values
+    (``conflicting_card_entry``)."""
+
+    conflict = conflicting_card_entry(text)
+    if conflict is not None:
+        raise ModelSourceUnsupported(
+            "restriction-card-entries",
+            f"the restriction card {card} of the UFO model {model!r} assigns "
+            f"one entry two values (the model loader: {conflict}); MG5_aMC "
+            "3.7.0 rejects the card as well",
+        )
+
+
+def refuse_source_card(source: Path, restriction: str | None) -> None:
+    """``refuse_conflicting_card_entries`` on the restriction card
+    ``restrict_<restriction>.dat`` of the UFO directory ``source``, read by
+    the import's own card reader before the model is imported (no
+    restriction, ``full`` or a missing card: nothing to check)."""
+
+    if restriction in (None, "full") or not source.is_dir():
+        return
+    card = source / f"restrict_{restriction}.dat"
+    if card.is_file():
+        refuse_conflicting_card_entries(
+            card.name, card.read_text(encoding="utf-8", errors="replace"), source.name
+        )
+
+
 def refuse_python2_ufo(source: Path, error: BaseException) -> None:
     """Raise ``ufo-python2`` (from ``error``) when the UFO directory
     ``source``, whose import raised ``error``, is Python-2 code; return
@@ -207,10 +278,13 @@ __all__ = [
     "MODEL_SOURCE_REFUSALS",
     "ModelSourceRefusal",
     "ModelSourceUnsupported",
+    "conflicting_card_entry",
     "listed_model_source_refusal_keys",
     "python2_evidence",
     "python2_source_evidence",
+    "refuse_conflicting_card_entries",
     "refuse_python2_source",
     "refuse_python2_ufo",
+    "refuse_source_card",
     "refuse_value_writes",
 ]
