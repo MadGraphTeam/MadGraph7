@@ -261,7 +261,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_restrictions_of_every_combination test_options_of_every_combination test_bookkeeping_of_the_line test_mask_onium_parentheses test_lines_that_take_one_combination test_loop_mode_of_every_combination test_decay_chain_fock_states_stay_apart test_decay_chains_pair_fock_states test_grouped_decay_chains_of_fock_states test_onium_in_a_decay_is_refused_at_output test_optimize_of_onium_decays test_errors_of_bound_state_lines test_decays_refused_in_decay_chains test_multiparticles_after_the_flavours_are_unmerged -t0
+            ./tests/test_manager.py test_restrictions_of_every_combination test_options_of_every_combination test_bookkeeping_of_the_line test_mask_onium_parentheses test_lines_that_take_one_combination test_loop_mode_of_every_combination test_decay_chain_fock_states_stay_apart test_decay_chains_pair_fock_states test_grouped_decay_chains_of_fock_states test_onium_in_a_decay_is_refused_at_output test_optimize_of_onium_decays test_errors_of_bound_state_lines test_decays_refused_in_decay_chains test_multiparticles_after_the_flavours_are_unmerged test_multiparticles_after_the_nlo_reload -t0
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

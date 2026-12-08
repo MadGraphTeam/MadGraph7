@@ -461,11 +461,44 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         if not cmd._curr_model.get('merged_particles'):
             self.skipTest('no flavour grouping in this setup')
         cmd.exec_cmd('define myq = u d~ g')
+        # an or-multiparticle, a list of id lists (unmerged branch by branch;
+        # abs() of a list stopped the reload half-way)
+        cmd.exec_cmd('define v = z | a')
         cmd.exec_cmd('generate etac(1|1S01) > all all')
         self.assertFalse(cmd._curr_model.get('merged_particles'))
-        known = set(cmd._curr_model.get('particle_dict').keys())
-        for name, ids in cmd._multiparticles.items():
-            self.assertTrue(set(ids) <= known, (name, ids))
+        self.assertEqual(self.unknown_ids(cmd), {})
         self.assertEqual(sorted(cmd._multiparticles['myq']), [-1, 2, 21])
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
         cmd.exec_cmd('generate z > all all')
+        self.assertTrue(len(cmd._curr_amps) > 0)
+
+    @staticmethod
+    def unknown_ids(cmd):
+        """The ids of each multiparticle that the current model does not have"""
+        known = set(cmd._curr_model.get('particle_dict').keys())
+        unknown = {}
+        for name, ids in cmd._multiparticles.items():
+            flat = sum(ids, []) if ids and isinstance(ids[0], list) else ids
+            if set(flat) - known:
+                unknown[name] = sorted(set(flat) - known)
+        return unknown
+
+    def test_multiparticles_after_the_nlo_reload(self):
+        """The NLO interfaces reload the model without flavour grouping too
+        (CommonLoopInterface.validate_model): the multiparticles hold the
+        flavours afterwards ('all' kept 81, 82, 83, and 'etac > all all' after
+        an NLO line stopped on an unknown particle)"""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model sm_onia-c_mass')
+        if not cmd._curr_model.get('merged_particles'):
+            self.skipTest('no flavour grouping in this setup')
+        cmd.exec_cmd('define v = z | a')
+        # an NLO line without bound states (on every onia branch)
+        cmd.exec_cmd('generate e+ e- > u u~ [real=QCD]')
+        self.assertFalse(cmd._curr_model.get('merged_particles'))
+        self.assertEqual(self.unknown_ids(cmd), {})
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        cmd.exec_cmd('generate etac(1|1S01) > all all')
         self.assertTrue(len(cmd._curr_amps) > 0)

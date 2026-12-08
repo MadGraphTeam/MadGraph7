@@ -10191,12 +10191,28 @@ This implies that with decay chains:
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
-        # the multiparticles hold the merged particles (81: the flavours
-        # [1, 2, 3], -81 their antiparticles), which the reloaded model has no
-        # more: each becomes its flavours ('all', 'p', 'j', 'l+', ... and the
-        # user's own definitions; a line such as 'etac > all all' stopped on
-        # an unknown particle, and so did every later line using them)
+        # the multiparticles hold the merged particles, which the reloaded
+        # model has no more ('etac > all all' stopped on an unknown particle,
+        # and so did every later line using them)
+        self._multiparticles = self.unmerge_multiparticles(saved_multiparticles,
+                                                           merged)
+        self._fockstates = saved_fockstates
+        self._boundstates = saved_boundstates
+        self._generate_info = saved_generate_info
+
+    @staticmethod
+    def unmerge_multiparticles(multiparticles, merged):
+        """The multiparticles (a dict of the session's definitions, changed in
+        place and returned) for the model reloaded without flavour grouping:
+        each merged particle of `merged` (the merged_particles of the grouped
+        model, e.g. 81: the flavours [1, 2, 3], -81 their antiparticles) becomes
+        its flavours, in 'all', 'p', 'j', 'l+', ... and the user's own
+        definitions. An or-multiparticle ('define v = z | a', a list of id
+        lists) is unmerged branch by branch."""
+
         def unmerged(ids):
+            if ids and isinstance(ids[0], list):
+                return [unmerged(branch) for branch in ids]
             out = []
             for pdg in ids:
                 flavours = merged.get(abs(pdg))
@@ -10205,12 +10221,10 @@ This implies that with decay chains:
                     if one not in out:
                         out.append(one)
             return out
-        for name, ids in saved_multiparticles.items():
-            saved_multiparticles[name] = unmerged(ids)
-        self._multiparticles = saved_multiparticles
-        self._fockstates = saved_fockstates
-        self._boundstates = saved_boundstates
-        self._generate_info = saved_generate_info
+
+        for name in list(multiparticles):
+            multiparticles[name] = unmerged(multiparticles[name])
+        return multiparticles
 
     def add_default_fockstates(self):
         """Load the Fock states shipped by the current model (its boundstates.py),
