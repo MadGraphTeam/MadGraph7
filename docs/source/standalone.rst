@@ -176,3 +176,15 @@ process see the same points. Per-event files (``--dump-me``, ``--dump-momenta``,
 ``--momenta``, ``-e <file.lhe>``, ``--alphas``, ``--flavors``, ``--rnd-hel``) read
 or write one raw ``double`` (or ``int``) per event; ``./check_sa.exe --help``
 lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities of the warm-up probe build (``HRPROBE=1``).
+
+Calling ``standalone_fortran`` from Python
+------------------------------------------
+
+The Fortran standalone output can be built as an ``f2py`` module and called
+from Python, with a flavour selector for merged particles; see
+:doc:`standalone_python`.
+
+.. toctree::
+   :hidden:
+
+   standalone_python

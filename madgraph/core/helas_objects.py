@@ -7343,7 +7343,7 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         Only the amplitudes are treated. A sum sitting deeper would have to be
         carried through every current above it, and those currents are shared
         with diagrams which must not get the extra term -- see
-        docs/gluon-quartic-plan.md.
+        dev/plans/gluon-quartic-plan.md.
 
         Returns (sums, uses, folded):
           sums   [(cubic wavefunction, quartic wavefunction, coefficient)]

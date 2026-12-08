@@ -1,7 +1,7 @@
 # Supporting the `@` grouping tags in the density spin modes
 
 Design note, written against `madspin_density` with an eye on the staged
-`unweighting` schemes of `doc/madspin_sequential_plan.md`.
+`unweighting` schemes of `dev/notes/madspin_sequential_plan.md`.
 
 > **Status.** Sections 3 and 4.1-4.3 are implemented: the density modes
 > (`PA`, `onshell`, `madspin`/`full`) honour the tags for the rectangular card

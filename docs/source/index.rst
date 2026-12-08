@@ -39,6 +39,16 @@ If you need a stable release, use the
 
 .. toctree::
    :maxdepth: 1
+   :caption: NLO and MadLoop
+   :hidden:
+
+   real_channels
+   loop_pole_selection
+   madloop_return_codes
+   ninjars_benchmarks
+
+.. toctree::
+   :maxdepth: 1
    :caption: MadSpace
    :hidden:
 
