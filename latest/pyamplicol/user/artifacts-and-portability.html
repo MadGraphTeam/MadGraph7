@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="UMAMI and MadSpace" href="umami-api.html"><link rel="prev" title="Native APIs" href="native-apis.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Profiling" href="profiling-and-benchmarking.html"><link rel="prev" title="Spin and color correlations" href="correlations.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/artifacts-and-portability.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Artifacts and Portability - MadGraph7 0.4.0 documentation</title>
+        <title>Process artifacts and portability - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" checked="" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" checked="" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,362 +754,305 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="artifacts-and-portability">
-<h1>Artifacts and Portability<a class="headerlink" href="#artifacts-and-portability" title="Link to this heading">¶</a></h1>
-<p>pyAmpliCol separates model inputs, prepared model bundles, and generated
-process artifacts. Understanding that boundary makes deployment predictable:
-you can move the right object, know when native code is rebuilt, and avoid
-mistaking an internal digest for publisher authentication.</p>
+<section class="tex2jax_ignore mathjax_ignore" id="process-artifacts-and-portability">
+<h1>Process artifacts and portability<a class="headerlink" href="#process-artifacts-and-portability" title="Link to this heading">¶</a></h1>
+<p>An artifact (the generated process directory) is what <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code>
+writes and what <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code>, <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">evaluate</span></code> and the C, C++,
+Fortran and Rust interfaces read. It holds everything a process needs at run
+time, so it can be copied to another machine and evaluated there without the
+model it came from. This page says what an artifact contains, how to
+identify and check it, and when it can move.</p>
 <section id="three-related-but-different-objects">
 <h2>Three related but different objects<a class="headerlink" href="#three-related-but-different-objects" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Object</p></th>
-<th class="head"><p>Typical suffix/path</p></th>
-<th class="head"><p>Purpose</p></th>
+<th class="head"><p>File</p></th>
+<th class="head"><p>What it is</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Compiled model IR</p></td>
+<tr class="row-even"><td><p>Compiled model</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">.pyAmplicol-model.json</span></code></p></td>
-<td><p>Architecture-independent normalized model, expressions, particles, parameters, and capabilities.</p></td>
+<td><p>the normalized model: particles, parameters, couplings, expressions; independent of the machine</p></td>
 </tr>
-<tr class="row-odd"><td><p>Prepared model bundle</p></td>
+<tr class="row-odd"><td><p>Prepared model</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code></p></td>
-<td><p>Compiled model plus one prepared local-kernel backend for recurrence/eager/OTF generation.</p></td>
+<td><p>a compiled model plus prepared kernels for the recurrence, eager and on-the-fly execution modes</p></td>
 </tr>
 <tr class="row-even"><td><p>Process artifact</p></td>
-<td><p>directory containing <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code></p></td>
-<td><p>Standalone selected processes, physics metadata, evaluators/schedules, model-parameter state, and optional API bundle.</p></td>
+<td><p>a directory with <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code></p></td>
+<td><p>the generated processes, their evaluators, the model parameters and, optionally, the source code of the native interfaces</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>A raw JSON or UFO model can feed process-local <strong>compiled</strong> generation. The
-default <strong>recurrence</strong>, <strong>eager</strong>, and <strong>on-the-fly</strong> modes require a compatible
-prepared model bundle; the installed <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>
-models are exceptions because wheels already ship their portable JIT O2 packs.</p>
-<p>See <a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> and <a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Generation Modes and Evaluators</span></a> for producing each
-object.</p>
-<p>An optional <strong>OTF cache file</strong>, written by <code class="docutils literal notranslate"><span class="pre">runtime.save(path)</span></code>, is different
-from all three: it retains completed current-construction work for the loaded
-process. Keep the original process directory, load it normally, then call
-<code class="docutils literal notranslate"><span class="pre">runtime.load_cache(path)</span></code>. The cache contains no evaluated currents or model
-parameter values and cannot be loaded as a standalone process output. Its
-compatibility follows the matching process output and cache format, rather
-than providing a separate portability guarantee. See the
-<a class="reference internal" href="runtime-and-selectors.html#saving-an-otf-warm-cache"><span class="std std-ref">small save/restore example</span></a>.</p>
+<p>A JSON or UFO model feeds compiled and one-loop generation directly. The
+recurrence mode (what <code class="docutils literal notranslate"><span class="pre">auto</span></code> chooses for an ordinary tree-level request),
+the eager mode and the on-the-fly mode need a prepared model; the built-in
+<code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> come with theirs.
+<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a> explains how to make each one.</p>
+<p>An on-the-fly cache file, written by <code class="docutils literal notranslate"><span class="pre">runtime.save(path)</span></code>, is a fourth and
+different thing: it keeps the preparation that a loaded on-the-fly process
+has completed, and is read back with <code class="docutils literal notranslate"><span class="pre">runtime.load_cache(path)</span></code> into a
+runtime of the same artifact. It is not an artifact and cannot be loaded on
+its own (<a class="reference internal" href="generation-modes-and-evaluators.html#saving-an-otf-warm-cache"><span class="std std-ref">Saving an OTF warm cache</span></a>).</p>
+<p>A prepared model is an input of generation, not a dependency of the
+artifact: generation copies the kernels, tables and schedules the processes
+need into the artifact. A machine that evaluates the artifact does not need
+the prepared model. In a workspace made by <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">examples</span> <span class="pre">copy</span></code>:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>model<span class="w"> </span>compile<span class="w"> </span>models/json/sm/sm.json<span class="w"> </span>models/sm-jit-o2.pyamplicol-model<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--backend<span class="w"> </span>jit<span class="w"> </span>--jit-optimization-level<span class="w"> </span><span class="m">2</span>
+pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s1">&#39;d d~ &gt; z g g&#39;</span><span class="w"> </span>artifacts/dd_zgg<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model<span class="w"> </span>models/sm-jit-o2.pyamplicol-model<span class="w"> </span>--execution-mode<span class="w"> </span>recurrence
+</pre></div>
+</div>
+<p>The artifact <code class="docutils literal notranslate"><span class="pre">artifacts/dd_zgg</span></code> loads and evaluates with the prepared model removed.</p>
 </section>
 <section id="process-artifact-layout">
 <h2>Process-artifact layout<a class="headerlink" href="#process-artifact-layout" title="Link to this heading">¶</a></h2>
-<p>A generated root resembles:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>artifacts/pp_zjj/
+<p>A tree-level artifact of the built-in model looks like this:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>artifacts/gg_ggg/
   artifact.json
   process-groups.json
   evaluators.pacbin
+  config/
   model/
   processes/
-    p_p_to_z_j_j_1/
-    p_p_to_z_j_j_2/
-    ...
+    g_g_to_g_g_g/
+  recurrence/
   API/
-    python/
-    c/
-    cpp/
-    fortran/
-    rust/
+    c/  cpp/  fortran/  python/  rust/  umami/
 </pre></div>
 </div>
-<p>The exact payload set depends on execution mode, backend, color accuracy,
-coverage, and whether the API bundle is enabled. Do not infer the contract from
-filenames; <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> declares all runtime-bearing payloads and their
-roles.</p>
-<p>Inspect without loading executable evaluator state:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj</span>
-<span class="go">pyamplicol inspect artifacts/pp_zjj --json</span>
+<p>The files present depend on the execution mode, the evaluator backend, the
+color accuracy, and whether a tree-level artifact gets the source code of
+the native interfaces in <code class="docutils literal notranslate"><span class="pre">API/</span></code> (<code class="docutils literal notranslate"><span class="pre">--emit-api-bundle</span></code>, on by default). A
+one-loop artifact keeps its programs
+in <code class="docutils literal notranslate"><span class="pre">processes/&lt;process&gt;/loop-runtime.pacbin</span></code> instead. Do not rely on file
+names: <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> lists every file that matters at run time and its
+role.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">inspect</span></code> summarizes an artifact without running any of its
+evaluators. For the artifact above:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; g g g&quot;</span><span class="w"> </span>artifacts/gg_ggg<span class="w"> </span>--model<span class="w"> </span>built-in-sm
+pyamplicol<span class="w"> </span>inspect<span class="w"> </span>artifacts/gg_ggg
+pyamplicol<span class="w"> </span>inspect<span class="w"> </span>artifacts/gg_ggg<span class="w"> </span>--json
 </pre></div>
 </div>
-<p>The inventory reports process IDs and aliases, target, execution mode,
-capabilities, selector coverage, physical and logical evaluator counts,
-payload sizes, and dependency metadata.</p>
+<p>It lists the processes with their identifiers and aliases, the target, the
+execution mode, the helicity and color coverage, the number and size of the
+evaluators, the generation time and peak memory, and the dependencies.</p>
 </section>
 <section id="artifact-identity">
 <h2>Artifact identity<a class="headerlink" href="#artifact-identity" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">runtime.artifact_id</span></code> is the lowercase SHA-256 identity of runtime-bearing
-payload records under the current schema-v3 identity contract. It deliberately
-excludes provenance that cannot change runtime behavior, such as requested and
-effective configuration records, validation momenta, timing, the
-<code class="docutils literal notranslate"><span class="pre">process-groups.json</span></code> map of subprocesses with equal matrix elements, and
-report-only metadata.</p>
+<p><code class="docutils literal notranslate"><span class="pre">runtime.artifact_id</span></code> is a SHA-256 digest of everything in the artifact that
+can change a result:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
 
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">)</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/gg_ggg&quot;</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">artifact_id</span><span class="p">)</span>
+<span class="c1"># 64 hexadecimal digits, for example 89fcdffb1dd9dbad...</span>
 </pre></div>
 </div>
-<p>This content label answers “is this the same declared runtime payload?” It does
-<strong>not</strong> answer “who published this artifact?”</p>
-<p>Artifacts must explicitly carry the current identity-contract marker and
-runtime ABI. Old internal process-artifact formats are not automatically
-migrated; regenerate them with the current pyAmpliCol version.</p>
+<p>It leaves out what cannot change a result: the requested and effective
+settings as records, validation points, timings, the map of process groups
+in <code class="docutils literal notranslate"><span class="pre">process-groups.json</span></code>, and other report-only data. Two artifacts with the
+same identity evaluate the same way. A one-loop artifact includes its
+leading-color selection settings (<code class="docutils literal notranslate"><span class="pre">reference_color_order</span></code>,
+<code class="docutils literal notranslate"><span class="pre">max_color_sectors</span></code>, <code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code>) in its identity, because
+they number the color flows of processes served through a leg mapping.</p>
+<p>The identity answers “is this the same artifact?”. It does not say who wrote
+it.</p>
 </section>
 <section id="generation-statistics">
 <h2>Generation statistics<a class="headerlink" href="#generation-statistics" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> records the wall time and the peak memory of the generation
-that wrote the artifact (the last one, after an append) under
-<code class="docutils literal notranslate"><span class="pre">extensions.generation.statistics</span></code>: <code class="docutils literal notranslate"><span class="pre">wall_seconds</span></code>, <code class="docutils literal notranslate"><span class="pre">phases</span></code> (the generation
-phases in order, <code class="docutils literal notranslate"><span class="pre">{&quot;phase&quot;,</span> <span class="pre">&quot;seconds&quot;}</span></code>), <code class="docutils literal notranslate"><span class="pre">unattributed_seconds</span></code> (the rest of
-the wall time), <code class="docutils literal notranslate"><span class="pre">peak_rss_bytes</span></code> with <code class="docutils literal notranslate"><span class="pre">peak_rss_bound</span></code> and <code class="docutils literal notranslate"><span class="pre">peak_rss_method</span></code>,
-<code class="docutils literal notranslate"><span class="pre">process_peak_rss_bytes</span></code>, <code class="docutils literal notranslate"><span class="pre">child_processes</span></code> and <code class="docutils literal notranslate"><span class="pre">child_peak_rss_bytes</span></code>, with
-<code class="docutils literal notranslate"><span class="pre">schema_version</span></code> 1 (the <a class="reference internal" href="command-line-interface.html#generate"><span class="std std-ref">generate summary</span></a>
-says what each one measures). They are report-only metadata outside the
-runtime identity: recording them leaves <code class="docutils literal notranslate"><span class="pre">artifact_id</span></code> unchanged, and readers
-that do not know them ignore them. <code class="docutils literal notranslate"><span class="pre">phase_timings_seconds</span></code> next to them keeps
-the detailed timings known when the payloads were written (per-process
-sub-steps included). Artifacts written before pyAmpliCol recorded the
-statistics have none; <code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows <code class="docutils literal notranslate"><span class="pre">-</span></code> for them.</p>
+<p><code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> records the wall time and peak memory of the generation that
+wrote the artifact (the last one, after an append), under
+<code class="docutils literal notranslate"><span class="pre">extensions.generation.statistics</span></code>: the total <code class="docutils literal notranslate"><span class="pre">wall_seconds</span></code>, the time of
+each generation phase in <code class="docutils literal notranslate"><span class="pre">phases</span></code>, the unattributed rest, and the peak
+resident memory of the process and of its child processes. <code class="docutils literal notranslate"><span class="pre">generate</span></code> and
+<code class="docutils literal notranslate"><span class="pre">inspect</span></code> print them as the rows <code class="docutils literal notranslate"><span class="pre">generation</span> <span class="pre">time</span></code> and <code class="docutils literal notranslate"><span class="pre">peak</span> <span class="pre">RAM</span></code>. They are
+report-only: they do not enter the identity, and <code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows <code class="docutils literal notranslate"><span class="pre">-</span></code> for an
+artifact without them.</p>
 </section>
 <section id="fast-loading-versus-an-explicit-checksum-audit">
 <h2>Fast loading versus an explicit checksum audit<a class="headerlink" href="#fast-loading-versus-an-explicit-checksum-audit" title="Link to this heading">¶</a></h2>
-<p>Normal loading validates the inexpensive authoritative boundary:</p>
-<ul class="simple">
-<li><p>JSON/schema and identity-contract shape;</p></li>
-<li><p>confined relative paths and references;</p></li>
-<li><p>process/runtime capability coherence;</p></li>
-<li><p>target and CPU compatibility;</p></li>
-<li><p>native runtime ABI.</p></li>
-</ul>
-<p>It intentionally does not rehash every payload. Rehashing a multi-gigabyte
-PACBIN file before every evaluation would duplicate work and can dominate
-startup without changing the artifact.</p>
-<p>When a full on-disk corruption audit is specifically wanted, request it once:</p>
+<p>Loading an artifact checks what is cheap and decisive: which pyAmpliCol
+build wrote it and every format number, the structure of its records,
+relative paths that stay inside the artifact, consistent capabilities,
+the target and CPU, and the native runtime interface. Loading does not hash
+every file again: for an artifact of several gigabytes that would cost more
+than starting the evaluation.</p>
+<p>To audit the files on disk once, for example after a transfer you do not
+trust, recompute their sizes and hashes:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol.artifacts</span> <span class="kn">import</span> <span class="n">load_manifest</span><span class="p">,</span> <span class="n">validate_payloads</span>
 
-<span class="n">manifest</span> <span class="o">=</span> <span class="n">load_manifest</span><span class="p">(</span><span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">)</span>
-<span class="n">validate_payloads</span><span class="p">(</span><span class="n">manifest</span><span class="p">)</span>
+<span class="n">validate_payloads</span><span class="p">(</span><span class="n">load_manifest</span><span class="p">(</span><span class="s2">&quot;artifacts/gg_ggg&quot;</span><span class="p">))</span>
 </pre></div>
 </div>
-<p>That explicit audit recomputes the manifest identity, sizes and SHA-256 hashes
-of declared payloads, executable bits, symlink/path constraints, and target
-compatibility.</p>
-<p>Artifact writing always validates the structure and declared payload records
-it creates. Optional post-build runtime validation is a different operation: it
-reopens the completed artifact and compares optimized and resolved f64
-evaluation. It is off by default because this second runtime pass does not
-modify the artifact and can become disproportionately expensive for large
-resolved axes. Enable it only when an immediate runtime smoke is valuable:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate --card run.toml --post-build-validation</span>
+<p>It returns nothing when every file matches and raises <code class="docutils literal notranslate"><span class="pre">ArtifactError</span></code> naming
+the first file that does not, such as
+<code class="docutils literal notranslate"><span class="pre">artifact</span> <span class="pre">payload</span> <span class="pre">size</span> <span class="pre">mismatch:</span> <span class="pre">processes/g_g_to_g_g_g/validation-momenta.json</span></code>.
+It also checks executable bits, links and the target.</p>
+<p>Generation always checks the records it writes. A separate post-build check,
+off by default, reopens the written artifact and compares its optimized and
+resolved evaluation on <code class="docutils literal notranslate"><span class="pre">generation.validation.samples</span></code> points:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; g g g&quot;</span><span class="w"> </span>artifacts/gg_ggg_checked<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--post-build-validation
 </pre></div>
 </div>
-<p>The configured <code class="docutils literal notranslate"><span class="pre">generation.validation.samples</span></code> controls that optional reopened
-runtime smoke. It is independent of high-precision numerical-current relation
-certification performed during generation.</p>
+<p>It changes nothing in the artifact and can be expensive for artifacts with
+many helicities and color flows; turn it on when an immediate smoke test is
+worth that.</p>
 </section>
 <section id="portability-matrix">
 <h2>Portability matrix<a class="headerlink" href="#portability-matrix" title="Link to this heading">¶</a></h2>
+<p>An artifact whose target is <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> (shown by <code class="docutils literal notranslate"><span class="pre">inspect</span></code>) moves
+between 64-bit little-endian machines, x86-64 and AArch64; its kernels are
+compiled for the receiving CPU when it is loaded. Other artifacts run only on
+a machine like the one that generated them.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Artifact/backend</p></th>
-<th class="head"><p>Target metadata</p></th>
-<th class="head"><p>Can move between supported x86-64 and arm64 hosts?</p></th>
+<tr class="row-odd"><th class="head"><p>Artifact or model</p></th>
+<th class="head"><p>Target</p></th>
+<th class="head"><p>Moves to another machine</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Compiled all-JIT O1 or O2 process artifact</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code>, empty CPU-feature set</p></td>
-<td><p><strong>Yes</strong>, on supported 64-bit little-endian hosts.</p></td>
+<tr class="row-even"><td><p>Compiled mode, JIT at optimization level 1 or 2 (the default)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code></p></td>
+<td><p>yes</p></td>
 </tr>
-<tr class="row-odd"><td><p>Eager/recurrence process artifact using a prepared JIT O2 pack</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code>, empty CPU-feature set</p></td>
-<td><p><strong>Yes</strong>, on supported 64-bit little-endian hosts.</p></td>
+<tr class="row-odd"><td><p>Recurrence, eager or on-the-fly mode with a prepared model of JIT kernels at level 2</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code></p></td>
+<td><p>yes</p></td>
 </tr>
-<tr class="row-even"><td><p>Prepared JIT O2 model bundle</p></td>
-<td><p>portable SymJIT storage-v4</p></td>
-<td><p><strong>Yes</strong>, between supported x86-64 and arm64 hosts.</p></td>
+<tr class="row-even"><td><p>One-loop artifact (virtual correction or loop-induced)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code></p></td>
+<td><p>yes: it holds no native code</p></td>
 </tr>
-<tr class="row-odd"><td><p>Compiled JIT O0 or O3 process artifact</p></td>
-<td><p>concrete target, empty CPU-feature set</p></td>
-<td><p>No; regenerate on the destination.</p></td>
+<tr class="row-odd"><td><p>Prepared model of JIT kernels at level 2</p></td>
+<td><p>portable (64-bit little-endian)</p></td>
+<td><p>yes</p></td>
 </tr>
-<tr class="row-even"><td><p>C++ or ASM process artifact</p></td>
-<td><p>concrete target; CPU features when native specialization is enabled</p></td>
-<td><p>No; requires exact compatible target/features.</p></td>
+<tr class="row-even"><td><p>Compiled model (<code class="docutils literal notranslate"><span class="pre">.pyAmplicol-model.json</span></code>)</p></td>
+<td><p>none</p></td>
+<td><p>yes</p></td>
 </tr>
-<tr class="row-odd"><td><p>C++ or ASM prepared bundle</p></td>
-<td><p>target-native</p></td>
-<td><p>No.</p></td>
+<tr class="row-odd"><td><p>Compiled mode, JIT at level 0 or 3</p></td>
+<td><p>the generating machine</p></td>
+<td><p>no: generate again on the destination</p></td>
 </tr>
-<tr class="row-even"><td><p>Compiled model IR (<code class="docutils literal notranslate"><span class="pre">.json</span></code>)</p></td>
-<td><p>architecture-independent</p></td>
-<td><p>Yes; it contains no executable prepared backend.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Plan v4 virtual (one-loop) process artifact</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code>, empty CPU-feature set</p></td>
-<td><p><strong>Yes</strong>: it holds no native code. The plan’s kernels are exact term lists evaluated natively; the tree, Born, counterterm and parameter programs (<code class="docutils literal notranslate"><span class="pre">point_inputs</span> <span class="pre">=</span> <span class="pre">&quot;native-v2&quot;</span></code>) are stored as SymJIT storage-v4 IR, rebuilt for the receiving CPU at load and run in f64, and as saved Symbolica states, run in double-double and arbitrary precision. The tree and counterterm kernels’ SymJIT applications are compiled at -O2, whatever <code class="docutils literal notranslate"><span class="pre">evaluator.jit.optimization_level</span></code> says, except one whose -O2 code fails the generation’s plane check at a probe row: it is compiled at level 0 instead and kept if that passes (a SymJIT AVX/AVX-512 defect in complex products; the stored IR keeps its level, so both are portable). Until a fixed SymJIT is pinned that choice is made by the generating host’s SIMD code: an artifact generated on a CPU whose code does not show the defect keeps its -O2 plane, which another CPU class could run with the defect. The parameter program (couplings, counterterm couplings and masses from the model parameters, run once per batch or scale) is always compiled at level 0, which has no optimisation pass and so does not depend on that defect on any CPU class. No load or call regenerates anything: the companion of the certified-scaleless families (<code class="docutils literal notranslate"><span class="pre">&quot;uv&quot;</span></code>/<code class="docutils literal notranslate"><span class="pre">&quot;ir&quot;</span></code>), the correlated and resolved columns and exact flavour members are stored too; a process whose programs cannot be stored natively is refused at generation.</p></td>
+<tr class="row-even"><td><p>C++ or assembly evaluators, as artifact or prepared model</p></td>
+<td><p>the generating machine and its CPU features</p></td>
+<td><p>no</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>For a portable compiled all-JIT artifact, Rusticol verifies that every
-executable leaf and nested selector path is O1 or O2 SymJIT. Eager and
-recurrence artifacts separately require a portable, exact-O2 prepared pack.
-In every case, a target-specific capability prevents the portable marker.
-Rusticol rebuilds executable code for the receiving CPU when the artifact is
-loaded.</p>
-<p><code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> is an executable portability claim, not a claim that benchmark
-results transfer between hosts. Profiling measurements and campaign currents
-remain host/profile-specific.</p>
+<p><code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows the target of an artifact bound to its machine as that
+machine’s target triple, for example <code class="docutils literal notranslate"><span class="pre">x86_64-unknown-linux-gnu</span></code>. Only JIT
+levels 1 and 2 store SymJIT’s portable form of a kernel, which each machine
+compiles when it loads the artifact; the other levels and the C++ and
+assembly backends store code for the generating machine.</p>
+<p>To get the most out of one machine with JIT level 3 or native C++ code,
+generate on a machine of the same kind as the one that evaluates.
+<code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> says that the code runs elsewhere; timings do not transfer
+between machines.</p>
+<p>A one-loop artifact stores all its programs, the counterterm and parameter
+programs among them, and its correlated and resolved columns. Loading it or
+evaluating it never generates anything; a process whose programs cannot be
+stored is refused at generation.</p>
 <section id="cpu-requirements-of-symjit-kernels">
 <h3>CPU requirements of SymJIT kernels<a class="headerlink" href="#cpu-requirements-of-symjit-kernels" title="Link to this heading">¶</a></h3>
-<p>The SymJIT code generator (2.27) that rebuilds JIT kernels at load needs, on
-x86-64, a CPU with <strong>AVX and FMA3</strong> (Intel Haswell, AMD Piledriver or newer).
-SymJIT also generates AArch64 code, but pyAmpliCol has not tested the
-relocation checks below on AArch64 (expected to hold, untested). Its x86-64
-kernels use AVX and FMA3 instructions
-even on its SSE fallback, so on an older CPU (or a virtual machine whose CPU
-model masks AVX or FMA3) they would end the process with an illegal
-instruction. pyAmpliCol refuses such a CPU when it would compile a kernel,
-with a <code class="docutils literal notranslate"><span class="pre">CompatibilityError</span></code> naming the missing feature. Generate C++
-evaluators on that host instead. Plan v4 virtual artifacts are not refused:
-on such a CPU their f64 evaluation runs the saved Symbolica states instead of
-the SymJIT applications (no licence is needed either way; values may differ
-from an AVX host in the last bits). The upstream fixes (FMA3 check, an SSE
-path without AVX instructions, no panic on a bad <code class="docutils literal notranslate"><span class="pre">symjit.toml</span></code>) are filed as
-SymJIT issues <a class="reference external" href="https://github.com/siravan/symjit/issues/22">22</a> and
-<a class="reference external" href="https://github.com/siravan/symjit/issues/23">23</a> with pull requests
-<a class="reference external" href="https://github.com/siravan/symjit/pull/24">24</a> and
-<a class="reference external" href="https://github.com/siravan/symjit/pull/25">25</a>; pyAmpliCol keeps its own CPU
-check until a SymJIT release with these fixes is pinned.</p>
-<p>A <code class="docutils literal notranslate"><span class="pre">symjit.toml</span></code> in the working directory, or <code class="docutils literal notranslate"><span class="pre">SYMJIT_TOML</span></code>, is read by
-SymJIT 2.27 whenever it loads a complex kernel; if that file is malformed or
-unreadable, loading fails. Keep such files out of the directories that
-evaluate pyAmpliCol artifacts.</p>
+<p>JIT kernels are compiled when the artifact is loaded, by SymJIT. On x86-64
+this needs a CPU with AVX and FMA3 (Intel Haswell, AMD Piledriver or newer).
+On an older CPU, or a virtual machine that hides these features, loading a
+JIT kernel is refused with a <code class="docutils literal notranslate"><span class="pre">CompatibilityError</span></code> naming the missing
+feature: generate C++ evaluators on that machine instead. One-loop artifacts
+are not refused: on such a CPU their binary64 evaluation runs without SymJIT,
+and values may differ in the last bits from those of an AVX machine. SymJIT
+also generates AArch64 code; the checks of this page are expected to hold
+there but have not been tested on AArch64.</p>
 </section>
 <section id="c-library-of-the-receiving-host">
 <h3>C library of the receiving host<a class="headerlink" href="#c-library-of-the-receiving-host" title="Link to this heading">¶</a></h3>
-<p>Portable artifacts (the rows of the portability matrix that can move) hold no
-native code, but the receiving host must load pyAmpliCol’s native libraries,
-so its glibc must define the symbol versions the installed libraries need. A
-manylinux 2.28 wheel needs glibc 2.28; the release native libraries built from
-a checkout with <code class="docutils literal notranslate"><span class="pre">tools/developer/build_loop_native.py</span></code> need glibc 2.38. A glibc
-that lacks a needed version is refused when the extension loads, with a
-<code class="docutils literal notranslate"><span class="pre">NativePlatformError</span></code> naming the missing versions and the running glibc. See
-<a class="reference internal" href="installation.html#native-libraries-and-glibc"><span class="std std-ref">Native libraries and glibc</span></a>. The
-target-native libraries of C++ and ASM artifacts are built on the producing
-host and checked by the dynamic loader alone; regenerate such artifacts on the
-destination.</p>
+<p>The receiving machine must load pyAmpliCol’s native libraries, so its glibc
+must be at least as recent as the installed package requires; otherwise the
+import fails with a <code class="docutils literal notranslate"><span class="pre">NativePlatformError</span></code> naming the missing versions
+(<a class="reference internal" href="installation.html#native-libraries-and-glibc"><span class="std std-ref">Native libraries and glibc</span></a>).
+The native libraries of C++ and assembly artifacts are checked by the
+system’s dynamic loader alone.</p>
 </section>
 <section id="bitwise-reproducibility">
 <h3>Bitwise reproducibility<a class="headerlink" href="#bitwise-reproducibility" title="Link to this heading">¶</a></h3>
-<p>With the same pyAmpliCol build, a relocated artifact gives bitwise-identical
-binary64 results on hosts of the same SymJIT code-path class: x86-64 with AVX
-and FMA3 (tested, on this class’s hosts and under emulation). AArch64 hosts
-are expected to form one class too, but that is untested. Across classes,
-kernels may round differently in the
-last bits (fused multiply-add), so compare with a tolerance there. This holds
-for plan v4 virtual artifacts too: their f64 tree, Born and counterterm
-programs are SymJIT applications.</p>
+<p>With the same pyAmpliCol build, a moved artifact gives bitwise identical
+binary64 results on machines of the same SymJIT class: x86-64 with AVX and
+FMA3 is one class (tested), AArch64 is expected to be another (untested).
+Between classes, kernels can round differently in the last bits because of
+fused multiply-add: compare with a relative tolerance there. One-loop
+artifacts behave the same way.</p>
 </section>
 <section id="checking-portability">
 <h3>Checking portability<a class="headerlink" href="#checking-portability" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">tools/loop_artifact_portability.py</span></code> (source checkout) checks an artifact on
-one host and records results to compare across hosts:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python tools/loop_artifact_portability.py scan artifacts/gg_ggggg</span>
-<span class="go">python tools/loop_artifact_portability.py check artifacts/gg_ggggg --process gg5g --scratch /tmp/portability</span>
-<span class="go">python tools/loop_artifact_portability.py points --legs 7 --count 2 --out points.json</span>
-<span class="go">python tools/loop_artifact_portability.py evaluate artifacts/gg_ggggg --process gg5g --points points.json --out here.json</span>
-<span class="gp"># </span>copy<span class="w"> </span>the<span class="w"> </span>artifact,<span class="w"> </span>points.json<span class="w"> </span>and<span class="w"> </span>the<span class="w"> </span>script<span class="w"> </span>to<span class="w"> </span>the<span class="w"> </span>other<span class="w"> </span>host,<span class="w"> </span>run<span class="w"> </span>evaluate<span class="w"> </span>there,<span class="w"> </span><span class="k">then</span>:
-<span class="go">python tools/loop_artifact_portability.py compare here.json there.json</span>
-</pre></div>
+<p>A source checkout has a tool that scans an artifact for absolute paths, user
+and host names and compares the values of two machines bitwise
+(<a class="reference internal" href="../development/README.html#checking-an-artifact-for-portability"><span class="std std-ref">Development</span></a>).</p>
+</section>
+</section>
+<section id="artifacts-and-prepared-models-of-earlier-builds">
+<h2>Artifacts and prepared models of earlier builds<a class="headerlink" href="#artifacts-and-prepared-models-of-earlier-builds" title="Link to this heading">¶</a></h2>
+<p>An artifact or a prepared model records the format numbers of the
+pyAmpliCol build that wrote it. A reader accepts only its own numbers and
+refuses anything else, older or newer; nothing is converted. For an artifact
+these include the package version, so every artifact is read only by the
+version that wrote it; a prepared model is compared by the format of its
+kernels and its compiled model only, so it can outlive a version.</p>
+<p>An artifact is refused wherever it is opened: <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code>, <code class="docutils literal notranslate"><span class="pre">inspect</span></code>,
+<code class="docutils literal notranslate"><span class="pre">evaluate</span></code>, <code class="docutils literal notranslate"><span class="pre">profile</span></code>, <code class="docutils literal notranslate"><span class="pre">check</span></code> and the native interfaces. A prepared model is
+refused by <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span></code> and by generation, before anything is
+written. The message names the build that wrote it, and starts with
+<code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">artifact</span> <span class="pre">was</span> <span class="pre">written</span> <span class="pre">by</span> <span class="pre">pyAmpliCol</span></code> or
+<code class="docutils literal notranslate"><span class="pre">this</span> <span class="pre">prepared-model</span> <span class="pre">bundle</span> <span class="pre">was</span> <span class="pre">written</span> <span class="pre">by</span> <span class="pre">pyAmpliCol</span></code>. In Python the
+refusal of an artifact is a <code class="docutils literal notranslate"><span class="pre">CompatibilityError</span></code>; the C interfaces return
+their run-time error status with the message as the last error.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>You have</p></th>
+<th class="head"><p>Do</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>A process artifact (tree level, one loop or loop-induced) of another build</p></td>
+<td><p>Generate it again.</p></td>
+</tr>
+<tr class="row-odd"><td><p>A refused prepared model (<code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span> <span class="pre">SOURCE</span> <span class="pre">MODEL.pyamplicol-model</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>The built-in <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> or <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code></p></td>
+<td><p>Nothing: the package ships both prepared models, for x86-64 and AArch64.</p></td>
+</tr>
+<tr class="row-odd"><td><p>A compiled-model file (<code class="docutils literal notranslate"><span class="pre">.pyAmplicol-model.json</span></code>) of another build</p></td>
+<td><p>Compile the model again; the file is refused with “regenerate the model”.</p></td>
+</tr>
+<tr class="row-even"><td><p>Cached compiled models, counterterm lowerings or one-loop preparations</p></td>
+<td><p>Nothing: they are rebuilt when needed.</p></td>
+</tr>
+</tbody>
+</table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">scan</span></code> looks for absolute paths, user and host names in every file and
-PACBIN member and checks the target; <code class="docutils literal notranslate"><span class="pre">check</span></code> also evaluates the original and a
-relocated copy in fresh interpreters with other working, home and temporary
-directories, and reports any generation call made while loading. <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>
-and <code class="docutils literal notranslate"><span class="pre">check</span></code> take <code class="docutils literal notranslate"><span class="pre">--arithmetic</span> <span class="pre">double-double</span></code> or <code class="docutils literal notranslate"><span class="pre">--arithmetic</span> <span class="pre">arbitrary</span> <span class="pre">--precision</span> <span class="pre">32</span></code> for virtual processes.</p>
-<p>For a tree artifact with its API bundle, <code class="docutils literal notranslate"><span class="pre">tree-capi</span></code> checks the C
-distribution path: it compiles the artifact’s own <code class="docutils literal notranslate"><span class="pre">API/c/check_standalone.c</span></code>
-against the C API (<code class="docutils literal notranslate"><span class="pre">capi-build</span></code>, from a wheel’s <code class="docutils literal notranslate"><span class="pre">rusticol-config</span></code> or a static
-archive), runs it at the original and at a relocated copy, and compares every
-resolved value bitwise with the bundle’s Python example:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python tools/loop_artifact_portability.py capi-build artifacts/pp_jjj --out build/check_standalone --rusticol-config .venv/bin/rusticol-config</span>
-<span class="go">python tools/loop_artifact_portability.py tree-capi artifacts/pp_jjj --client build/check_standalone --scratch /tmp/portability-c</span>
-</pre></div>
-</div>
-<p>By default it runs without <code class="docutils literal notranslate"><span class="pre">SYMBOLICA_LICENSE</span></code>, in two concurrent processes,
-while a plain Symbolica process holds your restricted Symbolica thread (see
-<a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and Licensing</span></a>): a run that touches
-Symbolica then aborts at once. For those seconds any other unlicensed
-Symbolica process of yours aborts too, so do not run it beside unlicensed
-work (<code class="docutils literal notranslate"><span class="pre">--no-permit</span></code> turns the hold off). <code class="docutils literal notranslate"><span class="pre">sdk</span></code> and <code class="docutils literal notranslate"><span class="pre">check</span></code> take the same hold
-with <code class="docutils literal notranslate"><span class="pre">--hold-permit</span></code>; <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">--hold-permit</span></code> also runs <code class="docutils literal notranslate"><span class="pre">--instances</span></code> concurrent
-Python evaluations of the relocated copy while the permit is held.</p>
+<p>The caches are keyed on the code that formed their entries, and on the
+restriction card for the model cache. The key holds no path, host or
+target, so a compiled model cached on Linux is read on macOS; an entry
+formed by other code is not used (<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>).</p>
 </section>
-</section>
-<section id="why-some-jit-artifacts-are-still-target-specific">
-<h2>Why some JIT artifacts are still target-specific<a class="headerlink" href="#why-some-jit-artifacts-are-still-target-specific" title="Link to this heading">¶</a></h2>
-<p>JIT O0/O3 may specialize code and metadata for the producing host. C++ and ASM
-artifacts contain target-native libraries. Their manifest records a concrete
-triple and required CPU features, and loading fails before executable state is
-opened if the destination is incompatible.</p>
-<p>For compiled mode, O1 and the default O2 are both portable choices. Prepared
-eager/recurrence packs use the exact-O2 portability contract. To maximize a
-specific machine’s process-local performance with explicit O3, plan to
-generate and deploy on a matching target.</p>
-</section>
-<section id="pacbin-evaluator-containers">
-<h2>PACBIN evaluator containers<a class="headerlink" href="#pacbin-evaluator-containers" title="Link to this heading">¶</a></h2>
-<p>JIT evaluator state is stored as indexed logical members in a single
-<code class="docutils literal notranslate"><span class="pre">evaluators.pacbin</span></code> container. Inspection distinguishes:</p>
-<ul class="simple">
-<li><p>physical file count and on-disk size;</p></li>
-<li><p>indexed evaluator member count;</p></li>
-<li><p>logical unpacked evaluator size.</p></li>
-</ul>
-<p>It does not extract one filesystem object per evaluator.</p>
-<p>On Unix, runtime loading copies a PACBIN-backed artifact into anonymous memory,
-removes write access from that mapping, and parses it there. Replacing,
-truncating, or mutating the path afterward cannot change the running evaluator.
-Plan for virtual memory and RAM or swap approximately equal to the loaded
-PACBIN size for the handle’s lifetime; no temporary filesystem space is
-required.</p>
-<p>A loaded one-loop (plan v4) virtual process keeps its <code class="docutils literal notranslate"><span class="pre">loop-runtime.pacbin</span></code>
-open read-only for the runtime’s lifetime (one file descriptor per loaded
-process) and reads its plan and tree programs through that descriptor when an
-evaluation first needs them, each read checked against the member’s stored
-SHA-256. Moving, renaming, deleting or replacing the artifact after
-<code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> does not change any result (the descriptor keeps the loaded
-file; regenerating an artifact publishes a new file). Rewriting the loaded
-file in place is detected and refused (load the artifact again). Platforms
-without positional reads read these members at load.</p>
-<p>Target-native C++/ASM evaluator libraries use an analogous executable snapshot
-root controlled by <code class="docutils literal notranslate"><span class="pre">PYAMPLICOL_NATIVE_SNAPSHOT_ROOT</span></code>. Its filesystem must
-permit executable mappings.</p>
-</section>
-<section id="prepared-models-and-standalone-process-artifacts">
-<h2>Prepared models and standalone process artifacts<a class="headerlink" href="#prepared-models-and-standalone-process-artifacts" title="Link to this heading">¶</a></h2>
-<p>A prepared bundle is a <strong>generation input</strong>, not a runtime dependency of the
-resulting process artifact. Eager, recurrence, and OTF generation copy only the
-needed kernels plus their compact tables, schedules, or process seed into the
-process artifact. A machine that evaluates that artifact does not need the
-original <code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code> bundle.</p>
-<p>For example:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol model compile models/json/sm/sm.json \</span>
-<span class="go">  models/ufo-sm-jit-o2.pyamplicol-model \</span>
-<span class="go">  --backend jit --jit-optimization-level 2</span>
-
-<span class="go">pyamplicol generate &#39;d d~ &gt; z g g g&#39; artifacts/ddbar_z3g_eager \</span>
-<span class="go">  --model models/ufo-sm-jit-o2.pyamplicol-model \</span>
-<span class="go">  --execution-mode eager</span>
-</pre></div>
-</div>
-<p>The second artifact is self-contained for supported runtime APIs.</p>
-</section>
-<section id="transactional-writing-and-replacement">
-<h2>Transactional writing and replacement<a class="headerlink" href="#transactional-writing-and-replacement" title="Link to this heading">¶</a></h2>
-<p>Generation writes artifacts transactionally. The output mode is explicit:</p>
+<section id="replacing-and-updating-an-artifact">
+<h2>Replacing and updating an artifact<a class="headerlink" href="#replacing-and-updating-an-artifact" title="Link to this heading">¶</a></h2>
+<p>Generation writes an artifact completely or not at all. What happens when
+the output directory exists is set by <code class="docutils literal notranslate"><span class="pre">--mode</span></code> (<code class="docutils literal notranslate"><span class="pre">mode=</span></code> in Python):</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1099,84 +1062,77 @@ original <code class="docutils literal notranslate"><span class="pre">.pyamplico
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">error</span></code></p></td>
-<td><p>Refuse an existing output (default).</p></td>
+<td><p>refuse an existing output (the default)</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">append</span></code></p></td>
-<td><p>Extend only under the supported compatible multiprocess contract.</p></td>
+<td><p>add processes to a compatible artifact</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replace</span></code></p></td>
-<td><p>Build a replacement and atomically install it.</p></td>
+<td><p>build the new artifact, then put it in place of the old one in one step (also <code class="docutils literal notranslate"><span class="pre">--force</span></code>)</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Use a separate output for materially different configuration during
-experimentation. Avoid manually editing a sealed artifact: its declared size,
-digest, and semantic links will no longer match.</p>
-<p>The one supported in-place update is <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">group-processes</span></code>, which
-rewrites <code class="docutils literal notranslate"><span class="pre">process-groups.json</span></code> (payload role <code class="docutils literal notranslate"><span class="pre">process-groups</span></code>) and its record
-in <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> under the same lock that serializes generation. The artifact
-ID does not change. An append keeps the stored groups and adds the new
-subprocesses.</p>
+<p>Do not edit an artifact by hand: its recorded sizes and digests no longer
+match, and loading or the audit refuses it. The one supported change in
+place is <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">group-processes</span></code>, which rewrites <code class="docutils literal notranslate"><span class="pre">process-groups.json</span></code>
+and leaves the identity unchanged; an append keeps the stored groups and
+adds the new subprocesses (<a class="reference internal" href="process-grouping.html"><span class="std std-doc">Process grouping</span></a>). Use a
+separate output directory for a different configuration.</p>
 </section>
 <section id="copying-and-archiving">
 <h2>Copying and archiving<a class="headerlink" href="#copying-and-archiving" title="Link to this heading">¶</a></h2>
-<p>Copy the <strong>entire</strong> artifact directory. Preserve ordinary file contents and
-executable bits; do not copy only <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> and selected payloads.</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">rsync -a artifacts/pp_zjj/ remote:/srv/processes/pp_zjj/</span>
+<p>Copy the entire artifact directory, with file contents and executable bits,
+never only <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> and some of the files:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>rsync<span class="w"> </span>-a<span class="w"> </span>artifacts/gg_ggg/<span class="w"> </span>remote:/srv/processes/gg_ggg/
 </pre></div>
 </div>
-<p>After transfer, either load it normally (fast schema/target boundary) or run
-one explicit <code class="docutils literal notranslate"><span class="pre">validate_payloads()</span></code> audit when the transport channel warrants
-it. Do not add a full checksum pass to every runtime invocation.</p>
-<p>Process artifacts are trusted executable inputs. Direct SymJIT applications
-are lowered to native code, and C++/ASM artifacts contain native libraries.
+<p>After the transfer, load it as usual, or run the audit above once if the
+channel warrants it; there is no need to audit at every load.</p>
+<p>Artifacts are trusted executable inputs: their JIT kernels become native code
+when loaded, and C++ and assembly artifacts contain native libraries.
 Generate them yourself or receive them through a channel you trust.</p>
+<p>Plan the memory of an evaluation job for the artifact’s size: a loaded
+<code class="docutils literal notranslate"><span class="pre">evaluators.pacbin</span></code> is copied into read-only memory for the lifetime of the
+runtime, so it needs RAM or swap of about its size, and later changes to the
+file on disk cannot affect the running evaluator. A loaded one-loop process
+keeps its <code class="docutils literal notranslate"><span class="pre">loop-runtime.pacbin</span></code> open and reads from it when needed, each read
+checked against its stored digest. Moving, deleting or replacing the artifact
+after <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> changes no result; rewriting the loaded file in place is
+detected and refused (load the artifact again). The native libraries of C++
+and assembly evaluators are loaded from a private copy in the system’s
+temporary directory, which must allow executable files; where it is mounted
+<code class="docutils literal notranslate"><span class="pre">noexec</span></code>, set <code class="docutils literal notranslate"><span class="pre">PYAMPLICOL_NATIVE_SNAPSHOT_ROOT</span></code> to another directory
+(<a class="reference internal" href="configuration.html#caches-and-environment-variables"><span class="std std-ref">Caches and environment variables</span></a>).</p>
 </section>
-<section id="common-compatibility-failures">
-<h2>Common compatibility failures<a class="headerlink" href="#common-compatibility-failures" title="Link to this heading">¶</a></h2>
-<div class="table-wrapper colwidths-auto docutils container">
-<table class="docutils align-default">
-<thead>
-<tr class="row-odd"><th class="head"><p>Message or symptom</p></th>
-<th class="head"><p>Meaning</p></th>
-<th class="head"><p>Next step</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Target triple mismatch</p></td>
-<td><p>Target-native artifact moved to a different architecture/OS.</p></td>
-<td><p>Regenerate there or use a portable JIT artifact: compiled O1/O2, or eager/recurrence with a prepared O2 pack.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Required CPU feature unavailable</p></td>
-<td><p>Artifact was specialized beyond the destination CPU.</p></td>
-<td><p>Regenerate with compatible settings.</p></td>
-</tr>
-<tr class="row-even"><td><p>Old identity contract / runtime ABI</p></td>
-<td><p>Artifact predates the current internal format.</p></td>
-<td><p>Regenerate; there is no compatibility shim.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Payload size/digest mismatch during explicit audit</p></td>
-<td><p>Files changed or transfer was incomplete.</p></td>
-<td><p>Restore from a trusted source or regenerate.</p></td>
-</tr>
-<tr class="row-even"><td><p>PACBIN load consumes substantial memory</p></td>
-<td><p>Container is intentionally snapshotted into anonymous read-only memory.</p></td>
-<td><p>Size deployment memory for the artifact or generate a smaller/specialized artifact.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>See <a class="reference internal" href="troubleshooting.html"><span class="std std-doc">Troubleshooting</span></a> for environment and API-driver failures.</p>
-</section>
-<section id="related-pages">
-<h2>Related pages<a class="headerlink" href="#related-pages" title="Link to this heading">¶</a></h2>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Runtime and Selectors</span></a> — load, select, and evaluate a process.</p></li>
-<li><p><a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a> — consume the same artifact from five languages.</p></li>
-<li><p><a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> — compiled and prepared model inputs.</p></li>
-<li><p><a class="reference internal" href="release-and-support.html"><span class="std std-doc">Release and Support</span></a> — validated wheel and source-distribution boundary.</p></li>
-<li><p><a class="reference internal" href="../development/PACKAGING_CONTRACT.html"><span class="std std-doc">Packaging contract</span></a>.</p></li>
+<li><p>An artifact is read only by the pyAmpliCol version that wrote it
+(<a class="reference internal" href="#artifacts-and-prepared-models-of-earlier-builds">earlier builds</a>).</p></li>
+<li><p>An artifact whose target is not <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> runs only on a machine of
+the generating machine’s architecture and CPU features; JIT kernels need AVX
+and FMA3 on x86-64.</p></li>
+<li><p>A model parameter that generation fixed in the artifact keeps its value:
+changing it is refused (<code class="docutils literal notranslate"><span class="pre">specialisation-guard</span></code>, <code class="docutils literal notranslate"><span class="pre">counterterm-parameter-branch</span></code>;
+<a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>).</p></li>
+<li><p>Artifacts are executable inputs: load only those you generated or received
+through a channel you trust.</p></li>
+</ul>
+<p>What a refusal at load means, symptom by symptom, is in
+<a class="reference internal" href="troubleshooting.html#loading-an-artifact"><span class="std std-ref">Troubleshooting</span></a>.</p>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>: load an artifact
+and evaluate it.</p></li>
+<li><p><a class="reference internal" href="native-apis.html"><span class="std std-doc">C, C++, Fortran and Rust</span></a>: the same artifact from compiled
+languages.</p></li>
+<li><p><a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>: compiled models, prepared models and their caches.</p></li>
+<li><p><a class="reference internal" href="troubleshooting.html"><span class="std std-doc">Troubleshooting</span></a>: problems by symptom.</p></li>
+<li><p><a class="reference internal" href="../development/PACKAGING_CONTRACT.html"><span class="std std-doc">Packaging contract</span></a>: the contract
+behind artifacts and wheels, for contributors.</p></li>
 </ul>
 </section>
 </section>
@@ -1186,23 +1142,23 @@ Generate them yourself or receive them through a channel you trust.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="umami-api.html">
+          <a class="next-page" href="profiling-and-benchmarking.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">UMAMI and MadSpace</div>
+                <div class="title">Profiling</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="native-apis.html">
+          <a class="prev-page" href="correlations.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Native APIs</div>
+                <div class="title">Spin and color correlations</div>
                 
               </div>
             </a>
@@ -1236,7 +1192,7 @@ Generate them yourself or receive them through a channel you trust.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">Artifacts and Portability</a><ul>
+<li><a class="reference internal" href="#">Process artifacts and portability</a><ul>
 <li><a class="reference internal" href="#three-related-but-different-objects">Three related but different objects</a></li>
 <li><a class="reference internal" href="#process-artifact-layout">Process-artifact layout</a></li>
 <li><a class="reference internal" href="#artifact-identity">Artifact identity</a></li>
@@ -1249,13 +1205,11 @@ Generate them yourself or receive them through a channel you trust.</p>
 <li><a class="reference internal" href="#checking-portability">Checking portability</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#why-some-jit-artifacts-are-still-target-specific">Why some JIT artifacts are still target-specific</a></li>
-<li><a class="reference internal" href="#pacbin-evaluator-containers">PACBIN evaluator containers</a></li>
-<li><a class="reference internal" href="#prepared-models-and-standalone-process-artifacts">Prepared models and standalone process artifacts</a></li>
-<li><a class="reference internal" href="#transactional-writing-and-replacement">Transactional writing and replacement</a></li>
+<li><a class="reference internal" href="#artifacts-and-prepared-models-of-earlier-builds">Artifacts and prepared models of earlier builds</a></li>
+<li><a class="reference internal" href="#replacing-and-updating-an-artifact">Replacing and updating an artifact</a></li>
 <li><a class="reference internal" href="#copying-and-archiving">Copying and archiving</a></li>
-<li><a class="reference internal" href="#common-compatibility-failures">Common compatibility failures</a></li>
-<li><a class="reference internal" href="#related-pages">Related pages</a></li>
+<li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
 </ul>

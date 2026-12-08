@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Process Selection and Permutations" href="process-selection-and-permutations.html"><link rel="prev" title="Models and Processes" href="models-and-processes.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Refusals and errors" href="../reference/refusals-and-errors.html"><link rel="prev" title="Correlation and color conventions" href="../reference/correlation-conventions.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/ufo-model-coverage.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>UFO Model Coverage - MadGraph7 0.4.0 documentation</title>
+        <title>UFO model coverage - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" checked="" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" checked="" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -735,16 +755,27 @@
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="ufo-model-coverage">
-<h1>UFO Model Coverage<a class="headerlink" href="#ufo-model-coverage" title="Link to this heading">¶</a></h1>
-<p>This page is the exact reference of what a generic UFO (or serialized JSON)
-model may contain for pyAmpliCol, what is accepted only under a condition, and
-what is rejected or ignored. Every row was derived from the code of
-pyAmpliCol 1.0.0 with ufo-model-loader 1.0.0 and Symbolica 3.0.0; the paper
-summarises it in one table. Read
-<a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> first for the workflow, and
-use <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span> <span class="pre">&lt;source&gt;</span></code> to see the issues reported for your
-own model.</p>
-<p>Status words used below:</p>
+<h1>UFO model coverage<a class="headerlink" href="#ufo-model-coverage" title="Link to this heading">¶</a></h1>
+<p>{: .no_toc }</p>
+<p>This page lists what a UFO model, or a model serialized as JSON, may contain
+for pyAmpliCol, and what happens to every feature it does not accept.</p>
+<ol class="arabic simple">
+<li><p>TOC
+{:toc}</p></li>
+</ol>
+<p>How to choose, restrict and compile a model is on <a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>.
+Refusals of one-loop requests, with their keys and remedies, are on
+<a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>. To see what
+pyAmpliCol reports for your own model, inspect it:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>model<span class="w"> </span>inspect<span class="w"> </span>loop_sm
+</pre></div>
+</div>
+<p>The rows <code class="docutils literal notranslate"><span class="pre">supported</span></code> (<code class="docutils literal notranslate"><span class="pre">yes</span></code> or <code class="docutils literal notranslate"><span class="pre">no</span></code>) and <code class="docutils literal notranslate"><span class="pre">issues</span></code> (the diagnostic codes
+below, or <code class="docutils literal notranslate"><span class="pre">none</span></code>) of its table say whether the model can generate.</p>
+<p>A UFO directory is imported as Python code with your privileges. Load only
+models you trust, and prefer the JSON form for automated pipelines.
+{: .warning }</p>
+<p>Each feature below carries one status:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -760,13 +791,13 @@ own model.</p>
 <td><p>accepted when the stated condition holds, otherwise the stated diagnostic</p></td>
 </tr>
 <tr class="row-even"><td><p>experimental</p></td>
-<td><p>accepted, but the path is not validated against a reference</p></td>
+<td><p>accepted, but not validated against a reference</p></td>
 </tr>
 <tr class="row-odd"><td><p>rejected</p></td>
 <td><p>refused with the stated diagnostic</p></td>
 </tr>
 <tr class="row-even"><td><p>ignored</p></td>
-<td><p>loads without error but never affects generated amplitudes</p></td>
+<td><p>loads without error, but never affects an amplitude</p></td>
 </tr>
 </tbody>
 </table>
@@ -783,44 +814,44 @@ own model.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Input</p></td>
-<td><p>UFO directories (trusted Python), serialized JSON, compiled IR files, prepared kernel bundles</p></td>
-<td><p>anything else; ufo-model-loader older than 1.0.0</p></td>
+<td><p>UFO directories, serialized JSON, compiled models, prepared models</p></td>
+<td><p>anything else</p></td>
 </tr>
 <tr class="row-odd"><td><p>Fields</p></td>
-<td><p>scalars, Dirac fermions, vectors, massless spin-2 (validated); massive spin-2 (experimental)</p></td>
-<td><p>Majorana and fermion-number-violating fermions, spin 3/2, higher spins; ghosts and Goldstones only internally</p></td>
+<td><p>scalars, Dirac fermions, vectors, massless spin 2; massive spin 2 (experimental)</p></td>
+<td><p>Majorana fermions, spin 3/2 and higher; ghosts and Goldstone bosons only as internal lines</p></td>
 </tr>
-<tr class="row-even"><td><p>Colour</p></td>
-<td><p>one SU(3) with 1, 3, 3̄, 8; external coloured legs are triplet fermions or octet vectors</p></td>
-<td><p>sextets, other groups, N_c other than 3, d^abc, epsilon and sextet tensors</p></td>
+<tr class="row-even"><td><p>Color</p></td>
+<td><p>one $<span class="math notranslate nohighlight">\(\mathrm{SU}(3)\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$: singlets, triplets, antitriplets, octets; colored external legs are triplet fermions or octet vectors</p></td>
+<td><p>sextets, other groups, $<span class="math notranslate nohighlight">\(d^{abc}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\epsilon_{ijk}\)</span>$ and sextet tensors</p></td>
 </tr>
 <tr class="row-odd"><td><p>Lorentz</p></td>
-<td><p>Identity, Gamma, Gamma5, ProjM, ProjP, Sigma, Metric, P, Epsilon (four-index Levi-Civita; validated on the loop_sm axial R2 vertices); PSlash in propagators</p></td>
-<td><p>C, IdentityL, form factors, functions outside the registry</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Identity</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma5</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjM</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjP</span></code>, <code class="docutils literal notranslate"><span class="pre">Sigma</span></code>, <code class="docutils literal notranslate"><span class="pre">Metric</span></code>, <code class="docutils literal notranslate"><span class="pre">P</span></code>, <code class="docutils literal notranslate"><span class="pre">Epsilon</span></code>; <code class="docutils literal notranslate"><span class="pre">PSlash</span></code> in propagators</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">C</span></code>, <code class="docutils literal notranslate"><span class="pre">IdentityL</span></code>, form factors, functions outside the registry</p></td>
 </tr>
 <tr class="row-even"><td><p>Three-point vertices</p></td>
-<td><p>any spins with colour 1, delta, T^a, f^abc</p></td>
-<td><p>d^abc; one- and two-point terms are ignored</p></td>
+<td><p>any spins, with color $<span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(t^a\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(f^{abc}\)</span>$</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(d^{abc}\)</span>$; one- and two-point terms are ignored</p></td>
 </tr>
 <tr class="row-odd"><td><p>Four-point vertices</p></td>
-<td><p>colour-singlet (any Lorentz structure); the two-f gauge contact; HEFT Hggg; one generator <code class="docutils literal notranslate"><span class="pre">T</span></code> with a colour-singlet leg (qq~gS)</p></td>
-<td><p>other coloured contacts (four-fermion operators, delta couplings, d^abc)</p></td>
+<td><p>color-singlet contacts; the $<span class="math notranslate nohighlight">\(ff\)</span><span class="math notranslate nohighlight">\( gauge contact; HEFT \)</span><span class="math notranslate nohighlight">\(Hggg\)</span><span class="math notranslate nohighlight">\(; one \)</span><span class="math notranslate nohighlight">\(t^a\)</span>$ with a color-singlet leg</p></td>
+<td><p>other colored contacts (four-fermion operators, $<span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\( couplings, \)</span><span class="math notranslate nohighlight">\(d^{abc}\)</span>$)</p></td>
 </tr>
-<tr class="row-even"><td><p>Five-point and higher</p></td>
-<td><p>colour-singlet contacts of any valence (tested to ten scalars); HEFT Hgggg</p></td>
-<td><p>every other coloured contact</p></td>
+<tr class="row-even"><td><p>Five points and more</p></td>
+<td><p>color-singlet contacts of any valence; HEFT $<span class="math notranslate nohighlight">\(Hgggg\)</span>$</p></td>
+<td><p>every other colored contact</p></td>
 </tr>
 <tr class="row-odd"><td><p>Propagators</p></td>
-<td><p>standard scalar, Dirac, vector and spin-2 kernels with fixed widths; custom UFO propagators that lower exactly</p></td>
-<td><p>complex-mass scheme; gauge choices other than Feynman (massless) and unitary (massive)</p></td>
+<td><p>standard scalar, Dirac, vector and spin-2 propagators with fixed widths; custom UFO propagators that lower exactly</p></td>
+<td><p>complex masses at tree level; gauges other than Feynman (massless) and unitary (massive)</p></td>
 </tr>
 <tr class="row-even"><td><p>Parameters</p></td>
-<td><p>external and internal, real or complex, the fixed function registry, restriction cards, runtime cards for external parameters</p></td>
-<td><p>custom function bodies, epsilon-expanded values (finite part kept), counterterm vertices (dropped)</p></td>
+<td><p>external and internal, real or complex; the function registry; restriction cards; parameter cards at run time</p></td>
+<td><p>custom function bodies; $<span class="math notranslate nohighlight">\(\epsilon\)</span>$-expanded values (the finite part is kept); counterterm vertices at tree level</p></td>
 </tr>
 <tr class="row-odd"><td><p>Processes</p></td>
-<td><p>2 to N tree level, LC, NLC and full colour, FFT contraction in the trace or adjoint basis</p></td>
-<td><p>loop-induced channels (omitted)</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(2 \to n\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(1 \to n\)</span>$ at tree level, LC, NLC and full color; one-loop and loop-induced requests on loop models</p></td>
+<td><p>a tree-level request has no loop-induced channels</p></td>
 </tr>
 </tbody>
 </table>
@@ -828,8 +859,9 @@ own model.</p>
 </section>
 <section id="preflight-diagnostic-codes">
 <h2>Preflight diagnostic codes<a class="headerlink" href="#preflight-diagnostic-codes" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span></code> lists these codes; any error code makes the model
-unsupported for generation, warnings do not.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span></code> lists these codes for any model, even an
+unsupported one. An error code makes the model unsupported: <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">compile</span></code>,
+<code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">processes</span></code> and generation refuse it. A warning does not.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -841,11 +873,11 @@ unsupported for generation, warnings do not.</p>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code></p></td>
 <td><p>error</p></td>
-<td><p>a particle spin code outside -1, 1, 2, 3, 5</p></td>
+<td><p>a particle spin code other than $<span class="math notranslate nohighlight">\(-1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(2\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(3\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(5\)</span>$</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">unsupported-color-representation</span></code></p></td>
 <td><p>error</p></td>
-<td><p>a particle colour code outside 1, 3, -3, 8</p></td>
+<td><p>a particle color code other than $<span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(3\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(-3\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(8\)</span>$</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code></p></td>
 <td><p>error</p></td>
@@ -853,19 +885,19 @@ unsupported for generation, warnings do not.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">form-factors</span></code></p></td>
 <td><p>error</p></td>
-<td><p>the model declares any form factor</p></td>
+<td><p>the model declares a form factor</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">function-arity</span></code></p></td>
 <td><p>error</p></td>
-<td><p>a declared function with a registry name but a different argument count</p></td>
+<td><p>a declared function with a registry name but another number of arguments</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">unknown-functions</span></code></p></td>
 <td><p>error</p></td>
-<td><p>a function name outside the registry and the UFO tensor heads in any parameter, coupling, propagator, Lorentz or colour expression</p></td>
+<td><p>a function outside the registry (and outside the UFO tensor names) in any parameter, coupling, propagator, Lorentz or color expression</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code></p></td>
 <td><p>error</p></td>
-<td><p>a vertex with more than three legs whose colour structure could not be decomposed into contact kernels (reported after tensor lowering)</p></td>
+<td><p>a vertex with more than three legs whose color structure cannot be split into contact terms</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">experimental-massive-spin-2</span></code></p></td>
 <td><p>warning</p></td>
@@ -874,8 +906,9 @@ unsupported for generation, warnings do not.</p>
 </tbody>
 </table>
 </div>
-<p>Some rejections happen at model compilation rather than at preflight and
-carry a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> message instead of a code; they are marked below.</p>
+<p>Some rejections happen when the model is compiled rather than at preflight.
+They carry a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> message instead of a code; the tables below mark
+them.</p>
 </section>
 <section id="sources-and-loading">
 <h2>Sources and loading<a class="headerlink" href="#sources-and-loading" title="Link to this heading">¶</a></h2>
@@ -890,71 +923,71 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 <tbody>
 <tr class="row-even"><td><p>Source kinds</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>, <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>, a UFO directory containing <code class="docutils literal notranslate"><span class="pre">__init__.py</span></code>, a <code class="docutils literal notranslate"><span class="pre">.json</span></code> model in ufo-model-loader’s schema, a compiled IR file <code class="docutils literal notranslate"><span class="pre">*.pyAmplicol-model.json</span></code>, or a prepared bundle <code class="docutils literal notranslate"><span class="pre">*.pyamplicol-model</span></code>. A directory without <code class="docutils literal notranslate"><span class="pre">__init__.py</span></code>, a missing path or unreadable JSON is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>, <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>, a UFO directory with an <code class="docutils literal notranslate"><span class="pre">__init__.py</span></code>, a <code class="docutils literal notranslate"><span class="pre">.json</span></code> model in ufo-model-loader’s schema, a compiled model <code class="docutils literal notranslate"><span class="pre">*.pyAmplicol-model.json</span></code>, or a prepared model <code class="docutils literal notranslate"><span class="pre">*.pyamplicol-model</span></code>. A directory without <code class="docutils literal notranslate"><span class="pre">__init__.py</span></code>, a missing path or unreadable JSON is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Built-in selector spelling</p></td>
+<tr class="row-odd"><td><p>Built-in spelling</p></td>
 <td><p>conditional</p></td>
-<td><p>Use <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>; the <code class="docutils literal notranslate"><span class="pre">builtin_sm</span></code> spelling is accepted by the config resolver but not by the typed model layer.</p></td>
+<td><p>Write <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>. The run-card reader also accepts <code class="docutils literal notranslate"><span class="pre">builtin_sm</span></code>; the Python model layer does not.</p></td>
 </tr>
-<tr class="row-even"><td><p>UFO Python execution</p></td>
+<tr class="row-even"><td><p>ufo-model-loader</p></td>
+<td><p>conditional</p></td>
+<td><p>External UFO and JSON models need the release of ufo-model-loader that is installed with pyAmpliCol; a development build of it is refused with a <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>. Built-in models do not use it.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Required UFO attributes</p></td>
+<td><p>conditional</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">all_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">all_parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">all_particles</span></code>, <code class="docutils literal notranslate"><span class="pre">all_lorentz</span></code>, <code class="docutils literal notranslate"><span class="pre">all_couplings</span></code> and <code class="docutils literal notranslate"><span class="pre">all_vertices</span></code> must exist. <code class="docutils literal notranslate"><span class="pre">all_propagators</span></code>, <code class="docutils literal notranslate"><span class="pre">all_functions</span></code>, <code class="docutils literal notranslate"><span class="pre">all_form_factors</span></code> and <code class="docutils literal notranslate"><span class="pre">all_CTparameters</span></code> are optional.</p></td>
+</tr>
+<tr class="row-even"><td><p>JSON schema</p></td>
+<td><p>conditional</p></td>
+<td><p>The file ends in <code class="docutils literal notranslate"><span class="pre">.json</span></code> and provides <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">restriction</span></code>, <code class="docutils literal notranslate"><span class="pre">orders</span></code>, <code class="docutils literal notranslate"><span class="pre">parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">particles</span></code>, <code class="docutils literal notranslate"><span class="pre">propagators</span></code>, <code class="docutils literal notranslate"><span class="pre">lorentz_structures</span></code>, <code class="docutils literal notranslate"><span class="pre">couplings</span></code> and <code class="docutils literal notranslate"><span class="pre">vertex_rules</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Loader errors</p></td>
+<td><p>conditional</p></td>
+<td><p>Errors raised inside ufo-model-loader (a missing restriction file, an external parameter without a value, malformed JSON) reach you as the loader’s own Python exception, not as a <code class="docutils literal notranslate"><span class="pre">ModelError</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p>Restriction by name</p></td>
 <td><p>supported</p></td>
-<td><p>A UFO directory is imported as Python with your privileges; only load trusted models and prefer the JSON form for automation. During the import the <code class="docutils literal notranslate"><span class="pre">UFO_SCALARS_MODEL_*</span></code> and <code class="docutils literal notranslate"><span class="pre">UFO_GRAVITY_MODEL_*</span></code> environment variables are hidden and no <code class="docutils literal notranslate"><span class="pre">.pyc</span></code> files are written.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">default</span></code> applies <code class="docutils literal notranslate"><span class="pre">restrict_default.dat</span></code> (UFO) or <code class="docutils literal notranslate"><span class="pre">restrict_default.json</span></code> (JSON) when present, else the model’s values without pruning; <code class="docutils literal notranslate"><span class="pre">none</span></code> applies no card; any other name <code class="docutils literal notranslate"><span class="pre">&lt;name&gt;</span></code> needs <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> or <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.json</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>ufo-model-loader version</p></td>
+<tr class="row-odd"><td><p>Restriction by path</p></td>
 <td><p>conditional</p></td>
-<td><p>External UFO and JSON models require an installed release 1.0.0 or newer (development builds are refused with a <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>); built-in models do not need it.</p></td>
+<td><p>The file must be <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> inside the UFO directory or <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.json</span></code> beside the JSON model; anything else is a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. A path to <code class="docutils literal notranslate"><span class="pre">restrict_full.*</span></code> or <code class="docutils literal notranslate"><span class="pre">restrict_none.*</span></code> means no restriction. Prefer selecting restrictions by name.</p></td>
 </tr>
-<tr class="row-even"><td><p>Required UFO attributes</p></td>
-<td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">all_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">all_parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">all_particles</span></code>, <code class="docutils literal notranslate"><span class="pre">all_lorentz</span></code>, <code class="docutils literal notranslate"><span class="pre">all_couplings</span></code> and <code class="docutils literal notranslate"><span class="pre">all_vertices</span></code> must exist; <code class="docutils literal notranslate"><span class="pre">all_propagators</span></code>, <code class="docutils literal notranslate"><span class="pre">all_functions</span></code>, <code class="docutils literal notranslate"><span class="pre">all_form_factors</span></code> and <code class="docutils literal notranslate"><span class="pre">all_CTparameters</span></code> are optional; objects of class <code class="docutils literal notranslate"><span class="pre">CTVertex</span></code> are dropped silently.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Serialized JSON schema</p></td>
-<td><p>conditional</p></td>
-<td><p>The file must end in <code class="docutils literal notranslate"><span class="pre">.json</span></code> and provide <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">restriction</span></code>, <code class="docutils literal notranslate"><span class="pre">orders</span></code>, <code class="docutils literal notranslate"><span class="pre">parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">particles</span></code>, <code class="docutils literal notranslate"><span class="pre">propagators</span></code>, <code class="docutils literal notranslate"><span class="pre">lorentz_structures</span></code>, <code class="docutils literal notranslate"><span class="pre">couplings</span></code> and <code class="docutils literal notranslate"><span class="pre">vertex_rules</span></code>.</p></td>
-</tr>
-<tr class="row-even"><td><p>Loader errors</p></td>
-<td><p>conditional</p></td>
-<td><p>Errors raised inside ufo-model-loader (missing restriction file, external parameter without default, malformed JSON) surface as raw Python tracebacks, not as pyAmpliCol <code class="docutils literal notranslate"><span class="pre">ModelError</span></code> messages.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Restriction selector</p></td>
-<td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">default</span></code> applies <code class="docutils literal notranslate"><span class="pre">restrict_default.dat</span></code> (UFO) or <code class="docutils literal notranslate"><span class="pre">restrict_default.json</span></code> (JSON) when present, otherwise the model defaults without zero-pruning; <code class="docutils literal notranslate"><span class="pre">none</span></code> applies no card; any other name needs <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> or <code class="docutils literal notranslate"><span class="pre">.json</span></code>.</p></td>
-</tr>
-<tr class="row-even"><td><p>Restriction file location</p></td>
-<td><p>conditional</p></td>
-<td><p>A restriction given as a path must be named <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> (UFO, inside the model directory) or <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.json</span></code> (JSON, beside the model file); other names or locations are a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p></td>
+<tr class="row-even"><td><p>Conflicting card entries</p></td>
+<td><p>rejected</p></td>
+<td><p>A restriction card that gives one SLHA entry two different values is refused (<code class="docutils literal notranslate"><span class="pre">restriction-card-entries</span></code>) at <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">compile</span></code>, the dry run and generation. Of the shipped cards, only <code class="docutils literal notranslate"><span class="pre">restrict_parallel_test.dat</span></code> of <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> is refused.</p></td>
 </tr>
 <tr class="row-odd"><td><p>What a restriction changes</p></td>
 <td><p>supported</p></td>
-<td><p>A card sets external parameter values only; <code class="docutils literal notranslate"><span class="pre">.dat</span></code> cards are SLHA parameter cards, <code class="docutils literal notranslate"><span class="pre">.json</span></code> cards map names to <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code>. With <code class="docutils literal notranslate"><span class="pre">simplify=true</span></code> (default) parameters set to zero become constants and the couplings and vertices they kill are pruned.</p></td>
+<td><p>A card sets values of external parameters: <code class="docutils literal notranslate"><span class="pre">.dat</span></code> cards are SLHA parameter cards, <code class="docutils literal notranslate"><span class="pre">.json</span></code> cards map names to <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code>. With <code class="docutils literal notranslate"><span class="pre">simplify</span> <span class="pre">=</span> <span class="pre">true</span></code> (the default), parameters set to zero become constants, and the couplings and vertices that vanish exactly at the card’s values are removed.</p></td>
 </tr>
-<tr class="row-even"><td><p>Restrictions on built-in and precompiled sources</p></td>
+<tr class="row-even"><td><p>Parameters behind a removed coupling</p></td>
+<td><p>conditional</p></td>
+<td><p>If a removed coupling depends on a parameter that stays adjustable (a factor <code class="docutils literal notranslate"><span class="pre">MT</span> <span class="pre">-</span> <span class="pre">173</span></code> at <code class="docutils literal notranslate"><span class="pre">MT</span> <span class="pre">=</span> <span class="pre">173</span></code>), the artifact refuses any later value that changes that parameter: generate again at the new value.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Restriction of built-in and compiled models</p></td>
 <td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span></code> and <code class="docutils literal notranslate"><span class="pre">simplify=false</span></code> apply only to UFO and JSON sources; built-in, compiled and prepared models refuse them. The exception is <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>, which accepts <code class="docutils literal notranslate"><span class="pre">restriction</span></code> naming one of the packaged SM’s <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.json</span></code> cards (not a path).</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span></code> and <code class="docutils literal notranslate"><span class="pre">simplify</span> <span class="pre">=</span> <span class="pre">false</span></code> apply to UFO and JSON sources only. <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> accepts a <code class="docutils literal notranslate"><span class="pre">restriction</span></code> naming one of the packaged SM’s <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.json</span></code> cards (a name, not a path).</p></td>
 </tr>
-<tr class="row-odd"><td><p>Compilation cache</p></td>
-<td><p>conditional</p></td>
-<td><p>Compiled models are cached under <code class="docutils literal notranslate"><span class="pre">$PYAMPLICOL_CACHE_DIR/models</span></code> (or the platform cache) keyed by source contents, options and toolchain. Editing a <code class="docutils literal notranslate"><span class="pre">restrict_*.json</span></code> beside a JSON model does not change the key: pass <code class="docutils literal notranslate"><span class="pre">--no-model-cache</span></code> or the file path after editing it. The one-loop preparation cache (<code class="docutils literal notranslate"><span class="pre">models/loop-preparations/</span></code>, the lowered program of a model) is keyed by the model’s content as the generation sees it (records, restriction card, loop declaration and preparation, mass scheme), not by its source path, so such an edit reaches it (<a class="reference internal" href="configuration.html#model-caches-and-the-one-loop-preparation-cache"><span class="std std-ref">details</span></a>).</p></td>
+<tr class="row-even"><td><p>Compiled-model cache</p></td>
+<td><p>supported</p></td>
+<td><p>Compiled models are cached, keyed by everything that can change the result; editing the model, its restriction or the options compiles again (<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>).</p></td>
 </tr>
-<tr class="row-even"><td><p>Dry run</p></td>
+<tr class="row-odd"><td><p>Dry run</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> never compiles a UFO or JSON model; compile it or run <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">inspect</span></code> first so the cache is populated. With the compiled model cached, a one-loop dry run fills the one-loop preparation cache (preparing a generation ahead); it writes no compiled-model entry.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">generate</span> <span class="pre">--dry-run</span></code> never compiles a UFO or JSON model, shipped ones included. Compile or inspect the model first, else the dry run fails and says so.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Compiled IR files</p></td>
+<tr class="row-even"><td><p>Compiled and prepared models</p></td>
 <td><p>conditional</p></td>
-<td><p>Tied to the exact pyAmpliCol, Symbolica and ufo-model-loader versions that wrote them; regenerate after any upgrade.</p></td>
-</tr>
-<tr class="row-even"><td><p>Prepared bundles</p></td>
-<td><p>conditional</p></td>
-<td><p>Verified member by member (sizes and SHA-256) on every load; must match the current bundle schema and model-compiler version.</p></td>
+<td><p>Tied to the format numbers of the pyAmpliCol build that wrote them. A prepared model is checked member by member at every load; one with other format numbers is refused: run <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span></code> again.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Parameter card</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">CompiledModel.write_parameter_card()</span></code> writes the runtime-adjustable external parameters after the restriction as <code class="docutils literal notranslate"><span class="pre">{name:</span> <span class="pre">[re,</span> <span class="pre">im]}</span></code>; parameters fixed to zero by the restriction are absent and immutable.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">CompiledModel.write_parameter_card()</span></code> writes the adjustable external parameters as <code class="docutils literal notranslate"><span class="pre">{name:</span> <span class="pre">[re,</span> <span class="pre">im]}</span></code>. Parameters the restriction fixed to zero are absent and cannot be set.</p></td>
 </tr>
-<tr class="row-even"><td><p>Model CLI</p></td>
+<tr class="row-even"><td><p>Model commands</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span></code> loads even unsupported models and lists every issue; <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">compile</span></code> and <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">processes</span></code> refuse unsupported models. There is no separate preflight subcommand.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">inspect</span></code> loads even unsupported models and lists every issue; <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">compile</span></code> and <code class="docutils literal notranslate"><span class="pre">model</span> <span class="pre">processes</span></code> refuse unsupported ones.</p></td>
 </tr>
 </tbody>
 </table>
@@ -973,15 +1006,15 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 <tbody>
 <tr class="row-even"><td><p>Spin codes</p></td>
 <td><p>supported</p></td>
-<td><p>-1 (ghost), 1 (scalar), 2 (Dirac fermion), 3 (vector), 5 (spin-2); any other code is <code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code>.</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(-1\)</span><span class="math notranslate nohighlight">\( (ghost), \)</span><span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\( (scalar), \)</span><span class="math notranslate nohighlight">\(2\)</span><span class="math notranslate nohighlight">\( (Dirac fermion), \)</span><span class="math notranslate nohighlight">\(3\)</span><span class="math notranslate nohighlight">\( (vector), \)</span><span class="math notranslate nohighlight">\(5\)</span>$ (spin 2); any other is <code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Spin 3/2 and higher</p></td>
 <td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code>; no downstream path exists.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p>Scalars</p></td>
 <td><p>supported</p></td>
-<td><p>standard propagator i/(p^2 - m^2 + i m Gamma).</p></td>
+<td><p>propagator $<span class="math notranslate nohighlight">\(\tfrac{i}{p^2 - m^2 + i m \Gamma}\)</span>$.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Dirac fermions</p></td>
 <td><p>supported</p></td>
@@ -989,79 +1022,83 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 <tr class="row-even"><td><p>Massless fermions</p></td>
 <td><p>conditional</p></td>
-<td><p>Treated as two-component Weyl spinors when the mass is literally <code class="docutils literal notranslate"><span class="pre">ZERO</span></code> or an internal parameter equal to zero and the propagator is the loader default; an external mass parameter that merely defaults to zero keeps four-component currents.</p></td>
+<td><p>Treated as two-component Weyl spinors when the mass is literally <code class="docutils literal notranslate"><span class="pre">ZERO</span></code>, or an internal parameter equal to zero, and the propagator is the loader’s default. An external mass parameter that only defaults to zero keeps four-component currents.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Majorana fermions</p></td>
+<tr class="row-odd"><td><p>Massive–massless fermion lines</p></td>
+<td><p>conditional</p></td>
+<td><p>A line that a vertex with a single chiral projector takes from a massive to a massless fermion (every SM $<span class="math notranslate nohighlight">\(W\)</span><span class="math notranslate nohighlight">\( vertex, \)</span><span class="math notranslate nohighlight">\(Z \to \nu\bar\nu\)</span>$, a chiral Yukawa coupling) is served at tree level and at one loop. A vertex with both chiral projections between a massive and a massless fermion is refused at tree level when it reaches a massless external fermion (<code class="docutils literal notranslate"><span class="pre">dirac-weyl-closure</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p>Majorana fermions</p></td>
 <td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code> when name equals antiname; fermion-number-violating flow is not implemented.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code> when the name equals the antiname; fermion-number-violating flow is not implemented.</p></td>
 </tr>
-<tr class="row-even"><td><p>Vectors</p></td>
+<tr class="row-odd"><td><p>Vectors</p></td>
 <td><p>supported</p></td>
-<td><p>massless vectors get helicities -1, +1 and Feynman gauge; massive vectors get -1, 0, +1 and unitary gauge, decided from the restricted default mass at compile time.</p></td>
+<td><p>Massless vectors take helicities $<span class="math notranslate nohighlight">\(\pm 1\)</span><span class="math notranslate nohighlight">\( and Feynman gauge; massive ones \)</span><span class="math notranslate nohighlight">\(-1, 0, +1\)</span>$ and unitary gauge, decided from the restricted mass at compile time.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Massless spin-2</p></td>
+<tr class="row-even"><td><p>Massless spin 2</p></td>
 <td><p>supported</p></td>
-<td><p>16-component tensor, helicities -2 and +2 only, de Donder propagator; validated by the packaged scalar-gravity model. A model without its own spin-2 propagator must define the <code class="docutils literal notranslate"><span class="pre">dim</span></code> parameter used by the loader default.</p></td>
+<td><p>helicities $<span class="math notranslate nohighlight">\(\pm 2\)</span>$, de Donder propagator. A model without its own spin-2 propagator must define the parameter <code class="docutils literal notranslate"><span class="pre">dim</span></code> that the loader’s default uses.</p></td>
 </tr>
-<tr class="row-even"><td><p>Massive spin-2</p></td>
+<tr class="row-odd"><td><p>Massive spin 2</p></td>
 <td><p>experimental</p></td>
-<td><p>accepted with <code class="docutils literal notranslate"><span class="pre">experimental-massive-spin-2</span></code>; the Fierz-Pauli propagator and five helicities are implemented but only the propagator projector is unit-tested; such a model must declare its own propagator because the loader has no default.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">experimental-massive-spin-2</span></code>. The Fierz–Pauli propagator and five helicities are implemented, but only the propagator is tested. The model must declare its own propagator.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Ghosts</p></td>
+<tr class="row-even"><td><p>Ghosts</p></td>
 <td><p>ignored</p></td>
-<td><p>any particle with a nonzero ghost number loads, but it can never be external, is excluded from every current, and has no propagator kernel.</p></td>
+<td><p>A particle with a nonzero ghost number loads but is never external, enters no current and has no propagator.</p></td>
 </tr>
-<tr class="row-even"><td><p>Spin -1 without ghost number</p></td>
+<tr class="row-odd"><td><p>Spin $<span class="math notranslate nohighlight">\(-1\)</span>$ without ghost number</p></td>
 <td><p>rejected</p></td>
-<td><p>classified as a non-external auxiliary whose propagator has no contract; model preparation fails when it is needed.</p></td>
+<td><p>Its propagator is undefined; preparing the model fails when it is needed.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Colour codes</p></td>
+<tr class="row-even"><td><p>Color codes</p></td>
 <td><p>supported</p></td>
-<td><p>1, 3, -3, 8; anything else is <code class="docutils literal notranslate"><span class="pre">unsupported-color-representation</span></code>. Colour always means SU(3) with N_c = 3.</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(3\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(-3\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(8\)</span><span class="math notranslate nohighlight">\(, always \)</span><span class="math notranslate nohighlight">\(\mathrm{SU}(3)\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$; anything else is <code class="docutils literal notranslate"><span class="pre">unsupported-color-representation</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Coloured external states</p></td>
+<tr class="row-odd"><td><p>Colored external states</p></td>
 <td><p>conditional</p></td>
-<td><p>an external coloured leg must be a triplet or antitriplet fermion or an octet vector; coloured scalars, octet fermions and coloured tensors are refused when a process names them (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code>).</p></td>
+<td><p>A colored external leg must be a triplet or antitriplet fermion or an octet vector. A process that names a colored scalar, an octet fermion or a colored tensor is refused (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code>).</p></td>
 </tr>
-<tr class="row-odd"><td><p>External-state eligibility</p></td>
+<tr class="row-even"><td><p>Particles a process may name</p></td>
 <td><p>supported</p></td>
-<td><p>a particle can be named in a process only if it has positive spin, zero ghost number, is not a Goldstone, is propagating and is not a compiler auxiliary; names resolve exactly, then case-insensitively when unique.</p></td>
+<td><p>positive spin, zero ghost number, not a Goldstone boson, propagating, not an auxiliary. Names match exactly, then without case when the match is unique.</p></td>
 </tr>
-<tr class="row-even"><td><p>Particle identity</p></td>
+<tr class="row-odd"><td><p>Particle identity</p></td>
 <td><p>supported</p></td>
-<td><p>antiname must exist and be involutive, non-self-conjugate pairs use opposite-signed PDG codes, names and PDG codes are unique, self-conjugate particles are neutral.</p></td>
+<td><p>The antiname must exist and be reciprocal; names and PDG codes are unique; a pair of distinct particles has opposite PDG codes; self-conjugate particles are neutral.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Mass</p></td>
+<tr class="row-even"><td><p>Mass</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ZERO</span></code> or a model parameter; the massless or massive class (helicities, gauge, Weyl projection) is fixed once at compile time from the restricted default and cannot be changed by a runtime card.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ZERO</span></code> or a model parameter. Whether a particle is massless or massive (helicities, gauge, Weyl spinors) is fixed at compile time from the restricted value; a parameter card at run time cannot change it.</p></td>
 </tr>
-<tr class="row-even"><td><p>Complex masses and widths</p></td>
+<tr class="row-odd"><td><p>Complex masses and widths</p></td>
 <td><p>rejected</p></td>
-<td><p>mass and width values must be real; one-loop requests take the complex-mass scheme with real mass and width inputs (<code class="docutils literal notranslate"><span class="pre">[loop.model.scheme]</span> <span class="pre">mass_scheme</span> <span class="pre">=</span> <span class="pre">&quot;complex-mass&quot;</span></code>, see the configuration guide).</p></td>
+<td><p>Mass and width values are real. One-loop requests offer the complex-mass scheme with real inputs (<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>).</p></td>
 </tr>
-<tr class="row-odd"><td><p>Width</p></td>
+<tr class="row-even"><td><p>Width</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ZERO</span></code> or a parameter; enters only the fixed-width denominator of massive propagators and can be overridden at runtime.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ZERO</span></code> or a parameter; it enters only the fixed-width denominator of massive propagators and can be changed at run time.</p></td>
 </tr>
-<tr class="row-even"><td><p>Goldstone bosons</p></td>
+<tr class="row-odd"><td><p>Goldstone bosons</p></td>
 <td><p>conditional</p></td>
-<td><p>must be propagating scalars; matched to the unique massive vector with identical colour, quantum numbers and mass and then absorbed into its unitary-gauge propagator; an ambiguous match is an error, an unmatched Goldstone stays an internal scalar.</p></td>
+<td><p>Must be propagating scalars. Each is matched to the unique massive vector of equal color, quantum numbers and mass, and absorbed into its unitary-gauge propagator. An ambiguous match is an error; an unmatched Goldstone boson stays an internal scalar.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Propagating flag</p></td>
+<tr class="row-even"><td><p>Non-propagating particles</p></td>
 <td><p>supported</p></td>
-<td><p>non-propagating particles cannot be external but are compiled normally.</p></td>
+<td><p>They cannot be external but are compiled normally.</p></td>
 </tr>
-<tr class="row-even"><td><p>Electric charge</p></td>
+<tr class="row-odd"><td><p>Electric charge</p></td>
 <td><p>supported</p></td>
-<td><p>recorded as a bookkeeping quantum number only; not used to check charge conservation.</p></td>
+<td><p>Recorded only; charge conservation is not checked with it.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Other attributes</p></td>
+<tr class="row-even"><td><p>Other attributes</p></td>
 <td><p>ignored</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">texname</span></code>, <code class="docutils literal notranslate"><span class="pre">antitexname</span></code>, <code class="docutils literal notranslate"><span class="pre">line</span></code>, <code class="docutils literal notranslate"><span class="pre">counterterm</span></code>, <code class="docutils literal notranslate"><span class="pre">LeptonNumber</span></code> and <code class="docutils literal notranslate"><span class="pre">Y</span></code> never affect amplitudes.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">texname</span></code>, <code class="docutils literal notranslate"><span class="pre">antitexname</span></code>, <code class="docutils literal notranslate"><span class="pre">line</span></code>, <code class="docutils literal notranslate"><span class="pre">counterterm</span></code> (at tree level), <code class="docutils literal notranslate"><span class="pre">LeptonNumber</span></code> and <code class="docutils literal notranslate"><span class="pre">Y</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Custom propagator attribute</p></td>
+<tr class="row-odd"><td><p>Custom propagator</p></td>
 <td><p>conditional</p></td>
-<td><p>a particle whose propagator differs from the loader’s Feynman default is used as written and loses the Weyl projection and Goldstone absorption.</p></td>
+<td><p>A particle whose propagator differs from the loader’s default is used as written, and loses the Weyl spinors and the Goldstone absorption.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1080,87 +1117,111 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 <tbody>
 <tr class="row-even"><td><p>Parameter nature</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">external</span></code> (runtime input) or <code class="docutils literal notranslate"><span class="pre">internal</span></code> (substituted symbolically); the common <code class="docutils literal notranslate"><span class="pre">interal</span></code> typo is corrected; anything else fails in the loader.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">external</span></code> (an input) or <code class="docutils literal notranslate"><span class="pre">internal</span></code> (substituted symbolically); the frequent typo <code class="docutils literal notranslate"><span class="pre">interal</span></code> is corrected; anything else fails in the loader.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Parameter type</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">real</span></code> or <code class="docutils literal notranslate"><span class="pre">complex</span></code>; complex external parameters are set as <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code>; a real parameter can never receive an imaginary part.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">real</span></code> or <code class="docutils literal notranslate"><span class="pre">complex</span></code>. Complex external parameters are set as <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code>; a real parameter never takes an imaginary part.</p></td>
 </tr>
-<tr class="row-even"><td><p>External defaults</p></td>
+<tr class="row-even"><td><p>External values</p></td>
 <td><p>conditional</p></td>
-<td><p>every external parameter needs a value in the UFO or in the selected restriction card.</p></td>
+<td><p>Every external parameter needs a value in the model or in the selected restriction card.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Expression syntax</p></td>
 <td><p>conditional</p></td>
-<td><p>standard UFO spellings only: <code class="docutils literal notranslate"><span class="pre">cmath.sqrt</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.pi</span></code> or <code class="docutils literal notranslate"><span class="pre">pi</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.sin/cos/asin/acos</span></code>, <code class="docutils literal notranslate"><span class="pre">complex(x,</span> <span class="pre">y)</span></code>, <code class="docutils literal notranslate"><span class="pre">complexconjugate</span></code>, <code class="docutils literal notranslate"><span class="pre">cond</span></code>, <code class="docutils literal notranslate"><span class="pre">Theta</span></code>, <code class="docutils literal notranslate"><span class="pre">reglog</span></code>, bare <code class="docutils literal notranslate"><span class="pre">exp</span></code>, <code class="docutils literal notranslate"><span class="pre">log</span></code>, <code class="docutils literal notranslate"><span class="pre">tan</span></code>, <code class="docutils literal notranslate"><span class="pre">atan</span></code>, and <code class="docutils literal notranslate"><span class="pre">**</span></code>; other <code class="docutils literal notranslate"><span class="pre">cmath.</span></code>, <code class="docutils literal notranslate"><span class="pre">math.</span></code> or <code class="docutils literal notranslate"><span class="pre">numpy.</span></code> calls fail to load.</p></td>
+<td><p>Standard UFO spellings only: <code class="docutils literal notranslate"><span class="pre">cmath.sqrt</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.pi</span></code> or <code class="docutils literal notranslate"><span class="pre">pi</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.sin</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.cos</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.asin</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.acos</span></code>, <code class="docutils literal notranslate"><span class="pre">complex(x,</span> <span class="pre">y)</span></code>, <code class="docutils literal notranslate"><span class="pre">complexconjugate</span></code>, <code class="docutils literal notranslate"><span class="pre">cond</span></code>, <code class="docutils literal notranslate"><span class="pre">Theta</span></code>, <code class="docutils literal notranslate"><span class="pre">reglog</span></code>, bare <code class="docutils literal notranslate"><span class="pre">exp</span></code>, <code class="docutils literal notranslate"><span class="pre">log</span></code>, <code class="docutils literal notranslate"><span class="pre">tan</span></code>, <code class="docutils literal notranslate"><span class="pre">atan</span></code>, and <code class="docutils literal notranslate"><span class="pre">**</span></code>. Other <code class="docutils literal notranslate"><span class="pre">cmath.</span></code> calls (<code class="docutils literal notranslate"><span class="pre">cmath.log</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.exp</span></code>, <code class="docutils literal notranslate"><span class="pre">cmath.tan</span></code>) fail to load.</p></td>
 </tr>
 <tr class="row-even"><td><p>Scientific notation</p></td>
 <td><p>rejected</p></td>
-<td><p>a decimal mantissa with an exponent such as <code class="docutils literal notranslate"><span class="pre">1.5e-3</span></code> is mis-parsed by the loader; write <code class="docutils literal notranslate"><span class="pre">0.0015</span></code>, <code class="docutils literal notranslate"><span class="pre">15e-4</span></code> or a fraction.</p></td>
+<td><p>Inside an expression, <code class="docutils literal notranslate"><span class="pre">1.5e-3*x</span></code> fails in the loader and <code class="docutils literal notranslate"><span class="pre">15e-4*x</span></code> is a <code class="docutils literal notranslate"><span class="pre">ModelError</span></code> asking for rationals. Write <code class="docutils literal notranslate"><span class="pre">0.0015*x</span></code> or a fraction.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Rational exponents</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">x**0.5</span></code> is evaluated exactly as <code class="docutils literal notranslate"><span class="pre">x^(1/2)</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">x**0.5</span></code> is evaluated exactly as $<span class="math notranslate nohighlight">\(x^{1/2}\)</span>$.</p></td>
 </tr>
 <tr class="row-even"><td><p>Parameter dependencies</p></td>
 <td><p>supported</p></td>
-<td><p>internal parameters may reference each other in any order; cycles are rejected.</p></td>
+<td><p>Internal parameters may refer to each other in any order; cycles are rejected.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Function registry</p></td>
 <td><p>conditional</p></td>
-<td><p>one-argument <code class="docutils literal notranslate"><span class="pre">Theta</span></code>, <code class="docutils literal notranslate"><span class="pre">abs</span></code>, <code class="docutils literal notranslate"><span class="pre">acos</span></code>, <code class="docutils literal notranslate"><span class="pre">acosh</span></code>, <code class="docutils literal notranslate"><span class="pre">acsc</span></code>, <code class="docutils literal notranslate"><span class="pre">asec</span></code>, <code class="docutils literal notranslate"><span class="pre">asin</span></code>, <code class="docutils literal notranslate"><span class="pre">asinh</span></code>, <code class="docutils literal notranslate"><span class="pre">atan</span></code>, <code class="docutils literal notranslate"><span class="pre">atanh</span></code>, <code class="docutils literal notranslate"><span class="pre">complexconjugate</span></code>, <code class="docutils literal notranslate"><span class="pre">conj</span></code>, <code class="docutils literal notranslate"><span class="pre">cos</span></code>, <code class="docutils literal notranslate"><span class="pre">cosh</span></code>, <code class="docutils literal notranslate"><span class="pre">csc</span></code>, <code class="docutils literal notranslate"><span class="pre">exp</span></code>, <code class="docutils literal notranslate"><span class="pre">im</span></code>, <code class="docutils literal notranslate"><span class="pre">log</span></code>, <code class="docutils literal notranslate"><span class="pre">log10</span></code>, <code class="docutils literal notranslate"><span class="pre">re</span></code>, <code class="docutils literal notranslate"><span class="pre">reglog</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogm</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogp</span></code>, <code class="docutils literal notranslate"><span class="pre">sec</span></code>, <code class="docutils literal notranslate"><span class="pre">sin</span></code>, <code class="docutils literal notranslate"><span class="pre">sinh</span></code>, <code class="docutils literal notranslate"><span class="pre">sqrt</span></code>, <code class="docutils literal notranslate"><span class="pre">tan</span></code>, <code class="docutils literal notranslate"><span class="pre">tanh</span></code>; two-argument <code class="docutils literal notranslate"><span class="pre">complex</span></code>, <code class="docutils literal notranslate"><span class="pre">pow</span></code>; three-argument <code class="docutils literal notranslate"><span class="pre">cond</span></code>, <code class="docutils literal notranslate"><span class="pre">if</span></code>. Anything else is <code class="docutils literal notranslate"><span class="pre">unknown-functions</span></code>.</p></td>
+<td><p>The functions listed below the table; anything else is <code class="docutils literal notranslate"><span class="pre">unknown-functions</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Evaluable subset</p></td>
+<tr class="row-even"><td><p>Functions that pass preflight only</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">re</span></code>, <code class="docutils literal notranslate"><span class="pre">im</span></code>, <code class="docutils literal notranslate"><span class="pre">log10</span></code>, <code class="docutils literal notranslate"><span class="pre">pow</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogp</span></code> and <code class="docutils literal notranslate"><span class="pre">reglogm</span></code> pass preflight but have no runtime evaluator and fail when a parameter that uses them is evaluated; all other registry functions compute.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">log10</span></code> and <code class="docutils literal notranslate"><span class="pre">pow</span></code> pass preflight, but a parameter using them fails in the loader. <code class="docutils literal notranslate"><span class="pre">re</span></code>, <code class="docutils literal notranslate"><span class="pre">im</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogp</span></code> and <code class="docutils literal notranslate"><span class="pre">reglogm</span></code> have no tree-level evaluator: a tree parameter using them fails when evaluated (one-loop counterterms evaluate them).</p></td>
 </tr>
 <tr class="row-odd"><td><p>Declared functions</p></td>
 <td><p>conditional</p></td>
-<td><p>a declared <code class="docutils literal notranslate"><span class="pre">Function</span></code> is accepted only if it is a registry name with the registry arity; its body is ignored in favour of the built-in meaning (<code class="docutils literal notranslate"><span class="pre">function-arity</span></code> otherwise).</p></td>
+<td><p>A declared <code class="docutils literal notranslate"><span class="pre">Function</span></code> must have a registry name and arity (<code class="docutils literal notranslate"><span class="pre">function-arity</span></code> otherwise); its body is ignored in favor of the built-in meaning.</p></td>
 </tr>
 <tr class="row-even"><td><p>Constants</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">pi</span></code> stays exact until numerical evaluation and <code class="docutils literal notranslate"><span class="pre">complex(0,</span> <span class="pre">1)</span></code> is the exact imaginary unit; a bare <code class="docutils literal notranslate"><span class="pre">I</span></code> symbol is not supported.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">pi</span></code> stays exact until evaluation; <code class="docutils literal notranslate"><span class="pre">complex(0,</span> <span class="pre">1)</span></code> is the exact imaginary unit; a bare <code class="docutils literal notranslate"><span class="pre">I</span></code> symbol is not supported.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Epsilon-expanded values</p></td>
+<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(\epsilon\)</span>$-expanded values</p></td>
 <td><p>ignored</p></td>
-<td><p>dictionary-valued parameters and couplings keep only the order-0 entry, with one loader warning.</p></td>
+<td><p>At tree level, dictionary-valued parameters and couplings keep only their $<span class="math notranslate nohighlight">\(\epsilon^0\)</span>$ entry, with one warning from the loader.</p></td>
 </tr>
 <tr class="row-even"><td><p>Counterterms and decays</p></td>
 <td><p>ignored</p></td>
-<td><p>counterterm parameters are ordinary parameters, <code class="docutils literal notranslate"><span class="pre">CTVertex</span></code> objects are dropped, the decays block is never read.</p></td>
+<td><p>At tree level, counterterm parameters are ordinary parameters, counterterm vertices are dropped, the decays block is never read.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Coupling records</p></td>
+<tr class="row-odd"><td><p>Couplings</p></td>
 <td><p>supported</p></td>
-<td><p>any expression in the parameters, any number of coupling-order names per coupling.</p></td>
+<td><p>Any expression in the parameters, any number of coupling-order names.</p></td>
 </tr>
-<tr class="row-even"><td><p>Coupling matrix</p></td>
+<tr class="row-even"><td><p>Coupling matrix of a vertex</p></td>
 <td><p>supported</p></td>
-<td><p>one row per colour structure and one column per Lorentz structure; <code class="docutils literal notranslate"><span class="pre">None</span></code> entries are skipped; each cell becomes its own term and pieces with different orders are counted separately.</p></td>
+<td><p>One row per color structure, one column per Lorentz structure; <code class="docutils literal notranslate"><span class="pre">None</span></code> entries are skipped; each cell is its own term.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Coupling orders</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">hierarchy</span></code> weights the minimal coupling-order policy; <code class="docutils literal notranslate"><span class="pre">expansion_order</span></code> is stored but has no effect; undeclared order names default to weight 1.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">hierarchy</span></code> weights the default <code class="docutils literal notranslate"><span class="pre">minimal</span></code> policy. An <code class="docutils literal notranslate"><span class="pre">expansion_order</span></code> below 99 caps that order per amplitude under that policy, as in MadGraph; an explicit <code class="docutils literal notranslate"><span class="pre">max_coupling_orders</span></code> entry overrides it. Undeclared order names have weight 1.</p></td>
 </tr>
 <tr class="row-even"><td><p>Coupling-order policies</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">minimal</span></code> (default) keeps the lowest hierarchy-weighted order; <code class="docutils literal notranslate"><span class="pre">explicit</span></code> applies only <code class="docutils literal notranslate"><span class="pre">--max-coupling-order</span> <span class="pre">NAME=N</span></code>, and misspelled names are not detected.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">minimal</span></code> (default) keeps the lowest weighted order; <code class="docutils literal notranslate"><span class="pre">explicit</span></code> applies only <code class="docutils literal notranslate"><span class="pre">--max-coupling-order</span> <span class="pre">NAME=N</span></code>, and does not detect a misspelled name.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Runtime parameter cards</p></td>
+<tr class="row-odd"><td><p>Parameters at run time</p></td>
 <td><p>supported</p></td>
-<td><p>flat JSON objects of finite real or <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code> values via <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">Runtime.load(model_parameters=...)</span></code> or <code class="docutils literal notranslate"><span class="pre">set_model_parameters</span></code>; an invalid batch leaves the runtime unchanged.</p></td>
+<td><p>Flat JSON objects of finite real or <code class="docutils literal notranslate"><span class="pre">[re,</span> <span class="pre">im]</span></code> values, through <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>, <code class="docutils literal notranslate"><span class="pre">Runtime.load(model_parameters=...)</span></code> or <code class="docutils literal notranslate"><span class="pre">set_model_parameters</span></code>; an invalid batch leaves the runtime unchanged (<a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>).</p></td>
 </tr>
-<tr class="row-even"><td><p>Runtime mutability</p></td>
+<tr class="row-even"><td><p>Which parameters can change</p></td>
 <td><p>conditional</p></td>
-<td><p>only surviving external parameters are mutable; derived parameters and couplings are recomputed and read-only. In recurrence mode an external parameter that the process never uses may be rejected as not used.</p></td>
+<td><p>Only external parameters that survive the restriction; derived parameters and couplings are recomputed. In recurrence mode an external parameter the process never uses may be refused as unused.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Masses and widths at runtime</p></td>
+<tr class="row-odd"><td><p>Masses and widths at run time</p></td>
 <td><p>conditional</p></td>
-<td><p>external mass and width parameters can be varied, but a particle cannot switch between the massless and massive class without regenerating.</p></td>
+<td><p>They can change, but a particle cannot switch between massless and massive without generating again; setting a massive particle’s mass to zero at run time is not guarded.</p></td>
 </tr>
-<tr class="row-even"><td><p>Numerical precision</p></td>
+<tr class="row-even"><td><p>Precision</p></td>
 <td><p>supported</p></td>
-<td><p>model constants are kept exact in the compiled model; only user-supplied values are binary64.</p></td>
+<td><p>Model constants are kept exact. Binary64 evaluations convert the values you pass; higher-precision, correlated and one-loop evaluations in Python take exact decimals.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The function registry:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Arguments</p></th>
+<th class="head"><p>Functions</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>one</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Theta</span></code>, <code class="docutils literal notranslate"><span class="pre">abs</span></code>, <code class="docutils literal notranslate"><span class="pre">acos</span></code>, <code class="docutils literal notranslate"><span class="pre">acosh</span></code>, <code class="docutils literal notranslate"><span class="pre">acsc</span></code>, <code class="docutils literal notranslate"><span class="pre">asec</span></code>, <code class="docutils literal notranslate"><span class="pre">asin</span></code>, <code class="docutils literal notranslate"><span class="pre">asinh</span></code>, <code class="docutils literal notranslate"><span class="pre">atan</span></code>, <code class="docutils literal notranslate"><span class="pre">atanh</span></code>, <code class="docutils literal notranslate"><span class="pre">complexconjugate</span></code>, <code class="docutils literal notranslate"><span class="pre">conj</span></code>, <code class="docutils literal notranslate"><span class="pre">cos</span></code>, <code class="docutils literal notranslate"><span class="pre">cosh</span></code>, <code class="docutils literal notranslate"><span class="pre">csc</span></code>, <code class="docutils literal notranslate"><span class="pre">exp</span></code>, <code class="docutils literal notranslate"><span class="pre">im</span></code>, <code class="docutils literal notranslate"><span class="pre">log</span></code>, <code class="docutils literal notranslate"><span class="pre">log10</span></code>, <code class="docutils literal notranslate"><span class="pre">re</span></code>, <code class="docutils literal notranslate"><span class="pre">reglog</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogm</span></code>, <code class="docutils literal notranslate"><span class="pre">reglogp</span></code>, <code class="docutils literal notranslate"><span class="pre">sec</span></code>, <code class="docutils literal notranslate"><span class="pre">sin</span></code>, <code class="docutils literal notranslate"><span class="pre">sinh</span></code>, <code class="docutils literal notranslate"><span class="pre">sqrt</span></code>, <code class="docutils literal notranslate"><span class="pre">tan</span></code>, <code class="docutils literal notranslate"><span class="pre">tanh</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>two</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">complex</span></code>, <code class="docutils literal notranslate"><span class="pre">pow</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>three</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cond</span></code>, <code class="docutils literal notranslate"><span class="pre">if</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>counterterms of the QCD+QED loop models only</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">arg</span></code>, <code class="docutils literal notranslate"><span class="pre">regsqrt</span></code>, two-argument <code class="docutils literal notranslate"><span class="pre">recms</span></code>, <code class="docutils literal notranslate"><span class="pre">crecms</span></code>, three-argument <code class="docutils literal notranslate"><span class="pre">grreglog</span></code></p></td>
 </tr>
 </tbody>
 </table>
@@ -1177,96 +1238,96 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Normalized tensor heads</p></td>
+<tr class="row-even"><td><p>Tensor names</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">Identity(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma(mu,</span> <span class="pre">i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma5(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjM(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjP(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Sigma(mu,</span> <span class="pre">nu,</span> <span class="pre">i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Metric(mu,</span> <span class="pre">nu)</span></code>, <code class="docutils literal notranslate"><span class="pre">P(mu,</span> <span class="pre">k)</span></code> with the standard UFO argument conventions; <code class="docutils literal notranslate"><span class="pre">PSlash(i,</span> <span class="pre">j)</span></code> only in its two-argument propagator form.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Identity(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma(mu,</span> <span class="pre">i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Gamma5(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjM(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjP(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Sigma(mu,</span> <span class="pre">nu,</span> <span class="pre">i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">Metric(mu,</span> <span class="pre">nu)</span></code>, <code class="docutils literal notranslate"><span class="pre">P(mu,</span> <span class="pre">k)</span></code> with the UFO conventions; <code class="docutils literal notranslate"><span class="pre">PSlash(i,</span> <span class="pre">j)</span></code> only in its two-argument propagator form.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Levi-Civita tensor</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">Epsilon(mu,</span> <span class="pre">nu,</span> <span class="pre">rho,</span> <span class="pre">sigma)</span></code> in Lorentz structures lowers to the dense four-index Levi-Civita tensor with ALOHA’s components (contravariant, epsilon^{0123} = -1), in every vertex of every model. Validated: the tree kernels of loop_sm’s axial R2 vertices <code class="docutils literal notranslate"><span class="pre">R2_GGZ</span></code> and <code class="docutils literal notranslate"><span class="pre">R2_GGGVa</span></code> equal compiled ALOHA routines exactly, and the R2 and bare virtual of u u~ &gt; e- e+ g g [QCD] with <code class="docutils literal notranslate"><span class="pre">particle_veto</span> <span class="pre">=</span> <span class="pre">[d,</span> <span class="pre">s,</span> <span class="pre">b]</span></code> equal MadLoop to 1e-12. Ordinary tree vertices with <code class="docutils literal notranslate"><span class="pre">Epsilon</span></code> (e.g. a pseudoscalar coupling to two gluons) take the same lowering but have no reference check: experimental.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Epsilon(mu,</span> <span class="pre">nu,</span> <span class="pre">rho,</span> <span class="pre">sigma)</span></code> becomes the four-index tensor with ALOHA’s convention, $<span class="math notranslate nohighlight">\(\epsilon^{0123} = -1\)</span>$, in every model. Validated against MadLoop on the axial R2 vertices of <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>; on other tree vertices (a pseudoscalar coupling to two gluons) it is experimental.</p></td>
 </tr>
-<tr class="row-even"><td><p>Other tensor heads</p></td>
+<tr class="row-even"><td><p>Other tensor names</p></td>
 <td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">EpsilonBar</span></code>, <code class="docutils literal notranslate"><span class="pre">C</span></code>, <code class="docutils literal notranslate"><span class="pre">IdentityL</span></code>, three-argument <code class="docutils literal notranslate"><span class="pre">PSlash</span></code> and any accepted head with a wrong arity fail model compilation with <code class="docutils literal notranslate"><span class="pre">ValueError:</span> <span class="pre">...</span> <span class="pre">contains</span> <span class="pre">unsupported</span> <span class="pre">UFO</span> <span class="pre">tensors</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">EpsilonBar</span></code>, <code class="docutils literal notranslate"><span class="pre">C</span></code>, <code class="docutils literal notranslate"><span class="pre">IdentityL</span></code>, three-argument <code class="docutils literal notranslate"><span class="pre">PSlash</span></code>, and an accepted name with the wrong number of arguments fail compilation: <code class="docutils literal notranslate"><span class="pre">ValueError:</span> <span class="pre">...</span> <span class="pre">contains</span> <span class="pre">unsupported</span> <span class="pre">UFO</span> <span class="pre">tensors</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Form factors</p></td>
 <td><p>rejected</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">form-factors</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Sigma normalisation</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Sigma</span></code></p></td>
 <td><p>experimental</p></td>
-<td><p>expanded as (i/2)(gamma^mu gamma^nu - gamma^nu gamma^mu); vertices using <code class="docutils literal notranslate"><span class="pre">Sigma</span></code> have not been validated against a reference implementation.</p></td>
+<td><p>Expanded as $<span class="math notranslate nohighlight">\(\tfrac{i}{2}(\gamma^\mu\gamma^\nu - \gamma^\nu\gamma^\mu)\)</span>$; vertices using it are not validated against a reference.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Chiral structures</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ProjM</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjP</span></code> and <code class="docutils literal notranslate"><span class="pre">Gamma5</span></code> are validated through the packaged Standard Model.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ProjM</span></code>, <code class="docutils literal notranslate"><span class="pre">ProjP</span></code> and <code class="docutils literal notranslate"><span class="pre">Gamma5</span></code>, validated with the packaged Standard Model.</p></td>
 </tr>
 <tr class="row-even"><td><p>Index conventions</p></td>
 <td><p>conditional</p></td>
-<td><p>1-based leg indices, the <code class="docutils literal notranslate"><span class="pre">1000*component</span> <span class="pre">+</span> <span class="pre">leg</span></code> notation for spin-2 fields and negative dummy indices are supported; inconsistent indices are a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p></td>
+<td><p>One-based leg indices, the <code class="docutils literal notranslate"><span class="pre">1000*component</span> <span class="pre">+</span> <span class="pre">leg</span></code> notation of spin-2 fields and negative dummy indices are accepted; inconsistent indices are a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Several structures per vertex</p></td>
 <td><p>supported</p></td>
-<td><p>any number of colour and Lorentz structures through the coupling matrix.</p></td>
+<td><p>Any number of color and Lorentz structures, through the coupling matrix.</p></td>
 </tr>
 <tr class="row-even"><td><p>Three-point vertices</p></td>
 <td><p>supported</p></td>
-<td><p>any combination of scalars, Dirac fermions, vectors and spin-2 fields, momentum-dependent or not, with colour 1, delta, T^a or f^abc.</p></td>
+<td><p>Any combination of scalars, Dirac fermions, vectors and spin-2 fields, with or without momenta, with color $<span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(t^a\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(f^{abc}\)</span>$.</p></td>
 </tr>
 <tr class="row-odd"><td><p>One- and two-point terms</p></td>
 <td><p>ignored</p></td>
-<td><p>tadpole and two-point mixing vertices are dropped without a warning.</p></td>
+<td><p>Tadpole and two-point mixing vertices are dropped without a warning.</p></td>
 </tr>
-<tr class="row-even"><td><p>Four-point colour-singlet contacts</p></td>
+<tr class="row-even"><td><p>Four-point color-singlet contacts</p></td>
 <td><p>supported</p></td>
-<td><p>momentum-independent ones through the exact component-basis split; momentum-dependent ones through balanced contact trees.</p></td>
+<td><p>With or without momenta.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Four-point two-f gauge contacts</p></td>
+<tr class="row-odd"><td><p>Four-point gauge contacts</p></td>
 <td><p>conditional</p></td>
-<td><p>accepted when written as a numeric factor times <code class="docutils literal notranslate"><span class="pre">f(a,</span> <span class="pre">b,</span> <span class="pre">x)</span> <span class="pre">*</span> <span class="pre">f(x,</span> <span class="pre">c,</span> <span class="pre">d)</span></code> with one shared adjoint index and no momentum dependence; otherwise <code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code>.</p></td>
+<td><p>Accepted when written as a number times <code class="docutils literal notranslate"><span class="pre">f(a,</span> <span class="pre">b,</span> <span class="pre">x)</span> <span class="pre">*</span> <span class="pre">f(x,</span> <span class="pre">c,</span> <span class="pre">d)</span></code> with one shared adjoint index and no momenta; otherwise <code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Generator contacts with a singlet leg</p></td>
+<tr class="row-even"><td><p>One generator with a singlet leg</p></td>
 <td><p>supported</p></td>
-<td><p>a four-point contact whose colour is one <code class="docutils literal notranslate"><span class="pre">T(a,</span> <span class="pre">i,</span> <span class="pre">j)</span></code> (a numeric factor allowed) and whose fourth leg is a colour singlet splits through an adjoint auxiliary; validated as HC_NLO_X0’s qq~gX0 R2 counterterm in <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">g</span></code> against MadLoop.</p></td>
+<td><p>A four-point contact whose color is one <code class="docutils literal notranslate"><span class="pre">T(a,</span> <span class="pre">i,</span> <span class="pre">j)</span></code> (times a number) and whose fourth leg is a color singlet; validated against MadLoop as the $<span class="math notranslate nohighlight">\(q\bar q g X_0\)</span>$ R2 counterterm of HC_NLO_X0.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Other coloured four-point contacts</p></td>
+<tr class="row-odd"><td><p>Other colored four-point contacts</p></td>
 <td><p>rejected</p></td>
-<td><p>four-fermion operators, delta couplings to singlets, <code class="docutils literal notranslate"><span class="pre">d^abc</span></code> and single-f shapes outside the HEFT family give <code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code>.</p></td>
+<td><p>Colored four-fermion operators, $<span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\( couplings to singlets, \)</span><span class="math notranslate nohighlight">\(d^{abc}\)</span><span class="math notranslate nohighlight">\(, and single-\)</span><span class="math notranslate nohighlight">\(f\)</span>$ shapes outside the HEFT family: <code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>Higher-point colour-singlet contacts</p></td>
+<tr class="row-even"><td><p>Higher-point color-singlet contacts</p></td>
 <td><p>supported</p></td>
-<td><p>any valence, momentum-dependent or not, tested up to ten scalars and five-point spin-2 vertices.</p></td>
+<td><p>Any valence, with or without momenta.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Scalar-HEFT contacts</p></td>
+<tr class="row-odd"><td><p>Scalar HEFT contacts</p></td>
 <td><p>conditional</p></td>
-<td><p>four-point (8, 8, 8, 1) with colour exactly <code class="docutils literal notranslate"><span class="pre">f(i,</span> <span class="pre">j,</span> <span class="pre">k)</span></code> and five-point (8, 8, 8, 8, 1) with colour exactly <code class="docutils literal notranslate"><span class="pre">f(...)</span> <span class="pre">*</span> <span class="pre">f(...)</span></code> sharing one index, without a numeric prefactor in the colour string; for counterterm vertices also <code class="docutils literal notranslate"><span class="pre">Identity(a,</span> <span class="pre">b)</span> <span class="pre">*</span> <span class="pre">Identity(c,</span> <span class="pre">d)</span></code> pairing the four adjoint legs (a rational prefactor allowed).</p></td>
+<td><p>Four-point $<span class="math notranslate nohighlight">\((\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})\)</span><span class="math notranslate nohighlight">\( with color exactly `f(i, j, k)`, and five-point \)</span><span class="math notranslate nohighlight">\((\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})\)</span>$ with color exactly <code class="docutils literal notranslate"><span class="pre">f(...)</span> <span class="pre">*</span> <span class="pre">f(...)</span></code> sharing one index, without a number in the color string. Counterterm vertices may also pair the four adjoint legs as <code class="docutils literal notranslate"><span class="pre">Identity(a,</span> <span class="pre">b)</span> <span class="pre">*</span> <span class="pre">Identity(c,</span> <span class="pre">d)</span></code> (a rational factor allowed).</p></td>
 </tr>
-<tr class="row-even"><td><p>Other coloured contacts with five or more legs</p></td>
+<tr class="row-even"><td><p>Other colored contacts with five legs or more</p></td>
 <td><p>rejected</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">unsupported-contact-color-lowering</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Four-fermion contacts</p></td>
+<tr class="row-odd"><td><p>Color-singlet four-fermion contacts</p></td>
 <td><p>experimental</p></td>
-<td><p>not gated at compile time but not validated; treat as unsupported.</p></td>
+<td><p>Not refused at tree level but not validated: treat them as unsupported. A one-loop request that reaches one is refused (<code class="docutils literal notranslate"><span class="pre">multi-fermion-contact</span></code>).</p></td>
 </tr>
 <tr class="row-even"><td><p>Counterterm and loop vertices</p></td>
 <td><p>ignored</p></td>
-<td><p>only tree vertices are used; <code class="docutils literal notranslate"><span class="pre">type</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_particles</span></code> attributes are never read.</p></td>
+<td><p>At tree level; a tree-level request uses tree vertices only; one-loop requests read the counterterm vertices, their <code class="docutils literal notranslate"><span class="pre">type</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_particles</span></code> (<a class="reference internal" href="#one-loop-requests">One-loop requests</a>).</p></td>
 </tr>
 <tr class="row-odd"><td><p>Ghost vertices</p></td>
 <td><p>ignored</p></td>
-<td><p>compiled but never used.</p></td>
+<td><p>Compiled, never used.</p></td>
 </tr>
 <tr class="row-even"><td><p>Custom propagator tensors</p></td>
 <td><p>conditional</p></td>
-<td><p>the vertex tensor heads plus <code class="docutils literal notranslate"><span class="pre">PSlash(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">P(1)</span></code> and <code class="docutils literal notranslate"><span class="pre">P(1)^2</span></code> for the propagating momentum.</p></td>
+<td><p>The vertex tensor names plus <code class="docutils literal notranslate"><span class="pre">PSlash(i,</span> <span class="pre">j)</span></code>, <code class="docutils literal notranslate"><span class="pre">P(1)</span></code> and <code class="docutils literal notranslate"><span class="pre">P(1)^2</span></code> for the momentum of the line.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
 </section>
-<section id="colour-structures-and-colour-accuracy">
-<h2>Colour structures and colour accuracy<a class="headerlink" href="#colour-structures-and-colour-accuracy" title="Link to this heading">¶</a></h2>
+<section id="color-structures-and-color-accuracy">
+<h2>Color structures and color accuracy<a class="headerlink" href="#color-structures-and-color-accuracy" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1276,57 +1337,57 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Colour group</p></td>
-<td><p>rejected</p></td>
-<td><p>one SU(3) with N_c = 3 only; a second group or SU(N) with N other than 3 is not representable.</p></td>
+<tr class="row-even"><td><p>Color group</p></td>
+<td><p>conditional</p></td>
+<td><p>One $<span class="math notranslate nohighlight">\(\mathrm{SU}(3)\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\(; a second group, or \)</span><span class="math notranslate nohighlight">\(\mathrm{SU}(N)\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(N \neq 3\)</span>$, is rejected.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">1</span></code></p></td>
 <td><p>conditional</p></td>
-<td><p>accepted for any valence when every leg is colour-neutral; on a vertex with coloured legs it is rejected.</p></td>
+<td><p>Accepted on a vertex whose legs are all color neutral; rejected on a vertex with colored legs.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Identity(i,</span> <span class="pre">j)</span></code></p></td>
 <td><p>conditional</p></td>
-<td><p>both indices must point at coloured legs of dual (or equal adjoint) representations.</p></td>
+<td><p>Both indices point at colored legs of dual (or equal adjoint) representations.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">T(a,</span> <span class="pre">i,</span> <span class="pre">j)</span></code></p></td>
 <td><p>supported</p></td>
-<td><p>adjoint, fundamental, antifundamental index order.</p></td>
+<td><p>Index order: adjoint, fundamental, antifundamental.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">f(a,</span> <span class="pre">b,</span> <span class="pre">c)</span></code></p></td>
 <td><p>supported</p></td>
-<td><p>three adjoint legs or dummies; a product of two <code class="docutils literal notranslate"><span class="pre">f</span></code> is the only coloured four-point structure.</p></td>
+<td><p>Three adjoint legs or dummies; a product of two <code class="docutils literal notranslate"><span class="pre">f</span></code> is the four-point gauge structure.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">d(a,</span> <span class="pre">b,</span> <span class="pre">c)</span></code></p></td>
 <td><p>rejected</p></td>
-<td><p>recognised, then refused at compilation as an unsupported trilinear tensor or contact lowering.</p></td>
+<td><p>Recognized, then refused at compilation.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Epsilon</span></code>, <code class="docutils literal notranslate"><span class="pre">EpsilonBar</span></code>, <code class="docutils literal notranslate"><span class="pre">K6</span></code>, <code class="docutils literal notranslate"><span class="pre">K6Bar</span></code>, <code class="docutils literal notranslate"><span class="pre">T6</span></code></p></td>
 <td><p>rejected</p></td>
-<td><p>pass the preflight name check but fail model compilation with <code class="docutils literal notranslate"><span class="pre">ValueError:</span> <span class="pre">color</span> <span class="pre">expression</span> <span class="pre">contains</span> <span class="pre">unsupported</span> <span class="pre">UFO</span> <span class="pre">tensors</span></code>.</p></td>
+<td><p>Pass the preflight name check, then fail compilation: <code class="docutils literal notranslate"><span class="pre">ValueError:</span> <span class="pre">color</span> <span class="pre">expression</span> <span class="pre">contains</span> <span class="pre">unsupported</span> <span class="pre">UFO</span> <span class="pre">tensors</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Three-point projection</p></td>
+<tr class="row-odd"><td><p>Three-point color</p></td>
 <td><p>conditional</p></td>
-<td><p>every three-point colour structure must be exactly proportional to 1, delta, T^a or f^abc with matching leg representations; the constant may be any number.</p></td>
+<td><p>Every three-point color structure must be proportional to $<span class="math notranslate nohighlight">\(1\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(t^a\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(f^{abc}\)</span>$, with legs of matching representations; any constant factor.</p></td>
 </tr>
-<tr class="row-even"><td><p>Colour accuracies</p></td>
+<tr class="row-even"><td><p>Color accuracies</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">lc</span></code>, <code class="docutils literal notranslate"><span class="pre">nlc</span></code> and <code class="docutils literal notranslate"><span class="pre">full</span></code> for any accepted model; the choice is a run-card setting.</p></td>
+<td><p>LC, NLC and full color, and for trees strict LC and strict NLC, for every accepted model (<a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>).</p></td>
 </tr>
-<tr class="row-odd"><td><p>NLC and full colour weights</p></td>
+<tr class="row-odd"><td><p>NLC and full-color weights</p></td>
 <td><p>supported</p></td>
-<td><p>exact for any number of quark lines; pure-gluon processes are exact up to 40 gluons.</p></td>
+<td><p>Exact for any number of quark lines and gluons.</p></td>
 </tr>
-<tr class="row-even"><td><p>Colour-charge balance</p></td>
+<tr class="row-even"><td><p>Color-charge balance</p></td>
 <td><p>conditional</p></td>
-<td><p>after crossing, fundamental and antifundamental legs must balance; otherwise the process has no colour plan.</p></td>
+<td><p>After crossing, fundamental and antifundamental legs must balance; otherwise the process has no color plan.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Sector truncation</p></td>
+<tr class="row-odd"><td><p>Truncated color sectors</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">process.max_color_sectors</span></code> produces a partial sum marked <code class="docutils literal notranslate"><span class="pre">selected</span></code> with direct contraction and is refused by on-the-fly, FFT and correlators.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">process.max_color_sectors</span></code> gives a partial sum with direct contraction, which on-the-fly mode, the FFT contraction and correlations refuse.</p></td>
 </tr>
-<tr class="row-even"><td><p>Colour-flow selectors</p></td>
+<tr class="row-even"><td><p>Color-flow selection</p></td>
 <td><p>conditional</p></td>
-<td><p>LC outputs only; NLC and full outputs return one contracted entry per helicity.</p></td>
+<td><p>LC artifacts only; NLC and full-color artifacts have one contracted color entry per helicity.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code> layout</p></td>
 <td><p>conditional</p></td>
@@ -1334,19 +1395,15 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 <tr class="row-even"><td><p>FFT contraction</p></td>
 <td><p>conditional</p></td>
-<td><p>Default <code class="docutils literal notranslate"><span class="pre">contraction=&quot;auto&quot;</span></code> tries FFT for <code class="docutils literal notranslate"><span class="pre">nlc</span></code> or <code class="docutils literal notranslate"><span class="pre">full</span></code> with <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> or <code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code>, falling back to direct contraction for unsupported plans. FFT needs at most ten permutable gluons whose colour sectors form complete permutation orbits. LC, compiled/eager execution, and correlators retain direct/trace; <code class="docutils literal notranslate"><span class="pre">--color-contraction</span> <span class="pre">direct</span></code> opts out. Explicit <code class="docutils literal notranslate"><span class="pre">--fft</span> <span class="pre">trace</span></code> or <code class="docutils literal notranslate"><span class="pre">--fft</span> <span class="pre">adjoint</span></code> forces FFT and retains unsupported-plan errors.</p></td>
+<td><p>By default (<code class="docutils literal notranslate"><span class="pre">contraction</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code>) NLC and full color try the FFT in recurrence and on-the-fly modes and fall back to direct contraction where a plan does not admit it; forcing the FFT keeps the refusal. Details on <a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Adjoint FFT selection</p></td>
+<tr class="row-odd"><td><p>Shared-trace optimization</p></td>
 <td><p>conditional</p></td>
-<td><p>Default <code class="docutils literal notranslate"><span class="pre">fft_basis=&quot;adjoint&quot;</span></code> adaptively uses DDM for certified Yang–Mills or single-insertion scalar HEFT (<code class="docutils literal notranslate"><span class="pre">HIG</span> <span class="pre">=</span> <span class="pre">1</span></code>), fundamental chains/products for quarks, and trace tensors otherwise. Saved <code class="docutils literal notranslate"><span class="pre">fft_basis_selection</span></code> reports the actual representation; no universal DDM or speedup claim. Forced adjoint FFT with correlators is rejected; direct contraction ignores the FFT basis.</p></td>
+<td><p>Applied only to pure gauge-boson processes whose Yang–Mills structure the model provably has; results are exact either way.</p></td>
 </tr>
-<tr class="row-even"><td><p>Shared-trace optimisation</p></td>
+<tr class="row-even"><td><p>Correlations</p></td>
 <td><p>conditional</p></td>
-<td><p>applied only to pure gauge-boson processes whose Yang-Mills structure the model certificate proves; results are exact either way.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Correlators</p></td>
-<td><p>conditional</p></td>
-<td><p>representations 1, 3, -3, 8 from complete full-colour plans in compiled execution.</p></td>
+<td><p>Representations $<span class="math notranslate nohighlight">\(\mathbf{1}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\mathbf{3}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\bar{\mathbf{3}}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\mathbf{8}\)</span>$, in compiled generation over the complete color plan, at LC, NLC, full or strict color; spin vectors on vector legs only (<a class="reference internal" href="correlations.html"><span class="std std-doc">Spin and color correlations</span></a>).</p></td>
 </tr>
 </tbody>
 </table>
@@ -1363,65 +1420,57 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Default versus custom</p></td>
+<tr class="row-even"><td><p>Default or custom</p></td>
 <td><p>supported</p></td>
-<td><p>a UFO propagator counts as custom only if its expression differs from the loader’s Feynman default for that particle.</p></td>
+<td><p>A UFO propagator counts as custom only if it differs from the loader’s default for that particle.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Massless vectors</p></td>
 <td><p>supported</p></td>
-<td><p>Feynman gauge -i g/p^2, fixed.</p></td>
+<td><p>Feynman gauge, $<span class="math notranslate nohighlight">\(-i g^{\mu\nu}/p^2\)</span>$.</p></td>
 </tr>
 <tr class="row-even"><td><p>Massive vectors</p></td>
 <td><p>supported</p></td>
-<td><p>unitary gauge with a fixed-width denominator; matched Goldstones are absorbed.</p></td>
+<td><p>Unitary gauge with a fixed-width denominator; matched Goldstone bosons are absorbed.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Feynman-gauge massive vectors</p></td>
-<td><p>not applicable</p></td>
-<td><p>no such kernel exists; Goldstone exchange appears only if the UFO supplies a custom massive-vector propagator, which is then used verbatim.</p></td>
+<tr class="row-odd"><td><p>Massive vectors in Feynman gauge</p></td>
+<td><p>conditional</p></td>
+<td><p>At tree level no such propagator is built in; a custom massive-vector propagator in the UFO is used as written. One-loop requests take ‘t Hooft–Feynman gauge from the model (<a class="reference internal" href="#one-loop-requests">One-loop requests</a>).</p></td>
 </tr>
-<tr class="row-even"><td><p>Massless spin-2</p></td>
+<tr class="row-even"><td><p>Massless spin 2</p></td>
 <td><p>supported</p></td>
-<td><p>de Donder propagator with dimension parameter <code class="docutils literal notranslate"><span class="pre">dim</span></code> (default 4).</p></td>
+<td><p>de Donder propagator with the dimension parameter <code class="docutils literal notranslate"><span class="pre">dim</span></code> (default 4).</p></td>
 </tr>
-<tr class="row-odd"><td><p>Massive spin-2</p></td>
+<tr class="row-odd"><td><p>Massive spin 2</p></td>
 <td><p>experimental</p></td>
-<td><p>Fierz-Pauli propagator behind <code class="docutils literal notranslate"><span class="pre">experimental-massive-spin-2</span></code>.</p></td>
+<td><p>Fierz–Pauli propagator, with <code class="docutils literal notranslate"><span class="pre">experimental-massive-spin-2</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p>Widths</p></td>
 <td><p>supported</p></td>
-<td><p>fixed-width Breit-Wigner denominators only; zero widths are fine; complex masses are rejected.</p></td>
+<td><p>Fixed-width Breit–Wigner denominators; zero widths are fine; complex masses are rejected at tree level.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Mass class</p></td>
 <td><p>conditional</p></td>
-<td><p>fixed by the restriction used at generation; runtime cards change values within that form, and setting a massive particle’s mass to zero at runtime is not guarded.</p></td>
+<td><p>Fixed by the restriction at generation; parameter cards change values within it.</p></td>
 </tr>
 <tr class="row-even"><td><p>Custom propagators</p></td>
 <td><p>conditional</p></td>
-<td><p>numerator and denominator must both be defined, use only the accepted tensors and registered functions, and lower exactly to the particle’s component count; no gauge conversion is applied.</p></td>
+<td><p>Numerator and denominator are both defined, use only accepted tensors and registered functions, and lower exactly to the particle’s number of components; no gauge conversion is applied. They switch off the Weyl spinors, the auxiliary currents of spin 2, and the Goldstone absorption of that particle.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Disabled shortcuts</p></td>
+<tr class="row-odd"><td><p>Custom propagator coverage</p></td>
 <td><p>conditional</p></td>
-<td><p>a custom propagator switches off the Weyl projection, transverse Yang-Mills lowering, Fierz auxiliary currents, reflection certificates and Goldstone removal for that particle.</p></td>
+<td><p>Supported in every execution mode, but not tested end to end.</p></td>
 </tr>
-<tr class="row-even"><td><p>Custom propagator coverage</p></td>
-<td><p>conditional</p></td>
-<td><p>plumbed through all execution modes but not exercised end to end by the test suite.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Ghost propagators</p></td>
+<tr class="row-even"><td><p>Ghost propagators</p></td>
 <td><p>ignored</p></td>
-<td><p>none; ghosts never propagate in tree amplitudes.</p></td>
+<td><p>Ghosts never propagate in tree amplitudes.</p></td>
 </tr>
-<tr class="row-even"><td><p>Non-propagating particles</p></td>
+<tr class="row-odd"><td><p>Gauge choice</p></td>
 <td><p>conditional</p></td>
-<td><p>excluded from external states but not from internal lines.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Gauge selection</p></td>
-<td><p>not applicable</p></td>
-<td><p>no option selects a gauge; the UFO must supply its own propagator for another choice.</p></td>
+<td><p>No option selects a gauge; supply the propagator in the UFO for another choice.</p></td>
 </tr>
 <tr class="row-even"><td><p>Contact auxiliaries</p></td>
 <td><p>supported</p></td>
-<td><p>synthesized auxiliary currents carry no propagator and introduce no pole.</p></td>
+<td><p>The auxiliary currents of split contact vertices have no propagator and no pole.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1438,97 +1487,67 @@ carry a <code class="docutils literal notranslate"><span class="pre">ValueError<
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Model inputs at generation</p></td>
+<tr class="row-even"><td><p>Models at generation</p></td>
 <td><p>supported</p></td>
-<td><p>any accepted source kind; restriction and simplification choices apply only when compiling from UFO or JSON.</p></td>
+<td><p>Any accepted source; restriction and simplification apply only when compiling from UFO or JSON.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Preflight gate</p></td>
 <td><p>rejected</p></td>
-<td><p>a model with any error code cannot generate or enumerate processes.</p></td>
+<td><p>A model with an error code can neither generate nor list processes.</p></td>
 </tr>
 <tr class="row-even"><td><p>Process shape</p></td>
 <td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">c</span> <span class="pre">d</span> <span class="pre">...</span></code> with exactly two incoming and at least one outgoing particle; several requests may be joined with <code class="docutils literal notranslate"><span class="pre">|</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">c</span> <span class="pre">d</span> <span class="pre">...</span></code> (at least one outgoing particle) or the decay <code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">c</span> <span class="pre">...</span></code> (at least two); several requests may share one line, separated by a vertical bar.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Loop-induced channels</p></td>
+<tr class="row-odd"><td><p>Processes without a tree-level diagram</p></td>
 <td><p>conditional</p></td>
-<td><p>a tree-level request has none: a channel without tree amplitudes is skipped with a warning inside a multiparticle request and is an error when requested alone; a one-loop request (<code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span></code>) serves it as |A_loop|^2 (see the one-loop table below).</p></td>
+<td><p>Inside a multiparticle request such a channel is skipped with a warning. Alone, or when no member has a diagram, it is refused: <code class="docutils literal notranslate"><span class="pre">NoTreeDiagramError</span></code>, or <code class="docutils literal notranslate"><span class="pre">RequestFilterError</span></code> when the request’s own limits remove every diagram. A one-loop request serves it as a loop-induced process.</p></td>
 </tr>
 <tr class="row-even"><td><p>Multiparticle labels</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">all</span></code> always exists; <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> exist only when the model has massless triplet fermions or octet vectors; define your own labels otherwise.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">all</span></code> always exists; <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> only when the model has massless triplet fermions or octet vectors; define your own labels otherwise.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Repetition syntax</p></td>
+<tr class="row-odd"><td><p>Repeated particles</p></td>
 <td><p>conditional</p></td>
-<td><p>write <code class="docutils literal notranslate"><span class="pre">3*g</span></code>; the built-in shorthands <code class="docutils literal notranslate"><span class="pre">3g</span></code> and <code class="docutils literal notranslate"><span class="pre">[d</span> <span class="pre">g]</span></code> are not understood by generic expansion.</p></td>
+<td><p>Write <code class="docutils literal notranslate"><span class="pre">3*g</span></code>; the built-in model’s shorthands <code class="docutils literal notranslate"><span class="pre">3g</span></code> and <code class="docutils literal notranslate"><span class="pre">[d</span> <span class="pre">g]</span></code> are not understood with a generic model.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flavor_scheme</span></code></p></td>
 <td><p>ignored</p></td>
-<td><p>no effect on generic models; use multiparticle labels instead.</p></td>
+<td><p>No effect on generic models; use multiparticle labels.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_quark_lines</span></code></p></td>
-<td><p>conditional</p></td>
-<td><p>bounds the number of external quark-antiquark pairs per subprocess; channels above it are dropped like loop-induced ones.</p></td>
-</tr>
-<tr class="row-even"><td><p>Permutation representatives</p></td>
 <td><p>supported</p></td>
-<td><p>one generated representative serves every reordering within the incoming and within the outgoing side.</p></td>
+<td><p>Bounds the number of external quark–antiquark pairs per subprocess, in every mode, at tree level and one loop. With a UFO model the kept channels keep their process IDs; the built-in model numbers only what it keeps. A request it empties is refused with <code class="docutils literal notranslate"><span class="pre">RequestFilterError</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Basis reductions</p></td>
+<tr class="row-even"><td><p>Basis reductions</p></td>
 <td><p>conditional</p></td>
-<td><p>trace-reflection folding and the shared single-trace basis are applied only to certified pure Yang-Mills gluon processes; the unreduced exact basis is used otherwise.</p></td>
+<td><p>Applied only to pure Yang–Mills gluon processes whose structure the model provably has; otherwise the full exact basis is used.</p></td>
 </tr>
-<tr class="row-even"><td><p>Execution modes</p></td>
+<tr class="row-odd"><td><p>Execution modes</p></td>
 <td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">compiled</span></code> works from a raw UFO or JSON model; <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> (default), <code class="docutils literal notranslate"><span class="pre">eager</span></code> and <code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code> need a prepared bundle: <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span> <span class="pre">MODEL</span> <span class="pre">out.pyamplicol-model</span> <span class="pre">--backend</span> <span class="pre">jit</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">compiled</span></code> works from a UFO or JSON model directly. <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> (what <code class="docutils literal notranslate"><span class="pre">auto</span></code> chooses for a tree-level request), <code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code> and <code class="docutils literal notranslate"><span class="pre">eager</span></code> need a prepared model: <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span> <span class="pre">MODEL</span> <span class="pre">out.pyamplicol-model</span> <span class="pre">--backend</span> <span class="pre">jit</span></code> (<a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a>).</p></td>
 </tr>
-<tr class="row-odd"><td><p>Prepared-bundle clamps</p></td>
+<tr class="row-even"><td><p>Settings fixed by a prepared model</p></td>
 <td><p>conditional</p></td>
-<td><p>the bundle fixes the backend and code-shaping settings; differing run-card values are overridden with a warning.</p></td>
-</tr>
-<tr class="row-even"><td><p>Backends</p></td>
-<td><p>supported</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">jit</span></code>, <code class="docutils literal notranslate"><span class="pre">asm</span></code>, <code class="docutils literal notranslate"><span class="pre">cpp</span></code> for compiled mode; only JIT artifacts support arbitrary precision.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Precision</p></td>
-<td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">precision=16</span></code> needs no Symbolica; higher precision needs the Symbolica package and a JIT-backed recurrence, compiled or eager artifact, never on-the-fly.</p></td>
-</tr>
-<tr class="row-even"><td><p>Symbolica at generation</p></td>
-<td><p>supported</p></td>
-<td><p>generation from any model needs Symbolica; double-precision evaluation of a finished artifact does not.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Helicity selectors</p></td>
-<td><p>supported</p></td>
-<td><p>any generated helicity, by stable ID, for every accuracy and mode.</p></td>
-</tr>
-<tr class="row-even"><td><p>On-the-fly</p></td>
-<td><p>conditional</p></td>
-<td><p>keeps every selector for runtime, double precision only, one-point warm-up required.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Correlated Born evaluations</p></td>
-<td><p>conditional</p></td>
-<td><p>compiled full-colour generation with complete coverage; spin replacements on vector legs only.</p></td>
-</tr>
-<tr class="row-even"><td><p>Numerical current reuse</p></td>
-<td><p>conditional</p></td>
-<td><p>off by default; <code class="docutils literal notranslate"><span class="pre">--numerical-current-reuse</span></code> enables the certified search for compiled, eager and recurrence generation.</p></td>
+<td><p>A prepared model fixes the backend and the code-shaping settings; other run-card values are overridden with a warning.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>Permutations, evaluator backends, precision, Symbolica, selections,
+correlations, numerical current reuse and decays work as with every model:
+<a class="reference internal" href="processes.html"><span class="std std-doc">Processes</span></a>, <a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a>,
+<a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a> and
+<a class="reference internal" href="correlations.html"><span class="std std-doc">Spin and color correlations</span></a>.</p>
 </section>
-<section id="one-loop-v2-generation-refusals">
-<h2>One-loop (v2) generation refusals<a class="headerlink" href="#one-loop-v2-generation-refusals" title="Link to this heading">¶</a></h2>
-<p>A one-loop v2 request is refused at generation, with a typed error whose
-message starts with the rule’s key and names the rule and the remedy, rather
-than stored with a value it does not compute exactly. <code class="docutils literal notranslate"><span class="pre">generate</span> <span class="pre">--dry-run</span> <span class="pre">--json</span></code> lists the keys (<code class="docutils literal notranslate"><span class="pre">estimated_coverage.loop_admission_refusals</span></code>,
-<code class="docutils literal notranslate"><span class="pre">loop_configuration_refusals</span></code>, <code class="docutils literal notranslate"><span class="pre">loop_internal_refusals</span></code>,
-<code class="docutils literal notranslate"><span class="pre">process_request_refusals</span></code> and <code class="docutils literal notranslate"><span class="pre">native_export_refusals</span></code>). MG5_aMC’s loop_sm
-ships with pyAmpliCol; see <a class="reference internal" href="loop-sm-and-madloop.html"><span class="std std-doc">One-loop QCD on loop_sm</span></a>
-for its declaration, restriction recipes and the MadLoop syntax mapping, and
-<a class="reference internal" href="electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED on loop_qcd_qed_sm</span></a> for the
-shipped QCD+QED models and the configuration keys.</p>
+<section id="one-loop-requests">
+<h2>One-loop requests<a class="headerlink" href="#one-loop-requests" title="Link to this heading">¶</a></h2>
+<p>A one-loop request reads what a tree-level request ignores: the counterterm
+vertices with their <code class="docutils literal notranslate"><span class="pre">type</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_particles</span></code>, the $<span class="math notranslate nohighlight">\(R_2\)</span>$ vertices, the loop
+content of each coupling order, and the counterterm parameters. The model
+needs a loop declaration, which the shipped loop models carry
+(<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>). Every refusal below is listed with
+its remedy on <a class="reference internal" href="../reference/refusals-and-errors.html#one-loop-requests-model-and-process"><span class="std std-ref">Refusals and errors</span></a>.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1538,118 +1557,73 @@ shipped QCD+QED models and the configuration keys.</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>LC/NLC of tree currents not exact in N_c</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">colour-accuracy-nc-exact</span></code>: leading and next-to-leading colour of blocks whose trees mix U(1)-subtraction grades, right after the trees are built and again at every export. LC and NLC split such blocks by grade, so identical-flavour quark lines (from <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span> <span class="pre">g</span></code> up) are exact and admitted, as are distinct flavours; the rule guards any request that would still mix grades.</p></td>
-</tr>
-<tr class="row-odd"><td><p>LC/NLC with a counterterm outside the colour declaration</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">colour-declaration-coverage</span></code>: a leading- or next-to-leading-colour request whose counterterm program can insert a counterterm vertex, or whose external legs take a field factor, that its formal-N_c colour declaration does not cover, at generation. pyAmpliCol ships the declaration of MG5_aMC’s loop_sm (every counterterm vertex and field factor, matched per vertex by structure, so every restriction of the shipped copy or of MG5_aMC’s directory is covered); a model’s own declaration wins. An uncovered vertex no tree of the request can hold is left alone, as for unlowerable counterterms. Request full colour (the one-loop default), or supply a declaration that covers the vertex.</p></td>
-</tr>
-<tr class="row-even"><td><p>Particle veto of a loop species on unlabelled counterterms</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">veto-unlabelled-counterterms</span></code>: a <code class="docutils literal notranslate"><span class="pre">particle_veto</span></code> removing a species that runs in the loops of a requested correction, on a model some of whose counterterm terms of that correction declare no loop content (<code class="docutils literal notranslate"><span class="pre">loop_particles</span> <span class="pre">=</span> <span class="pre">[]</span></code>: MG5_aMC’s <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> and its G_mu variant, e.g. photon-only QED corrections with the Z, W, Higgs and Goldstones vetoed), named, before any tree is built: the veto acts on the counterterms through those labels only, which such a model writes nominally. Request the complete corrections; QCD vetoes on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> (<code class="docutils literal notranslate"><span class="pre">particle_veto</span> <span class="pre">=</span> <span class="pre">[&quot;t&quot;]</span></code>) are unaffected.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Loop vertex the restricted tree model lacks</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">loop-vertex-outside-tree-model</span></code>: a loop vertex at a coupling order the request’s tree model does not hold, while its couplings there are not shown to vanish at the restriction, named with its particles and orders when a loop of the request uses it. Vertices whose couplings vanish identically at the restriction (decided from the coupling values, e.g. the off-diagonal CKM W vertices at <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>’s diagonal-CKM default) are no loop vertices and are not refused.</p></td>
-</tr>
-<tr class="row-even"><td><p>Forced seed FFT the FFT cannot serve</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">forced-seed-fft-unserved</span></code>: <code class="docutils literal notranslate"><span class="pre">color.contraction</span> <span class="pre">=</span> <span class="pre">&quot;symmetric-group-fft&quot;</span></code> for a process whose seed table has no certified symmetric-group orbit pair of its external gluons (e.g. <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g</span></code>, one gluon), or with declared colour, spin or Ward observables (their columns are contracted directly), at generation; a forced FFT is never silently direct. <code class="docutils literal notranslate"><span class="pre">color.contraction</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code> serves them (the certified pairs by the FFT, the rest directly, the algorithm reported per evaluation).</p></td>
-</tr>
-<tr class="row-odd"><td><p>Correlations with a leading-colour selection</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">selected-correlators</span></code>: declared colour or spin correlations with any of the <code class="docutils literal notranslate"><span class="pre">[process]</span></code> helicity or colour selectors (<code class="docutils literal notranslate"><span class="pre">selected_source_helicities</span></code>, <code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code>, <code class="docutils literal notranslate"><span class="pre">max_color_sectors</span></code>, <code class="docutils literal notranslate"><span class="pre">reference_color_order</span></code>) at leading colour, at generation before any tree, as the tree engine’s correlated generation refuses them (a spin source on a leg of fixed helicity would ignore the selection); generate the correlations in an inclusive artifact.</p></td>
-</tr>
-<tr class="row-even"><td><p>Colour-flow selection below the leading colour</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">subleading-colour-flows</span></code>: a generation-time colour-flow selection at leading colour (<code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code>, or a truncating <code class="docutils literal notranslate"><span class="pre">max_color_sectors</span></code>) none of whose flows reaches the leading N_c power of the squared matrix element where its flows contribute (e.g. a flow of <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g</span></code> that joins each quark to its own antiquark), at generation: its leading-colour Born and virtual are zero. Select a leading flow with it (the subleading one then contributes exact zeros), or select the flows at evaluation (<code class="docutils literal notranslate"><span class="pre">Runtime.evaluate(...,</span> <span class="pre">color_flows=...)</span></code>, exactly zero).</p></td>
-</tr>
-<tr class="row-odd"><td><p>Colour-flow selection interfering with an unselected flow</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">interfering-colour-flows</span></code>: a generation-time colour-flow selection at leading colour one of whose flows interferes at the leading N_c power with an unselected flow, which happens between two Born orders (e.g. <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span></code> with QCD and photon Born amplitudes: the QCD flow (2,4,3,1) with the photon Born’s (2,1,3,4) at QCD^2 QED^2), at generation: a generation-time selection restricts the Born itself and would drop that term. Select the interfering flows together, or select at evaluation, which keeps it.</p></td>
-</tr>
-<tr class="row-even"><td><p>Fermion line changing colour representation</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">fermion-line-representation</span></code>: a vertex joining a coloured and a colour-singlet fermion (a leptoquark) that a tree or loop of the request can use, named, before any tree is built; veto one of its particles or bound its coupling order.</p></td>
-</tr>
-<tr class="row-odd"><td><p>On-shell external photons with electroweak corrections</p></td>
-<td><p>supported</p></td>
-<td><p>per leg, as MG5_aMC’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code> tags (<code class="docutils literal notranslate"><span class="pre">[loop]</span> <span class="pre">external_photons</span></code>: <code class="docutils literal notranslate"><span class="pre">&quot;final&quot;</span></code> by default, <code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code> or a list of 1-based legs, initial legs allowed): a tagged photon couples with alpha(0) instead of the loops’ coupling, with the matching charge-renormalisation term (MG5_aMC’s alpha(0) formula), which needs a G_mu model with an adjustable 1/alpha(0) (MG5_aMC’s <code class="docutils literal notranslate"><span class="pre">aEW0M1</span></code> at <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">1</span></code>, set by its <code class="docutils literal notranslate"><span class="pre">restrict_a0</span></code>) and the conversion counterterm <code class="docutils literal notranslate"><span class="pre">eCoup_DGmua0_UV_EW</span></code>, with the electromagnetic correction requested; stored with native point inputs (1/alpha(0) is a runtime parameter). An untagged photon (by default an initial-state, PDF photon) keeps the loops’ coupling and its gamma_gamma pole and needs no model input. Tagged photons a model or request cannot convert are refused (<code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code>, naming the reason and the remedy: untagged photons, or <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code>); a listed leg that is no on-shell external photon is refused (<code class="docutils literal notranslate"><span class="pre">external-photon-legs</span></code>).</p></td>
-</tr>
-<tr class="row-even"><td><p>Models outside ‘t Hooft-Feynman gauge</p></td>
+<tr class="row-even"><td><p>Loop declaration</p></td>
 <td><p>conditional</p></td>
-<td><p>loops without massive vectors (QCD corrections of a unitary-gauge model) keep the compiled gauge; <code class="docutils literal notranslate"><span class="pre">feynman-gauge</span></code>: a request in which massive vectors can run in the loops (an electroweak request, or a massive vector loop species) on a source that declares no gauge 1, a model compiled in unitary gauge, or a bundle prepared in another gauge.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Anomalous vetoes</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">anomalous-veto</span></code>: a <code class="docutils literal notranslate"><span class="pre">particle_veto</span></code> that breaks an anomaly-free multiplet whose Levi-Civita counterterm cell a tree of the request can hold; <code class="docutils literal notranslate"><span class="pre">generation.allow_anomalous_veto</span> <span class="pre">=</span> <span class="pre">true</span></code> lowers the cells anyway.</p></td>
-</tr>
-<tr class="row-even"><td><p>Multiparticle members without a Born</p></td>
-<td><p>supported</p></td>
-<td><p>by <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span></code>: under <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> (default) skipped with a typed <code class="docutils literal notranslate"><span class="pre">loop-induced</span></code> record (dry run <code class="docutils literal notranslate"><span class="pre">skipped_members</span></code>, artifact extension <code class="docutils literal notranslate"><span class="pre">loop_skipped_members</span></code>) in a request with Born members; <code class="docutils literal notranslate"><span class="pre">&quot;include&quot;</span></code> serves them loop-induced next to the Born members, each concrete process its own contribution, never summed; <code class="docutils literal notranslate"><span class="pre">&quot;only&quot;</span></code> serves only them; a request with no member left is refused.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>, <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> are recognized; any other model, or a modified copy, needs a loop declaration, a <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> table in the run card (<code class="docutils literal notranslate"><span class="pre">loop-model-declaration</span></code>). A compiled model without its UFO source cannot serve one-loop requests (<code class="docutils literal notranslate"><span class="pre">tree-only-model</span></code>).</p></td>
 </tr>
 <tr class="row-odd"><td><p>Python-2 UFO</p></td>
 <td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ufo-python2</span></code>: a UFO whose modules are Python-2 code (the raw <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> download); the message names MG5_aMC’s conversion and the shipped model.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ufo-python2</span></code>; convert the model with MG5_aMC, or select the shipped copy by name.</p></td>
 </tr>
 <tr class="row-even"><td><p>Values written after their constructors</p></td>
-<td><p>rejected for one-loop requests</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">ufo-value-writes</span></code>: a UFO with module-level writes such as <code class="docutils literal notranslate"><span class="pre">X.value[k]</span> <span class="pre">+=</span> <span class="pre">'...'</span></code> (the UFOmodeldb issue-1 patch of <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> as published); the model loader then certifies none of its values. <code class="docutils literal notranslate"><span class="pre">tools/developer/fold_ufo_value_appends.py</span></code> folds string appends into the constructors (the shipped copy is folded).</p></td>
+<td><p>rejected</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ufo-value-writes</span></code>: module-level writes such as <code class="docutils literal notranslate"><span class="pre">X.value[k]</span> <span class="pre">+=</span> <span class="pre">'...'</span></code>. The shipped <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> has them folded into the constructors.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Particle counterterm keys</p></td>
 <td><p>conditional</p></td>
-<td><p>a <code class="docutils literal notranslate"><span class="pre">particle.counterterm</span></code> key holds one power per coupling order and then the loop-group index; extra trailing zero powers are read positionally, as MG5_aMC does (HC_NLO_X0’s <code class="docutils literal notranslate"><span class="pre">(1,0,0,0,k)</span></code> with three orders); <code class="docutils literal notranslate"><span class="pre">ufo-counterterm-keys</span></code>: fewer powers than orders, or non-zero powers past them.</p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">particle.counterterm</span></code> key holds one power per coupling order, then the loop-group index; extra trailing zero powers are read by position, as MG5_aMC does. Fewer powers than orders, or nonzero powers past them: <code class="docutils literal notranslate"><span class="pre">ufo-counterterm-keys</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p>HC_NLO_X0 (Higgs Characterisation NLO UFO v1.3)</p></td>
+<tr class="row-even"><td><p>Lorentz slots</p></td>
 <td><p>conditional</p></td>
-<td><p>QCD corrections, full colour, <code class="docutils literal notranslate"><span class="pre">r2_strategy</span> <span class="pre">=</span> <span class="pre">&quot;model&quot;</span></code>, with a <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> scheme declaration (the card in <code class="docutils literal notranslate"><span class="pre">tools/loop_reference/hc_nlo_x0.json</span></code>). <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">/</span> <span class="pre">t</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">g</span> <span class="pre">/</span> <span class="pre">t</span></code> (rank N+1 boxes), <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">g</span> <span class="pre">/</span> <span class="pre">t</span></code> and <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">/</span> <span class="pre">t</span></code> on <code class="docutils literal notranslate"><span class="pre">heft</span></code> and <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">z</span></code> on <code class="docutils literal notranslate"><span class="pre">no_b_mass</span></code> equal MadLoop to 1e-5 (CP-even, CP-odd and mixed, <code class="docutils literal notranslate"><span class="pre">tests/unit/test_loop_v2_hc.py</span></code>). Counterterm colours outside the tree vocabulary, such as the five-point R2’s trace of four adjoint generators <code class="docutils literal notranslate"><span class="pre">f*f*f*f</span></code>, are lowered through their exact <code class="docutils literal notranslate"><span class="pre">f*f</span></code> and <code class="docutils literal notranslate"><span class="pre">Identity*Identity</span></code> pairings at SU(3); a colour without such a form on its legs stays <code class="docutils literal notranslate"><span class="pre">unlowered-counterterm</span></code>. Give every external parameter explicitly (<code class="docutils literal notranslate"><span class="pre">set_model_parameters</span></code> or <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span></code>): the <code class="docutils literal notranslate"><span class="pre">restrict_*.dat</span></code> cards hold placeholders (<code class="docutils literal notranslate"><span class="pre">cosa</span> <span class="pre">=</span> <span class="pre">1.02</span></code> makes <code class="docutils literal notranslate"><span class="pre">sina</span></code> imaginary). The model declares only unitary gauge, so electroweak corrections are refused (<code class="docutils literal notranslate"><span class="pre">feynman-gauge</span></code>). A UFO directory named <code class="docutils literal notranslate"><span class="pre">*_UFO</span></code> compiles (its namespace is not the process-global <code class="docutils literal notranslate"><span class="pre">UFO::</span></code>).</p></td>
+<td><p>A vertex that references a constant scalar tensor with fewer slots than particles (<code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> with <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>) is repaired to the model’s unique tensor of the right slots and recorded; any other mismatch is <code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code> when a request reaches the vertex.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Decay requests</p></td>
+<tr class="row-odd"><td><p>Antiparticles</p></td>
+<td><p>conditional</p></td>
+<td><p>A particle and its antiparticle must agree in spin, mass, width, propagation, color, charges and PDG sign (<code class="docutils literal notranslate"><span class="pre">antiparticle-metadata</span></code>). The Goldstone flag that MG5_aMC’s electroweak loop models lose on <code class="docutils literal notranslate"><span class="pre">G-</span></code> is repaired first.</p></td>
+</tr>
+<tr class="row-even"><td><p>Majorana fermions, multi-fermion contacts</p></td>
+<td><p>rejected</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code>, <code class="docutils literal notranslate"><span class="pre">multi-fermion-contact</span></code>, when the model is prepared.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Fermion lines changing color</p></td>
+<td><p>rejected</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">fermion-line-representation</span></code>: a vertex joining a colored and a color-singlet fermion (a leptoquark) that the request can use.</p></td>
+</tr>
+<tr class="row-even"><td><p>Gauge</p></td>
+<td><p>conditional</p></td>
+<td><p>Loops without massive vectors keep the compiled gauge. When massive vectors can run in the loops, the model must declare gauge 1 (‘t Hooft–Feynman), as MG5_aMC’s loop models do, and be compiled from its source (<code class="docutils literal notranslate"><span class="pre">feynman-gauge</span></code>).</p></td>
+</tr>
+<tr class="row-odd"><td><p>Helper functions</p></td>
+<td><p>conditional</p></td>
+<td><p>A helper in <code class="docutils literal notranslate"><span class="pre">function_library.py</span></code> must be one literal expression of numbers, parameters, arithmetic, conditional expressions and <code class="docutils literal notranslate"><span class="pre">cmath</span></code> or <code class="docutils literal notranslate"><span class="pre">math</span></code> functions (<code class="docutils literal notranslate"><span class="pre">model-helper</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p>Widths</p></td>
+<td><p>conditional</p></td>
+<td><p>In the default real on-shell scheme, colored particles in tree currents need zero widths, and so does every particle of an electroweak request (<code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>, <code class="docutils literal notranslate"><span class="pre">electroweak-width</span></code>). The complex-mass scheme takes real mass and width inputs and refuses models outside its assumptions (the keys starting with <code class="docutils literal notranslate"><span class="pre">cms-</span></code>).</p></td>
+</tr>
+<tr class="row-odd"><td><p>Counterterms that change form</p></td>
+<td><p>conditional</p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">cond</span></code> or <code class="docutils literal notranslate"><span class="pre">reglog</span></code> in a counterterm is taken on its nonzero side; a card, a run-time value or a scale that makes it vanish is refused (<code class="docutils literal notranslate"><span class="pre">counterterm-parameter-branch</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p>HC_NLO_X0</p></td>
+<td><p>conditional</p></td>
+<td><p>QCD corrections at full color with <code class="docutils literal notranslate"><span class="pre">r2_strategy</span> <span class="pre">=</span> <span class="pre">&quot;model&quot;</span></code> and a <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> declaration, validated against MadLoop. Give every external parameter explicitly: its restriction cards hold placeholder values. It declares unitary gauge only, so electroweak corrections are refused (<code class="docutils literal notranslate"><span class="pre">feynman-gauge</span></code>).</p></td>
+</tr>
+<tr class="row-odd"><td><p>MG5_aMC process syntax</p></td>
 <td><p>supported</p></td>
-<td><p>a 1 -&gt; n request (one initial particle) is a process: its tree matrix element is averaged over the decaying particle’s helicities and colours and equals MG5_aMC standalone. One-loop 1 -&gt; 2 and 1 -&gt; 3 decays, QCD and electroweak (<code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span></code>), equal MadLoop per squared order (<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">e-</span> <span class="pre">e+</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code>, <code class="docutils literal notranslate"><span class="pre">w+</span> <span class="pre">&gt;</span> <span class="pre">e+</span> <span class="pre">ve</span></code>, <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">b~</span></code> with a massive b, <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span> <span class="pre">g</span></code>; <code class="docutils literal notranslate"><span class="pre">tests/fixtures/loop/dec/manifest.json</span></code>): the decaying particle sits at its real mass with zero own width (fixed to zero wherever it propagates; under the complex-mass scheme <code class="docutils literal notranslate"><span class="pre">cms-external-width</span></code>), the loops are amputated, and its field renormalisation comes from the model’s counterterms, real on-shell (NLOCT’s <code class="docutils literal notranslate"><span class="pre">recms</span></code> at zero width: the absorptive part of its self-energy at its mass is dropped, as in MadLoop). A loop-induced decay (<code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">a</span></code>) is routed as any loop-induced process.</p></td>
-</tr>
-<tr class="row-even"><td><p>MG5_aMC process syntax</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">madloop-syntax</span></code>: NLO brackets (<code class="docutils literal notranslate"><span class="pre">[virt=QCD]</span></code>, <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code>), coupling-order constraints (<code class="docutils literal notranslate"><span class="pre">QED=2</span></code>, <code class="docutils literal notranslate"><span class="pre">QCD^2==4</span></code>), <code class="docutils literal notranslate"><span class="pre">/</span></code>, <code class="docutils literal notranslate"><span class="pre">$</span></code>, decay chains and <code class="docutils literal notranslate"><span class="pre">&#64;N</span></code> inside the expression; the message names the run-card setting (<code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">process.max_coupling_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">generation.particle_veto</span></code>).</p></td>
-</tr>
-<tr class="row-odd"><td><p>Loop-induced processes</p></td>
-<td><p>conditional</p></td>
-<td><p>no Born amplitude within the coupling-order limits (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">a</span></code>): routed by <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span></code> and dry-run (kind, inferred loop orders, exact colour zeros such as <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">a</span></code>); generated as |A_loop|^2 at full colour only (amplitude mode), evaluated as a <code class="docutils literal notranslate"><span class="pre">VirtualEvaluation</span></code> with <code class="docutils literal notranslate"><span class="pre">contribution</span> <span class="pre">=</span> <span class="pre">&quot;loop-induced&quot;</span></code> (empty Born fields, poles <code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code>, zeros reported within their absolute estimate); reduction backend <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> = TIRust at the target accuracy (<code class="docutils literal notranslate"><span class="pre">reduction_target</span></code>, default 1e-5), each point TIRust refuses or fails evaluated again on NinjaRS and recorded per point (NinjaRS for the whole call where TIRust cannot serve it); <code class="docutils literal notranslate"><span class="pre">&quot;tirust&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;ninjars&quot;</span></code> on request, without a fallback, in every arithmetic (<code class="docutils literal notranslate"><span class="pre">[loop]</span> <span class="pre">reduction</span></code>); <code class="docutils literal notranslate"><span class="pre">&quot;skip&quot;</span></code> refuses them (<code class="docutils literal notranslate"><span class="pre">loop-induced</span></code>).</p></td>
-</tr>
-<tr class="row-even"><td><p>Coloured widths</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>: a coloured particle with a nonzero width in a tree current (the top at every loop_sm restriction but <code class="docutils literal notranslate"><span class="pre">no_widths</span></code>); fix the width to zero in <code class="docutils literal notranslate"><span class="pre">[loop.preparation]</span> <span class="pre">fixed_parameters</span></code> (<code class="docutils literal notranslate"><span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code>) or take <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_widths&quot;</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Dirac-Weyl closures</p></td>
-<td><p>supported</p></td>
-<td><p>a fermion line joining massive and massless fermions through a chiral vertex whose massive current closes on a massless one (<code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">w-</span></code> on <code class="docutils literal notranslate"><span class="pre">loop_sm-no_b_mass</span></code>; W lines mixing massive and massless quarks at <code class="docutils literal notranslate"><span class="pre">zeromass_ckm</span></code>, <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, <code class="docutils literal notranslate"><span class="pre">c_mass</span></code>): the one-loop Born closes at a vertex. Tree-level requests refuse the class with <code class="docutils literal notranslate"><span class="pre">dirac-weyl-closure</span></code> (no Dirac-Weyl closure contraction): the eager and recurrence lanes at generation, the on-the-fly lane at the first query whose anchor closes on such a line (<code class="docutils literal notranslate"><span class="pre">EvaluationError</span></code>; queries anchored elsewhere evaluate); some processes meet an older recurrence refusal first (<code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">u</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">t</span></code>: “no exact closure for physical LC sector”), and requests whose coupling-order limits keep the chiral vertex off the line build (<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">b~</span></code> at QED 0). Otherwise keep the mass in the tree model and fix it to zero (<code class="docutils literal notranslate"><span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">ymb</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code> at the default restriction).</p></td>
-</tr>
-<tr class="row-even"><td><p>Lorentz slot arity</p></td>
-<td><p>conditional</p></td>
-<td><p>a vertex referencing a constant scalar tensor with fewer slots than particles (loop_sm’s <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> with <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>) is repaired by structure to the model’s unique same-valued tensor of the right slots and recorded (<code class="docutils literal notranslate"><span class="pre">pyamplicol_source_repairs</span></code>); any other mismatch is <code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code> when a request reaches the vertex.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Majorana fermions, multi-fermion contacts</p></td>
-<td><p>rejected</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code>, <code class="docutils literal notranslate"><span class="pre">multi-fermion-contact</span></code>: at model preparation.</p></td>
-</tr>
-<tr class="row-even"><td><p>SymJIT plane check</p></td>
-<td><p>conditional</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">plane-mismatch</span></code>: a stored program whose binary64 SymJIT application disagrees with its exact evaluator at the generation’s check is refused, naming the output (a model coupling by its UFO coupling and vertex, a counterterm coupling with its epsilon power, or a kernel). The check compares the two at complex points off the real axis, which finds a wrongly translated constant or function whatever the parameters’ names and order, and at the request’s parameter values, where a branch cut taken on different sides would make binary64 and double-double disagree (the translation makes the zero imaginary part of every branch-cut argument positive and evaluates every branch of a helper’s conditional before selecting one: SymJIT alone gives a negated real number a negative zero imaginary part, and its common-subexpression elimination could leave a value shared with later code in a branch the parameters do not take; under the complex-mass scheme an argument real only when some widths are zero reads its real part when they are, in every precision); a program that reads a branch cut or a discontinuous helper of its inputs and has no such point is refused too. Every probe row also runs as a SIMD block of its own (the way a batch runs it), and a program whose optimised code fails the check is compiled again without optimisation and kept if that passes: SymJIT 2.27’s SIMD complex product into aliased registers gave NaN in CM05’s (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">e-</span> <span class="pre">e+</span> <span class="pre">g</span> <span class="pre">[QCD</span> <span class="pre">QED]</span></code>, complex-mass scheme) parameter program, which is now stored and equals MadLoop. Counterterm couplings take MadLoop’s side of the cuts their real arguments sit on at real masses, so electroweak requests on <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> (e.g. <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> and <code class="docutils literal notranslate"><span class="pre">e-</span> <span class="pre">e+</span> <span class="pre">&gt;</span> <span class="pre">mu-</span> <span class="pre">mu+</span></code>) and <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> are stored with native inputs.</p></td>
+<td><p>Translated: <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code>, <code class="docutils literal notranslate"><span class="pre">[virt=QCD]</span></code>, <code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code>, amplitude limits such as <code class="docutils literal notranslate"><span class="pre">QED=2</span></code>, <code class="docutils literal notranslate"><span class="pre">QCD^2==4</span></code> and <code class="docutils literal notranslate"><span class="pre">/</span> <span class="pre">X</span></code> become run-card settings (<a class="reference internal" href="processes.html"><span class="std std-doc">Processes</span></a>); what is not served is <code class="docutils literal notranslate"><span class="pre">madloop-syntax</span></code>.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
 </section>
-<section id="related-pages">
-<h2>Related pages<a class="headerlink" href="#related-pages" title="Link to this heading">¶</a></h2>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> for the model workflow and
-the <code class="docutils literal notranslate"><span class="pre">model</span></code> commands.</p></li>
-<li><p><a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a> for the run-card fields referenced above.</p></li>
-<li><p><a class="reference internal" href="release-and-support.html"><span class="std std-doc">Release and Support</span></a> for the validated release
-boundary.</p></li>
+<li><p><a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>: choosing, restricting, compiling and caching a model.</p></li>
+<li><p><a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>: every refusal key with its remedy.</p></li>
+<li><p><a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>: what a one-loop request needs and returns.</p></li>
+<li><p><a class="reference internal" href="configuration.html"><span class="std std-doc">Run card</span></a>: the settings named on this page.</p></li>
 </ul>
 </section>
 </section>
@@ -1659,23 +1633,23 @@ boundary.</p></li>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="process-selection-and-permutations.html">
+          <a class="next-page" href="../reference/refusals-and-errors.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Process Selection and Permutations</div>
+                <div class="title">Refusals and errors</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="models-and-processes.html">
+          <a class="prev-page" href="../reference/correlation-conventions.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Models and Processes</div>
+                <div class="title">Correlation and color conventions</div>
                 
               </div>
             </a>
@@ -1709,18 +1683,18 @@ boundary.</p></li>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">UFO Model Coverage</a><ul>
+<li><a class="reference internal" href="#">UFO model coverage</a><ul>
 <li><a class="reference internal" href="#summary">Summary</a></li>
 <li><a class="reference internal" href="#preflight-diagnostic-codes">Preflight diagnostic codes</a></li>
 <li><a class="reference internal" href="#sources-and-loading">Sources and loading</a></li>
 <li><a class="reference internal" href="#particles">Particles</a></li>
 <li><a class="reference internal" href="#parameters-couplings-and-functions">Parameters, couplings and functions</a></li>
 <li><a class="reference internal" href="#lorentz-structures-and-vertices">Lorentz structures and vertices</a></li>
-<li><a class="reference internal" href="#colour-structures-and-colour-accuracy">Colour structures and colour accuracy</a></li>
+<li><a class="reference internal" href="#color-structures-and-color-accuracy">Color structures and color accuracy</a></li>
 <li><a class="reference internal" href="#propagators-and-gauge">Propagators and gauge</a></li>
 <li><a class="reference internal" href="#process-level-scope-with-a-generic-model">Process-level scope with a generic model</a></li>
-<li><a class="reference internal" href="#one-loop-v2-generation-refusals">One-loop (v2) generation refusals</a></li>
-<li><a class="reference internal" href="#related-pages">Related pages</a></li>
+<li><a class="reference internal" href="#one-loop-requests">One-loop requests</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
 </ul>
@@ -1736,5 +1710,7 @@ boundary.</p></li>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

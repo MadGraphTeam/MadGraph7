@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Native APIs" href="native-apis.html"><link rel="prev" title="Python API" href="python-api.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Spin and color correlations" href="correlations.html"><link rel="prev" title="Execution modes and backends" href="generation-modes-and-evaluators.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/runtime-and-selectors.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Runtime and Selectors - MadGraph7 0.4.0 documentation</title>
+        <title>Evaluating matrix elements - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" checked="" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" checked="" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,718 +754,372 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="runtime-and-selectors">
-<h1>Runtime and Selectors<a class="headerlink" href="#runtime-and-selectors" title="Link to this heading">¶</a></h1>
-<p>pyAmpliCol process artifacts are designed to be evaluated after generation,
-without rebuilding the model or process DAG. The Python <code class="docutils literal notranslate"><span class="pre">Runtime</span></code> and all
-native APIs use the same RustiCol execution layer, process resolver, selector
-planner, model-parameter state, and numerical conventions for ordinary
-evaluations.</p>
-<p><a class="reference internal" href="../correlators.html"><span class="std std-doc">Born Correlations</span></a> use an opt-in, separate Python evaluator.
-They accept generation-time colour-operator IDs and runtime spin vectors, not
-the ordinary LC flow selector. This path currently supports full-colour SU(3)
-only, and requires the original generated particle ordering (no nonidentity
-aliases or automatic permutations). A process-group member is accepted only
-with that ordering and without charge conjugation; its factor is applied.</p>
-<blockquote>
-<div><p><strong>Start here:</strong> follow <a class="reference internal" href="quick-start.html"><span class="std std-doc">Quick Start</span></a> to create the example workspace and
-generate <code class="docutils literal notranslate"><span class="pre">artifacts/pp_zjj</span></code>. See <a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Generation Modes and Evaluators</span></a> for the generation
-side of the workflow and <a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Artifacts and Portability</span></a> before moving an
-artifact between machines.</p>
-</div></blockquote>
+<section class="tex2jax_ignore mathjax_ignore" id="evaluating-matrix-elements">
+<h1>Evaluating matrix elements<a class="headerlink" href="#evaluating-matrix-elements" title="Link to this heading">¶</a></h1>
+<p>To evaluate a process, load it from an artifact (the generated process
+directory) as a <code class="docutils literal notranslate"><span class="pre">Runtime</span></code> and pass it a batch of phase-space points; you get
+one value per point. This page covers what every evaluation has in common,
+at tree level and at one loop: the momenta, what the value contains, model
+parameters, the selection of helicities and color flows, the split by
+coupling order and the precision. What is specific to one loop (the
+renormalization scale, the Laurent coefficients, accuracy controls) is on
+<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>.</p>
 <section id="inspect-before-loading">
 <h2>Inspect before loading<a class="headerlink" href="#inspect-before-loading" title="Link to this heading">¶</a></h2>
-<p>Inspection reads the artifact inventory without loading executable evaluator
-state:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj</span>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">inspect</span></code> lists what an artifact holds without loading it: its
+processes with their stable IDs, the model, the color accuracy, the helicity
+and color coverage, the execution mode and the LC flow layout. The examples
+of this page use an artifact of <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code>:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--model<span class="w"> </span>built-in-sm
+pyamplicol<span class="w"> </span>inspect<span class="w"> </span>artifacts/uu_gg
+pyamplicol<span class="w"> </span>inspect<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;u u~ &gt; g g&#39;</span><span class="w"> </span>--json
 </pre></div>
 </div>
-<p>The human view is a colored set of tables covering the artifact, model,
-runtime target, concrete processes, crossing aliases, particle order,
-helicities, color coverage, payload sizes, and dependencies. Use JSON for a
-machine-readable inventory:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj --json &gt; pp_zjj-inventory.json</span>
-</pre></div>
-</div>
-<p>For one process, either a stable ID or a process expression is accepted:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj --process p_p_to_z_j_j_3</span>
-<span class="go">pyamplicol inspect artifacts/pp_zjj --process &#39;d d~ &gt; g z g&#39;</span>
-</pre></div>
-</div>
-<p>For an on-the-fly artifact, this compact inventory reports the physical
-selector census, requested query-construction workers, and binary64-only
-runtime without instantiating the runtime or enumerating a dense selector
-axis. That metadata-only view is the safe default at high multiplicity. Ask
-for the legacy fully materialized physics view only when its complete selector
-catalog is genuinely needed:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/otf_pp_zjj \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; --full-physics</span>
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">--full-physics</span></code> loads executable evaluator state and can be factorially large
-in the number of colored legs.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--process</span></code> narrows the view to one process, given by its stable ID or its
+expression exactly as listed; <code class="docutils literal notranslate"><span class="pre">--json</span></code> gives a machine-readable inventory.
+<code class="docutils literal notranslate"><span class="pre">--full-physics</span></code> loads the runtime and lists every helicity and color flow;
+it is also needed to inspect a permuted expression or a member of a process
+group. At high multiplicity that list can be very large.</p>
 </section>
 <section id="load-a-process-from-python">
 <h2>Load a process from Python<a class="headerlink" href="#load-a-process-from-python" title="Link to this heading">¶</a></h2>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+<p><code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> loads one process of an artifact. Name it with <code class="docutils literal notranslate"><span class="pre">process=</span></code>:
+its stable ID, its expression, or the expression with the particles of each
+side in another order. Without <code class="docutils literal notranslate"><span class="pre">process=</span></code>, the artifact’s default process
+is loaded (marked <code class="docutils literal notranslate"><span class="pre">*</span></code> by <code class="docutils literal notranslate"><span class="pre">inspect</span></code>).</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">ProcessRequest</span><span class="p">,</span> <span class="n">ProcessSet</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
 
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span>
-    <span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">,</span>
-    <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">,</span>
-<span class="p">)</span>
-
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">execution_mode</span><span class="p">)</span>  <span class="c1"># compiled, eager, recurrence, or on-the-fly</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">artifact_id</span><span class="p">)</span>             <span class="c1"># 64 lowercase hexadecimal characters</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">process</span><span class="p">)</span>         <span class="c1"># requested public particle order</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">external_particles</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">)</span>
+<span class="n">two</span> <span class="o">=</span> <span class="n">ProcessSet</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="p">(</span><span class="n">ProcessRequest</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;uu_gg&quot;</span><span class="p">),</span>
+                           <span class="n">ProcessRequest</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; d d~&quot;</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">&quot;uu_dd&quot;</span><span class="p">)))</span>
+<span class="n">generate</span><span class="p">(</span><span class="n">two</span><span class="p">,</span> <span class="s2">&quot;artifacts/two&quot;</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/two&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;u~ u &gt; g g&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">process</span><span class="p">,</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">process_id</span><span class="p">)</span>
+<span class="c1"># u~ u &gt; g g uu_gg</span>
 </pre></div>
 </div>
-<p>If an artifact contains only one process, <code class="docutils literal notranslate"><span class="pre">process=</span></code> may be omitted. For a
-multiprocess artifact, make the selection explicit so the chosen public
-particle order is obvious at the call site.</p>
-</section>
-<section id="process-expressions-and-automatic-permutations">
-<h2>Process expressions and automatic permutations<a class="headerlink" href="#process-expressions-and-automatic-permutations" title="Link to this heading">¶</a></h2>
-<p>Selection is resolved in this order:</p>
-<ol class="arabic simple">
-<li><p>stable process ID;</p></li>
-<li><p>explicit alias ID;</p></li>
-<li><p>exact stored process expression;</p></li>
-<li><p>exact stored alias expression;</p></li>
-<li><p>a unique permutation-equivalent expression.</p></li>
-</ol>
-<p>Incoming and outgoing particles are matched independently. A particle never
-crosses the <code class="docutils literal notranslate"><span class="pre">&gt;</span></code> boundary. Repeated identical particles use deterministic
-first-unused matching. If several stored representatives would fit, loading
-fails and reports their stable IDs instead of guessing.</p>
-<p>For example, the representative <code class="docutils literal notranslate"><span class="pre">p_p_to_z_j_j_3</span></code> is stored for one ordering,
-but this is a valid public selection:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span>
-    <span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">,</span>
-    <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>Rusticol then applies one central side-preserving permutation to all public
-axes:</p>
-<ul class="simple">
-<li><p>input four-momenta and external PDGs;</p></li>
-<li><p>external-particle metadata;</p></li>
-<li><p>helicity IDs, vectors, representatives, and selectors;</p></li>
-<li><p>leading-color flow words, IDs, replay labels, and selectors;</p></li>
-<li><p>reduction groups and resolved output metadata;</p></li>
-<li><p>compiled, eager, recurrence, on-the-fly, scalar/SIMD, and Python exact
-execution.</p></li>
-</ul>
-<p>Consequently, momenta supplied to this runtime must follow <code class="docutils literal notranslate"><span class="pre">d,</span> <span class="pre">d~,</span> <span class="pre">g,</span> <span class="pre">z,</span> <span class="pre">g</span></code>,
-not the representative’s internal order.</p>
-<p>A sixth step resolves processes that a <code class="docutils literal notranslate"><span class="pre">--flavor-blind</span></code> generation did not
-generate but listed in the artifact’s process-group map. Such a member is
-evaluated by its representative at the composed permutation, with every
-matrix element multiplied by the member’s exact factor. A charge-conjugated
-member reverses each LC flow word, so its flow IDs and selectors are the
-member’s own:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/qg&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;u~ g &gt; u~ g&quot;</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">representative_process_key</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">process_group_factor</span><span class="p">,</span> <span class="n">runtime</span><span class="o">.</span><span class="n">charge_conjugated</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Every other selection reports <code class="docutils literal notranslate"><span class="pre">process_group_factor</span> <span class="pre">==</span> <span class="pre">1</span></code> and
-<code class="docutils literal notranslate"><span class="pre">charge_conjugated</span> <span class="pre">is</span> <span class="pre">False</span></code>. See
-<a class="reference internal" href="process-selection-and-permutations.html#process-group-members"><span class="std std-ref">Process-group members</span></a>.</p>
+<p>The loaded runtime takes momenta, and reports helicities and color flows, in
+the order of the expression you named, here <code class="docutils literal notranslate"><span class="pre">u~</span></code> first. How names,
+permutations, aliases and process groups are matched is explained on
+<a class="reference internal" href="processes.html"><span class="std std-doc">Processes</span></a> and <a class="reference internal" href="process-grouping.html"><span class="std std-doc">Process grouping</span></a>.</p>
 </section>
 <section id="momenta">
 <h2>Momenta<a class="headerlink" href="#momenta" title="Link to this heading">¶</a></h2>
-<p>Python accepts a batch with shape
-<code class="docutils literal notranslate"><span class="pre">(point,</span> <span class="pre">external</span> <span class="pre">particle,</span> <span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz])</span></code>. A single five-particle point is
-therefore wrapped in one outer batch dimension:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">momenta</span> <span class="o">=</span> <span class="p">[[</span>
-    <span class="p">[</span><span class="mf">500.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">500.0</span><span class="p">],</span>
-    <span class="p">[</span><span class="mf">500.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">500.0</span><span class="p">],</span>
-    <span class="p">[</span><span class="mf">462.6501613061637</span><span class="p">,</span> <span class="mf">14.340107538562991</span><span class="p">,</span>
-     <span class="mf">155.76435943335707</span><span class="p">,</span> <span class="o">-</span><span class="mf">425.7484539710246</span><span class="p">],</span>
-    <span class="p">[</span><span class="mf">369.7738416261408</span><span class="p">,</span> <span class="o">-</span><span class="mf">17.479290785282917</span><span class="p">,</span>
-     <span class="mf">2.0064955613504103</span><span class="p">,</span> <span class="mf">369.3550355960509</span><span class="p">],</span>
-    <span class="p">[</span><span class="mf">167.57599706769557</span><span class="p">,</span> <span class="mf">3.1391832467199254</span><span class="p">,</span>
-     <span class="o">-</span><span class="mf">157.77085499470743</span><span class="p">,</span> <span class="mf">56.3934183749737</span><span class="p">],</span>
-<span class="p">]]</span>
+<p>Momenta come as a batch: one entry per phase-space point, one
+<code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> per particle, in GeV, incoming particles first, in the
+order of the loaded process. The metric is $<span class="math notranslate nohighlight">\((+,-,-,-)\)</span>$. Components may be
+numbers or <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> values; <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> keeps digits beyond binary64 when you
+evaluate in higher <a class="reference internal" href="#precision">precision</a>.</p>
+<p>The command line reads the same layout from a JSON file, here saved as
+<code class="docutils literal notranslate"><span class="pre">points.json</span></code>:</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">[[[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">500</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-500</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">400</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">-300</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-400</span><span class="p">]]]</span>
 </pre></div>
 </div>
-<p>The fourth-vector convention is <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code>. The particle axis follows
-the expression passed to <code class="docutils literal notranslate"><span class="pre">Runtime.load()</span></code>.</p>
-<p>The CLI reads the same shape from JSON:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate artifacts/pp_zjj \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/pp_zjj_momenta.json</span>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--momenta<span class="w"> </span>points.json
 </pre></div>
 </div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| point |         matrix element |
+|     0 | +1.232055300241981e+01 |
+</pre></div>
+</div>
+<p>Without <code class="docutils literal notranslate"><span class="pre">--momenta</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> draws random phase-space points itself
+(<a class="reference internal" href="command-line-interface.html"><span class="std std-doc">Command line</span></a>).</p>
 </section>
-<section id="model-parameters">
-<h2>Model parameters<a class="headerlink" href="#model-parameters" title="Link to this heading">¶</a></h2>
-<p>Inspect mutable external parameters and their defaults before applying an
-update:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">for</span> <span class="n">parameter</span> <span class="ow">in</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">model_parameters</span><span class="p">:</span>
-    <span class="k">if</span> <span class="n">parameter</span><span class="o">.</span><span class="n">mutable</span><span class="p">:</span>
-        <span class="nb">print</span><span class="p">(</span><span class="n">parameter</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">parameter</span><span class="o">.</span><span class="n">default_real</span><span class="p">)</span>
+<section id="what-a-value-contains">
+<h2>What a value contains<a class="headerlink" href="#what-a-value-contains" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">evaluate</span></code> returns the squared matrix element summed over final-state
+helicities and colors, averaged over initial-state helicities and colors,
+with the symmetry factor of identical final-state particles and the
+couplings of the model included. It is returned as a complex number whose
+real part is the value. At LC it is the LC approximation
+(<a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>).</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code> at full color this is</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[
+\overline{\lvert \mathcal{M} \rvert^2} = \frac{g_s^4}{2}
+  \left[ \frac{32}{27} \frac{t^2 + u^2}{t u} - \frac{8}{3} \frac{t^2 + u^2}{s^2} \right] ,
+\]</div>
+</div>
+<p>with $<span class="math notranslate nohighlight">\(g_s^2 = 4 \pi \alpha_s\)</span><span class="math notranslate nohighlight">\( (\)</span><span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span><span class="math notranslate nohighlight">\( in the built-in Standard
+Model) and the factor \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</span>$ for the two gluons:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">math</span> <span class="kn">import</span> <span class="n">pi</span>
+<span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
+
+<span class="n">full</span> <span class="o">=</span> <span class="n">RunConfig</span><span class="p">(</span><span class="n">action</span><span class="o">=</span><span class="s2">&quot;generate&quot;</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">ColorConfig</span><span class="p">(</span><span class="n">accuracy</span><span class="o">=</span><span class="s2">&quot;full&quot;</span><span class="p">))</span>
+<span class="n">generate</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="p">,</span> <span class="s2">&quot;artifacts/uu_gg_full&quot;</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span>
+         <span class="n">config</span><span class="o">=</span><span class="n">full</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">s</span><span class="p">,</span> <span class="n">t</span><span class="p">,</span> <span class="n">u</span> <span class="o">=</span> <span class="mf">1e6</span><span class="p">,</span> <span class="o">-</span><span class="mf">1e5</span><span class="p">,</span> <span class="o">-</span><span class="mf">9e5</span>
+<span class="n">gs4</span> <span class="o">=</span> <span class="p">(</span><span class="mi">4</span> <span class="o">*</span> <span class="n">pi</span> <span class="o">*</span> <span class="mf">0.118</span><span class="p">)</span> <span class="o">**</span> <span class="mi">2</span>
+<span class="n">formula</span> <span class="o">=</span> <span class="n">gs4</span> <span class="o">/</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="mi">32</span> <span class="o">/</span> <span class="mi">27</span> <span class="o">*</span> <span class="p">(</span><span class="n">t</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">u</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="n">t</span> <span class="o">*</span> <span class="n">u</span><span class="p">)</span>
+                     <span class="o">-</span> <span class="mi">8</span> <span class="o">/</span> <span class="mi">3</span> <span class="o">*</span> <span class="p">(</span><span class="n">t</span><span class="o">**</span><span class="mi">2</span> <span class="o">+</span> <span class="n">u</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span> <span class="o">/</span> <span class="n">s</span><span class="o">**</span><span class="mi">2</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg_full&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">formula</span><span class="p">)</span>
+<span class="c1"># 9.46764566762281 9.467645667622808</span>
 </pre></div>
 </div>
-<p>Mutable external model parameters can be set while loading:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span>
-    <span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">,</span>
-    <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">,</span>
-    <span class="n">model_parameters</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;aS&quot;</span><span class="p">:</span> <span class="mf">0.117</span><span class="p">,</span> <span class="s2">&quot;MZ&quot;</span><span class="p">:</span> <span class="mf">91.188</span><span class="p">},</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>They can also be updated atomically later:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">runtime</span><span class="o">.</span><span class="n">set_model_parameters</span><span class="p">({</span><span class="s2">&quot;aS&quot;</span><span class="p">:</span> <span class="mf">0.1165</span><span class="p">,</span> <span class="s2">&quot;MZ&quot;</span><span class="p">:</span> <span class="mf">91.1876</span><span class="p">})</span>
-<span class="n">runtime</span><span class="o">.</span><span class="n">set_model_parameter</span><span class="p">(</span><span class="s2">&quot;MT&quot;</span><span class="p">,</span> <span class="mf">172.5</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Derived couplings and dependent parameters are refreshed before the update is
-committed. If any name is unknown or immutable, or any value is invalid or
-non-finite, the complete update is rejected.</p>
-<p>A parameter card is a flat JSON object matching a serialized UFO restriction:</p>
-<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
-<span class="w">  </span><span class="nt">&quot;aS&quot;</span><span class="p">:</span><span class="w"> </span><span class="mf">0.117</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;MZ&quot;</span><span class="p">:</span><span class="w"> </span><span class="mf">91.188</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;complex_external_parameter&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="mf">-0.25</span><span class="p">]</span>
-<span class="p">}</span>
-</pre></div>
-</div>
-<p>The generated standalone API drivers apply card values first, then let repeated
-<code class="docutils literal notranslate"><span class="pre">--set-parameter</span> <span class="pre">NAME</span> <span class="pre">REAL</span> <span class="pre">IMAG</span></code> options override them. The main CLI accepts
-the card through <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>; Python callers pass a mapping while
-loading or use the setters shown above. See
-<a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> for model compilation and card
-production.</p>
 </section>
 <section id="total-and-resolved-evaluation">
 <h2>Total and resolved evaluation<a class="headerlink" href="#total-and-resolved-evaluation" title="Link to this heading">¶</a></h2>
-<p>The optimized total returns one value per input point:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">total</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">momenta</span><span class="p">)</span>
+<p><code class="docutils literal notranslate"><span class="pre">evaluate</span></code> returns the total. <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> returns every component the
+artifact keeps, with shape (point, helicity, color component); <code class="docutils literal notranslate"><span class="pre">total()</span></code> sums
+them back:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
+
+<span class="n">generate</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="p">,</span> <span class="s2">&quot;artifacts/uu_gg_lc&quot;</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span>
+         <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+<span class="n">lc</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg_lc&quot;</span><span class="p">)</span>
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">resolved</span> <span class="o">=</span> <span class="n">lc</span><span class="o">.</span><span class="n">evaluate_resolved</span><span class="p">([</span><span class="n">point</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">resolved</span><span class="o">.</span><span class="n">color_ids</span><span class="p">)</span>
+<span class="c1"># (1, 16, 2) (&#39;flow:2,3,4,1&#39;, &#39;flow:2,4,3,1&#39;)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">total</span><span class="p">()[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 12.320553002419809 12.320553002419807</span>
 </pre></div>
 </div>
-<p>The resolved path exposes the physical axes retained in the artifact:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">resolved</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate_resolved</span><span class="p">(</span><span class="n">momenta</span><span class="p">)</span>
-
-<span class="k">for</span> <span class="n">optimized</span><span class="p">,</span> <span class="n">explicit</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">total</span><span class="p">,</span> <span class="n">resolved</span><span class="o">.</span><span class="n">total</span><span class="p">(),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
-    <span class="n">scale</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="nb">abs</span><span class="p">(</span><span class="n">optimized</span><span class="p">))</span>
-    <span class="k">assert</span> <span class="nb">abs</span><span class="p">(</span><span class="n">optimized</span> <span class="o">-</span> <span class="n">explicit</span><span class="p">)</span> <span class="o">&lt;=</span> <span class="mf">1.0e-12</span> <span class="o">*</span> <span class="n">scale</span>
-
-<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>At leading color (LC), the resolved shape is <code class="docutils literal notranslate"><span class="pre">(point,</span> <span class="pre">helicity,</span> <span class="pre">physical</span> <span class="pre">color</span> <span class="pre">flow)</span></code>. At NLC and full color, color is contracted and the final axis has
-length one. That contracted singleton is output metadata, not a selectable LC
-flow.</p>
-<p>Human CLI output uses colored tables and scientific notation; add <code class="docutils literal notranslate"><span class="pre">--json</span></code> only
-when a machine-readable representation is wanted.</p>
+<p>The color components are the LC color flows at LC, one contracted component
+at NLC and full color, and one component per power of $<span class="math notranslate nohighlight">\(N_c\)</span>$ for strict and
+graded artifacts (<a class="reference internal" href="color.html#what-each-accuracy-returns"><span class="std std-ref">Color</span></a>). On the
+command line, <code class="docutils literal notranslate"><span class="pre">--resolved</span></code> prints the same table. A one-loop artifact returns
+its own resolved type, described on <a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>.</p>
 </section>
 <section id="batch-global-selectors">
 <h2>Batch-global selectors<a class="headerlink" href="#batch-global-selectors" title="Link to this heading">¶</a></h2>
-<p>Stable IDs come from <code class="docutils literal notranslate"><span class="pre">runtime.physics</span></code>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">helicity</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-<span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-
-<span class="n">selected_total</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>
-    <span class="n">helicities</span><span class="o">=</span><span class="p">[</span><span class="n">helicity</span><span class="p">],</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">flow</span><span class="p">],</span>
-<span class="p">)</span>
-
-<span class="n">selected_resolved</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate_resolved</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>
-    <span class="n">helicities</span><span class="o">=</span><span class="p">[</span><span class="n">helicity</span><span class="p">],</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">flow</span><span class="p">],</span>
-<span class="p">)</span>
+<p><code class="docutils literal notranslate"><span class="pre">helicities=</span></code> and <code class="docutils literal notranslate"><span class="pre">color_flows=</span></code> restrict a call to a set of helicities or
+color flows; the result is the sum over the selected ones, for every point of
+the batch. Give stable IDs, or the typed entries of <code class="docutils literal notranslate"><span class="pre">runtime.physics</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Total and resolved evaluation&quot;</span>
+<span class="k">for</span> <span class="n">flow</span> <span class="ow">in</span> <span class="n">lc</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">flow</span><span class="p">,</span> <span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">flow</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># flow:2,3,4,1 0.15025064637097335</span>
+<span class="c1"># flow:2,4,3,1 12.170302356048834</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="n">helicities</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;h:-1,+1,-1,+1&quot;</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 6.085151178024417</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">--helicity</span></code> accepts a stable helicity ID. <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code> accepts either a
-stable flow ID or a one-based advertised position; for example,
-<code class="docutils literal notranslate"><span class="pre">--color-flow</span> <span class="pre">1</span></code> selects the first physical LC flow.</p>
-<p>Color-flow selection is LC-only. NLC/full accept helicity selectors and reject
-color-flow selectors.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">runtime.physics.helicity_ids</span></code> and <code class="docutils literal notranslate"><span class="pre">color_flow_ids</span></code> list the IDs;
+<code class="docutils literal notranslate"><span class="pre">helicities</span></code> and <code class="docutils literal notranslate"><span class="pre">color_flows</span></code> give the typed entries, with their values
+(a helicity entry also tells whether it is a structural zero).</p></li>
+<li><p>A helicity ID lists the helicities of the legs in the loaded order,
+<code class="docutils literal notranslate"><span class="pre">h:-1,+1,-1,+1</span></code>. A flow ID is a color word, <code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code>.</p></li>
+<li><p>Selecting every entry of an axis is the same as selecting none: the sum.</p></li>
+<li><p>Color flows can be selected at LC only. NLC, full and strict accuracies,
+and loop-induced processes, accept helicity selection only.</p></li>
+</ul>
+<p>On the command line, <code class="docutils literal notranslate"><span class="pre">--helicity</span> <span class="pre">ID</span></code> and <code class="docutils literal notranslate"><span class="pre">--color-flow</span> <span class="pre">ID</span></code> select, and can
+be repeated; <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code> also takes the one-based position of a flow in
+the list of <code class="docutils literal notranslate"><span class="pre">inspect</span></code>:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--momenta<span class="w"> </span>points.json<span class="w"> </span>--color-flow<span class="w"> </span><span class="m">1</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>|     0 | +1.502506463709734e-01 |
+</pre></div>
+</div>
 </section>
 <section id="stay-on-the-generated-lc-layout-s-optimized-workload">
 <h2>Stay on the generated LC layout’s optimized workload<a class="headerlink" href="#stay-on-the-generated-lc-layout-s-optimized-workload" title="Link to this heading">¶</a></h2>
-<p>LC artifacts retain the layout chosen during generation. Runtime selectors do
-not switch an artifact from one layout to the other. Inspect the complete
-artifact first; its process-execution table includes an <code class="docutils literal notranslate"><span class="pre">LC</span> <span class="pre">flow</span> <span class="pre">layout</span></code> row:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/my_process</span>
-</pre></div>
-</div>
-<p>Then invoke <code class="docutils literal notranslate"><span class="pre">Runtime.evaluate()</span></code> with the selector pattern that matches that
-layout:</p>
+<p>An LC artifact is stored in one of two <a class="reference internal" href="color.html#leading-color-flow-layouts"><span class="std std-ref">flow layouts</span></a>,
+each fast for one pattern of selection. <code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows the layout as
+<code class="docutils literal notranslate"><span class="pre">LC</span> <span class="pre">flow</span> <span class="pre">layout</span></code>. Both answer every selection; use the pattern of the layout
+when speed matters:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Generated LC layout</p></th>
-<th class="head"><p>Supply</p></th>
-<th class="head"><p>Deliberately omit</p></th>
-<th class="head"><p>Optimized total computed per point</p></th>
+<tr class="row-odd"><th class="head"><p>Layout</p></th>
+<th class="head"><p>Select</p></th>
+<th class="head"><p>Leave out</p></th>
+<th class="head"><p>Fast total per point</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">topology-replay</span></code> (non-union)</p></td>
-<td><p>exactly one color-flow ID</p></td>
-<td><p>helicity selector</p></td>
-<td><p>selected flow, summed over all physical helicities</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">topology-replay</span></code> (default)</p></td>
+<td><p>one color flow</p></td>
+<td><p>the helicity selector</p></td>
+<td><p>the flow, summed over helicities</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code></p></td>
-<td><p>exactly one helicity ID</p></td>
-<td><p>color-flow selector</p></td>
-<td><p>selected helicity, summed over all physical flows</p></td>
+<td><p>one helicity</p></td>
+<td><p>the color-flow selector</p></td>
+<td><p>the helicity, summed over flows</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>For the default <code class="docutils literal notranslate"><span class="pre">topology-replay</span></code> layout:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-
-<span class="n">single_flow_helicity_sum</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">(</span><span class="n">flow</span><span class="p">,),</span>
-    <span class="n">precision</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>The equivalent CLI call uses one stable flow ID, or the one-based position
-shown by <code class="docutils literal notranslate"><span class="pre">inspect</span></code>:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate artifacts/my_process \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/point.json \</span>
-<span class="go">  --precision 16 \</span>
-<span class="go">  --no-resolved \</span>
-<span class="go">  --color-flow 1</span>
-</pre></div>
-</div>
-<p>For an artifact generated with <code class="docutils literal notranslate"><span class="pre">lc_flow_layout</span> <span class="pre">=</span> <span class="pre">&quot;all-flow-union&quot;</span></code>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">helicity</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span>
-    <span class="n">item</span>
-    <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicities</span>
-    <span class="k">if</span> <span class="n">item</span><span class="o">.</span><span class="n">computed</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">item</span><span class="o">.</span><span class="n">structural_zero</span>
-<span class="p">)</span>
-
-<span class="n">all_flows_single_helicity</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>
-    <span class="n">helicities</span><span class="o">=</span><span class="p">(</span><span class="n">helicity</span><span class="p">,),</span>
-    <span class="n">precision</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>The CLI form uses the stable helicity ID printed by <code class="docutils literal notranslate"><span class="pre">inspect</span></code>:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate artifacts/my_union_process \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/point.json \</span>
-<span class="go">  --precision 16 \</span>
-<span class="go">  --no-resolved \</span>
-<span class="go">  --helicity &#39;h:-1,+1,-1,+1,+1&#39;</span>
-</pre></div>
-</div>
-<p>For a mixed batch, <code class="docutils literal notranslate"><span class="pre">color_flow_by_point=(...)</span></code> with no helicity selector is the
-per-point form of the topology-replay workload;
-<code class="docutils literal notranslate"><span class="pre">helicity_by_point=(...)</span></code> with no color-flow selector is the per-point form of
-the all-flow-union workload.</p>
-<p>To sample one helicity and one LC flow from a helicity-generic output, select
-both axes at runtime:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">single_flow_single_helicity</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>
-    <span class="n">helicities</span><span class="o">=</span><span class="p">(</span><span class="n">helicity</span><span class="p">,),</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">(</span><span class="n">flow</span><span class="p">,),</span>
-    <span class="n">precision</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>With <code class="docutils literal notranslate"><span class="pre">topology-replay</span></code>, recurrence prepares and caches the current dependencies
-needed by the selected helicity and flow. Compiled evaluation selects the
-corresponding colour and helicity sub-schedules instead of computing an
-all-colour companion. The output still supports every generated helicity:
-changing the runtime selectors requires no regeneration. Shared currents and
-physical helicity/flow relabellings are preserved. Omitting the helicity
-selector retains the existing helicity-summed evaluation path.</p>
-<p>Use the same selectors with the public profiler to time the warmed, batched
-single-flow/single-helicity workload:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol profile artifacts/my_process \</span>
-<span class="go">  --color-flow 1 --helicity &#39;h:-1,+1,-1,+1,+1&#39; \</span>
-<span class="go">  --batch-size 128 --precision 16</span>
-</pre></div>
-</div>
-<p>Other selector combinations remain valid when the output has the required
-coverage. Omitting the layout’s required selector asks for a broader sum. Use
-<code class="docutils literal notranslate"><span class="pre">Runtime.evaluate()</span></code> at <code class="docutils literal notranslate"><span class="pre">precision=16</span></code> for the optimized native total;
-<code class="docutils literal notranslate"><span class="pre">evaluate_resolved()</span></code> and higher precision are diagnostic/exact paths rather
-than that benchmarked execution unit.</p>
-<p>These two stored layouts apply to recurrence, compiled, and eager artifacts.
-Those modes can also fix flow IDs, helicity IDs, or both during generation when
-a deliberately specialized artifact is preferable. OTF does not materialize a
-layout or use generation-time specialization: one compact artifact builds the
-family implied by the runtime selectors and retains only the last selected
-family. Its practical high-multiplicity target is one selected LC flow summed
-over all helicities. See
-<a class="reference internal" href="lc-workloads-and-execution-modes.html"><span class="std std-doc">LC workloads and execution modes</span></a> for the
-physical distinction and call signatures.</p>
-<section id="omitted-selectors-and-requesting-every-entry">
-<h3>Omitted selectors and requesting every entry<a class="headerlink" href="#omitted-selectors-and-requesting-every-entry" title="Link to this heading">¶</a></h3>
-<p>The meaning of omission depends on the operation:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">Runtime.evaluate(momenta)</span></code> omits both axes and therefore sums every retained
-physical helicity and color flow: it is the complete matrix element.</p></li>
-<li><p>Profiling with both selector lists empty asks pyAmpliCol to choose the stored
-layout’s deterministic hot workload described above.</p></li>
-<li><p>A complete explicit list on the layout’s summed axis is equivalent to
-omission and still permits the optimized selector to be inferred. A subset
-on that axis is preserved and prevents inference.</p></li>
-<li><p>An explicit list on the layout’s selected axis is always intentional. A
-complete list there requests the broader all-entry workload rather than
-being replaced by one inferred selector.</p></li>
-</ul>
-<p>There is deliberately no magic <code class="docutils literal notranslate"><span class="pre">all</span></code> selector token. To profile every member
-of an axis explicitly, pass the complete stable-ID tuple exposed by process
-metadata. For example, either of these requests the all-helicity/all-flow LC
-total while making the intent unambiguous to the profiler:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">BenchmarkConfig</span><span class="p">,</span> <span class="n">BenchmarkRunner</span>
-
-<span class="c1"># Natural explicit-all spelling for a topology-replay artifact.</span>
-<span class="n">topology_all</span> <span class="o">=</span> <span class="n">BenchmarkRunner</span><span class="p">(</span>
-    <span class="n">BenchmarkConfig</span><span class="p">(</span><span class="n">color_flow_ids</span><span class="o">=</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_ids</span><span class="p">)</span>
-<span class="p">)</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">runtime</span><span class="p">,</span> <span class="n">points</span><span class="o">=</span><span class="n">momenta</span><span class="p">)</span>
-
-<span class="c1"># Natural explicit-all spelling for an all-flow-union artifact.</span>
-<span class="n">union_all</span> <span class="o">=</span> <span class="n">BenchmarkRunner</span><span class="p">(</span>
-    <span class="n">BenchmarkConfig</span><span class="p">(</span><span class="n">helicity_ids</span><span class="o">=</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">)</span>
-<span class="p">)</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">runtime</span><span class="p">,</span> <span class="n">points</span><span class="o">=</span><span class="n">momenta</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Those are valid broader workloads and consequently emit the non-hot warning.
-For CLI profiling, read the stable IDs from <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">inspect</span></code> and repeat the
-option once per entry, for example
-<code class="docutils literal notranslate"><span class="pre">--color-flow</span> <span class="pre">FLOW_1</span> <span class="pre">--color-flow</span> <span class="pre">FLOW_2</span> <span class="pre">...</span></code> or
-<code class="docutils literal notranslate"><span class="pre">--helicity</span> <span class="pre">HELICITY_1</span> <span class="pre">--helicity</span> <span class="pre">HELICITY_2</span> <span class="pre">...</span></code>. Color-flow one-based
-ordinals may be repeated instead of stable flow IDs. Supplying complete lists
-on both axes is also valid, but redundant. The complete list on the selected
-axis is the part that makes the all-entry profiling intent explicit.</p>
-</section>
+<p>Selecting one flow and one helicity together also works on a complete
+artifact; the recurrence and compiled modes then evaluate only what the pair
+needs. The fast path is <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> at the default precision;
+<code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> and higher precisions are for diagnostics. An
+on-the-fly artifact has no stored layout: it builds what the selection asks
+for (<a class="reference internal" href="generation-modes-and-evaluators.html#on-the-fly"><span class="std std-ref">On-the-fly</span></a>). How
+<a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">profile</span></code></span></a> picks the selection it times is
+explained there.</p>
 </section>
 <section id="one-selector-per-point">
 <h2>One selector per point<a class="headerlink" href="#one-selector-per-point" title="Link to this heading">¶</a></h2>
-<p>Complete-coverage artifacts may mix selectors inside one batch:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">mixed</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta_batch</span><span class="p">,</span>
-    <span class="n">color_flow_by_point</span><span class="o">=</span><span class="p">[</span>
-        <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="n">i</span> <span class="o">%</span> <span class="mi">2</span><span class="p">]</span>
-        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">momenta_batch</span><span class="p">))</span>
-    <span class="p">],</span>
-    <span class="n">helicity_by_point</span><span class="o">=</span><span class="p">[</span>
-        <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">[(</span><span class="n">i</span> <span class="o">//</span> <span class="mi">2</span><span class="p">)</span> <span class="o">%</span> <span class="mi">2</span><span class="p">]</span>
-        <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">momenta_batch</span><span class="p">))</span>
-    <span class="p">],</span>
-<span class="p">)</span>
+<p><code class="docutils literal notranslate"><span class="pre">helicity_by_point=</span></code> and <code class="docutils literal notranslate"><span class="pre">color_flow_by_point=</span></code> give one selection per point
+of the batch; points with the same selection are evaluated together and the
+values come back in the order of the points:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Total and resolved evaluation&quot;</span>
+<span class="n">flows</span> <span class="o">=</span> <span class="n">lc</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span>
+<span class="n">mixed</span> <span class="o">=</span> <span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">]</span> <span class="o">*</span> <span class="mi">3</span><span class="p">,</span> <span class="n">color_flow_by_point</span><span class="o">=</span><span class="p">[</span><span class="n">flows</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">flows</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">flows</span><span class="p">[</span><span class="mi">0</span><span class="p">]])</span>
+<span class="nb">print</span><span class="p">([</span><span class="n">value</span><span class="o">.</span><span class="n">real</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">mixed</span><span class="p">])</span>
+<span class="c1"># [0.15025064637097335, 12.170302356048834, 0.15025064637097335]</span>
 </pre></div>
 </div>
-<p>Rusticol stably groups equal selectors to preserve contiguous SIMD work, then
-restores caller order. A batch-global selector and a per-point selector cannot
-be supplied on the same axis. Per-point selection is available for optimized
-totals; rectangular <code class="docutils literal notranslate"><span class="pre">evaluate_resolved()</span></code> uses batch-global axes.</p>
+<p>An axis takes either a batch-global or a per-point selector, not both.
+Per-point selection applies to <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>; <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> and
+<code class="docutils literal notranslate"><span class="pre">evaluate_orders</span></code> take batch-global selectors only.</p>
 </section>
-<section id="explicit-otf-warm-up">
-<h2>Explicit OTF warm-up<a class="headerlink" href="#explicit-otf-warm-up" title="Link to this heading">¶</a></h2>
-<p>OTF exposes its cold structural work through <code class="docutils literal notranslate"><span class="pre">warm_up(...)</span></code>. The call accepts
-exactly one phase-space point at native binary64 precision and the same
-batch-global selectors as <code class="docutils literal notranslate"><span class="pre">evaluate(...)</span></code>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span> <span class="nn">sys</span>
+<section id="split-totals-by-squared-coupling-order">
+<h2>Split totals by squared coupling order<a class="headerlink" href="#split-totals-by-squared-coupling-order" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">evaluate_orders</span></code> returns the total split by squared coupling order,
+interferences between amplitudes of different orders included. Recurrence,
+compiled and on-the-fly artifacts serve it (eager artifacts raise
+<code class="docutils literal notranslate"><span class="pre">CompatibilityError</span></code>); on the command line it is <code class="docutils literal notranslate"><span class="pre">--orders</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
 
-<span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
-<span class="kn">from</span> <span class="nn">pyamplicol.reporting</span> <span class="kn">import</span> <span class="n">close_progress_sink</span><span class="p">,</span> <span class="n">progress_sink</span>
-
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_pp_zjj&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">)</span>
-<span class="n">point</span> <span class="o">=</span> <span class="n">points</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>  <span class="c1"># one [external particle][E, px, py, pz] point</span>
-<span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flows</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-<span class="n">progress</span> <span class="o">=</span> <span class="n">progress_sink</span><span class="p">(</span><span class="s2">&quot;auto&quot;</span><span class="p">,</span> <span class="n">stream</span><span class="o">=</span><span class="n">sys</span><span class="o">.</span><span class="n">stderr</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<span class="k">try</span><span class="p">:</span>
-    <span class="n">result</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">(</span>
-        <span class="p">(</span><span class="n">point</span><span class="p">,),</span>
-        <span class="n">precision</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
-        <span class="n">color_flows</span><span class="o">=</span><span class="p">(</span><span class="n">flow</span><span class="p">,),</span>
-        <span class="n">n_cores</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
-        <span class="n">progress</span><span class="o">=</span><span class="n">progress</span><span class="p">,</span>
-    <span class="p">)</span>
-<span class="k">finally</span><span class="p">:</span>
-    <span class="n">close_progress_sink</span><span class="p">(</span><span class="n">progress</span><span class="p">)</span>
+<span class="n">full</span> <span class="o">=</span> <span class="n">RunConfig</span><span class="p">(</span><span class="n">action</span><span class="o">=</span><span class="s2">&quot;generate&quot;</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">ColorConfig</span><span class="p">(</span><span class="n">accuracy</span><span class="o">=</span><span class="s2">&quot;full&quot;</span><span class="p">))</span>
+<span class="n">generate</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; d d~ QED&lt;=2&quot;</span><span class="p">,</span> <span class="s2">&quot;artifacts/uu_dd&quot;</span><span class="p">,</span> <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span>
+         <span class="n">config</span><span class="o">=</span><span class="n">full</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">split</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_dd&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">evaluate_orders</span><span class="p">([</span><span class="n">point</span><span class="p">])</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">split</span><span class="o">.</span><span class="n">orders</span><span class="p">)</span>
+<span class="c1"># (((&#39;QCD&#39;, 2), (&#39;QED&#39;, 2)), ((&#39;QCD&#39;, 4),), ((&#39;QED&#39;, 4),))</span>
+<span class="nb">print</span><span class="p">([</span><span class="nb">round</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="mi">6</span><span class="p">)</span> <span class="k">for</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">split</span><span class="o">.</span><span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">]])</span>
+<span class="c1"># [-2.139506, 0.801337, 3.374732]</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">split</span><span class="o">.</span><span class="n">for_order</span><span class="p">(((</span><span class="s2">&quot;QCD&quot;</span><span class="p">,</span> <span class="mi">4</span><span class="p">),))[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 0.8013367806451906</span>
 </pre></div>
 </div>
-<p>Warm-up never uses the later profiling batch: passing 128 points, or any
-precision other than <code class="docutils literal notranslate"><span class="pre">16</span></code>, is rejected. It builds the selected query family,
-retains it on this runtime handle, and genuinely evaluates the supplied point.
-Repeating the same request reuses the family but still performs that required
-one-point evaluation. The returned <code class="docutils literal notranslate"><span class="pre">WarmUpResult</span></code> records elapsed time, total
-and newly built query counts, cache reuse, and sampled memory.</p>
-<p>The optional positive integer <code class="docutils literal notranslate"><span class="pre">n_cores</span></code> bounds the workers constructing query
-traces in parallel. Completed traces are merged into the shared cache serially;
-family finalization and the first evaluation also remain serial. More workers
-use additional temporary memory, and the speed-up depends on the selected
-family. Omit <code class="docutils literal notranslate"><span class="pre">n_cores</span></code> (or pass <code class="docutils literal notranslate"><span class="pre">None</span></code>) to use the process output’s
-<code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code> setting. This override applies only to this
-warm-up call: it is not saved in the cache, does not change subsequent
-evaluation threading, and does not rebuild an already-warm family.</p>
-<p>The optional progress stream separates process preparation, query-family
-construction, family finalization, and first evaluation. It includes completed
-query counts, construction workers, and current/peak resident memory when the
-platform exposes them. With no observer, warm-up performs no progress callback
-or memory-sampling work.</p>
-<p>The cache is handle-local and last-family-only: successfully selecting another
-flow or helicity replaces the previously warmed family. LC accepts flow and
-helicity selectors; contracted NLC/full accepts helicity selectors only.
-<code class="docutils literal notranslate"><span class="pre">runtime.clear()</span></code> returns a Python OTF handle to cold state while keeping its
-artifact and current model parameters loaded. Closing/freeing a native handle
-releases all of its warm state. C, C++, Fortran, and Rust expose the same four
-stages through a fixed-layout optional callback; see
-<a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a> and the complete
-<a class="reference internal" href="lc-workloads-and-execution-modes.html#the-otf-warm-state-lifecycle"><span class="std std-ref">OTF lifecycle walkthrough</span></a>.</p>
+<p>The interference <code class="docutils literal notranslate"><span class="pre">QCD^2</span> <span class="pre">QED^2</span></code> is negative here. <code class="docutils literal notranslate"><span class="pre">values</span></code> has one entry per
+point and squared order, <code class="docutils literal notranslate"><span class="pre">total</span></code> is the unchanged total, and <code class="docutils literal notranslate"><span class="pre">sectors</span></code> lists for each squared order the pairs of amplitude
+orders that contribute. Orders count the couplings and omit those at zeroth
+power. <code class="docutils literal notranslate"><span class="pre">sum_orders()</span></code> adds the entries back. The batch-global selectors and
+<code class="docutils literal notranslate"><span class="pre">precision</span></code> work as in <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>. One-loop artifacts split their values by
+squared order in every call (<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>).</p>
 </section>
-<section id="saving-an-otf-warm-cache">
-<h2>Saving an OTF warm cache<a class="headerlink" href="#saving-an-otf-warm-cache" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">save(path)</span></code> writes the completed OTF cache; <code class="docutils literal notranslate"><span class="pre">load_cache(path)</span></code> restores it
-into a runtime loaded from the matching process output. Both return <code class="docutils literal notranslate"><span class="pre">None</span></code>.
-For a small example, generate a four-gluon process with generic helicity and
-flow coverage:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;g g &gt; g g&quot; artifacts/otf_gg_gg \</span>
-<span class="go">  --model built-in-sm --color-accuracy lc --execution-mode on-the-fly</span>
+<section id="model-parameters">
+<h2>Model parameters<a class="headerlink" href="#model-parameters" title="Link to this heading">¶</a></h2>
+<p>The external parameters of the model stay adjustable in an artifact, except
+where generation fixed them. <code class="docutils literal notranslate"><span class="pre">runtime.physics.model_parameters</span></code> lists them,
+with their defaults and whether they can change. UFO and JSON models keep
+their UFO names (<code class="docutils literal notranslate"><span class="pre">aS</span></code>, <code class="docutils literal notranslate"><span class="pre">MT</span></code>, <code class="docutils literal notranslate"><span class="pre">MZ</span></code>, …); the built-in models name them by
+role, such as <code class="docutils literal notranslate"><span class="pre">particle.6.mass</span></code> for the top-quark mass and
+<code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ (default 0.118):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Total and resolved evaluation&quot;</span>
+<span class="n">lc</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg_lc&quot;</span><span class="p">,</span>
+                  <span class="n">model_parameters</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;normalization.alpha_s_me_check&quot;</span><span class="p">:</span> <span class="mf">0.13</span><span class="p">})</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 14.953845571739068</span>
+<span class="n">lc</span><span class="o">.</span><span class="n">set_model_parameters</span><span class="p">({</span><span class="s2">&quot;normalization.alpha_s_me_check&quot;</span><span class="p">:</span> <span class="mf">0.118</span><span class="p">,</span>
+                         <span class="s2">&quot;particle.6.mass&quot;</span><span class="p">:</span> <span class="mf">172.5</span><span class="p">})</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 12.320553002419807</span>
 </pre></div>
 </div>
-<p>Then warm one LC flow, summed over all helicities, and save it:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
-
-<span class="n">point</span> <span class="o">=</span> <span class="p">(</span>
-    <span class="p">(</span><span class="mf">500.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">500.0</span><span class="p">),</span>
-    <span class="p">(</span><span class="mf">500.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">500.0</span><span class="p">),</span>
-    <span class="p">(</span><span class="mf">500.0</span><span class="p">,</span> <span class="mf">300.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">400.0</span><span class="p">),</span>
-    <span class="p">(</span><span class="mf">500.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">300.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">400.0</span><span class="p">),</span>
-<span class="p">)</span>
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
-<span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flows</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">id</span>
-<span class="n">selection</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;color_flows&quot;</span><span class="p">:</span> <span class="p">(</span><span class="n">flow</span><span class="p">,)}</span>  <span class="c1"># no helicity selector: sum helicities</span>
-<span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">((</span><span class="n">point</span><span class="p">,),</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
-<span class="n">runtime</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
-
-<span class="c1"># This can instead be done in a later Python session.</span>
-<span class="n">restored</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
-<span class="n">restored</span><span class="o">.</span><span class="n">load_cache</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
-<span class="n">report</span> <span class="o">=</span> <span class="n">restored</span><span class="o">.</span><span class="n">warm_up</span><span class="p">((</span><span class="n">point</span><span class="p">,),</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
-<span class="k">assert</span> <span class="n">report</span><span class="o">.</span><span class="n">already_warm</span> <span class="ow">and</span> <span class="n">report</span><span class="o">.</span><span class="n">warmed_query_count</span> <span class="o">==</span> <span class="mi">0</span>
-<span class="n">values</span> <span class="o">=</span> <span class="n">restored</span><span class="o">.</span><span class="n">evaluate</span><span class="p">((</span><span class="n">point</span><span class="p">,</span> <span class="n">point</span><span class="p">),</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+<ul class="simple">
+<li><p>Parameters given to <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> apply before the runtime is returned.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">set_model_parameters</span></code> changes several at once, <code class="docutils literal notranslate"><span class="pre">set_model_parameter(name,</span> <span class="pre">value)</span></code> one. Derived parameters and couplings follow.</p></li>
+<li><p>An update is atomic: if a name is unknown or fixed, or a value invalid or
+not finite, nothing changes and an error is raised.</p></li>
+<li><p>On the command line, <code class="docutils literal notranslate"><span class="pre">--model-parameters</span> <span class="pre">FILE.json</span></code> reads a JSON object of
+names and values; a complex value is a pair <code class="docutils literal notranslate"><span class="pre">[real,</span> <span class="pre">imaginary]</span></code>.</p></li>
+</ul>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--momenta<span class="w"> </span>points.json<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-parameters<span class="w"> </span>parameters.json
 </pre></div>
 </div>
-<p>The example repeats its point only to keep the two-point batch short; a later
-batch may contain different momenta. A successful ordinary <code class="docutils literal notranslate"><span class="pre">evaluate(...)</span></code>
-also leaves saveable state, so explicit <code class="docutils literal notranslate"><span class="pre">warm_up(...)</span></code> is optional. The extra
-warm-up after restoration above demonstrates cache reuse and can be omitted.
-Keep the same selectors when reusing the saved family: <code class="docutils literal notranslate"><span class="pre">load_cache</span></code> restores
-cached work, not new defaults for subsequent <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> calls.</p>
-<p>Both methods are OTF-only. The same operations are available through the
-<a class="reference internal" href="native-apis.html#saving-and-restoring-an-otf-cache"><span class="std std-ref">native APIs</span></a>.
-The snapshot contains the retained structural calculation, including its
-helicity/colour selection and reduction mappings. It supports selected LC
-requests, helicity/flow sums, and contracted NLC/full-colour families, with
-either direct colour contraction or FFT where the original process supports it.</p>
-<p>Restoration skips current construction and binds the saved schedule to the
-prepared kernels in the matching process output. It does not save evaluated
-currents, native pointers or numeric workspaces. New momenta and batch sizes
-are supported, and the receiving runtime keeps its current model parameters.
-The original process output is still required; the cache is not a standalone
-process export. Incompatible process outputs or snapshot formats are rejected
-without replacing the receiving runtime’s existing cache.</p>
-<p>The cache path names a file (its parent directory must already exist). Saving
-again replaces that file; a failed save leaves any previous complete file
-intact. Empty caches and completed zero-valued selections are also saveable.</p>
-<p>Saving does not change the running handle or its warmed evaluation path.
-It saves the state currently retained, not a history of evicted selections.
-A different selection after restoration follows the usual OTF construction
-and replacement rules. This is a completed-state snapshot, not a checkpoint
-of an unfinished warm-up.</p>
+<p>with <code class="docutils literal notranslate"><span class="pre">parameters.json</span></code> holding <code class="docutils literal notranslate"><span class="pre">{&quot;normalization.alpha_s_me_check&quot;:</span> <span class="pre">0.13}</span></code>.</p>
+<section id="parameter-changes-an-artifact-refuses">
+<h3>Parameter changes an artifact refuses<a class="headerlink" href="#parameter-changes-an-artifact-refuses" title="Link to this heading">¶</a></h3>
+<p>Some artifacts hold for part of the parameter space only, and refuse a value
+outside it, at load, in an update and in every native interface; a refused
+update changes nothing.</p>
+<ul class="simple">
+<li><p>Where generation dropped a term because a coupling was zero, or a quantity
+real, at the generation values, the artifact keeps the parameters involved
+at those values. Changing one is refused with a message that starts with
+<code class="docutils literal notranslate"><span class="pre">specialisation-guard:</span></code> and names the parameter. Generate again with the
+new value.</p></li>
+<li><p>One-loop artifacts also refuse a parameter value at which a counterterm
+changes its form, such as a quark mass set to zero (key
+<code class="docutils literal notranslate"><span class="pre">counterterm-parameter-branch</span></code>). Fix such a parameter at generation
+(<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>).</p></li>
+</ul>
+<p>All refusal keys and their remedies are on
+<a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>.</p>
+</section>
 </section>
 <section id="precision">
 <h2>Precision<a class="headerlink" href="#precision" title="Link to this heading">¶</a></h2>
-<p>For ordinary evaluation, <code class="docutils literal notranslate"><span class="pre">precision=16</span></code> uses the native f64 RustiCol runtime. Direct JIT artifacts load
-the separate MIT-licensed SymJIT runtime; compatible C++ and ASM artifacts load
-their native evaluator libraries. None of these f64 paths imports Symbolica or
-checks a Symbolica runtime license.</p>
-<p>The separate <code class="docutils literal notranslate"><span class="pre">evaluate_correlated</span></code> method uses retained Symbolica evaluator
-states at every requested precision, including 16; see
-<a class="reference internal" href="../correlators.html"><span class="std std-doc">Born Correlations</span></a>.</p>
-<p>Python may request another positive decimal precision:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">high_precision</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">momenta</span><span class="p">,</span> <span class="n">precision</span><span class="o">=</span><span class="mi">80</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>This higher-precision path exists only when the artifact retains an exact
-evaluator. OTF artifacts are native-f64-only and reject every precision other
-than <code class="docutils literal notranslate"><span class="pre">16</span></code> in Python as well as in the native APIs.</p>
-<p>That path lazily loads retained Symbolica evaluator state and is therefore
-subject to Symbolica availability and licensing. Decimal inputs retain their
-digits. Values first supplied as binary64 do not acquire new physical
-information simply because a larger arithmetic precision is requested.
-Results are rounded to the requested decimal precision after guard-digit
-evaluation. Derived model parameters and couplings are reevaluated from their
-retained symbolic definitions at this precision, including constants such as
-pi. Coupling powers and combinatorial normalization factors are also evaluated
-in the requested arithmetic, rather than copied from the native f64 result.
-Generated full-colour and NLC contraction weights also retain their rational
-coefficients for higher-precision evaluation; native evaluation continues to
-use their binary64 values.
-This matters when subtracting matrix elements at different multiplicities.</p>
-<p>One-loop virtuals of the v2 engine choose their arithmetic with the
-evaluation’s <code class="docutils literal notranslate"><span class="pre">arithmetic</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;double&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;double-double&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;arbitrary&quot;</span></code> with
-<code class="docutils literal notranslate"><span class="pre">precision</span></code> digits). Every arithmetic takes each external leg’s p² in the loop
-integrals to be its squared mass, so a binary64-rounded point gives the same
-finite part and poles in all three, to binary64’s accuracy (see
-<a class="reference internal" href="configuration.html#the-v2-loop-engine"><span class="std std-ref">Configuration, the v2 loop engine</span></a>).</p>
-<p><strong>The precision ladder and the input point.</strong> Above binary64 the point is
-first improved in each carrier (<code class="docutils literal notranslate"><span class="pre">kinematics_improvement</span></code>, MadLoop’s
-<code class="docutils literal notranslate"><span class="pre">&quot;z-shift&quot;</span></code> by default; binary64 only with <code class="docutils literal notranslate"><span class="pre">kinematics_improvement_binary64</span></code>,
-off by default): binary64 (as given) -&gt; double-double (the point improved in
-double-double) -&gt; arbitrary precision (improved at its working digits). Each
-rescue level and the per-point NinjaRS fallback start from the caller’s
-original inputs in their own carrier, never from another level’s improved
-point, and the stability rotations rotate the improved point. A tree
-evaluation at a precision other than 16 (an exact executor) and the
-correlated default (<code class="docutils literal notranslate"><span class="pre">arithmetic=&quot;arbitrary&quot;</span></code>, any precision, 16 included)
-are improved the same way (the record in <code class="docutils literal notranslate"><span class="pre">take_warnings</span></code>). The value is then
-the value at the improved point of the given inputs: it moves at the level
-of the input’s own defect (about 1e-16 relative at regular points); see
-<a class="reference internal" href="configuration.html#kinematics-improvement-of-the-input-points"><span class="std std-ref">Configuration</span></a>.</p>
-<p>After updating from a version that rounded these definitions during generation,
-regenerate the prepared model and process output: increasing <code class="docutils literal notranslate"><span class="pre">precision</span></code> cannot
-repair coefficients already rounded in an older output. The prepared-model
-compiler version rejects incompatible bundled kernels. The public
-<code class="docutils literal notranslate"><span class="pre">precision=32</span></code> call uses guarded arbitrary precision, not a dedicated
-double-double runtime. See
-<a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and Licensing</span></a>.</p>
-<p>Native C, C++, Fortran, and Rust APIs expose f64 only. Their shared SDK is
-covered in <a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a>.</p>
-</section>
-<section id="profiling-one-runtime">
-<h2>Profiling one runtime<a class="headerlink" href="#profiling-one-runtime" title="Link to this heading">¶</a></h2>
-<p>Profile the same optimized total path used by <code class="docutils literal notranslate"><span class="pre">Runtime.evaluate()</span></code>:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol profile artifacts/pp_zjj \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/pp_zjj_momenta.json \</span>
-<span class="go">  --target-runtime 1.0 \</span>
-<span class="go">  --batch-size 128 \</span>
-<span class="go">  --color-flow 1 \</span>
-<span class="go">  --precision 16</span>
-</pre></div>
-</div>
-<p>If both profiling selector axes are omitted, pyAmpliCol derives one
-deterministic selector matching the stored hot layout. Explicit subsets and
-selected-axis lists are preserved; a complete summed-axis list is normalized
-to equivalent omission as described above. A valid non-hot profile instead
-emits at most one pre-loop warning per loaded process. This profiling
-convenience does not change the complete-matrix-element default of
-<code class="docutils literal notranslate"><span class="pre">Runtime.evaluate()</span></code>.</p>
-<p>For OTF, the profiler first snapshots the compact native runtime census, times
-one requested-selector evaluation over the configured benchmark batch, and
-then authenticates that the family is retained before ordinary configured
-warmups begin. The result records whether the starting handle was cold or
-already warm. This implicit profiling preparation is distinct from the public
-one-point <code class="docutils literal notranslate"><span class="pre">warm_up(...)</span></code> API and is reported separately; neither preparation
-time nor configured warmups are folded into the steady-state wall samples.</p>
-<p>A retained structural-zero request intentionally has no amplitude destination,
-executor handle, semantic binding, or active family-union census. The profiler
-recognizes that as a valid retained state instead of inventing executable work.
-OTF native attribution labels the narrower recurrence-schedule core separately
-from the complete evaluator envelope and from recurrence mode’s statically
-generated core.</p>
-<p>The headline wall time is sampled independently of the paired native
-attribution pass. <code class="docutils literal notranslate"><span class="pre">evaluator</span> <span class="pre">total</span></code> is a minimally instrumented complete
-evaluator call. Native component rows describe a separate profiled pass and
-must not be subtracted from that headline as though they were measured in one
-identical call. <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">benchmark</span></code> is a compatibility alias for <code class="docutils literal notranslate"><span class="pre">profile</span></code>.</p>
-</section>
-<section id="handle-ownership-and-warnings">
-<h2>Handle ownership and warnings<a class="headerlink" href="#handle-ownership-and-warnings" title="Link to this heading">¶</a></h2>
-<section id="virtual-one-loop-artifacts">
-<h3>Virtual (one-loop) artifacts<a class="headerlink" href="#virtual-one-loop-artifacts" title="Link to this heading">¶</a></h3>
-<p>A one-loop artifact (plan v4 processes of the v2 engine, runtime capability
-<code class="docutils literal notranslate"><span class="pre">rusticol.loop-runtime.v4</span></code>, for Born-interfered virtuals; plan v5 processes,
-<code class="docutils literal notranslate"><span class="pre">rusticol.loop-runtime.v5</span></code>, for loop-induced ones) loads through the same
-<code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> entry point.
-Directory and direct <code class="docutils literal notranslate"><span class="pre">artifact.json</span></code> paths are accepted. The native loader
-checks the selected process, payloads, coupling orders and declared scheme and
-binds the saved program; no model import or regeneration happens at load. An
-artifact of the removed legacy engine (<code class="docutils literal notranslate"><span class="pre">rusticol.loop-runtime.v3</span></code>) is refused
-with the reason; regenerate it.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+<p><code class="docutils literal notranslate"><span class="pre">precision</span></code> is the number of decimal digits of an evaluation. The default,
+16, runs the native binary64 code, which needs no Symbolica. Any other value
+evaluates a tree-level artifact with its exact evaluators in arbitrary
+precision and returns <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> values:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Total and resolved evaluation&quot;</span>
+<span class="kn">from</span> <span class="nn">decimal</span> <span class="kn">import</span> <span class="n">Decimal</span>
 
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;virtual-artifact&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;gg&quot;</span><span class="p">)</span>
-<span class="n">result</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">momenta</span><span class="p">,</span>                         <span class="c1"># [point, external leg, E/px/py/pz]</span>
-    <span class="n">mu_r2</span><span class="o">=</span><span class="s2">&quot;1000000&quot;</span><span class="p">,</span>                 <span class="c1"># scalar or one positive value per point</span>
-    <span class="n">arithmetic</span><span class="o">=</span><span class="s2">&quot;double-double&quot;</span><span class="p">,</span>      <span class="c1"># DoubleFloat; distinct from arbitrary precision</span>
-<span class="p">)</span>
-<span class="n">finite</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">finite</span>               <span class="c1"># [point, squared coupling order]</span>
-<span class="n">single_pole</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">single_pole</span>
-<span class="n">double_pole</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">double_pole</span>
-<span class="n">qcd</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">for_order</span><span class="p">(((</span><span class="s2">&quot;QCD&quot;</span><span class="p">,</span> <span class="mi">6</span><span class="p">),))</span>
-<span class="n">summed</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">sum_orders</span><span class="p">()</span>          <span class="c1"># explicit order sum; retains all three poles</span>
+<span class="n">lc</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg_lc&quot;</span><span class="p">)</span>
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="n">Decimal</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">momentum</span><span class="p">]</span> <span class="k">for</span> <span class="n">momentum</span> <span class="ow">in</span>
+         <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+          <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]]</span>
+<span class="nb">print</span><span class="p">(</span><span class="nb">format</span><span class="p">(</span><span class="n">lc</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="n">precision</span><span class="o">=</span><span class="mi">32</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="s2">&quot;.25g&quot;</span><span class="p">))</span>
+<span class="c1"># 12.32055300241980766058363</span>
 </pre></div>
 </div>
-<p>The ordinary virtual result is a <code class="docutils literal notranslate"><span class="pre">VirtualEvaluation</span></code>, with Born shape
-<code class="docutils literal notranslate"><span class="pre">[point,</span> <span class="pre">born_squared_order]</span></code> and virtual shape
-<code class="docutils literal notranslate"><span class="pre">[point,</span> <span class="pre">virtual_squared_order,</span> <span class="pre">epsilon]</span></code>; epsilon powers are <code class="docutils literal notranslate"><span class="pre">(0,</span> <span class="pre">-1,</span> <span class="pre">-2)</span></code>.
-Values include physical couplings and the declared normalization. High-precision
-output uses <code class="docutils literal notranslate"><span class="pre">Decimal</span></code>, preserving the native carrier’s digits. Use
-<code class="docutils literal notranslate"><span class="pre">arithmetic=&quot;arbitrary&quot;,</span> <span class="pre">precision=70</span></code> for 70 decimal digits; when arithmetic is
-omitted, precision 16 chooses double and other digit counts choose arbitrary
-precision. Explicit <code class="docutils literal notranslate"><span class="pre">double</span></code> and <code class="docutils literal notranslate"><span class="pre">double-double</span></code> select their fixed carriers.
-Arithmetic and precision can also be chosen at load time
-(<code class="docutils literal notranslate"><span class="pre">Runtime.load(path,</span> <span class="pre">arithmetic=&quot;arbitrary&quot;,</span> <span class="pre">precision=70,</span> <span class="pre">model_parameters=params)</span></code>).</p>
-<p>Decimal strings and <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> inputs avoid a binary64 conversion. Named model
-parameter updates accept real values or exact <code class="docutils literal notranslate"><span class="pre">(real,</span> <span class="pre">imaginary)</span></code> pairs and are
-atomic. <code class="docutils literal notranslate"><span class="pre">mu_r2</span></code> is required explicitly; it is the renormalization scale squared.</p>
-<p><code class="docutils literal notranslate"><span class="pre">evaluate</span></code> also takes <code class="docutils literal notranslate"><span class="pre">poles</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code> for the finite part only,
-<code class="docutils literal notranslate"><span class="pre">&quot;uv&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;ir&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">stability_checks</span></code> (a <code class="docutils literal notranslate"><span class="pre">VirtualStabilityChecks</span></code>: rotations and
-the reduction-direction and rescaled checks; one estimate per point, none
-without checks) and <code class="docutils literal notranslate"><span class="pre">on_failure</span></code> (the default <code class="docutils literal notranslate"><span class="pre">&quot;best-effort&quot;</span></code>: a point the
-backend refuses is returned with its best available value, status
-<code class="docutils literal notranslate"><span class="pre">&quot;best-effort&quot;</span></code>, its refusal and an uncertainty; <code class="docutils literal notranslate"><span class="pre">&quot;return&quot;</span></code>: a failed point
-is <code class="docutils literal notranslate"><span class="pre">None</span></code> with its reason; <code class="docutils literal notranslate"><span class="pre">&quot;raise&quot;</span></code>: <code class="docutils literal notranslate"><span class="pre">EvaluationError</span></code> at the first such
-point) and <code class="docutils literal notranslate"><span class="pre">lane_rescue</span></code> (default <code class="docutils literal notranslate"><span class="pre">True</span></code>: a reduction lane the backend
-refuses is reduced again in double-double, then at 500 digits; see
-<a class="reference internal" href="python-api.html#lane-rescue-of-refused-reduction-lanes"><span class="std std-ref">Lane rescue</span></a>).
-<code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> also takes <code class="docutils literal notranslate"><span class="pre">threads=</span></code> (the native threads of the load and of
-every evaluation) and <code class="docutils literal notranslate"><span class="pre">options=</span></code> (a runtime-options TOML; see
-<a class="reference internal" href="configuration.html#runtime-options"><span class="std std-ref">Runtime options</span></a>). Declared colour and spin correlations are served by
-<code class="docutils literal notranslate"><span class="pre">evaluate_correlated</span></code> and <code class="docutils literal notranslate"><span class="pre">evaluate_correlated_many</span></code>, per-helicity and
-per-colour components by <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code>, with the same options. See
-<a class="reference internal" href="configuration.html#the-v2-loop-engine"><span class="std std-ref">The v2 loop engine</span></a> for the generation
-and evaluation settings.</p>
-</section>
-<section id="shared-handle-state">
-<h3>Shared handle state<a class="headerlink" href="#shared-handle-state" title="Link to this heading">¶</a></h3>
-<p>Parameter and warning state belongs to one runtime handle. Do not invoke the
-same mutable handle concurrently. Independent handles may execute on separate
-threads.</p>
-<p>Artifacts are trusted executable inputs. Generate them yourself or obtain
-them through a trusted channel; content hashes establish internal consistency,
-not publisher identity. See <a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Artifacts and Portability</span></a> for the fast load
-boundary and optional explicit checksum audit.</p>
-</section>
-</section>
-<section id="related-pages">
-<h2>Related pages<a class="headerlink" href="#related-pages" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="quick-start.html"><span class="std std-doc">Quick Start</span></a> — generate and evaluate the primary example.</p></li>
-<li><p><a class="reference internal" href="python-api.html"><span class="std std-doc">Python API</span></a> — typed generation, model, and benchmark interfaces.</p></li>
-<li><p><a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a> — C11, C++17, Fortran 2008, and Rust 2021.</p></li>
-<li><p><a class="reference internal" href="lc-workloads-and-execution-modes.html"><span class="std std-doc">LC workloads and execution modes</span></a> — LC
-call shapes and the OTF warm-state lifecycle.</p></li>
-<li><p><a class="reference internal" href="troubleshooting.html"><span class="std std-doc">Troubleshooting</span></a> — missing artifacts, target mismatches, and stale source
-environments.</p></li>
+<li><p>Model parameters, couplings and constants such as $<span class="math notranslate nohighlight">\(\pi\)</span>$ are evaluated
+again in that precision, and so are the color weights.</p></li>
+<li><p>Inputs given as binary64 numbers gain no information from a higher
+precision; give <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> momenta to keep more digits.</p></li>
+<li><p>Above binary64, the point is first moved onto exact momentum conservation
+and onto the mass shells in the working precision
+(<a class="reference internal" href="one-loop-stability.html#kinematics-improvement"><span class="std std-ref">Kinematics improvement</span></a>);
+<code class="docutils literal notranslate"><span class="pre">runtime.take_warnings()</span></code> returns the record of the last such call.</p></li>
+<li><p>The exact evaluators use Symbolica
+(<a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and licensing</span></a>).</p></li>
+<li><p>On-the-fly artifacts evaluate in binary64 only, and the C, C++, Fortran and
+Rust interfaces evaluate tree-level processes in binary64.</p></li>
+</ul>
+<p>One-loop artifacts choose their arithmetic with <code class="docutils literal notranslate"><span class="pre">arithmetic=</span></code>, binary64,
+double-double or arbitrary precision
+(<a class="reference internal" href="one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a>).</p>
+</section>
+<section id="one-loop-artifacts">
+<h2>One-loop artifacts<a class="headerlink" href="#one-loop-artifacts" title="Link to this heading">¶</a></h2>
+<p>A one-loop or loop-induced artifact loads with the same <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> and
+takes the same momenta, process names, parameters and, at LC, the same
+selectors. Its <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> also needs the squared renormalization scale
+$<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$ (<code class="docutils literal notranslate"><span class="pre">mu_r2=</span></code>) and returns Laurent coefficients per squared coupling
+order. <a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a> explains these results and
+<a class="reference internal" href="one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a> their accuracy.</p>
+</section>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>Do not call one runtime from several threads at once: it keeps its
+parameters and warnings. Separate runtimes can run on separate threads.</p></li>
+<li><p>Color flows are selected at LC only; NLC, full and strict accuracies and
+loop-induced processes select helicities only.</p></li>
+<li><p>Per-point selection applies to <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>; <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> and
+<code class="docutils literal notranslate"><span class="pre">evaluate_orders</span></code> take batch-global selectors only, and eager artifacts do
+not split by order.</p></li>
+<li><p>Artifacts contain executable code: load only artifacts you generated or
+received through a trusted channel
+(<a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a>).</p></li>
+</ul>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>: the color accuracies and the LC flow layouts.</p></li>
+<li><p><a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a>: on-the-fly warm-up and caches.</p></li>
+<li><p><a class="reference internal" href="python-api.html"><span class="std std-doc">Python</span></a>: the rest of the Python interface.</p></li>
+<li><p><a class="reference internal" href="native-apis.html"><span class="std std-doc">C, C++, Fortran and Rust</span></a>: the same evaluation from native code.</p></li>
+<li><p><a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>: time an evaluation.</p></li>
 </ul>
 </section>
 </section>
@@ -1455,23 +1129,23 @@ environments.</p></li>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="native-apis.html">
+          <a class="next-page" href="correlations.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Native APIs</div>
+                <div class="title">Spin and color correlations</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="python-api.html">
+          <a class="prev-page" href="generation-modes-and-evaluators.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Python API</div>
+                <div class="title">Execution modes and backends</div>
                 
               </div>
             </a>
@@ -1505,29 +1179,24 @@ environments.</p></li>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">Runtime and Selectors</a><ul>
+<li><a class="reference internal" href="#">Evaluating matrix elements</a><ul>
 <li><a class="reference internal" href="#inspect-before-loading">Inspect before loading</a></li>
 <li><a class="reference internal" href="#load-a-process-from-python">Load a process from Python</a></li>
-<li><a class="reference internal" href="#process-expressions-and-automatic-permutations">Process expressions and automatic permutations</a></li>
 <li><a class="reference internal" href="#momenta">Momenta</a></li>
-<li><a class="reference internal" href="#model-parameters">Model parameters</a></li>
+<li><a class="reference internal" href="#what-a-value-contains">What a value contains</a></li>
 <li><a class="reference internal" href="#total-and-resolved-evaluation">Total and resolved evaluation</a></li>
 <li><a class="reference internal" href="#batch-global-selectors">Batch-global selectors</a></li>
-<li><a class="reference internal" href="#stay-on-the-generated-lc-layout-s-optimized-workload">Stay on the generated LC layout’s optimized workload</a><ul>
-<li><a class="reference internal" href="#omitted-selectors-and-requesting-every-entry">Omitted selectors and requesting every entry</a></li>
-</ul>
-</li>
+<li><a class="reference internal" href="#stay-on-the-generated-lc-layout-s-optimized-workload">Stay on the generated LC layout’s optimized workload</a></li>
 <li><a class="reference internal" href="#one-selector-per-point">One selector per point</a></li>
-<li><a class="reference internal" href="#explicit-otf-warm-up">Explicit OTF warm-up</a></li>
-<li><a class="reference internal" href="#saving-an-otf-warm-cache">Saving an OTF warm cache</a></li>
-<li><a class="reference internal" href="#precision">Precision</a></li>
-<li><a class="reference internal" href="#profiling-one-runtime">Profiling one runtime</a></li>
-<li><a class="reference internal" href="#handle-ownership-and-warnings">Handle ownership and warnings</a><ul>
-<li><a class="reference internal" href="#virtual-one-loop-artifacts">Virtual (one-loop) artifacts</a></li>
-<li><a class="reference internal" href="#shared-handle-state">Shared handle state</a></li>
+<li><a class="reference internal" href="#split-totals-by-squared-coupling-order">Split totals by squared coupling order</a></li>
+<li><a class="reference internal" href="#model-parameters">Model parameters</a><ul>
+<li><a class="reference internal" href="#parameter-changes-an-artifact-refuses">Parameter changes an artifact refuses</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#related-pages">Related pages</a></li>
+<li><a class="reference internal" href="#precision">Precision</a></li>
+<li><a class="reference internal" href="#one-loop-artifacts">One-loop artifacts</a></li>
+<li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
 </ul>
@@ -1543,5 +1212,7 @@ environments.</p></li>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

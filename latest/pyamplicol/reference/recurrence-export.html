@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Tree-level spin and colour correlations" href="../correlators.html"><link rel="prev" title="UMAMI and MadSpace" href="../user/umami-api.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Glossary" href="glossary.html"><link rel="prev" title="Refusals and errors" href="refusals-and-errors.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/reference/recurrence-export.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Resolved recurrence export - MadGraph7 0.4.0 documentation</title>
+        <title>Recurrence export format - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="../user/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" checked="" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="index.html">Reference</a><input aria-label="Toggle navigation of Reference" checked="" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../user/configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,320 +754,922 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="resolved-recurrence-export">
-<h1>Resolved recurrence export<a class="headerlink" href="#resolved-recurrence-export" title="Link to this heading">¶</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">export-recurrence</span> <span class="pre">LC_DIR</span> <span class="pre">-o</span> <span class="pre">capture.json</span></code> exports the portable
-batched f64 program of an LC recurrence artifact. It does not evaluate a
-phase-space point. By default the command exports every stored process,
-alias, and process-group member, with every public colour flow. Select subsets
-with repeated <code class="docutils literal notranslate"><span class="pre">--process</span> <span class="pre">ID</span></code> or <code class="docutils literal notranslate"><span class="pre">--color-flow</span> <span class="pre">ID</span></code> options. Colour-flow IDs are
-per process (they name leg permutations of that process), and <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code>
-applies to every selected process: on a multi-process artifact, combine it with
-<code class="docutils literal notranslate"><span class="pre">--process</span></code>. An ID that a selected process lacks is refused with an error that
-names the process and lists its flow IDs.</p>
-<p>The CLI writes compact JSON by default. <code class="docutils literal notranslate"><span class="pre">--indent</span> <span class="pre">2</span></code> enables readable output
-for inspection. Schema 2 replaces schema 1 directly: consumers should update
-their reader instead of treating the two layouts as interchangeable.</p>
-<p>Use <code class="docutils literal notranslate"><span class="pre">--model-parameters</span> <span class="pre">parameters.json</span></code> to supply the same JSON parameter
-mapping accepted by <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code>. Resolution happens after these values are
-applied. In Python, <code class="docutils literal notranslate"><span class="pre">runtime.export_recurrence(color_flows=None)</span></code> returns a
-dictionary for the selected process. Rust callers use
-<code class="docutils literal notranslate"><span class="pre">NativeRuntime::export_recurrence(colours)</span></code> or <code class="docutils literal notranslate"><span class="pre">export_recurrence_json(colours)</span></code>.
-The API is available in ordinary builds; no capture feature, environment
-variable, or recording session is needed.</p>
-<p>The supported executor set is the portable JIT backend and Rusticol’s built-in
-intrinsics. A native C++/assembly executor has no stored portable operation
-stream and is rejected with a request to regenerate using JIT. Contracted
-colour, loop, and non-recurrence execution modes are outside this format.</p>
+<section class="tex2jax_ignore mathjax_ignore" id="recurrence-export-format">
+<h1>Recurrence export format<a class="headerlink" href="#recurrence-export-format" title="Link to this heading">¶</a></h1>
+<p>{: .no_toc }</p>
+<p>This page specifies the JSON file in which pyAmpliCol exports the
+leading-color (LC) recurrence programs of an artifact, so that you can
+evaluate the matrix element in your own code, for example on a GPU, and get
+the same binary64 bits as pyAmpliCol.</p>
+<ol class="arabic simple">
+<li><p>TOC
+{:toc}</p></li>
+</ol>
+<section id="export-a-process">
+<h2>Export a process<a class="headerlink" href="#export-a-process" title="Link to this heading">¶</a></h2>
+<p>The export reads a leading-color artifact (the generated process directory)
+in the recurrence execution mode, generated with the JIT backend. One command
+writes every process, alias, group member and color flow of the artifact to
+one file:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--color-accuracy<span class="w"> </span>lc
+pyamplicol<span class="w"> </span>export-recurrence<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>-o<span class="w"> </span>uu_gg.json
+</pre></div>
+</div>
+<p>Its options (selecting processes and color flows, changing model parameters,
+adding reference values, indenting) are listed under
+<a class="reference internal" href="command-line.html#export-recurrence"><span class="std std-ref">export-recurrence</span></a> on the command-line
+reference. In Python, a loaded runtime returns the same document for its own
+process as a dictionary:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg&quot;</span><span class="p">)</span>
+<span class="n">export</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">export_recurrence</span><span class="p">()</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">export</span><span class="p">[</span><span class="s2">&quot;schema_version&quot;</span><span class="p">],</span> <span class="p">[</span><span class="n">p</span><span class="p">[</span><span class="s2">&quot;colour_id&quot;</span><span class="p">]</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">export</span><span class="p">[</span><span class="s2">&quot;programs&quot;</span><span class="p">]])</span>
+<span class="c1"># 2 [&#39;flow:2,3,4,1&#39;, &#39;flow:2,4,3,1&#39;]</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">runtime.export_recurrence(color_flows=...,</span> <span class="pre">reference_momenta=...)</span></code> selects
+color flows and adds <a class="reference internal" href="#optional-reference-values">reference values</a>. Rust
+code calls <code class="docutils literal notranslate"><span class="pre">NativeRuntime::export_recurrence</span></code> or <code class="docutils literal notranslate"><span class="pre">export_recurrence_json</span></code>.
+The export evaluates no phase-space point unless you ask for reference
+values, and it is the same before and after evaluations: the number of
+points and the batch size do not change the program.</p>
+</section>
+<section id="the-file-at-a-glance">
+<h2>The file at a glance<a class="headerlink" href="#the-file-at-a-glance" title="Link to this heading">¶</a></h2>
+<p>One file holds a header, the model parameters, one program per process and
+color flow, and the compiled kernels the programs call:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>export
+├── schema_version, execution_semantics, rusticol_version, artifact_id
+├── parameters[]          {name, value}
+├── programs[]            one per process and color flow
+│   ├── process_key, process, colour_id, legs, caller_legs, crossing
+│   ├── momentum_forms[]  signed sums of leg momenta
+│   ├── currents[], current_component_count, amplitude_count
+│   ├── helicity_outputs[]
+│   ├── body[]            the instructions, shared by every run
+│   ├── kernel_bindings[]
+│   ├── runs[]            {sources[], reduction[]}
+│   ├── group_factor, alpha_s
+│   └── reference_values  only when requested
+└── kernels[]             {sha256, application_base64}
+</pre></div>
+</div>
+<p>An evaluator reads the header and decodes the kernels once, then for each
+program computes the momentum forms, executes the body once per run, adds
+each run’s reduction into the helicity outputs, and applies the group factor.</p>
+</section>
 <section id="identity-and-numbers">
 <h2>Identity and numbers<a class="headerlink" href="#identity-and-numbers" title="Link to this heading">¶</a></h2>
-<p>Consumers must check <code class="docutils literal notranslate"><span class="pre">schema_version</span></code> (currently <code class="docutils literal notranslate"><span class="pre">2</span></code>) and
-<code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code> before interpreting instructions. <code class="docutils literal notranslate"><span class="pre">rusticol_version</span></code>
-identifies the producer. <code class="docutils literal notranslate"><span class="pre">artifact_id</span></code> is the original artifact identity.
-<code class="docutils literal notranslate"><span class="pre">parameters</span></code> records the model values used to resolve the programs. Complex
-numbers are objects with <code class="docutils literal notranslate"><span class="pre">re</span></code> and <code class="docutils literal notranslate"><span class="pre">im</span></code> f64 values. A reader must preserve f64
-round trips, including signed zero. Every number is finite: JSON has no NaN or
-infinity, so an export whose resolved values include one (for example from a
-model parameter) is refused with an error that names the quantity, such as a
-parameter or a program’s <code class="docutils literal notranslate"><span class="pre">body[12].factor.re</span></code>.</p>
-<p><code class="docutils literal notranslate"><span class="pre">kernels</span></code> contains each referenced saved <code class="docutils literal notranslate"><span class="pre">.plane.symjit</span></code> application, deduplicated
-by its <code class="docutils literal notranslate"><span class="pre">sha256</span></code>. <code class="docutils literal notranslate"><span class="pre">application_base64</span></code> contains the original saved application
-encoded with standard padded base64, without recompilation or transformation.
-Decode it to obtain a binary <code class="docutils literal notranslate"><span class="pre">.plane.symjit</span></code> file. The saved application’s
-operations, including its FMA operations, determine kernel arithmetic.</p>
-</section>
-<section id="programs-and-storage">
-<h2>Programs and storage<a class="headerlink" href="#programs-and-storage" title="Link to this heading">¶</a></h2>
-<p>Each element of <code class="docutils literal notranslate"><span class="pre">programs</span></code> identifies a <code class="docutils literal notranslate"><span class="pre">process_key</span></code> and <code class="docutils literal notranslate"><span class="pre">colour_id</span></code>. It also
-records the process expression, its representative, <code class="docutils literal notranslate"><span class="pre">legs</span></code> in program leg
-order, and <code class="docutils literal notranslate"><span class="pre">caller_legs</span></code> in caller leg order. Each leg has <code class="docutils literal notranslate"><span class="pre">pdg</span></code>, <code class="docutils literal notranslate"><span class="pre">name</span></code>, and
-<code class="docutils literal notranslate"><span class="pre">role</span></code> (<code class="docutils literal notranslate"><span class="pre">initial</span></code> or <code class="docutils literal notranslate"><span class="pre">final</span></code>). <code class="docutils literal notranslate"><span class="pre">external_count</span></code> gives the leg count. All array
-indices and leg indices are zero based.</p>
-<p>The CLI emits a full program for each needed representative. An alias or
-process-group member instead has <code class="docutils literal notranslate"><span class="pre">program_reference</span></code>, an object with the
-representative program’s <code class="docutils literal notranslate"><span class="pre">process_key</span></code> and <code class="docutils literal notranslate"><span class="pre">colour_id</span></code>. Its own identity,
-caller legs, crossing, group factor, and helicity output descriptors remain
-on that entry. Resolve the reference to obtain the body, momentum forms,
-storage layout, kernel bindings, and reductions; use the member entry’s
-crossing and group factor and label outputs with its helicity descriptors.
-These replace the representative’s corresponding fields. Referenced
-representatives are included even when <code class="docutils literal notranslate"><span class="pre">--process</span></code> selects only a member.
-The Python and Rust per-runtime APIs return a full selected-process program.</p>
-<p><code class="docutils literal notranslate"><span class="pre">crossing</span></code>, when present, maps every <code class="docutils literal notranslate"><span class="pre">program_leg</span></code> to a <code class="docutils literal notranslate"><span class="pre">caller_leg</span></code> and a
-momentum <code class="docutils literal notranslate"><span class="pre">sign</span></code>. Apply it before constructing momentum forms. The forms
-already incorporate the selected flow’s replay permutation. Every form is an
-ordered list of <code class="docutils literal notranslate"><span class="pre">(leg,</span> <span class="pre">coefficient)</span></code> terms. Evaluate each Lorentz component
-from positive zero, preserving term order.</p>
-<p><code class="docutils literal notranslate"><span class="pre">currents</span></code> describes semantic currents, their physical component range,
-component count, initial state, and lifetime. Physical ranges can overlap
-because the scheduler reuses storage after a current’s last use. Instructions
-address physical complex component offsets, not semantic current IDs. Allocate
-<code class="docutils literal notranslate"><span class="pre">current_component_count</span></code> complex components and <code class="docutils literal notranslate"><span class="pre">amplitude_count</span></code> complex
-amplitudes for a run. <code class="docutils literal notranslate"><span class="pre">current_component_count</span></code> includes the fanout scratch
-suffix. Those temporary components are absent from <code class="docutils literal notranslate"><span class="pre">currents</span></code>; vertices or
-kernels write them and subsequent scatters read them. The body explicitly
-clears live destinations before accumulating into them. <code class="docutils literal notranslate"><span class="pre">physical_type</span></code> is
-null when the stored binding does
-not identify it; the component count and instruction operands remain
-authoritative.</p>
-<p><code class="docutils literal notranslate"><span class="pre">first_use</span></code> and <code class="docutils literal notranslate"><span class="pre">last_use</span></code> are inclusive dependency-stage events. Sources
-start at zero; a current supported on <code class="docutils literal notranslate"><span class="pre">k</span></code> external legs starts at <code class="docutils literal notranslate"><span class="pre">k</span> <span class="pre">-</span> <span class="pre">1</span></code>.
-Its last use is the latest child stage that reads it, or the final closure
-event, one past the largest current stage. These values describe the stored
-plan’s conservative liveness; they do not index plan rows or exported body
-instructions, and fanout expansion does not renumber them.</p>
-<p><code class="docutils literal notranslate"><span class="pre">scales</span></code> and <code class="docutils literal notranslate"><span class="pre">factors</span></code> contain resolved complex values. Instruction operands
-also carry their resolved values, so a consumer never evaluates a model
-expression. <code class="docutils literal notranslate"><span class="pre">alpha_s</span></code> identifies the strong-coupling parameter and its value
-when known. The name comes from the model’s explicit alpha_s declaration,
-its external SLHA <code class="docutils literal notranslate"><span class="pre">SMINPUTS[3]</span></code> parameter, or provider metadata, when that
-names a parameter of the runtime. Otherwise, a runtime that defines
-<code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> names it: the built-in models, compiled or
-not, apply <code class="docutils literal notranslate"><span class="pre">(4</span> <span class="pre">pi</span> <span class="pre">alpha_s)^p</span></code> through that parameter’s normalization, which is
-part of every reduction <code class="docutils literal notranslate"><span class="pre">weight</span></code>. <code class="docutils literal notranslate"><span class="pre">squared_amplitude_power</span></code> is
-present for a homogeneous QCD order; null means no single exponent was
-established. The parameter’s name and value remain available in that case.</p>
-</section>
-<section id="runs-and-instructions">
-<h2>Runs and instructions<a class="headerlink" href="#runs-and-instructions" title="Link to this heading">¶</a></h2>
-<p>Initialize every helicity output to positive zero. <code class="docutils literal notranslate"><span class="pre">body</span></code> is stored once per
-program. For each entry of <code class="docutils literal notranslate"><span class="pre">runs</span></code>, execute that body, using the run’s <code class="docutils literal notranslate"><span class="pre">sources</span></code>
-table, then execute its <code class="docutils literal notranslate"><span class="pre">reduction</span></code>. A <code class="docutils literal notranslate"><span class="pre">source</span></code> instruction’s <code class="docutils literal notranslate"><span class="pre">source</span></code> index
-selects a complete source descriptor from that run’s table. Only the source
-variants and reductions vary between union runs.</p>
-<p>Runs may reuse one arena and execute in sequence: the exported clears and
-initializing writes establish every component that a run reads. A consumer
-may concatenate the runs into one execution stream while preserving their
-order and source-table selections. Outputs are in <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code> order;
-each descriptor includes the stable helicity ID and every external leg’s
-helicity. Structural zeros
-remain in this axis even when they require no instructions.</p>
+<p>The top-level object has these fields.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Instruction</p></th>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">schema_version</span></code></p></td>
+<td><p>integer</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">2</span></code> for the layout on this page; check it before reading further</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code></p></td>
+<td><p>string</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&quot;rusticol-batched-f64-v1&quot;</span></code>: the arithmetic contract of <a class="reference internal" href="#arithmetic-order">Arithmetic order</a>; check it too</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">rusticol_version</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the version of Rusticol, the Rust runtime of pyAmpliCol, that wrote the file</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">artifact_id</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the identity of the exported artifact</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parameters</span></code></p></td>
+<td><p>array of <code class="docutils literal notranslate"><span class="pre">{name,</span> <span class="pre">value}</span></code></p></td>
+<td><p>the model parameters at which every value of the file was resolved; <code class="docutils literal notranslate"><span class="pre">value</span></code> is complex</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">programs</span></code></p></td>
+<td><p>array</p></td>
+<td><p>the programs, described below</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">kernels</span></code></p></td>
+<td><p>array of <code class="docutils literal notranslate"><span class="pre">{sha256,</span> <span class="pre">application_base64}</span></code></p></td>
+<td><p>each compiled kernel a program calls, once</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Numbers follow four rules:</p>
+<ul class="simple">
+<li><p>A complex number is an object <code class="docutils literal notranslate"><span class="pre">{&quot;re&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;im&quot;:</span> <span class="pre">...}</span></code> of two binary64
+values.</p></li>
+<li><p>Read every number so that it round-trips to the same binary64 value,
+signed zero included.</p></li>
+<li><p>Every number is finite. An export whose resolved values contain an
+infinity or a NaN (for example from a model parameter) is refused, and the
+error names the quantity, such as <code class="docutils literal notranslate"><span class="pre">body[12].factor.re</span></code> of a program.</p></li>
+<li><p>Every index (legs, components, amplitudes, forms, sources, bindings,
+outputs) starts at 0.</p></li>
+</ul>
+<p>A kernel is a saved <a class="reference external" href="https://github.com/siravan/symjit">SymJIT</a> application:
+<code class="docutils literal notranslate"><span class="pre">application_base64</span></code> is the unmodified <code class="docutils literal notranslate"><span class="pre">.plane.symjit</span></code> file in standard
+padded base64, and <code class="docutils literal notranslate"><span class="pre">sha256</span></code> is its hash. Its own operations, including its
+fused multiply-adds, define its arithmetic. A program calls a kernel for a
+vertex or propagator that has no named Rusticol formula. A file whose
+programs need none, as in the <a class="reference internal" href="#worked-example">worked example</a>, has an empty
+<code class="docutils literal notranslate"><span class="pre">kernels</span></code> array.</p>
+</section>
+<section id="programs-and-storage">
+<h2>Programs and storage<a class="headerlink" href="#programs-and-storage" title="Link to this heading">¶</a></h2>
+<p>Each element of <code class="docutils literal notranslate"><span class="pre">programs</span></code> is one color flow of one process.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">process_key</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the process ID in the artifact</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">process</span></code></p></td>
+<td><p>string</p></td>
+<td><p>its expression, such as <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">colour_id</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the stable color-flow ID, such as <code class="docutils literal notranslate"><span class="pre">flow:2,3,4,1</span></code>; IDs are per process</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">representative_process_key</span></code>, <code class="docutils literal notranslate"><span class="pre">representative_colour_id</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the stored program that implements this entry; equal to the entry’s own for a stored program</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">external_count</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the number of legs</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">legs</span></code></p></td>
+<td><p>array of leg</p></td>
+<td><p>the legs in program order; the momentum forms refer to these</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">caller_legs</span></code></p></td>
+<td><p>array of leg</p></td>
+<td><p>the legs in the order of the momenta you pass</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">crossing</span></code></p></td>
+<td><p>array or null</p></td>
+<td><p>maps program legs to caller legs; null when the two orders agree</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">momentum_forms</span></code></p></td>
+<td><p>array of arrays of <code class="docutils literal notranslate"><span class="pre">{leg,</span> <span class="pre">coefficient}</span></code></p></td>
+<td><p>the momenta the program uses, as signed sums of leg momenta</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">currents</span></code></p></td>
+<td><p>array</p></td>
+<td><p>the currents and where they live in the arena (informative)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">current_component_count</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the size of the current arena, in complex components</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">amplitude_count</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the number of complex amplitudes</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">scales</span></code>, <code class="docutils literal notranslate"><span class="pre">factors</span></code></p></td>
+<td><p>arrays of complex</p></td>
+<td><p>the resolved parameter values and constant factors of the program (informative: every instruction carries its own values)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code></p></td>
+<td><p>array of <code class="docutils literal notranslate"><span class="pre">{id,</span> <span class="pre">helicities}</span></code></p></td>
+<td><p>the output axis: a stable ID such as <code class="docutils literal notranslate"><span class="pre">h:-1,+1,-1,+1</span></code> and the helicity of every leg</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">body</span></code></p></td>
+<td><p>array of instructions</p></td>
+<td><p>executed once per run</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kernel_bindings</span></code></p></td>
+<td><p>array</p></td>
+<td><p>how kernel rows feed and read the kernels</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">runs</span></code></p></td>
+<td><p>array of <code class="docutils literal notranslate"><span class="pre">{sources,</span> <span class="pre">reduction}</span></code></p></td>
+<td><p>one execution of the body each</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">group_factor</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">{numerator,</span> <span class="pre">denominator}</span></code></p></td>
+<td><p>an exact rational factor of a process-group member, applied at the end</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">alpha_s</span></code></p></td>
+<td><p>object or null</p></td>
+<td><p>the strong coupling, see <a class="reference internal" href="#couplings-and-model-parameters">Couplings and model parameters</a></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">reference_values</span></code></p></td>
+<td><p>object, optional</p></td>
+<td><p>values of the runtime at given points, see <a class="reference internal" href="#optional-reference-values">Optional reference values</a></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A leg is <code class="docutils literal notranslate"><span class="pre">{pdg,</span> <span class="pre">name,</span> <span class="pre">role}</span></code>: its PDG code, its particle name and <code class="docutils literal notranslate"><span class="pre">&quot;initial&quot;</span></code>
+or <code class="docutils literal notranslate"><span class="pre">&quot;final&quot;</span></code>.</p>
+<p><strong>Aliases and group members.</strong> The command writes a full program only for
+each stored representative. An alias or a process-group member gets a short
+entry: its own <code class="docutils literal notranslate"><span class="pre">process_key</span></code>, <code class="docutils literal notranslate"><span class="pre">process</span></code>, <code class="docutils literal notranslate"><span class="pre">colour_id</span></code>, the two
+<code class="docutils literal notranslate"><span class="pre">representative_</span></code> fields, <code class="docutils literal notranslate"><span class="pre">caller_legs</span></code>, <code class="docutils literal notranslate"><span class="pre">crossing</span></code>, <code class="docutils literal notranslate"><span class="pre">group_factor</span></code>,
+<code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code> and, if requested, <code class="docutils literal notranslate"><span class="pre">reference_values</span></code>, plus
+<code class="docutils literal notranslate"><span class="pre">program_reference</span></code>, an object <code class="docutils literal notranslate"><span class="pre">{process_key,</span> <span class="pre">colour_id}</span></code> naming the full
+program. Take every other field from that program, and keep the entry’s own
+crossing, group factor and helicity outputs. A representative is included
+even when <code class="docutils literal notranslate"><span class="pre">--process</span></code> selects only a member. The Python call returns full
+programs.</p>
+<p><strong>Crossing.</strong> Each element of <code class="docutils literal notranslate"><span class="pre">crossing</span></code> is
+<code class="docutils literal notranslate"><span class="pre">{program_leg,</span> <span class="pre">caller_leg,</span> <span class="pre">sign}</span></code>: the momentum of program leg $<span class="math notranslate nohighlight">\(\ell\)</span><span class="math notranslate nohighlight">\( is
+`sign` times the momentum of caller leg `caller_leg`. Apply it before the
+momentum forms. Momenta follow the usual convention: GeV,
+`[E, px, py, pz]` per leg, metric \)</span><span class="math notranslate nohighlight">\((+,-,-,-)\)</span>$.</p>
+<p><strong>Momentum forms.</strong> A form is an ordered list of terms <code class="docutils literal notranslate"><span class="pre">{leg,</span> <span class="pre">coefficient}</span></code>
+referring to program legs. The forms treat every leg as outgoing: an incoming
+leg enters with coefficient $<span class="math notranslate nohighlight">\(-1\)</span>$, so the source of an incoming leg reads a
+momentum of negative energy. The forms already include the leg permutation
+of the selected color flow.</p>
+<p><strong>Currents.</strong> The arena holds <code class="docutils literal notranslate"><span class="pre">current_component_count</span></code> complex components
+and <code class="docutils literal notranslate"><span class="pre">amplitude_count</span></code> complex amplitudes. Instructions address components by
+their offset in the arena, not by current. The scheduler reuses storage after
+a current’s last use, so the ranges of different currents can overlap. The
+arena also holds scratch components at its end, which appear in no entry of
+<code class="docutils literal notranslate"><span class="pre">currents</span></code>. The entries describe the plan and are not needed to evaluate it.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">semantic_id</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the current’s identity in the plan</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code></p></td>
+<td><p>integers</p></td>
+<td><p>its first component in the arena and its number of components</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">physical_type</span></code></p></td>
+<td><p>string or null</p></td>
+<td><p>the source family for a source current; null when the stored plan does not name it</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">initial_state</span></code></p></td>
+<td><p>string</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&quot;source&quot;</span></code> (written by a source), <code class="docutils literal notranslate"><span class="pre">&quot;zero&quot;</span></code> (a <code class="docutils literal notranslate"><span class="pre">clear</span></code> covers it) or <code class="docutils literal notranslate"><span class="pre">&quot;first_instruction&quot;</span></code> (its first write sets it)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stage</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>its dependency stage: 0 for a source, $<span class="math notranslate nohighlight">\(k - 1\)</span><span class="math notranslate nohighlight">\( for a current built from \)</span><span class="math notranslate nohighlight">\(k\)</span>$ external legs</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_use</span></code>, <code class="docutils literal notranslate"><span class="pre">last_use</span></code></p></td>
+<td><p>integers</p></td>
+<td><p>the first and last dependency stage at which it is live, inclusive; the final closure counts as one stage past the largest</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="runs-and-instructions">
+<h2>Runs and instructions<a class="headerlink" href="#runs-and-instructions" title="Link to this heading">¶</a></h2>
+<p>The body is stored once per program; each element of <code class="docutils literal notranslate"><span class="pre">runs</span></code> executes it with
+its own sources and then adds its own reduction terms. A program that
+replays one color flow has one run; a program that evaluates all flows in
+one pass has one run per computed helicity configuration. Runs may share one arena
+and execute in sequence, or be concatenated into one stream in their order:
+the clears and initializing writes of the body define everything a run
+reads.</p>
+<section id="sources">
+<h3>Sources<a class="headerlink" href="#sources" title="Link to this heading">¶</a></h3>
+<p>A <code class="docutils literal notranslate"><span class="pre">source</span></code> instruction names an element of its run’s <code class="docutils literal notranslate"><span class="pre">sources</span></code> by index.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code></p></td>
+<td><p>integers</p></td>
+<td><p>where the wavefunction is written</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">family</span></code></p></td>
+<td><p>string</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&quot;scalar&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;weyl&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;dirac&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;vector&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;spin2&quot;</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">orientation</span></code></p></td>
+<td><p>string</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&quot;particle&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;antiparticle&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;self_conjugate&quot;</span></code>, of the outgoing leg</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">leg</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the program leg it represents (informative)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">momentum_form</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the form that gives its momentum</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">helicity</span></code>, <code class="docutils literal notranslate"><span class="pre">chirality</span></code></p></td>
+<td><p>integers</p></td>
+<td><p>already crossed</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mass</span></code></p></td>
+<td><p>complex</p></td>
+<td><p>the wavefunctions use <code class="docutils literal notranslate"><span class="pre">mass.re</span></code> only</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>complex</p></td>
+<td><p>multiplies every component</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">embedding</span></code></p></td>
+<td><p>array</p></td>
+<td><p>empty for an ordinary source; otherwise <code class="docutils literal notranslate"><span class="pre">{component,</span> <span class="pre">source_component,</span> <span class="pre">factor}</span></code> entries that place the wavefunction’s components</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The wavefunction is the versioned Rusticol formula of its family: a scalar is
+1; a Weyl source is the two-component massless spinor of an outgoing quark
+(<code class="docutils literal notranslate"><span class="pre">particle</span></code>) or antiquark (<code class="docutils literal notranslate"><span class="pre">antiparticle</span></code>); a Dirac source the four-component
+spinor of mass <code class="docutils literal notranslate"><span class="pre">mass.re</span></code>; a vector source the polarization vector of a
+massless or massive vector boson; a spin-2 source its polarization tensor.
+The formulas are in Rusticol’s
+<a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/wavefunctions.rs">wavefunction source</a>
+and their adapter in the
+<a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs">source executor</a>.</p>
+</section>
+<section id="instructions">
+<h3>Instructions<a class="headerlink" href="#instructions" title="Link to this heading">¶</a></h3>
+<p>Every instruction is an object with a <code class="docutils literal notranslate"><span class="pre">kind</span></code>. In the table, $<span class="math notranslate nohighlight">\(c_k\)</span><span class="math notranslate nohighlight">\( is
+component \)</span><span class="math notranslate nohighlight">\(k\)</span><span class="math notranslate nohighlight">\( of the current arena, \)</span><span class="math notranslate nohighlight">\(a_m\)</span><span class="math notranslate nohighlight">\( amplitude \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f\)</span>$ the
+instruction’s <code class="docutils literal notranslate"><span class="pre">factor</span></code>, and products are the complex products of
+<a class="reference internal" href="#arithmetic-order">Arithmetic order</a>. <code class="docutils literal notranslate"><span class="pre">mode</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;set&quot;</span></code> (overwrite) or
+<code class="docutils literal notranslate"><span class="pre">&quot;add&quot;</span></code> (accumulate).</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">kind</span></code></p></th>
+<th class="head"><p>Fields</p></th>
 <th class="head"><p>Operation</p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clear</span></code></p></td>
-<td><p>Write positive complex zero to the specified component range.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code></p></td>
+<td><p>write $<span class="math notranslate nohighlight">\(+0\)</span>$ to the components of the range</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clear_amplitude</span></code></p></td>
-<td><p>Write positive complex zero to the amplitude.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">amplitude</span></code></p></td>
+<td><p>write $<span class="math notranslate nohighlight">\(+0\)</span>$ to the amplitude</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
-<td><p>Read the indexed descriptor from the run’s <code class="docutils literal notranslate"><span class="pre">sources</span></code>, evaluate its wavefunction, then store with its factor and embedding.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
+<td><p>evaluate the indexed source of the run and write $<span class="math notranslate nohighlight">\(f \cdot \psi_k\)</span>$ to its components</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code></p></td>
-<td><p>Evaluate the named versioned intrinsic with its input currents and momenta, coupling, and factor. <code class="docutils literal notranslate"><span class="pre">mode</span></code> specifies set or add.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code>, <code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">left_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">right_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">coupling</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>evaluate the named vertex on the two parent currents and momentum forms, multiply by $<span class="math notranslate nohighlight">\(g \cdot f\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(g\)</span>$ the <code class="docutils literal notranslate"><span class="pre">coupling</span></code>, set or add</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">propagator</span></code></p></td>
-<td><p>Apply the named versioned propagator in place.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">propagator</span></code>, <code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">momentum_form</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>apply the named propagator in place, with $<span class="math notranslate nohighlight">\(f\)</span>$</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
-<td><p>Multiply each component in place by the given complex factor.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot c_k\)</span>$ in place</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">copy</span></code></p></td>
-<td><p>Multiply the source range by its factor and store in the destination range.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">source</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>write $<span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(s\)</span><span class="math notranslate nohighlight">\( the `source`, to the destination range; a zero factor writes \)</span><span class="math notranslate nohighlight">\(+0\)</span>$</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scatter</span></code></p></td>
-<td><p>Scale a fanout representative and set or add its result with the runtime’s specialized factor arithmetic.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">source</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>set or add the scaled scratch range, with the shortcuts of <a class="reference internal" href="#arithmetic-order">Arithmetic order</a></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">closure</span></code></p></td>
-<td><p>Accumulate the ordered component contraction into an amplitude.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">amplitude</span></code>, <code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">component_factors</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>add the component-wise product of two currents to the amplitude</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kernel</span></code></p></td>
-<td><p>Read the indexed shared binding, resolve its relative inputs and outputs against the row’s operands, evaluate the saved application, then apply its storage adapter.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">binding</span></code>, <code class="docutils literal notranslate"><span class="pre">destination</span></code>, <code class="docutils literal notranslate"><span class="pre">amplitude</span></code>, <code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">left_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">right_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p>evaluate a kernel through its binding, see <a class="reference internal" href="#kernel-bindings">Kernel bindings</a></p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Source families are <code class="docutils literal notranslate"><span class="pre">scalar</span></code>, <code class="docutils literal notranslate"><span class="pre">weyl</span></code>, <code class="docutils literal notranslate"><span class="pre">dirac</span></code>, <code class="docutils literal notranslate"><span class="pre">vector</span></code>, and <code class="docutils literal notranslate"><span class="pre">spin2</span></code>.
-Orientations are <code class="docutils literal notranslate"><span class="pre">particle</span></code>, <code class="docutils literal notranslate"><span class="pre">antiparticle</span></code>, and <code class="docutils literal notranslate"><span class="pre">self_conjugate</span></code>. Source
-helicity and chirality have already been crossed. Source formulas use
-<code class="docutils literal notranslate"><span class="pre">mass.re</span></code>; <code class="docutils literal notranslate"><span class="pre">mass.im</span></code> records the parameter’s imaginary component but is not
-used by these wavefunctions. A nonempty <code class="docutils literal notranslate"><span class="pre">embedding</span></code> scatters the source
-formula’s components into the arena; a null
-<code class="docutils literal notranslate"><span class="pre">source_component</span></code> writes positive zero. Its factors already include the
-crossing phase. Use the versioned Rusticol wavefunction formulas in
-<code class="docutils literal notranslate"><span class="pre">rust/crates/rusticol-core/src/wavefunctions.rs</span></code> and the source adapter
-<code class="docutils literal notranslate"><span class="pre">rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs</span></code>.</p>
-<p>Each program’s <code class="docutils literal notranslate"><span class="pre">kernel_bindings</span></code> stores every distinct binding once, including
-the saved application’s SHA-256, relative <code class="docutils literal notranslate"><span class="pre">inputs</span></code> and <code class="docutils literal notranslate"><span class="pre">outputs</span></code>, and <code class="docutils literal notranslate"><span class="pre">direct</span></code>.
-A kernel instruction names its <code class="docutils literal notranslate"><span class="pre">binding</span></code> ID and explicitly supplies
-<code class="docutils literal notranslate"><span class="pre">destination</span></code>, <code class="docutils literal notranslate"><span class="pre">amplitude</span></code>, <code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">left_momentum</span></code>,
-<code class="docutils literal notranslate"><span class="pre">right_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, and <code class="docutils literal notranslate"><span class="pre">factor</span></code>. <code class="docutils literal notranslate"><span class="pre">amplitude</span></code> distinguishes an amplitude
-destination from a current component base; null parents and momentum forms
-are absent operands.</p>
-<p>Binding inputs are in saved-application input order. A <code class="docutils literal notranslate"><span class="pre">parent</span></code> projection
-selects operand 0 (<code class="docutils literal notranslate"><span class="pre">left</span></code>) or 1 (<code class="docutils literal notranslate"><span class="pre">right</span></code>), plus a component offset and a real
-or imaginary plane. A <code class="docutils literal notranslate"><span class="pre">destination</span></code> projection selects a component offset
-from the row’s destination. <code class="docutils literal notranslate"><span class="pre">momentum</span></code> selects operand 0 or 1’s momentum
-form and a Lorentz component. <code class="docutils literal notranslate"><span class="pre">literal</span></code> holds a resolved real value; <code class="docutils literal notranslate"><span class="pre">factor</span></code>
-selects the real or imaginary part of the row factor. Outputs use relative
-current/amplitude projections in application output order. Snapshot inputs
-before writing aliased outputs.</p>
-<p>With <code class="docutils literal notranslate"><span class="pre">direct:</span> <span class="pre">true</span></code>, store the kernel’s outputs unscaled, whatever the row’s
-factor; <code class="docutils literal notranslate"><span class="pre">mode</span></code> still applies, setting or adding those outputs. Otherwise
-multiply each complex output by the factor before setting or adding it.
-This distinction matters even for unit factors because arithmetic on signed
-zeros can differ. Rusticol sets <code class="docutils literal notranslate"><span class="pre">direct</span></code> only on finalization rows whose
-factor is exactly <code class="docutils literal notranslate"><span class="pre">(1,</span> <span class="pre">+0)</span></code> and whose outputs overlap neither the inputs nor
-each other; such rows always use <code class="docutils literal notranslate"><span class="pre">mode:</span> <span class="pre">&quot;set&quot;</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code> and <code class="docutils literal notranslate"><span class="pre">current</span></code> are first components in the arena; a null
+operand is absent. The named vertices and propagators are versioned
+Rusticol formulas, listed in the
+<a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs">intrinsic executor</a>.
+A vertex computes its base result from the parents first and multiplies it by
+$<span class="math notranslate nohighlight">\(g \cdot f\)</span>$ afterwards. Fanout is explicit: a vertex or kernel writes its
+result into scratch components, and <code class="docutils literal notranslate"><span class="pre">scatter</span></code> instructions then distribute
+it.</p>
+</section>
+<section id="kernel-bindings">
+<h3>Kernel bindings<a class="headerlink" href="#kernel-bindings" title="Link to this heading">¶</a></h3>
+<p>Each program’s <code class="docutils literal notranslate"><span class="pre">kernel_bindings</span></code> stores every distinct binding once.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">id</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the binding a <code class="docutils literal notranslate"><span class="pre">kernel</span></code> instruction names</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sha256</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the kernel in <code class="docutils literal notranslate"><span class="pre">kernels</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">inputs</span></code></p></td>
+<td><p>array of projections</p></td>
+<td><p>the kernel’s real inputs, in the application’s input order</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">outputs</span></code></p></td>
+<td><p>array of projections</p></td>
+<td><p>where its real outputs go, in output order, real and imaginary part of each complex output in turn</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
+<td><p>boolean</p></td>
+<td><p>store the outputs unscaled</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A projection is relative to the operands of the <code class="docutils literal notranslate"><span class="pre">kernel</span></code> instruction that
+uses the binding. Its <code class="docutils literal notranslate"><span class="pre">kind</span></code> is one of:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">kind</span></code></p></th>
+<th class="head"><p>Fields</p></th>
+<th class="head"><p>Reads or writes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parent</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">parent</span></code> (0 or 1), <code class="docutils literal notranslate"><span class="pre">component</span></code>, <code class="docutils literal notranslate"><span class="pre">imaginary</span></code></p></td>
+<td><p>a component of <code class="docutils literal notranslate"><span class="pre">left</span></code> (0) or <code class="docutils literal notranslate"><span class="pre">right</span></code> (1), real or imaginary part</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">destination</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">component</span></code>, <code class="docutils literal notranslate"><span class="pre">imaginary</span></code>, <code class="docutils literal notranslate"><span class="pre">amplitude</span></code></p></td>
+<td><p>a component of <code class="docutils literal notranslate"><span class="pre">destination</span></code>: of the current arena, or of the amplitudes when <code class="docutils literal notranslate"><span class="pre">amplitude</span></code> is true</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">momentum</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">operand</span></code> (0 or 1), <code class="docutils literal notranslate"><span class="pre">component</span></code></p></td>
+<td><p>Lorentz component 0 to 3 of <code class="docutils literal notranslate"><span class="pre">left_momentum</span></code> or <code class="docutils literal notranslate"><span class="pre">right_momentum</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">literal</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">value</span></code></p></td>
+<td><p>a resolved real value</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">imaginary</span></code></p></td>
+<td><p>the real or imaginary part of the instruction’s <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>To execute a <code class="docutils literal notranslate"><span class="pre">kernel</span></code> instruction, read all inputs before writing any output
+(outputs may alias inputs), evaluate the application, and for each complex
+output $<span class="math notranslate nohighlight">\(o\)</span><span class="math notranslate nohighlight">\( write \)</span><span class="math notranslate nohighlight">\(o\)</span><span class="math notranslate nohighlight">\( (when `direct` is true) or \)</span><span class="math notranslate nohighlight">\(o \cdot f\)</span><span class="math notranslate nohighlight">\( (otherwise),
+set or added according to `mode`. The `amplitude` field of the instruction
+says whether `destination` is an amplitude or a current component. Rusticol
+sets `direct` only on finalization rows (those in the place of a propagator)
+whose factor is exactly \)</span><span class="math notranslate nohighlight">\((1, +0)\)</span>$ and whose outputs overlap neither the
+inputs nor each other; such rows use <code class="docutils literal notranslate"><span class="pre">&quot;set&quot;</span></code>.</p>
+</section>
+<section id="reduction">
+<h3>Reduction<a class="headerlink" href="#reduction" title="Link to this heading">¶</a></h3>
+<p>Each element of a run’s <code class="docutils literal notranslate"><span class="pre">reduction</span></code> adds one squared amplitude to one output.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">helicity_output</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the index in <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">amplitude</span></code></p></td>
+<td><p>integer</p></td>
+<td><p>the amplitude to square</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">amplitude_scale</span></code></p></td>
+<td><p>complex</p></td>
+<td><p>a phase or multiplicity of a replayed amplitude</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code></p></td>
+<td><p>boolean</p></td>
+<td><p>multiply by <code class="docutils literal notranslate"><span class="pre">amplitude_scale</span></code> first, even when it is $<span class="math notranslate nohighlight">\((1, 0)\)</span>$</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">weight</span></code></p></td>
+<td><p>binary64</p></td>
+<td><p>the term’s weight: the coefficients of the color flow and of the helicity configuration, the averages over initial spins and colors, the symmetry factor and, for built-in models, the coupling constants</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The terms keep the runtime’s order. Outputs without terms keep their initial
+zero: structural zeros stay on the helicity axis.</p>
+</section>
+</section>
+<section id="couplings-and-model-parameters">
+<h2>Couplings and model parameters<a class="headerlink" href="#couplings-and-model-parameters" title="Link to this heading">¶</a></h2>
+<p>Every value in the file is resolved at the model parameters listed in
+<code class="docutils literal notranslate"><span class="pre">parameters</span></code>: couplings, factors, masses and literals. An evaluator never
+evaluates a model expression. To export at other values, pass
+<code class="docutils literal notranslate"><span class="pre">--model-parameters</span> <span class="pre">FILE</span></code>, or load the runtime with <code class="docutils literal notranslate"><span class="pre">model_parameters=</span></code> (the
+same mapping as on
+<a class="reference internal" href="../user/runtime-and-selectors.html#model-parameters"><span class="std std-ref">Evaluating matrix elements</span></a>),
+and export again.</p>
+<p>Where the coupling constants sit depends on the model:</p>
+<ul class="simple">
+<li><p><strong>Built-in models</strong>: the vertex couplings are normalized constants without
+$<span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(e\)</span><span class="math notranslate nohighlight">\(. The coupling constants are in every reduction `weight`,
+which is proportional to \)</span><span class="math notranslate nohighlight">\(\alpha_s^{p}\,\alpha^{q}\)</span>$ through the parameters
+<code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> and <code class="docutils literal notranslate"><span class="pre">normalization.alpha_ew</span></code>; the body
+does not depend on them.</p></li>
+<li><p><strong>UFO models</strong>: the vertex couplings and the <code class="docutils literal notranslate"><span class="pre">literal</span></code> inputs of kernels
+are the model’s resolved couplings, $<span class="math notranslate nohighlight">\(g_s\)</span>$ included, and the weights hold
+no coupling constant.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">alpha_s</span></code> identifies the strong coupling, when the runtime knows it:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parameter</span></code></p></td>
+<td><p>string</p></td>
+<td><p>the parameter’s name: the model’s declaration of $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$, its SLHA input <code class="docutils literal notranslate"><span class="pre">SMINPUTS[3]</span></code>, the name given by the provider, or <code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for a built-in model</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">value</span></code></p></td>
+<td><p>complex</p></td>
+<td><p>its value in this export</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">squared_amplitude_power</span></code></p></td>
+<td><p>integer or null</p></td>
+<td><p>the power $<span class="math notranslate nohighlight">\(p\)</span><span class="math notranslate nohighlight">\( of \)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$ of the squared amplitude, for a process of one QCD order; null when the orders are mixed</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>When $<span class="math notranslate nohighlight">\(\alpha_s\)</span><span class="math notranslate nohighlight">\( enters only through \)</span><span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\(, a tree-level result of one QCD
+order is proportional to \)</span><span class="math notranslate nohighlight">\(\alpha_s^{p}\)</span><span class="math notranslate nohighlight">\(, and `squared_amplitude_power` lets
+you rescale it to another value of \)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$. Any other parameter change
+needs a new export.</p>
+</section>
+<section id="evaluating-a-program">
+<h2>Evaluating a program<a class="headerlink" href="#evaluating-a-program" title="Link to this heading">¶</a></h2>
+<p>For one program and one phase-space point $<span class="math notranslate nohighlight">\(p_j\)</span><span class="math notranslate nohighlight">\( (caller leg \)</span><span class="math notranslate nohighlight">\(j\)</span>$), an
+evaluator performs these steps.</p>
+<ol class="arabic">
+<li><p>Check <code class="docutils literal notranslate"><span class="pre">schema_version</span></code> and <code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code>. For an entry with
+<code class="docutils literal notranslate"><span class="pre">program_reference</span></code>, take the referenced program and replace its
+<code class="docutils literal notranslate"><span class="pre">crossing</span></code>, <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> and <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code> by the entry’s own.</p></li>
+<li><p>Cross the momenta. With a crossing element
+$<span class="math notranslate nohighlight">\((\ell \to j, s)\)</span><span class="math notranslate nohighlight">\(, the momentum of program leg \)</span><span class="math notranslate nohighlight">\(\ell\)</span><span class="math notranslate nohighlight">\( is
+\)</span><span class="math notranslate nohighlight">\(q_\ell = s\, p_j\)</span><span class="math notranslate nohighlight">\(; without crossing, \)</span><span class="math notranslate nohighlight">\(q_\ell = p_\ell\)</span>$.</p></li>
+<li><p>Evaluate each momentum form $<span class="math notranslate nohighlight">\(F\)</span><span class="math notranslate nohighlight">\( with terms
+\)</span><span class="math notranslate nohighlight">\((\ell_1, c_1), (\ell_2, c_2), \dots\)</span>$ component by component, from
+positive zero, in term order:</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[
+   P_F^\mu = \Bigl(\bigl((+0) + q_{\ell_1}^\mu c_1\bigr) + q_{\ell_2}^\mu c_2\Bigr) + \cdots
+   \]</div>
+</div>
+</li>
+<li><p>Allocate the arena ($<span class="math notranslate nohighlight">\(c_0, \dots\)</span><span class="math notranslate nohighlight">\(, `current_component_count` complex
+values) and the amplitudes (\)</span><span class="math notranslate nohighlight">\(a_0, \dots\)</span><span class="math notranslate nohighlight">\(, `amplitude_count` values), and
+set every helicity output \)</span><span class="math notranslate nohighlight">\(R_h\)</span><span class="math notranslate nohighlight">\( to \)</span><span class="math notranslate nohighlight">\(+0\)</span>$.</p></li>
+<li><p>For each run, in order: execute every instruction of <code class="docutils literal notranslate"><span class="pre">body</span></code>, top to
+bottom, with the run’s <code class="docutils literal notranslate"><span class="pre">sources</span></code>; then, for each term of the run’s
+<code class="docutils literal notranslate"><span class="pre">reduction</span></code>, in order, take $<span class="math notranslate nohighlight">\(a = a_m\)</span><span class="math notranslate nohighlight">\(, multiply it by the
+`amplitude_scale` \)</span><span class="math notranslate nohighlight">\(\sigma\)</span>$ when <code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code> is true, and add</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[
+   R_h \leftarrow R_h + \mathrm{fma}\bigl(\mathrm{Re}\,a,\ \mathrm{Re}\,a,\ (\mathrm{Im}\,a)^2\bigr)\, w ,
+   \]</div>
+</div>
+<p>with $<span class="math notranslate nohighlight">\(w\)</span><span class="math notranslate nohighlight">\( the `weight` and \)</span><span class="math notranslate nohighlight">\(\mathrm{fma}(x, y, z) = xy + z\)</span>$ rounded
+once.</p>
+</li>
+<li><p>After all runs, if the <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> $<span class="math notranslate nohighlight">\(n/d\)</span><span class="math notranslate nohighlight">\( has \)</span><span class="math notranslate nohighlight">\(n \neq d\)</span><span class="math notranslate nohighlight">\(, set
+\)</span><span class="math notranslate nohighlight">\(R_h \leftarrow (R_h\, n)/d\)</span><span class="math notranslate nohighlight">\(, converting \)</span><span class="math notranslate nohighlight">\(n\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(d\)</span>$ to binary64
+first; never multiply by a precomputed ratio.</p></li>
+<li><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$ is the leading-color value of this color flow and helicity
+configuration. The LC matrix element of the process is the sum over its
+color flows (its programs) and helicity outputs:</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[
+   \lvert \mathcal{M} \rvert^2_{\mathrm{LC}} = \sum_{\text{flows}} \sum_h R_h .
+   \]</div>
+</div>
+</li>
+</ol>
+<p>A batch of points runs the same steps for every point; points do not
+interact.</p>
 </section>
 <section id="arithmetic-order">
 <h2>Arithmetic order<a class="headerlink" href="#arithmetic-order" title="Link to this heading">¶</a></h2>
-<p>Do not reassociate sums or introduce fast-math contractions. Ordinary complex
-multiplication means <code class="docutils literal notranslate"><span class="pre">(ar*br</span> <span class="pre">-</span> <span class="pre">ai*bi,</span> <span class="pre">ar*bi</span> <span class="pre">+</span> <span class="pre">ai*br)</span></code> with separate operations.
-An explicit FMA is one fused operation. Intrinsic names include their version
-and refer to the formulas in
-<code class="docutils literal notranslate"><span class="pre">rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs</span></code>.
-Changing the operation order of those formulas requires a new execution
-semantics version; the golden vectors below enforce this.</p>
-<p>A vertex first computes <code class="docutils literal notranslate"><span class="pre">scale</span> <span class="pre">=</span> <span class="pre">complex_multiply(coupling,</span> <span class="pre">factor)</span></code>, then
-evaluates the named intrinsic’s base result, multiplies that result by
-<code class="docutils literal notranslate"><span class="pre">scale</span></code>, and sets or adds it. The exported coupling already includes the
-runtime’s coupling-resolution arithmetic. Do not apply another unit scale.
-In-place <code class="docutils literal notranslate"><span class="pre">scale</span></code> uses factor-first multiplication
-<code class="docutils literal notranslate"><span class="pre">(fr*vr</span> <span class="pre">-</span> <span class="pre">fi*vi,</span> <span class="pre">fr*vi</span> <span class="pre">+</span> <span class="pre">fi*vr)</span></code>. Certified <code class="docutils literal notranslate"><span class="pre">copy</span></code> and kernel adapters use
-value-first multiplication. Sources use factor-first multiplication after
-the wavefunction formula (or the precombined embedding factor for union
-sources). Operand order also matters for signed zeros.</p>
-<p>For a closure, process <code class="docutils literal notranslate"><span class="pre">component_factors</span></code> in order. First multiply the
-component factor by the row factor. Multiply the left component by the right
-component without conjugation. Multiply that result by the combined factor,
-then add it to the amplitude. Each multiplication is the ordinary complex
-multiplication above. Accumulate into the amplitude separately for every
-component; summing the contraction first changes rounding.</p>
-<p>Fanout is explicit: an intrinsic or kernel computes its representative into
-scratch components, followed by ordered <code class="docutils literal notranslate"><span class="pre">scatter</span></code> instructions. A scatter
-with a real factor uses componentwise multiplication, with unit and minus-unit
-factors handled by copy and negate. A purely imaginary factor maps <code class="docutils literal notranslate"><span class="pre">(re,</span> <span class="pre">im)</span></code>
-to <code class="docutils literal notranslate"><span class="pre">(-im*k,</span> <span class="pre">re*k)</span></code>; otherwise use ordinary complex multiplication. Preserve
-these shortcuts and the scatter’s set/add mode. Certified <code class="docutils literal notranslate"><span class="pre">copy</span></code> instructions
-use ordinary complex multiplication, except a zero factor overwrites with
-positive complex zero.</p>
-<p>Reduction terms preserve the runtime’s amplitude and helicity-orbit order.
-When <code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code> is true, apply the term’s replay amplitude scale
-even if it is <code class="docutils literal notranslate"><span class="pre">(1,0)</span></code>. Otherwise leave the amplitude untouched. Calculate
-<code class="docutils literal notranslate"><span class="pre">fma(real,</span> <span class="pre">real,</span> <span class="pre">imaginary*imaginary)</span></code>, multiply by its weight, and add to its
-helicity output. After all runs, apply <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> once: if numerator and
-denominator differ, multiply each output by the numerator converted to f64,
-then divide by the denominator converted to f64. Equal values require no
-arithmetic. Precomputing a ratio would change rounding.</p>
-<p>This export describes batched execution. The one-point path may use different
-native interaction rewrites. Use batched <code class="docutils literal notranslate"><span class="pre">evaluate_resolved_f64</span></code> as the
-reference when comparing consumers. Exporting before or after evaluation does
-not change the static program; point counts and tile sizes do not specialize
-its body.</p>
+<p>The format is bit exact: an evaluator that follows these rules reproduces
+pyAmpliCol’s binary64 values to the last bit. Do not reassociate sums, and
+do not let the compiler contract products and sums into fused multiply-adds
+(no fast-math). The only fused operation outside kernels is the one in the
+reduction.</p>
+<p>A product of complex numbers is the ordinary one, with four products, one
+subtraction and one addition, each rounded:</p>
+<div class="math-wrapper docutils container">
+<div class="math notranslate nohighlight">
+\[
+x \cdot y = \bigl(x_r y_r - x_i y_i ,\ x_r y_i + x_i y_r\bigr) .
+\]</div>
+</div>
+<p>The grouping of products is part of the format:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Instruction</p></th>
+<th class="head"><p>Arithmetic</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot \psi_k\)</span><span class="math notranslate nohighlight">\(; with an embedding, \)</span><span class="math notranslate nohighlight">\(c_{k} \leftarrow \phi \cdot \psi_{k'}\)</span><span class="math notranslate nohighlight">\( with the entry's factor \)</span><span class="math notranslate nohighlight">\(\phi\)</span><span class="math notranslate nohighlight">\(, or \)</span><span class="math notranslate nohighlight">\(+0\)</span>$ when <code class="docutils literal notranslate"><span class="pre">source_component</span></code> is null</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(\sigma = g \cdot f\)</span><span class="math notranslate nohighlight">\( first, then each output \)</span><span class="math notranslate nohighlight">\(V_k \cdot \sigma\)</span>$</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(f \cdot c_k\)</span>$</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">copy</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span><span class="math notranslate nohighlight">\(; when both parts of \)</span><span class="math notranslate nohighlight">\(f\)</span><span class="math notranslate nohighlight">\( are zero, \)</span><span class="math notranslate nohighlight">\(+0\)</span>$</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">closure</span></code></p></td>
+<td><p>for each component $<span class="math notranslate nohighlight">\(k\)</span><span class="math notranslate nohighlight">\( in order: \)</span><span class="math notranslate nohighlight">\(a_m \leftarrow a_m + (l_k \cdot r_k) \cdot (\kappa_k \cdot f)\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(\kappa_k\)</span><span class="math notranslate nohighlight">\( the \)</span><span class="math notranslate nohighlight">\(k\)</span>$-th of <code class="docutils literal notranslate"><span class="pre">component_factors</span></code>; one addition to the amplitude per component</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kernel</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\(o \cdot f\)</span><span class="math notranslate nohighlight">\(, or \)</span><span class="math notranslate nohighlight">\(o\)</span>$ unchanged when <code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>reduction</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(a \cdot \sigma\)</span><span class="math notranslate nohighlight">\(, then the fused multiply-add of step 5, then the product by \)</span><span class="math notranslate nohighlight">\(w\)</span>$, then the addition</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A <code class="docutils literal notranslate"><span class="pre">scatter</span></code> keeps the runtime’s shortcuts, which differ from the ordinary
+product for signed zeros. With $<span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( the scratch value and
+\)</span><span class="math notranslate nohighlight">\(f = (f_r, f_i)\)</span>$:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Factor</p></th>
+<th class="head"><p>Result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = 1\)</span>$</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(v\)</span>$</p></td>
+</tr>
+<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = -1\)</span>$</p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-v_r, -v_i)\)</span>$</p></td>
+</tr>
+<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, other \)</span><span class="math notranslate nohighlight">\(f_r\)</span>$</p></td>
+<td><p>$<span class="math notranslate nohighlight">\((v_r f_r,\ v_i f_r)\)</span>$</p></td>
+</tr>
+<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(f_i \neq 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = 0\)</span>$</p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-v_i f_i,\ v_r f_i)\)</span>$</p></td>
+</tr>
+<tr class="row-even"><td><p>otherwise</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(v \cdot f\)</span>$</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The result is then set or added according to <code class="docutils literal notranslate"><span class="pre">mode</span></code>. Each named vertex,
+propagator and wavefunction has a fixed operation order, given by its
+source; a change of that order changes <code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code>.</p>
+<p>The arithmetic consists of binary64 additions, subtractions,
+multiplications, divisions, square roots, sign changes and the reduction’s
+fused multiply-add. These are correctly rounded on every IEEE-754 platform,
+and no transcendental function is involved, so the bits do not depend on the
+platform. Kernels follow the operations of their saved application.</p>
 </section>
-<section id="golden-vectors">
-<h2>Golden vectors<a class="headerlink" href="#golden-vectors" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code> is a bit-exact contract, and committed golden vectors
-enforce it. <code class="docutils literal notranslate"><span class="pre">rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json</span></code>
-records, for the current <code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code>, the inputs and the expected
-output bits of every exported instruction kind that carries arithmetic: each
-vertex and propagator template, every source family and orientation (massless
-and massive, positive and negative energy, the axis and rest branches, and an
-embedded source), <code class="docutils literal notranslate"><span class="pre">scale</span></code>, <code class="docutils literal notranslate"><span class="pre">copy</span></code>, every <code class="docutils literal notranslate"><span class="pre">scatter</span></code> factor shortcut in both
-modes, <code class="docutils literal notranslate"><span class="pre">closure</span></code>, the kernel input projections and output adapter (direct and
-scaled, set and add, current and amplitude destinations), momentum forms with
-and without crossing, reductions, and group factors. f64 values are IEEE-754
-bit patterns written as 16 hexadecimal digits. Instruction cases execute one
-instruction on shared initial arenas and momentum forms over five points, so
-both the paired and the single-point paths are pinned, and list the arena
-slots whose bits change. Kernel cases use identity kernels (<code class="docutils literal notranslate"><span class="pre">identity-N</span></code>
-copies N complex inputs to N complex outputs; <code class="docutils literal notranslate"><span class="pre">identity-N-to-M</span></code> copies the
-first M), so they pin the projections and the adapter rather than any saved
-application.</p>
-<p>The Rust test
-<code class="docutils literal notranslate"><span class="pre">recurrence_export_golden_vectors_pin_the_execution_semantics</span></code> replays every
-case from the fixture’s own inputs through the export interpreter. A differing
-bit fails with “the execution semantics changed: bump the version string and
-regenerate”. A new template, source family, orientation, or instruction kind
-cannot be added without new cases: the generator enumerates them exhaustively.
-After bumping <code class="docutils literal notranslate"><span class="pre">EXECUTION_SEMANTICS</span></code> in
-<code class="docutils literal notranslate"><span class="pre">rust/crates/rusticol-core/src/engine/recurrence_export.rs</span></code>, regenerate the
-vectors with:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">cargo test -p rusticol-core --lib regenerate_recurrence_export_golden_vectors -- --ignored</span>
+<section id="worked-example">
+<h2>Worked example<a class="headerlink" href="#worked-example" title="Link to this heading">¶</a></h2>
+<p>The file <code class="docutils literal notranslate"><span class="pre">uu_gg.json</span></code> exported in <a class="reference internal" href="#export-a-process">Export a process</a>
+holds the process <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code> of the built-in Standard Model at leading
+color. It has two color flows and uses only named formulas. Each of the two
+programs has one run, 16 helicity outputs, 4 amplitudes and
+44 instructions: 4 <code class="docutils literal notranslate"><span class="pre">clear_amplitude</span></code>, 6 <code class="docutils literal notranslate"><span class="pre">source</span></code>, 10 <code class="docutils literal notranslate"><span class="pre">clear</span></code>, 14 <code class="docutils literal notranslate"><span class="pre">vertex</span></code>,
+6 <code class="docutils literal notranslate"><span class="pre">propagator</span></code> and 4 <code class="docutils literal notranslate"><span class="pre">closure</span></code>. An evaluator for it needs these named
+formulas:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Kind</p></th>
+<th class="head"><p>Name or family</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>sources</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">weyl</span></code> (massless quarks), <code class="docutils literal notranslate"><span class="pre">vector</span></code> with zero mass (gluons)</p></td>
+</tr>
+<tr class="row-odd"><td><p>vertices</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">rusticol.recurrence-intrinsic.weyl-vector-to-weyl-b.v1</span></code>, <code class="docutils literal notranslate"><span class="pre">rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>propagators</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">rusticol.recurrence-intrinsic.weyl-propagator-a.v1</span></code>, <code class="docutils literal notranslate"><span class="pre">rusticol.recurrence-intrinsic.vector-propagator-feynman.v1</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The vertex couplings are $<span class="math notranslate nohighlight">\(1/\sqrt{2}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(i/\sqrt{2}\)</span><span class="math notranslate nohighlight">\(, and every
+reduction weight is \)</span><span class="math notranslate nohighlight">\(\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093\)</span><span class="math notranslate nohighlight">\(
+at \)</span><span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span>$. At the point</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>u   [500,    0,    0,  500]
+u~  [500,    0,    0, -500]
+g   [500,  300,  240,  320]
+g   [500, -300, -240, -320]
 </pre></div>
 </div>
-<p>The generator refuses to change an existing case while the version string is
-unchanged; it may add cases. External runners can replay the same fixture to
-check their implementation.</p>
-<p>The pinned arithmetic is binary64 addition, subtraction, multiplication,
-division, square root, sign operations, and the reduction’s explicit FMA. These
-are correctly rounded on every IEEE-754 platform; Rust never contracts
-expressions into FMAs, and no transcendental library function is involved.
-Every pinned input and output is finite, so platform-specific NaN payloads do
-not occur. The bits are therefore platform independent, and the test runs
-unrestricted. The fixture was generated on x86_64 Linux, which CI also uses.
-Golden vectors detect formula changes that alter the bits of their inputs. The
-inputs have full mantissas and cover every branch to make an undetected change
-unlikely, but they are samples rather than a proof.</p>
+<p>the evaluation gives:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Color flow</p></th>
+<th class="head"><p>Helicities $<span class="math notranslate nohighlight">\((h_u, h_{\bar u}, h_g, h_g)\)</span>$</p></th>
+<th class="head"><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,3,4,1</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-,+,-,+)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,+,-)\)</span>$</p></td>
+<td><p>0.12170302356048836 each</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,3,4,1</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-,+,+,-)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,-,+)\)</span>$</p></td>
+<td><p>0.00586433367543103 each</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-,+,-,+)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,+,-)\)</span>$</p></td>
+<td><p>2.525713365496061 each</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code></p></td>
+<td><p>$<span class="math notranslate nohighlight">\((-,+,+,-)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,-,+)\)</span>$</p></td>
+<td><p>0.1217030235604884 each</p></td>
+</tr>
+<tr class="row-even"><td><p>sum over flows and helicities</p></td>
+<td><p></p></td>
+<td><p>5.549967492584938</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The other twelve outputs of each flow are 0 or below $<span class="math notranslate nohighlight">\(10^{-31}\)</span>$. The sum
+is the value the runtime returns:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg&quot;</span><span class="p">)</span>
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">240</span><span class="p">,</span> <span class="mi">320</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="o">-</span><span class="mi">240</span><span class="p">,</span> <span class="o">-</span><span class="mi">320</span><span class="p">]]</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 5.549967492584938</span>
+</pre></div>
+</div>
+<p>For your own process and points, ask the export for
+<a class="reference internal" href="#optional-reference-values">reference values</a> and compare bit for bit.</p>
 </section>
 <section id="optional-reference-values">
 <h2>Optional reference values<a class="headerlink" href="#optional-reference-values" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">--reference-points</span> <span class="pre">FILE</span></code> adds reference outputs using caller-order momenta.
-The JSON input is either a shared batch shaped <code class="docutils literal notranslate"><span class="pre">[point][leg][E,px,py,pz]</span></code>, or
-an object mapping exported <code class="docutils literal notranslate"><span class="pre">process_key</span></code> values to such batches, even when
-<code class="docutils literal notranslate"><span class="pre">--process</span></code> selects an expression. Each selected batch must be a nonempty
-JSON array. In Python, pass
-<code class="docutils literal notranslate"><span class="pre">reference_momenta=batch</span></code> to <code class="docutils literal notranslate"><span class="pre">runtime.export_recurrence()</span></code>. Evaluation occurs
-only when these values are requested. A single input point is internally
-duplicated to select batched arithmetic, and only the requested point is
-retained in the export.</p>
-<p>Each selected program or member entry gets <code class="docutils literal notranslate"><span class="pre">reference_values</span></code> with <code class="docutils literal notranslate"><span class="pre">momenta</span></code>,
-<code class="docutils literal notranslate"><span class="pre">helicity_ids</span></code>, and <code class="docutils literal notranslate"><span class="pre">values</span></code> shaped <code class="docutils literal notranslate"><span class="pre">[point][helicity]</span></code>. The helicity axis
-matches that entry’s <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code>. These f64 values let a consumer test
-its implementation on a machine without Rusticol. The field is absent from
-ordinary static exports.</p>
-</section>
-<section id="consumer-parity-tests">
-<h2>Consumer parity tests<a class="headerlink" href="#consumer-parity-tests" title="Link to this heading">¶</a></h2>
-<p>The Rust export interpreter test covers every stored process, alias, and
-process-group member when <code class="docutils literal notranslate"><span class="pre">RUSTICOL_RECURRENCE_ARTIFACT</span></code> names a generated
-artifact, or a list of artifacts separated like <code class="docutils literal notranslate"><span class="pre">PATH</span></code> (<code class="docutils literal notranslate"><span class="pre">:</span></code> on Unix). It also
-reconstructs member programs from their representative references before
-comparing every colour and helicity bit for bit. Set
-<code class="docutils literal notranslate"><span class="pre">RUSTICOL_RECURRENCE_PROCESSES</span></code> to a JSON array of process IDs to restrict that
-traversal. Without an artifact the test reports that it skipped. CI runs it
-against the artifacts that the export integration tests generate: <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">g</span></code>
-in the topology-replay and all-flow-union layouts, and a grouped
-<code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">q~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span></code> set with an explicit alias, flavour-blind process-group members
-(including crossed initial states), and massive top sources.</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">RUSTICOL_RECURRENCE_ARTIFACT=/path/to/artifact \</span>
-<span class="go">  cargo test -p rusticol-core --lib recurrence_export_generated_artifact_matches_every_helicity_bit -- --test-threads=1</span>
+<p><code class="docutils literal notranslate"><span class="pre">--reference-points</span> <span class="pre">FILE</span></code> adds the runtime’s binary64 values at given points
+to each selected program, so that an implementation can be checked without
+pyAmpliCol. The file holds either one batch for every process,</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">[[[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">500</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-500</span><span class="p">],</span>
+<span class="w">  </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span><span class="w"> </span><span class="mi">240</span><span class="p">,</span><span class="w"> </span><span class="mi">320</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">-300</span><span class="p">,</span><span class="w"> </span><span class="mi">-240</span><span class="p">,</span><span class="w"> </span><span class="mi">-320</span><span class="p">]]]</span>
 </pre></div>
 </div>
-<p>The ordinary focused export tests exercise zero-factor certified copies,
-in-place scaling, spin-2 sources, direct and scaled kernels with both write
-modes, nonunit replay multiplicities, group factors, and imaginary/general
-fanout scatter factors without requiring an external artifact. Their expected
-values come from Rusticol’s own source, certified-reuse, identity-finalization,
-closure and fanout-scale executors, its kernel output adapter, and its replay,
-reduction and group-factor arithmetic.</p>
+<p>shaped <code class="docutils literal notranslate"><span class="pre">[point][leg][E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> in caller leg order, or an object that
+maps each exported <code class="docutils literal notranslate"><span class="pre">process_key</span></code> to its own batch. A batch must not be empty.
+In Python, pass <code class="docutils literal notranslate"><span class="pre">reference_momenta=batch</span></code> to <code class="docutils literal notranslate"><span class="pre">runtime.export_recurrence()</span></code>.
+Each selected program or member entry then carries:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">momenta</span></code></p></td>
+<td><p>array</p></td>
+<td><p>the points, as given</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">helicity_ids</span></code></p></td>
+<td><p>array of strings</p></td>
+<td><p>the IDs of the entry’s <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code>, in order</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">values</span></code></p></td>
+<td><p>array of arrays</p></td>
+<td><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$ for each point and helicity output, <code class="docutils literal notranslate"><span class="pre">[point][helicity]</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The values come from the batched path that this format describes; a single
+point is evaluated twice internally to take that path, and one copy is kept.
+An ordinary evaluation of one point can differ in the last bits. The field is
+absent from an export without reference points.</p>
+</section>
+<section id="golden-vectors">
+<h2>Golden vectors<a class="headerlink" href="#golden-vectors" title="Link to this heading">¶</a></h2>
+<p>The
+<a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json">golden-vector file</a>
+pins the arithmetic of the current <code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code> instruction by
+instruction. It gives shared initial arenas and momentum forms at five
+points, then cases with their inputs and the expected bits of every arena
+slot they change. The cases cover every vertex and propagator, every source family and orientation (massless and
+massive, positive and negative energy, the axis and rest branches, an
+embedded source), <code class="docutils literal notranslate"><span class="pre">scale</span></code>, <code class="docutils literal notranslate"><span class="pre">copy</span></code>, every <code class="docutils literal notranslate"><span class="pre">scatter</span></code> shortcut in both modes,
+<code class="docutils literal notranslate"><span class="pre">closure</span></code>, the kernel projections and output adapter, momentum forms with and
+without crossing, reductions and group factors. Each binary64 value is its
+IEEE-754 bit pattern in 16 hexadecimal digits. Kernel cases use identity
+kernels (<code class="docutils literal notranslate"><span class="pre">identity-N</span></code> copies $<span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( complex inputs to \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( outputs,
+`identity-N-to-M` copies the first \)</span><span class="math notranslate nohighlight">\(M\)</span>$), so they pin the projections and
+the adapter, not a saved application.</p>
+<p>Replay every case through your implementation and compare the bits. The
+vectors are samples with full mantissas that cover every branch: they make an
+undetected change of formula unlikely, but they are not a proof. How the file
+is kept in step with the code is described in
+<a class="reference internal" href="../development/recurrence-export-tests.html"><span class="std std-doc">Recurrence export: tests and golden vectors</span></a>.</p>
+</section>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>Only leading color is exported. An artifact at NLC or full color is
+refused (<code class="docutils literal notranslate"><span class="pre">recurrence</span> <span class="pre">export</span> <span class="pre">requires</span> <span class="pre">LC</span> <span class="pre">colour</span> <span class="pre">accuracy</span></code>); regenerate it
+with <code class="docutils literal notranslate"><span class="pre">--color-accuracy</span> <span class="pre">lc</span></code>.</p></li>
+<li><p>Only the recurrence execution mode is exported; compiled, on-the-fly and
+eager artifacts, contracted color and one-loop artifacts are refused.</p></li>
+<li><p>Only portable executors are exported: an artifact generated with the C++
+or assembly backend is refused with a request to regenerate it with the
+JIT backend.</p></li>
+<li><p>A color-flow ID that a selected process lacks is refused with an error
+that lists the process’s flow IDs. IDs are per process: on an artifact with
+several processes, combine <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code> with <code class="docutils literal notranslate"><span class="pre">--process</span></code>.</p></li>
+<li><p>Kernels are SymJIT applications: an evaluator of a UFO-model export must
+run them, through SymJIT or an implementation of their operations.</p></li>
+<li><p>The file holds the values of one parameter point; see
+<a class="reference internal" href="#couplings-and-model-parameters">Couplings and model parameters</a>.</p></li>
+</ul>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="command-line.html#export-recurrence"><span class="std std-ref">Command-line options: export-recurrence</span></a>:
+every option of the command.</p></li>
+<li><p><a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a>:
+the recurrence mode and the JIT backend.</p></li>
+<li><p><a class="reference internal" href="../user/process-grouping.html"><span class="std std-doc">Process grouping</span></a>: aliases, flavor-blind
+members and their group factors.</p></li>
+<li><p><a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a>: leading color and color flows.</p></li>
+<li><p><a class="reference internal" href="../development/recurrence-export-tests.html"><span class="std std-doc">Recurrence export: tests and golden vectors</span></a>:
+for maintainers of the export.</p></li>
+</ul>
 </section>
 </section>
 
@@ -1056,23 +1678,23 @@ reduction and group-factor arithmetic.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="../correlators.html">
+          <a class="next-page" href="glossary.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Tree-level spin and colour correlations</div>
+                <div class="title">Glossary</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="../user/umami-api.html">
+          <a class="prev-page" href="refusals-and-errors.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">UMAMI and MadSpace</div>
+                <div class="title">Refusals and errors</div>
                 
               </div>
             </a>
@@ -1106,14 +1728,26 @@ reduction and group-factor arithmetic.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">Resolved recurrence export</a><ul>
+<li><a class="reference internal" href="#">Recurrence export format</a><ul>
+<li><a class="reference internal" href="#export-a-process">Export a process</a></li>
+<li><a class="reference internal" href="#the-file-at-a-glance">The file at a glance</a></li>
 <li><a class="reference internal" href="#identity-and-numbers">Identity and numbers</a></li>
 <li><a class="reference internal" href="#programs-and-storage">Programs and storage</a></li>
-<li><a class="reference internal" href="#runs-and-instructions">Runs and instructions</a></li>
+<li><a class="reference internal" href="#runs-and-instructions">Runs and instructions</a><ul>
+<li><a class="reference internal" href="#sources">Sources</a></li>
+<li><a class="reference internal" href="#instructions">Instructions</a></li>
+<li><a class="reference internal" href="#kernel-bindings">Kernel bindings</a></li>
+<li><a class="reference internal" href="#reduction">Reduction</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#couplings-and-model-parameters">Couplings and model parameters</a></li>
+<li><a class="reference internal" href="#evaluating-a-program">Evaluating a program</a></li>
 <li><a class="reference internal" href="#arithmetic-order">Arithmetic order</a></li>
-<li><a class="reference internal" href="#golden-vectors">Golden vectors</a></li>
+<li><a class="reference internal" href="#worked-example">Worked example</a></li>
 <li><a class="reference internal" href="#optional-reference-values">Optional reference values</a></li>
-<li><a class="reference internal" href="#consumer-parity-tests">Consumer parity tests</a></li>
+<li><a class="reference internal" href="#golden-vectors">Golden vectors</a></li>
+<li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
 </ul>
@@ -1129,5 +1763,7 @@ reduction and group-factor arithmetic.</p>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

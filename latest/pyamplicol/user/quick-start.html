@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Examples Gallery" href="examples-gallery.html"><link rel="prev" title="Installation" href="installation.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Quick start: one loop" href="one-loop-quick-start.html"><link rel="prev" title="Installation" href="installation.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/quick-start.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Quick Start - MadGraph7 0.4.0 documentation</title>
+        <title>Quick start: tree level - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" checked="" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" checked="" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,188 +754,311 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="quick-start">
-<h1>Quick Start<a class="headerlink" href="#quick-start" title="Link to this heading">¶</a></h1>
-<p>This tutorial follows the primary shipped example: generate a portable
-leading-color <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code> artifact, select the concrete process
-<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">z</span> <span class="pre">g</span></code>, evaluate it, inspect its resolved components, and profile the
-same runtime path.</p>
-<section id="install-and-copy-the-examples">
-<h2>1. Install and copy the examples<a class="headerlink" href="#install-and-copy-the-examples" title="Link to this heading">¶</a></h2>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python3 -m venv .venv</span>
-<span class="go">. .venv/bin/activate</span>
-<span class="go">python -m pip install pyamplicol</span>
-
-<span class="go">pyamplicol examples copy ./pyamplicol-examples --force</span>
-<span class="go">cd pyamplicol-examples</span>
+<section class="tex2jax_ignore mathjax_ignore" id="quick-start-tree-level">
+<h1>Quick start: tree level<a class="headerlink" href="#quick-start-tree-level" title="Link to this heading">¶</a></h1>
+<p>In a few minutes you generate the tree-level matrix elements of
+<code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code>, read what was generated, evaluate one subprocess on a
+phase-space point, look at its helicities and color flows, and time it. You
+then do the same from Python and write your choices into a run card. You need
+an <a class="reference internal" href="installation.html"><span class="std std-doc">installation</span></a> and nothing else.</p>
+<p>If you know MadGraph, most steps have a familiar counterpart:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>In MadGraph</p></th>
+<th class="head"><p>In pyAmpliCol</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">model</span> <span class="pre">sm</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--model</span> <span class="pre">built-in-sm</span></code>, a JSON model, or a UFO directory you trust</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">define</span> <span class="pre">p</span> <span class="pre">=</span> <span class="pre">...</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--multiparticle</span> <span class="pre">'p=...'</span></code> or <code class="docutils literal notranslate"><span class="pre">[process.multiparticles]</span></code> in a run card</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">generate</span> <span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">j</span> <span class="pre">j</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span> <span class="pre">&quot;p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j&quot;</span> <span class="pre">...</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">output</span></code></p></td>
+<td><p>the same command: it writes an artifact (the generated process directory)</p></td>
+</tr>
+<tr class="row-even"><td><p>choose one subprocess</p></td>
+<td><p>name it by its expression or by its stable ID</p></td>
+</tr>
+<tr class="row-odd"><td><p>evaluate a matrix element (<code class="docutils literal notranslate"><span class="pre">output</span> <span class="pre">standalone</span></code>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">evaluate</span></code>, Python, or C, C++, Fortran and Rust</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>pyAmpliCol computes matrix elements. Parton densities, phase-space
+integration, event generation and showering stay in the program that calls it.</p>
+<section id="copy-the-examples">
+<h2>1. Copy the examples<a class="headerlink" href="#copy-the-examples" title="Link to this heading">¶</a></h2>
+<p>The package ships run cards, phase-space points and scripts. Copy them into a
+directory of your own and work there:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>examples<span class="w"> </span>copy<span class="w"> </span>./pyamplicol-examples
+<span class="nb">cd</span><span class="w"> </span>pyamplicol-examples
 </pre></div>
 </div>
-<p>The copied directory is self-contained: it includes run cards, model resources,
-phase-space data, parameter cards, typed Python examples, and native driver
-sources.</p>
-<p>List the available packaged examples at any time:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol examples list</span>
-<span class="go">pyamplicol examples run --help</span>
-</pre></div>
-</div>
+<p>The copy is independent of the installation, so you can edit and move it.
+Paths written in its cards are relative to the card.</p>
 </section>
 <section id="generate-p-p-z-j-j">
 <h2>2. Generate <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code><a class="headerlink" href="#generate-p-p-z-j-j" title="Link to this heading">¶</a></h2>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate_pp_zjj_from_ufo_sm.toml</span>
+<p>Define <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> with the down quark and the gluon only, to keep the example
+small, and generate with the built-in Standard Model:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;p p &gt; Z j j&quot;</span><span class="w"> </span>artifacts/zjj<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--multiparticle<span class="w"> </span><span class="s1">&#39;p=d,d~,g&#39;</span><span class="w"> </span>--multiparticle<span class="w"> </span><span class="s1">&#39;j=d,d~,g&#39;</span>
 </pre></div>
 </div>
-<p>The run card uses the packaged serialized UFO Standard Model, explicit
-two-flavor <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> multiparticles, leading color, and process-local compiled
-JIT O2 execution. The result is written to:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>artifacts/pp_zjj/
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>|        Generated Processes        |
+| name            | process         |
+| p_p_to_z_j_j_1  | d d &gt; z d d     |
+| p_p_to_z_j_j_2  | d d~ &gt; z d d~   |
+| p_p_to_z_j_j_3  | d d~ &gt; z g g    |
+...
+| p_p_to_z_j_j_11 | g g &gt; z d d~    |
 </pre></div>
 </div>
-<p>The inclusive request expands to ordered partonic candidates, merges candidates
-that differ only by a permutation within the incoming or outgoing side, and
-stores one representative per class. The loop-induced <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">g</span> <span class="pre">g</span></code> candidate
-has no supported tree-level amplitude and is reported rather than generated.</p>
-<blockquote>
-<div><p>Generation can take appreciably longer than evaluation because it constructs,
-optimizes, validates, and serializes reusable evaluators.</p>
-</div></blockquote>
+<p>Generation takes a little while, because it builds and checks the evaluators
+once; evaluation is then fast. The request expands into all partonic
+channels. Channels that differ only by the order of the incoming or of the
+outgoing particles share one stored process, so seven processes cover them
+all; the numbers keep a gap where a process is dropped
+(<a class="reference internal" href="processes.html#multiparticles"><span class="std std-ref">Processes</span></a>), so the others keep their IDs. The channel <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">g</span> <span class="pre">g</span></code> has no tree-level amplitude and is
+not generated. Without a color option, a tree-level process is generated at
+leading color (LC).</p>
+<p>The output directory must not exist yet: a second run with the same directory
+stops with <code class="docutils literal notranslate"><span class="pre">artifact</span> <span class="pre">already</span> <span class="pre">exists</span></code>. Choose a new directory, or add <code class="docutils literal notranslate"><span class="pre">--force</span></code>
+to replace the old one.</p>
 </section>
 <section id="inspect-the-artifact">
 <h2>3. Inspect the artifact<a class="headerlink" href="#inspect-the-artifact" title="Link to this heading">¶</a></h2>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj</span>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>inspect<span class="w"> </span>artifacts/zjj
 </pre></div>
 </div>
-<p>The default terminal report uses colored tables for the artifact, model,
-runtime target, concrete processes, aliases, helicities, color flows, and
-payload inventory. Select one process for deeper physics metadata:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj --process &#39;d d~ &gt; g z g&#39;</span>
+<p><code class="docutils literal notranslate"><span class="pre">inspect</span></code> reads the artifact without evaluating anything. It prints a few
+tables; the first two answer most questions:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| model           | built-in-sm; compiled-model    |
+| default process | p_p_to_z_j_j_1                 |
+| contents        | 7 processes, 0 aliases         |
+...
+| default | stable ID      | concrete process | color |    helicities | ...
+|         | p_p_to_z_j_j_3 | d d~ &gt; z g g     |   lc  | 48 (24 eval.) | ...
 </pre></div>
 </div>
-<p>Machine-readable output is available without changing the artifact:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol inspect artifacts/pp_zjj --json &gt; inspection.json</span>
-</pre></div>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>What it tells you</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">model</span></code></p></td>
+<td><p>the model and its restriction; check it before you compare numbers</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">default</span> <span class="pre">process</span></code></p></td>
+<td><p>the process used when you name none; name one explicitly in your own code</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stable</span> <span class="pre">ID</span></code></p></td>
+<td><p>a fixed name of the process, for the command line, Python and the native interfaces</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">concrete</span> <span class="pre">process</span></code></p></td>
+<td><p>the particles in the order in which the process is stored</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">color</span></code></p></td>
+<td><p>the color accuracy: <code class="docutils literal notranslate"><span class="pre">lc</span></code>, <code class="docutils literal notranslate"><span class="pre">nlc</span></code> or <code class="docutils literal notranslate"><span class="pre">full</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">helicities</span></code></p></td>
+<td><p>the helicity configurations, and in brackets how many are computed; the others vanish identically or are obtained from computed ones</p></td>
+</tr>
+</tbody>
+</table>
 </div>
+<p>Add <code class="docutils literal notranslate"><span class="pre">--process</span> <span class="pre">p_p_to_z_j_j_3</span></code> to see one process only, and <code class="docutils literal notranslate"><span class="pre">--full-physics</span></code>
+to list its particles, helicities, color flows and model parameters. The
+artifact is a directory: move it as a whole, never single files. It contains
+executable code, so load only artifacts you generated or got from a source
+you trust (<a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a>).</p>
 </section>
-<section id="evaluate-totals-and-resolved-components">
-<h2>4. Evaluate totals and resolved components<a class="headerlink" href="#evaluate-totals-and-resolved-components" title="Link to this heading">¶</a></h2>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate_total.toml</span>
-<span class="go">pyamplicol evaluate_resolved.toml</span>
+<section id="evaluate-one-subprocess">
+<h2>4. Evaluate one subprocess<a class="headerlink" href="#evaluate-one-subprocess" title="Link to this heading">¶</a></h2>
+<p>The shipped file <code class="docutils literal notranslate"><span class="pre">data/pp_zjj_momenta.json</span></code> holds one phase-space point of
+<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">z</span> <span class="pre">g</span></code> at $<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span>$ TeV: one <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> in GeV per
+particle, incoming particles first. Name the process in that order:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json
 </pre></div>
 </div>
-<p>Both cards load <code class="docutils literal notranslate"><span class="pre">artifacts/pp_zjj</span></code>, apply the UFO parameter card in
-<code class="docutils literal notranslate"><span class="pre">data/model_parameters.json</span></code>, and read <code class="docutils literal notranslate"><span class="pre">data/pp_zjj_momenta.json</span></code>.</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">evaluate_total.toml</span></code> calls the optimized fully summed runtime path.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">evaluate_resolved.toml</span></code> shows the physical helicity/color components and an
-explicit per-point sum.</p></li>
-</ul>
-<p>The two totals agree. Nonzero matrix elements are displayed in scientific
-notation; exact zeros remain <code class="docutils literal notranslate"><span class="pre">0</span></code>. Add <code class="docutils literal notranslate"><span class="pre">--json</span></code> for scripts:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate_total.toml --json</span>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| point |         matrix element |
+|     0 | +1.898169653916531e-02 |
 </pre></div>
 </div>
+<p>The value is the squared matrix element, summed over helicities and colors,
+averaged over those of the incoming particles, and with the symmetry factor
+of the two identical gluons. It is a leading-color value (step 2): to compare
+with MadGraph standalone or another exact color sum, generate with
+<code class="docutils literal notranslate"><span class="pre">--color-accuracy</span> <span class="pre">full</span></code> (<a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>). The stored process is
+<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">g</span> <span class="pre">g</span></code>; pyAmpliCol reorders the momenta to match it. You may reorder
+the particles within the incoming side and within the outgoing side, never
+move one across <code class="docutils literal notranslate"><span class="pre">&gt;</span></code>; an expression that could mean several stored processes
+is refused with their stable IDs.</p>
+<p>The stable ID <code class="docutils literal notranslate"><span class="pre">p_p_to_z_j_j_3</span></code> names the same process in its stored order,
+<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">g</span> <span class="pre">g</span></code>. The momenta are then read in that order, so the same file
+gives a different point and a different value. Use the expression whenever
+your momenta follow another order.</p>
 </section>
-<section id="understand-process-ordering">
-<h2>5. Understand process ordering<a class="headerlink" href="#understand-process-ordering" title="Link to this heading">¶</a></h2>
-<p>The artifact stores a representative process, but the runtime accepts a unique
-permutation within each side of the process arrow:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol evaluate artifacts/pp_zjj \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/pp_zjj_momenta.json \</span>
-<span class="go">  --model-parameters data/model_parameters.json</span>
+<section id="select-helicities-and-color-flows">
+<h2>5. Select helicities and color flows<a class="headerlink" href="#select-helicities-and-color-flows" title="Link to this heading">¶</a></h2>
+<p>Add <code class="docutils literal notranslate"><span class="pre">--resolved</span></code> to see every helicity and color flow and their sum:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json<span class="w"> </span>--resolved
 </pre></div>
 </div>
-<p>The input point is interpreted in the exact public ordering written in
-<code class="docutils literal notranslate"><span class="pre">--process</span></code>. Rusticol consistently remaps momenta, external-particle metadata,
-helicities, LC flows, selectors, reductions, and resolved outputs. No leg may
-cross <code class="docutils literal notranslate"><span class="pre">&gt;</span></code>.</p>
-<p>If multiple stored representatives could match, selection fails with the
-candidate stable IDs instead of guessing. A stable ID such as
-<code class="docutils literal notranslate"><span class="pre">p_p_to_z_j_j_3</span></code> is always an unambiguous alternative.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| point | helicity         | color        |         matrix element |
+|     0 | h:-1,-1,-1,-1,-1 | flow:2,3,5,1 |                      0 |
+...
+|     0 | h:-1,+1,-1,-1,+1 | flow:2,5,3,1 | +2.562999848513645e-04 |
+...
+|          Resolved Sum          |
+|     0 | +1.898169653916532e-02 |
+</pre></div>
+</div>
+<p>The resolved values sum to the total of step 4. Each row is labeled by a
+helicity ID, with one helicity per particle in the order of <code class="docutils literal notranslate"><span class="pre">--process</span></code>, and
+an LC color-flow ID. Select either at evaluation, by ID or, for a color flow,
+by its number in the list of <code class="docutils literal notranslate"><span class="pre">inspect</span> <span class="pre">--full-physics</span></code>, counted from 1:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json<span class="w"> </span>--color-flow<span class="w"> </span><span class="m">2</span>
+pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json<span class="w"> </span>--helicity<span class="w"> </span><span class="s1">&#39;h:-1,+1,-1,+1,-1&#39;</span>
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>|     0 | +1.896033223209432e-02 |
+...
+|     0 | +1.664454524158676e-02 |
+</pre></div>
+</div>
+<p>Selection needs no new generation. At next-to-leading and full color the
+color sum is done at generation, so you select helicities only
+(<a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>).</p>
 </section>
-<section id="profile-the-runtime">
-<h2>6. Profile the runtime<a class="headerlink" href="#profile-the-runtime" title="Link to this heading">¶</a></h2>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol benchmark.toml</span>
+<section id="time-it">
+<h2>6. Time it<a class="headerlink" href="#time-it" title="Link to this heading">¶</a></h2>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>profile<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json<span class="w"> </span>--batch-size<span class="w"> </span><span class="m">128</span><span class="w"> </span>--target-runtime<span class="w"> </span><span class="m">1</span>.0
 </pre></div>
 </div>
-<p>This short profile uses the same optimized total path, a 128-point batch, two
-warmups, at least five measured blocks, and a one-second target. The human
-report separates headline wall/evaluator timing from native component
-attribution and work counters; rows with exactly zero measured time are omitted.</p>
-<p>The direct equivalent is:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol profile artifacts/pp_zjj \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; \</span>
-<span class="go">  --momenta data/pp_zjj_momenta.json \</span>
-<span class="go">  --target-runtime 1.0 --batch-size 128 --color-flow 1 --precision 16</span>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| process           | p_p_to_z_j_j_3 (d d~ &gt; g z g)
+| execution mode    | recurrence
+| color workload    | selected 1/2 physical LC flows: flow:2,3,5,1
+| helicity workload | all 48 generated helicity configurations; 24 structural zeros
+...
+| outer wall        | ... us/point (standard error)
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">benchmark</span></code> is a compatibility alias for <code class="docutils literal notranslate"><span class="pre">profile</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">profile</span></code> evaluates batches of 128 points for about one second and reports
+the time per point with its standard error, then a breakdown by stage.
+Without <code class="docutils literal notranslate"><span class="pre">--helicity</span></code> and <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code> it times the workload the artifact is
+laid out for: at LC with the default
+<a class="reference internal" href="color.html#leading-color-flow-layouts"><span class="std std-ref">flow layout</span></a>, one color flow summed over
+helicities. Pass the same selectors as in your application to time exactly
+that (<a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>).</p>
 </section>
-<section id="use-the-python-runtime">
-<h2>7. Use the Python runtime<a class="headerlink" href="#use-the-python-runtime" title="Link to this heading">¶</a></h2>
+<section id="do-the-same-from-python">
+<h2>7. Do the same from Python<a class="headerlink" href="#do-the-same-from-python" title="Link to this heading">¶</a></h2>
+<p>The command line and Python load the same artifact. Run this from the same
+directory:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span> <span class="nn">json</span>
-<span class="kn">import</span> <span class="nn">math</span>
 <span class="kn">from</span> <span class="nn">pathlib</span> <span class="kn">import</span> <span class="n">Path</span>
 
 <span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
 
 <span class="n">points</span> <span class="o">=</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;data/pp_zjj_momenta.json&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">read_text</span><span class="p">())</span>
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span>
-    <span class="s2">&quot;artifacts/pp_zjj&quot;</span><span class="p">,</span>
-    <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">,</span>
-    <span class="n">model_parameters</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;aS&quot;</span><span class="p">:</span> <span class="mf">0.117</span><span class="p">},</span>
-<span class="p">)</span>
-
-<span class="n">total</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">points</span><span class="p">)</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/zjj&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; g z g&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">points</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 0.018981696539165312</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">points</span></code> is a list of phase-space points; <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> returns one complex
+number per point. The IDs of step 5 are on <code class="docutils literal notranslate"><span class="pre">runtime.physics</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">)</span>
+<span class="c1"># (&#39;flow:2,3,5,1&#39;, &#39;flow:2,5,3,1&#39;)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">points</span><span class="p">,</span> <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;flow:2,5,3,1&quot;</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 0.01896033223209432</span>
 <span class="n">resolved</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate_resolved</span><span class="p">(</span><span class="n">points</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">resolved</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+<span class="c1"># (1, 48, 2)</span>
+</pre></div>
+</div>
+<p>The resolved result is indexed by point, helicity and color flow, and
+<code class="docutils literal notranslate"><span class="pre">resolved.total()</span></code> sums it. <a class="reference internal" href="python-api.html"><span class="std std-doc">Python</span></a> shows every call, among
+them model parameters, other precisions and one-loop processes.</p>
+</section>
+<section id="keep-the-choices-in-a-run-card">
+<h2>8. Keep the choices in a run card<a class="headerlink" href="#keep-the-choices-in-a-run-card" title="Link to this heading">¶</a></h2>
+<p>A run card records a generation so that you can repeat it. This card,
+saved as <code class="docutils literal notranslate"><span class="pre">zjj.toml</span></code>, asks for the generation of step 2:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="n">schema_version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
+<span class="n">action</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;generate&quot;</span>
 
-<span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">process</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="n">total</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
-<span class="k">for</span> <span class="n">optimized</span><span class="p">,</span> <span class="n">explicit</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">total</span><span class="p">,</span> <span class="n">resolved</span><span class="o">.</span><span class="n">total</span><span class="p">(),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
-    <span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">explicit</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">abs_tol</span><span class="o">=</span><span class="mf">1e-15</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">imag</span><span class="p">,</span> <span class="n">explicit</span><span class="o">.</span><span class="n">imag</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">abs_tol</span><span class="o">=</span><span class="mf">1e-15</span><span class="p">)</span>
+<span class="k">[model]</span>
+<span class="n">source</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;built-in-sm&quot;</span>
+
+<span class="k">[process]</span>
+<span class="n">entries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">expression</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;p p &gt; Z j j&quot;</span><span class="w"> </span><span class="p">}]</span>
+
+<span class="k">[process.multiparticles]</span>
+<span class="n">p</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;d&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;d~&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;g&quot;</span><span class="p">]</span>
+<span class="n">j</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;d&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;d~&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;g&quot;</span><span class="p">]</span>
+
+<span class="k">[color]</span>
+<span class="n">accuracy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;lc&quot;</span>
+
+<span class="k">[generation]</span>
+<span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;artifacts/zjj_card&quot;</span>
 </pre></div>
 </div>
-<p>The runtime exposes stable selector IDs:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">one_component</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
-    <span class="n">points</span><span class="p">,</span>
-    <span class="n">helicities</span><span class="o">=</span><span class="p">[</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">helicity_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
-<span class="p">)</span>
+<p>Run it by its name; the card says the action:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>zjj.toml
 </pre></div>
 </div>
-<p>See <a class="reference internal" href="python-api.html"><span class="std std-doc">Python API</span></a> and <a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Runtime and Selectors</span></a>
-for typed results, per-point selectors, arbitrary precision, and benchmarking.</p>
+<p>Every field of a card can be overridden on the command line with
+<code class="docutils literal notranslate"><span class="pre">--set</span> <span class="pre">section.field=value</span></code>, in TOML syntax, and many have a named option
+such as <code class="docutils literal notranslate"><span class="pre">--workers</span> <span class="pre">4</span></code>. Values are applied in this order, the later winning:
+the defaults, the card, the named options, then the <code class="docutils literal notranslate"><span class="pre">--set</span></code> options from left
+to right. To replace the artifact the card wrote before:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>zjj.toml<span class="w"> </span>--set<span class="w"> </span>generation.mode<span class="o">=</span>replace
+</pre></div>
+</div>
+<p>To see what a card and its overrides amount to without generating anything:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>config<span class="w"> </span>resolve<span class="w"> </span>zjj.toml<span class="w"> </span>--set<span class="w"> </span>generation.workers<span class="o">=</span><span class="m">2</span>
+</pre></div>
+</div>
+<p>It prints the requested configuration (your values on top of the defaults)
+and the effective one (what generation will use: for example the row
+<code class="docutils literal notranslate"><span class="pre">evaluator.execution</span> <span class="pre">mode</span></code> shows <code class="docutils literal notranslate"><span class="pre">auto</span></code> in the first and <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> in the
+second), and any
+adjustment between them. Evaluation and profiling have cards too:
+<code class="docutils literal notranslate"><span class="pre">evaluate_total.toml</span></code> in the copied examples evaluates the artifact that
+<code class="docutils literal notranslate"><span class="pre">generate_pp_zjj_from_ufo_sm.toml</span></code> writes (<a class="reference internal" href="examples-gallery.html"><span class="std std-doc">Examples</span></a>). Every field is described in
+<a class="reference internal" href="configuration.html"><span class="std std-doc">Run card</span></a>, and <code class="docutils literal notranslate"><span class="pre">all_options.toml</span></code> in the copy lists them
+all.</p>
 </section>
-<section id="try-a-direct-built-in-model-command">
-<h2>8. Try a direct built-in-model command<a class="headerlink" href="#try-a-direct-built-in-model-command" title="Link to this heading">¶</a></h2>
-<p>For a smaller single-process example:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &#39;d d~ &gt; z g&#39; artifacts/builtin_ddbar_to_zg \</span>
-<span class="go">  --model built-in-sm</span>
-<span class="go">pyamplicol inspect artifacts/builtin_ddbar_to_zg</span>
-</pre></div>
-</div>
-<p>The built-in Standard Model automatically uses the wheel-owned prepared JIT O2
-kernel pack for the default recurrence execution mode.</p>
-</section>
-<section id="try-generated-language-apis">
-<h2>9. Try generated language APIs<a class="headerlink" href="#try-generated-language-apis" title="Link to this heading">¶</a></h2>
-<p>The generated <code class="docutils literal notranslate"><span class="pre">artifacts/pp_zjj/API/</span></code> tree contains standalone Python, C11,
-C++17, Fortran 2008, and Rust 2021 drivers. For example:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python artifacts/pp_zjj/API/python/check_standalone.py \</span>
-<span class="go">  --process &#39;d d~ &gt; g z g&#39; --set-parameter aS 0.117 0 --json</span>
-</pre></div>
-</div>
-<p>See <a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a> for all five invocations, custom kinematics, and
-SDK discovery.</p>
-</section>
-<section id="where-to-go-next">
-<h2>Where to go next<a class="headerlink" href="#where-to-go-next" title="Link to this heading">¶</a></h2>
+<section id="where-next">
+<h2>Where next<a class="headerlink" href="#where-next" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="examples-gallery.html"><span class="std std-doc">Examples Gallery</span></a> — choose another shipped card.</p></li>
-<li><p><a class="reference internal" href="installation.html#build-a-wheel-from-a-checkout-and-run-the-loop-examples"><span class="std std-ref">One-loop examples from a wheel</span></a> — build the wheel from a checkout and run the four one-loop examples in a fresh environment.</p></li>
-<li><p><a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a> — adapt a TOML card or use direct CLI overrides.</p></li>
-<li><p><a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a> — load your own JSON/UFO model.</p></li>
-<li><p><a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Artifacts and Portability</span></a> — understand schema-v3 artifacts, portable compiled JIT O1/O2, and prepared O2 packs.</p></li>
+<li><p><a class="reference internal" href="one-loop-quick-start.html"><span class="std std-doc">Quick start: one loop</span></a>: a virtual correction and
+a loop-induced process.</p></li>
+<li><p><a class="reference internal" href="examples-gallery.html"><span class="std std-doc">Examples</span></a>: every shipped card and script.</p></li>
+<li><p><a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a> and <a class="reference internal" href="processes.html"><span class="std std-doc">Processes</span></a>: your own model, other
+multiparticles, coupling orders.</p></li>
+<li><p><a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a> and <a class="reference internal" href="generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a>:
+the choices behind a generation.</p></li>
+<li><p><a class="reference internal" href="native-apis.html"><span class="std std-doc">C, C++, Fortran and Rust</span></a>: call the artifact from your
+event generator.</p></li>
 </ul>
 </section>
 </section>
@@ -925,12 +1068,12 @@ SDK discovery.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="examples-gallery.html">
+          <a class="next-page" href="one-loop-quick-start.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Examples Gallery</div>
+                <div class="title">Quick start: one loop</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -975,17 +1118,16 @@ SDK discovery.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">Quick Start</a><ul>
-<li><a class="reference internal" href="#install-and-copy-the-examples">1. Install and copy the examples</a></li>
+<li><a class="reference internal" href="#">Quick start: tree level</a><ul>
+<li><a class="reference internal" href="#copy-the-examples">1. Copy the examples</a></li>
 <li><a class="reference internal" href="#generate-p-p-z-j-j">2. Generate <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code></a></li>
 <li><a class="reference internal" href="#inspect-the-artifact">3. Inspect the artifact</a></li>
-<li><a class="reference internal" href="#evaluate-totals-and-resolved-components">4. Evaluate totals and resolved components</a></li>
-<li><a class="reference internal" href="#understand-process-ordering">5. Understand process ordering</a></li>
-<li><a class="reference internal" href="#profile-the-runtime">6. Profile the runtime</a></li>
-<li><a class="reference internal" href="#use-the-python-runtime">7. Use the Python runtime</a></li>
-<li><a class="reference internal" href="#try-a-direct-built-in-model-command">8. Try a direct built-in-model command</a></li>
-<li><a class="reference internal" href="#try-generated-language-apis">9. Try generated language APIs</a></li>
-<li><a class="reference internal" href="#where-to-go-next">Where to go next</a></li>
+<li><a class="reference internal" href="#evaluate-one-subprocess">4. Evaluate one subprocess</a></li>
+<li><a class="reference internal" href="#select-helicities-and-color-flows">5. Select helicities and color flows</a></li>
+<li><a class="reference internal" href="#time-it">6. Time it</a></li>
+<li><a class="reference internal" href="#do-the-same-from-python">7. Do the same from Python</a></li>
+<li><a class="reference internal" href="#keep-the-choices-in-a-run-card">8. Keep the choices in a run card</a></li>
+<li><a class="reference internal" href="#where-next">Where next</a></li>
 </ul>
 </li>
 </ul>
@@ -1001,5 +1143,7 @@ SDK discovery.</p>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

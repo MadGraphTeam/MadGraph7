@@ -54,10 +54,11 @@ If you need a stable release, use the
    :hidden:
 
    pyamplicol/README
-   pyamplicol/user/installation
-   pyamplicol/user/gentle-walkthrough
-   pyamplicol/user/configuration
-   pyamplicol/user/python-api
-   pyamplicol/user/profiling-and-benchmarking
-   pyamplicol/user/architecture-overview
+   pyamplicol/user/getting-started
+   pyamplicol/user/guides
+   pyamplicol/user/one-loop
+   pyamplicol/user/interfaces
+   pyamplicol/reference/index
+   pyamplicol/user/troubleshooting
+   pyamplicol/user/about
    pyamplicol/development/README

@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="prev" title="Model Asset Transformations" href="model-assets/TRANSFORMATIONS.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="One-loop engine internals" href="one-loop-internals.html"><link rel="prev" title="Model Asset Transformations" href="model-assets/TRANSFORMATIONS.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/development/ON_THE_FLY_MODE_ARCHITECTURE.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>On-the-fly Mode Architecture and Implementation Record - MadGraph7 0.4.0 documentation</title>
+        <title>On-the-fly Mode Architecture - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" checked="" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l1 current has-children"><a class="reference internal" href="README.html">Development</a><input aria-label="Toggle navigation of Development" checked="" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,15 +754,10 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="on-the-fly-mode-architecture-and-implementation-record">
-<h1>On-the-fly Mode Architecture and Implementation Record<a class="headerlink" href="#on-the-fly-mode-architecture-and-implementation-record" title="Link to this heading">¶</a></h1>
-<section id="status-and-scope">
-<h2>Status and scope<a class="headerlink" href="#status-and-scope" title="Link to this heading">¶</a></h2>
-<p>This document records the architecture selected from the on-the-fly research
-prototypes based on source revision
-<code class="docutils literal notranslate"><span class="pre">a08feed4aacf39c00dfedaeedd3a82a9666f1565</span></code> and the production implementation
-that followed. The prototype commits are historical evidence, not code that
-was merged wholesale.</p>
+<section class="tex2jax_ignore mathjax_ignore" id="on-the-fly-mode-architecture">
+<h1>On-the-fly Mode Architecture<a class="headerlink" href="#on-the-fly-mode-architecture" title="Link to this heading">¶</a></h1>
+<section id="scope">
+<h2>Scope<a class="headerlink" href="#scope" title="Link to this heading">¶</a></h2>
 <p>On-the-fly execution is a distinct artifact and native runtime lane. Python
 produces a compact process source projection; Rust authenticates it against the
 prepared template/executor catalogs, builds and encodes the binary
@@ -764,69 +779,9 @@ profiling, the CLI, explicit one-point warm-up progress, and the native SDKs.
 It is native-f64-only. Contracted NLC/full correctness is covered through the
 complete n&lt;=4 acceptance catalog; their rapidly growing cold selector product
 is not claimed to be practical at high multiplicity.</p>
-<p>Numerical comparisons now include independent full-colour MadGraph targets at
-precision 200 and strict scale-only relative tolerance 1e-10. OTF full colour
-is replayed at native f64 against those frozen targets; OTF NLC is replayed
-against recurrence-p200 targets captured only after the full-colour lane was
-MadGraph-gated. Legacy-only evidence is not treated as independent authority.</p>
 </section>
-<section id="prototype-evidence-and-dispositions">
-<h2>Prototype evidence and dispositions<a class="headerlink" href="#prototype-evidence-and-dispositions" title="Link to this heading">¶</a></h2>
-<div class="table-wrapper colwidths-auto docutils container">
-<table class="docutils align-default">
-<thead>
-<tr class="row-odd"><th class="head"><p>Research commit</p></th>
-<th class="head"><p>Evidence</p></th>
-<th class="head"><p>Production disposition</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ce8037749c97ae04bae6cec42161991754ee2078</span></code></p></td>
-<td><p>Algorithmic helicity and LC-flow codecs addressed one selector without cardinality-sized tables.</p></td>
-<td><p>Retain the algorithms and fixtures. Production ordinals and Cartesian products are bounded by native <code class="docutils literal notranslate"><span class="pre">usize</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">4c9a1d6cedb082140c5b492171bd2fe7873b0f98</span></code></p></td>
-<td><p>A synthetic plain 8-byte VM was bitwise equal to its interpreter and used zero warm allocations; generic superinstructions were slower.</p></td>
-<td><p>Historical only. Production executes grouped family rows and has no 8-byte VM.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">84f2246f0de8f5d9e598eb76f2ff8e85bd0dbd36</span></code></p></td>
-<td><p>Ordered prefixes carry distinct color-ordered amplitudes. LC contraction was a diagonal second moment in the checked domains; coherent summation was wrong.</p></td>
-<td><p>Reject shared-amplitude DP. Retain exact LC selector construction and diagonal reduction.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">2312b1137c7e2f3d6bdf9064a902592c16bac58c</span></code></p></td>
-<td><p>Candidate A built a selected GenericDAG query without global color/projection/axis materialization. Retained n=5 cases agreed with a separate p32 recurrence path.</p></td>
-<td><p>Port the selector-local construction to Rust. Treat p32 as historical regression evidence, not independent physics authority.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">caa500dd7fa67a7e496238e63c6b823aab4b8dd6</span></code></p></td>
-<td><p>A demand-first memo used synthetic kernels and the wrong ownership boundary.</p></td>
-<td><p>Reject the evaluator; retain only useful reverse-index ideas.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">6b4f011d90d5262807d8316d73f28b106ea31fb9</span></code></p></td>
-<td><p>Candidate C explored a VM, byte-budgeted LRU, and ephemeral oversize plans.</p></td>
-<td><p>Historical only. Production uses transactional <code class="docutils literal notranslate"><span class="pre">last-family-only</span></code> retention.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">dc171ac357c2817465f20baf3ff0efa91086b53a</span></code></p></td>
-<td><p>Query-sized structural construction reached n=10 under the 30 GiB watchdog without building the full selector product.</p></td>
-<td><p>Retain as historical scaling evidence, not a numerical or completion gate.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cf8de3820152be262bafc6f93e5af9a6f423b271</span></code></p></td>
-<td><p>Compact seeds retained crossed sources, pairing classes, coupling policy, source slots, and parity.</p></td>
-<td><p>Adopt the seed concept; authenticate and build the production seed in Rust.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">e71161cb656ed5eeaa69d18221735b242c60554d</span></code></p></td>
-<td><p>A prepared pool served compact plans, but the prototype used incomplete traces and hard-coded executor IDs.</p></td>
-<td><p>Adopt the plan-independent pool seam; use authenticated semantic lookup and a process/lane-owned source binding.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>The production implementation resolves the prototype-era gaps in complete LC
-family construction, semantic executor lookup, source-domain ownership, and
-the binary seed/load boundary. The VM/LRU proposal and its byte-accounting
-gates were not adopted.</p>
-</section>
-<section id="current-production-contract">
-<h2>Current production contract<a class="headerlink" href="#current-production-contract" title="Link to this heading">¶</a></h2>
+<section id="production-contract">
+<h2>Production contract<a class="headerlink" href="#production-contract" title="Link to this heading">¶</a></h2>
 <section id="binary-seed-and-execution-manifest">
 <h3>Binary seed and execution manifest<a class="headerlink" href="#binary-seed-and-execution-manifest" title="Link to this heading">¶</a></h3>
 <p>The Python projection contains process-owned source facts and policy inputs,
@@ -946,7 +901,7 @@ format. This is independent of explicit warm-up: an ordinary successful
 evaluation also leaves saveable state.
 Small usage examples are maintained in
 <a class="reference internal" href="../user/runtime-and-selectors.html#saving-an-otf-warm-cache"><span class="std std-ref">Runtime and Selectors</span></a>
-and <a class="reference internal" href="../user/native-apis.html#saving-and-restoring-an-otf-cache"><span class="std std-ref">Native APIs</span></a>.</p>
+and <a class="reference internal" href="../user/native-apis.html#on-the-fly-warm-up-and-caches"><span class="std std-ref">Native APIs</span></a>.</p>
 <p>The snapshot retains process preparation, grouped current rows, exact factors,
 momentum forms, semantic executor references, and the public-selection and
 amplitude-reduction mappings. Restoring the resolved coupling policy avoids
@@ -997,85 +952,19 @@ n&lt;=4 acceptance catalog; this remains a bounded claim, not universal UFO
 correctness.</p>
 </section>
 </section>
-<section id="original-staged-plan-and-dispositions-historical">
-<h2>Original staged plan and dispositions (historical)<a class="headerlink" href="#original-staged-plan-and-dispositions-historical" title="Link to this heading">¶</a></h2>
-<p>The original plan separated a structural interpreter, an optional 8-byte VM,
-a bounded LRU, selector streaming, a compact artifact, and final public/UFO
-integration into successive gates. Its useful dispositions are:</p>
-<ul class="simple">
-<li><p>the compact seed, transient structural trace, semantic lookup, distinct
-artifact/lane, and LC diagonal reduction were adopted;</p></li>
-<li><p>the 8-byte VM, general LRU, ephemeral oversize-plan policy, and exact cache
-byte-accounting gates were not adopted;</p></li>
-<li><p>the production family API permits any requested helicity×flow Cartesian
-product and may collect its requests during cold preparation, so strict
-one-selector-at-a-time streaming is not a current gate;</p></li>
-<li><p>the old requirement for both compiled and recurrence authorities was
-superseded by one designated legacy authority per cell; and</p></li>
-<li><p>broad UFO, p32, and exact n=10 gates were superseded by the bounded current
-evidence and completion scope below.</p></li>
-</ul>
-<p>The deleted prototype-era file map and detailed stage gates described planned
-filenames and sequencing, not the implemented contract. The source tree and
-the sections above are authoritative.</p>
-</section>
-<section id="validation-evidence-and-completion-scope">
-<h2>Validation evidence and completion scope<a class="headerlink" href="#validation-evidence-and-completion-scope" title="Link to this heading">¶</a></h2>
+<section id="validation">
+<h2>Validation<a class="headerlink" href="#validation" title="Link to this heading">¶</a></h2>
 <p>Focused tests cover seed/manifest validation, selector order and checked
 products, source and semantic binding, transient trace construction, grouped
 family rows, structural zeros, transactional failure/promotion, parameter
 updates, <code class="docutils literal notranslate"><span class="pre">Runtime.clear()</span></code>, aliases/permutations, identical-fermion signs,
 multi-line pairing, LC diagonal reduction, compact inspection, CLI/profile
-workflows, and the generated C API. Built-in SM and the external JSON
-scalar/contact lifecycle have both been exercised.</p>
-<p>The live fail-fast n&lt;=4 process-table campaign completed from native candidate
-<code class="docutils literal notranslate"><span class="pre">238a4ad</span></code>: all 66 OTF cells passed their matching recurrence authority, and all
-66 legacy AmpliCol timing baselines were available. The campaign produced 132
-fresh successful OTF/recurrence results, reused 66 independently rehashed
-AmpliCol results, and observed a maximum conditioned OTF/recurrence residual of
-<code class="docutils literal notranslate"><span class="pre">3.93e-15</span></code>. This establishes legacy LC parity, not independent physics
-correctness.</p>
-<p>The later contracted-colour acceptance suite covers the complete bounded
-n&lt;=4 catalog. OTF full colour is replayed against frozen independent MadGraph
-targets produced at precision 200; OTF NLC is replayed against recurrence-p200
-targets admitted only after the matching full-colour lane passed its MadGraph
-gate. This is the current bounded NLC/full correctness claim.</p>
-<p>Retained selected-flow/helicity-sum high-multiplicity comparisons have passed:</p>
-<ul class="simple">
-<li><p>n=5: process IDs 7, 8, 11, 13, and 15 against legacy AmpliCol;</p></li>
-<li><p>n=6: process IDs 7, 8, 11, 13, and 15 against legacy AmpliCol, plus
-four-quark-line process ID 14 against recurrence; and</p></li>
-<li><p>n=7: process IDs 7, 11, 13, and 15 against legacy AmpliCol, plus
-four-quark-line process ID 14 against recurrence.</p></li>
-</ul>
-<p>The process-ID-8 pure-gluon n=7 probe reached its one-hour timeout without a
-completed report. It is a bounded engineering probe, not a parity failure or
-completion gate.</p>
-<p>After required parity, scaling exploration and performance investigation each
-have a separate one-hour wall-clock cap. Scaling may attempt OTF-only n=8/n=9
-selected-flow/helicity-sum and bounded arbitrary-family feasibility under the
-30 GiB watchdog; those probes require no numerical authority. Performance uses
-batch size 128 and implements only obvious, generic, low-risk improvements
-found within the hour. The former 2x AmpliCol aspiration remains context, not a
-completion gate.</p>
-</section>
-<section id="original-lc-milestone-definition-of-complete">
-<h2>Original LC milestone definition of complete<a class="headerlink" href="#original-lc-milestone-definition-of-complete" title="Link to this heading">¶</a></h2>
-<p>The LC OTF milestone is complete when:</p>
-<ul class="simple">
-<li><p>the final live n&lt;=4 campaign and designated bounded parity cells pass;</p></li>
-<li><p>the relevant source-tree and installed-package tests, API/CLI/profile/native
-lifecycle checks, and generated C API test pass;</p></li>
-<li><p>the separate one-hour scaling and performance investigations conclude,
-whether or not they find an improvement; and</p></li>
-<li><p>the intentional dirty worktree is preserved and the implementation is
-committed and pushed.</p></li>
-</ul>
-<p>That original LC-only milestone did not require a p32 comparison, n=10
-reproduction, 2x runtime ratio, NLC/full-color OTF, or repair of shared legacy
-physics bugs. The production scope has since added the bounded n&lt;=4 contracted
-NLC/full capability and independent full-colour MadGraph gate described above;
-it still makes no high-multiplicity practicality claim for those families.</p>
+workflows, and the generated C API.</p>
+<p>For LC the matching recurrence artifact is the reference. Contracted NLC/full
+colour is covered for the bounded catalogue through final-state multiplicity 4:
+full colour against independent MadGraph targets at precision 200, NLC against
+recurrence targets at precision 200. No practicality at higher multiplicity is
+claimed for NLC/full.</p>
 </section>
 </section>
 
@@ -1084,7 +973,15 @@ it still makes no high-multiplicity practicality claim for those families.</p>
       <footer>
         
         <div class="related-pages">
-          
+          <a class="next-page" href="one-loop-internals.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">One-loop engine internals</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
           <a class="prev-page" href="model-assets/TRANSFORMATIONS.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
@@ -1126,10 +1023,9 @@ it still makes no high-multiplicity practicality claim for those families.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">On-the-fly Mode Architecture and Implementation Record</a><ul>
-<li><a class="reference internal" href="#status-and-scope">Status and scope</a></li>
-<li><a class="reference internal" href="#prototype-evidence-and-dispositions">Prototype evidence and dispositions</a></li>
-<li><a class="reference internal" href="#current-production-contract">Current production contract</a><ul>
+<li><a class="reference internal" href="#">On-the-fly Mode Architecture</a><ul>
+<li><a class="reference internal" href="#scope">Scope</a></li>
+<li><a class="reference internal" href="#production-contract">Production contract</a><ul>
 <li><a class="reference internal" href="#binary-seed-and-execution-manifest">Binary seed and execution manifest</a></li>
 <li><a class="reference internal" href="#coupling-policy-and-first-cold-warm-up">Coupling policy and first cold warm-up</a></li>
 <li><a class="reference internal" href="#selector-family-transient-traces-and-retained-rows">Selector family, transient traces, and retained rows</a></li>
@@ -1138,9 +1034,7 @@ it still makes no high-multiplicity practicality claim for those families.</p>
 <li><a class="reference internal" href="#public-surface-and-limitations">Public surface and limitations</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#original-staged-plan-and-dispositions-historical">Original staged plan and dispositions (historical)</a></li>
-<li><a class="reference internal" href="#validation-evidence-and-completion-scope">Validation evidence and completion scope</a></li>
-<li><a class="reference internal" href="#original-lc-milestone-definition-of-complete">Original LC milestone definition of complete</a></li>
+<li><a class="reference internal" href="#validation">Validation</a></li>
 </ul>
 </li>
 </ul>

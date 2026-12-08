@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Installation" href="user/installation.html"><link rel="prev" title="Overloaded" href="../madspace/cpp/Overloaded.html">
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Getting started" href="user/getting-started.html"><link rel="prev" title="Overloaded" href="../madspace/cpp/Overloaded.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/README.html">
         <link rel="prefetch" href="../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Start here - MadGraph7 0.4.0 documentation</title>
+        <title>Fast tree-level and one-loop matrix elements - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -175,7 +175,7 @@
           <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
         </button>
       </div>
-      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
         <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
       </label>
     </div>
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="user/process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="user/umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="user/release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="user/architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="user/symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="user/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="user/architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="user/support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -728,7 +748,7 @@
               <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
             </button>
           </div>
-          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
             <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
           </label>
         </div>
@@ -743,141 +763,117 @@
   <a href="https://github.com/MadGraphTeam/pyamplicol/actions/workflows/tests.yml"><img src="https://github.com/MadGraphTeam/pyamplicol/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
   <a href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-0BSD-blue.svg" alt="License: 0BSD"></a>
 </p>
-<p align="center"><strong>Fast color-ordered scattering amplitudes from Python and native APIs.</strong></p>
-<p>pyAmpliCol generates portable process artifacts from built-in, JSON, and UFO
-models, then evaluates them through a fast Rust runtime. It supports a typed
-Python API and CLI, runtime helicity and color-flow selection, and generated
-Python, C11, C++17, Fortran 2008, and Rust 2021 interfaces.</p>
-<section id="start-here">
-<h1>Start here<a class="headerlink" href="#start-here" title="Link to this heading">¶</a></h1>
+<section class="tex2jax_ignore mathjax_ignore" id="fast-tree-level-and-one-loop-matrix-elements">
+<h1>Fast tree-level and one-loop matrix elements<a class="headerlink" href="#fast-tree-level-and-one-loop-matrix-elements" title="Link to this heading">¶</a></h1>
+<p>pyAmpliCol is a matrix-element generator with a Rust runtime. It turns a
+scattering process of a built-in, UFO or JSON model into an artifact (the
+generated process directory) that evaluates its tree-level, one-loop or
+loop-induced matrix elements. You use it from the command line and Python, and
+from C, C++, Fortran and Rust through the native SDK.</p>
+<ul class="simple">
+<li><p><strong>Trees</strong> at leading, next-to-leading or full color, with helicity
+selection at run time (and color-flow selection at leading color).</p></li>
+<li><p><strong>One-loop corrections</strong> (<code class="docutils literal notranslate"><span class="pre">[QCD]</span></code>, <code class="docutils literal notranslate"><span class="pre">[QCD</span> <span class="pre">QED]</span></code>): the virtual correction
+$<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>$
+with its poles, split by squared coupling order, in the real on-shell or
+the complex-mass scheme.</p></li>
+<li><p><strong>Loop-induced processes</strong> (<code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code>) such as <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>.</p></li>
+<li><p><strong>Shipped one-loop models</strong>: <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> for QCD, <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> and
+<code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> for QCD and electroweak corrections.</p></li>
+<li><p><strong><a class="reference internal" href="user/correlations.html"><span class="std std-doc">Spin and color correlations</span></a></strong>, accuracy
+estimates and a rescue in higher precision for one-loop values, and pole
+and Ward-identity checks.</p></li>
+</ul>
+<section id="try-it">
+<h2>Try it<a class="headerlink" href="#try-it" title="Link to this heading">¶</a></h2>
+<p>Install the package from PyPI, then generate a process once and evaluate it.
+Without a momenta file, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> draws two flat phase-space points at
+$<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span>$ TeV.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>.<span class="w"> </span>.venv/bin/activate
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>pyamplicol
+
+pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; t t~&quot;</span><span class="w"> </span>artifacts/tree<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--color-accuracy<span class="w"> </span>full
+pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/tree
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| point |         matrix element |
+|     0 | +1.256317208040510e+00 |
+|     1 | +1.282739551477378e+00 |
+</pre></div>
+</div>
+<p>The same process at one loop in QCD, on the shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> model. The
+restriction <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> sets every width to zero, which the default real
+on-shell mass scheme needs for a top quark in the Born:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; t t~ [QCD]&quot;</span><span class="w"> </span>artifacts/loop<span class="w"> </span>--model<span class="w"> </span>loop_sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--restriction<span class="w"> </span>no_widths
+pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/loop
+</pre></div>
+</div>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>| point | virtual squared order | finite [0]          | single pole [-1]     | ...
+| 0     | QCD^6                 | +0.5328865751873291 | -0.25843080806497853 | ...
+| 1     | QCD^6                 | +0.5397029038756515 | -0.2663560099297908  | ...
+</pre></div>
+</div>
+<p>Both are summed over helicities and colors, averaged over those of the
+incoming particles, with the couplings included; the one-loop values are at
+$<span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>$. A tree-level request is generated at leading color unless it
+asks otherwise, as <code class="docutils literal notranslate"><span class="pre">--color-accuracy</span> <span class="pre">full</span></code> does here (<a class="reference internal" href="user/color.html"><span class="std std-doc">Color</span></a>).</p>
+</section>
+<section id="where-to-go-next">
+<h2>Where to go next<a class="headerlink" href="#where-to-go-next" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>I want to…</p></th>
-<th class="head"><p>Read</p></th>
+<tr class="row-odd"><th class="head"><p>You want to</p></th>
+<th class="head"><p>Start with</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>follow a physicist-friendly, MadGraph-style walkthrough</p></td>
-<td><p><a class="reference internal" href="user/gentle-walkthrough.html"><span class="std std-doc">Get started: a gentle walkthrough</span></a></p></td>
-</tr>
-<tr class="row-odd"><td><p>install pyAmpliCol and verify it</p></td>
+<tr class="row-even"><td><p>install pyAmpliCol and check the installation</p></td>
 <td><p><a class="reference internal" href="user/installation.html"><span class="std std-doc">Installation</span></a></p></td>
 </tr>
-<tr class="row-even"><td><p>generate and evaluate my first process</p></td>
-<td><p><a class="reference internal" href="user/quick-start.html"><span class="std std-doc">Quick Start</span></a></p></td>
+<tr class="row-odd"><td><p>learn the workflow, coming from MadGraph</p></td>
+<td><p><a class="reference internal" href="user/quick-start.html"><span class="std std-doc">Quick start: tree level</span></a>, then <a class="reference internal" href="user/one-loop-quick-start.html"><span class="std std-doc">Quick start: one loop</span></a></p></td>
 </tr>
-<tr class="row-odd"><td><p>choose a model, process, color approximation, or evaluator</p></td>
-<td><p><a class="reference internal" href="user/configuration.html"><span class="std std-doc">Configuration</span></a> and <a class="reference internal" href="user/models-and-processes.html"><span class="std std-doc">Models and Processes</span></a>, including the packaged scalar HEFT workflow</p></td>
+<tr class="row-even"><td><p>run a shipped example card or script</p></td>
+<td><p><a class="reference internal" href="user/examples-gallery.html"><span class="std std-doc">Examples</span></a></p></td>
 </tr>
-<tr class="row-even"><td><p>check whether my UFO model is supported</p></td>
-<td><p><a class="reference internal" href="user/ufo-model-coverage.html"><span class="std std-doc">UFO Model Coverage</span></a>, the exact list of accepted, conditional and rejected model features</p></td>
+<tr class="row-odd"><td><p>choose a model, a process, a color accuracy or an execution mode</p></td>
+<td><p><a class="reference internal" href="user/guides.html"><span class="std std-doc">Guides</span></a></p></td>
 </tr>
-<tr class="row-odd"><td><p>run one-loop QCD on loop_sm, coming from MadLoop</p></td>
-<td><p><a class="reference internal" href="user/loop-sm-and-madloop.html"><span class="std std-doc">One-loop QCD on loop_sm</span></a>: the shipped model, restriction recipes, MadLoop syntax mapping and refusals</p></td>
+<tr class="row-even"><td><p>compute one-loop QCD or QCD+QED corrections, coming from MadLoop</p></td>
+<td><p><a class="reference internal" href="user/loop-sm-and-madloop.html"><span class="std std-doc">One-loop QCD with loop_sm</span></a>, <a class="reference internal" href="user/electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a></p></td>
 </tr>
-<tr class="row-even"><td><p>run one-loop QCD+QED (electroweak) corrections, coming from MadLoop</p></td>
-<td><p><a class="reference internal" href="user/electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED on loop_qcd_qed_sm</span></a>: the shipped QCD+QED models, recipes, MadLoop syntax mapping, multiparticle requests and refusal keys</p></td>
+<tr class="row-odd"><td><p>understand and control one-loop values</p></td>
+<td><p><a class="reference internal" href="user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p></td>
 </tr>
-<tr class="row-odd"><td><p>call pyAmpliCol from Python</p></td>
-<td><p><a class="reference internal" href="user/python-api.html"><span class="std std-doc">Python API</span></a></p></td>
+<tr class="row-even"><td><p>call pyAmpliCol from Python, C, C++, Fortran, Rust or MadSpace</p></td>
+<td><p><a class="reference internal" href="user/interfaces.html"><span class="std std-doc">Interfaces</span></a></p></td>
 </tr>
-<tr class="row-even"><td><p>prepare and evaluate tree-level spin and colour correlations</p></td>
-<td><p><a class="reference internal" href="correlators.html"><span class="std std-doc">Born Correlations</span></a> and <a class="reference internal" href="correlator-conventions.html"><span class="std std-doc">Correlation Conventions</span></a>, LC/NLC/full colour and grouped Python evaluation</p></td>
+<tr class="row-odd"><td><p>look up a run-card field, an option or a refusal</p></td>
+<td><p><a class="reference internal" href="reference/index.html"><span class="std std-doc">Reference</span></a></p></td>
 </tr>
-<tr class="row-odd"><td><p>use C, C++, Fortran, Rust, or generated Python drivers</p></td>
-<td><p><a class="reference internal" href="user/native-apis.html"><span class="std std-doc">Native APIs</span></a></p></td>
+<tr class="row-even"><td><p>measure the speed on your machine, or find the benchmark records</p></td>
+<td><p><a class="reference internal" href="user/profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>, <a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/README.md">Benchmark reports</a> (upstream repository)</p></td>
 </tr>
-<tr class="row-even"><td><p>export resolved LC recurrence programs for an external runner</p></td>
-<td><p><a class="reference internal" href="reference/recurrence-export.html"><span class="std std-doc">Recurrence Export</span></a>: the JSON format, its bit-exact arithmetic contract and golden vectors</p></td>
-</tr>
-<tr class="row-odd"><td><p>build a UMAMI shared library or integrate with MadSpace</p></td>
-<td><p><a class="reference internal" href="user/umami-api.html"><span class="std std-doc">UMAMI and MadSpace</span></a></p></td>
-</tr>
-<tr class="row-even"><td><p>benchmark or profile a process</p></td>
-<td><p><a class="reference internal" href="user/profiling-and-benchmarking.html"><span class="std std-doc">Profiling and Benchmarking</span></a></p></td>
-</tr>
-<tr class="row-odd"><td><p>diagnose an error</p></td>
+<tr class="row-odd"><td><p>fix an error</p></td>
 <td><p><a class="reference internal" href="user/troubleshooting.html"><span class="std std-doc">Troubleshooting</span></a></p></td>
+</tr>
+<tr class="row-even"><td><p>contribute to pyAmpliCol</p></td>
+<td><p><a class="reference internal" href="development/README.html"><span class="std std-doc">Development</span></a></p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>This site describes the <code class="docutils literal notranslate"><span class="pre">main</span></code> branch. The <a class="reference internal" href="user/release-notes.html"><span class="std std-doc">release notes</span></a>
+say what each published version contains and what to do when you upgrade.</p>
+<p>The tree-level method is described in <em>pyAmpliCol: fast tree-level matrix
+elements</em>, <a class="reference external" href="https://arxiv.org/abs/2610.10729">arXiv:2610.10729</a>; a paper on
+the one-loop extension is forthcoming. pyAmpliCol is distributed under the
+<a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE">0BSD license</a>;
+<a class="reference internal" href="user/about.html"><span class="std std-doc">About</span></a> describes how it works and what it builds on.</p>
 </section>
-<section id="install-and-try-it">
-<h1>Install and try it<a class="headerlink" href="#install-and-try-it" title="Link to this heading">¶</a></h1>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python -m venv .venv</span>
-<span class="go">. .venv/bin/activate</span>
-<span class="go">python -m pip install pyamplicol</span>
-<span class="go">pyamplicol self-test</span>
-</pre></div>
-</div>
-<p>Generate a small built-in Standard Model process and inspect the artifact:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;d d~ &gt; z&quot; ./artifacts/ddbar_z \</span>
-<span class="go">  --model built-in-sm</span>
-<span class="go">pyamplicol inspect ./artifacts/ddbar_z</span>
-</pre></div>
-</div>
-<p>The generated process appears in the inspection table as:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>+---------+-------------+------------------+-------+--------------+---------------+
-| default | stable ID   | concrete process | color | helicities  | color outputs |
-+---------+-------------+------------------+-------+--------------+---------------+
-|    *    | d_dbar_to_z | d d~ &gt; z         | lc    | 12 (6 eval.) | 1             |
-+---------+-------------+------------------+-------+--------------+---------------+
-</pre></div>
-</div>
-<p>The CLI uses color automatically on an interactive terminal; the plain capture
-above remains readable in logs and documentation.</p>
-</section>
-<section id="one-artifact-several-interfaces">
-<h1>One artifact, several interfaces<a class="headerlink" href="#one-artifact-several-interfaces" title="Link to this heading">¶</a></h1>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>model + process request
-          │
-          ▼
-generated process artifact
-          ├── Python Runtime
-          ├── C / C++ / Fortran / Rust APIs
-          ├── selectors and arbitrary precision
-          └── benchmarking and profiling
-</pre></div>
-</div>
-<p>Ordinary Python evaluation uses the same runtime as the native interfaces:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span> <span class="nn">math</span>
-
-<span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
-
-<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/ddbar_z&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;d d~ &gt; z&quot;</span><span class="p">)</span>
-<span class="n">energy</span> <span class="o">=</span> <span class="mf">91.188</span> <span class="o">/</span> <span class="mf">2.0</span>
-<span class="n">momenta</span> <span class="o">=</span> <span class="p">[[</span>
-    <span class="p">[</span><span class="n">energy</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="n">energy</span><span class="p">],</span>
-    <span class="p">[</span><span class="n">energy</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="n">energy</span><span class="p">],</span>
-    <span class="p">[</span><span class="mf">2.0</span> <span class="o">*</span> <span class="n">energy</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span>
-<span class="p">]]</span>
-<span class="n">value</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span><span class="n">momenta</span><span class="p">)</span>
-<span class="n">resolved</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate_resolved</span><span class="p">(</span><span class="n">momenta</span><span class="p">)</span>
-<span class="k">for</span> <span class="n">optimized</span><span class="p">,</span> <span class="n">explicit</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">resolved</span><span class="o">.</span><span class="n">total</span><span class="p">(),</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
-    <span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">explicit</span><span class="o">.</span><span class="n">real</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">abs_tol</span><span class="o">=</span><span class="mf">1e-15</span><span class="p">)</span>
-    <span class="k">assert</span> <span class="n">math</span><span class="o">.</span><span class="n">isclose</span><span class="p">(</span><span class="n">optimized</span><span class="o">.</span><span class="n">imag</span><span class="p">,</span> <span class="n">explicit</span><span class="o">.</span><span class="n">imag</span><span class="p">,</span> <span class="n">rel_tol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">,</span> <span class="n">abs_tol</span><span class="o">=</span><span class="mf">1e-15</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Process expressions may reorder particles within the incoming side or within
-the outgoing side. pyAmpliCol consistently permutes momenta, helicities, color
-flows, and resolved metadata; particles never cross the <code class="docutils literal notranslate"><span class="pre">&gt;</span></code> boundary. See
-<a class="reference internal" href="user/process-selection-and-permutations.html"><span class="std std-doc">Process Selection and Permutations</span></a>.</p>
-</section>
-<section id="explore-the-documentation">
-<h1>Explore the documentation<a class="headerlink" href="#explore-the-documentation" title="Link to this heading">¶</a></h1>
-<ul class="simple">
-<li><p><strong>Using pyAmpliCol:</strong> <a class="reference internal" href="user/examples-gallery.html"><span class="std std-doc">Examples Gallery</span></a>, <a class="reference internal" href="user/command-line-interface.html"><span class="std std-doc">Command-Line Interface</span></a>, <a class="reference internal" href="user/runtime-and-selectors.html"><span class="std std-doc">Runtime and Selectors</span></a>, <a class="reference internal" href="reference/recurrence-export.html"><span class="std std-doc">Recurrence Export</span></a></p></li>
-<li><p><strong>Generation:</strong> <a class="reference internal" href="user/models-and-processes.html"><span class="std std-doc">Models and Processes</span></a>, including scalar HEFT, <a class="reference internal" href="user/generation-modes-and-evaluators.html"><span class="std std-doc">Generation Modes and Evaluators</span></a>, and <a class="reference internal" href="user/process-grouping.html"><span class="std std-doc">Process Grouping</span></a> of subprocesses with equal matrix elements</p></li>
-<li><p><strong>Guided workflows:</strong> <a class="reference internal" href="user/lc-workloads-and-execution-modes.html"><span class="std std-doc">LC workloads and execution modes</span></a></p></li>
-<li><p><strong>Deployment:</strong> <a class="reference internal" href="user/artifacts-and-portability.html"><span class="std std-doc">Artifacts and Portability</span></a>, <a class="reference internal" href="user/release-and-support.html"><span class="std std-doc">Release and Platform Support</span></a></p></li>
-<li><p><strong>Background:</strong> <a class="reference internal" href="user/architecture-overview.html"><span class="std std-doc">Architecture Overview</span></a>, <a class="reference internal" href="user/symbolica-and-licensing.html"><span class="std std-doc">Symbolica and Licensing</span></a></p></li>
-</ul>
-<p>This site is the authoritative user documentation for the current <code class="docutils literal notranslate"><span class="pre">main</span></code>
-branch. <a class="reference internal" href="user/release-and-support.html"><span class="std std-doc">Release and Support</span></a> records the published
-platform and validation boundary, while public API stability is defined by the
-<a class="reference internal" href="development/API_CONTRACT.html"><span class="std std-doc">API contract</span></a>.</p>
 </section>
 
         </article>
@@ -885,12 +881,12 @@ platform and validation boundary, while public API stability is defined by the
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="user/installation.html">
+          <a class="next-page" href="user/getting-started.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Installation</div>
+                <div class="title">Getting started</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -923,8 +919,28 @@ platform and validation boundary, while public API stability is defined by the
         
       </footer>
     </div>
-    <aside class="toc-drawer no-toc">
+    <aside class="toc-drawer">
       
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Fast tree-level and one-loop matrix elements</a><ul>
+<li><a class="reference internal" href="#try-it">Try it</a></li>
+<li><a class="reference internal" href="#where-to-go-next">Where to go next</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
       
       
     </aside>
@@ -933,5 +949,7 @@ platform and validation boundary, while public API stability is defined by the
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

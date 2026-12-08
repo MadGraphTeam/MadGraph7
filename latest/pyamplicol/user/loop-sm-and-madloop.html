@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="One-loop QCD+QED (electroweak)" href="electroweak-and-madloop.html"><link rel="prev" title="Numerical stability of one-loop values" href="one-loop-stability.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/loop-sm-and-madloop.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>One-loop QCD on loop_sm, coming from MadLoop - MadGraph7 0.4.0 documentation</title>
+        <title>One-loop QCD with loop_sm - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -639,49 +639,59 @@
 </li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
-<ul>
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" checked="" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,22 +754,26 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="one-loop-qcd-on-loop-sm-coming-from-madloop">
-<h1>One-loop QCD on loop_sm, coming from MadLoop<a class="headerlink" href="#one-loop-qcd-on-loop-sm-coming-from-madloop" title="Link to this heading">¶</a></h1>
-<p>pyAmpliCol ships MG5_aMC 3.7.0’s one-loop model <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with all its
-restriction cards, unmodified (file by file, see
-<code class="docutils literal notranslate"><span class="pre">src/pyamplicol/assets/models/PROVENANCE.toml</span></code>; MG5_aMC’s licence is in
-<code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>). A one-loop QCD request runs on it out of
-the box:</p>
+<section class="tex2jax_ignore mathjax_ignore" id="one-loop-qcd-with-loop-sm">
+<h1>One-loop QCD with loop_sm<a class="headerlink" href="#one-loop-qcd-with-loop-sm" title="Link to this heading">¶</a></h1>
+<p>pyAmpliCol ships MadGraph’s one-loop Standard Model <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with all its
+restriction cards, unmodified. A one-loop QCD request runs on it with no
+<code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> table and no color setting. This page gives the recipe, what
+the model brings, and the restriction cards for the usual flavor schemes; the
+MadLoop syntax in general is on
+<a class="reference internal" href="one-loop.html#madloop-process-syntax"><span class="std std-ref">One-loop matrix elements</span></a>.</p>
+<section id="a-first-request">
+<h2>A first request<a class="headerlink" href="#a-first-request" title="Link to this heading">¶</a></h2>
+<p>Save this card as <code class="docutils literal notranslate"><span class="pre">dy_jet.toml</span></code>:</p>
 <div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="n">action</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;generate&quot;</span>
 
 <span class="k">[model]</span>
 <span class="n">source</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;loop_sm&quot;</span><span class="w">              </span><span class="c1"># the shipped model; a path of that name wins</span>
-<span class="n">restriction</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;no_b_mass&quot;</span><span class="w">       </span><span class="c1"># MG5_aMC: import model loop_sm-no_b_mass</span>
+<span class="n">restriction</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;no_b_mass&quot;</span><span class="w">       </span><span class="c1"># MadGraph: import model loop_sm-no_b_mass</span>
 
 <span class="k">[process]</span>
 <span class="n">entries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">expression</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;u u~ &gt; e- e+ g&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;dy_jet&quot;</span><span class="w"> </span><span class="p">}]</span>
-<span class="n">loop_coupling_orders</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;QCD&quot;</span><span class="p">]</span><span class="w">  </span><span class="c1"># MG5_aMC: [virt=QCD]</span>
+<span class="n">loop_coupling_orders</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;QCD&quot;</span><span class="p">]</span><span class="w">  </span><span class="c1"># MadGraph: [virt=QCD]</span>
 
 <span class="k">[loop.preparation]</span>
 <span class="n">fixed_parameters</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">WT</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;0&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">WZ</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;0&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">WW</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;0&quot;</span><span class="p">,</span><span class="w"> </span><span class="n">WH</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;0&quot;</span><span class="w"> </span><span class="p">}</span>
@@ -758,107 +782,57 @@ the box:</p>
 <span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;artifacts/dy_jet&quot;</span>
 </pre></div>
 </div>
-<p>No <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> section and no colour setting are needed:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>dy_jet.toml
+pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/dy_jet
+</pre></div>
+</div>
+<p>The widths are fixed to zero because the default mass scheme is real on-shell
+(<a class="reference internal" href="one-loop.html#widths-and-the-mass-scheme"><span class="std std-ref">Widths and the mass scheme</span></a>).
+<code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">model</span> <span class="pre">loop_sm-no_b_mass</span></code> becomes <code class="docutils literal notranslate"><span class="pre">source</span></code> and <code class="docutils literal notranslate"><span class="pre">restriction</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">[virt=QCD]</span></code> becomes <code class="docutils literal notranslate"><span class="pre">loop_coupling_orders</span></code>, as the comments say.</p>
+</section>
+<section id="what-the-model-brings">
+<h2>What the model brings<a class="headerlink" href="#what-the-model-brings" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><strong>Scheme declaration.</strong> A UFO loop model states its counterterms but not
-their scheme. pyAmpliCol ships loop_sm’s declaration (QCD corrections,
-complete UV and R2 counterterms, ‘t Hooft-Veltman, four-dimensional
-external states and gamma5, mass-dependent decoupling, real on-shell
-masses: MadLoop’s conventions) for the exact source it was written for: it
-applies to a model whose UFO declarations have the recorded digest, which
-the shipped copy, MG5_aMC’s own <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code> directory and every
-restriction of either share. An explicit <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> always wins. The dry
-run shows the declaration used (<code class="docutils literal notranslate"><span class="pre">estimated_coverage.model_declaration</span></code>).</p></li>
-<li><p><strong>Colour.</strong> A one-loop request without <code class="docutils literal notranslate"><span class="pre">color.accuracy</span></code> is full colour, as
-MadLoop. Leading and next-to-leading colour are opt-in
-(<code class="docutils literal notranslate"><span class="pre">color.accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;nlc&quot;</span></code>). They need the formal-N_c colour
-declaration of the counterterms, which pyAmpliCol ships for loop_sm: the
-N_c dependence of every counterterm vertex and external-field factor
-(C_A, C_F, T_F, N_col), keyed per vertex by structure, so the shipped
-copy, MG5_aMC’s directory and every restriction of either take it with no
-setting. It is tied to loop_sm’s shipped scheme: a <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> stating
-another scheme, or another model, needs its own declaration. A model’s own
-declaration wins; a request reaching a vertex no
-declaration covers is refused (<code class="docutils literal notranslate"><span class="pre">colour-declaration-coverage</span></code>). Tree
-requests keep the leading-colour default.</p></li>
-<li><p><strong>Source repair.</strong> loop_sm declares its four-G0 vertex <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> with the
-three-slot constant tensor <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>; the same constant with four slots,
-<code class="docutils literal notranslate"><span class="pre">SSSS1</span></code>, is in the model. Model preparation moves such references by
-structure (a constant scalar tensor, the model’s unique tensor of the
-vertex’s spin slots and the same exact value) and records each repair
-(<code class="docutils literal notranslate"><span class="pre">pyamplicol_source_repairs</span></code> in the published compiled model, and
-<code class="docutils literal notranslate"><span class="pre">source_compatibility_diagnostics</span></code> in the dry run). Any other slot mismatch
-is refused, typed (<code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code>), when a request reaches the vertex.</p></li>
+<li><p><strong>Scheme declaration.</strong> A UFO model states its counterterms but not their
+scheme. pyAmpliCol ships <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s declaration: QCD corrections, complete
+UV and $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms, 't Hooft-Veltman, four-dimensional external
+states and \)</span><span class="math notranslate nohighlight">\(\gamma_5\)</span>$, mass-dependent decoupling of heavy quarks, real
+on-shell masses. These are MadLoop’s conventions. The declaration applies to
+the shipped copy, to MadGraph’s own <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code> and to every
+restriction of either; an explicit <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> wins. The dry run shows
+which declaration is used.</p></li>
+<li><p><strong>Color.</strong> A one-loop request is full color by default, as in MadLoop.
+Leading and next-to-leading color (<code class="docutils literal notranslate"><span class="pre">color.accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;nlc&quot;</span></code>) work
+on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with no further setting: pyAmpliCol ships the $<span class="math notranslate nohighlight">\(N_c\)</span>$
+dependence of its counterterms.</p></li>
+<li><p><strong>A repaired vertex.</strong> <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> declares its four-$<span class="math notranslate nohighlight">\(G^0\)</span>$ vertex with a
+three-slot tensor. Model preparation replaces it by the model’s four-slot
+tensor of the same value and records the repair; any other mismatch of
+tensor slots is refused (<code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code>).</p></li>
 </ul>
 <p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">self-test</span></code> generates and evaluates a one-loop virtual on the
-shipped loop_sm (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">e-</span> <span class="pre">e+</span> <span class="pre">/</span> <span class="pre">Z</span> <span class="pre">[virt=QCD]</span></code> on <code class="docutils literal notranslate"><span class="pre">loop_sm-no_b_mass</span></code>) and
+shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">e-</span> <span class="pre">e+</span> <span class="pre">/</span> <span class="pre">Z</span> <span class="pre">[virt=QCD]</span></code> on <code class="docutils literal notranslate"><span class="pre">loop_sm-no_b_mass</span></code>) and
 compares it with MadLoop.</p>
-<p>Vector-boson pairs with jets (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span> <span class="pre">g</span></code>) agree with
-MadLoop’s quadruple-precision values to about 1e-12. Earlier builds got their
-virtual wrong where one tree current takes two flavour paths (the u line of
-<code class="docutils literal notranslate"><span class="pre">u,</span> <span class="pre">W+,</span> <span class="pre">W-</span></code> through a gamma*/Z* or through a t-channel d): the loops used one
-of them only.</p>
-<section id="madloop-process-syntax">
-<h2>MadLoop process syntax<a class="headerlink" href="#madloop-process-syntax" title="Link to this heading">¶</a></h2>
-<div class="table-wrapper colwidths-auto docutils container">
-<table class="docutils align-default">
-<thead>
-<tr class="row-odd"><th class="head"><p>MadLoop / MG5_aMC</p></th>
-<th class="head"><p>pyAmpliCol</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">model</span> <span class="pre">loop_sm-no_b_mass</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">[model]</span> <span class="pre">source</span> <span class="pre">=</span> <span class="pre">&quot;loop_sm&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_b_mass&quot;</span></code></p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">generate</span> <span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g</span> <span class="pre">[virt=QCD]</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">expression</span> <span class="pre">=</span> <span class="pre">&quot;u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span> <span class="pre">=</span> <span class="pre">[&quot;QCD&quot;]</span></code></p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">QED=2</span></code> (Born order)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">process.max_coupling_orders</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">QED</span> <span class="pre">=</span> <span class="pre">2</span> <span class="pre">}</span></code>; with <code class="docutils literal notranslate"><span class="pre">coupling_order_policy</span> <span class="pre">=</span> <span class="pre">&quot;minimal&quot;</span></code> the minimal Born orders are found</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">QCD^2==4</span></code> (squared order)</p></td>
-<td><p>every squared-order sector is a separate partial result: read it out (<code class="docutils literal notranslate"><span class="pre">result.for_order(...)</span></code>)</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">/</span> <span class="pre">z</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">generation.particle_veto</span> <span class="pre">=</span> <span class="pre">[&quot;Z&quot;]</span></code> (internal lines, loops and counterterms)</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> with a multiparticle label</p></td>
-<td><p>the same expression: one artifact entry per subprocess (<code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> are the model’s massless quarks and gluon, so the b is in them on <code class="docutils literal notranslate"><span class="pre">no_b_mass</span></code>), each equal to its own single-process generation; load one with <code class="docutils literal notranslate"><span class="pre">Runtime.load(artifact,</span> <span class="pre">process=&quot;g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~&quot;)</span></code> (the stable ID or the expression; the artifact records loop_sm’s own spelling, <code class="docutils literal notranslate"><span class="pre">G</span> <span class="pre">G</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>, and any letter case selects it)</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">$</span> <span class="pre">x</span></code>, <code class="docutils literal notranslate"><span class="pre">$$</span> <span class="pre">x</span></code>, decay chains <code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">c,</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">e</span></code>, <code class="docutils literal notranslate"><span class="pre">&#64;N</span></code></p></td>
-<td><p>not served</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code> (loop-induced)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span> <span class="pre">=</span> <span class="pre">[&quot;QCD&quot;]</span></code> with <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>, the default, routes a process without a Born loop-induced; generated as |A_loop|^2 at full colour; <a class="reference internal" href="configuration.html#processes-and-multiparticles"><span class="std std-ref">configuration</span></a>)</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span> <span class="pre">[virt=QCD]</span></code> (one-loop decay)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">expression</span> <span class="pre">=</span> <span class="pre">&quot;t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span> <span class="pre">=</span> <span class="pre">[&quot;QCD&quot;]</span></code>: averaged over the decaying particle’s helicities and colours, its own width zero (<code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code>), equal to MadLoop (<code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">[noborn=QCD]</span></code> is routed loop-induced)</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>MG5_aMC syntax inside a process expression is refused with the key
-<code class="docutils literal notranslate"><span class="pre">madloop-syntax</span></code>, and the message names the run-card setting above.</p>
 </section>
 <section id="restriction-recipes">
 <h2>Restriction recipes<a class="headerlink" href="#restriction-recipes" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Flavour scheme</p></th>
+<tr class="row-odd"><th class="head"><p>Flavor scheme</p></th>
 <th class="head"><p>Recipe</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>4FS with tops (massive b)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_widths&quot;</span></code> (all widths zero, MB = ymb = 4.7)</p></td>
+<tr class="row-even"><td><p>four flavors, with tops (massive b)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_widths&quot;</span></code>: every width zero, $<span class="math notranslate nohighlight">\(m_b = 4.7\)</span>$ GeV</p></td>
 </tr>
-<tr class="row-odd"><td><p>5FS (massless b)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_b_mass&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">[loop.preparation]</span> <span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> whenever a top propagates in a tree current</p></td>
+<tr class="row-odd"><td><p>five flavors (massless b)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_b_mass&quot;</span></code>, with <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> whenever a top propagates in a tree current</p></td>
 </tr>
-<tr class="row-even"><td><p>5FS with a b and a t on one fermion line (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code>, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">t</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">w-</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span></code>)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_b_mass&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> as above. The default restriction with <code class="docutils literal notranslate"><span class="pre">{</span> <span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">ymb</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> gave the same virtual (binary64 to 1e-13) for the 2 -&gt; 2 processes <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">w-</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span></code>, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">t</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">u</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">t</span></code> and <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">b~</span></code>, but it is no general substitute: for <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span> <span class="pre">g</span></code> its virtual fails the Catani and Ward checks where <code class="docutils literal notranslate"><span class="pre">no_b_mass</span></code> passes them (an open defect of W-pair production with a jet)</p></td>
+<tr class="row-even"><td><p>five flavors with a b and a t on one fermion line (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">w-</span></code>, <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">w-</span></code>)</p></td>
+<td><p>as above; the default restriction with <code class="docutils literal notranslate"><span class="pre">{</span> <span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">ymb</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> gives the same virtual</p></td>
 </tr>
 <tr class="row-odd"><td><p>massive charm</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;c_mass&quot;</span></code></p></td>
@@ -869,58 +843,83 @@ of them only.</p>
 </tbody>
 </table>
 </div>
-<p>loop_sm’s other restrictions (<code class="docutils literal notranslate"><span class="pre">default</span></code>, <code class="docutils literal notranslate"><span class="pre">no_masses</span></code>, <code class="docutils literal notranslate"><span class="pre">no_tau_mass</span></code>,
-<code class="docutils literal notranslate"><span class="pre">lepton_masses</span></code>) load the same way. A W line that joins a massive and a
-massless quark (the top and a massless b at <code class="docutils literal notranslate"><span class="pre">no_b_mass</span></code>, a massive and a
-massless quark through the CKM matrix at <code class="docutils literal notranslate"><span class="pre">zeromass_ckm</span></code>, <code class="docutils literal notranslate"><span class="pre">ckm</span></code> and <code class="docutils literal notranslate"><span class="pre">c_mass</span></code>)
-generates at one loop: the Born closes at a vertex. Tree-level requests
-refuse such a line (tree lanes install no Dirac-Weyl closure contraction)
-with <code class="docutils literal notranslate"><span class="pre">dirac-weyl-closure</span></code>: the eager and recurrence lanes at generation,
-the on-the-fly lane at the first query whose anchor closes on the line (an
-<code class="docutils literal notranslate"><span class="pre">EvaluationError</span></code>; queries anchored elsewhere evaluate). Some processes meet
-an older recurrence refusal first (<code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">u</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">t</span></code> and <code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">u</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">d</span></code>: “no exact
-closure for physical LC sector”). A request whose coupling-order limits keep
-the W off the line builds (<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">b~</span></code> at QED 0). Otherwise keep the light
-quark massive in the tree model, with its mass fixed to zero in the default
-restriction. The one-loop engine is
-real on-shell: a
-coloured particle with a width in a tree current (the top at every shipped
-restriction but <code class="docutils literal notranslate"><span class="pre">no_widths</span></code>) is refused with <code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>, whose message
-names both recipes; widths come with the complex-mass scheme.</p>
+<p>The other restrictions (<code class="docutils literal notranslate"><span class="pre">default</span></code>, <code class="docutils literal notranslate"><span class="pre">no_masses</span></code>, <code class="docutils literal notranslate"><span class="pre">no_tau_mass</span></code>,
+<code class="docutils literal notranslate"><span class="pre">lepton_masses</span></code>) load the same way. A W boson that joins a massive and a
+massless quark (the top and a massless b, or quarks of different masses
+through the CKM matrix) is served at tree level and at one loop.</p>
 </section>
-<section id="refusals">
-<h2>Refusals<a class="headerlink" href="#refusals" title="Link to this heading">¶</a></h2>
-<p>Requests outside the served scope fail with a typed error whose message
-starts with a listed key and names the remedy; <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span> <span class="pre">--dry-run</span> <span class="pre">--json</span></code> lists every key (<code class="docutils literal notranslate"><span class="pre">loop_admission_refusals</span></code>,
-<code class="docutils literal notranslate"><span class="pre">process_request_refusals</span></code>, <code class="docutils literal notranslate"><span class="pre">native_export_refusals</span></code>). On loop_sm:</p>
+<section id="multiparticle-requests">
+<h2>Multiparticle requests<a class="headerlink" href="#multiparticle-requests" title="Link to this heading">¶</a></h2>
+<p>A multiparticle request generates one entry per subprocess, each equal to its
+own single-process generation. <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> are the model’s massless quarks and
+the gluon: on <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> the b quark is massive and not in them, on
+<code class="docutils literal notranslate"><span class="pre">no_b_mass</span></code> it is.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;p p &gt; t t~ [QCD]&quot;</span><span class="w"> </span>artifacts/pp_ttx<span class="w"> </span>--model<span class="w"> </span>loop_sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--restriction<span class="w"> </span>no_widths
+</pre></div>
+</div>
+<p>Load one subprocess by its expression. The artifact records <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s
+spelling (<code class="docutils literal notranslate"><span class="pre">G</span> <span class="pre">G</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>), and any letter case selects it:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">top_pair</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/pp_ttx&quot;</span><span class="p">,</span> <span class="n">process</span><span class="o">=</span><span class="s2">&quot;g g &gt; t t~&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">top_pair</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">process</span><span class="p">)</span>
+<span class="c1"># G G &gt; t t~</span>
+</pre></div>
+</div>
+</section>
+<section id="limits-and-refusals">
+<h2>Limits and refusals<a class="headerlink" href="#limits-and-refusals" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>In the default real on-shell scheme the top’s width must be zero in every
+tree current (<code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>): every restriction but <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> needs
+<code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code>, also for a decay <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span> <span class="pre">[virt=QCD]</span></code>.</p></li>
+<li><p>In the complex-mass scheme the W’s width must be fixed to zero, because its
+mass is derived from other parameters (<code class="docutils literal notranslate"><span class="pre">cms-internal-mass</span></code>).</p></li>
+<li><p>A <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request is not the complete order-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ correction where
+the Born joins its quark lines in more than one way
+(<a class="reference internal" href="one-loop.html#what-a-qcd-request-contains"><span class="std std-ref">What a [QCD] request contains</span></a>).</p></li>
+</ul>
+<p>The keys you meet most on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Key</p></th>
-<th class="head"><p>Request</p></th>
+<th class="head"><p>Cause</p></th>
+<th class="head"><p>Remedy</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">madloop-syntax</span></code></p></td>
-<td><p>MG5_aMC syntax in the process expression</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">loop-induced</span></code></p></td>
-<td><p>no Born amplitude within the coupling-order limits (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, …) under <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span> <span class="pre">=</span> <span class="pre">&quot;skip&quot;</span></code> (the default routes it loop-induced and generates |A_loop|^2)</p></td>
-</tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">coloured-width</span></code></p></td>
-<td><p>a coloured particle with a nonzero width in a tree current</p></td>
+<td><p>a colored particle with a width in a tree current</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code>, <code class="docutils literal notranslate"><span class="pre">no_widths</span></code>, or the complex-mass scheme</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code></p></td>
-<td><p>a vertex tensor whose slots do not match its particles (other than the repaired constant scalar ones)</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">counterterm-parameter-branch</span></code></p></td>
+<td><p>a quark mass that is zero on the card, at run time or at a point, where the counterterms took it nonzero</p></td>
+<td><p>fix it at generation, <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">MC</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> (<a class="reference internal" href="one-loop.html#parameters-that-select-a-counterterm-s-form"><span class="std std-ref">Parameters that select a counterterm’s form</span></a>)</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">majorana-fermion</span></code>, <code class="docutils literal notranslate"><span class="pre">multi-fermion-contact</span></code></p></td>
-<td><p>Majorana fermions; vertices with more than two fermions</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">madloop-syntax</span></code></p></td>
+<td><p>MadGraph syntax that is not served</p></td>
+<td><p>write the request without it</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>See <a class="reference internal" href="ufo-model-coverage.html"><span class="std std-doc">UFO Model Coverage</span></a> for every one-loop refusal and
-<a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a> for the v2 engine’s options.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span> <span class="pre">--dry-run</span> <span class="pre">--json</span></code> lists every key the request can meet,
+under <code class="docutils literal notranslate"><span class="pre">estimated_coverage</span></code>. Every key with its remedy is on
+<a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>.</p>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>: what a one-loop request returns.</p></li>
+<li><p><a class="reference internal" href="electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a>: the shipped
+models with electroweak corrections.</p></li>
+<li><p><a class="reference internal" href="one-loop-quick-start.html"><span class="std std-doc">Quick start: one loop</span></a>: a first one-loop process
+on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>.</p></li>
+<li><p>The origin of the shipped model files is recorded in
+<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html"><span class="std std-doc">Model asset provenance</span></a>.</p></li>
+</ul>
 </section>
 </section>
 
@@ -929,8 +928,26 @@ starts with a listed key and names the remedy; <code class="docutils literal not
       <footer>
         
         <div class="related-pages">
-          
-          
+          <a class="next-page" href="electroweak-and-madloop.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">One-loop QCD+QED (electroweak)</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="one-loop-stability.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Numerical stability of one-loop values</div>
+                
+              </div>
+            </a>
         </div>
         <div class="bottom-of-page">
           <div class="left-details">
@@ -961,10 +978,13 @@ starts with a listed key and names the remedy; <code class="docutils literal not
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">One-loop QCD on loop_sm, coming from MadLoop</a><ul>
-<li><a class="reference internal" href="#madloop-process-syntax">MadLoop process syntax</a></li>
+<li><a class="reference internal" href="#">One-loop QCD with loop_sm</a><ul>
+<li><a class="reference internal" href="#a-first-request">A first request</a></li>
+<li><a class="reference internal" href="#what-the-model-brings">What the model brings</a></li>
 <li><a class="reference internal" href="#restriction-recipes">Restriction recipes</a></li>
-<li><a class="reference internal" href="#refusals">Refusals</a></li>
+<li><a class="reference internal" href="#multiparticle-requests">Multiparticle requests</a></li>
+<li><a class="reference internal" href="#limits-and-refusals">Limits and refusals</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
 </ul>
@@ -980,5 +1000,7 @@ starts with a listed key and names the remedy; <code class="docutils literal not
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>

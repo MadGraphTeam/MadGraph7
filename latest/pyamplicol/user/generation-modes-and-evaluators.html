@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Command-Line Interface" href="command-line-interface.html"><link rel="prev" title="Process grouping" href="process-grouping.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Evaluating matrix elements" href="runtime-and-selectors.html"><link rel="prev" title="Color" href="color.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/pyamplicol/user/generation-modes-and-evaluators.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Generation Modes and Evaluators - MadGraph7 0.4.0 documentation</title>
+        <title>Execution modes and backends - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -640,48 +640,58 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" checked="" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
-<li class="toctree-l2"><a class="reference internal" href="models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" checked="" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
@@ -692,7 +702,17 @@
 <li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -734,220 +754,174 @@
         </div>
         <article role="main" id="furo-main-content">
           <!-- SPDX-License-Identifier: 0BSD -->
-<section class="tex2jax_ignore mathjax_ignore" id="generation-modes-and-evaluators">
-<h1>Generation Modes and Evaluators<a class="headerlink" href="#generation-modes-and-evaluators" title="Link to this heading">¶</a></h1>
-<p>For ordinary generation, pyAmpliCol makes two independent choices when it
-builds a process artifact:</p>
-<ol class="arabic simple">
-<li><p>the <strong>execution mode</strong> describes how process-wide work is organized;</p></li>
-<li><p>the <strong>evaluator backend</strong> describes how local symbolic expressions become
-executable numerical kernels.</p></li>
-</ol>
-<p>Keeping these axes separate makes it possible to compare algorithms without
-changing the model, process, color approximation, or public runtime API.</p>
+<section class="tex2jax_ignore mathjax_ignore" id="execution-modes-and-backends">
+<h1>Execution modes and backends<a class="headerlink" href="#execution-modes-and-backends" title="Link to this heading">¶</a></h1>
+<p>When <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code> builds an artifact (the generated process
+directory), it makes two independent choices. The <em>execution mode</em> decides
+how the work of a process is organized and when it is prepared: at
+generation, or at the first evaluation. The <em>evaluator backend</em> decides how
+the expressions become machine code. Neither changes the physics: every mode
+and backend returns the same values, up to rounding. The defaults, <code class="docutils literal notranslate"><span class="pre">auto</span></code> and
+JIT, suit most work; this page tells you when to choose otherwise.</p>
 <section id="choose-an-execution-mode">
 <h2>Choose an execution mode<a class="headerlink" href="#choose-an-execution-mode" title="Link to this heading">¶</a></h2>
-<p>Set the mode in TOML:</p>
-<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator]</span>
-<span class="n">execution_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;recurrence&quot;</span>
-<span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;jit&quot;</span>
-</pre></div>
-</div>
-<p>or on the command line:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;u u~ &gt; Z g g&quot; artifacts/uubar_zgg \</span>
-<span class="go">  --model built-in-sm \</span>
-<span class="go">  --execution-mode recurrence \</span>
-<span class="go">  --backend jit</span>
-</pre></div>
-</div>
-<p>Ordinary recurrence, compiled, and eager can deliberately specialize generation
-to one or more flow IDs, helicity IDs, or both with
-<code class="docutils literal notranslate"><span class="pre">process.selected_color_sector_ids</span></code> and
-<code class="docutils literal notranslate"><span class="pre">process.selected_source_helicities</span></code>. This reduces the reusable coverage of
-the resulting artifact and is useful when the same narrow workload will be
-run repeatedly. Omit those fields when runtime selection is wanted.
-On-the-fly does not use generation-time specialization: <code class="docutils literal notranslate"><span class="pre">warm_up(...)</span></code> builds
-the runtime-selected family and retains only the most recently selected one.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Mode</p></th>
-<th class="head"><p>What generation writes</p></th>
-<th class="head"><p>Best starting point</p></th>
-<th class="head"><p>Model requirement</p></th>
+<th class="head"><p>What generation stores</p></th>
+<th class="head"><p>Choose it for</p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recurrence</span></code></p></td>
-<td><p>Compact current-recursion schedules over prepared local kernels</p></td>
-<td><p>Default; scalable general-purpose generation and runtime</p></td>
-<td><p>A compatible prepared model bundle</p></td>
+<td><p>an ordered recipe for building and combining the currents of the recursion</p></td>
+<td><p>general use: what <code class="docutils literal notranslate"><span class="pre">auto</span></code> takes for a tree-level request</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">compiled</span></code></p></td>
-<td><p>Process-local stage DAG evaluators</p></td>
-<td><p>Self-contained compiled processes and direct backend experiments</p></td>
-<td><p>Portable model IR is sufficient</p></td>
+<td><p>machine code for the whole process</p></td>
+<td><p>a model without a prepared model; strict and graded color; backend experiments</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">eager</span></code></p></td>
-<td><p>Compact process DAG invocation tables over prepared local kernels</p></td>
-<td><p>Compare process DAG scheduling while reusing model kernels</p></td>
-<td><p>A compatible prepared model bundle</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code> (OTF)</p></td>
+<td><p>a compact recipe; the evaluation for a selection is built at its first use</p></td>
+<td><p>high-multiplicity LC work where one selection is evaluated many times</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code></p></td>
-<td><p>A compact process seed; the requested query family is built on first use</p></td>
-<td><p>High-multiplicity LC single-flow/helicity-sum work with an explicit cold warm-up</p></td>
-<td><p>A compatible prepared model bundle</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">eager</span></code></p></td>
+<td><p>a list of calls to prepared model kernels</p></td>
+<td><p>existing eager workflows only</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>The default, <code class="docutils literal notranslate"><span class="pre">auto</span></code>, takes <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> for a tree-level request (on a JSON or
+UFO model without a <a class="reference internal" href="#prepared-models">prepared model</a> that request is
+refused: pass <code class="docutils literal notranslate"><span class="pre">--execution-mode</span> <span class="pre">compiled</span></code> or prepare the model), <code class="docutils literal notranslate"><span class="pre">compiled</span></code>
+for strict or graded color (<a class="reference internal" href="color.html#strict-expansion"><span class="std std-ref">Color</span></a>), and the
+one-loop engine (recorded as <code class="docutils literal notranslate"><span class="pre">loop_recurrence</span></code>) for a one-loop request, which
+takes no other mode. Set the mode and the backend in the <code class="docutils literal notranslate"><span class="pre">[evaluator]</span></code> table
+of the run card:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator]</span>
+<span class="n">execution_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;compiled&quot;</span><span class="w">  </span><span class="c1"># auto (default), recurrence, compiled, on-the-fly</span>
+<span class="w">                              </span><span class="c1"># or eager</span>
+<span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;jit&quot;</span><span class="w">             </span><span class="c1"># jit (default), cpp, asm</span>
+</pre></div>
+</div>
+<p>or on the command line:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="w"> </span>artifacts/uu_gg_compiled<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--execution-mode<span class="w"> </span>compiled<span class="w"> </span>--backend<span class="w"> </span>jit
+</pre></div>
+</div>
+<p>The modes give the same values:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
+<span class="kn">from</span> <span class="nn">pyamplicol.config</span> <span class="kn">import</span> <span class="n">EvaluatorConfig</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="k">for</span> <span class="n">mode</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;recurrence&quot;</span><span class="p">,</span> <span class="s2">&quot;compiled&quot;</span><span class="p">,</span> <span class="s2">&quot;on-the-fly&quot;</span><span class="p">):</span>
+    <span class="n">config</span> <span class="o">=</span> <span class="n">RunConfig</span><span class="p">(</span><span class="n">action</span><span class="o">=</span><span class="s2">&quot;generate&quot;</span><span class="p">,</span>
+                       <span class="n">evaluator</span><span class="o">=</span><span class="n">EvaluatorConfig</span><span class="p">(</span><span class="n">execution_mode</span><span class="o">=</span><span class="n">mode</span><span class="p">))</span>
+    <span class="n">generate</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;artifacts/uu_gg_</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+             <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span> <span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+    <span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;artifacts/uu_gg_</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">execution_mode</span><span class="p">,</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># recurrence 12.320553002419807</span>
+<span class="c1"># compiled 12.320553002419812</span>
+<span class="c1"># on-the-fly 12.320553002419809</span>
+</pre></div>
+</div>
+<p>Use a different output directory for each mode you compare: an artifact is
+one finished process, not a folder to mix plans in.</p>
 <section id="recurrence">
 <h3>Recurrence<a class="headerlink" href="#recurrence" title="Link to this heading">¶</a></h3>
-<p>Recurrence is the global default. Generation writes compact current schedules
-and references only the prepared model kernels needed by the process. It is the
-recommended first choice for the wheel-owned built-in Standard Model:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;u u~ &gt; Z g g g&quot; artifacts/uubar_z3g_recurrence \</span>
-<span class="go">  --model built-in-sm</span>
-</pre></div>
-</div>
-<p>The installed wheel supplies portable JIT-O2 prepared bundles for both
-<code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>, so no explicit pack path is needed for
-either model. A raw external JSON or UFO model does not have prepared kernels;
-compile a <code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code> bundle first.</p>
-<p>Recurrence has two runtime tiling controls:</p>
+<p>Recurrence stores the recursion of currents as a compact recipe and runs it
+through the prepared kernels of the model. It serves LC, NLC and full color,
+every selection at evaluation, the FFT color contraction and the
+coupling-order split. It needs a <a class="reference internal" href="#prepared-models">prepared model</a>,
+which the built-in models ship.</p>
+<p>Large batches of points are cut into tiles to bound the temporary memory:</p>
 <div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.recurrence]</span>
-<span class="n">point_tile_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1024</span>
-<span class="n">workspace_mib</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">256</span>
+<span class="n">point_tile_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1024</span><span class="w">          </span><span class="c1"># most points per tile (default)</span>
+<span class="n">workspace_mib</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">256</span><span class="w">             </span><span class="c1"># target workspace per tile, in MiB (default)</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">workspace_mib</span></code> is a soft batching target, not a memory limit. The runtime may
-reduce the effective point tile to approach this target, but always allocates
-the workspace needed to evaluate at least one point, even when that exceeds
-the target. It does not increase the requested tile. Use an external memory
-watchdog when a strict limit on total process memory is required.</p>
-<p>For topology replay, generation groups current-building operations with similar
-helicity coverage while keeping shared-input groups together. The row order is
-stored in the process output; selecting one helicity does not rebuild or
-optimise the currents. Momentum sums follow their stored term order across a
-batch of points. These arrangements retain the full generated helicity
-coverage and do not introduce an OTF-style first-call preparation step.
-For a selected helicity, a current buffer is not cleared separately when its
-first retained contribution already initializes it. Other selected schedules
-keep the required clears.</p>
-<p>Recurrence outputs generated with <code class="docutils literal notranslate"><span class="pre">color.contraction</span> <span class="pre">=</span> <span class="pre">&quot;symmetric-group-fft&quot;</span></code>
-also retain exact colour coefficients. Double-double and arbitrary-precision
-evaluation use a direct contraction of those coefficients, streamed from the
-compact FFT representation without constructing a dense matrix. This is an
-exact-precision fallback, not a higher-precision FFT, and can be substantially
-slower than the native binary64 path at high multiplicity.</p>
+<p><code class="docutils literal notranslate"><span class="pre">workspace_mib</span></code> is a target, not a limit: the runtime makes tiles smaller to
+approach it, but always allocates what one point needs. Use an external
+watchdog if you need a hard memory limit.</p>
 </section>
 <section id="compiled">
 <h3>Compiled<a class="headerlink" href="#compiled" title="Link to this heading">¶</a></h3>
-<p>Compiled mode lowers a process-wide DAG into evaluator stages while generating
-the artifact. It can start from portable compiled model IR and is therefore the
-primary shipped JSON-model example:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate_pp_zjj_from_ufo_sm.toml</span>
-</pre></div>
-</div>
-<p>That card compiles seven tree-level representatives for <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code> using
-process-local JIT O2. The resulting all-JIT-O2 process artifact is portable
-across the supported 64-bit little-endian release platforms.</p>
-<p>Select compiled mode explicitly when overriding another card:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate --card qq_z6g_recurrence_jit_o2.toml \</span>
-<span class="go">  --execution-mode compiled \</span>
-<span class="go">  --set generation.output=artifacts/qq_z6g_compiled_override</span>
-</pre></div>
-</div>
-<p>Always use a different output when comparing modes; a process artifact is an
-immutable executable input, not a directory into which unrelated plans should
-be mixed.</p>
-<p>Generation also records which momentum sums the final compiled kernels use.
-Evaluation fills only those sums, directly across the point batch, without
-searching the expressions on the first call. The list covers every helicity
-retained by that compiled output, not just the first runtime selection.
-Source-wavefunction information is resolved once per source and point tile,
-using the current model parameters, and reused across the points in that tile.
-Changing masses or runtime source states therefore remains effective on the
-next evaluation without regenerating the process output.</p>
-</section>
-<section id="correlated-born-generation">
-<h3>Correlated Born generation<a class="headerlink" href="#correlated-born-generation" title="Link to this heading">¶</a></h3>
-<p>Declaring <a class="reference internal" href="../correlators.html"><span class="std std-doc">Born Correlations</span></a> is an explicit exception to
-the independent mode/accuracy choices: the current path selects generic
-<code class="docutils literal notranslate"><span class="pre">compiled</span></code> amplitudes, a complete full-colour basis, and <code class="docutils literal notranslate"><span class="pre">direct</span></code> contraction.
-Requested LC/NLC/full accuracy selects the inserted colour matrices; requested
-settings are preserved alongside the effective generation adjustments.
-Recurrence, eager, OTF and FFT correlation executors are not implemented.</p>
-<p>Correlated generation retains complete source dependence without
-physical-helicity zero/parity reductions, replay, or numerical current reuse.
-Partial generation coverage and append mode are rejected. Correlated
-evaluation uses either the Python Symbolica-backed exact executor (including
-at <code class="docutils literal notranslate"><span class="pre">precision=16</span></code>) or the independent RustiCol binary64 executor exposed by
-the C/C++/Fortran/Rust SDKs. The ordinary native evaluation path remains
-available and unchanged. See the linked guide for declarations and runtime
-spin vectors.</p>
+<p>Compiled mode turns the whole process into machine code at generation. It
+costs more generation time and lets the compiler optimize across the whole
+process. It starts from any model, a raw JSON or UFO model included, without
+a prepared model, and it is the mode of strict and graded color and of
+correlations. The shipped card <code class="docutils literal notranslate"><span class="pre">generate_pp_zjj_from_ufo_sm.toml</span></code> uses it.</p>
 </section>
 <section id="eager">
 <h3>Eager<a class="headerlink" href="#eager" title="Link to this heading">¶</a></h3>
-<p>Eager mode writes compact DAG invocation tables and applies prepared local
-kernels directly at runtime:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;u u~ &gt; Z g g g&quot; artifacts/uubar_z3g_eager \</span>
-<span class="go">  --model built-in-sm \</span>
-<span class="go">  --execution-mode eager</span>
-</pre></div>
-</div>
-<p>Its workspace controls mirror recurrence:</p>
-<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.eager]</span>
-<span class="n">point_tile_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1024</span>
-<span class="n">workspace_mib</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">256</span>
-</pre></div>
-</div>
-<p>An eager process artifact is standalone: it carries the referenced prepared
-kernels and compact invocation data. The model bundle used during generation
-is not needed to evaluate that artifact later.</p>
+<p>The eager mode is deprecated: it receives no new capability, and what it does
+not serve is refused with a typed error. Use recurrence, compiled or
+on-the-fly for new work.
+{: .warning }</p>
+<p>Eager mode stores a table of calls to the prepared kernels and needs a
+prepared model; an eager artifact carries the kernels it uses. It refuses,
+with an error that names the modes that serve them:</p>
+<ul class="simple">
+<li><p>a selection of color sectors other than the leading sectors $<span class="math notranslate nohighlight">\(0, \dots, k-1\)</span>$,
+and sector subsets with folded or closed gluon traces;</p></li>
+<li><p>processes whose trees close external gluons into a color singlet beside
+two or more open color lines, close a trace of three or more gluons, close
+two or more traces beside an open line or three or more in all, or exchange
+a color singlet between two quark lines through a vertex of gluons alone;</p></li>
+<li><p>the FFT contraction, strict and graded color, and one-loop requests;</p></li>
+<li><p>the split by squared coupling order (<code class="docutils literal notranslate"><span class="pre">evaluate_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">--orders</span></code>).</p></li>
+</ul>
 </section>
 <section id="on-the-fly">
 <h3>On-the-fly<a class="headerlink" href="#on-the-fly" title="Link to this heading">¶</a></h3>
-<p>On-the-fly (OTF) stores a compact process seed and the referenced prepared
-kernels instead of materializing a reusable process schedule during
-generation. The first explicit <code class="docutils literal notranslate"><span class="pre">warm_up(...)</span></code> or evaluation constructs the
-requested query family; later evaluations on the same loaded handle reuse it.
-Selecting a different family replaces the previous one.
-After construction completes, <code class="docutils literal notranslate"><span class="pre">runtime.save(path)</span></code> and
-<code class="docutils literal notranslate"><span class="pre">runtime.load_cache(path)</span></code> can carry that warm state between loaded runtimes
-without reconstructing its currents; see
-<a class="reference internal" href="runtime-and-selectors.html#saving-an-otf-warm-cache"><span class="std std-ref">Saving an OTF warm cache</span></a>.</p>
-<p>This trade is designed around LC with one selected flow summed over all
-helicities. The same artifact can also build the all-flow sum for one selected
-helicity, so OTF does not use the materialized
-<code class="docutils literal notranslate"><span class="pre">topology-replay</span></code>/<code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code> layout setting. Contracted NLC and full
-colour are available as low-multiplicity correctness capabilities, but their
-cold family can grow too quickly for practical high-multiplicity work.</p>
-<p>OTF evaluation is native binary64 only (<code class="docutils literal notranslate"><span class="pre">precision=16</span></code>) and requires a
-prepared model bundle; <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> selects the wheel-owned JIT-O2 bundle.
-Plan its cold stage explicitly with exactly one phase-space point:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">result</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">(</span>
-    <span class="p">(</span><span class="n">point</span><span class="p">,),</span>
-    <span class="n">precision</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
-    <span class="n">color_flows</span><span class="o">=</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flows</span><span class="p">[</span><span class="mi">0</span><span class="p">],),</span>
-    <span class="n">n_cores</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
-    <span class="n">progress</span><span class="o">=</span><span class="n">progress</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">n_cores</span></code> is an optional positive integer limiting parallel query construction
-for this call. Omit it to use <code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code> from generation.
-Cache merging and finalization remain serial; the override changes neither
-future evaluation threading nor cache identity. See the
-<a class="reference internal" href="runtime-and-selectors.html#explicit-otf-warm-up"><span class="std std-ref">warm-up contract</span></a> for details.</p>
-<p>The optional progress observer reports process preparation, query-family
-construction, family finalization, first evaluation, elapsed time, workers,
-and resident memory where available. <code class="docutils literal notranslate"><span class="pre">runtime.clear()</span></code> returns a Python OTF
-handle to cold state while retaining the loaded artifact and current model
-parameters. Native callers close and reload the handle. See
-<a class="reference internal" href="lc-workloads-and-execution-modes.html#the-otf-warm-state-lifecycle"><span class="std std-ref">LC workloads and execution modes</span></a>
-for the cache lifecycle and all five API spellings.</p>
+<p>An on-the-fly (OTF) artifact stores a compact recipe of the process. At the
+first evaluation, the runtime builds the evaluation for the selection asked
+for (a <em>family</em>: for example one LC color flow summed over all helicities)
+and keeps it for the next calls. This moves the cost of building from
+generation to the first use, and keeps the artifact small at high
+multiplicity.</p>
+<ul class="simple">
+<li><p>OTF is built for LC with one selected flow summed over helicities, and
+serves all flows at one selected helicity as well. NLC and full color work
+at low multiplicity; their first build grows fast with the number of
+partons.</p></li>
+<li><p>OTF evaluates in binary64 only (<code class="docutils literal notranslate"><span class="pre">precision=16</span></code>) and needs a prepared
+model.</p></li>
+<li><p>It has no stored LC flow layout and refuses a selection at generation:
+the selection at evaluation defines what is built.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code> (<code class="docutils literal notranslate"><span class="pre">--cores</span></code>) sets how many workers build a
+family; it does not set the threads of later evaluations.</p></li>
+</ul>
+<p><a class="reference internal" href="#on-the-fly-warm-up-and-caches">On-the-fly warm-up and caches</a> explains how
+to control the first build and keep it.</p>
 </section>
+<section id="correlated-generation">
+<h3>Correlated generation<a class="headerlink" href="#correlated-generation" title="Link to this heading">¶</a></h3>
+<p>Declaring <a class="reference internal" href="correlations.html"><span class="std std-doc">spin and color correlations</span></a> at generation
+overrides part of these choices: a tree-level correlated artifact uses the
+compiled mode, the complete color basis and the direct contraction, with
+numerical current reuse off, whatever the run card asks. The requested color
+accuracy still decides the color matrices. A selection at generation and the
+<code class="docutils literal notranslate"><span class="pre">append</span></code> output mode are refused.</p>
+</section>
+</section>
+<section id="prepared-models">
+<h2>Prepared models<a class="headerlink" href="#prepared-models" title="Link to this heading">¶</a></h2>
+<p>Recurrence, on-the-fly and eager run the kernels of a <em>prepared model</em>,
+a file ending in <code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code> that holds the compiled model and one
+compiled set of local kernels. The built-in models <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>
+and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> ship one, which these modes use without any setting.
+For any other model, prepare one once with <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span></code>
+(<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>) and pass it as the model, or use the compiled mode.</p>
+<p>A missing or incompatible prepared model stops generation with an error: a
+mode never falls back to another. A prepared model whose format numbers
+differ from those of the installed pyAmpliCol is refused in every mode:
+compile it again
+(<a class="reference internal" href="artifacts-and-portability.html#artifacts-and-prepared-models-of-earlier-builds"><span class="std std-ref">Process artifacts and portability</span></a>).</p>
 </section>
 <section id="choose-an-evaluator-backend">
 <h2>Choose an evaluator backend<a class="headerlink" href="#choose-an-evaluator-backend" title="Link to this heading">¶</a></h2>
@@ -955,260 +929,293 @@ for the cache lifecycle and all five API spellings.</p>
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Backend</p></th>
-<th class="head"><p>Output</p></th>
-<th class="head"><p>Portability and runtime</p></th>
+<th class="head"><p>What it produces</p></th>
+<th class="head"><p>Target</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">jit</span></code></p></td>
-<td><p>Direct SymJIT application</p></td>
-<td><p>Compiled O1/O2 state can be portable; prepared packs use exact O2; f64 execution is Symbolica-independent</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">jit</span></code> (default)</p></td>
+<td><p>machine code compiled directly by Symbolica’s JIT</p></td>
+<td><p>portable at optimization levels 1 and 2</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cpp</span></code></p></td>
-<td><p>Generated and compiled C++ evaluator library</p></td>
-<td><p>Target-specific executable payload; f64 runtime is Symbolica-independent</p></td>
+<td><p>a generated C++ library, compiled with your C++ compiler</p></td>
+<td><p>the machine’s target</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">asm</span></code></p></td>
-<td><p>Symbolica assembly evaluator library</p></td>
-<td><p>Target-specific executable payload; f64 runtime is Symbolica-independent</p></td>
+<td><p>a Symbolica assembly library</p></td>
+<td><p>the machine’s target</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>Prepared JIT kernels always use optimization level 2; C++ and assembly are
+mainly backends of the compiled mode. Generation with any backend
+needs Symbolica; binary64 evaluation of the finished artifact does not
+(<a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and licensing</span></a>).</p>
 <section id="jit">
 <h3>JIT<a class="headerlink" href="#jit" title="Link to this heading">¶</a></h3>
-<p>The public JIT defaults are optimization level 2 with mode-aware compression:</p>
 <div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.jit]</span>
-<span class="n">optimization_level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span>
-<span class="n">compress</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;auto&quot;</span>
+<span class="n">optimization_level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w">          </span><span class="c1"># 0 to 3 (default 2)</span>
+<span class="n">compress</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;auto&quot;</span><span class="w">               </span><span class="c1"># true, false, or auto (default)</span>
 </pre></div>
 </div>
-<p>Prepared JIT kernel bundles used by recurrence, eager, and on-the-fly always
-use O2 because that is their cross-architecture storage contract. Process-local
-compiled JIT O1 and O2 artifacts are marked <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> only when every
-execution leaf is authenticated as compatible O1/O2 JIT state and no
-target-specific capability is present.</p>
-<p>Explicit JIT O0 or O3 remains available for host-specific experiments:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate --card qq_z6g_compiled_jit_o3.toml</span>
-</pre></div>
-</div>
-<p>Those artifacts are target-native. Copying one to another architecture is
-expected to fail compatibility checks rather than silently relower it.</p>
-<p>With <code class="docutils literal notranslate"><span class="pre">compress</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code>, compiled JIT O2 uses compression; recurrence, eager,
-on-the-fly, and other optimization levels leave it disabled. Explicit <code class="docutils literal notranslate"><span class="pre">true</span></code>
-and <code class="docutils literal notranslate"><span class="pre">false</span></code> settings override this default.</p>
-<p>Compression shares repeated arithmetic sequences, trading extra calls for
-smaller generated code. Either setting can be faster: larger evaluators can
-benefit from the smaller instruction footprint, while smaller ones can spend
-more time on those calls. Compare both settings with <code class="docutils literal notranslate"><span class="pre">profile</span></code> for an important
-workload. Enable or disable compression explicitly with <code class="docutils literal notranslate"><span class="pre">--jit-compress</span></code> or
-<code class="docutils literal notranslate"><span class="pre">--no-jit-compress</span></code>:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate ... --jit-compress</span>
-</pre></div>
-</div>
+<p>Levels 0 and 3 give target-native artifacts for experiments on one machine.
+Compression shares repeated arithmetic: it gives smaller code at the cost of
+extra calls. <code class="docutils literal notranslate"><span class="pre">auto</span></code> turns it on for the compiled mode at level 2 and off
+elsewhere. Either choice can be faster, so time both with
+<a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">profile</span></code></span></a> for an important workload; force
+one with <code class="docutils literal notranslate"><span class="pre">--jit-compress</span></code> or <code class="docutils literal notranslate"><span class="pre">--no-jit-compress</span></code>.</p>
 </section>
 <section id="c">
 <h3>C++<a class="headerlink" href="#c" title="Link to this heading">¶</a></h3>
-<p>C++ is a process-local compiled backend:</p>
-<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator]</span>
-<span class="n">execution_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;compiled&quot;</span>
-<span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;cpp&quot;</span>
-
-<span class="k">[evaluator.cpp]</span>
-<span class="n">optimization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;O3&quot;</span>
-<span class="n">native_arch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.cpp]</span>
+<span class="n">optimization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;O3&quot;</span><span class="w">             </span><span class="c1"># compiler optimization (default)</span>
+<span class="n">native_arch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="w">             </span><span class="c1"># true: use and record the host&#39;s CPU features</span>
 </pre></div>
 </div>
-<p>Portable C++ code generation is the default. <code class="docutils literal notranslate"><span class="pre">native_arch</span> <span class="pre">=</span> <span class="pre">true</span></code> opts into
-host-native instructions and records the required CPU features in the
-artifact. Loaders reject an incompatible target before reading executable
-state. Extra compiler flags use a restricted allowlist so an unrecorded ISA
-requirement cannot be introduced accidentally.</p>
+<p>The default generates portable C++ code. With <code class="docutils literal notranslate"><span class="pre">native_arch</span> <span class="pre">=</span> <span class="pre">true</span></code> the
+artifact uses the instructions of the host and records them; a machine that
+lacks them refuses to load it. <code class="docutils literal notranslate"><span class="pre">compiler</span></code> names the compiler executable, and
+<code class="docutils literal notranslate"><span class="pre">extra_flags</span></code> accepts only flags that cannot add instruction-set
+requirements.</p>
 </section>
 <section id="assembly">
 <h3>Assembly<a class="headerlink" href="#assembly" title="Link to this heading">¶</a></h3>
-<p>The assembly backend is also target-native and uses the same public Rusticol
-runtime surface. Like C++, it is primarily a compiled-mode backend. Generation
-requires Symbolica; f64 evaluation of the completed compatible artifact does
-not.</p>
+<p>The assembly backend writes Symbolica’s assembly evaluator. Like C++, it is
+mainly a backend of the compiled mode and is tied to the machine’s target.</p>
+<p>Where an artifact can go after generation is shown by <code class="docutils literal notranslate"><span class="pre">inspect</span></code> as its
+<code class="docutils literal notranslate"><span class="pre">target</span></code>: <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> (any 64-bit little-endian host, x86-64 or AArch64)
+for a compiled artifact with JIT at level 1 or 2,
+and for recurrence and on-the-fly artifacts built on a prepared model with JIT kernels;
+the machine’s target for JIT levels 0 and 3, C++ and assembly.
+<a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a> explains
+moving artifacts between machines.</p>
 </section>
 </section>
-<section id="prepared-model-bundles">
-<h2>Prepared model bundles<a class="headerlink" href="#prepared-model-bundles" title="Link to this heading">¶</a></h2>
-<p>A JSON file such as <code class="docutils literal notranslate"><span class="pre">models/json/sm/sm.json</span></code> is portable model IR. It contains
-model structure and expressions but no ready local-kernel backend.</p>
-<p>A file ending in <code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code> is a prepared bundle: model IR, exact
-expressions, and one compiled local-kernel backend. Recurrence, eager, and
-on-the-fly require this prepared boundary.</p>
-<p>Prepare an external JIT-O2 bundle:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol model compile \</span>
-<span class="go">  models/json/sm/sm.json models/ufo-sm-jit-o2.pyamplicol-model \</span>
-<span class="go">  --backend jit \</span>
-<span class="go">  --jit-optimization-level 2</span>
+<section id="on-the-fly-warm-up-and-caches">
+<h2>On-the-fly warm-up and caches<a class="headerlink" href="#on-the-fly-warm-up-and-caches" title="Link to this heading">¶</a></h2>
+<p>An OTF runtime starts <em>cold</em>. The first evaluation of a selection builds its
+family, which can take much longer than an evaluation at high multiplicity,
+and later calls with the same selection reuse it. Plan the first build as a
+step of its own: call <code class="docutils literal notranslate"><span class="pre">warm_up</span></code>, keep the runtime loaded, and save the result
+to disk if another program will need it.</p>
+<section id="explicit-otf-warm-up">
+<h3>Explicit OTF warm-up<a class="headerlink" href="#explicit-otf-warm-up" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">warm_up</span></code> builds the family of a selection and evaluates exactly one point,
+in binary64. It takes the selectors of <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>. The examples of this
+section use a small OTF artifact:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; g g&quot;</span><span class="w"> </span>artifacts/otf_gg_gg<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--execution-mode<span class="w"> </span>on-the-fly
 </pre></div>
 </div>
-<p>Use it in recurrence or eager generation:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate &quot;d d~ &gt; z g g g&quot; artifacts/ddbar_z3g_ufo \</span>
-<span class="go">  --model models/ufo-sm-jit-o2.pyamplicol-model \</span>
-<span class="go">  --execution-mode recurrence</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">flow</span><span class="p">],</span> <span class="n">n_cores</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">already_warm</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">warmed_query_count</span><span class="p">)</span>
+<span class="c1"># False 16</span>
 </pre></div>
 </div>
-<p>A missing or incompatible pack fails explicitly; configuration never falls
-back from recurrence/eager/on-the-fly to compiled mode.</p>
+<p>The 16 queries built are the 16 helicities of the flow.</p>
+<ul class="simple">
+<li><p>The batch holds exactly one point, and <code class="docutils literal notranslate"><span class="pre">precision</span></code> is 16; anything else is
+refused.</p></li>
+<li><p>Without <code class="docutils literal notranslate"><span class="pre">helicities=</span></code>, the helicities are summed; without <code class="docutils literal notranslate"><span class="pre">color_flows=</span></code>,
+the flows are. At NLC and full color only helicities can be selected.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">n_cores</span></code> limits the workers of this build only (default: the artifact’s
+<code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code>). It is not saved and does not change later
+evaluations.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">progress</span></code> is optional; it reports four stages (preparing the process,
+building the family, finalizing it, evaluating the point) with the memory
+in use where the platform reports it.</p></li>
+<li><p>The returned <code class="docutils literal notranslate"><span class="pre">WarmUpResult</span></code> gives <code class="docutils literal notranslate"><span class="pre">already_warm</span></code>, the number of queries of
+the family and how many were built now, the elapsed time and the memory.</p></li>
+</ul>
+<p>Repeating the warm-up of a warm selection builds nothing and evaluates the
+point again. An ordinary <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> builds the same family when it is
+needed, so the warm-up is optional; it makes the cost visible. The shipped
+script <code class="docutils literal notranslate"><span class="pre">python/otf_pp_zjj_warm_up.py</span></code> of the example workspace shows a
+warm-up with a progress display, after <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span> <span class="pre">--card</span> <span class="pre">otf_pp_zjj.toml</span></code>.</p>
 </section>
-<section id="color-accuracy-and-lc-flow-layout">
-<h2>Color accuracy and LC flow layout<a class="headerlink" href="#color-accuracy-and-lc-flow-layout" title="Link to this heading">¶</a></h2>
-<p>For ordinary Born evaluation, execution mode is independent of color accuracy:</p>
+<section id="cold-warm-replaced-and-cleared">
+<h3>Cold, warm, replaced, and cleared<a class="headerlink" href="#cold-warm-replaced-and-cleared" title="Link to this heading">¶</a></h3>
+<p>A loaded OTF runtime keeps one family, the last one built:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Accuracy</p></th>
-<th class="head"><p>Runtime color axis</p></th>
+<tr class="row-odd"><th class="head"><p>Action</p></th>
+<th class="head"><p>Afterwards</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">lc</span></code></p></td>
-<td><p>One physical leading-color flow per resolved color entry</p></td>
+<tr class="row-even"><td><p>load the artifact</p></td>
+<td><p>cold: no family</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">nlc</span></code></p></td>
-<td><p>One contracted color entry per helicity</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">warm_up</span></code> or <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> with selection A</p></td>
+<td><p>A is kept</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">full</span></code></p></td>
-<td><p>One contracted color entry per helicity</p></td>
+<tr class="row-even"><td><p>evaluate selection A again</p></td>
+<td><p>A is reused</p></td>
+</tr>
+<tr class="row-odd"><td><p>warm up or evaluate selection B</p></td>
+<td><p>B replaces A</p></td>
+</tr>
+<tr class="row-even"><td><p>change model parameters</p></td>
+<td><p>the family is kept; the next call uses the new values</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.save(path)</span></code></p></td>
+<td><p>the family is written to a file; the runtime is unchanged</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.load_cache(path)</span></code> on a freshly loaded runtime</p></td>
+<td><p>the saved family is restored without building it</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.clear()</span></code></p></td>
+<td><p>cold again; the artifact and the model parameters stay loaded</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>LC also has two complete-coverage layouts:</p>
+<p>The family lives in one runtime object. Each <code class="docutils literal notranslate"><span class="pre">pyamplicol</span></code> command loads its
+own runtime, so a second command starts cold: keep one Python or native
+runtime alive across the calls that should share the family, or save it.
+There is no setting to keep several families.</p>
+</section>
+<section id="saving-an-otf-warm-cache">
+<h3>Saving an OTF warm cache<a class="headerlink" href="#saving-an-otf-warm-cache" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">save(path)</span></code> writes the family the runtime holds; <code class="docutils literal notranslate"><span class="pre">load_cache(path)</span></code>
+restores it into a runtime loaded from the same artifact, in the same or a
+later program (here the artifact <code class="docutils literal notranslate"><span class="pre">artifacts/otf_gg_gg</span></code> of the warm-up above):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">selection</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;color_flows&quot;</span><span class="p">:</span> <span class="p">[</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]]}</span>
+<span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
+<span class="n">runtime</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
+
+<span class="n">restored</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">restored</span><span class="o">.</span><span class="n">load_cache</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
+<span class="n">report</span> <span class="o">=</span> <span class="n">restored</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">report</span><span class="o">.</span><span class="n">already_warm</span><span class="p">,</span> <span class="n">report</span><span class="o">.</span><span class="n">warmed_query_count</span><span class="p">)</span>
+<span class="c1"># True 0</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">restored</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">,</span> <span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 1.4225140273605525</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>Restore the cache before the first evaluation, and evaluate with the same
+selection as when it was saved: the cache holds work done, not defaults
+for later calls.</p></li>
+<li><p>The cache needs the artifact it came from; it is not a standalone export.
+A cache of another artifact or format is refused, and the runtime keeps
+what it held.</p></li>
+<li><p>New momenta and batch sizes are fine; the restoring runtime keeps its own
+model parameters.</p></li>
+<li><p>The path names a file in an existing directory. Saving again replaces it;
+a failed save leaves the previous file intact.</p></li>
+<li><p>A cache holds the last family only, not earlier ones, and never an
+unfinished build.</p></li>
+</ul>
+<p>The C, C++, Fortran and Rust interfaces have the same warm-up, save and
+restore (<a class="reference internal" href="native-apis.html#on-the-fly-warm-up-and-caches"><span class="std std-ref">On-the-fly warm-up and caches</span></a>).</p>
+</section>
+</section>
+<section id="specialize-generation-to-a-selection">
+<h2>Specialize generation to a selection<a class="headerlink" href="#specialize-generation-to-a-selection" title="Link to this heading">¶</a></h2>
+<p>A complete artifact answers every selection at evaluation. If a production
+run uses one known color flow or helicity only, generation can leave out
+the rest; the artifact is then smaller and faster, and cannot answer another
+selection. Two <code class="docutils literal notranslate"><span class="pre">[process]</span></code> fields do this, in the recurrence, compiled and
+eager modes:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[process]</span>
+<span class="n">entries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">expression</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;u u~ &gt; g g g&quot;</span><span class="w"> </span><span class="p">}]</span>
+<span class="n">selected_color_sector_ids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w">           </span><span class="c1"># keep one color sector</span>
+<span class="c1"># selected_source_helicities = { &quot;1&quot; = -1, &quot;2&quot; = 1, &quot;3&quot; = -1, &quot;4&quot; = 1, &quot;5&quot; = -1 }</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code> are zero-based sectors of the generation’s
+leading-color plan, ordered by <code class="docutils literal notranslate"><span class="pre">reference_color_order</span></code>; they are not the
+one-based flow numbers of <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code>. <code class="docutils literal notranslate"><span class="pre">selected_source_helicities</span></code> maps
+leg labels, counted from 1 (<code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;2&quot;</span></code>, …), to helicities. <code class="docutils literal notranslate"><span class="pre">inspect</span></code> then reports the coverage as <code class="docutils literal notranslate"><span class="pre">selected</span></code>
+and the runtime selectors as <code class="docutils literal notranslate"><span class="pre">generation-specialized</span></code>. Take the shipped
+cards <code class="docutils literal notranslate"><span class="pre">benchmark_z6g_generation_specialized_*.toml</span></code> as worked examples
+rather than guessing sector numbers.</p>
+<p>On-the-fly artifacts refuse these fields. The <code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code> layout refuses
+them in the compiled and eager modes, and refuses <code class="docutils literal notranslate"><span class="pre">process.max_color_sectors</span></code>
+in every mode. Keep generation complete until a measured workload justifies
+a specialized artifact.</p>
+</section>
+<section id="generation-validation">
+<h2>Generation validation<a class="headerlink" href="#generation-validation" title="Link to this heading">¶</a></h2>
+<p>Generation checks what it built before it writes the artifact. Structural
+checks of the artifact (schema, references, sizes, digests) always run.
+The numerical checks are set in <code class="docutils literal notranslate"><span class="pre">[generation.validation]</span></code>:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Layout</p></th>
-<th class="head"><p>Optimized workload</p></th>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Meaning</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">topology-replay</span></code></p></td>
-<td><p>Default: one runtime-selected flow, summed helicities</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">enabled</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">true</span></code></p></td>
+<td><p>compare the generated evaluators with the symbolic construction</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code></p></td>
-<td><p>All flows, one runtime-selected helicity</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">samples</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">2</span></code></p></td>
+<td><p>number of sample points</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seed</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">12345</span></code></p></td>
+<td><p>seed of the sample points</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">relative_tolerance</span></code>, <code class="docutils literal notranslate"><span class="pre">absolute_tolerance</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1e-12</span></code>, <code class="docutils literal notranslate"><span class="pre">1e-300</span></code></p></td>
+<td><p>agreement required</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">post_build_validation</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
+<td><p>reopen the written artifact and evaluate it again</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_resolved_components</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1000000</span></code></p></td>
+<td><p>in the post-build validation of the compiled mode, the most components checked one by one; above it one slice is checked; <code class="docutils literal notranslate"><span class="pre">null</span></code>: all</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Choose union flow explicitly:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate \</span>
-<span class="go">  --card benchmark_z6g_single_flow_helicity_sum.toml \</span>
-<span class="go">  --lc-flow-layout all-flow-union \</span>
-<span class="go">  --set generation.output=artifacts/uubar_z6g_all_flow_union</span>
-</pre></div>
-</div>
-<p>Both layouts retain all physical LC flows and helicities and support runtime
-selectors. <code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code> is LC-only and is incompatible with a
-generation-specialized flow/helicity request or truncated color coverage.
-OTF retains the same physical LC selector choices but constructs the requested
-family at runtime and therefore ignores this materialized-layout setting.</p>
+<p>Post-build validation (<code class="docutils literal notranslate"><span class="pre">--post-build-validation</span></code>) is off because it can cost
+more than the generation of a large process. For a one-loop request it also
+keeps every generated subprocess in memory until the end, so a multiprocess
+generation needs more memory with it. Turn it on when you want an immediate
+check of the written artifact. The generation-time probes of loop-induced
+processes (<code class="docutils literal notranslate"><span class="pre">--loop-induced-probes</span></code>) are described on
+<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>.</p>
 </section>
-<section id="validation-and-current-reuse">
-<h2>Validation and current reuse<a class="headerlink" href="#validation-and-current-reuse" title="Link to this heading">¶</a></h2>
-<p>Generation has four distinct checks; they should not be confused:</p>
-<ol class="arabic simple">
-<li><p><strong>Artifact writing</strong> always validates the schema, confined references,
-declared payload sizes, and digests.</p></li>
-<li><p><strong>Current relation discovery</strong> uses deterministic high-precision probes and
-independent verification to apply certified current reuse when structural
-proof is unavailable, subject to the execution layout’s
-<a class="reference internal" href="configuration.html#numerical-current-reuse"><span class="std std-ref">application restrictions</span></a>.</p></li>
-<li><p><strong>Post-build validation</strong> optionally reopens the completed artifact and
-compares native f64 optimized and resolved evaluation.</p></li>
-<li><p><strong>Loop-induced probes</strong> optionally check every loop-induced process at
-one point. They test that its poles vanish, that it satisfies the Ward
-identity of each external gluon and photon, and, in a ‘t Hooft-Feynman
-gauge request, the Goldstone-equivalence identity. They run in binary64,
-with double-double only for a probe that fails or is refused in binary64.
-A failure refuses the process
-(<a class="reference internal" href="configuration.html"><span class="std std-doc">details</span></a>).</p></li>
-</ol>
-<p>Post-build validation and the loop-induced probes are off by default for the
-same reason: neither changes the written artifact (the loop-induced plan and
-its values are bitwise the same with and without the probes). Post-build
-validation can also be disproportionately expensive for large resolved axes,
-and the probes cost up to a few generations of the process. Enable post-build
-validation when an immediate runtime smoke is useful:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate ... --post-build-validation</span>
+<section id="numerical-current-reuse">
+<h2>Numerical current reuse<a class="headerlink" href="#numerical-current-reuse" title="Link to this heading">¶</a></h2>
+<p>Generation can search for currents that are equal, opposite or zero and
+compute them once. The search uses high-precision probes, which cost
+generation time, so it is off by default. Turn it on with
+<code class="docutils literal notranslate"><span class="pre">--numerical-current-reuse</span></code>, or in the run card:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[generation.relation_discovery]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;certified-reuse&quot;</span><span class="w">        </span><span class="c1"># off (default), diagnostic, certified-reuse</span>
 </pre></div>
 </div>
-<p>Enable the loop-induced probes when you generate from a new or edited loop UFO:
-they catch a missing or wrong R2 vertex (which changes only the finite part),
-a missing loop family, and wrong Goldstone-side vertices or counterterms:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate ... --loop-induced-probes</span>
-</pre></div>
-</div>
-<p>Ordinary generation validation defaults to two deterministic samples. Current
-relation discovery is off by default because its high-precision probes are
-costly at generation time. Enable it to search for additional certified
-equal, opposite, or zero-current reuse in the generated schedule:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate ... --numerical-current-reuse</span>
-</pre></div>
-</div>
-<p>This changes optimization, not the expected physics result; the search may
-find nothing for a given process, in which case the schedule is unchanged.
-OTF uses its compact source projection and does not run the configurable
-relation-discovery pass. Correlated generation also disables this pass,
-regardless of the requested ordinary reuse setting.</p>
-</section>
-<section id="three-matched-examples">
-<h2>Three matched examples<a class="headerlink" href="#three-matched-examples" title="Link to this heading">¶</a></h2>
-<p>The copied example workspace contains three cards for the same
-<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">+</span> <span class="pre">6g</span></code> LC topology-replay workload:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate --card qq_z6g_recurrence_jit_o2.toml</span>
-<span class="go">pyamplicol profile  --card qq_z6g_recurrence_jit_o2.toml</span>
-
-<span class="go">pyamplicol generate --card qq_z6g_compiled_jit_o3.toml</span>
-<span class="go">pyamplicol profile  --card qq_z6g_compiled_jit_o3.toml</span>
-
-<span class="go">pyamplicol generate --card qq_z6g_eager_jit_o2.toml</span>
-<span class="go">pyamplicol profile  --card qq_z6g_eager_jit_o2.toml</span>
-</pre></div>
-</div>
-<p>These are intentionally explicit comparison cards: recurrence JIT O2, compiled
-JIT O3, and eager JIT O2. Generation and profiling can be substantial for six
-final-state gluons; use the primary Z+jet example for a quick functional
-check.</p>
-<p>The packaged OTF walkthrough uses <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">Z</span> <span class="pre">j</span> <span class="pre">j</span></code>, an explicit one-point
-warm-up, and the same public profiler:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pyamplicol generate --card otf_pp_zjj.toml</span>
-<span class="go">python python/otf_pp_zjj_warm_up.py</span>
-<span class="go">pyamplicol profile --card otf_pp_zjj.toml</span>
-</pre></div>
-</div>
-</section>
-<section id="one-loop-generation-the-model-preparation">
-<h2>One-loop generation: the model preparation<a class="headerlink" href="#one-loop-generation-the-model-preparation" title="Link to this heading">¶</a></h2>
-<p>Before it builds any tree or loop, a one-loop generation prepares the model of
-each request: the restriction card, the exact Laurent program of every
-parameter, counterterm parameter and coupling (about 2,100 declarations on the
-full QCD+QED UFO <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>), the covariant structure and the
-counterterm model its coupling orders admit. A generation forms the program
-once per model and the rest once per distinct set of order bounds and fixed
-parameters, shared by the loop-order inference of a loop-induced process,
-every process, the dry run and the optional generation-time probes. The
-program is also kept in a persistent per-user cache
-(<code class="docutils literal notranslate"><span class="pre">[model]</span> <span class="pre">loop_preparation_cache</span></code>, on by default;
-<a class="reference internal" href="configuration.html#model-caches-and-the-one-loop-preparation-cache"><span class="std std-ref">details</span></a>):
-the first generation of a model fills it, later ones read it. A dry run fills it
-too, but only when the compiled model is already cached (a dry run never
-compiles a UFO or JSON model; a first generation compiles it). On
-<code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> with <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> the whole public generation takes
-about 50 s with the cache empty or off and about 45 s with it filled, against
-about 94 s before the preparation was shared; its model preparation (two
-preparations: the loop-order inference and the process) takes about 15 s,
-13 s filled, against 59 s before (medians of three runs on one core of a
-loaded host, the compiled model cached in every case). Most of what remains
-is the process’s own generation (trees, loop families, the kernel catalogue,
-the export), which no model-level cache can prepare. The cache changes no
-artifact byte.</p>
+<p><code class="docutils literal notranslate"><span class="pre">certified-reuse</span></code> applies a relation only after an independent check
+confirms it, and warns once when it applies a relation that has numerical
+evidence but no structural proof. <code class="docutils literal notranslate"><span class="pre">diagnostic</span></code> records the relations without
+using them. The values do not change, and the search may find nothing. It
+runs in the recurrence, compiled and eager modes; OTF and correlated
+artifacts do not use it. The probe settings are listed in the
+<a class="reference internal" href="configuration.html"><span class="std std-doc">Run card</span></a>.</p>
 </section>
 <section id="decision-guide">
 <h2>Decision guide<a class="headerlink" href="#decision-guide" title="Link to this heading">¶</a></h2>
@@ -1216,53 +1223,63 @@ artifact byte.</p>
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Goal</p></th>
-<th class="head"><p>Suggested choice</p></th>
+<th class="head"><p>Choice</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>First built-in-SM artifact</p></td>
-<td><p>Recurrence + JIT O2 (defaults)</p></td>
+<tr class="row-even"><td><p>A first artifact with a built-in model</p></td>
+<td><p>the defaults: <code class="docutils literal notranslate"><span class="pre">auto</span></code> and JIT</p></td>
 </tr>
-<tr class="row-odd"><td><p>Raw JSON/UFO model without a prepared pack</p></td>
-<td><p>Compiled mode, or prepare a pack first</p></td>
+<tr class="row-odd"><td><p>A JSON or UFO model without a prepared model</p></td>
+<td><p>compiled, or prepare the model first</p></td>
 </tr>
-<tr class="row-even"><td><p>Spin-/colour-correlated Born quantities</p></td>
-<td><p>Declare correlations; LC/NLC/full, complete direct compiled generation, grouped Python exact or native binary64 evaluation</p></td>
+<tr class="row-even"><td><p>Strict or graded color</p></td>
+<td><p>compiled (chosen by <code class="docutils literal notranslate"><span class="pre">auto</span></code>)</p></td>
 </tr>
-<tr class="row-odd"><td><p>Reuse prepared kernels with process tables</p></td>
-<td><p>Eager + the pack’s backend</p></td>
+<tr class="row-odd"><td><p>Spin and color correlations</p></td>
+<td><p>declare them; generation picks compiled</p></td>
 </tr>
-<tr class="row-even"><td><p>Keep a high-multiplicity LC artifact compact and repeatedly run one selected flow</p></td>
-<td><p>On-the-fly + an explicit one-point warm-up</p></td>
+<tr class="row-even"><td><p>A compact high-multiplicity LC artifact, one selection evaluated many times</p></td>
+<td><p>on-the-fly with an explicit warm-up</p></td>
 </tr>
-<tr class="row-odd"><td><p>Cross-architecture release-host movement</p></td>
-<td><p>Compiled all-JIT O1/O2 artifact, or eager/recurrence with a prepared JIT O2 pack</p></td>
+<tr class="row-odd"><td><p>An artifact to move to other machines</p></td>
+<td><p>JIT at level 1 or 2 (compiled), or recurrence or on-the-fly on a prepared model with JIT kernels</p></td>
 </tr>
-<tr class="row-even"><td><p>One-flow/helicity-sum LC runtime</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">topology-replay</span></code></p></td>
+<tr class="row-even"><td><p>Experiments on one machine</p></td>
+<td><p>compiled with JIT level 3, C++ (also with <code class="docutils literal notranslate"><span class="pre">native_arch</span></code>) or assembly, timed against the default</p></td>
 </tr>
-<tr class="row-odd"><td><p>All-flow/single-helicity LC runtime</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code></p></td>
-</tr>
-<tr class="row-even"><td><p>Host-specific performance experiment</p></td>
-<td><p>Explicit compiled JIT O3, C++, ASM, or C++ <code class="docutils literal notranslate"><span class="pre">native_arch</span></code></p></td>
-</tr>
-<tr class="row-odd"><td><p>Fast confidence after generation</p></td>
-<td><p>Normal generation validation; enable post-build validation only when wanted</p></td>
+<tr class="row-odd"><td><p>A quick check of the written artifact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--post-build-validation</span></code></p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>The example workspace (<code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">examples</span> <span class="pre">copy</span> <span class="pre">DIR</span></code>) holds matched cards
+for the same LC workload, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">Z</span></code> with six gluons, in three modes:
+<code class="docutils literal notranslate"><span class="pre">qq_z6g_recurrence_jit_o2.toml</span></code>, <code class="docutils literal notranslate"><span class="pre">qq_z6g_compiled_jit_o3.toml</span></code> and
+<code class="docutils literal notranslate"><span class="pre">qq_z6g_eager_jit_o2.toml</span></code>. Generate and <code class="docutils literal notranslate"><span class="pre">profile</span></code> each to compare; at six
+gluons each generation takes a while.</p>
+</section>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>On-the-fly evaluates in binary64 only, keeps one family per runtime, and
+refuses a selection at generation.</p></li>
+<li><p>Recurrence, on-the-fly and eager need a prepared model and never fall back
+to the compiled mode.</p></li>
+<li><p>The eager mode refuses the requests listed under <a class="reference internal" href="#eager">Eager</a>.</p></li>
+<li><p>Target-native artifacts (JIT levels 0 and 3, C++, assembly) load only on a
+compatible machine.</p></li>
+</ul>
 </section>
 <section id="see-also">
 <h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a></p></li>
-<li><p><a class="reference internal" href="models-and-processes.html"><span class="std std-doc">Models and Processes</span></a></p></li>
-<li><p><a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Artifacts and Portability</span></a></p></li>
-<li><p><a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling and Benchmarking</span></a></p></li>
-<li><p><a class="reference internal" href="lc-workloads-and-execution-modes.html"><span class="std std-doc">LC workloads and execution modes</span></a></p></li>
-<li><p><a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and Licensing</span></a></p></li>
+<li><p><a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>: the color accuracies, the FFT contraction and the LC flow layouts.</p></li>
+<li><p><a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>: selections at evaluation.</p></li>
+<li><p><a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>: time an artifact.</p></li>
+<li><p><a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a>: what an artifact holds and where it runs.</p></li>
+<li><p><a class="reference internal" href="configuration.html#execution-mode-and-evaluator-backend"><span class="std std-ref">Run card</span></a>: every <code class="docutils literal notranslate"><span class="pre">[evaluator]</span></code> and <code class="docutils literal notranslate"><span class="pre">[generation]</span></code> field.</p></li>
 </ul>
 </section>
 </section>
@@ -1272,23 +1289,23 @@ artifact byte.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="command-line-interface.html">
+          <a class="next-page" href="runtime-and-selectors.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">Command-Line Interface</div>
+                <div class="title">Evaluating matrix elements</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="process-grouping.html">
+          <a class="prev-page" href="color.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Process grouping</div>
+                <div class="title">Color</div>
                 
               </div>
             </a>
@@ -1322,27 +1339,33 @@ artifact byte.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">Generation Modes and Evaluators</a><ul>
+<li><a class="reference internal" href="#">Execution modes and backends</a><ul>
 <li><a class="reference internal" href="#choose-an-execution-mode">Choose an execution mode</a><ul>
 <li><a class="reference internal" href="#recurrence">Recurrence</a></li>
 <li><a class="reference internal" href="#compiled">Compiled</a></li>
-<li><a class="reference internal" href="#correlated-born-generation">Correlated Born generation</a></li>
 <li><a class="reference internal" href="#eager">Eager</a></li>
 <li><a class="reference internal" href="#on-the-fly">On-the-fly</a></li>
+<li><a class="reference internal" href="#correlated-generation">Correlated generation</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#prepared-models">Prepared models</a></li>
 <li><a class="reference internal" href="#choose-an-evaluator-backend">Choose an evaluator backend</a><ul>
 <li><a class="reference internal" href="#jit">JIT</a></li>
 <li><a class="reference internal" href="#c">C++</a></li>
 <li><a class="reference internal" href="#assembly">Assembly</a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#prepared-model-bundles">Prepared model bundles</a></li>
-<li><a class="reference internal" href="#color-accuracy-and-lc-flow-layout">Color accuracy and LC flow layout</a></li>
-<li><a class="reference internal" href="#validation-and-current-reuse">Validation and current reuse</a></li>
-<li><a class="reference internal" href="#three-matched-examples">Three matched examples</a></li>
-<li><a class="reference internal" href="#one-loop-generation-the-model-preparation">One-loop generation: the model preparation</a></li>
+<li><a class="reference internal" href="#on-the-fly-warm-up-and-caches">On-the-fly warm-up and caches</a><ul>
+<li><a class="reference internal" href="#explicit-otf-warm-up">Explicit OTF warm-up</a></li>
+<li><a class="reference internal" href="#cold-warm-replaced-and-cleared">Cold, warm, replaced, and cleared</a></li>
+<li><a class="reference internal" href="#saving-an-otf-warm-cache">Saving an OTF warm cache</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#specialize-generation-to-a-selection">Specialize generation to a selection</a></li>
+<li><a class="reference internal" href="#generation-validation">Generation validation</a></li>
+<li><a class="reference internal" href="#numerical-current-reuse">Numerical current reuse</a></li>
 <li><a class="reference internal" href="#decision-guide">Decision guide</a></li>
+<li><a class="reference internal" href="#limits">Limits</a></li>
 <li><a class="reference internal" href="#see-also">See also</a></li>
 </ul>
 </li>
@@ -1359,5 +1382,7 @@ artifact byte.</p>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
     </body>
 </html>
