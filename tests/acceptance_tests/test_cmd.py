@@ -5639,7 +5639,72 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertLess(abs(r['finite_norm'] / -31.1590105103 - 1.),
                         max(5e-9, r['accuracy']))
 
-         
+    def pinned_tirust(self):
+        """The TIRust library directory: $TIRUST_LIB as given, else the
+        configured installation, which must be of the pinned revision
+        (tirust_install.UPSTREAM_REVISION). Skips the test otherwise."""
+        import madgraph.various.tirust_install as tirust_install
+        tirust = os.environ.get('TIRUST_LIB')
+        if tirust:
+            return tirust
+        tirust = self.cmd.options.get('tirust')
+        if not tirust or str(tirust) == 'None' or not tirust_install.is_available(str(tirust)):
+            self.skipTest('TIRust is not installed (install tirust)')
+        try:
+            revision = tirust_install.read_config(str(tirust))['local_sources']['tirust']['revision']
+        except (MadGraph5Error, KeyError, TypeError):
+            revision = None
+        if revision != tirust_install.UPSTREAM_REVISION:
+            self.skipTest('TIRust in %s is %s, not the pinned %s (install tirust --update, or '
+                          'set TIRUST_LIB)' % (tirust, revision, tirust_install.UPSTREAM_REVISION))
+        return str(tirust)
+
+    def test_bc_pair_loop_standalone(self):
+        """One-loop QCD virtual of g g > Bc+ Bc-: two bound states with
+        constituents of unequal masses (m_c = 1.49, m_b = 4.6 GeV), at the
+        first check_poles point of onia_fks (sqrt(s) = 700 GeV, MU_R =
+        350 GeV), with TIRust and MadLoop's default stability test. TIRust
+        before e4f03f1 refused part of its loop integrals (a loop with the
+        threshold relations of both states): return code 420 and 1/eps^2
+        off by a factor 1.378 (docs/benchmarkfolder/research/tirust_qp_repro).
+        Now the double-precision result is stable (return code 2xx), the
+        poles are those of ONIA_IR_POLES, and the finite part is its value on
+        TIRust e4f03f1 (2026-12-04). Needs the pinned TIRust; the output takes
+        a few minutes to build."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        tirust = self.pinned_tirust()
+        outdir = pjoin(self.tmpdir, 'bcbc_gg')
+        try:
+            onia_loop_check.output_process(
+                'loop_sm_onia-c_mass', 'g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]',
+                outdir, extra=['set tirust %s --no_save' % tirust], regenerate=True)
+            onia_loop_check.set_masses(outdir, {4: 1.49, 5: 4.6})
+            pdir = onia_loop_check.subprocess_dir(outdir)
+            onia_loop_check.build_driver(pdir)
+            onia_loop_check.set_reduction(outdir, [9])
+            # g g Bc+ Bc-: each B_c the sum of its constituents' momenta
+            momenta = [[350.0, 0.0, 0.0, 350.0],
+                       [350.0, -5.755e-13, 8.313e-13, -350.0],
+                       [349.9999999999991, -229.20775303095272, -258.6538413026777,
+                        54.9991657197668],
+                       [349.99999999999955, 229.20775303095218, 258.65384130267853,
+                        -54.999165719768015]]
+            r, = onia_loop_check.run_points(pdir, [momenta], mu=350., warmup=0)
+        finally:
+            if not self.debugging:
+                shutil.rmtree(outdir, ignore_errors=True)
+                if os.path.exists(outdir + '.log'):
+                    os.remove(outdir + '.log')
+        self.assertEqual(r['ret_code'] // 100, 2, r)
+        self.assertLess(abs(r['double'] / r['predicted_double'] - 1.), 1e-9, r)
+        self.assertLess(abs(r['single'] - r['predicted_single']),
+                        1e-6 * max(abs(r['predicted_single']), abs(r['born'])), r)
+        self.assertLess(abs(r['finite'] / 9.091718568084454e-14 - 1.),
+                        max(5e-9, r['accuracy']), r)
+
+
     @staticmethod
     def _onia_check_me(proc_dir, momenta=None):
         """Build ./check of a standalone directory and return its matrix

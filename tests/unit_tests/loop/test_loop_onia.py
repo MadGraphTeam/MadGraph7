@@ -372,81 +372,31 @@ class TestLoopOniaGeneration(unittest.TestCase):
             logging.disable(saved[2])
         return [m for m in handler.messages if key in m]
 
-    def test_unequal_mass_pair_warning(self):
-        """Two bound states of which one has constituents of unequal masses
-        (B_c pairs), in a process with a one-loop virtual, are warned about at
-        generation (loop_onia.unequal_mass_onia_warning; the pinned TIRust
-        refuses part of their integrals): with [virt=QCD], and in the FKS
-        [QCD] mode (the mode of onia_fks, refused here before the warning,
-        so through the function). Not a refusal. No warning for pairs of
-        equal-mass states (Jpsi Jpsi), one B_c alone, or [real=QCD] and
-        [LOonly=QCD]."""
-        from madgraph.various.tirust_install import UPSTREAM_REVISION
+    def test_bc_pairs_generate(self):
+        """Two bound states with constituents of unequal masses (B_c pairs)
+        in a process with a one-loop virtual generate without a warning: the
+        pinned TIRust (since e4f03f1) serves their loop integrals (the
+        unequal-mass warning of the earlier pin is gone). A multiparticle
+        label gives one process per flavour, and a bare label one loop process
+        per combination of Fock states, each with its bracket. The virtual
+        itself: test_cmd.TestCmdShell2.test_bc_pair_loop_standalone."""
 
         def warnings(process):
             return self.width_warnings(lambda: self.generate(process),
-                                       key='unequal masses')
-        found = warnings('g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]')
-        self.assertEqual(len(found), 1, found)
-        self.assertIn('Bc+(1|1S01)', found[0])
-        self.assertIn('Bc-(1|1S01)', found[0])
-        self.assertIn('TIRust %s' % UPSTREAM_REVISION[:7], found[0])
-        self.assertIn('expected to be unstable', found[0])
-        self.assertNotIn('pole check', found[0])
-        # generated all the same
+                                       key='unequal')
+        self.assertEqual(warnings('g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 1)
-        legs = self.cmd._curr_amps[0].get('process').get('legs')
-        model = self.cmd._curr_model
-        fks = loop_onia.unequal_mass_onia_warning(legs, model, 'all')
-        self.assertIn('pole check at launch will stop the run', fks)
-        for option in ('real', 'LOonly', 'tree'):
-            self.assertIsNone(loop_onia.unequal_mass_onia_warning(legs, model, option))
-        self.assertEqual(warnings('g g > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]'), [])
         self.assertEqual(warnings(
-            'e+ e- > Bc+(1|1S01) b c~ / z t t~ QED=2 [virt=QCD]'), [])
-        # a multiparticle label: LoopInterface.do_add re-adds each process,
-        # the warning is given once for the command
-        found = warnings('l+ l- > Bc+(1|1S01) Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]')
-        self.assertEqual(len(found), 1, found)
+            'l+ l- > Bc+(1|1S01) Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 2)
-        self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
-        # a bare label: four combinations of Fock states, each with its own
-        # names, one warning (per kind, not per text)
-        found = warnings('e+ e- > Bc+ Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]')
-        self.assertEqual(len(found), 1, found)
+        self.assertEqual(warnings('e+ e- > Bc+ Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 4)
-        # all four with their bracket (before, three came back as tree
-        # processes and the fourth was the only loop one)
+        # all four with their bracket (before onia_fks's fix of the bare
+        # labels, three came back as tree processes)
         for amp in self.cmd._curr_amps:
             self.assertEqual(amp.get('process').get('NLO_mode'), 'virt')
             self.assertTrue(amp.get('process').get('perturbation_couplings'))
-
-    def test_unequal_mass_warning_text(self):
-        """The text of loop_onia.unequal_mass_onia_warning: one unequal-mass
-        and one equal-mass bound state (untested: 'may', also for the FKS
-        pole check), two unequal-mass states ('will'), and the text without
-        the pinned revision."""
-        from unittest import mock
-        legs = self.cmd.extract_process(
-            'e+ e- > Bc+(1|1S01) etac(1|1S01) b c~ / z t t~ QED=2 [virt=QCD]'
-        ).get('legs')
-        model = self.cmd._curr_model
-        mixed = loop_onia.unequal_mass_onia_warning(legs, model, 'all')
-        self.assertIn('(Bc+(1|1S01); with the equal-mass etac(1|1S01))', mixed)
-        self.assertIn('is untested', mixed)
-        self.assertIn('pole check at launch may stop the run', mixed)
-        pair = self.cmd.extract_process(
-            'g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]').get('legs')
-        both = loop_onia.unequal_mass_onia_warning(pair, model, 'all')
-        self.assertIn('pole check at launch will stop the run', both)
-        self.assertIn('(the pinned revision) refuses part', both)
-        for message in (mixed, both):
-            self.assertNotIn(',,', message)
-        with mock.patch.dict(sys.modules, {'madgraph.various.tirust_install': None}):
-            both = loop_onia.unequal_mass_onia_warning(pair, model, 'virt')
-            mixed = loop_onia.unequal_mass_onia_warning(legs, model, 'virt')
-        self.assertIn('Bc-(1|1S01)): the pinned TIRust refuses part', both)
-        self.assertIn('refused in part by the pinned TIRust, so', mixed)
+        self.assertFalse(hasattr(loop_onia, 'unequal_mass_onia_warning'))
 
     def test_multiparticle_keeps_bound_states(self):
         """A multiparticle label with bound states in a loop mode: the
@@ -526,6 +476,12 @@ class TestLoopOniaGeneration(unittest.TestCase):
         # not compare the onium): list.remove and 'in' find the right one
         for i, me in enumerate(mes):
             self.assertEqual([j for j, other in enumerate(mes) if other == me], [i])
+        # an empty matrix element equals no other (it raised IndexError when
+        # compared from one with processes: the check read self twice)
+        empty = loop_helas_objects.LoopHelasMatrixElement()
+        self.assertFalse(mes[0] == empty)
+        self.assertFalse(empty == mes[0])
+        self.assertTrue(empty == loop_helas_objects.LoopHelasMatrixElement())
         # S and P waves cannot share one standalone output (one HELAS
         # library): refused before any P directory is written
         try:

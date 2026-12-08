@@ -57,16 +57,17 @@ time, tree-level outputs included. Charm and bottom have zero width in
 
 Two bound states with constituents of unequal masses in one process with a
 virtual (B_c pairs: `g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD]`,
-`e+ e- > Bc+ Bc-`) are not served yet: the pinned TIRust refuses part of their
-loop integrals (a loop with the threshold relations of both states, which
-for m1 != m2 hold only to the rounding of the inputs, and the exactly
-dependent momenta of p_c + p_cbar taken across the two states), so the
-virtual is unstable (return code 4xx, wrong poles). `generate` warns
-(`loop_onia.unequal_mass_onia_warning`), once per `generate` or `add process`
-(`check` may repeat it), and goes on. One unequal-mass bound
-state alone (`e+ e- > Bc+ b c~`) and pairs of equal-mass states
-(`g g > Jpsi Jpsi`) are served; an unequal-mass state with an equal-mass one
-is untested. The reproducer is `docs/benchmarkfolder/research/tirust_qp_repro`.
+`e+ e- > Bc+ Bc-`) are served since the TIRust pin e4f03f1. Earlier pins refused
+part of their loop integrals (a loop with the threshold relations of both
+states, which for m1 != m2 hold only to the rounding of the inputs, and the
+exactly dependent momenta of p_c + p_cbar taken across the two states), so the
+virtual was unstable (return code 4xx, wrong poles) and `generate` warned. On
+the pin, 43 points of g g, u u~ and e+ e- > Bc+ Bc- are stable in double
+precision, with the poles of `ONIA_IR_POLES`
+(`test_cmd.py`: `test_bc_pair_loop_standalone`). An unequal-mass bound state
+with an equal-mass one in one process (at least six constituents in the
+final state) is untested. The reproducer of the old refusals is
+`docs/benchmarkfolder/research/tirust_qp_repro`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
