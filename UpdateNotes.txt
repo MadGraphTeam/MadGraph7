@@ -29,7 +29,13 @@ ANNOUNCEMENT:
        masses (B_c pairs, e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD] in loop_sm_onia) take
        MadLoop's virtual on the TIRust pin e4f03f1 (see the MadLoop entry below). The warning
        that 'generate ... [QCD]' gave for them while the earlier pin refused part of their
-       loop integrals is removed.
+       loop integrals is removed. The pin's known issue with one P-wave bound state and a jet
+       at high energy (the MadLoop entry below) holds for the virtual of FKS outputs too, e.g.
+       p p > chic0(1|3P01) j [QCD] at partonic energies of about 1 TeV, and there
+       #PWaveExtendedPrecision is ignored: its extended-precision code is written for
+       standalone outputs only. Until TIRust's fix such points come out unstable (MadLoop's
+       return code 4xx): the run counts them as exceptional and drops their virtual where
+       MadLoop's accuracy estimate is worse than 5 % (BinothLHA.f).
    HS: onia_decay's linked decay LDMEs (merged 2026-12-04) also hold at NLO: in NLO (FKS)
        decays of colour-singlet quarkonia (e.g. etac(1|1S01) > g g [QCD], chic0(1|3P01) > g g
        [QCD], etac(1|1S01) > a a [LOonly=QCD]) the decay LDME without an entry in Block

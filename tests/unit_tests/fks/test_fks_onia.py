@@ -1340,6 +1340,84 @@ class TestFKSOniaCardWidths(unittest.TestCase):
 # (e6431d4903) and extended with the decay-chain cases.
 
 
-# TestFKSOniaUnequalMassWarning removed with the FKS unequal-mass warning: the TIRust pin e4f03f1
-# (onia_loop 5b94854910) serves B_c pairs; onia_loop's regression test is
-# test_cmd.TestCmdShell2.test_bc_pair_loop_standalone.
+class TestFKSOniaBcPairs(unittest.TestCase):
+    """Two bound states with unequal constituent masses (B_c pairs) at NLO
+    (FKS). The TIRust pin e4f03f1 (onia_loop 5b94854910) serves their loop
+    integrals, so 'generate ... [QCD]' no longer warns (the warning and
+    TestFKSOniaUnequalMassWarning went with the merge bce55f4f0a; onia_loop's
+    regression test of the virtual is
+    test_cmd.TestCmdShell2.test_bc_pair_loop_standalone). MadLoop computes
+    the virtual in a loop model with at most two P waves
+    (fks_onia.madloop_virtual), not in a tree model; a bare label keeps the
+    restrictions of the line in each of its Fock states with [QCD]."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cmd = MGCmd.MasterCmd()
+        cls.cmd.no_notification()
+        cls.cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cls.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+
+    def generate(self, line, cmd=None):
+        """'generate line' in cmd (self.cmd); the warnings it gives
+        (cmdprint, the interface's logger, unmuted for the call)."""
+        import logging
+
+        class Capture(logging.Handler):
+            def __init__(self):
+                logging.Handler.__init__(self, logging.WARNING)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        handler = Capture()
+        log = logging.getLogger('cmdprint')
+        saved = (log.level, log.disabled, logging.root.manager.disable)
+        log.addHandler(handler)
+        log.setLevel(logging.WARNING)
+        log.disabled = False
+        logging.disable(logging.NOTSET)
+        cmd = cmd or self.cmd
+        try:
+            cmd.exec_cmd('generate %s' % line)
+        finally:
+            log.removeHandler(handler)
+            log.setLevel(saved[0])
+            log.disabled = saved[1]
+            logging.disable(saved[2])
+        return handler.messages
+
+    def test_bc_pair_madloop_virtual(self):
+        # p p > Bc+ Bc- [QCD] (report rows N24-N29): MadLoop's virtual, no
+        # warning about unequal masses
+        found = self.generate('p p > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [QCD]')
+        self.assertEqual([m for m in found if 'unequal' in m], [])
+        born = self.cmd._fks_multi_proc['born_processes']
+        self.assertTrue(born)
+        self.assertTrue(all(b.virt_amp and b.virt_amp.get('loop_diagrams') for b in born))
+        # bare labels (rows N33-N35): the 16 combinations of Fock states, each
+        # with '/ z h' and the NLO mode of the line
+        found = self.generate('e+ e- > Bc+ Bc- / z h QED=2 QCD=2 [QCD]')
+        self.assertEqual([m for m in found if 'unequal' in m], [])
+        born = self.cmd._fks_multi_proc['born_processes']
+        self.assertEqual(len(born), 16)
+        for b in born:
+            self.assertEqual(sorted(b.born_amp['process']['forbidden_particles']), [23, 25])
+            self.assertEqual(b.born_amp['process']['perturbation_couplings'], ['QCD'])
+            self.assertTrue(b.virt_amp and b.virt_amp.get('loop_diagrams'))
+
+    def test_bc_pair_no_madloop_virtual(self):
+        # more than two P waves: not MadLoop's (the built-in virtual or the
+        # user hook)
+        proc = self.cmd.extract_process(
+            'e+ e- > Bc+(1|1P18) Bc-(1|1P18) Jpsi(1|3P08) / z h QED=2 QCD=4 [QCD]')
+        self.assertFalse(fks_onia.madloop_virtual_legs(proc.get('legs'),
+                                                       self.cmd._curr_model)[0])
+        # a tree model
+        tree = MGCmd.MasterCmd()
+        tree.no_notification()
+        tree.exec_cmd('set automatic_html_opening False --no_save')
+        tree.exec_cmd('import model sm_onia-c_mass')
+        self.generate('g g > Bc+(1|1S01) Bc-(1|1S01) QED=0 [QCD]', cmd=tree)
+        self.assertIsNone(tree._fks_multi_proc['born_processes'][0].virt_amp)
