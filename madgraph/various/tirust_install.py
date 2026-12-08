@@ -24,7 +24,7 @@ logger = logging.getLogger('madgraph.tirust_install')
 CONFIG_NAME = 'tirust-config.json'
 ABI_VERSION = 1
 UPSTREAM_URL = "https://github.com/huashengshao/TIRust"
-UPSTREAM_REVISION = "6ba4b5315e245f1006f113fdf2e6315549608228"
+UPSTREAM_REVISION = "e4f03f1b015532e1ce763509f7be909dc26cdfd3"
 # Linux is qualified; macOS builds the same bridge as a Mach-O dylib.
 SUPPORTED_SYSTEMS = ('Linux', 'Darwin')
 SHARED_LIBRARY = ('libmadloop_tirust.dylib' if platform.system() == 'Darwin'
@@ -213,6 +213,22 @@ def supports_raised_powers(libdir):
     Fortran tirust_tensor_evaluate_powers); older installations lack them."""
     return (is_available(libdir) and
             read_config(libdir).get('raised_powers') is True)
+
+
+def supports_raised_power_low_words(libdir):
+    """Optional ABI-1 low words of raised-power results
+    (ml_tirust_evaluate_dp_powers_dd and the Fortran
+    tirust_tensor_evaluate_powers_dd); older installations lack them."""
+    return (is_available(libdir) and
+            read_config(libdir).get('raised_power_low_words') is True)
+
+
+def supports_raised_power_extended_inputs(libdir):
+    """Optional ABI-1 inputs as hi + lo words for raised powers
+    (ml_tirust_evaluate_dp_powers_ext and the Fortran
+    tirust_tensor_evaluate_powers_ext); older installations lack them."""
+    return (is_available(libdir) and
+            read_config(libdir).get('raised_power_extended_inputs') is True)
 
 
 def build_parser():
@@ -565,6 +581,7 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None,
                              "See %s" % log) from error
     config = {'abi_version': ABI_VERSION, 'quad_precision': True,
               'dp_route_statistics': True, 'raised_powers': True,
+              'raised_power_low_words': True, 'raised_power_extended_inputs': True,
               'native_libs': native_libs, 'local_sources': provenance,
               'fortran_compiler': compiler, 'link_before': link_before,
               'link_order_version': 1,

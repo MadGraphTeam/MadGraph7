@@ -19,7 +19,8 @@ int32_t ml_tirust_context_destroy(ml_tirust_context *context);
 /* Clear retained integral values at each new phase-space point. Plans survive. */
 int32_t ml_tirust_clear_cache(ml_tirust_context *context);
 int32_t ml_tirust_register_plan(ml_tirust_context *context, int32_t n, int32_t rank);
-/* Pure capability query; the qualified v1 range is n=1..6 and rank=0..6. */
+/* Pure capability query; the bridge accepts n=1..7 and rank=0..7 (the qualified v1
+ * range was n=1..6 and rank=0..6). */
 int32_t ml_tirust_supports(int32_t n, int32_t rank, int32_t compute_finite);
 /* bytes >= 0; zero disables insertion. Default total numerical cache budget:
  * 256 MiB. Half is reserved for QP whole-tensor results and a quarter for the
@@ -139,6 +140,58 @@ int32_t ml_tirust_evaluate_mp_powers(ml_tirust_context *context, int32_t n, int3
     const unsigned char *masses, size_t masses_bytes,
     const unsigned char *scale_squared, size_t scale_bytes,
     unsigned char *output, size_t output_bytes,
+    int32_t pole_mode, int32_t compute_finite, int32_t check_pass, int32_t cache_enabled);
+
+/*
+ * Optional low words of raised-power results (installations advertise
+ * `raised_power_low_words: true` in their ABI-1 metadata; older ones lack
+ * this symbol). As ml_tirust_evaluate_dp_powers, with output bit for bit
+ * the same, plus output_lo (output_length entries): per entry, the part of
+ * the value binary64 cannot hold, so that output + output_lo carries the
+ * value of the precision tier that computed it to about 106 bits. route
+ * receives how the result was computed: 0 the binary64 pass (output_lo is
+ * zero), 2 the double-double tier, 3 and 4 the 256- and 512-bit tiers, 5 no
+ * result (1 and 6 are not used by this bridge). Unit powers have zero low
+ * words.
+ */
+#define ML_TIRUST_ROUTE_BINARY64 0
+#define ML_TIRUST_ROUTE_DOUBLE_DOUBLE 2
+#define ML_TIRUST_ROUTE_256 3
+#define ML_TIRUST_ROUTE_512 4
+#define ML_TIRUST_ROUTE_NONE 5
+int32_t ml_tirust_evaluate_dp_powers_dd(ml_tirust_context *context, int32_t n, int32_t rank,
+    const int32_t *powers, size_t powers_length,
+    const double *shifts, size_t shifts_length,
+    const double *invariants, size_t invariants_length,
+    const ml_tirust_complex *masses, size_t masses_length, double scale_squared,
+    ml_tirust_complex *output, size_t output_length,
+    ml_tirust_complex *output_lo, size_t output_lo_length, int32_t *route,
+    int32_t pole_mode, int32_t compute_finite, int32_t check_pass, int32_t cache_enabled);
+
+/*
+ * Optional inputs as hi + lo words (installations advertise
+ * `raised_power_extended_inputs: true` in their ABI-1 metadata). As
+ * ml_tirust_evaluate_dp_powers_dd, plus shifts_lo and invariants_lo (the
+ * lengths of shifts and invariants): the low words of the inputs, which carry
+ * input_bits (54 to 106; 64 for x87 extended values, 106 for a split of
+ * binary128 ones). Masses and the scale stay binary64. A call whose low words
+ * are not all zero is never served by the binary64 pass (on the hi words): the
+ * precision tiers evaluate hi + lo from double-double up and decide relations,
+ * thresholds and on-shell conditions at the rounding of input_bits, and
+ * output + output_lo is their value (route 2, 3 or 4; 5 if every tier
+ * refuses). The check pass shifts hi + lo by 1 +- 2^-(input_bits - 1), at
+ * the precision of the inputs, as the binary64 check pass shifts by 2^-52.
+ * Zero low words give the result of ml_tirust_evaluate_dp_powers_dd bit for bit.
+ */
+int32_t ml_tirust_evaluate_dp_powers_ext(ml_tirust_context *context, int32_t n, int32_t rank,
+    const int32_t *powers, size_t powers_length,
+    const double *shifts, size_t shifts_length,
+    const double *shifts_lo, size_t shifts_lo_length,
+    const double *invariants, size_t invariants_length,
+    const double *invariants_lo, size_t invariants_lo_length, int32_t input_bits,
+    const ml_tirust_complex *masses, size_t masses_length, double scale_squared,
+    ml_tirust_complex *output, size_t output_length,
+    ml_tirust_complex *output_lo, size_t output_lo_length, int32_t *route,
     int32_t pole_mode, int32_t compute_finite, int32_t check_pass, int32_t cache_enabled);
 
 /* Required capacity includes NUL. NULL/zero queries it. Error is thread-local. */

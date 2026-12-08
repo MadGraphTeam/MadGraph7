@@ -34,6 +34,9 @@ const MP_RESCUE_BITS: u32 = 512;
 const MP_ACCURACY_BITS: u32 = 120;
 const DEFAULT_BUDGET: u64 = 268_435_456;
 const DP_ROUTE_FIELDS: usize = 10;
+/// Smallest conditioning (raised to the recursion depth) the binary64 pass
+/// accepts; lanes below it go to the precision tiers.
+const DP_GATE: f64 = 1e-10;
 const DP_ROUTE_STATS_COUNT: usize = 2 * DP_ROUTE_FIELDS;
 /// Relative shift of the invariants of MadLoop's binary64 check pass: 2^-52,
 /// the smallest relative factor that moves every binary64 value (by one or
@@ -77,6 +80,13 @@ struct State {
     qp_check_cache: QpCache,
     dp_routes: [u64; DP_ROUTE_STATS_COUNT],
     last_dp_route: Option<usize>,
+    /// Low words of the last binary64 result, packed like it (empty: none,
+    /// i.e. zero). Raised-power results that a precision tier computed.
+    last_dp_low: Vec<C64>,
+    /// During [`ml_tirust_evaluate_dp_powers_ext`]: the low words of the
+    /// call's inputs (the layout of its batch) and their declared precision;
+    /// `None` otherwise, and when every low word is zero.
+    low_inputs: Option<(KinematicsBatch<f64>, u32)>,
     #[cfg(feature = "poles-only")]
     pole_dp: HashMap<Key, DirectPoleWorkspace<f64>>,
     #[cfg(feature = "poles-only")]
@@ -97,6 +107,8 @@ impl State {
             qp_check_cache: QpCache::new(DEFAULT_BUDGET / 2),
             dp_routes: [0; DP_ROUTE_STATS_COUNT],
             last_dp_route: None,
+            last_dp_low: Vec::new(),
+            low_inputs: None,
             store: TensorStore::with_options(TensorStoreOptions {
                 byte_budget: Some(budgets(DEFAULT_BUDGET).primary),
                 ..Default::default()
@@ -133,6 +145,7 @@ impl State {
 
     fn dp(&mut self, key: Key, batch: KinematicsBatch<f64>, mode: Mode) -> Result<(i32, Vec<C64>)> {
         self.last_dp_route = None;
+        self.last_dp_low.clear();
         self.register(key)?;
         if !mode.finite {
             if key.2 != 0 {
@@ -172,11 +185,34 @@ impl State {
                 // forward e+e- > mu+mu- (scattering angle 5e-4) the matrix
                 // element was 2.8e-5 off while MadLoop reported 1e-15. The
                 // tiers' gates bound their error instead.
+                // The binary64 pass accepts a lane only if its conditioning,
+                // raised to the recursion depth, is at least 1e-10, which
+                // bounds its rounding's amplification near 1e10 (TIRust's
+                // default, 1e-12, admits 1e12). The Gram systems come from the
+                // supplied invariants, which every frame and both loop
+                // directions share, so MadLoop's checks repeat that error:
+                // with 1e-12, a near-soft triangle of g g > Upsilon g was 6e-5
+                // off and Zggg tensors up to 6e-3, all returned as successful.
+                // Raised-power calls (P-wave's derivative terms): lanes served
+                // through an affine relation are evaluated again from the
+                // double-double tier. At a heavy-quark threshold the relation's
+                // constant is about 4 m^2 against invariants of order s, so its
+                // identity cancels by about s/(4 m^2), and the P-wave sum
+                // amplifies the rest by about 1e8: u u~ > chi_c0 g at 1 TeV was
+                // 3.4e-2 off with binary64 pentagons 2e-10 off, and its pentagons
+                // are within 1e-16 in double-double. Unit-power calls keep the
+                // binary64 pass.
+                // Raised-power calls also keep the low words of the lanes a
+                // tier serves (ml_tirust_evaluate_dp_powers_dd); values are
+                // unchanged.
                 EmbedderOptions {
                     method_choice: false,
                     precision_tiers: true,
                     tier_margin_bits: 0,
                     double_double_headroom_bits: 26,
+                    gate: Some(DP_GATE),
+                    relation_tiers: key.2 != 0,
+                    low_words: key.2 != 0,
                     ..EmbedderOptions::default()
                 },
             ).map_err(|e| e.to_string())?;
@@ -189,7 +225,12 @@ impl State {
             .then(|| if mode.check { self.check_store.clone() } else { self.store.clone() });
         let workspace = self.dp.get_mut(&workspace_key).unwrap();
         workspace.set_tensor_store(store.as_ref());
-        let result = workspace.reduce_batch(&batch).map_err(|e| e.to_string())?;
+        let result = match &self.low_inputs {
+            // The precision tiers evaluate hi + lo at the declared precision.
+            Some((low, bits)) => workspace.reduce_batch_with_low_inputs(&batch, low, *bits),
+            None => workspace.reduce_batch(&batch),
+        }
+        .map_err(|e| e.to_string())?;
         self.last_dp_route = workspace.last_lane_routes().and_then(|routes| routes.first()).map(|route| {
             match route {
                 LaneRoute::Direct => 0,
@@ -201,6 +242,9 @@ impl State {
                 LaneRoute::Tier(_) => 6,
             }
         });
+        if let (Some(low), Ok(_)) = (workspace.last_low_words(), result.lane(0)) {
+            self.last_dp_low = pack_dp(low, mode.poles, 4);
+        }
         // Attempts include work whose rounded DP output is later rejected.
         if let TensorEngineExecution::Direct(execution) = workspace.engine_execution() {
             let offset = usize::from(mode.check) * DP_ROUTE_FIELDS;
@@ -228,12 +272,27 @@ impl State {
         // learns its filters. A primary result is a pure function of its exact
         // inputs (bit-identical with or without store sharing), so an exact
         // repeat within the phase-space point returns the stored tensor.
-        let cache_key = (mode.finite && mode.cache && !mode.check).then(|| dp_cache_key(key, &batch, mode.poles));
+        let cache_key = (mode.finite && mode.cache && !mode.check).then(|| {
+            let words = dp_cache_key(key, &batch, mode.poles);
+            match &self.low_inputs {
+                None => words,
+                // The inputs' low words and their precision are part of the key.
+                Some((low, bits)) => {
+                    let mut words = words.into_vec();
+                    words.push(u64::from(*bits) | (1 << 40));
+                    words.extend(low.values.iter().flat_map(|z| [z.re.to_bits(), z.im.to_bits()]));
+                    words.into_boxed_slice()
+                }
+            }
+        });
         if let Some(cache_key) = &cache_key {
-            if let Some(values) = self.dp_cache.entries.get(cache_key) {
+            if let Some(entry) = self.dp_cache.entries.get(cache_key) {
                 self.dp_cache.hits += 1;
-                self.last_dp_route = None;
-                return Ok((SUCCESS, values.to_vec()));
+                // The stored result's route and low words (the hit itself is
+                // not counted as a route).
+                self.last_dp_route = entry.route;
+                self.last_dp_low = entry.low.to_vec();
+                return Ok((SUCCESS, entry.values.to_vec()));
             }
             self.dp_cache.misses += 1;
         }
@@ -264,7 +323,7 @@ impl State {
                 self.check_store.clear();
                 self.dp_cache.clear();
             } else if let (Some(cache_key), Ok((SUCCESS, values))) = (cache_key, &result) {
-                self.dp_cache.insert(cache_key, values);
+                self.dp_cache.insert(cache_key, values, &self.last_dp_low, self.last_dp_route);
             }
             // Retain structural preparation after ordinary numerical refusals.
             if failed && !matches!(&result, Ok((UNSTABLE, _))) {
@@ -506,12 +565,18 @@ impl QpCache {
 /// (primary passes only). Keys hold the bits of every input value, the
 /// dimensions and the pole selection of the packed output.
 struct DpCache {
-    entries: HashMap<Box<[u64]>, Box<[C64]>>,
+    entries: HashMap<Box<[u64]>, CachedDp>,
     budget: u64,
     bytes: u64,
     hits: u64,
     misses: u64,
     not_stored: u64,
+}
+/// A stored binary64 result with its route and low words (empty: zero).
+struct CachedDp {
+    values: Box<[C64]>,
+    low: Box<[C64]>,
+    route: Option<usize>,
 }
 impl DpCache {
     fn new(budget: u64) -> Self {
@@ -520,13 +585,13 @@ impl DpCache {
     fn clear(&mut self) {
         *self = Self::new(self.budget);
     }
-    fn insert(&mut self, key: Box<[u64]>, values: &[C64]) {
-        let cost = (8 * key.len() + std::mem::size_of_val(values) + 64) as u64;
+    fn insert(&mut self, key: Box<[u64]>, values: &[C64], low: &[C64], route: Option<usize>) {
+        let cost = (8 * key.len() + std::mem::size_of_val(values) + std::mem::size_of_val(low) + 64) as u64;
         if cost > self.budget.saturating_sub(self.bytes) {
             self.not_stored += 1;
             return;
         }
-        self.entries.insert(key, values.into());
+        self.entries.insert(key, CachedDp { values: values.into(), low: low.into(), route });
         self.bytes += cost;
     }
 }
@@ -585,8 +650,8 @@ unsafe fn pack_powers(n: usize, powers: *const i32, count: usize) -> Result<u32>
     Ok(packed)
 }
 fn dimensions(n: i32, rank: i32) -> Result<(Key, usize)> {
-    if !(1..=6).contains(&n) || !(0..=6).contains(&rank) {
-        return Err("qualified TIRust bridge domain is 1 <= N <= 6 and 0 <= rank <= 6".into());
+    if !(1..=7).contains(&n) || !(0..=7).contains(&rank) {
+        return Err("qualified TIRust bridge domain is 1 <= N <= 7 and 0 <= rank <= 7".into());
     }
     let r = rank as usize;
     Ok((
@@ -757,6 +822,56 @@ fn shift_check_invariants(n: usize, s: &[f64], m: &[C64]) -> Vec<f64> {
         }
     }
     out
+}
+/// The check pass's invariants for hi + lo inputs that carry `bits`: hi + lo
+/// multiplied by 1 +- 2^-(bits - 1), the smallest relative factor that moves
+/// every value at that precision, as [`CHECK_INVARIANT_SHIFT`] (2^-52) does
+/// for binary64 values. A shift of 2^-52 would be 2048 times the rounding of
+/// 64-bit inputs, and would give the check pass a binary64-sized input error
+/// that the primary pass does not have. The sign and the kept invariants are
+/// those [`shift_check_invariants`] gives hi; kept invariants keep their low
+/// words. Returns the new hi words (the binary64 rounding of the shifted
+/// value) and their low words, which carry the shifted hi + lo to 106 bits.
+fn shift_check_extended(n: usize, s: &[f64], s_lo: &[f64], m: &[C64], bits: u32) -> (Vec<f64>, Vec<f64>) {
+    use symbolica::domains::float::RealLike;
+    let kept = shift_check_invariants(n, s, m);
+    let shift = 2f64.powi(1 - bits as i32);
+    let (mut hi, mut lo) = (s.to_vec(), s_lo.to_vec());
+    for i in 0..n {
+        for j in i + 1..n {
+            let v = s[i + n * j];
+            if kept[i + n * j] != v {
+                let at = |x: f64| Float::with_val(256, x);
+                // The sign of shift_check_invariants's factor for v.
+                let sign = if v.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 63 == 0 { 1.0 } else { -1.0 };
+                let exact = (at(v) + at(s_lo[i + n * j])) * (at(1.0) + at(sign * shift));
+                let h = exact.to_f64();
+                let l = (exact - at(h)).to_f64();
+                (hi[i + n * j], hi[j + n * i]) = (h, h);
+                (lo[i + n * j], lo[j + n * i]) = (l, l);
+            }
+        }
+    }
+    (hi, lo)
+}
+/// The low words of a lane's inputs, in the layout of [`dp_batch`]: shifts,
+/// the upper triangle of the invariants, then zero for the masses and the
+/// scale (binary64 parameters).
+fn dp_low_batch(n: usize, p_lo: &[f64], s_lo: &[f64]) -> Result<KinematicsBatch<f64>> {
+    if p_lo.iter().chain(s_lo).any(|v| !v.is_finite()) {
+        return Err("nonfinite low words of the inputs".into());
+    }
+    let mut values: Vec<_> = p_lo.iter().map(|&x| Complex::new(x, 0.0)).collect();
+    for i in 0..n {
+        for j in i + 1..n {
+            if s_lo[i + n * j] != s_lo[j + n * i] {
+                return Err("low words of the invariant matrix must be symmetric".into());
+            }
+            values.push(Complex::new(s_lo[i + n * j], 0.0));
+        }
+    }
+    values.extend((0..=n).map(|_| Complex::new(0.0, 0.0)));
+    Ok(KinematicsBatch { rows: 1, components: 1, values })
 }
 fn pack_dp(values: &[Complex<f64>], poles: i32, slots: usize) -> Vec<C64> {
     let nc = values.len() / slots;
@@ -1151,7 +1266,7 @@ pub unsafe extern "C" fn ml_tirust_evaluate_dp(
             set_error("pole-only build support is not installed");
             return Ok(UNSUPPORTED);
         }
-        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len) }
+        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len, None) }
     })
 }
 
@@ -1189,13 +1304,152 @@ pub unsafe extern "C" fn ml_tirust_evaluate_dp_powers(
             set_error("TIRust: these propagator powers are unsupported for this integral or pole mode");
             return Ok(UNSUPPORTED);
         }
-        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len) }
+        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len, None) }
     })
+}
+
+/// [`ml_tirust_evaluate_dp_powers`] that also returns the low words of its
+/// result: `out_lo` (the shape of `out`) holds, per entry, the part of the
+/// value that binary64 cannot hold, so that `out + out_lo` carries the value
+/// of the precision tier that computed it to about 106 bits. `out` is bit for
+/// bit that of [`ml_tirust_evaluate_dp_powers`]. `route` receives how the
+/// result was computed (the route codes of [`ml_tirust_dp_route_statistics`]):
+/// 0 the binary64 pass, 2 the double-double tier, 3 and 4 the 256- and
+/// 512-bit tiers, 5 no result. Only raised-power results computed by a tier
+/// have nonzero low words: on route 0, and for unit powers, `out_lo` is zero.
+/// # Safety
+/// As [`ml_tirust_evaluate_dp_powers`]; `out_lo` has `out_lo_len` writable
+/// entries and does not alias any other buffer, `route` is writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ml_tirust_evaluate_dp_powers_dd(
+    handle: *mut Context,
+    n: i32,
+    rank: i32,
+    powers: *const i32,
+    powers_len: usize,
+    p: *const f64,
+    p_len: usize,
+    s: *const f64,
+    s_len: usize,
+    m: *const C64,
+    m_len: usize,
+    mu2: f64,
+    out: *mut C64,
+    out_len: usize,
+    out_lo: *mut C64,
+    out_lo_len: usize,
+    route: *mut i32,
+    poles: i32,
+    finite: i32,
+    check: i32,
+    cache: i32,
+) -> i32 {
+    guard(|| {
+        validate_output(route)?;
+        unsafe { *route = 5 };
+        let ((size, r, _), nc) = dimensions(n, rank)?;
+        let key = (size, r, unsafe { pack_powers(size, powers, powers_len)? });
+        let mode = Mode::new(poles, finite, check, cache)?;
+        if unsafe { ml_tirust_supports_powers(n, rank, powers, powers_len, finite) } != SUCCESS {
+            set_error("TIRust: these propagator powers are unsupported for this integral or pole mode");
+            return Ok(UNSUPPORTED);
+        }
+        let low = LowWords { out: out_lo, len: out_lo_len, route, inputs: None };
+        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len, Some(low)) }
+    })
+}
+
+/// [`ml_tirust_evaluate_dp_powers_dd`] for inputs given as hi + lo words:
+/// `p_lo` and `s_lo` (the shapes of `p` and `s`) are the low words of the
+/// shifts and invariants, and `input_bits` (54 to 106) the precision that
+/// hi + lo carries (64 for x87 extended values, 106 for a split of binary128
+/// ones). Masses and the scale stay binary64.
+///
+/// A call whose low words are not all zero is never served by the binary64
+/// pass (which reads the hi words and decides at binary64 rounding): the
+/// precision tiers evaluate hi + lo from double-double up, and decide
+/// relations, thresholds and on-shell conditions at the rounding of
+/// `input_bits`. `route` is then 2, 3 or 4, or 5 if every tier refuses.
+/// `out + out_lo` is the tier's value of the extended inputs (`out` is its
+/// binary64 rounding, so it can differ from that of
+/// [`ml_tirust_evaluate_dp_powers_dd`] in the last bit). The check pass shifts
+/// hi + lo by 1 +- 2^-(input_bits - 1), at the precision of the inputs (2^-63
+/// for 64 bits), as the binary64 check pass shifts by 2^-52; see
+/// [`shift_check_extended`]. Zero low words give the result of
+/// [`ml_tirust_evaluate_dp_powers_dd`] bit for bit; the DP cache keys include
+/// the low words.
+/// # Safety
+/// As [`ml_tirust_evaluate_dp_powers_dd`], and `p_lo`, `s_lo` have `p_lo_len`,
+/// `s_lo_len` readable entries.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ml_tirust_evaluate_dp_powers_ext(
+    handle: *mut Context,
+    n: i32,
+    rank: i32,
+    powers: *const i32,
+    powers_len: usize,
+    p: *const f64,
+    p_len: usize,
+    p_lo: *const f64,
+    p_lo_len: usize,
+    s: *const f64,
+    s_len: usize,
+    s_lo: *const f64,
+    s_lo_len: usize,
+    input_bits: i32,
+    m: *const C64,
+    m_len: usize,
+    mu2: f64,
+    out: *mut C64,
+    out_len: usize,
+    out_lo: *mut C64,
+    out_lo_len: usize,
+    route: *mut i32,
+    poles: i32,
+    finite: i32,
+    check: i32,
+    cache: i32,
+) -> i32 {
+    guard(|| {
+        validate_output(route)?;
+        unsafe { *route = 5 };
+        let ((size, r, _), nc) = dimensions(n, rank)?;
+        let key = (size, r, unsafe { pack_powers(size, powers, powers_len)? });
+        let mode = Mode::new(poles, finite, check, cache)?;
+        if !(54..=106).contains(&input_bits) {
+            return Err(format!("inputs with low words carry 54 to 106 bits, not {input_bits}"));
+        }
+        if unsafe { ml_tirust_supports_powers(n, rank, powers, powers_len, finite) } != SUCCESS {
+            set_error("TIRust: these propagator powers are unsupported for this integral or pole mode");
+            return Ok(UNSUPPORTED);
+        }
+        let inputs = LowInputs { p: p_lo, p_len: p_lo_len, s: s_lo, s_len: s_lo_len, bits: input_bits as u32 };
+        let low = LowWords { out: out_lo, len: out_lo_len, route, inputs: Some(inputs) };
+        unsafe { evaluate_dp_key(handle, key, nc, mode, p, p_len, s, s_len, m, m_len, mu2, out, out_len, Some(low)) }
+    })
+}
+
+/// Outputs of [`ml_tirust_evaluate_dp_powers_dd`] beyond the tensor, and the
+/// low words of the inputs of [`ml_tirust_evaluate_dp_powers_ext`].
+struct LowWords {
+    out: *mut C64,
+    len: usize,
+    route: *mut i32,
+    inputs: Option<LowInputs>,
+}
+
+struct LowInputs {
+    p: *const f64,
+    p_len: usize,
+    s: *const f64,
+    s_len: usize,
+    bits: u32,
 }
 
 /// The body of the binary64 entry points, for a plan key.
 /// # Safety
-/// As [`ml_tirust_evaluate_dp`].
+/// As [`ml_tirust_evaluate_dp`] (and [`ml_tirust_evaluate_dp_powers_dd`]
+/// with `low`).
 #[allow(clippy::too_many_arguments)]
 unsafe fn evaluate_dp_key(
     handle: *mut Context,
@@ -1211,6 +1465,7 @@ unsafe fn evaluate_dp_key(
     mu2: f64,
     out: *mut C64,
     out_len: usize,
+    low: Option<LowWords>,
 ) -> Result<i32> {
     {
         let n = key.0;
@@ -1219,27 +1474,57 @@ unsafe fn evaluate_dp_key(
         length("masses", m_len, n)?;
         length("tensor output", out_len, 4 * nc)?;
         validate_output(out)?;
+        if let Some(low) = &low {
+            length("low-word output", low.len, 4 * nc)?;
+            validate_output(low.out)?;
+        }
         let masses = unsafe { read(m, m_len)? };
-        let invariants = unsafe { read(s, s_len)? };
-        // MadLoop's check pass reads slightly shifted invariants, so that its
-        // comparison also measures how far the binary64 inputs determine the
-        // result (see `shift_check_invariants`).
-        let shifted;
-        let invariants = if mode.check {
-            shifted = shift_check_invariants(n, invariants, masses);
-            &shifted[..]
-        } else {
-            invariants
+        let given = unsafe { read(s, s_len)? };
+        // Inputs with low words: none if every one is zero as given, since
+        // those are binary64 inputs (in the check pass too).
+        let extended = match low.as_ref().and_then(|low| low.inputs.as_ref()) {
+            None => None,
+            Some(inputs) => {
+                length("low words of the shifts", inputs.p_len, 4 * n)?;
+                length("low words of the invariants", inputs.s_len, n * n)?;
+                let p_lo = unsafe { read(inputs.p, inputs.p_len)? };
+                let s_lo = unsafe { read(inputs.s, inputs.s_len)? };
+                p_lo.iter().chain(s_lo).any(|&x| x != 0.0).then_some((p_lo, s_lo, inputs.bits))
+            }
         };
+        // MadLoop's check pass reads slightly shifted invariants, so that its
+        // comparison also measures how far the inputs determine the result:
+        // binary64 inputs by 1 +- 2^-52 (see `shift_check_invariants`), and
+        // hi + lo by 1 +- 2^-(bits - 1) (see `shift_check_extended`).
+        let (shifted, low_inputs) = match extended {
+            None => (mode.check.then(|| shift_check_invariants(n, given, masses)), None),
+            Some((p_lo, s_lo, bits)) => {
+                let (hi, s_lo) = if mode.check {
+                    let (hi, lo) = shift_check_extended(n, given, s_lo, masses, bits);
+                    (Some(hi), lo)
+                } else {
+                    (None, s_lo.to_vec())
+                };
+                (hi, Some((dp_low_batch(n, p_lo, &s_lo)?, bits)))
+            }
+        };
+        let invariants = shifted.as_deref().unwrap_or(given);
         let batch = dp_batch(n, unsafe { read(p, p_len)? }, invariants, masses, mu2)?;
-        let (status, values) = unsafe { context(handle)? }
-            .state
-            .lock()
-            .map_err(|_| "TIRust context poisoned")?
-            .dp_checked(key, batch, mode)?;
+        let mut state = unsafe { context(handle)? }.state.lock().map_err(|_| "TIRust context poisoned")?;
+        state.low_inputs = low_inputs;
+        let outcome = state.dp_checked(key, batch, mode);
+        state.low_inputs = None;
+        let (status, values) = outcome?;
         if status == SUCCESS {
             unsafe {
                 write(out, &values);
+            }
+            if let Some(low) = &low {
+                let words = if state.last_dp_low.is_empty() { vec![C64::default(); values.len()] } else { state.last_dp_low.clone() };
+                unsafe {
+                    write(low.out, &words);
+                    *low.route = state.last_dp_route.map_or(6, |route| route as i32);
+                }
             }
         }
         Ok(status)
@@ -1697,6 +1982,77 @@ mod tests {
         reference.set_input_precision(53);
         reference.set_stability_threshold(mp_threshold(1024));
         let lifted = dp_batch(4, &p, &s, &m, mu2).unwrap();
+        let batch = KinematicsBatch {
+            rows: 1,
+            components: 1,
+            values: lifted.values.iter().map(|z| Complex::new(Float::with_val(1024, z.re), Float::with_val(1024, z.im))).collect(),
+        };
+        let values = reference.reduce_batch(&batch).unwrap();
+        let exact = values.lane(0).unwrap();
+        for slot in 0..4 {
+            let at = |k: usize| (exact[k * 4 + slot].re.to_f64(), exact[k * 4 + slot].im.to_f64());
+            let scale = (0..nc).map(|k| at(k).0.hypot(at(k).1)).fold(0.0, f64::max);
+            for k in 0..nc {
+                let (re, im) = at(k);
+                let got = out[slot * nc + k];
+                let error = (got.re - re).hypot(got.im - im);
+                assert!(error <= 1e-13 * scale, "slot {slot}, coefficient {k}: error {error:e}, slot scale {scale:e}");
+            }
+        }
+        drop(state);
+        assert_eq!(unsafe { ml_tirust_context_destroy(c) }, SUCCESS);
+    }
+    // A triangle of g g > Upsilon g at sqrt(s) = 9.51 GeV (a 10 MeV gluon), as
+    // MadLoop supplied it (onia_loop, mu = 11): masses^2 (m_b^2, 0, 0) and
+    // invariants (m_b^2, m_b^2 + 0.095, s), rank 2. Its legs are nearly back to
+    // back: Gram conditioning 2.2e-6, so 4.9e-12 at depth 2.
+    const SOFT_TRIANGLE_P: [u64; 12] = [
+        0xbcd0000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+        0xc0130000b06aa477, 0x3f63fe1f0447ac1d, 0xbf575928c55a6639, 0x3f70e1b676d4a682,
+        0x40130a3cc0393297, 0x3f63fe1f0447ad03, 0xbf575928c55a6805, 0x3f70e1b676d4a682,
+    ];
+    const SOFT_TRIANGLE_S: [u64; 9] = [
+        0x0000000000000000, 0x4036900000000000, 0x4036a85532617c27,
+        0x4036900000000000, 0x0000000000000000, 0x40569c2a9930be12,
+        0x4036a85532617c27, 0x40569c2a9930be12, 0x0000000000000000,
+    ];
+    const SOFT_TRIANGLE_M: [u64; 6] = [
+        0x4036900000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+        0x0000000000000000,
+    ];
+    const SOFT_TRIANGLE_MU2: u64 = 0x405e400000000000;
+
+    #[test]
+    fn ill_conditioned_soft_triangle_takes_a_precision_tier() {
+        use symbolica::domains::float::RealLike;
+        let bits = |b: &[u64]| b.iter().map(|&x| f64::from_bits(x)).collect::<Vec<_>>();
+        let (p, s) = (bits(&SOFT_TRIANGLE_P), bits(&SOFT_TRIANGLE_S));
+        let m: Vec<C64> = bits(&SOFT_TRIANGLE_M).chunks_exact(2).map(|z| C64 { re: z[0], im: z[1] }).collect();
+        let mu2 = f64::from_bits(SOFT_TRIANGLE_MU2);
+        let (key, nc) = dimensions(3, 2).unwrap();
+        let c = handle();
+        assert_eq!(unsafe { ml_tirust_register_plan(c, 3, 2) }, SUCCESS);
+        let mut out = vec![C64::default(); 4 * nc];
+        let status = unsafe {
+            ml_tirust_evaluate_dp(
+                c, 3, 2, p.as_ptr(), p.len(), s.as_ptr(), s.len(), m.as_ptr(), m.len(), mu2,
+                out.as_mut_ptr(), out.len(), 0, 1, 0, 1,
+            )
+        };
+        assert_eq!(status, SUCCESS);
+        // Refused by the binary64 gate (4.9e-12 < 1e-10), served by the
+        // double-double tier at its first attempt. With TIRust's default gate
+        // (1e-12) the binary64 pass accepted it, 6e-5 off.
+        let mut routes = [0u64; DP_ROUTE_STATS_COUNT];
+        assert_eq!(unsafe { ml_tirust_dp_route_statistics(c, routes.as_mut_ptr(), DP_ROUTE_STATS_COUNT) }, SUCCESS);
+        assert_eq!(routes[..DP_ROUTE_FIELDS], [0, 0, 1, 0, 0, 0, 0, 1, 0, 0]);
+        // Every slot agrees with a 1024-bit evaluation of the same binary64
+        // inputs to binary64 accuracy.
+        let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+        let mut reference = state.plans[&key].workspace(Float::new(1024)).unwrap();
+        reference.set_input_precision(53);
+        reference.set_stability_threshold(mp_threshold(1024));
+        let lifted = dp_batch(3, &p, &s, &m, mu2).unwrap();
         let batch = KinematicsBatch {
             rows: 1,
             components: 1,
@@ -2527,6 +2883,318 @@ mod raised_powers {
         }
         assert_eq!(unsafe { ml_tirust_supports_powers(3, 2, powers.as_ptr(), 2, 1) }, UNSUPPORTED);
         unsafe { ml_tirust_context_destroy(c) };
+    }
+
+    // A P-wave pentagon of u u~ > chi_c0 g at sqrt(s) = 1 TeV, as MadLoop
+    // supplied it (onia_loop, point 7 of its stability profile, call 76):
+    // masses^2 (0, 0, 0, 0, m_c^2), the heavy line doubled, rank 4. It reduces
+    // through the constant identity D_0 + D_3 - 2 D_4 = 4 m^2 against
+    // invariants of 1e6, so the relation tiers send it to double-double.
+    const RELATION_P: [u64; 20] = [
+        0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+        0x407f400000000001, 0x0000000000000000, 0x0000000000000000, 0x407f400000000001,
+        0x408f400000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+        0x407f4013ae685db8, 0xc0608e55f47bd8ca, 0x4054a9a3ee72991b, 0xc07daff1547d55d3,
+        0x406f4013ae685db8, 0xc0508e55f47bd8ca, 0x4044a9a3ee72991b, 0xc06daff1547d55d3,
+    ];
+    /// The upper triangle of the supplied invariants, row by row.
+    const RELATION_S: [u64; 10] = [
+        0x0000000000000000, 0x412e848000000002, 0x40233851eb850000, 0x40033851eb851eb9,
+        0x0000000000000000, 0xc12dc11f3a183d27, 0xc11dc128d64132e9,
+        0x0000000000000000, 0x411e847663d70a3f,
+        0x40033851eb851eb9,
+    ];
+    const RELATION_M2: u64 = 0x40033851eb851eb9;
+    const RELATION_MU2: u64 = 0x412e848000000000;
+
+    #[test]
+    fn low_words_carry_the_double_double_value_of_raised_powers() {
+        use symbolica::domains::float::RealLike;
+        let n = 5;
+        let p: Vec<f64> = RELATION_P.iter().map(|&b| f64::from_bits(b)).collect();
+        let mut s = vec![0.0; n * n];
+        let mut upper = RELATION_S.iter().map(|&b| f64::from_bits(b));
+        for i in 0..n {
+            for j in i + 1..n {
+                let v = upper.next().unwrap();
+                s[i + n * j] = v;
+                s[j + n * i] = v;
+            }
+        }
+        let m: Vec<C64> = (0..n).map(|i| C64 { re: if i == 4 { f64::from_bits(RELATION_M2) } else { 0.0 }, im: 0.0 }).collect();
+        let mu2 = f64::from_bits(RELATION_MU2);
+        let c = handle();
+        let nc = dimensions(5, 4).unwrap().1;
+        let evaluate = |powers: &[i32], dd: bool| {
+            let mut out = vec![C64::default(); 4 * nc];
+            let mut lo = vec![C64 { re: f64::NAN, im: f64::NAN }; 4 * nc];
+            let mut route = -1;
+            let status = unsafe {
+                if dd {
+                    ml_tirust_evaluate_dp_powers_dd(
+                        c, 5, 4, powers.as_ptr(), powers.len(), p.as_ptr(), p.len(), s.as_ptr(), s.len(), m.as_ptr(),
+                        m.len(), mu2, out.as_mut_ptr(), out.len(), lo.as_mut_ptr(), lo.len(), &mut route, 0, 1, 0, 1,
+                    )
+                } else {
+                    ml_tirust_evaluate_dp_powers(
+                        c, 5, 4, powers.as_ptr(), powers.len(), p.as_ptr(), p.len(), s.as_ptr(), s.len(), m.as_ptr(),
+                        m.len(), mu2, out.as_mut_ptr(), out.len(), 0, 1, 0, 1,
+                    )
+                }
+            };
+            assert_eq!(status, SUCCESS);
+            (out, lo, route)
+        };
+        let powers = [1, 1, 1, 1, 2];
+        let (plain, _, _) = evaluate(&powers, false);
+        // The binary64 entry's result is now cached: a hit keeps its route and
+        // low words.
+        let (out, lo, route) = evaluate(&powers, true);
+        let (hits, misses) = {
+            let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+            (state.dp_cache.hits, state.dp_cache.misses)
+        };
+        assert_eq!((hits, misses), (1, 1));
+        assert_eq!(route, 2, "the double-double tier");
+        assert_eq!(out, plain, "the binary64 result is that of ml_tirust_evaluate_dp_powers");
+        assert!(lo.iter().all(|z| z.re.is_finite() && z.im.is_finite()), "every low word written");
+        assert!(lo.iter().any(|z| z.re != 0.0 || z.im != 0.0), "nonzero low words");
+        // Without the cache: the same.
+        {
+            let mut state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+            state.dp_cache.clear();
+        }
+        let (fresh, fresh_lo, fresh_route) = evaluate(&powers, true);
+        assert_eq!((fresh, fresh_lo.clone(), fresh_route), (out.clone(), lo.clone(), route));
+        // out + lo against 1024 bits on the same binary64 inputs.
+        let key = (5, 4, unsafe { pack_powers(5, powers.as_ptr(), 5).unwrap() });
+        let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+        let mut reference = state.plans[&key].workspace(Float::new(1024)).unwrap();
+        reference.set_input_precision(53);
+        reference.set_stability_threshold(mp_threshold(1024));
+        let lifted = dp_batch(5, &p, &s, &m, mu2).unwrap();
+        let batch = KinematicsBatch {
+            rows: 1,
+            components: 1,
+            values: lifted.values.iter().map(|z| Complex::new(Float::with_val(1024, z.re), Float::with_val(1024, z.im))).collect(),
+        };
+        let values = reference.reduce_batch(&batch).unwrap();
+        let exact = values.lane(0).unwrap();
+        let (mut scale, mut with_low, mut without) = (0.0f64, 0.0f64, 0.0f64);
+        for slot in 0..4 {
+            for k in 0..nc {
+                let r = &exact[k * 4 + slot];
+                let (hi, low) = (out[slot * nc + k], lo[slot * nc + k]);
+                let diff = |h: f64, l: f64, r: &Float| {
+                    ((Float::with_val(1024, h) - r).to_f64(), (Float::with_val(1024, h) + &Float::with_val(1024, l) - r).to_f64())
+                };
+                let (re0, re1) = diff(hi.re, low.re, &r.re);
+                let (im0, im1) = diff(hi.im, low.im, &r.im);
+                without = without.max(re0.hypot(im0));
+                with_low = with_low.max(re1.hypot(im1));
+                scale = scale.max(r.re.to_f64().hypot(r.im.to_f64()));
+            }
+        }
+        assert!(with_low <= 1e-24 * scale, "out + lo: {:e} of the scale", with_low / scale);
+        assert!(without >= 1e-18 * scale, "out alone: {:e} of the scale", without / scale);
+        drop(state);
+        // Unit powers keep no low words.
+        let (_, unit_lo, unit_route) = evaluate(&[1, 1, 1, 1, 1], true);
+        assert!(unit_lo.iter().all(|z| z.re == 0.0 && z.im == 0.0), "unit powers: zero low words");
+        assert!((0..=4).contains(&unit_route), "unit powers: route {unit_route}");
+        unsafe { ml_tirust_context_destroy(c) };
+    }
+
+    /// The relation pentagon's shifts, invariants (column-major), masses^2
+    /// and mu^2, as the bridge's entry points read them.
+    fn relation_inputs() -> (Vec<f64>, Vec<f64>, Vec<C64>, f64) {
+        let n = 5;
+        let p: Vec<f64> = RELATION_P.iter().map(|&b| f64::from_bits(b)).collect();
+        let mut s = vec![0.0; n * n];
+        let mut upper = RELATION_S.iter().map(|&b| f64::from_bits(b));
+        for i in 0..n {
+            for j in i + 1..n {
+                let v = upper.next().unwrap();
+                s[i + n * j] = v;
+                s[j + n * i] = v;
+            }
+        }
+        let m = (0..n).map(|i| C64 { re: if i == 4 { f64::from_bits(RELATION_M2) } else { 0.0 }, im: 0.0 }).collect();
+        (p, s, m, f64::from_bits(RELATION_MU2))
+    }
+
+    #[test]
+    fn extended_inputs_reach_the_precision_tiers() {
+        use symbolica::domains::float::RealLike;
+        let (p, s, m, mu2) = relation_inputs();
+        let c = handle();
+        let nc = dimensions(5, 4).unwrap().1;
+        let powers = [1, 1, 1, 1, 2];
+        type Outcome = (i32, Vec<C64>, Vec<C64>, i32);
+        let dd = |check: i32, cache: i32| -> Outcome {
+            let (mut out, mut lo, mut route) = (vec![C64::default(); 4 * nc], vec![C64::default(); 4 * nc], -1);
+            let status = unsafe {
+                ml_tirust_evaluate_dp_powers_dd(
+                    c, 5, 4, powers.as_ptr(), 5, p.as_ptr(), p.len(), s.as_ptr(), s.len(), m.as_ptr(), m.len(), mu2,
+                    out.as_mut_ptr(), out.len(), lo.as_mut_ptr(), lo.len(), &mut route, 0, 1, check, cache,
+                )
+            };
+            (status, out, lo, route)
+        };
+        let ext = |p_lo: &[f64], s_lo: &[f64], bits: i32, check: i32, cache: i32| -> Outcome {
+            let (mut out, mut lo, mut route) = (vec![C64::default(); 4 * nc], vec![C64::default(); 4 * nc], -1);
+            let status = unsafe {
+                ml_tirust_evaluate_dp_powers_ext(
+                    c, 5, 4, powers.as_ptr(), 5, p.as_ptr(), p.len(), p_lo.as_ptr(), p_lo.len(), s.as_ptr(), s.len(),
+                    s_lo.as_ptr(), s_lo.len(), bits, m.as_ptr(), m.len(), mu2, out.as_mut_ptr(), out.len(),
+                    lo.as_mut_ptr(), lo.len(), &mut route, 0, 1, check, cache,
+                )
+            };
+            (status, out, lo, route)
+        };
+        let (zero_p, zero_s) = (vec![0.0; p.len()], vec![0.0; s.len()]);
+        // Zero low words: ml_tirust_evaluate_dp_powers_dd bit for bit, in
+        // both passes.
+        for check in [0, 1] {
+            let plain = dd(check, 0);
+            assert_eq!(plain.0, SUCCESS);
+            assert_eq!(ext(&zero_p, &zero_s, 106, check, 0), plain, "zero low words, check {check}");
+        }
+        // Every shift translated by 2^-60 in time, which binary64 cannot hold
+        // (the hi words are MadLoop's; the invariants do not change).
+        let t = 2f64.powi(-60);
+        let p_lo: Vec<f64> = (0..p.len()).map(|k| if k % 4 == 0 { t } else { 0.0 }).collect();
+        let (status, out, lo, route) = ext(&p_lo, &zero_s, 106, 0, 1);
+        assert_eq!((status, route), (SUCCESS, 2), "the double-double tier");
+        // out + lo against 1024 bits on hi + lo, declared at the same precision.
+        let key = (5, 4, unsafe { pack_powers(5, powers.as_ptr(), 5).unwrap() });
+        let reference = |s: &[f64], s_lo: &[f64], bits: u32| {
+            let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+            let mut reference = state.plans[&key].workspace(Float::new(1024)).unwrap();
+            reference.set_input_precision(bits);
+            reference.set_stability_threshold(mp_threshold(1024));
+            let (hi, low) = (dp_batch(5, &p, s, &m, mu2).unwrap(), dp_low_batch(5, &p_lo, s_lo).unwrap());
+            let at = |x: f64| Float::with_val(1024, x);
+            let values =
+                hi.values.iter().zip(&low.values).map(|(h, l)| Complex::new(at(h.re) + &at(l.re), at(h.im) + &at(l.im))).collect();
+            let values = reference.reduce_batch(&KinematicsBatch { rows: 1, components: 1, values }).unwrap();
+            values.lane(0).unwrap().to_vec()
+        };
+        // Largest distance of out + lo from `exact`, relative to its scale.
+        let error = |out: &[C64], lo: &[C64], exact: &[Complex<Float>]| {
+            let (mut error, mut scale) = (0.0f64, 0.0f64);
+            for slot in 0..4 {
+                for k in 0..nc {
+                    let r = &exact[k * 4 + slot];
+                    let (h, l) = (out[slot * nc + k], lo[slot * nc + k]);
+                    let d = |h: f64, l: f64, r: &Float| (Float::with_val(1024, h) + &Float::with_val(1024, l) - r).to_f64();
+                    error = error.max(d(h.re, l.re, &r.re).hypot(d(h.im, l.im, &r.im)));
+                    scale = scale.max(r.re.to_f64().hypot(r.im.to_f64()));
+                }
+            }
+            error / scale
+        };
+        let exact = reference(&s, &zero_s, 106);
+        let with_inputs = error(&out, &lo, &exact);
+        assert!(with_inputs <= 1e-24, "extended inputs: {with_inputs:e} of the scale");
+        let (_, plain_out, plain_lo, _) = dd(0, 0);
+        let without = error(&plain_out, &plain_lo, &exact);
+        assert!(without >= 1e-22, "binary64 inputs lose the translation: {without:e}");
+        // A repeat hits the DP cache, whose key holds the low words.
+        let misses = unsafe { context(c).unwrap() }.state.lock().unwrap().dp_cache.misses;
+        assert_eq!(ext(&p_lo, &zero_s, 106, 0, 1), (SUCCESS, out, lo, 2));
+        let state = unsafe { context(c).unwrap() }.state.lock().unwrap();
+        assert_eq!((state.dp_cache.hits, state.dp_cache.misses), (1, misses));
+        drop(state);
+        // The check pass evaluates hi + lo shifted at the inputs' precision
+        // (shift_check_extended), not by binary64's 2^-52: at 64 bits it moves
+        // the result by about 2^-11 of the binary64 check pass's move.
+        let distance = |a: &Outcome, b: &Outcome| {
+            let (mut distance, mut scale) = (0.0f64, 0.0f64);
+            for k in 0..4 * nc {
+                let (x, y) = ((a.1[k], a.2[k]), (b.1[k], b.2[k]));
+                let re = (x.0.re - y.0.re) + (x.1.re - y.1.re);
+                let im = (x.0.im - y.0.im) + (x.1.im - y.1.im);
+                distance = distance.max(re.hypot(im));
+                scale = scale.max(y.0.re.hypot(y.0.im));
+            }
+            distance / scale
+        };
+        let binary64_move = distance(&dd(1, 0), &dd(0, 0));
+        for bits in [64, 106] {
+            let forward = ext(&p_lo, &zero_s, bits, 0, 0);
+            let check = ext(&p_lo, &zero_s, bits, 1, 0);
+            assert_eq!((forward.0, forward.3, check.0, check.3), (SUCCESS, 2, SUCCESS, 2), "{bits} bits");
+            let (shifted, shifted_lo) = shift_check_extended(5, &s, &zero_s, &m, bits as u32);
+            let check_error = error(&check.1, &check.2, &reference(&shifted, &shifted_lo, bits as u32));
+            assert!(check_error <= 1e-24, "check pass, {bits} bits: {check_error:e} of the scale");
+            let moved = distance(&check, &forward);
+            eprintln!("check pass at {bits} bits moves {moved:e}; binary64's moves {binary64_move:e}");
+            if bits == 64 {
+                assert!(moved > 0.0 && moved <= binary64_move * 2f64.powi(-8), "{moved:e} against {binary64_move:e}");
+            }
+        }
+        // Undeclared precisions and malformed low words are refused.
+        assert_eq!(ext(&p_lo, &zero_s, 53, 0, 0).0, ERROR);
+        assert_eq!(ext(&p_lo, &zero_s, 107, 0, 0).0, ERROR);
+        assert_eq!(ext(&p_lo[1..], &zero_s, 106, 0, 0).0, ERROR);
+        // A generic triangle with a doubled line, which the binary64 pass
+        // serves: with low words it goes to the tiers.
+        let (tp, ts, tm) = triangle(4.0);
+        let tnc = dimensions(3, 2).unwrap().1;
+        let doubled = [2, 1, 1];
+        let triangle_route = |p_lo: &[f64]| {
+            let (mut out, mut lo, mut route) = (vec![C64::default(); 4 * tnc], vec![C64::default(); 4 * tnc], -1);
+            let s_lo = vec![0.0; ts.len()];
+            let status = unsafe {
+                ml_tirust_evaluate_dp_powers_ext(
+                    c, 3, 2, doubled.as_ptr(), 3, tp.as_ptr(), tp.len(), p_lo.as_ptr(), p_lo.len(), ts.as_ptr(), ts.len(),
+                    s_lo.as_ptr(), s_lo.len(), 106, tm.as_ptr(), tm.len(), 9.0, out.as_mut_ptr(), out.len(),
+                    lo.as_mut_ptr(), lo.len(), &mut route, 0, 1, 0, 0,
+                )
+            };
+            assert_eq!(status, SUCCESS);
+            route
+        };
+        assert_eq!(triangle_route(&vec![0.0; tp.len()]), 0, "zero low words: the binary64 pass");
+        let tp_lo: Vec<f64> = (0..tp.len()).map(|k| if k % 4 == 0 { t } else { 0.0 }).collect();
+        let route = triangle_route(&tp_lo);
+        assert!((2..=4).contains(&route), "with low words: route {route}, not the binary64 pass");
+        unsafe { ml_tirust_context_destroy(c) };
+    }
+
+    #[test]
+    fn check_pass_shifts_extended_inputs_at_their_precision() {
+        use symbolica::domains::float::RealLike;
+        let (_, s, m, _) = relation_inputs();
+        let n = 5;
+        let s_lo: Vec<f64> = s.iter().map(|&v| v * 2f64.powi(-60)).collect();
+        let binary64 = shift_check_invariants(n, &s, &m);
+        let at = |x: f64| Float::with_val(256, x);
+        let mut moved = 0;
+        for bits in [54, 64, 106] {
+            let (hi, lo) = shift_check_extended(n, &s, &s_lo, &m, bits);
+            for i in 0..n {
+                for j in 0..n {
+                    let k = i + n * j;
+                    assert_eq!((hi[k], lo[k]), (hi[j + n * i], lo[j + n * i]), "symmetric");
+                    if binary64[k] == s[k] {
+                        assert_eq!((hi[k], lo[k]), (s[k], s_lo[k]), "kept invariants keep hi + lo");
+                        continue;
+                    }
+                    // hi + lo moves by 1 +- 2^-(bits - 1), with the sign of
+                    // the binary64 shift, to 106 bits.
+                    let given = at(s[k]) + at(s_lo[k]);
+                    let relative = ((at(hi[k]) + at(lo[k]) - &given) / &given).to_f64();
+                    let sign = (binary64[k] - s[k]).signum() * s[k].signum();
+                    let error = (relative - sign * 2f64.powi(1 - bits as i32)).abs();
+                    assert!(error <= 2f64.powi(-106), "{bits} bits, ({i}, {j}): {relative:e}");
+                    assert!(lo[k].abs() <= 0.5 * f64::EPSILON * hi[k].abs(), "lo is the residual of hi");
+                    moved += 1;
+                }
+            }
+        }
+        assert!(moved > 0);
     }
 }
 

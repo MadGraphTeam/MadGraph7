@@ -24,6 +24,12 @@ module mtirust
   public :: tirust_dp_route_statistics
   ! Optional raised propagator powers (installation metadata raised_powers).
   public :: tirust_tensor_evaluate_powers, tirust_supports_powers
+  ! Optional low words of raised-power results (metadata raised_power_low_words).
+  public :: tirust_tensor_evaluate_powers_dd
+  ! Optional inputs as hi + lo words (metadata raised_power_extended_inputs).
+  public :: tirust_tensor_evaluate_powers_ext
+  integer, parameter, public :: TIRUST_ROUTE_BINARY64 = 0, TIRUST_ROUTE_DOUBLE_DOUBLE = 2
+  integer, parameter, public :: TIRUST_ROUTE_256 = 3, TIRUST_ROUTE_512 = 4, TIRUST_ROUTE_NONE = 5
 
   interface tirust_tensor_evaluate
     module procedure tensor_dp, tensor_mp
@@ -132,6 +138,37 @@ module mtirust
       complex(c_double_complex), intent(in) :: m(*)
       real(c_double), value :: mu2
       complex(c_double_complex), intent(out) :: output(*)
+      integer(c_int) :: status
+    end function
+    function evaluate_dp_powers_dd(handle,n,rank,powers,powers_len,p,plen,s,slen,m,mlen,mu2,output,olen, &
+                                   output_lo,lolen,route,pole_mode,compute_finite,check_pass,cache_enabled) &
+        bind(C,name="ml_tirust_evaluate_dp_powers_dd") result(status)
+      import
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n,rank,pole_mode,compute_finite,check_pass,cache_enabled
+      integer(c_int), intent(in) :: powers(*)
+      integer(c_size_t), value :: powers_len,plen,slen,mlen,olen,lolen
+      real(c_double), intent(in) :: p(*),s(*)
+      complex(c_double_complex), intent(in) :: m(*)
+      real(c_double), value :: mu2
+      complex(c_double_complex), intent(out) :: output(*),output_lo(*)
+      integer(c_int), intent(out) :: route
+      integer(c_int) :: status
+    end function
+    function evaluate_dp_powers_ext(handle,n,rank,powers,powers_len,p,plen,p_lo,plolen,s,slen,s_lo,slolen, &
+                                    input_bits,m,mlen,mu2,output,olen,output_lo,lolen,route, &
+                                    pole_mode,compute_finite,check_pass,cache_enabled) &
+        bind(C,name="ml_tirust_evaluate_dp_powers_ext") result(status)
+      import
+      type(c_ptr), value :: handle
+      integer(c_int), value :: n,rank,input_bits,pole_mode,compute_finite,check_pass,cache_enabled
+      integer(c_int), intent(in) :: powers(*)
+      integer(c_size_t), value :: powers_len,plen,plolen,slen,slolen,mlen,olen,lolen
+      real(c_double), intent(in) :: p(*),p_lo(*),s(*),s_lo(*)
+      complex(c_double_complex), intent(in) :: m(*)
+      real(c_double), value :: mu2
+      complex(c_double_complex), intent(out) :: output(*),output_lo(*)
+      integer(c_int), intent(out) :: route
       integer(c_int) :: status
     end function
     function evaluate_mp_powers(handle,n,rank,powers,powers_len,p,plen,s,slen,m,mlen,mu2,scale_len, &
@@ -305,9 +342,9 @@ contains
     status = TIRUST_ERROR
     local_error = 'TIRust input or output dimensions do not match n and rank.'
     count = tirust_coefficient_count(rank)
-    if (n < 1 .or. n > 6 .or. rank < 0 .or. rank > 6 .or. count < 1) then
+    if (n < 1 .or. n > 7 .or. rank < 0 .or. rank > 7 .or. count < 1) then
       status = TIRUST_UNSUPPORTED
-      local_error = 'TIRust bridge v1 qualifies n=1..6 and rank=0..6.'
+      local_error = 'TIRust bridge accepts n=1..7 and rank=0..7.'
       return
     endif
     if (any(p_shape /= [4,n]) .or. any(s_shape /= [n,n]) .or. m_size /= n) return
@@ -367,6 +404,109 @@ contains
                                 masses,size(masses,kind=c_size_t),mu2,coefs,size(coefs,kind=c_size_t), &
                                 poles,finite,check,cache)
     if (status /= TIRUST_SUCCESS) coefs = cmplx(0,0,kind=KI_TIR)
+  end subroutine
+
+  subroutine tirust_tensor_evaluate_powers_dd(n,rank,powers,shifts,invariants,masses,mu2,coefs,coefs_lo, &
+                                              route,status,pole_mode,compute_finite,check_pass,cache_enabled)
+    ! tirust_tensor_evaluate_powers (binary64) that also returns the low
+    ! words of its result: coefs + coefs_lo carries the value of the precision
+    ! tier that computed it to about 106 bits, and coefs is bit for bit that of
+    ! tirust_tensor_evaluate_powers. route: TIRUST_ROUTE_BINARY64 (coefs_lo
+    ! is zero), TIRUST_ROUTE_DOUBLE_DOUBLE, TIRUST_ROUTE_256, TIRUST_ROUTE_512,
+    ! or TIRUST_ROUTE_NONE without a result. Unit powers have zero low words.
+    integer, intent(in) :: n,rank,powers(:)
+    real(KI_TIR), intent(in) :: shifts(0:,:),invariants(:,:),mu2
+    complex(KI_TIR), intent(in) :: masses(:)
+    complex(KI_TIR), intent(out) :: coefs(:,:),coefs_lo(:,:)
+    integer, intent(out) :: route,status
+    integer, intent(in), optional :: pole_mode
+    logical, intent(in), optional :: compute_finite,check_pass,cache_enabled
+    integer(c_int) :: poles,finite,check,cache,c_route
+    integer(c_int) :: c_powers(size(powers))
+    coefs = cmplx(0,0,kind=KI_TIR)
+    coefs_lo = cmplx(0,0,kind=KI_TIR)
+    route = TIRUST_ROUTE_NONE
+    if (.not.valid_shapes(n,rank,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
+    if (any(shape(coefs_lo) /= shape(coefs))) then
+      status = TIRUST_ERROR
+      local_error = 'TIRust needs the low-word array in the shape of the coefficients.'
+      return
+    endif
+    if (size(powers) /= n) then
+      status = TIRUST_ERROR
+      local_error = 'TIRust needs one propagator power per propagator.'
+      return
+    endif
+    c_powers = int(powers,c_int)
+    call options(pole_mode,compute_finite,check_pass,cache_enabled,poles,finite,check,cache)
+    call ensure_context(status)
+    if (status /= TIRUST_SUCCESS) return
+    c_route = TIRUST_ROUTE_NONE
+    status = evaluate_dp_powers_dd(context,int(n,c_int),int(rank,c_int),c_powers,size(c_powers,kind=c_size_t), &
+                                   shifts,size(shifts,kind=c_size_t),invariants,size(invariants,kind=c_size_t), &
+                                   masses,size(masses,kind=c_size_t),mu2,coefs,size(coefs,kind=c_size_t), &
+                                   coefs_lo,size(coefs_lo,kind=c_size_t),c_route,poles,finite,check,cache)
+    route = int(c_route)
+    if (status /= TIRUST_SUCCESS) then
+      coefs = cmplx(0,0,kind=KI_TIR)
+      coefs_lo = cmplx(0,0,kind=KI_TIR)
+      route = TIRUST_ROUTE_NONE
+    endif
+  end subroutine
+
+  subroutine tirust_tensor_evaluate_powers_ext(n,rank,powers,shifts,shifts_lo,invariants,invariants_lo, &
+                                               input_bits,masses,mu2,coefs,coefs_lo,route,status, &
+                                               pole_mode,compute_finite,check_pass,cache_enabled)
+    ! tirust_tensor_evaluate_powers_dd for inputs given as hi + lo words:
+    ! shifts_lo and invariants_lo (the shapes of shifts and invariants) are
+    ! the low words, and input_bits (54 to 106) the precision hi + lo carries
+    ! (64 for real(10), 106 for a split of binary128). Masses and mu2 stay
+    ! binary64. With nonzero low words the binary64 pass (on the hi words)
+    ! serves nothing: the precision tiers evaluate hi + lo from double-double
+    ! up, deciding relations and thresholds at the rounding of input_bits,
+    ! and coefs + coefs_lo is their value (route 2 to 4, or 5 if refused). Zero low words give
+    ! the result of tirust_tensor_evaluate_powers_dd bit for bit.
+    integer, intent(in) :: n,rank,powers(:),input_bits
+    real(KI_TIR), intent(in) :: shifts(0:,:),shifts_lo(0:,:),invariants(:,:),invariants_lo(:,:),mu2
+    complex(KI_TIR), intent(in) :: masses(:)
+    complex(KI_TIR), intent(out) :: coefs(:,:),coefs_lo(:,:)
+    integer, intent(out) :: route,status
+    integer, intent(in), optional :: pole_mode
+    logical, intent(in), optional :: compute_finite,check_pass,cache_enabled
+    integer(c_int) :: poles,finite,check,cache,c_route
+    integer(c_int) :: c_powers(size(powers))
+    coefs = cmplx(0,0,kind=KI_TIR)
+    coefs_lo = cmplx(0,0,kind=KI_TIR)
+    route = TIRUST_ROUTE_NONE
+    if (.not.valid_shapes(n,rank,shape(shifts),shape(invariants),size(masses),shape(coefs),status)) return
+    if (any(shape(coefs_lo) /= shape(coefs)) .or. any(shape(shifts_lo) /= shape(shifts)) .or. &
+        any(shape(invariants_lo) /= shape(invariants))) then
+      status = TIRUST_ERROR
+      local_error = 'TIRust needs the low-word arrays in the shapes of the coefficients, shifts and invariants.'
+      return
+    endif
+    if (size(powers) /= n) then
+      status = TIRUST_ERROR
+      local_error = 'TIRust needs one propagator power per propagator.'
+      return
+    endif
+    c_powers = int(powers,c_int)
+    call options(pole_mode,compute_finite,check_pass,cache_enabled,poles,finite,check,cache)
+    call ensure_context(status)
+    if (status /= TIRUST_SUCCESS) return
+    c_route = TIRUST_ROUTE_NONE
+    status = evaluate_dp_powers_ext(context,int(n,c_int),int(rank,c_int),c_powers,size(c_powers,kind=c_size_t), &
+                                    shifts,size(shifts,kind=c_size_t),shifts_lo,size(shifts_lo,kind=c_size_t), &
+                                    invariants,size(invariants,kind=c_size_t),invariants_lo, &
+                                    size(invariants_lo,kind=c_size_t),int(input_bits,c_int), &
+                                    masses,size(masses,kind=c_size_t),mu2,coefs,size(coefs,kind=c_size_t), &
+                                    coefs_lo,size(coefs_lo,kind=c_size_t),c_route,poles,finite,check,cache)
+    route = int(c_route)
+    if (status /= TIRUST_SUCCESS) then
+      coefs = cmplx(0,0,kind=KI_TIR)
+      coefs_lo = cmplx(0,0,kind=KI_TIR)
+      route = TIRUST_ROUTE_NONE
+    endif
   end subroutine
 
   subroutine pack(value,record,io_status)
