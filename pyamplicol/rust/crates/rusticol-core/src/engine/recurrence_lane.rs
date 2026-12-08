@@ -34,12 +34,16 @@ use std::sync::Arc;
 
 #[path = "recurrence_companion_lanes.rs"]
 mod companion_lanes;
+#[path = "companion_lc.rs"]
+mod companion_lc;
 #[path = "recurrence_selector_lane.rs"]
 mod selector_only;
 use companion_lanes::{
     CompanionBatchStats, CompanionLaneScratch, CompanionRoute, UniformProfile,
     run_companion_points_into, run_companion_uniform_whole_plan,
 };
+use companion_lc::owner_sum_tile;
+pub(super) use companion_lc::{CompanionLc, CompanionLcForm, companion_lc_form};
 #[cfg(test)]
 pub(super) use selector_only::COMPANION_TILE_LANES_FOR_TEST;
 pub(super) use selector_only::{RecurrenceSelectorOnlyRuntime, selector_only_unsupported};
@@ -2382,6 +2386,7 @@ impl RecurrenceNativeRuntime {
             resolved_helicity_id,
             CompanionSigns::Selected,
             output,
+            None,
         )
     }
 
@@ -2427,6 +2432,7 @@ impl RecurrenceNativeRuntime {
             helicities,
             signs,
             output,
+            None,
         )
     }
 
@@ -2483,6 +2489,7 @@ impl RecurrenceNativeRuntime {
             CompanionSigns::Selected,
             CompanionRoute::Points,
             output,
+            None,
         )
     }
 
@@ -2514,6 +2521,7 @@ impl RecurrenceNativeRuntime {
             total_started,
             parameter_setup,
             accumulate,
+            None,
         )
     }
 
@@ -4322,6 +4330,7 @@ fn contract_companion_tile(
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    lc: Option<CompanionLc<'_>>,
     accumulate: impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
     let Some(patterns) = patterns else {
@@ -4338,6 +4347,7 @@ fn contract_companion_tile(
             color_transform_re,
             color_transform_im,
             symmetric_group_workspace,
+            lc,
             accumulate,
         );
     };
@@ -4373,6 +4383,7 @@ fn contract_companion_tile(
         color_transform_re,
         color_transform_im,
         symmetric_group_workspace,
+        lc,
         accumulate,
     )
 }
@@ -4404,9 +4415,18 @@ pub(super) fn run_companion_tiles_unprofiled(
     resolved_helicity_id: u32,
     signs: CompanionSigns<'_>,
     output: &mut [f64],
+    mut lc: Option<CompanionLc<'_>>,
 ) -> RusticolResult<()> {
     let mut scratch = scratch;
     let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
+    if lc
+        .as_ref()
+        .is_some_and(|lc| lc.values.len() != batch.point_count())
+    {
+        return Err(RusticolError::internal(
+            "companion LC output does not match its batch",
+        ));
+    }
     if run_companion_uniform_whole_plan(
         companion,
         contraction,
@@ -4427,6 +4447,7 @@ pub(super) fn run_companion_tiles_unprofiled(
         },
         |point, value| output[point] += value,
         None,
+        lc.as_mut().map(CompanionLc::reborrow),
     )? {
         return Ok(());
     }
@@ -4488,6 +4509,9 @@ pub(super) fn run_companion_tiles_unprofiled(
             color_transform_re,
             color_transform_im,
             symmetric_group_color_workspace.as_mut(),
+            lc.as_mut()
+                .map(|lc| lc.slice(tile_start..tile_stop))
+                .transpose()?,
             |point, value| output[tile_start + point] += value,
         )?;
         tile_start = tile_stop;
@@ -4512,6 +4536,7 @@ pub(super) fn run_companion_entries_into(
     helicities: &[u32],
     signs: &[&[f64]],
     output: &mut [f64],
+    lc: Option<CompanionLc<'_>>,
 ) -> RusticolResult<()> {
     if !companion.is_pattern_resolved() {
         return Err(RusticolError::compatibility(
@@ -4550,6 +4575,7 @@ pub(super) fn run_companion_entries_into(
         CompanionSigns::PerPoint(signs),
         CompanionRoute::Entries,
         output,
+        lc,
     )
 }
 
@@ -4569,8 +4595,14 @@ pub(super) fn run_companion_tiles_profiled(
     total_started: Instant,
     parameter_setup: Duration,
     mut accumulate: impl FnMut(usize, f64),
+    mut lc: Option<CompanionLc<'_>>,
 ) -> RusticolResult<RuntimeProfile> {
     let mut scratch = scratch;
+    if lc.as_ref().is_some_and(|lc| lc.values.len() != batch.len()) {
+        return Err(RusticolError::internal(
+            "companion LC output does not match its batch",
+        ));
+    }
     let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
     let mut uniform = UniformProfile {
         input_setup: Duration::ZERO,
@@ -4599,6 +4631,7 @@ pub(super) fn run_companion_tiles_profiled(
         },
         &mut accumulate,
         Some(&mut uniform),
+        lc.as_mut().map(CompanionLc::reborrow),
     )? {
         return Ok(persisted_companion_profile(
             total_started.elapsed(),
@@ -4677,6 +4710,9 @@ pub(super) fn run_companion_tiles_profiled(
             color_transform_re,
             color_transform_im,
             symmetric_group_color_workspace.as_mut(),
+            lc.as_mut()
+                .map(|lc| lc.slice(tile_start..tile_stop))
+                .transpose()?,
             |point, value| accumulate(tile_start + point, value),
         )?;
         reduction += reduction_started.elapsed();
@@ -5170,6 +5206,7 @@ fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    lc: Option<CompanionLc<'_>>,
     accumulate: impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
     // Monomorphize the reducers per scale kind; the uniform product is today's.
@@ -5182,6 +5219,7 @@ fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
             color_transform_re,
             color_transform_im,
             symmetric_group_workspace,
+            lc,
             accumulate,
         ),
         LaneScale::PerLane(scales) => {
@@ -5198,6 +5236,7 @@ fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
                 color_transform_re,
                 color_transform_im,
                 symmetric_group_workspace,
+                lc,
                 accumulate,
             )
         }
@@ -5213,8 +5252,40 @@ fn contract_primary_local_color_tile_scaled<T: ContractedAmplitudeTile>(
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    lc: Option<CompanionLc<'_>>,
     mut accumulate: impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
+    // The owner norm reads the same planes before any reducer; FC is untouched.
+    let kernel_lc = match lc {
+        Some(CompanionLc {
+            form: CompanionLcForm::OwnerSum { color_factor },
+            values,
+        }) => {
+            owner_sum_tile(
+                output,
+                &view.auxiliary_destination_by_local_group,
+                &scale,
+                color_factor,
+                values,
+            )?;
+            None
+        }
+        Some(CompanionLc {
+            form: CompanionLcForm::ColorKernel,
+            values,
+        }) => Some(values),
+        None => None,
+    };
+    if kernel_lc.is_some()
+        && !matches!(
+            contraction.runtime_reducer(),
+            Some(RuntimeColorContractionReducer::SymmetricGroupFourier(_))
+        )
+    {
+        return Err(RusticolError::internal(
+            "companion LC colour kernel needs the symmetric-group reducer",
+        ));
+    }
     match contraction.runtime_reducer() {
         Some(RuntimeColorContractionReducer::Walsh(factorization)) => {
             contract_primary_local_walsh_tile(
@@ -5238,6 +5309,7 @@ fn contract_primary_local_color_tile_scaled<T: ContractedAmplitudeTile>(
                 &view.auxiliary_destination_by_local_group,
                 &scale,
                 &mut accumulate,
+                kernel_lc,
             )
         }
         None => {
@@ -5358,6 +5430,7 @@ fn contract_primary_local_symmetric_group_tile<T: ContractedAmplitudeTile>(
     auxiliary_destination_by_local_group: &[u32],
     scale: &impl Fn(usize) -> f64,
     accumulate: &mut impl FnMut(usize, f64),
+    lc: Option<&mut [f64]>,
 ) -> RusticolResult<()> {
     if reducer.local_group_count() != auxiliary_destination_by_local_group.len() {
         return Err(RusticolError::integrity(
@@ -5373,6 +5446,18 @@ fn contract_primary_local_symmetric_group_tile<T: ContractedAmplitudeTile>(
     })?;
     for (point, contracted) in workspace.reduced(point_count)?.iter().copied().enumerate() {
         accumulate(point, scale(point) * contracted);
+    }
+    // LC kernel on the lanes FC just gathered and transformed.
+    if let Some(lc) = lc {
+        if lc.len() != point_count {
+            return Err(RusticolError::internal(
+                "companion LC destination does not match its tile",
+            ));
+        }
+        let reduced = reducer.reduce_prepared_lc_lanes(workspace, point_count)?;
+        for (point, (value, contracted)) in lc.iter_mut().zip(reduced).enumerate() {
+            *value = scale(point) * contracted;
+        }
     }
     Ok(())
 }
@@ -7148,6 +7233,7 @@ mod replay_destination_helicity_tests {
                     &mut transform_re,
                     &mut transform_im,
                     workspace.as_mut(),
+                    None,
                     |point, value| values[point] += value,
                 )
                 .unwrap();

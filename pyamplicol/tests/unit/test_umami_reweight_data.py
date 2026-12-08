@@ -131,6 +131,20 @@ def test_round_trip_and_determinism(switch):
     assert "#define REWEIGHT_PARTICLE_COUNT 4u" in header
 
 
+@pytest.mark.parametrize("switch", [False, True])
+def test_lc_from_fc_certification_is_a_provider_flag(switch):
+    tables = _tables(switch)
+    certified = dataclasses.replace(
+        tables,
+        provider=dataclasses.replace(tables.provider, lc_from_fc_certified=True),
+    )
+    plain, data = encode_reweight_data(tables), encode_reweight_data(certified)
+    # a PROV flag bit (value 4): no new section
+    assert set(section_table(plain)) == set(section_table(data))
+    assert decode_reweight_data(data) == certified
+    assert not decode_reweight_data(plain).provider.lc_from_fc_certified
+
+
 def _crossed_targets(tables: ReweightTables) -> ReweightTables:
     """Crossed full-colour targets: a flavour row and switch target 1 with signs."""
     channels = [list(rows) for rows in tables.channels]

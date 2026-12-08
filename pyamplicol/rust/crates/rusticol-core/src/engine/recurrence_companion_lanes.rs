@@ -20,6 +20,9 @@ pub(super) struct CompanionLaneScratch {
     lane_physics: Vec<u32>,
     lane_scale: Vec<f64>,
     values: Vec<f64>,
+    /// LC per lane, and per `order` position on per-helicity families.
+    lc_values: Vec<f64>,
+    lc_sorted: Vec<f64>,
     order: Vec<u32>,
     seen: Vec<u64>,
     members: Vec<usize>,
@@ -516,9 +519,11 @@ pub(super) fn run_companion_points_into(
     signs: CompanionSigns<'_>,
     route: CompanionRoute,
     output: &mut [f64],
+    lc: Option<CompanionLc<'_>>,
 ) -> RusticolResult<()> {
     let entry_count = helicities.len();
     if output.len() != entry_count
+        || lc.as_ref().is_some_and(|lc| lc.values.len() != entry_count)
         || entry_points.is_some_and(|points| {
             points.len() != entry_count || points.iter().any(|point| *point >= batch.point_count())
         })
@@ -531,6 +536,11 @@ pub(super) fn run_companion_points_into(
         ));
     }
     output.fill(0.0);
+    let lc_form = lc.as_ref().map(|lc| lc.form);
+    let mut lc_output = lc.map(|lc| lc.values);
+    if let Some(lc_output) = lc_output.as_deref_mut() {
+        lc_output.fill(0.0);
+    }
     let mut scratch = scratch;
     let eligible = companion.whole_plan_eligible(physics)?;
     let mut lanes = std::mem::take(&mut companion.lanes);
@@ -572,6 +582,10 @@ pub(super) fn run_companion_points_into(
         let lane_count = lanes.lane_entry.len();
         lanes.values.clear();
         lanes.values.resize(lane_count, 0.0);
+        lanes.lc_values.clear();
+        if lc_form.is_some() {
+            lanes.lc_values.resize(lane_count, 0.0);
+        }
         if let Some(stats) = companion.stats.as_mut() {
             stats.record_call(route, entry_count, lane_count, structural_zero);
             let distinct = match entry_points {
@@ -612,6 +626,7 @@ pub(super) fn run_companion_points_into(
                 batch,
                 &mut lanes,
                 lane_signs,
+                lc_form,
             )?
         } else {
             false
@@ -626,10 +641,16 @@ pub(super) fn run_companion_points_into(
                 batch,
                 &mut lanes,
                 lane_signs,
+                lc_form,
             )?;
         }
         for (entry, value) in lanes.lane_entry.iter().zip(&lanes.values) {
             output[*entry as usize] = *value;
+        }
+        if let Some(lc_output) = lc_output.as_deref_mut() {
+            for (entry, value) in lanes.lane_entry.iter().zip(&lanes.lc_values) {
+                lc_output[*entry as usize] = *value;
+            }
         }
         Ok(())
     })();
@@ -647,6 +668,7 @@ fn run_whole_plan_lanes(
     batch: F64MomentumBatchView<'_>,
     lanes: &mut CompanionLaneScratch,
     signs: CompanionSigns<'_>,
+    lc_form: Option<CompanionLcForm>,
 ) -> RusticolResult<bool> {
     let CompanionTileScratch {
         external_source_count,
@@ -663,6 +685,7 @@ fn run_whole_plan_lanes(
         lane_helicity,
         lane_scale,
         values,
+        lc_values,
         seen,
         members,
         ..
@@ -747,6 +770,10 @@ fn run_whole_plan_lanes(
             color_transform_re,
             color_transform_im,
             symmetric_group_color_workspace.as_mut(),
+            lc_form.map(|form| CompanionLc {
+                form,
+                values: &mut lc_values[tile_start..tile_stop],
+            }),
             |point, value| values[tile_start + point] += value,
         )?;
         tile_start = tile_stop;
@@ -766,6 +793,7 @@ fn run_per_helicity_lanes(
     batch: F64MomentumBatchView<'_>,
     lanes: &mut CompanionLaneScratch,
     signs: CompanionSigns<'_>,
+    lc_form: Option<CompanionLcForm>,
 ) -> RusticolResult<()> {
     let reason = companion.executor.whole_plan_ineligible_reason();
     let CompanionTileScratch {
@@ -781,6 +809,8 @@ fn run_per_helicity_lanes(
         lane_helicity,
         lane_physics,
         values,
+        lc_values,
+        lc_sorted,
         order,
         members,
         ..
@@ -788,6 +818,11 @@ fn run_per_helicity_lanes(
     order.clear();
     order.extend(0..lane_point.len() as u32);
     order.sort_by_key(|lane| lane_physics[*lane as usize]);
+    // Tiles are contiguous in `order`, so LC lands there and is scattered at the end.
+    lc_sorted.clear();
+    if lc_form.is_some() {
+        lc_sorted.resize(order.len(), 0.0);
+    }
     let mut group_points = Vec::new();
     let mut group_rows = Vec::new();
     let mut group_start = 0usize;
@@ -867,11 +902,20 @@ fn run_per_helicity_lanes(
                 color_transform_re,
                 color_transform_im,
                 symmetric_group_color_workspace.as_mut(),
+                lc_form.map(|form| CompanionLc {
+                    form,
+                    values: &mut lc_sorted[group_start + tile_start..group_start + tile_stop],
+                }),
                 |point, value| values[group[tile_start + point] as usize] += value,
             )?;
             tile_start = tile_stop;
         }
         group_start = group_stop;
+    }
+    if lc_form.is_some() {
+        for (position, lane) in order.iter().enumerate() {
+            lc_values[*lane as usize] = lc_sorted[position];
+        }
     }
     Ok(())
 }
@@ -893,6 +937,7 @@ pub(super) fn run_companion_uniform_whole_plan(
     mut flatten: impl FnMut(&mut Vec<f64>, usize, usize, usize, usize) -> RusticolResult<usize>,
     mut accumulate: impl FnMut(usize, f64),
     mut profile: Option<&mut UniformProfile>,
+    mut lc: Option<CompanionLc<'_>>,
 ) -> RusticolResult<bool> {
     if !companion.whole_plan_eligible(physics)? {
         return Ok(false);
@@ -1020,6 +1065,9 @@ pub(super) fn run_companion_uniform_whole_plan(
                 color_transform_re,
                 color_transform_im,
                 symmetric_group_color_workspace.as_mut(),
+                lc.as_mut()
+                    .map(|lc| lc.slice(tile_start..tile_stop))
+                    .transpose()?,
                 |point, value| accumulate(tile_start + point, value),
             )?;
             if let Some(profile) = profile.as_deref_mut() {

@@ -31,6 +31,8 @@ pub(in crate::engine) struct RecurrenceSelectorOnlyRuntime {
     color_transform_im: Vec<f64>,
     symmetric_group_color_workspace: Option<RuntimeSymmetricGroupColorWorkspace>,
     order_catalog: AmplitudeOrderCatalog,
+    /// LC(h) beside FC (manifest `lc_extraction`); `None` falls back to the LC artifact.
+    lc_form: Option<CompanionLcForm>,
     /// Per external slot, whether a flavour-union crossing may negate it (set at load).
     pub(in crate::engine) external_slot_crossings: Box<[super::NativeSlotCrossing]>,
 }
@@ -45,6 +47,7 @@ impl RecurrenceSelectorOnlyRuntime {
         parameter_defaults: Vec<crate::EagerComplex64>,
         parameter_projection: Vec<PreparedParameterProjectionEntry>,
         physics_helicity_count: usize,
+        lc_form: Option<CompanionLcForm>,
     ) -> RusticolResult<Self> {
         if contraction.component_count() != 1 {
             return Err(RusticolError::integrity(
@@ -120,8 +123,31 @@ impl RecurrenceSelectorOnlyRuntime {
             color_transform_im: vec![0.0; color_transform_len],
             symmetric_group_color_workspace,
             order_catalog,
+            lc_form,
             external_slot_crossings: Box::default(),
         })
+    }
+
+    /// How this companion yields LC(h) beside FC.
+    pub(in crate::engine) fn companion_lc_kind(&self) -> CompanionLcKind {
+        self.lc_form
+            .map_or(CompanionLcKind::None, CompanionLcForm::kind)
+    }
+
+    /// The LC destination of a call, refused when the artifact declares no extraction.
+    fn lc_request<'a>(
+        &self,
+        lc_output: Option<&'a mut [f64]>,
+    ) -> RusticolResult<Option<CompanionLc<'a>>> {
+        let Some(values) = lc_output else {
+            return Ok(None);
+        };
+        let form = self.lc_form.ok_or_else(|| {
+            RusticolError::compatibility(
+                "this companion declares no LC extraction (lc_extraction); evaluate LC on the reference artifact",
+            )
+        })?;
+        Ok(Some(CompanionLc { form, values }))
     }
 
     pub(in crate::engine) const fn is_pattern_resolved(&self) -> bool {
@@ -166,7 +192,9 @@ impl RecurrenceSelectorOnlyRuntime {
         helicities: &[u32],
         signs: &[&[f64]],
         output: &mut [f64],
+        lc_output: Option<&mut [f64]>,
     ) -> RusticolResult<()> {
+        let lc = self.lc_request(lc_output)?;
         let physics = common.physics.clone().ok_or_else(|| {
             RusticolError::artifact("recurrence execution requires physics metadata")
         })?;
@@ -183,6 +211,7 @@ impl RecurrenceSelectorOnlyRuntime {
             helicities,
             signs,
             output,
+            lc,
         )
     }
 
@@ -193,7 +222,9 @@ impl RecurrenceSelectorOnlyRuntime {
         batch: F64MomentumBatchView<'_>,
         helicity_by_point: &[u32],
         output: &mut [f64],
+        lc_output: Option<&mut [f64]>,
     ) -> RusticolResult<()> {
+        let lc = self.lc_request(lc_output)?;
         if output.len() != batch.point_count() || helicity_by_point.len() != batch.point_count() {
             return Err(RusticolError::invalid_argument(format!(
                 "recurrence output has length {}, expected {}",
@@ -230,6 +261,7 @@ impl RecurrenceSelectorOnlyRuntime {
             CompanionSigns::Selected,
             CompanionRoute::Points,
             output,
+            lc,
         )
     }
 
@@ -375,8 +407,14 @@ impl RecurrenceSelectorOnlyRuntime {
         selected_helicities: Option<&BTreeSet<String>>,
         selected_colors: Option<&BTreeSet<String>>,
         output: &mut [f64],
+        lc_output: Option<&mut [f64]>,
     ) -> RusticolResult<()> {
-        if output.len() != batch.point_count() {
+        let mut lc = self.lc_request(lc_output)?;
+        if output.len() != batch.point_count()
+            || lc
+                .as_ref()
+                .is_some_and(|lc| lc.values.len() != batch.point_count())
+        {
             return Err(RusticolError::invalid_argument(format!(
                 "recurrence output has length {}, expected {}",
                 output.len(),
@@ -395,6 +433,9 @@ impl RecurrenceSelectorOnlyRuntime {
         })?;
         let selection = self.singleton_helicity(physics, selected_helicities, selected_colors)?;
         output.fill(0.0);
+        if let Some(lc) = lc.as_mut() {
+            lc.values.fill(0.0);
+        }
         let Some((physics_helicity_id, resolved_helicity_id)) = selection else {
             return Ok(());
         };
@@ -411,6 +452,7 @@ impl RecurrenceSelectorOnlyRuntime {
             resolved_helicity_id,
             CompanionSigns::Selected,
             output,
+            lc,
         )
     }
 
@@ -459,6 +501,7 @@ impl RecurrenceSelectorOnlyRuntime {
             total_started,
             parameter_setup,
             |point, value| values[point] += value,
+            None,
         )?;
         Ok((values, profile))
     }
@@ -490,6 +533,7 @@ impl RecurrenceSelectorOnlyRuntime {
             selected_helicities,
             selected_colors,
             totals,
+            None,
         )?;
         partials.copy_from_slice(totals);
         Ok(())

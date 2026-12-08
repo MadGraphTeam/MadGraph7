@@ -3310,6 +3310,80 @@ def _encode_selector_local_color_contraction(
     return payload, summary
 
 
+def _companion_lc_extraction_kind(
+    color_plan: GenericColorPlan,
+    *,
+    selector_only: bool,
+    color_contraction: ColorContractionPlan | None = None,
+) -> str | None:
+    """How a selector-only companion yields LC(h) from its FC owner planes.
+
+    Owner sum: unfolded, untruncated colour-flow (trace) basis without closed
+    traces (diagonal L). Colour kernel: the DDM basis reduced by the
+    symmetric-group FFT (degree >= 2), needing the FC ``color_contraction``.
+    """
+
+    if not selector_only or color_plan.truncated:
+        return None
+    if color_plan.basis == "trace":
+        if color_plan.trace_reflections_folded or any(
+            sector.kind == "lines-and-traces" for sector in color_plan.sectors
+        ):
+            return None
+        return "owner-sum"
+    block = (
+        None if color_contraction is None else color_contraction.symmetric_group_block
+    )
+    if color_plan.basis == "adjoint" and block is not None and block.degree >= 2:
+        return "color-kernel"
+    return None
+
+
+def _companion_lc_kernel(
+    logical: RecurrenceBuilderLogicalInputV1,
+    color_plan: GenericColorPlan,
+    color_contraction: ColorContractionPlan,
+    owner_sector_ids: tuple[int, ...],
+    *,
+    contraction: str,
+) -> tuple[bytes, dict[str, object]]:
+    """The LC DDM kernel M_LC on the FC companion's own FFT orbits and channels."""
+
+    lc_contraction = build_recurrence_selector_color_contraction(
+        logical,
+        color_plan,
+        contraction=contraction,
+        factor_accuracy="lc",
+    )
+    fc_block = color_contraction.symmetric_group_block
+    lc_block = lc_contraction.symmetric_group_block
+    if (
+        fc_block is None
+        or lc_block is None
+        or lc_contraction.color_accuracy != "lc"
+        or not lc_contraction.includes_color_factor
+        or lc_contraction.group_count != color_contraction.group_count
+        or lc_contraction.destination_by_group != color_contraction.destination_by_group
+        or any(
+            getattr(lc_block, name) != getattr(fc_block, name)
+            for name in (
+                "degree",
+                "component_count",
+                "component_group_ids",
+                "local_sector_ids",
+                "channel_cosets",
+                "residual_local_group_indices",
+            )
+        )
+    ):
+        raise GenerationError(
+            "companion LC kernel does not share the FC kernel's FFT orbits"
+        )
+    return _encode_selector_local_color_contraction(
+        logical, color_plan, lc_contraction, owner_sector_ids
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _GeneratedRecurrenceProcess:
     expanded: _ExpandedProcess
@@ -6334,6 +6408,7 @@ class GenerationBackend:
         progress_callback: Callable[[Mapping[str, object]], None] | None = None,
         keep_lowering_outputs: bool = False,
         pattern_pairs: PatternPairs | None = None,
+        selector_only: bool = False,
     ) -> RecurrenceHelicitySelectorPlanArtifact:
         """Lower and bind one persisted physical-colour/runtime-H schedule.
 
@@ -6341,6 +6416,8 @@ class GenerationBackend:
         with the ordinary Direct plan; no OTF seed or query family is built.
         ``pattern_pairs`` (a flavour-union template's member pattern table) makes
         the companion pattern-resolved over that same pairing catalogue.
+        A selector-only owner-sum companion is marked for LC extraction here;
+        the DDM colour kernel follows with the FC contraction.
         """
 
         if logical.layout != "all-flow-union" or logical.replay_partitions:
@@ -6571,6 +6648,14 @@ class GenerationBackend:
                 else None
             ),
             pattern_resolution=pattern_resolution,
+            lc_extraction=(
+                {"kind": "owner-sum"}
+                if _companion_lc_extraction_kind(
+                    color_plan, selector_only=selector_only
+                )
+                == "owner-sum"
+                else None
+            ),
         )
 
     def _coupling_order_request_text(self) -> str:
@@ -8255,6 +8340,7 @@ class GenerationBackend:
                         if union_companion
                         else None
                     ),
+                    selector_only=selector_only,
                 )
                 profile["helicity-selector-physical-lowering"] = (
                     time.perf_counter() - companion_lowering_started
@@ -8840,6 +8926,24 @@ class GenerationBackend:
                 owner_sector_ids,
             )
         )
+        lc_extraction = companion_artifact.lc_extraction
+        lc_kernel_payload = lc_kernel_summary = None
+        if lc_extraction is None and (
+            _companion_lc_extraction_kind(
+                prepared.complete_color_plan,
+                selector_only=True,
+                color_contraction=color_contraction,
+            )
+            == "color-kernel"
+        ):
+            lc_kernel_payload, lc_kernel_summary = _companion_lc_kernel(
+                logical,
+                prepared.complete_color_plan,
+                color_contraction,
+                owner_sector_ids,
+                contraction=run.color.contraction.value,
+            )
+            lc_extraction = {"kind": "color-kernel"}
         profile["color-contraction"] = time.perf_counter() - color_contraction_started
 
         artifact_record_started = time.perf_counter()
@@ -8934,7 +9038,12 @@ class GenerationBackend:
             ),
             # The parsed sections are spent; keep them out of the held artifact.
             helicity_selector_companion=replace(
-                companion_artifact, exact_sections=None, generation_profile=None
+                companion_artifact,
+                exact_sections=None,
+                generation_profile=None,
+                lc_extraction=lc_extraction,
+                lc_kernel_payload=lc_kernel_payload,
+                lc_kernel_summary=lc_kernel_summary,
             ),
             process_digest=process_digest,
             selector_only=True,

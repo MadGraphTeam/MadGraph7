@@ -452,6 +452,63 @@ int rusticol_runtime_evaluate_assignments_f64(
     size_t output_capacity
 );
 
+/*
+ * Leading colour from a selector-only full-colour companion (runtime feature
+ * "rusticol.companion-lc.v1"; additive, ABI version 1 kept). *kind is 0 when
+ * the handle cannot derive LC(h) from its companion, 1 for an owner sum over
+ * colour-flow amplitudes and 2 for a truncated colour kernel (pure gluons).
+ */
+int rusticol_runtime_companion_lc_kind(
+    const RusticolRuntimeHandle *handle,
+    uint32_t *kind
+);
+
+/*
+ * As rusticol_runtime_evaluate_selected_f64 with helicity_by_point (required)
+ * and no other selectors: output receives the full-colour totals and
+ * lc_output, from the same companion pass, the leading colour summed over all
+ * colour flows at that helicity. lc_output carries every factor output
+ * carries, so output / lc_output does not depend on normalisation or member
+ * factors; output equals rusticol_runtime_evaluate_selected_f64 bitwise. Both
+ * buffers need point_count values and must not overlap. Refused when
+ * rusticol_runtime_companion_lc_kind gives 0.
+ */
+int rusticol_runtime_evaluate_selected_with_lc_f64(
+    RusticolRuntimeHandle *handle,
+    const double *momenta,
+    size_t momentum_count,
+    size_t point_count,
+    const uint32_t *helicity_by_point,
+    size_t helicity_by_point_count,
+    double *output,
+    size_t output_capacity,
+    double *lc_output,
+    size_t lc_output_capacity
+);
+
+/*
+ * As rusticol_runtime_evaluate_assignments_f64 in mode 0 with helicity_by_point
+ * (required), plus the leading colour of each requested row in lc_output (see
+ * rusticol_runtime_evaluate_selected_with_lc_f64). Both buffers need
+ * assignment_id_count values and must not overlap.
+ */
+int rusticol_runtime_evaluate_assignments_with_lc_f64(
+    RusticolRuntimeHandle *handle,
+    const double *momenta,
+    size_t momentum_count,
+    size_t point_count,
+    const size_t *request_offsets,
+    size_t request_offset_count,
+    const uint32_t *assignment_ids,
+    size_t assignment_id_count,
+    const uint32_t *helicity_by_point,
+    size_t helicity_by_point_count,
+    double *output,
+    size_t output_capacity,
+    double *lc_output,
+    size_t lc_output_capacity
+);
+
 /* Number of flavour assignments (0 for processes that are not templates). */
 int rusticol_runtime_assignment_count(
     const RusticolRuntimeHandle *handle,

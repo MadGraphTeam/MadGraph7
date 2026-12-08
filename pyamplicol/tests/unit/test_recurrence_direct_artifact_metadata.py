@@ -285,6 +285,7 @@ def _recurrence_process() -> SimpleNamespace:
         helicity_selector_companion=None,
         process_digest=_digest("1"),
         selector_only=False,
+        companion_crossing=False,
     )
 
 

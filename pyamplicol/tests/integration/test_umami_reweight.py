@@ -251,8 +251,9 @@ def _single(runtime, point, helicity):
     return complex(runtime.evaluate((point,), helicities=[helicity])[0]).real
 
 
+@pytest.mark.parametrize("lc_from_fc", (0.0, 1.0))
 def test_selector_only_target_matches_the_default_target(
-    reweight, selector_only_reweight
+    reweight, selector_only_reweight, lc_from_fc
 ):
     lc, default_full, _, data, _ = reweight
     full, output, library = selector_only_reweight
@@ -274,6 +275,8 @@ def test_selector_only_target_matches_the_default_target(
     handle = ct.c_void_p()
     assert library.umami_initialize(ct.byref(handle), os.fsencode(output)) == 0
     try:
+        # off: LC from the reference artifact; on: from the target's companion
+        assert library.umami_set_parameter(handle, b"lc_from_fc", lc_from_fc, 0.0) == 0
         checked = 0
         for channel, description in enumerate(data["channels"]):
             for flavour, entry in enumerate(description["processes"]):
@@ -286,9 +289,13 @@ def test_selector_only_target_matches_the_default_target(
                 for runtime_slot, input_slot in enumerate(runtime["permutation"]):
                     point[input_slot] = runtime_point[runtime_slot]
                 exports = helicity_export(data, runtime)
+                references = [
+                    _single(lc_runtime, runtime_point, identifier)
+                    for identifier in process["helicity_ids"][: len(exports)]
+                ]
                 for runtime_index, exported in enumerate(exports):
                     identifier = process["helicity_ids"][runtime_index]
-                    reference = _single(lc_runtime, runtime_point, identifier)
+                    reference = references[runtime_index]
                     expected = _single(full_runtime, runtime_point, identifier)
                     status, value = _ratio(
                         library, handle, point, channel, flavour, exported
@@ -296,8 +303,11 @@ def test_selector_only_target_matches_the_default_target(
                     assert status == 0
                     if reference == 0.0:
                         continue
-                    assert value == pytest.approx(
-                        expected / reference, rel=1e-10, abs=1e-15
+                    # LC from FC agrees to 1e-12 max_h LC, a relative 1e-12 max/LC
+                    largest = max(references)
+                    rel = 1e-10 + (2e-12 * largest / reference if lc_from_fc else 0.0)
+                    assert value == pytest.approx(expected / reference, rel=rel), (
+                        identifier, value, expected, reference, largest
                     )
                     checked += 1
         assert checked > 0

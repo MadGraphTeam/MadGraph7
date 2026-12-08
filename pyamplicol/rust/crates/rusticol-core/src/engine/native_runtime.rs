@@ -2939,6 +2939,197 @@ impl NativeRuntime {
         mode: AssignmentOutputMode,
         output: &mut [f64],
     ) -> RusticolResult<()> {
+        self.evaluate_assignments_f64_into_impl(
+            momenta,
+            point_count,
+            request_offsets,
+            assignment_ids,
+            helicity_by_point,
+            color_by_point,
+            mode,
+            output,
+            None,
+        )
+    }
+
+    /// How this handle's companion yields LC(h) beside FC; `None` for every
+    /// lane but a selector-only companion that declares an extraction.
+    pub fn companion_lc_kind(&self) -> CompanionLcKind {
+        match &self.execution_lane {
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(lane) => lane.companion_lc_kind(),
+            _ => CompanionLcKind::None,
+        }
+    }
+
+    /// [`Self::evaluate_assignments_f64_into`] (Total, one helicity per point)
+    /// with LC(h) of each row from the same companion pass into `lc_output`.
+    /// LC carries every factor FC carries; FC is bitwise the FC-only call's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_assignments_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        request_offsets: &[usize],
+        assignment_ids: &[u32],
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        self.ensure_companion_lc()?;
+        if lc_output.len() != output.len() {
+            return Err(RusticolError::invalid_argument(format!(
+                "assignment LC output has length {}, expected {}",
+                lc_output.len(),
+                output.len()
+            )));
+        }
+        self.evaluate_assignments_f64_into_impl(
+            momenta,
+            point_count,
+            request_offsets,
+            assignment_ids,
+            Some(helicity_by_point),
+            None,
+            AssignmentOutputMode::Total,
+            output,
+            Some(lc_output),
+        )
+    }
+
+    /// [`Self::evaluate_f64_into_with_selectors`] with `helicity_by_point`
+    /// only, plus LC(h) per point from the same companion pass into
+    /// `lc_output`; routing (and so FC) is the FC-only call's.
+    pub fn evaluate_selected_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        self.ensure_companion_lc()?;
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        {
+            self.evaluate_representative_selected_with_lc_f64_into(
+                momenta,
+                point_count,
+                helicity_by_point,
+                output,
+                lc_output,
+            )?;
+            self.apply_process_group_factor(output);
+            self.apply_process_group_factor(lc_output);
+            Ok(())
+        }
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        {
+            let _ = (momenta, point_count, helicity_by_point, output, lc_output);
+            Err(RusticolError::compatibility(
+                "companion LC needs a Rusticol build with f64 recurrence lanes",
+            ))
+        }
+    }
+
+    fn ensure_companion_lc(&self) -> RusticolResult<()> {
+        if self.companion_lc_kind() == CompanionLcKind::None {
+            return Err(RusticolError::compatibility(
+                "this handle's artifact declares no companion LC extraction; evaluate LC on the reference artifact",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The selected-call routing of a selector-only lane: a homogeneous chunk
+    /// takes the singleton-helicity tiles, any other the per-point pass.
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    fn evaluate_representative_selected_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
+        if output.len() != point_count || lc_output.len() != point_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "evaluation outputs have lengths {} and {}, expected {point_count}",
+                output.len(),
+                lc_output.len()
+            )));
+        }
+        self.validate_selector_capabilities(true, false)?;
+        let physics = self.runtime.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
+        let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
+        let result = (|| {
+            selector_scratch.prepare_singletons(&physics);
+            let PointSelectorExecutionScratch {
+                planner,
+                helicity_singletons,
+                ..
+            } = &mut selector_scratch;
+            let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+                momenta,
+                point_count,
+                self.runtime.external_count,
+                crossing_lookup.as_deref(),
+            )?;
+            let plan = planner.build(
+                point_count,
+                Some(helicity_by_point),
+                None,
+                physics.manifest.helicities.len(),
+                physics.manifest.color_components.len(),
+            )?;
+            self.record_resolved_warnings(None, None)?;
+            let NativeExecutionLane::RecurrenceSelector(lane) = &mut self.execution_lane else {
+                return Err(RusticolError::compatibility(
+                    "companion LC needs a selector-only full-colour lane",
+                ));
+            };
+            if let PointSelectorPlan::Homogeneous(key) = plan {
+                let point_helicities = key.helicity_index.and_then(|index| {
+                    (physics.manifest.helicities.len() != 1).then(|| &helicity_singletons[index])
+                });
+                return lane.run_f64_view_into_unprofiled(
+                    &self.runtime,
+                    batch,
+                    point_helicities,
+                    None,
+                    output,
+                    Some(lc_output),
+                );
+            }
+            lane.run_companion_points_view_into(
+                &self.runtime,
+                batch,
+                helicity_by_point,
+                output,
+                Some(lc_output),
+            )
+        })();
+        self.point_selector_scratch = selector_scratch;
+        self.input_crossing_map = crossing_lookup;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_assignments_f64_into_impl(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        request_offsets: &[usize],
+        assignment_ids: &[u32],
+        helicity_by_point: Option<&[u32]>,
+        color_by_point: Option<&[u32]>,
+        mode: AssignmentOutputMode,
+        output: &mut [f64],
+        lc_output: Option<&mut [f64]>,
+    ) -> RusticolResult<()> {
         let assignments = self.flavour_union_assignments.clone().ok_or_else(|| {
             RusticolError::compatibility(
                 "evaluate_assignments requires a pattern-resolved flavour-union template",
@@ -3027,6 +3218,12 @@ impl NativeRuntime {
             .map(|point| negative(assignment_ids[request_offsets[point]]))
             .collect::<RusticolResult<Vec<_>>>()?;
         validate_energy_signs(momenta, self.runtime.external_count, |point| masks[point])?;
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        if lc_output.is_some() {
+            return Err(RusticolError::compatibility(
+                "companion LC needs the selector-only companion route",
+            ));
+        }
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
             // Pattern-resolved companion route, after the shared sign check;
@@ -3054,6 +3251,17 @@ impl NativeRuntime {
                 }
                 _ => false,
             };
+            if lc_output.is_some()
+                && !(companion_route
+                    && matches!(
+                        &self.execution_lane,
+                        NativeExecutionLane::RecurrenceSelector(_)
+                    ))
+            {
+                return Err(RusticolError::compatibility(
+                    "companion LC needs the selector-only companion route",
+                ));
+            }
             if companion_route {
                 let helicity_by_point = helicity_by_point.expect("companion route has helicities");
                 // One entry per distinct (point, assignment); duplicate rows copy it.
@@ -3083,6 +3291,7 @@ impl NativeRuntime {
                     .map(|id| &*assignments[*id as usize].signs)
                     .collect::<Vec<_>>();
                 let mut values = vec![0.0; entry_ids.len()];
+                let mut lc_values = lc_output.is_some().then(|| vec![0.0; entry_ids.len()]);
                 match &mut self.execution_lane {
                     NativeExecutionLane::RecurrenceSelector(lane) => lane
                         .run_companion_assignments_into(
@@ -3092,6 +3301,7 @@ impl NativeRuntime {
                             &entry_helicities,
                             &entry_signs,
                             &mut values,
+                            lc_values.as_deref_mut(),
                         )?,
                     NativeExecutionLane::Recurrence(lane) => lane.run_companion_assignments_into(
                         &self.runtime,
@@ -3112,6 +3322,17 @@ impl NativeRuntime {
                 }
                 for (row, entry) in entry_of_row.iter().enumerate() {
                     output[row] = values[*entry];
+                }
+                if let (Some(lc_values), Some(lc_output)) = (lc_values.as_mut(), lc_output) {
+                    for (value, id) in lc_values.iter_mut().zip(&entry_ids) {
+                        apply_rational_factor(
+                            std::slice::from_mut(value),
+                            assignments[*id as usize].factor,
+                        );
+                    }
+                    for (row, entry) in entry_of_row.iter().enumerate() {
+                        lc_output[row] = lc_values[*entry];
+                    }
                 }
                 return Ok(());
             }
@@ -4571,6 +4792,7 @@ impl NativeRuntime {
                             batch,
                             helicity_by_point,
                             output,
+                            None,
                         );
                     }
                     _ => {}
@@ -4849,7 +5071,7 @@ impl NativeRuntime {
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::RecurrenceSelector(runtime) => {
-                runtime.run_f64_view_into_unprofiled(&self.runtime, batch, None, None, output)
+                runtime.run_f64_view_into_unprofiled(&self.runtime, batch, None, None, output, None)
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => {
@@ -4896,6 +5118,7 @@ impl NativeRuntime {
                     selected_helicities,
                     selected_colors,
                     output,
+                    None,
                 ),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => runtime.run_total_into_unprofiled(

@@ -79,8 +79,8 @@ pub use eager_tables::{
 #[cfg(feature = "f64-symjit")]
 pub use engine::eager_direct_descriptor_for_source_application_bytes;
 pub use engine::{
-    AmplitudeOrderCatalog, AssignmentOutputMode, FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY,
-    FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY,
+    AmplitudeOrderCatalog, AssignmentOutputMode, COMPANION_LC_RUNTIME_CAPABILITY, CompanionLcKind,
+    FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY, FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY,
     FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY,
     FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY, FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
     MAX_RELABELLED_ASSIGNMENTS, NativeAssignmentRelabelling, NativeColorComponent,

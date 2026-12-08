@@ -19,6 +19,7 @@ from pyamplicol.artifacts.umami_reweight import (
     _flow_rows,
     _renumbered_tags,
     _target_crossing,
+    lc_semantics,
     load_umami_metadata,
     reweight_tables,
     switch_catalogue,
@@ -107,6 +108,167 @@ def test_metadata_path_stays_in_artifact(tmp_path):
     artifact = _write(tmp_path / "lc", index)
     with pytest.raises(ValueError, match="leaves"):
         load_umami_metadata(artifact)
+
+
+_EFFECTIVE = """
+[model]
+source = "{source}"
+simplify = true
+
+[process]
+entries = []
+flavor_unions = {unions}
+selected_color_sector_ids = {sectors}
+
+[process.max_coupling_orders]
+QED = {qed}
+
+[color]
+accuracy = "{accuracy}"
+graded = false
+
+[generation]
+particle_veto = []
+selector_only_full_colour = {selector}
+"""
+
+
+def _semantic_artifact(path: Path, accuracy: str, **changes) -> Path:
+    """artifact.json and config/effective.toml of an artifact (no processes)."""
+    values = dict(
+        source=f"/tmp/{accuracy}.pack", unions="true", sectors="[]", qed=0,
+        accuracy=accuracy, selector="true" if accuracy == "full" else "false",
+        sha="m" * 64,
+    )
+    values.update(changes)
+    (path / "config").mkdir(parents=True)
+    (path / "config" / "effective.toml").write_text(
+        _EFFECTIVE.format(**values), encoding="utf-8"
+    )
+    manifest = {
+        "configuration": {"effective_path": "config/effective.toml"},
+        "model": {"content_sha256": values["sha"], "name": "sm", "restriction": None},
+    }
+    (path / "artifact.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("changes", "equal"),
+    [
+        ({}, True),
+        # representation and colour settings only
+        ({"unions": "false", "source": "/elsewhere.pack"}, True),
+        ({"qed": 2}, False),
+        ({"sha": "n" * 64}, False),
+        ({"sectors": "[\"s1\"]"}, False),
+    ],
+)
+def test_lc_semantics_ignore_only_colour_and_representation(tmp_path, changes, equal):
+    reference = lc_semantics(_semantic_artifact(tmp_path / "lc", "lc"))
+    target = lc_semantics(_semantic_artifact(tmp_path / "full", "full", **changes))
+    assert reference is not None
+    assert (reference == target) is equal
+    assert lc_semantics(tmp_path / "missing") is None
+
+
+def _covered(document, color="complete", helicities="complete", power=2):
+    process = document["runtime_processes"][0]
+    process["coverage"] = {"color": color, "helicities": helicities}
+    process["alpha_s_power"] = power
+    process["parameters"] = [{"name": "aS", "default_real": 0.118}]
+    return document
+
+
+@pytest.mark.parametrize(
+    ("target", "certified"),
+    [
+        ({}, True),
+        ({"power": 3}, False),
+        ({"helicities": "selected"}, False),
+    ],
+)
+def test_lc_from_fc_certification_needs_equivalent_processes(target, certified):
+    reference = _covered(_document())
+    tables = reweight_tables(
+        reference, [_covered(_document(), **target)], "lc", "full",
+        artifacts_lc_equivalent=True,
+    )
+    assert tables.provider.lc_from_fc_certified is certified
+    # never without equal artifact semantics, nor with selected reference colours
+    assert not reweight_tables(
+        reference, [_covered(_document())], "lc", "full"
+    ).provider.lc_from_fc_certified
+    assert not reweight_tables(
+        _covered(_document(), color="selected"), [_covered(_document())], "lc", "full",
+        artifacts_lc_equivalent=True,
+    ).provider.lc_from_fc_certified
+
+
+def test_lc_from_fc_certification_needs_the_reference_helicities():
+    target = _covered(_document())
+    target["runtime_processes"][0]["helicity_ids"] = ["h1"]
+    tables = reweight_tables(
+        _covered(_document()), [target], "lc", "full", artifacts_lc_equivalent=True
+    )
+    assert tables.channels[0][0].target_helicity == (-1,)
+    assert not tables.provider.lc_from_fc_certified
+
+
+
+def _routed_reference(factor):
+    """A non-union reference flavour (runtime factor ``factor``) whose process has
+    no target of its own: routed to the u g > u g template's assignment 0."""
+    reference = _covered(_document())
+    reference["schema_version"] = 5
+    reference["provider"]["incoming_count"] = 2
+    reference["pdg_ids"] = [[2, 21, 2, 21]]
+    entry = reference["channels"][0]["processes"][0]
+    entry["matrix_elements"] = [{"pdg_ids": 0}]
+    entry["runtime"]["factor"] = factor
+    target = _document()
+    target["runtime_processes"] = [
+        {
+            **_process("u_g_to_u_g"),
+            "pdgs": [2, 21, 2, 21],
+            "helicity_ids": ["h:1,1,1,1"],
+        }
+    ]
+    _covered(target)
+    target["channels"][0]["processes"][0]["members"] = [
+        {
+            "process_id": "u_g_to_u_g",
+            "pdgs": [2, 21, 2, 21],
+            "runtime": {
+                "process_index": 0,
+                "permutation": [0, 1, 2, 3],
+                "factor": 1.0,
+                "assignment": 0,
+                "assignment_key": "u_g_to_u_g",
+            },
+        }
+    ]
+    return reference, target
+
+
+@pytest.mark.parametrize(("factor", "certified"), [(1.0, True), (0.5, False)])
+def test_lc_from_fc_certification_needs_unit_factors_of_routed_references(
+    factor, certified
+):
+    # side 0 never applies the reference factor; the companion's LC carries it
+    reference, target = _routed_reference(factor)
+    tables = reweight_tables(
+        reference, [target], "lc", "full", artifacts_lc_equivalent=True
+    )
+    (row,) = tables.channels[0]
+    assert row.target_permutation is not None and row.target_assignment == 0
+    assert tables.provider.lc_from_fc_certified is certified
+    # a target of the reference's own process cancels any factor
+    plain = _covered(_document())
+    plain["channels"][0]["processes"][0]["runtime"]["factor"] = factor
+    assert reweight_tables(
+        plain, [_covered(_document())], "lc", "full", artifacts_lc_equivalent=True
+    ).provider.lc_from_fc_certified
 
 
 def _switch_reference(rows, masses):

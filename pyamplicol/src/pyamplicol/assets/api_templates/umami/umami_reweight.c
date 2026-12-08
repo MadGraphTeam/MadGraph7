@@ -53,6 +53,10 @@ typedef struct {
     Override *overrides;
     size_t override_count;
     bool flavor_switch;
+    /* LC of unswitched rows from the target's companion pass (parameter lc_from_fc) */
+    bool lc_from_fc;
+    /* per target process: companion LC kind known (-1 unknown, 0 none, 1 available) */
+    signed char *target_lc;
     /* scratch of the flavour switch */
     double *values, *batch, *resolved;
     size_t values_capacity, batch_capacity, resolved_capacity;
@@ -67,9 +71,12 @@ typedef struct {
     size_t flavours_capacity;
     double *enhancements, *side_values[2];
     size_t enhancements_capacity, side_capacity[2];
+    /* rows whose side 0 value side 1 already set (LC from FC, or ratio 0 anyway) */
+    unsigned char *lc_done;
+    size_t lc_done_capacity;
     size_t *starts, *cursor;
     /* Per chunk of UMAMI_CHUNK events. */
-    double *chunk_values;
+    double *chunk_values, *chunk_lc;
     size_t *events, *positions;
     ReweightFlavour const **entries;
     uint32_t *helicities;
@@ -332,6 +339,15 @@ static bool reserve_indices(size_t **buffer, size_t *capacity, size_t size) {
     return true;
 }
 
+static bool reserve_bytes(unsigned char **buffer, size_t *capacity, size_t size) {
+    if (size <= *capacity) return true;
+    unsigned char *grown = realloc(*buffer, size);
+    if (grown == NULL) return false;
+    *buffer = grown;
+    *capacity = size;
+    return true;
+}
+
 UmamiStatus umami_get_meta(UmamiMetaKey key, void *result) {
     if (result == NULL) return UMAMI_ERROR;
     switch (key) {
@@ -391,6 +407,10 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
     instance->starts = calloc(processes + 1, sizeof(size_t));
     instance->cursor = calloc(processes + 1, sizeof(size_t));
     instance->chunk_values = calloc(chunk, sizeof(double));
+    instance->chunk_lc = calloc(chunk, sizeof(double));
+    instance->target_lc = malloc(reweight_provider.target_process_count + 1);
+    char const *lc_from_fc = getenv("UMAMI_REWEIGHT_LC_FROM_FC");
+    instance->lc_from_fc = lc_from_fc == NULL || strcmp(lc_from_fc, "0") != 0;
     instance->events = calloc(chunk, sizeof(size_t));
     instance->positions = calloc(chunk, sizeof(size_t));
     instance->entries = calloc(chunk, sizeof(*instance->entries));
@@ -411,12 +431,14 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
         instance->base == NULL || reweight_provider.reference_process_count == 0 ||
         reweight_provider.target_process_count == 0 || instance->starts == NULL ||
         instance->cursor == NULL || instance->chunk_values == NULL || instance->events == NULL ||
+        instance->chunk_lc == NULL || instance->target_lc == NULL ||
         instance->positions == NULL || instance->entries == NULL || instance->helicities == NULL ||
         !reserve(&instance->batch, &instance->batch_capacity,
                  4 * reweight_provider.particle_count * chunk)) {
         umami_free(instance); return UMAMI_ERROR;
     }
     strcpy(instance->base, param_card_path);
+    memset(instance->target_lc, -1, reweight_provider.target_process_count + 1);
     /* Validate both artifacts now; other processes are loaded lazily on first use. */
     for (int side = 0; side < 2; ++side) {
         UmamiStatus status = ensure_loaded(instance, side, 0);
@@ -448,6 +470,11 @@ UmamiStatus umami_get_parameter(UmamiHandle handle, char const *name,
         if (imaginary != NULL) *imaginary = 0.0;
         return UMAMI_SUCCESS;
     }
+    if (strcmp(name, "lc_from_fc") == 0) {
+        *real = instance->lc_from_fc;
+        if (imaginary != NULL) *imaginary = 0.0;
+        return UMAMI_SUCCESS;
+    }
     double re = 0.0, im = 0.0;
     FOR_EACH_RUNTIME(instance, runtime, {
         if (rusticol_runtime_get_model_parameter(runtime, name, &re, &im) ==
@@ -467,6 +494,10 @@ UmamiStatus umami_set_parameter(UmamiHandle handle, char const *name,
     if (strcmp(name, "flavor_switch") == 0) {
         if (reweight_provider.flavor_switch == NULL) return UMAMI_ERROR_UNKNOWN_PARAMETER;
         instance->flavor_switch = real != 0.0;
+        return UMAMI_SUCCESS;
+    }
+    if (strcmp(name, "lc_from_fc") == 0) {
+        instance->lc_from_fc = real != 0.0;
         return UMAMI_SUCCESS;
     }
     bool found = false;
@@ -924,13 +955,14 @@ static UmamiStatus evaluate_switched(Instance *instance, double const *momenta, 
 
 /* Values of one process of a side at the points events[0..count), each through the
  * permutation of its flavour (and its flavour-union assignment), at the runtime
- * helicities[point], natively batched over runs of equal alpha_s (or alpha_s NULL). */
+ * helicities[point], natively batched over runs of equal alpha_s (or alpha_s NULL).
+ * With lc_values, the leading colour of the same companion pass too (side 1). */
 static UmamiStatus evaluate_points(Instance *instance, int side, RusticolRuntimeHandle *runtime,
                                    ReweightProcess const *process,
                                    ReweightFlavour const *const *entries, double const *momenta,
                                    size_t stride, size_t const *events, size_t count,
                                    uint32_t const *helicities, double const *alpha_s,
-                                   double *values) {
+                                   double *values, double *lc_values) {
     size_t n = reweight_provider.particle_count;
     if (alpha_s != NULL && process->alpha_s_power >= 0) {
         /* ME(alpha_s) = (alpha_s / alpha_s_0)^power ME(alpha_s_0), proven at generation */
@@ -940,10 +972,13 @@ static UmamiStatus evaluate_points(Instance *instance, int side, RusticolRuntime
         if (status != UMAMI_SUCCESS) return status;
         if (reference > 0.0 && imaginary == 0.0) {
             status = evaluate_points(instance, side, runtime, process, entries, momenta, stride,
-                                     events, count, helicities, NULL, values);
+                                     events, count, helicities, NULL, values, lc_values);
             if (status != UMAMI_SUCCESS) return status;
-            for (size_t i = 0; i < count; ++i)
-                values[i] *= pow(alpha_s[events[i]] / reference, process->alpha_s_power);
+            for (size_t i = 0; i < count; ++i) {
+                double scale = pow(alpha_s[events[i]] / reference, process->alpha_s_power);
+                values[i] *= scale;
+                if (lc_values != NULL) lc_values[i] *= scale;
+            }
             return UMAMI_SUCCESS;
         }
     }
@@ -988,14 +1023,23 @@ static UmamiStatus evaluate_points(Instance *instance, int side, RusticolRuntime
                 instance->assignments[i] = (uint32_t)(side == 0
                     ? entries[start + i]->reference_assignment
                     : entries[start + i]->target_assignment);
-            status = native_error(rusticol_runtime_evaluate_assignments_f64(
-                runtime, instance->batch, 4 * n * size, size, instance->offsets, size + 1,
-                instance->assignments, size, helicities + start, size, NULL, 0, 0,
-                values + start, size));
+            status = native_error(lc_values != NULL
+                ? rusticol_runtime_evaluate_assignments_with_lc_f64(
+                      runtime, instance->batch, 4 * n * size, size, instance->offsets, size + 1,
+                      instance->assignments, size, helicities + start, size, values + start,
+                      size, lc_values + start, size)
+                : rusticol_runtime_evaluate_assignments_f64(
+                      runtime, instance->batch, 4 * n * size, size, instance->offsets, size + 1,
+                      instance->assignments, size, helicities + start, size, NULL, 0, 0,
+                      values + start, size));
         } else {
-            status = native_error(rusticol_runtime_evaluate_selected_f64(
-                runtime, instance->batch, 4 * n * size, size, NULL, 0, NULL, 0,
-                helicities + start, size, NULL, 0, values + start, size));
+            status = native_error(lc_values != NULL
+                ? rusticol_runtime_evaluate_selected_with_lc_f64(
+                      runtime, instance->batch, 4 * n * size, size, helicities + start, size,
+                      values + start, size, lc_values + start, size)
+                : rusticol_runtime_evaluate_selected_f64(
+                      runtime, instance->batch, 4 * n * size, size, NULL, 0, NULL, 0,
+                      helicities + start, size, NULL, 0, values + start, size));
         }
         if (changed) {
             UmamiStatus restored = native_error(rusticol_runtime_set_model_parameter(
@@ -1007,17 +1051,33 @@ static UmamiStatus evaluate_points(Instance *instance, int side, RusticolRuntime
     return UMAMI_SUCCESS;
 }
 
+/* Whether loaded target process index gives its rows' leading colour from its companion
+ * (certified at generation, switched on, declared by the runtime). */
+static bool target_lc_available(Instance *instance, size_t index) {
+    if (!reweight_provider.lc_from_fc_certified || !instance->lc_from_fc) return false;
+    if (instance->target_lc[index] < 0) {
+        uint32_t kind = 0;
+        instance->target_lc[index] = (signed char)(
+            rusticol_runtime_companion_lc_kind(instance->target[index], &kind) ==
+                RUSTICOL_STATUS_OK && kind != 0);
+    }
+    return instance->target_lc[index] > 0;
+}
+
 /* One side (reference 0 or target 1) of the pending events, grouped by its process;
- * absent helicities give zero. */
+ * absent helicities give zero. Side 1 runs first and sets side 0 of its lc_done rows. */
 static UmamiStatus evaluate_side(Instance *instance, int side, void const *const *in,
                                  size_t stride, size_t pending) {
     int const *labels = in[UMAMI_IN_HELICITY_INDEX];
     size_t processes = side == 0 ? reweight_provider.reference_process_count
                                  : reweight_provider.target_process_count;
-    double *result = instance->side_values[side];
+    double *result = instance->side_values[side], *reference = instance->side_values[0];
+    unsigned char *done = instance->lc_done;
     size_t *starts = instance->starts;
     for (size_t p = 0; p <= processes; ++p) starts[p] = 0;
     for (size_t i = 0; i < pending; ++i) {
+        if (side == 1) done[i] = 0;
+        else if (done[i]) continue;
         ReweightFlavour const *entry = instance->flavours[i];
         ++starts[(side == 0 ? entry->reference_process : entry->target_process) + 1];
         result[i] = 0.0;
@@ -1025,6 +1085,7 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
     for (size_t p = 0; p < processes; ++p) starts[p + 1] += starts[p];
     for (size_t p = 0; p < processes; ++p) instance->cursor[p] = starts[p];
     for (size_t i = 0; i < pending; ++i) {
+        if (side == 0 && done[i]) continue;
         ReweightFlavour const *entry = instance->flavours[i];
         instance->sorted[instance->cursor[
             side == 0 ? entry->reference_process : entry->target_process]++] = i;
@@ -1040,7 +1101,11 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
                 int32_t const *map =
                     side == 0 ? entry->reference_helicity : entry->target_helicity;
                 int helicity = map[labels[event]];
-                if (helicity < 0) continue;
+                if (helicity < 0) {
+                    /* no full colour at the target: ratio 0 whatever side 0 gives */
+                    if (side == 1) { done[position] = 1; reference[position] = 0.0; }
+                    continue;
+                }
                 instance->events[kept] = event;
                 instance->positions[kept] = position;
                 instance->entries[kept] = entry;
@@ -1049,16 +1114,34 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
             if (kept == 0) continue;
             UmamiStatus status = ensure_loaded(instance, side, index);
             if (status != UMAMI_SUCCESS) return status;
+            bool with_lc = side == 1 && target_lc_available(instance, index);
             status = evaluate_points(
                 instance, side, side == 0 ? instance->reference[index] : instance->target[index],
                 side == 0 ? &reweight_provider.reference_processes[index]
                           : &reweight_provider.target_processes[index],
                 instance->entries, in[UMAMI_IN_MOMENTA], stride, instance->events, kept,
-                instance->helicities, in[UMAMI_IN_ALPHA_S], instance->chunk_values);
+                instance->helicities, in[UMAMI_IN_ALPHA_S], instance->chunk_values,
+                with_lc ? instance->chunk_lc : NULL);
             if (status != UMAMI_SUCCESS) return status;
-            for (size_t i = 0; i < kept; ++i)
-                result[instance->positions[i]] = side == 0 ? instance->chunk_values[i]
-                    : instance->entries[i]->target_factor * instance->chunk_values[i];
+            for (size_t i = 0; i < kept; ++i) {
+                size_t position = instance->positions[i];
+                if (side == 0) {
+                    result[position] = instance->chunk_values[i];
+                } else if (with_lc) {
+                    /* FC and LC of one call: the factors cancel, so no target_factor */
+                    result[position] = instance->chunk_values[i];
+                    int label = labels[instance->events[i]];
+                    /* roundoff LC of a structural zero can be negative: ratio 0, as off */
+                    double lc = instance->chunk_lc[i] < 0.0 ? 0.0 : instance->chunk_lc[i];
+                    reference[position] =
+                        instance->entries[i]->reference_helicity[label] >= 0 ? lc : 0.0;
+                    done[position] = 1;
+                } else {
+                    result[position] =
+                        instance->entries[i]->target_factor * instance->chunk_values[i];
+                    if (result[position] == 0.0) { done[position] = 1; reference[position] = 0.0; }
+                }
+            }
         }
     return UMAMI_SUCCESS;
 }
@@ -1120,7 +1203,8 @@ UmamiStatus umami_matrix_element(UmamiHandle handle, size_t count, size_t stride
         !reserve_indices(&instance->sorted, &instance->sorted_capacity, count) ||
         !reserve(&instance->enhancements, &instance->enhancements_capacity, count) ||
         !reserve(&instance->side_values[0], &instance->side_capacity[0], count) ||
-        !reserve(&instance->side_values[1], &instance->side_capacity[1], count))
+        !reserve(&instance->side_values[1], &instance->side_capacity[1], count) ||
+        !reserve_bytes(&instance->lc_done, &instance->lc_done_capacity, count))
         return UMAMI_ERROR;
     size_t pending = 0, switched_count = 0;
     for (size_t event = offset; event < offset+count; ++event) {
@@ -1212,8 +1296,8 @@ UmamiStatus umami_matrix_element(UmamiHandle handle, size_t count, size_t stride
         if (out[UMAMI_OUT_HELICITY_INDEX])
             ((int *)out[UMAMI_OUT_HELICITY_INDEX])[s->event] = s->exported_helicity;
     }
-    /* The unswitched events, in batches by the process of each side. */
-    for (int side = 0; side < 2; ++side) {
+    /* The unswitched events, in batches by the process of each side (target first). */
+    for (int side = 1; side >= 0; --side) {
         UmamiStatus status = evaluate_side(instance, side, in, stride, pending);
         if (status != UMAMI_SUCCESS) return status;
     }
@@ -1257,6 +1341,7 @@ UmamiStatus umami_free(UmamiHandle handle) {
     free(instance->order); free(instance->sorted); free(instance->flavours);
     free(instance->enhancements); free(instance->side_values[0]); free(instance->side_values[1]);
     free(instance->starts); free(instance->cursor); free(instance->chunk_values);
+    free(instance->chunk_lc); free(instance->target_lc); free(instance->lc_done);
     free(instance->events); free(instance->positions); free(instance->entries);
     free(instance->helicities); free(instance->offsets); free(instance->assignments);
     free(instance->call_offsets); free(instance->call_ids); free(instance->call_values);

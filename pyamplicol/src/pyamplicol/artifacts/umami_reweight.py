@@ -26,6 +26,11 @@ Pure-QCD orderings read the summed leading colour of one member of their
 charge-conjugate class (``SWITCH_C_DEDUP``); the targets keep their own.
 Full-colour targets are the members' own processes of the target artifact, or
 assignments of its templates when it has flavour unions too (never crossed).
+When both artifacts describe the same physics apart from colour (``lc_semantics``
+and every process pair, certified at write time in the provider's data), the
+library takes the leading colour of unswitched events from the target's
+selector-only companion, in the call that gives the full colour (parameter
+``lc_from_fc``, default on), instead of from the reference artifact.
 """
 
 from __future__ import annotations
@@ -34,10 +39,12 @@ import heapq
 import importlib.resources
 import itertools
 import json
+import logging
 import math
 import operator
 import os
 import re
+import tomllib
 from array import array
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -66,6 +73,8 @@ from .umami_reweight_data import (
     encode_reweight_data,
     write_reweight_data,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 _TEMPLATES = {
     "umami_reweight.c": "umami_reweight.c",
@@ -1261,16 +1270,115 @@ def _helicity_values(identifier: str) -> tuple[int, ...]:
     return tuple(int(value) for value in identifier[2:].split(","))
 
 
+# Generation settings the leading colour of a process depends on, besides the model,
+# the process and loop tables.
+_LC_GENERATION_KEYS = (
+    "particle_veto",
+    "allow_anomalous_veto",
+    "helicity_filter_failure_probability",
+    "loop_induced_probes",
+    "allow_failed_probes",
+    "loop_induced_folding",
+)
+# Process settings that only change how processes are represented (unions are
+# checked equal to per-flavour artifacts), not their leading colour.
+_REPRESENTATION_KEYS = ("flavor_unions", "flavor_union_crossing")
+
+
+def lc_semantics(artifact: str | os.PathLike[str]) -> dict[str, Any] | None:
+    """What the leading colour of an artifact's processes depends on apart from
+    each process: model content, the process and loop tables, generation filters
+    and grading; None if unreadable or with selected colour sectors."""
+    artifact = Path(artifact)
+    try:
+        manifest = json.loads((artifact / "artifact.json").read_text(encoding="utf-8"))
+        path = artifact / manifest["configuration"]["effective_path"]
+        with path.open("rb") as stream:
+            config = tomllib.load(stream)
+        model = manifest["model"]
+        process = config["process"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+    if not isinstance(model, Mapping) or not model.get("content_sha256"):
+        return None
+    if process.get("selected_color_sector_ids"):
+        return None
+    generation = config.get("generation", {})
+    return {
+        "model": {k: model.get(k) for k in ("content_sha256", "name", "restriction")},
+        "simplify": config.get("model", {}).get("simplify"),
+        "process": {k: v for k, v in process.items() if k not in _REPRESENTATION_KEYS},
+        "loop": config.get("loop"),
+        "generation": {key: generation.get(key) for key in _LC_GENERATION_KEYS},
+        "graded": config.get("color", {}).get("graded"),
+    }
+
+
+def _process_lc_equivalent(
+    reference: Mapping[str, Any], target: Mapping[str, Any]
+) -> bool:
+    """Whether a target process's leading colour is its reference's, given equal
+    artifact semantics: complete colour and helicity coverage, the same alpha_s
+    power and the same values of their shared parameters."""
+    reference_coverage = reference.get("coverage") or {}
+    target_coverage = target.get("coverage") or {}
+    if (
+        reference_coverage.get("color") != "complete"
+        or reference_coverage.get("helicities") != "complete"
+        or target_coverage.get("helicities") != "complete"
+        or reference.get("alpha_s_power") != target.get("alpha_s_power")
+    ):
+        return False
+    parameters = {p["name"]: p for p in reference.get("parameters", ())}
+    return all(
+        parameters[p["name"]] == p
+        for p in target.get("parameters", ())
+        if p["name"] in parameters
+    )
+
+
+def _rows_lc_equivalent(
+    reference_processes: Sequence[Mapping[str, Any]],
+    target_processes: Sequence[Mapping[str, Any]],
+    channels: Sequence[Sequence[FlavourRow]],
+) -> bool:
+    """Whether every (reference, target) process pair of the rows is LC-equivalent
+    and each row's target has exactly its reference's helicities."""
+    pairs: dict[tuple[int, int], bool] = {}
+    supports: set[tuple[int, int]] = set()
+    for flavours in channels:
+        for row in flavours:
+            key = (row.reference_process, row.target_process)
+            if key not in pairs:
+                pairs[key] = _process_lc_equivalent(
+                    reference_processes[key[0]], target_processes[key[1]]
+                )
+            if not pairs[key]:
+                return False
+            maps = (id(row.reference_helicity), id(row.target_helicity))
+            if maps in supports:
+                continue
+            pairs_of = zip(row.reference_helicity, row.target_helicity, strict=True)
+            if any((r >= 0) != (t >= 0) for r, t in pairs_of):
+                return False
+            supports.add(maps)
+    return True
+
+
 def reweight_tables(
     reference: Mapping[str, Any],
     targets: Sequence[Mapping[str, Any]],
     reference_path: str,
     target_path: str,
     catalogue: Mapping[str, Any] | None = None,
+    artifacts_lc_equivalent: bool = False,
 ) -> ReweightTables:
     """The tables of one reweight provider, see ``reweight_provider.h``; with a
     ``switch_catalogue``, also those of the flavour switch. Written by
-    ``umami_reweight_data.write_reweight_data``."""
+    ``umami_reweight_data.write_reweight_data``. With ``artifacts_lc_equivalent``
+    (equal ``lc_semantics`` of both artifacts), the provider is certified for the
+    leading colour from the target's companion when every process pair agrees
+    and each routed row's reference factor is 1 (side 0 never applies it)."""
     target_processes: list[Mapping[str, Any]] = []
     target_ids: list[str | None] = []
     target_lookup = {}
@@ -1350,6 +1458,8 @@ def reweight_tables(
     target_exports: dict[tuple, tuple[int, ...]] = {}
     # several arrangements of the switch's non-partons: each entry names its own
     arranged = catalogue is not None and catalogue.get("arrangement_count", 1) > 1
+    # side 0 reads the raw reference runtime: a routed target cancels only factor 1
+    reference_factors_cancel = True
     channels = []
     for c, channel in enumerate(reference["channels"]):
         flavours = []
@@ -1401,6 +1511,8 @@ def reweight_tables(
                 target_helicity = target_exports[key]
             else:
                 # A flavour-union member or target: its own route, legs and factor.
+                if float(runtime.get("factor", 1.0)) != 1.0:
+                    reference_factors_cancel = False
                 pdgs = reference["pdg_ids"][entry["matrix_elements"][0]["pdg_ids"]]
                 route = _route(route_index(), pdgs, incoming)
                 target, target_id, legs, target_factor = route[:4]
@@ -1491,6 +1603,9 @@ def reweight_tables(
         _text(reference["provider"].get("artifact_id")),
         _text(target_ids[0] if target_ids else None),
         supports_alpha_s,
+        artifacts_lc_equivalent
+        and reference_factors_cancel
+        and _rows_lc_equivalent(reference_processes, target_processes, channels),
     )
     return ReweightTables(provider, reference_rows, target_rows, channels, switch)
 
@@ -1570,6 +1685,23 @@ def write_reweight_provider(
     if groups is not None:
         # kind and schema check; switch_catalogue reads the raw records
         ProcessGroupMap.from_document(groups)
+    # LC from the target's companion needs its leading colour to be the reference's
+    reference_semantics = lc_semantics(reference_artifact)
+    target_semantics = lc_semantics(target_artifact)
+    equivalent = reference_semantics is not None and (
+        reference_semantics == target_semantics
+    )
+    if not equivalent and None not in (reference_semantics, target_semantics):
+        # visible, not silent: e.g. MG7's lc and full configs drifting apart
+        _LOGGER.warning(
+            "reweight provider takes LC from the reference artifact only: the "
+            "artifacts differ in %s",
+            sorted(
+                key
+                for key, value in reference_semantics.items()
+                if target_semantics.get(key) != value
+            ),
+        )
     ids = []
     for reference in references:
         identifier = _identifier(reference["provider"]["id"])
@@ -1582,7 +1714,7 @@ def write_reweight_provider(
                 len(reference["color_flows"]),
             )
         write_reweight_data(output, reweight_tables(
-            reference, targets, reference_path, target_path, catalogue
+            reference, targets, reference_path, target_path, catalogue, equivalent
         ))
         ids.append(identifier)
     (output / "providers.mk").write_text(
@@ -1594,6 +1726,7 @@ def write_reweight_provider(
 __all__ = [
     "decode_reweight_data",
     "encode_reweight_data",
+    "lc_semantics",
     "load_umami_metadata",
     "quark_lines",
     "reweight_tables",

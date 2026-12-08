@@ -52,11 +52,13 @@ pub use color_contraction::{
     RuntimeColorContractionReducer, RuntimeFactorizedColorContraction,
     RuntimeFactorizedColorContractionEntry, RuntimeSymmetricGroupColorContraction,
     RuntimeSymmetricGroupKernel, decode_recurrence_color_contraction_v3,
-    recurrence_color_contraction_digest,
+    decode_recurrence_color_lc_kernel_v3, recurrence_color_contraction_digest,
 };
 pub(crate) use color_contraction::{
     RuntimeSymmetricGroupColorWorkspace, RuntimeSymmetricGroupPairWorkspace,
 };
+#[cfg(test)]
+pub(crate) use color_contraction::{S3_FC_TEST_KERNELS, S3_LC_TEST_KERNELS};
 pub use construct::RecurrenceBuildProgress;
 #[doc(hidden)]
 pub use construct::RecurrenceGenerationTelemetry;

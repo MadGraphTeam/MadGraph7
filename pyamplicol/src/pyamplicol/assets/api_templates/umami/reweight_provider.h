@@ -144,5 +144,8 @@ typedef struct {
     const ReweightChannel *channels;
     bool supports_alpha_s;
     const ReweightSwitch *flavor_switch;
+    /* The target artifact's leading colour certified equal to the reference's at
+     * generation: unswitched rows may take it from the target's companion. */
+    bool lc_from_fc_certified;
 } ReweightProvider;
 #endif

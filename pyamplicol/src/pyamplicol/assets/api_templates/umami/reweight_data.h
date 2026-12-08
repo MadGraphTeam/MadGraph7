@@ -18,6 +18,8 @@
 #define REWEIGHT_NULL UINT32_MAX
 #define REWEIGHT_FORMAT_VERSION 1u
 #define REWEIGHT_HEADER_SIZE 128u
+/* PROV flags: 1 alpha_s input, 2 flavour switch, 4 LC from FC certified */
+#define REWEIGHT_FLAG_LC_FROM_FC 4u
 #define REWEIGHT_TAG(a, b, c, d) \
     ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
@@ -452,7 +454,8 @@ static bool rw_materialise(RwdView const *view) {
         rw_text(p->reference_artifact_id), rw_text(p->target_artifact_id),
         p->reference_process_count, rw_processes,
         p->target_process_count, rw_processes + p->reference_process_count,
-        p->channel_count, rw_channels, (p->flags & 1u) != 0, NULL};
+        p->channel_count, rw_channels, (p->flags & 1u) != 0, NULL,
+        (p->flags & REWEIGHT_FLAG_LC_FROM_FC) != 0};
     if ((p->flags & 2u) == 0) return true;
     RwdEvaluation const *sevl = view->at[RW_SEVL];
     for (size_t e = 0; e < view->count[RW_SEVL]; ++e)

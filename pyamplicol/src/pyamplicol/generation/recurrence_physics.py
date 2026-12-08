@@ -717,9 +717,16 @@ def build_recurrence_color_contraction(
     *,
     contraction: str = "direct",
     min_components: int = 2,
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan | None:
     if color_plan.color_accuracy == "lc":
         return None
+    # An LC factor kernel exists only as a symmetric-group FFT plan.
+    if factor_accuracy is not None and contraction not in {
+        "auto",
+        "symmetric-group-fft",
+    }:
+        raise ValueError("an LC factor kernel requires the symmetric-group FFT")
     if logical.layout != "contracted-color-union":
         raise ValueError("NLC/full recurrence requires contracted-color-union")
     if not logical.physical_sectors or not resolved_helicities:
@@ -740,6 +747,7 @@ def build_recurrence_color_contraction(
             contraction_destinations,
             certified_structural_zero_sector_ids,
             labels_by_slot,
+            factor_accuracy=factor_accuracy,
         )
         if fast_plan is not None:
             return fast_plan
@@ -792,6 +800,7 @@ def build_recurrence_color_contraction(
                 set(certified_structural_zero_sector_ids),
             ),
             min_components=min_components,
+            factor_accuracy=factor_accuracy,
         )
         # Auto keeps the FFT whenever certified orbits exist: from the plan's
         # own sizes its exact kernel holds channels^2 * m! entries (plus the
@@ -799,7 +808,11 @@ def build_recurrence_color_contraction(
         # (channels * m!)^2, and its per-point work grows like m! against
         # (m!)^2, so the direct form is never the cheaper one and no degree
         # or size threshold is needed. ``color.contraction`` overrides it.
-        if contraction == "auto" and not contraction_plan.supported:
+        if (
+            contraction == "auto"
+            and not contraction_plan.supported
+            and factor_accuracy is None
+        ):
             contraction_plan = build_color_contraction_plan(
                 color_plan, tuple(descriptors), min_components=min_components
             )
@@ -830,11 +843,13 @@ def build_recurrence_selector_color_contraction(
     color_plan: GenericColorPlan,
     *,
     contraction: str,
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan:
     """One-component, owner-local contraction of a selector-only process.
 
     The same builder and reducer choice as the default contraction, over one
     helicity-free component, so its local block equals the default's.
+    ``factor_accuracy="lc"`` gives the LC kernel on the same orbits (FFT only).
     """
 
     owner_sector_ids = recurrence_selector_owner_sector_ids(logical)
@@ -846,6 +861,7 @@ def build_recurrence_selector_color_contraction(
         (),
         contraction=contraction,
         min_components=1,
+        factor_accuracy=factor_accuracy,
     )
     if plan is None:
         raise ValueError("selector-only colour contraction requires NLC/full colour")
@@ -859,6 +875,8 @@ def _rectangular_recurrence_color_contraction(
     destinations: Sequence[tuple[int, int | None]],
     certified_structural_zero_sector_ids: Sequence[int],
     labels_by_slot: Mapping[int, object],
+    *,
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan | None:
     """Array fast path of the symmetric-group contraction without descriptors.
 
@@ -908,6 +926,7 @@ def _rectangular_recurrence_color_contraction(
         sectors,
         helicities,
         sector_owner_ids=owners,
+        factor_accuracy=factor_accuracy,
     )
 
 

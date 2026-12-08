@@ -55,8 +55,8 @@ use crate::recurrence::{
     DirectRecurrencePlan, FactorizedColorContractionKind,
     RECURRENCE_COLOR_PROJECTION_CERTIFICATE_MEMBER, RECURRENCE_DIRECT_SCHEDULE_MEMBER,
     RecurrenceColorContraction, SemanticDigest, decode_recurrence_color_contraction_v3,
-    decode_recurrence_direct_plan_v2, recurrence_color_contraction_digest,
-    validate_recurrence_color_projection_certificate,
+    decode_recurrence_color_lc_kernel_v3, decode_recurrence_direct_plan_v2,
+    recurrence_color_contraction_digest, validate_recurrence_color_projection_certificate,
 };
 
 #[cfg(feature = "on-the-fly-test-support")]
@@ -235,10 +235,24 @@ pub(super) fn load_recurrence_selector_runtime(
             &common,
             loaded_plan,
         )?;
-    let contraction =
+    let mut contraction =
         load_color_contraction(artifact, evaluator_root, manifest)?.ok_or_else(|| {
             RusticolError::integrity("selector-only recurrence has no color-contraction payload")
         })?;
+    // LC from FC: the raw manifest L (FC's normalization drops it) and any LC kernel.
+    let lc_extraction = companion.lc_extraction.as_ref();
+    let lc_kernel = lc_extraction
+        .and_then(|extraction| extraction.kernel.as_ref())
+        .map(|reference| {
+            load_color_payload(artifact, evaluator_root, &manifest.key, reference, true)
+        })
+        .transpose()?;
+    let lc_form = companion_lc_form(
+        lc_extraction,
+        metadata.normalization.color_factor,
+        &mut contraction,
+        lc_kernel,
+    )?;
     let mut lane = RecurrenceSelectorOnlyRuntime::new(
         loaded_companion.runtime,
         contraction,
@@ -246,6 +260,7 @@ pub(super) fn load_recurrence_selector_runtime(
         parameter_defaults,
         parameter_projection,
         physics.helicities.len(),
+        lc_form,
     )?;
     lane.external_slot_crossings = slot_crossings;
     Ok(LoadedRecurrenceSelectorRuntime { common, lane })
@@ -607,6 +622,17 @@ pub(super) fn load_color_contraction_reference(
     process_key: &str,
     reference: &RecurrenceColorContractionReference,
 ) -> RusticolResult<RecurrenceColorContraction> {
+    load_color_payload(artifact, evaluator_root, process_key, reference, false)
+}
+
+/// One authenticated PACRCLR3 payload; `lc_kernel` selects the LC-extraction decoder.
+fn load_color_payload(
+    artifact: &VerifiedArtifact,
+    evaluator_root: &Path,
+    process_key: &str,
+    reference: &RecurrenceColorContractionReference,
+    lc_kernel: bool,
+) -> RusticolResult<RecurrenceColorContraction> {
     let relative_root = evaluator_root
         .strip_prefix(artifact.root())
         .map_err(|_| RusticolError::security("recurrence process root escapes the artifact"))?;
@@ -637,8 +663,13 @@ pub(super) fn load_color_contraction_reference(
             "recurrence color-contraction payload digest is inconsistent",
         ));
     }
-    let contraction = decode_recurrence_color_contraction_v3(&bytes)?;
+    let contraction = if lc_kernel {
+        decode_recurrence_color_lc_kernel_v3(&bytes)?
+    } else {
+        decode_recurrence_color_contraction_v3(&bytes)?
+    };
     let accuracy = match contraction.accuracy() {
+        crate::recurrence::RecurrenceColorAccuracy::Lc => "lc",
         crate::recurrence::RecurrenceColorAccuracy::Nlc => "nlc",
         crate::recurrence::RecurrenceColorAccuracy::Full => "full",
     };

@@ -4210,6 +4210,7 @@ fn validate_runtime_capabilities(
         RuntimeCapability::RecurrenceSelectorOnlyFcV1,
         RuntimeCapability::RecurrencePatternResolvedCompanionV1,
         RuntimeCapability::RecurrenceCompanionCrossingV1,
+        RuntimeCapability::RecurrenceCompanionLcKernelV1,
         RuntimeCapability::SymmetricGroupFftColorContractionV1,
         RuntimeCapability::OnTheFlyRuntimeComplexF64V1,
         RuntimeCapability::OnTheFlyContractedColorV1,

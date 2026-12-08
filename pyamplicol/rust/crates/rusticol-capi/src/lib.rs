@@ -1649,6 +1649,192 @@ pub unsafe extern "C" fn rusticol_runtime_evaluate_assignments_f64(
     })
 }
 
+/// Writes how this handle derives the leading colour from its full-colour companion:
+/// 0 not at all, 1 owner sum, 2 colour kernel (runtime feature `rusticol.companion-lc.v1`).
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live. `kind` must be writable for one `u32`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_companion_lc_kind(
+    handle: *const RusticolRuntimeHandle,
+    kind: *mut u32,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        if kind.is_null() {
+            return Err(invalid("companion LC kind is null"));
+        }
+        let value = handle.runtime.companion_lc_kind() as u32;
+        // SAFETY: Checked non-null; the caller supplies writable storage for one u32.
+        unsafe { *kind = value };
+        Ok(())
+    })
+}
+
+/// The two exact-length output slices of a `_with_lc` call; overlapping buffers are refused.
+///
+/// # Safety
+///
+/// Non-null pointers must reference their stated capacities of writable `f64` values.
+unsafe fn fc_and_lc_outputs<'a>(
+    output: *mut c_double,
+    output_capacity: size_t,
+    lc_output: *mut c_double,
+    lc_output_capacity: size_t,
+    required: usize,
+) -> AbiResult<(&'a mut [f64], &'a mut [f64])> {
+    validate_f64_output(output, output_capacity, required, "total output")?;
+    validate_f64_output(lc_output, lc_output_capacity, required, "lc output")?;
+    let (a, b) = (output as usize, lc_output as usize);
+    let bytes = required.saturating_mul(std::mem::size_of::<f64>());
+    if a < b.saturating_add(bytes) && b < a.saturating_add(bytes) {
+        return Err(invalid("total output and lc output overlap"));
+    }
+    // SAFETY: Both are non-null, hold `required` writable values and do not overlap.
+    Ok(unsafe {
+        (
+            slice::from_raw_parts_mut(output, required),
+            slice::from_raw_parts_mut(lc_output, required),
+        )
+    })
+}
+
+/// [`rusticol_runtime_evaluate_selected_f64`] with `helicity_by_point` (required) and no other
+/// selectors, plus the leading colour of the same companion pass in `lc_output`, carrying every
+/// factor `output` carries. `output` is bitwise the full-colour call's.
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_evaluate_selected_f64`]; `lc_output` must reference `lc_output_capacity`
+/// writable `f64` values that overlap neither the inputs nor `output`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_evaluate_selected_with_lc_f64(
+    handle: *mut RusticolRuntimeHandle,
+    momenta: *const c_double,
+    momentum_count: size_t,
+    point_count: size_t,
+    helicity_by_point: *const u32,
+    helicity_by_point_count: size_t,
+    output: *mut c_double,
+    output_capacity: size_t,
+    lc_output: *mut c_double,
+    lc_output_capacity: size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate all pointers and arrays.
+        let handle = unsafe { required_handle_mut(handle) }?;
+        if point_count == 0 {
+            return Err(invalid("point_count must be positive"));
+        }
+        let momenta = unsafe { read_f64_slice(momenta, momentum_count, "momenta") }?;
+        let helicity_by_point = unsafe {
+            read_optional_u32_slice(
+                helicity_by_point,
+                helicity_by_point_count,
+                point_count,
+                "helicity_by_point",
+            )
+        }?
+        .ok_or_else(|| invalid("helicity_by_point is required"))?;
+        let (output, lc_output) = unsafe {
+            fc_and_lc_outputs(output, output_capacity, lc_output, lc_output_capacity, point_count)
+        }?;
+        let momenta = handle.improved(momenta, point_count)?;
+        handle
+            .runtime
+            .evaluate_selected_with_lc_f64_into(
+                &momenta,
+                point_count,
+                helicity_by_point,
+                output,
+                lc_output,
+            )
+            .map_err(AbiError::from)
+    })
+}
+
+/// [`rusticol_runtime_evaluate_assignments_f64`] in mode 0 with `helicity_by_point` (required),
+/// plus the leading colour of each requested row in `lc_output` (see
+/// [`rusticol_runtime_evaluate_selected_with_lc_f64`]).
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_evaluate_assignments_f64`]; `lc_output` must reference
+/// `lc_output_capacity` writable `f64` values that overlap neither the inputs nor `output`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_evaluate_assignments_with_lc_f64(
+    handle: *mut RusticolRuntimeHandle,
+    momenta: *const c_double,
+    momentum_count: size_t,
+    point_count: size_t,
+    request_offsets: *const size_t,
+    request_offset_count: size_t,
+    assignment_ids: *const u32,
+    assignment_id_count: size_t,
+    helicity_by_point: *const u32,
+    helicity_by_point_count: size_t,
+    output: *mut c_double,
+    output_capacity: size_t,
+    lc_output: *mut c_double,
+    lc_output_capacity: size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate all pointers and arrays.
+        let handle = unsafe { required_handle_mut(handle) }?;
+        if point_count == 0 {
+            return Err(invalid("point_count must be positive"));
+        }
+        let momenta = unsafe { read_f64_slice(momenta, momentum_count, "momenta") }?;
+        if request_offsets.is_null() || request_offset_count != point_count + 1 {
+            return Err(invalid(
+                "request_offsets must hold point_count + 1 readable values",
+            ));
+        }
+        // SAFETY: Checked non-null with the stated count.
+        let offsets = unsafe { slice::from_raw_parts(request_offsets, request_offset_count) };
+        if assignment_ids.is_null() || assignment_id_count == 0 {
+            return Err(invalid("assignment_ids must not be empty"));
+        }
+        // SAFETY: Checked non-null with the stated count.
+        let ids = unsafe { slice::from_raw_parts(assignment_ids, assignment_id_count) };
+        let helicity_by_point = unsafe {
+            read_optional_u32_slice(
+                helicity_by_point,
+                helicity_by_point_count,
+                point_count,
+                "helicity_by_point",
+            )
+        }?
+        .ok_or_else(|| invalid("helicity_by_point is required"))?;
+        let (output, lc_output) = unsafe {
+            fc_and_lc_outputs(output, output_capacity, lc_output, lc_output_capacity, ids.len())
+        }?;
+        if kinematics_improvement::applies(handle.kinematics, handle.kinematics_binary64, true)
+            .is_some()
+            && handle.runtime.flavour_union_assignments_crossed(ids)
+        {
+            return Err(invalid(
+                "the binary64 kinematics improvement does not support crossed flavour-union assignments",
+            ));
+        }
+        let momenta = handle.improved(momenta, point_count)?;
+        handle
+            .runtime
+            .evaluate_assignments_with_lc_f64_into(
+                &momenta,
+                point_count,
+                offsets,
+                ids,
+                helicity_by_point,
+                output,
+                lc_output,
+            )
+            .map_err(AbiError::from)
+    })
+}
+
 /// Writes the number of flavour assignments of a pattern-resolved template (the template
 /// itself is assignment 0), or 0 for other processes.
 ///
@@ -2632,6 +2818,46 @@ mod tests {
     }
 
     #[test]
+    fn companion_lc_calls_reject_null_handles_and_overlapping_outputs() {
+        let mut kind = 7_u32;
+        // SAFETY: A null handle is validated before the output is written.
+        let status = unsafe { rusticol_runtime_companion_lc_kind(ptr::null(), &mut kind) };
+        assert_eq!(status, RUSTICOL_STATUS_INVALID_ARGUMENT);
+        assert_eq!(kind, 7);
+        let (momenta, helicities) = ([0.0_f64; 16], [0_u32; 1]);
+        let (mut fc, mut lc) = ([0.0_f64; 1], [0.0_f64; 1]);
+        // SAFETY: A null handle is validated before any other argument.
+        let status = unsafe {
+            rusticol_runtime_evaluate_selected_with_lc_f64(
+                ptr::null_mut(),
+                momenta.as_ptr(),
+                16,
+                1,
+                helicities.as_ptr(),
+                1,
+                fc.as_mut_ptr(),
+                1,
+                lc.as_mut_ptr(),
+                1,
+            )
+        };
+        assert_eq!(status, RUSTICOL_STATUS_INVALID_ARGUMENT);
+        let mut shared = [0.0_f64; 3];
+        let base = shared.as_mut_ptr();
+        // SAFETY: Both pointers lie in `shared`; overlapping ranges are refused unwritten.
+        let overlap = unsafe { fc_and_lc_outputs(base, 2, base.add(1), 2, 2) };
+        assert_eq!(overlap.unwrap_err().status, RUSTICOL_STATUS_INVALID_ARGUMENT);
+        // SAFETY: Disjoint one-value ranges of `shared`.
+        let Ok((a, b)) = (unsafe { fc_and_lc_outputs(base, 1, base.add(1), 1, 1) }) else {
+            panic!("disjoint outputs are accepted");
+        };
+        assert_eq!((a.len(), b.len()), (1, 1));
+        // SAFETY: Capacity is checked before any slice is formed.
+        let short = unsafe { fc_and_lc_outputs(base, 1, base.add(1), 2, 2) };
+        assert_eq!(short.unwrap_err().status, RUSTICOL_STATUS_BUFFER_TOO_SMALL);
+    }
+
+    #[test]
     fn static_c_api_advertises_all_symbolica_free_f64_capabilities() {
         let mut required = 0;
         // SAFETY: This is a zero-capacity query with writable required-size storage.
@@ -2665,6 +2891,7 @@ mod tests {
                 "eager-direct-arena-v1".to_string(),
                 "rusticol.color-contraction.symmetric-group-fft.v1".to_string(),
                 "rusticol.color.line-trace-sectors.v1".to_string(),
+                "rusticol.companion-lc.v1".to_string(),
                 "rusticol.compiled.color-contraction-walsh-c2k.v1".to_string(),
                 "rusticol.compiled.color-contraction-walsh.v1".to_string(),
                 "rusticol.compiled.color-topology-lanes.v1".to_string(),
@@ -2686,6 +2913,7 @@ mod tests {
                 "rusticol.recurrence-color.contracted.v1".to_string(),
                 "rusticol.recurrence-color.lc.v1".to_string(),
                 "rusticol.recurrence-companion-crossing.v1".to_string(),
+                "rusticol.recurrence-companion-lc-kernel.v1".to_string(),
                 "rusticol.recurrence-direct-arena.complex-f64.v1".to_string(),
                 "rusticol.recurrence-helicity-selector-companion.v2".to_string(),
                 "rusticol.recurrence-pattern-resolved-companion.v1".to_string(),

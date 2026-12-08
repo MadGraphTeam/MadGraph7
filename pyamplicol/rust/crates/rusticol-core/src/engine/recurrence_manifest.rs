@@ -5,6 +5,7 @@
 use crate::engine::{
     LINE_TRACE_COLOR_SECTORS_CAPABILITY, QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+    RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY, SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
@@ -48,6 +49,10 @@ pub(super) const RECURRENCE_SELECTOR_ONLY_LANES: &str = "helicity-selector-only"
 pub(super) const RECURRENCE_PRIMARY_SPARSE_LOCAL_COLOR_VIEW: &str =
     "primary-sparse-local-color-view-v1";
 pub(super) const RECURRENCE_COLOR_CONTRACTION_PATH: &str = "recurrence-color.bin";
+/// The selector-only companion's LC-extraction kernel (accuracy "lc").
+pub(super) const RECURRENCE_COMPANION_LC_KERNEL_PATH: &str = "color/lc_extraction.pacrclr";
+pub(super) const COMPANION_LC_OWNER_SUM_KIND: &str = "owner-sum";
+pub(super) const COMPANION_LC_COLOR_KERNEL_KIND: &str = "color-kernel";
 pub(super) const RECURRENCE_KERNEL_PACK_MANIFEST_PATH: &str = "model/eager-kernel-pack.json";
 pub(super) const RECURRENCE_KERNEL_PAYLOAD_ROOT: &str = "model/eager-kernels";
 
@@ -136,6 +141,20 @@ pub(super) struct RecurrenceHelicitySelectorCompanionManifest {
     /// (behind `rusticol.recurrence-pattern-resolved-companion.v1`).
     #[serde(default)]
     pub(super) pattern_resolution: Option<RecurrenceCompanionPatternResolution>,
+    /// LC(h) from the companion's FC planes (selector-only); absent: none.
+    #[serde(default)]
+    pub(super) lc_extraction: Option<RecurrenceCompanionLcExtraction>,
+}
+
+#[derive(Clone, Debug, Deserialize, Decode)]
+#[cfg_attr(any(feature = "python-generation-bridge", test), derive(Encode))]
+#[serde(deny_unknown_fields)]
+pub(super) struct RecurrenceCompanionLcExtraction {
+    /// `"owner-sum"` or `"color-kernel"`.
+    pub(super) kind: String,
+    /// The LC kernel payload of a `"color-kernel"` extraction.
+    #[serde(default)]
+    pub(super) kernel: Option<RecurrenceColorContractionReference>,
 }
 
 #[derive(Clone, Debug, Deserialize, Decode)]
@@ -843,6 +862,10 @@ impl RecurrenceExecutionManifest {
         let qed_order_weighted = super::is_qed_order_weighted_policy(Some(
             self.runtime_metadata.normalization.coupling_policy.as_str(),
         ));
+        let companion_lc_kernel = self
+            .helicity_selector_companion
+            .as_ref()
+            .is_some_and(RecurrenceHelicitySelectorCompanionManifest::has_lc_kernel);
         validate_capabilities(
             &self.required_runtime_capabilities,
             &self.color_accuracy,
@@ -851,6 +874,7 @@ impl RecurrenceExecutionManifest {
             selector_only,
             pattern_resolved_companion,
             qed_order_weighted,
+            companion_lc_kernel,
             "recurrence execution manifest",
         )?;
         validate_capabilities(
@@ -861,6 +885,7 @@ impl RecurrenceExecutionManifest {
             selector_only,
             pattern_resolved_companion,
             qed_order_weighted,
+            companion_lc_kernel,
             "outer recurrence process",
         )?;
         let crossing = |capabilities: &[String]| {
@@ -928,6 +953,7 @@ impl RecurrenceExecutionManifest {
             selector_only: false,
             pattern_resolved_companion,
             qed_order_weighted,
+            companion_lc_kernel,
             role: RecurrencePlanRole::Primary,
         })?;
         self.recurrence_summary.validate()?;
@@ -1039,6 +1065,7 @@ struct RecurrencePlanValidation<'a> {
     selector_only: bool,
     pattern_resolved_companion: bool,
     qed_order_weighted: bool,
+    companion_lc_kernel: bool,
     role: RecurrencePlanRole,
 }
 
@@ -1070,6 +1097,7 @@ impl RecurrencePlanSummary {
             selector_only,
             pattern_resolved_companion,
             qed_order_weighted,
+            companion_lc_kernel,
             role,
         } = validation;
         if self.kind != RECURRENCE_RUNTIME_KIND {
@@ -1113,6 +1141,7 @@ impl RecurrencePlanSummary {
             selector_only,
             pattern_resolved_companion,
             qed_order_weighted,
+            companion_lc_kernel,
             "nested recurrence plan",
         )?;
         if self.helicity_dispatch.is_some() != (role == RecurrencePlanRole::HelicitySelector) {
@@ -1248,6 +1277,7 @@ impl RecurrenceHelicitySelectorCompanionManifest {
                     .coupling_policy
                     .as_str(),
             )),
+            companion_lc_kernel: self.has_lc_kernel(),
             role: RecurrencePlanRole::HelicitySelector,
         })?;
 
@@ -1342,7 +1372,42 @@ impl RecurrenceHelicitySelectorCompanionManifest {
             inspection,
             primary_plan.is_none(),
         )?;
+        if let Some(extraction) = &self.lc_extraction {
+            extraction.validate(primary_color, primary_plan.is_none())?;
+        }
         Ok(())
+    }
+
+    pub(super) fn has_lc_kernel(&self) -> bool {
+        self.lc_extraction
+            .as_ref()
+            .is_some_and(|extraction| extraction.kernel.is_some())
+    }
+}
+
+impl RecurrenceCompanionLcExtraction {
+    fn validate(
+        &self,
+        primary: &RecurrenceColorContractionReference,
+        selector_only: bool,
+    ) -> RusticolResult<()> {
+        if !selector_only {
+            return Err(RusticolError::integrity(
+                "companion LC extraction is declared only on a selector-only companion",
+            ));
+        }
+        match (self.kind.as_str(), &self.kernel) {
+            (COMPANION_LC_OWNER_SUM_KIND, None) => Ok(()),
+            (COMPANION_LC_COLOR_KERNEL_KIND, Some(kernel)) => kernel.validate_lc_kernel(primary),
+            (COMPANION_LC_OWNER_SUM_KIND | COMPANION_LC_COLOR_KERNEL_KIND, _) => {
+                Err(RusticolError::integrity(
+                    "companion LC extraction carries a kernel exactly for kind \"color-kernel\"",
+                ))
+            }
+            (other, _) => Err(RusticolError::compatibility(format!(
+                "unsupported companion LC extraction kind {other:?}; regenerate the artifact"
+            ))),
+        }
     }
 }
 
@@ -3093,6 +3158,55 @@ impl RecurrenceColorContractionReference {
         Ok(())
     }
 
+    /// The companion's LC kernel: an "lc" symmetric-group payload over the
+    /// FC contraction's groups and channels (the loader re-checks the maps).
+    fn validate_lc_kernel(
+        &self,
+        primary: &RecurrenceColorContractionReference,
+    ) -> RusticolResult<()> {
+        if self.abi != RECURRENCE_COLOR_CONTRACTION_CODEC_ABI
+            || self.path != RECURRENCE_COMPANION_LC_KERNEL_PATH
+        {
+            return Err(RusticolError::compatibility(
+                "unsupported companion LC-kernel payload contract",
+            ));
+        }
+        let factorization = |reference: &RecurrenceColorContractionReference| {
+            reference
+                .factorization
+                .as_ref()
+                .filter(|factorization| factorization.kind == "symmetric-group-fourier")
+                .map(|factorization| (factorization.rank, factorization.coset_count))
+        };
+        if self.color_accuracy != "lc"
+            || self.storage != "convolution-kernels"
+            || !self.includes_color_factor
+            || self.component_count != 1
+            || primary.component_count != 1
+            || factorization(self).is_none()
+            || factorization(self) != factorization(primary)
+            || self.group_count != primary.group_count
+            || self.sector_count != primary.sector_count
+            || self.active_sector_count != primary.active_sector_count
+            || self.destination_count != primary.destination_count
+            || self.materialized_destination_count.is_some()
+            || self.sha256 != self.semantic_digest
+            || self.size_bytes == 0
+            || self.entry_count == 0
+            || self.logical_entry_count < self.entry_count
+        {
+            return Err(RusticolError::integrity(
+                "companion LC-kernel summary disagrees with its symmetric-group FC contraction",
+            ));
+        }
+        if let (Some(factorization), Some(provenance)) = (&self.factorization, &self.fft_provenance)
+        {
+            self.validate_fft_provenance(factorization, provenance)?;
+        }
+        parse_sha256(&self.sha256, "companion LC-kernel payload")?;
+        Ok(())
+    }
+
     fn validate_contract(&self, color_accuracy: &str) -> RusticolResult<()> {
         if self.abi != RECURRENCE_COLOR_CONTRACTION_CODEC_ABI
             || self.path != RECURRENCE_COLOR_CONTRACTION_PATH
@@ -3482,6 +3596,7 @@ pub(super) fn parse_recurrence_execution_manifest(
     Ok(manifest)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_capabilities(
     capabilities: &[String],
     color_accuracy: &str,
@@ -3490,6 +3605,7 @@ fn validate_capabilities(
     selector_only: bool,
     pattern_resolved_companion: bool,
     qed_order_weighted: bool,
+    companion_lc_kernel: bool,
     context: &str,
 ) -> RusticolResult<()> {
     let color_capability = match color_accuracy {
@@ -3523,6 +3639,10 @@ fn validate_capabilities(
     }
     if qed_order_weighted {
         expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Declared exactly beside a companion LC-kernel payload.
+    if companion_lc_kernel {
+        expected.push(RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY);
     }
     // Whether the plan holds a lines-and-traces sector is known only once the
     // plan is decoded; the loader then requires the declaration exactly when
@@ -4348,6 +4468,7 @@ pub(super) mod tests {
                 true,
                 selector_only,
                 pattern_resolved,
+                false,
                 false,
                 "test",
             )

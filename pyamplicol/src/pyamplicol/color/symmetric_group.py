@@ -355,8 +355,13 @@ def build_symmetric_group_color_contraction_plan(
     *,
     sector_owner_ids: Sequence[int] | None = None,
     min_components: int = 2,
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan:
-    """Build exact convolution kernels and a direct residual color metric."""
+    """Build exact convolution kernels and a direct residual color metric.
+
+    ``factor_accuracy="lc"`` builds the leading-colour metric on the same
+    complete NLC/full plan and orbits (the companion's LC kernel).
+    """
 
     accuracy = color_plan.color_accuracy
     descriptors = tuple(groups)
@@ -366,6 +371,7 @@ def build_symmetric_group_color_contraction_plan(
             len(descriptors),
             "symmetric-group FFT requires NLC or full color",
         )
+    _check_factor_accuracy(factor_accuracy)
     if color_plan.truncated or not color_plan.sectors:
         return _unsupported(
             accuracy,
@@ -411,6 +417,12 @@ def build_symmetric_group_color_contraction_plan(
 
     # S_0 and S_1 have no useful transform.  They are intentionally represented
     # by the established exact direct residual rather than an empty FFT payload.
+    if not partition.orbits and factor_accuracy is not None:
+        return _unsupported(
+            factor_accuracy,
+            len(descriptors),
+            "an LC factor kernel requires certified symmetric-group orbits",
+        )
     if not partition.orbits:
         from .contraction import build_color_contraction_plan
 
@@ -439,6 +451,7 @@ def build_symmetric_group_color_contraction_plan(
         component_count=len(components),
         destination_by_group=destination_by_group,
         helicity_weight=helicity_weight,
+        factor_accuracy=factor_accuracy,
     )
 
 
@@ -448,6 +461,7 @@ def build_rectangular_symmetric_group_contraction_plan(
     destination_component_ids: Sequence[int],
     *,
     sector_owner_ids: Sequence[int],
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan | None:
     """Array form of :func:`build_symmetric_group_color_contraction_plan`.
 
@@ -459,6 +473,7 @@ def build_rectangular_symmetric_group_contraction_plan(
 
     import numpy as np
 
+    _check_factor_accuracy(factor_accuracy)
     accuracy = color_plan.color_accuracy
     sectors = np.asarray(destination_sector_ids, dtype=np.int64)
     labels = np.asarray(destination_component_ids, dtype=np.int64)
@@ -535,6 +550,7 @@ def build_rectangular_symmetric_group_contraction_plan(
         component_count=component_count,
         destination_by_group=tuple(destination_by_group),
         helicity_weight=1.0,
+        factor_accuracy=factor_accuracy,
     )
 
 
@@ -545,10 +561,12 @@ def _symmetric_group_plan_from_partition(
     component_count: int,
     destination_by_group: tuple[int, ...],
     helicity_weight: float,
+    factor_accuracy: str | None = None,
 ) -> ColorContractionPlan:
     """Exact kernels, residual metric and certificates of an orbit partition."""
 
-    accuracy = color_plan.color_accuracy
+    # The orbits come from the complete plan; only the factors may be LC.
+    accuracy = factor_accuracy or color_plan.color_accuracy
     local_sector_ids = partition.ordered_sector_ids
     component_group_ids = tuple(range(len(local_sector_ids) * component_count))
     group_order = _symmetric_group_order(partition.degree)
@@ -760,6 +778,14 @@ def reconstruct_symmetric_group_dense_exact(
         )
     )
     return dense
+
+
+def _check_factor_accuracy(factor_accuracy: str | None) -> None:
+    if factor_accuracy not in {None, "lc"}:
+        raise ValueError(
+            f"symmetric-group factor accuracy override must be 'lc', got "
+            f"{factor_accuracy!r}"
+        )
 
 
 def _unsupported(accuracy: str, group_count: int, reason: str) -> ColorContractionPlan:

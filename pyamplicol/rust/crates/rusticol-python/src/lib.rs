@@ -905,6 +905,68 @@ impl Runtime {
         Ok(PyList::new(py, values)?.into_any().unbind())
     }
 
+    /// Companion LC extraction: 0 none, 1 owner sum, 2 colour kernel.
+    fn companion_lc_kind(&self) -> u32 {
+        self.runtime.companion_lc_kind() as u32
+    }
+
+    /// (full colour, leading colour) per point from one companion pass.
+    fn evaluate_with_lc(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        helicity_by_point: Vec<u32>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        let _unlock = pyamplicol::unlock();
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let mut values = vec![0.0; point_count];
+        let mut lc_values = vec![0.0; point_count];
+        self.runtime
+            .evaluate_selected_with_lc_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &helicity_by_point,
+                &mut values,
+                &mut lc_values,
+            )
+            .map_err(python_error)?;
+        let fc = PyList::new(py, values)?.into_any().unbind();
+        let lc = PyList::new(py, lc_values)?.into_any().unbind();
+        self.emit_warnings(py)?;
+        Ok((fc, lc))
+    }
+
+    /// (full colour, leading colour) per requested row (mode total) from one companion pass.
+    fn evaluate_assignments_with_lc(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        request_offsets: Vec<usize>,
+        assignment_ids: Vec<u32>,
+        helicity_by_point: Vec<u32>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        let _unlock = pyamplicol::unlock();
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let mut values = vec![0.0; assignment_ids.len()];
+        let mut lc_values = vec![0.0; assignment_ids.len()];
+        self.runtime
+            .evaluate_assignments_with_lc_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &request_offsets,
+                &assignment_ids,
+                &helicity_by_point,
+                &mut values,
+                &mut lc_values,
+            )
+            .map_err(python_error)?;
+        let fc = PyList::new(py, values)?.into_any().unbind();
+        let lc = PyList::new(py, lc_values)?.into_any().unbind();
+        Ok((fc, lc))
+    }
+
     /// Amplitude and squared coupling-order axes as compact JSON.
     fn _amplitude_orders_json(&self) -> PyResult<String> {
         let _unlock = pyamplicol::unlock();

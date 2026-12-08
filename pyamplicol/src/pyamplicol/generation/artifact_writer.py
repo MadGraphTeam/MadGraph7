@@ -74,6 +74,7 @@ from .._internal.versions import (
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_COLOR_RUNTIME_CAPABILITY,
     RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+    RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY,
     RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_BACKEND_ABI,
@@ -216,6 +217,9 @@ RECURRENCE_RUNTIME_STORAGE_ABI = "pacbin-v1"
 _RECURRENCE_RUNTIME_CONTAINER_PATH = "recurrence-runtime.pacbin"
 _RECURRENCE_DIRECT_SCHEDULE_MEMBER_PATH = "schedule/recurrence-direct-schedule-v2.bin"
 _RECURRENCE_COLOR_CONTRACTION_PATH = "recurrence-color.bin"
+# The companion's LC-extraction kernel (second PACRCLR3 payload, accuracy lc).
+RECURRENCE_COMPANION_LC_KERNEL_PATH = "color/lc_extraction.pacrclr"
+RECURRENCE_COMPANION_LC_EXTRACTION_KINDS = frozenset({"owner-sum", "color-kernel"})
 _RECURRENCE_SCHEDULE_SHARING_EXTENSION = "recurrence_schedule_sharing"
 _RECURRENCE_HELICITY_SELECTOR_SCHEDULE_ROOT = "recurrence/schedules"
 _RECURRENCE_HELICITY_SELECTOR_BINDING_PATH = "helicity-selector-binding.bin"
@@ -434,6 +438,11 @@ class RecurrenceHelicitySelectorPlanArtifact:
     generation_profile: Mapping[str, object] | None = None
     # Flavour-union template: {"pattern_count", "pairing_catalog_sha256"}.
     pattern_resolution: Mapping[str, object] | None = None
+    # Selector-only LC(h) from the FC planes: {"kind": "owner-sum"|"color-kernel"}.
+    lc_extraction: Mapping[str, object] | None = None
+    # The colour-kernel form's M_LC payload and its bounded summary.
+    lc_kernel_payload: bytes | None = None
+    lc_kernel_summary: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2302,6 +2311,17 @@ def _write_process_payloads(
             )
         companion_binding = None
         companion = process.helicity_selector_companion
+        lc_kernel_record = None
+        if (
+            isinstance(companion, RecurrenceHelicitySelectorPlanArtifact)
+            and companion.lc_kernel_payload is not None
+        ):
+            lc_kernel_record = evaluator_payloads.add_bytes(
+                f"{prefix}/{RECURRENCE_COMPANION_LC_KERNEL_PATH}",
+                companion.lc_kernel_payload,
+                process_id=process.process_id,
+                media_type="application/octet-stream",
+            )
         if isinstance(companion, RecurrenceHelicitySelectorPlanArtifact):
             if process.color_accuracy not in {"nlc", "full"}:
                 raise ValueError(
@@ -2348,6 +2368,7 @@ def _write_process_payloads(
                 binding=primary_binding,
                 color_contraction_record=color_contraction_record,
                 companion_binding=companion_binding,
+                lc_kernel_record=lc_kernel_record,
             ),
             role="evaluator-manifest",
             media_type="application/json",
@@ -2860,6 +2881,7 @@ def _recurrence_helicity_selector_companion_v2_manifest(
     companion: RecurrenceHelicitySelectorPlanArtifact,
     *,
     binding: Mapping[str, object],
+    lc_kernel_record: PayloadRecord | None = None,
 ) -> dict[str, object]:
     """Describe one pre-lowered, runtime-helicity-dispatched selector plan."""
 
@@ -3141,7 +3163,90 @@ def _recurrence_helicity_selector_companion_v2_manifest(
                 "recurrence companion pairing catalogue SHA-256",
             ),
         }
+    # Written only when declared, so other companions keep their bytes.
+    lc_extraction = _recurrence_companion_lc_extraction(
+        process, companion, lc_kernel_record
+    )
+    if lc_extraction is not None:
+        manifest["lc_extraction"] = lc_extraction
     return manifest
+
+
+def _recurrence_companion_lc_extraction(
+    process: RecurrenceProcessArtifact,
+    companion: RecurrenceHelicitySelectorPlanArtifact,
+    lc_kernel_record: PayloadRecord | None,
+) -> dict[str, object] | None:
+    """The companion's ``lc_extraction`` block, with its M_LC reference if any."""
+
+    declared = companion.lc_extraction
+    has_kernel = (
+        companion.lc_kernel_payload is not None
+        or companion.lc_kernel_summary is not None
+        or lc_kernel_record is not None
+    )
+    if declared is None:
+        if has_kernel:
+            raise ValueError("recurrence companion LC kernel has no lc_extraction")
+        return None
+    kind = dict(declared).get("kind")
+    if (
+        set(declared) != {"kind"}
+        or kind not in RECURRENCE_COMPANION_LC_EXTRACTION_KINDS
+    ):
+        raise ValueError(f"unknown recurrence companion lc_extraction {declared!r}")
+    if not process.selector_only:
+        raise ValueError("recurrence companion lc_extraction requires selector-only")
+    if kind == "owner-sum":
+        if has_kernel:
+            raise ValueError("owner-sum lc_extraction carries a colour kernel")
+        return {"kind": "owner-sum"}
+    summary = _deep_plain(companion.lc_kernel_summary)
+    primary = _deep_plain(process.color_contraction_summary)
+    if (
+        companion.lc_kernel_payload is None
+        or lc_kernel_record is None
+        or not isinstance(summary, dict)
+        or not isinstance(primary, dict)
+    ):
+        raise ValueError("colour-kernel lc_extraction is missing its payload")
+    _validate_symmetric_group_fft_provenance(
+        summary, context="recurrence companion LC kernel"
+    )
+    # Same reducer, orbits and owner domain as the FC kernel; only the factors differ.
+    if (
+        summary.get("abi") != primary.get("abi")
+        or summary.get("color_accuracy") != "lc"
+        or summary.get("includes_color_factor") is not True
+        or summary.get("storage") != "convolution-kernels"
+        or primary.get("storage") != "convolution-kernels"
+        or any(
+            summary.get(name) != primary.get(name)
+            for name in (
+                "group_count",
+                "sector_count",
+                "active_sector_count",
+                "component_count",
+                "destination_count",
+                "entry_count",
+                "logical_entry_count",
+                "factorization",
+                "fft_provenance",
+            )
+        )
+    ):
+        raise ValueError(
+            "recurrence companion LC kernel disagrees with the FC colour kernel"
+        )
+    return {
+        "kind": "color-kernel",
+        "kernel": {
+            **summary,
+            "path": RECURRENCE_COMPANION_LC_KERNEL_PATH,
+            "size_bytes": lc_kernel_record.size_bytes,
+            "sha256": lc_kernel_record.sha256,
+        },
+    }
 
 
 def recurrence_pattern_pairs_sha256(
@@ -3258,6 +3363,7 @@ def _bounded_recurrence_execution_summary(
     binding: Mapping[str, object] | None,
     color_contraction_record: PayloadRecord | None,
     companion_binding: Mapping[str, object] | None = None,
+    lc_kernel_record: PayloadRecord | None = None,
 ) -> bytes:
     # A refusal of the manifest itself surfaces with its own message; only the
     # JSON encoding is reported as such.
@@ -3267,6 +3373,7 @@ def _bounded_recurrence_execution_summary(
         binding=binding,
         color_contraction_record=color_contraction_record,
         companion_binding=companion_binding,
+        lc_kernel_record=lc_kernel_record,
     )
     try:
         content = (
@@ -3293,6 +3400,7 @@ def _recurrence_execution_manifest(
     binding: Mapping[str, object] | None,
     color_contraction_record: PayloadRecord | None,
     companion_binding: Mapping[str, object] | None = None,
+    lc_kernel_record: PayloadRecord | None = None,
 ) -> dict[str, object]:
     primary_process_digest = _canonical_sha256(
         process.process_digest,
@@ -3328,6 +3436,7 @@ def _recurrence_execution_manifest(
         capabilities=capabilities,
         color_contraction_record=color_contraction_record,
         companion_binding=companion_binding,
+        lc_kernel_record=lc_kernel_record,
     )
 
 
@@ -3402,6 +3511,7 @@ def _recurrence_execution_manifest_with_plan(
     capabilities: list[str],
     color_contraction_record: PayloadRecord | None,
     companion_binding: Mapping[str, object] | None,
+    lc_kernel_record: PayloadRecord | None = None,
 ) -> dict[str, object]:
     runtime_metadata = _deep_plain(process.runtime_metadata)
     if not isinstance(runtime_metadata, dict):
@@ -3442,6 +3552,7 @@ def _recurrence_execution_manifest_with_plan(
             process,
             companion,
             binding=companion_binding,
+            lc_kernel_record=lc_kernel_record,
         )
     else:  # pragma: no cover - dataclass typing guards ordinary construction
         raise TypeError(
@@ -6155,6 +6266,11 @@ def _recurrence_process_runtime_capabilities(
             f"recurrence process {process.process_id!r} has crossed members but no "
             "pattern-resolved companion"
         )
+    if (
+        isinstance(companion, RecurrenceHelicitySelectorPlanArtifact)
+        and companion.lc_kernel_payload is not None
+    ):
+        capabilities.add(RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY)
     if _uses_symmetric_group_fft_color_contraction(process):
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     if _process_is_qed_order_weighted(process):

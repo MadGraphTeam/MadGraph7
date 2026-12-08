@@ -198,6 +198,13 @@ pub const RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY: &str =
 /// (full-colour crossing); optional beside that companion only.
 pub const RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY: &str =
     "rusticol.recurrence-companion-crossing.v1";
+/// A selector-only companion's LC-extraction kernel payload (colour-kernel
+/// LC from FC); declared exactly beside that payload.
+pub const RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-companion-lc-kernel.v1";
+/// Runtime feature (not an artifact requirement): FC and LC(h) from one
+/// companion pass (`NativeRuntime::evaluate_selected_with_lc_f64_into`).
+pub const COMPANION_LC_RUNTIME_CAPABILITY: &str = "rusticol.companion-lc.v1";
 pub const ON_THE_FLY_RUNTIME_CAPABILITY: &str = "rusticol.on-the-fly.complex-f64.v1";
 pub const ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY: &str =
     "rusticol.on-the-fly.contracted-color.v1";
@@ -313,6 +320,7 @@ pub enum RuntimeCapability {
     RecurrenceSelectorOnlyFcV1,
     RecurrencePatternResolvedCompanionV1,
     RecurrenceCompanionCrossingV1,
+    RecurrenceCompanionLcKernelV1,
     SymmetricGroupFftColorContractionV1,
     OnTheFlyRuntimeComplexF64V1,
     OnTheFlyContractedColorV1,
@@ -359,6 +367,9 @@ impl RuntimeCapability {
                 RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
             }
             Self::RecurrenceCompanionCrossingV1 => RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+            Self::RecurrenceCompanionLcKernelV1 => {
+                RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY
+            }
             Self::SymmetricGroupFftColorContractionV1 => {
                 SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
             }
@@ -431,6 +442,10 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        COMPANION_LC_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         ON_THE_FLY_RUNTIME_CAPABILITY,
@@ -497,6 +512,8 @@ fn runtime_capability_is_supported(capability: &str) -> bool {
         | RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY
         | RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
         | RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
+        | RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY
+        | COMPANION_LC_RUNTIME_CAPABILITY
         | SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
         | ON_THE_FLY_RUNTIME_CAPABILITY
         | ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY
@@ -5116,6 +5133,16 @@ impl NativeUnionRelabelling {
         }
         Ok(())
     }
+}
+
+/// How a handle's selector-only companion yields LC(h) beside FC
+/// ([`NativeRuntime::companion_lc_kind`]); the C ABI reports the discriminant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum CompanionLcKind {
+    None = 0,
+    OwnerSum = 1,
+    ColorKernel = 2,
 }
 
 /// Output axes of `evaluate_assignments`: one row per (point, requested assignment).

@@ -26,6 +26,8 @@ _VERSION = 3
 _STORAGE_EXPANDED = 1
 _STORAGE_REPEATED = 2
 _STORAGE_CONVOLUTION_KERNELS = 3
+# LC is only the companion's LC-extraction kernel (a separate decode path).
+_ACCURACY_LC = 0
 _ACCURACY_NLC = 1
 _ACCURACY_FULL = 2
 _FACTOR_NONE = 0
@@ -63,7 +65,7 @@ def encode_recurrence_color_contraction(
     exact_coefficients: Sequence[ExactComplexRationalV1],
     destination_count: int,
 ) -> bytes:
-    """Encode one supported NLC/full color-contraction plan.
+    """Encode one supported NLC/full (or LC-extraction kernel) contraction plan.
 
     The caller owns payload hashing and container authentication. The codec
     deliberately preserves raw weights and symmetry factors as distinct f64
@@ -118,6 +120,13 @@ def encode_recurrence_color_contraction(
             "a supported color-contraction plan cannot carry a failure reason"
         )
     accuracy = _encode_accuracy(plan.color_accuracy)
+    if accuracy == _ACCURACY_LC and (
+        plan.symmetric_group_block is None or not plan.includes_color_factor
+    ):
+        raise RecurrenceColorCodecError(
+            "an LC color payload must be a symmetric-group kernel with its "
+            "color factor"
+        )
     group_count = _checked_u32("group_count", plan.group_count)
     if group_count == 0:
         raise RecurrenceColorCodecError("group_count must be positive")
@@ -426,12 +435,14 @@ def encode_recurrence_color_contraction(
 
 
 def _encode_accuracy(value: str) -> int:
+    if value == "lc":
+        return _ACCURACY_LC
     if value == "nlc":
         return _ACCURACY_NLC
     if value == "full":
         return _ACCURACY_FULL
     raise RecurrenceColorCodecError(
-        f"recurrence color payload requires nlc or full accuracy, got {value!r}"
+        f"recurrence color payload requires lc, nlc or full accuracy, got {value!r}"
     )
 
 

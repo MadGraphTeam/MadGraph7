@@ -35,6 +35,8 @@ class ProviderScalars:
     reference_artifact_id: str | None
     target_artifact_id: str | None
     supports_alpha_s: bool
+    # the target's leading colour certified equal to the reference's (LC from FC)
+    lc_from_fc_certified: bool = False
 
 
 @dataclass(frozen=True)
@@ -152,6 +154,7 @@ ENDIAN_TAG = 0x01020304
 NULL = 0xFFFFFFFF
 FLAG_ALPHA_S = 1
 FLAG_SWITCH = 2
+FLAG_LC_FROM_FC = 4
 # parton density columns: PDG id + 6
 PDF_COLUMNS = 13
 
@@ -308,7 +311,11 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
         return b"".join(pack(*row) for row in rows)
 
     switch = tables.switch
-    flags = (FLAG_ALPHA_S if p.supports_alpha_s else 0) | (FLAG_SWITCH if switch else 0)
+    flags = (
+        (FLAG_ALPHA_S if p.supports_alpha_s else 0)
+        | (FLAG_SWITCH if switch else 0)
+        | (FLAG_LC_FROM_FC if p.lc_from_fc_certified else 0)
+    )
     provider = (
         n,
         p.exported_helicity_count,
@@ -665,6 +672,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
         text(s_ref_id),
         text(s_tgt_id),
         bool(flags & FLAG_ALPHA_S),
+        bool(flags & FLAG_LC_FROM_FC),
     )
     if r.count(b"PROC") != n_ref + n_tgt:
         raise ValueError("reweight data: process count mismatch")
