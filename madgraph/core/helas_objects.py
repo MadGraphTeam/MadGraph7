@@ -136,6 +136,15 @@ class IdentifyMETag(diagram_generation.DiagramTag):
                 # every process that was never told anything, so ordinary
                 # flavor combination is untouched.
                 getattr(process, '_excluded_flavors', ()),
+                # The Fock states of the bound states (Process.onium_signature):
+                # two Fock states of one quark pair (etac(1|1S01), etac(1|1S08))
+                # have the same diagrams of constituents, and the born and loop
+                # diagram legs of a LoopAmplitude (and the base amplitude of a
+                # decay chain) carry no onium for link_from_leg to see. Merged,
+                # the matrix element would compute every Fock state with the
+                # projector of the first. Empty without bound states (also
+                # with decay chains), so other processes are tagged as before.
+                repr(process.onium_signature()),
                 perms,
                 sorted_tags]
 
@@ -4326,6 +4335,12 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                            other['identical_particle_factor'] or \
                self['diagrams'] != other['diagrams']:
             return False
+        # the Fock states of the bound states, as in IdentifyMETag.create_tag:
+        # HelasWavefunction.__eq__ does not compare the onium of a leg
+        if self['processes'] and other['processes'] and \
+               self['processes'][0].onium_signature() != \
+                                    other['processes'][0].onium_signature():
+            return False
         return True
 
     def __ne__(self, other):
@@ -8284,17 +8299,19 @@ class HelasDecayChainProcess(base_objects.PhysicsObject):
                     # duplicate chain combinations, e.g. (a>bc, a>de) and
                     # (a>de, a>bc)                    
                     pols = fs_pols_dict[fs_id]
-                    # Remove double counting between final states
-                    if sorted([(p.get('processes')[0], str(pols[i])) for i,p in enumerate(prod)],
-                              key=lambda x: x[0].list_for_sort()) \
-                              in red_decay_chains:
+                    # Remove double counting between final states. The Fock
+                    # states of one quark pair (z > Jpsi a, z > etac a) have
+                    # one list_for_sort: the key also holds their bound states,
+                    # so that both orders sort alike (Process.__eq__ sees them)
+                    combination = sorted(
+                        [(p.get('processes')[0], str(pols[i])) for i,p in enumerate(prod)],
+                        key=lambda x: (x[0].list_for_sort(),
+                                       repr(x[0].onium_signature())))
+                    if combination in red_decay_chains:
                         continue
 
                     # Store already used combinations
-                    red_decay_chains.append(\
-                        sorted([(p.get('processes')[0], str(pols[i])) for i,p in enumerate(prod)],
-                        key=lambda x: x[0].list_for_sort())
-                        )      
+                    red_decay_chains.append(combination)
                     # Add the decays to the list
                     decay_list.append(list(zip(fs_numbers[fs_id], prod)))
                 decay_lists.append(decay_list)

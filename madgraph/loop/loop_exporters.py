@@ -623,17 +623,13 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         pwave = getattr(self, 'onia_pwave_processes', [])
         if any(pwave):
             if not all(pwave):
-                raise loop_onia.OniaLoopError(
-                    'A process with a P-wave bound state must be output alone (or '
-                    'with other P-wave processes): its HELAS library is in dual numbers.')
+                raise loop_onia.OniaLoopError(loop_onia.PWAVE_MIX_ERROR)
             loop_dual = True
             # the dual numbers of the library have one direction per P-wave
             # state: all the processes of the output must have the same number
             counts = getattr(self, 'onia_npwave', set()) or {1}
             if len(counts) > 1:
-                raise loop_onia.OniaLoopError(
-                    'Processes with one and with two P-wave bound states must be '
-                    'output separately: their HELAS libraries differ.')
+                raise loop_onia.OniaLoopError(loop_onia.NPWAVE_MIX_ERROR)
             return super(LoopProcessExporterFortranSA, self).write_aloha_library(
                 model, wanted_lorentz, npwave=npwave, gauge=gauge, loop_dual=loop_dual,
                 loop_npwave=max(counts), loop_ep=bool(getattr(self, 'onia_ep_dirs', {})))

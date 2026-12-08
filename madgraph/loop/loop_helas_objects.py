@@ -759,6 +759,12 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
         if self['diagrams'] != other['diagrams']:
             return False
 
+        # the Fock states of the bound states, as in IdentifyMETag.create_tag:
+        # HelasWavefunction.__eq__ does not compare the onium of a leg
+        if self['processes'][0].onium_signature() != \
+                                        other['processes'][0].onium_signature():
+            return False
+
         return True
 
         # return super(LoopHelasMatrixElement,self).__eq__(other)

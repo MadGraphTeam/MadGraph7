@@ -240,6 +240,37 @@ ANNOUNCEMENT:
        the free constituent quarks (g g > c c~ c c~): the processes re-added one by one
        from ProcessDefinition.__iter__ lost the bound states. When none of them is
        generated, the error of the last one is shown (it was a RuntimeError).
+   HS: Bug fix (from onia_fks): a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
+       restrictions of the line only in its last combination of Fock states: the others
+       were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
+       orders turned into amplitude orders and the bracket dropped (e.g. e+ e- > Bc+
+       Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]: three of the four combinations without
+       '/ z t t~' and without the bracket). Each combination now keeps all
+       the line had besides its particles, the options of add process (--optimize, ...)
+       included (not --gauge=, which holds for the whole line). A decay chain, an
+       interference line and 'check' cannot be re-added combination by combination: there a
+       bare label with more than one combination is an error that spells out the explicit
+       Fock states to use. Explicit Fock states now work in decay chains (e+ e- > Jpsi(1|3S11)
+       z, z > mu+ mu-); 'check' refuses a bound state in a decay chain, and [amplicol] refuses
+       bound states. The combinations of a line make one range of amplitudes for the automatic
+       choice of the gauge, and a refused --gauge=FD line leaves nothing behind.
+   HS: Bug fix: the Fock states of one quark pair are distinct processes and matrix elements
+       (Process.onium_signature; list_for_sort sees only the constituent ids). With the fix
+       above alone, LoopInterface.do_add would keep only the first Fock state of a bare label
+       in the MadLoop modes, the others dropped as 'Already in processes' (g g > Jpsi g
+       [virt=QCD]: 1 of 6; g g > etac g QCD=3 [virt=QCD]: 1 of 4). IdentifyMETag and the
+       equality of (loop) matrix elements see the bound states too: the diagram legs of a loop
+       amplitude, and of the base amplitude of a decay chain, carry none, so the Fock states
+       would be one matrix element computed with the projector of the first. In decay chains,
+       which decay makes which bound state is part of the process: e+ e- > z h, z > Jpsi a,
+       h > etac a and the same with Jpsi and etac swapped were one matrix element; the decays
+       of identical particles into Fock states of one quark pair (e+ e- > z z z, z > Jpsi a,
+       z > etac a) are one process per combination, not one per order. A bare label that mixes
+       S and P waves (etac, Jpsi) needs two standalone outputs (the P-wave HELAS library is in
+       dual numbers): output refuses the mix before it writes any P directory, and says so.
+       The B_c warning is keyed by kind (pair or mixed), so a bare B_c pair warns once per
+       command; process definitions print their bound states (error messages named the free
+       constituent quarks).
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session

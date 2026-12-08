@@ -7821,13 +7821,17 @@ This implies that with decay chains:
         message = loop_onia.unequal_mass_onia_warning(legs, self._curr_model,
                                                       loop_option)
         if message:
-            # once per command: LoopInterface.do_add re-adds each process of a
-            # multiparticle definition (p p > Bc+ Bc-), which would repeat it
+            # once per command and kind (two unequal-mass states, or one with
+            # an equal-mass one): LoopInterface.do_add re-adds each process of
+            # a multiparticle definition (p p > Bc+ Bc-), and a bare label
+            # (Bc+ Bc-) each combination of Fock states with its own names
+            key = 'unequal-mass bound states: %s' % (
+                'pair' if 'expected to be unstable' in message else 'mixed')
             seen = getattr(self, '_onia_warnings_seen', None)
-            if seen is None or message not in seen:
+            if seen is None or key not in seen:
                 logger.warning(message)
             if seen is not None:
-                seen.add(message)
+                seen.add(key)
 
     def zero_onium_constituent_widths(self, matrix_elements):
         """zerowidth_external for the one-loop matrix elements with bound
@@ -7991,13 +7995,13 @@ This implies that with decay chains:
         """Extract a process definition from a string. Returns
         a ProcessDefinition.
 
-        The bound-state warnings (validate_loop_onia, the FKS branch below)
-        share one set of the warnings given, self._onia_warnings_seen, for the
-        whole call (unless an outer command holds one), also when a bare onium
-        label is expanded into its Fock states, each re-added through do_add.
-        The FKS branch keys it by kind, so it warns once per call;
-        validate_loop_onia keys it by the message, which names the Fock
-        states, so it warns once per combination."""
+        The bound-state warnings (validate_loop_onia, the FKS branch of
+        _extract_process) share one set of the warnings given,
+        self._onia_warnings_seen, for the whole call (unless an outer command,
+        such as LoopInterface.do_add, holds one), also when a bare onium label
+        is expanded into its Fock states, each re-added through do_add. Both
+        key it by kind (an unequal-mass pair, or a mixed one; the FKS keys are
+        apart from validate_loop_onia's), so each kind warns once per command."""
         # the parentheses of explicit Fock states, masked by
         # extract_decay_chain_process
         line = line.replace('\x01', '(').replace('\x02', ')')
