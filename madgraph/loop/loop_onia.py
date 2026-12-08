@@ -61,80 +61,13 @@ class OniaLoopError(MadGraph5Error):
     """A loop process with bound states outside of what MadLoop supports."""
 
 
-# The NLO modes with a one-loop virtual: [virt=], [sqrvirt=] (also the
-# loop-induced [noborn=], validated as 'sqrvirt') and the FKS [QCD] ('all');
-# not [real=] or [LOonly=]
-VIRTUAL_LOOP_OPTIONS = ('virt', 'sqrvirt', 'noborn', 'all')
-
-
 def unequal_mass_onia_warning(legs, model, loop_option):
-    """The warning of a process with a one-loop virtual (loop_option in
-    VIRTUAL_LOOP_OPTIONS) and two or more bound states of which one has
-    constituents of unequal masses (B_c), or None. legs: the constituent legs,
-    each with its 'onium'.
-
-    The pinned TIRust refuses part of the loop integrals of two unequal-mass
-    bound states, e.g. g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD] or
-    e+ e- > Bc+ Bc-: a loop holding the threshold relations of both states,
-    which with m1 != m2 hold only to the rounding of the inputs, and the
-    exactly dependent momenta of p_c + p_cbar taken across the two states
-    (docs/benchmarkfolder/research/tirust_qp_repro). The virtual is unstable (MadLoop
-    return code 4xx, wrong poles). One unequal-mass bound state alone is
-    served, and so are pairs of equal-mass states (Jpsi Jpsi); one
-    unequal-mass and one equal-mass state is untested. Not a refusal: remove
-    this warning when the pin serves these points."""
-    if loop_option not in VIRTUAL_LOOP_OPTIONS:
-        return None
-    pdict = model.get('particle_dict')
-    states = {}
-    for leg in legs:
-        onium = leg.get('onium')
-        if not onium:
-            continue
-        pdg = leg.get('ids')[0] if 'ids' in leg else leg.get('id')
-        states.setdefault(onium.get('index'), (onium, []))[1].append(pdict[pdg])
-
-    def value(name):
-        try:
-            return model.get_parameter(name).value
-        except Exception:
-            return None
-
-    def unequal(parts):
-        names = set(part.get('mass') for part in parts)
-        if len(names) < 2:
-            return False
-        values = set(value(name) for name in names)
-        return None in values or len(values) > 1
-    unequal_states = [onium.get('name') for onium, parts in states.values()
-                      if unequal(parts)]
-    if len(states) < 2 or not unequal_states:
-        return None
-    try:
-        from madgraph.various.tirust_install import UPSTREAM_REVISION
-        pin = 'TIRust %s (the pinned revision)' % UPSTREAM_REVISION[:7]
-    except Exception:
-        pin = 'the pinned TIRust'
-    others = [onium.get('name') for onium, _ in states.values()
-              if onium.get('name') not in unequal_states]
-    names = ', '.join(unequal_states) + (
-        '; with the equal-mass %s' % ', '.join(others) if others else '')
-    if len(unequal_states) >= 2:
-        expect = ("%s refuses part of their loop integrals (the threshold "
-                  "relations of both states hold only to rounding when m1 != m2), "
-                  "so the one-loop virtual is expected to be unstable (MadLoop "
-                  "return code 4xx, wrong poles)" % pin)
-    else:
-        expect = ("this combination of an unequal-mass and an equal-mass bound "
-                  "state is untested; two unequal-mass bound states are refused "
-                  "in part by %s, so the one-loop virtual may be unstable" % pin)
-    fks = (" In an FKS output ([QCD]) the pole check at launch %s stop the run."
-           % ('will' if len(unequal_states) >= 2 else 'may')
-           if loop_option == 'all' else '')
-    return ("The process has bound states with constituents of unequal masses "
-            "(%s): %s.%s A TIRust fix is in progress; until it is pinned, check "
-            "the virtual (check_sa, check_poles) before using it."
-            % (names, expect, fks))
+    """Deprecated, always None. Until the TIRust pin e4f03f1 this was the
+    warning about two bound states with constituents of unequal masses
+    (B_c pairs) in a process with a one-loop virtual; the pin serves them.
+    Kept only because the FKS branch of onia_fks's _extract_process still
+    calls it: remove it once that call is gone."""
+    return None
 
 
 def has_onia(matrix_element):

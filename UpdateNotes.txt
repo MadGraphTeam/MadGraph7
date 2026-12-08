@@ -24,16 +24,12 @@ ANNOUNCEMENT:
        states (it computed the open heavy quarks). The combinations of a line make one range
        of amplitudes for the automatic choice of the gauge (one per combination switched it
        off for the session), and a refused --gauge=FD line leaves nothing behind (process
-       definitions, P waves). The FKS warning about unequal-mass bound states is given once per
-       extract_process ('check' included), not once per combination.
-   HS: fixed-order NLO with bound states: 'generate ... [QCD]' gives MadLoop's warning about
-       two bound states with constituents of unequal masses (loop_onia.
-       unequal_mass_onia_warning) when MadLoop computes the virtual (a loop model, at most two
-       P waves), e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD] in loop_sm_onia: the pinned TIRust
-       refuses part of their loop integrals, so the pole check at launch stops the run. A
-       warning only, given once per generate or add process (e+ e- > Bc+ Bc- [QCD] expands
-       into 16 combinations of Fock states); nothing for [real=QCD], [LOonly=QCD], or the
-       built-in or user virtual.
+       definitions, P waves).
+   HS: fixed-order NLO with bound states: two bound states with constituents of unequal
+       masses (B_c pairs, e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD] in loop_sm_onia) take
+       MadLoop's virtual on the TIRust pin e4f03f1 (see the MadLoop entry below). The warning
+       that 'generate ... [QCD]' gave for them while the earlier pin refused part of their
+       loop integrals is removed.
    HS: onia_decay's linked decay LDMEs (merged 2026-12-04) also hold at NLO: in NLO (FKS)
        decays of colour-singlet quarkonia (e.g. etac(1|1S01) > g g [QCD], chic0(1|3P01) > g g
        [QCD], etac(1|1S01) > a a [LOonly=QCD]) the decay LDME without an entry in Block
@@ -122,15 +118,16 @@ ANNOUNCEMENT:
        tripled line and two doubled lines, in double and quadruple precision.
        ONIA_IR_POLES adds the P -> S terms of each state and the dipole-dipole exchange of
        He, Kniehl and Wang (arXiv:1809.07993); ONIA_NRQCD_CT is its MS-bar NRQCD
-       counterterm (options below). The TIRust pin 6ba4b53 serves e+ e- > chic0 hc,
+       counterterm (options below). The TIRust pin serves e+ e- > chic0 hc,
        g g > chic0 chic0 and u u~ > chic0 Jpsi(1|3P08); processes with a jet need the
-       rank-7 pentagons of TIRust PR #71, which MadGraph's bridge does not serve yet.
+       rank-7 pentagons of TIRust PR #71, which the bridge serves since the pin e4f03f1
+       (bridge v16).
    HS: MadLoop: #PWaveExtendedPrecision in MadLoopParams.dat (default .FALSE.) runs the
        double-precision passes of an output with one P-wave bound state in 80-bit extended
        precision (SELECTED_REAL_KIND(18); binary128 where there is no x87 format), with
        code that madgraph/loop/onia_ep.py derives from the quadruple-precision code. It
-       needs a TIRust installation with extended inputs (raised_power_extended_inputs, not
-       yet in MadGraph's bridge); otherwise the switch is ignored with a warning.
+       needs a TIRust installation with extended inputs (raised_power_extended_inputs, in
+       the bridge since the pin e4f03f1); otherwise the switch is ignored with a warning.
    HS: MadLoop: outputs with bound states put a loop invariant of two massive lines that lies
        within the rounding of its momentum components of its threshold (m_i+m_j)^2 exactly on
        it before a double-precision TIRust call (TIRUST_SNAP_THRESHOLDS): the heavy-quark
@@ -232,11 +229,27 @@ ANNOUNCEMENT:
    HS: Bug fix: zerowidth_external is decided at each output. A 'set zerowidth_external
        False' between two outputs of one generation kept the zero widths of the first
        output in the tree-level matrix elements of the second.
-   HS: MadLoop, bound states: 'generate' warns about two bound states with constituents
-       of unequal masses (B_c pairs) in a process with a one-loop virtual: the pinned
-       TIRust refuses part of their loop integrals, so the virtual is unstable. A warning
-       only, to be removed when the pin serves them (loop_onia.unequal_mass_onia_warning).
-       It is given once per generate or add process, also for a multiparticle label.
+   HS: MadLoop, bound states: TIRust pinned at e4f03f1 (TIRust main; the vendor pin of the
+       open MadGraph7 PR #557) with the bridge v16 of the MadLoop+TIRust interface session.
+       It serves the loop integrals of two bound states with constituents of unequal masses
+       (B_c pairs, e.g. g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD]), which the earlier pin
+       6ba4b53 refused in part, so their virtual was unstable (return code 4xx, wrong
+       poles). The warning that 'generate' gave for them in the meantime is removed
+       (loop_onia.unequal_mass_onia_warning stays as a no-op for onia_fks's FKS branch).
+       The bridge v16 also serves loops of up to seven propagators and rank 7 (TIRust PR
+       #71: two P waves with a jet), but MadLoop's DETECT_TIRUST still admits N, rank <= 6,
+       so it does not use them yet. It returns the low words of raised-power results and
+       takes extended (hi + lo) inputs, so outputs with one P-wave bound state now carry
+       the code of #PWaveExtendedPrecision (off by default).
+       Known issue on this pin: with #PWaveExtendedPrecision off, TIRust e4f03f1 refuses
+       most points of one P-wave bound state with a jet at high energy, in double and in
+       quadruple precision (u u~ > chic0(1|3P01) g at 1 TeV: 1154 of 2000 points unstable;
+       20 GeV is not affected). With the switch on, the 24 points checked at 1 TeV are
+       all served. Reported to TIRust; switch it on for these processes until the fix.
+   HS: Bug fix: on a TIRust installation with extended inputs (the pin e4f03f1), an output
+       with one P-wave bound state did not compile: the module of its dual arrays (PW_DUAL
+       in polynomial.f) declared the EP arrays of #PWaveExtendedPrecision with the kind EPK
+       without using the module that defines it (EP_PRECISION).
    HS: Bug fix: in the MadLoop modes [virt=] and [sqrvirt=] a multiparticle
        label with bound states (p p > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]) generated
        the free constituent quarks (g g > c c~ c c~): the processes re-added one by one
@@ -256,8 +269,7 @@ ANNOUNCEMENT:
        z > etac a) are one process per combination, not one per order. A bare label that mixes
        S and P waves (etac, Jpsi) needs two standalone outputs (the P-wave HELAS library is in
        dual numbers): output refuses the mix before it writes any P directory, and says so.
-       The B_c warning is keyed by kind (pair or mixed), so a bare B_c pair warns once per
-       command; process definitions print their bound states (error messages named the free
+       Process definitions print their bound states (error messages named the free
        constituent quarks).
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them

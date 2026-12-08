@@ -57,16 +57,18 @@ time, tree-level outputs included. Charm and bottom have zero width in
 
 Two bound states with constituents of unequal masses in one process with a
 virtual (B_c pairs: `g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD]`,
-`e+ e- > Bc+ Bc-`) are not served yet: the pinned TIRust refuses part of their
-loop integrals (a loop with the threshold relations of both states, which
-for m1 != m2 hold only to the rounding of the inputs, and the exactly
-dependent momenta of p_c + p_cbar taken across the two states), so the
-virtual is unstable (return code 4xx, wrong poles). `generate` warns
-(`loop_onia.unequal_mass_onia_warning`), once per `generate` or `add process`
-(`check` may repeat it), and goes on. One unequal-mass bound
-state alone (`e+ e- > Bc+ b c~`) and pairs of equal-mass states
-(`g g > Jpsi Jpsi`) are served; an unequal-mass state with an equal-mass one
-is untested. The reproducer is `docs/benchmarkfolder/research/tirust_qp_repro`.
+`e+ e- > Bc+ Bc-`) are served since the TIRust pin e4f03f1. Earlier pins refused
+part of their loop integrals (a loop with the threshold relations of both
+states, which for m1 != m2 hold only to the rounding of the inputs, and the
+exactly dependent momenta of p_c + p_cbar taken across the two states), so the
+virtual was unstable (return code 4xx, wrong poles) and `generate` warned. On
+the pin, 43 points of g g, u u~ and e+ e- > Bc+ Bc- are stable in double
+precision, with the poles of `ONIA_IR_POLES`
+(`test_cmd.py`: `test_bc_pair_loop_standalone`). So is an unequal-mass bound
+state with an equal-mass one: `c b~ > Bc+(1|1S01) Jpsi(1|3S11)` and
+`c b~ > Bc+(1|1S01) etac(1|1S01)` (`/ t t~ QED=0 [virt=QCD]`), 40 points at 50
+and 500 GeV, return code 213, no refused TIRust call. The reproducer of the
+old refusals is `docs/benchmarkfolder/research/tirust_qp_repro`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
@@ -142,16 +144,27 @@ numerators. Their predicted poles are complete, the dipole-dipole term
 included. Their virtual needs TIRust integrals with two dotted propagators
 or a tripled one, at the thresholds of both pairs, and with a jet pentagons
 of rank 7:
-- **With the TIRust pin 6ba4b53** (since 2026-11-27; MadGraph's own bridge).
-  It serves `e+ e- > chic0 hc`, `g g > chic0 chic0` and
-  `u u~ > chic0 Jpsi(1|3P08)`: the three acceptance tests below pass on it.
-  The processes with a jet (rank-7 pentagons) were not rerun on it. With the
-  old pin 1c130a81 the virtual was reported unstable.
+- **With the TIRust pin e4f03f1 and its bridge v16** (since 2026-12-08;
+  MadGraph's own bridge, up to seven propagators and rank 7; e4f03f1
+  contains TIRust PR #71, 654045f). It serves `e+ e- > chic0 hc`,
+  `g g > chic0 chic0` and `u u~ > chic0 Jpsi(1|3P08)`: the three acceptance
+  tests below pass on it. The bridge also serves the heptagons (N = 7) and
+  the rank-7 pentagons of the processes with a jet, but MadLoop's
+  `DETECT_TIRUST`
+  (`Template/loop_material/StandAlone/SubProcesses/MadLoopCommons.inc`)
+  still admits only N, rank <= 6. So on the pin these processes stop at the
+  first heptagon with "No dp loop library can deal with this integral".
+  With `DETECT_TIRUST` widened by hand in the output, as for the checks on
+  da7902b with the bridge patch v16 (below), the pin serves
+  `u u~ > chic0 chic0 g` at 20 GeV (two points: return code 213, poles to
+  2e-8). Widening the template is with the MadLoop+TIRust interface session.
+- **With the earlier pin 6ba4b53** (2026-11-27 to 2026-12-08), whose bridge
+  refused loops with more than six propagators or rank above 6, the three
+  acceptance tests passed and the processes with a jet were not served. With
+  the old pin 1c130a81 the virtual was reported unstable.
 - **With the TIRust candidate da7902b and the bridge patch v16** (TIRust PR
-  #71, merged into TIRust main as 654045f on 2026-11-28, but not in
-  MadGraph's pin, whose bridge also refuses loops with more than six
-  propagators or rank above 6). It serves every integral of the processes
-  below. The earlier candidate 4f1b06c (TIRust main) with the bridge patch v9
+  #71, merged into TIRust main as 654045f on 2026-11-28). It serves every
+  integral of the processes below. The earlier candidate 4f1b06c (TIRust main) with the bridge patch v9
   serves `e+ e- > chic0 hc` and `g g > chic0 chic0`, the processes of the
   report's tables.
 
@@ -718,7 +731,7 @@ it at MadLoop's default, 0.
 **Precision rescue.** The quadruple-precision rescue improves the physical
 momenta, each bound state on its mass shell, and splits the bound states
 again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). With the TIRust
-pin 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
+pins since 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
 point that fails the double-precision tests is rescued in quadruple
 precision. With the old pin 1c130a81 it was reported unstable.
 
@@ -789,6 +802,8 @@ at a time. The pieces are:
   time. This needs TIRust's check pass to shift extended inputs at their own
   precision (bridge v2); with the earlier bridge, whose shift is 2^-52, the
   gain is about one digit. Details in `research/pwave_stability/README.md`.
+  On the pin e4f03f1, one P-wave bound state with a jet at high energy needs
+  the switch: with it off, TIRust refuses most points (Status, below).
 
 Status:
 - At zero relative momentum, TIRust 48958d1 (part of huashengshao/TIRust PR #56,
@@ -813,12 +828,27 @@ Status:
   (1e-14 to 4e-13 away from threshold) and rescues points that fail the
   double-precision tests.
 - At high energy double precision loses digits in TIRust's pentagons with a
-  doubled line. On the pin 6ba4b53 with MadGraph's bridge the estimates are
-  those of 48958d1 and 370b632: at 1 TeV MadLoop's stability test sends 75%
+  doubled line. On the pin 6ba4b53 with its bridge the estimates were
+  those of 48958d1 and 370b632: at 1 TeV MadLoop's stability test sent 75%
   of the `u u~ > chic0 g` points and 40% of the `g g > chic0 g` points to
-  quadruple precision. TIRust's relation tiers (PR #56), which only a bridge
-  patch enables so far, bring every point below the threshold (stability
-  profiles in `docs/benchmarkfolder/benchmark.pdf`).
+  quadruple precision. TIRust's relation tiers (PR #56), which the bridge v16
+  enables for raised powers, brought every point below the threshold on
+  da7902b with the bridge patch v16 (stability profiles in
+  `docs/benchmarkfolder/benchmark.pdf`).
+- **Known issue of the pin e4f03f1.** With `#PWaveExtendedPrecision .FALSE.`
+  (the default), TIRust e4f03f1 refuses most of these points at 1 TeV, in
+  double and in quadruple precision. These are dotted pentagons in DP, and
+  unit-power triangles to pentagons in QP whose lines carry P/2 ("the
+  denominator identity ... holds only to ..."). In the 2000-point profiles at
+  1 TeV, 1154 `u u~ > chic0 g` points and 1212 `g g > chic0 g` points are
+  unstable. da7902b refused none; on 6ba4b53 most of them went to the QP
+  rescue, which e4f03f1 refuses too (21 of 24 points checked). At 20 GeV no
+  point is refused. With the switch on, the 24 checked points at 1 TeV are
+  all served, with the values of da7902b. Traces and profiles:
+  `references/tirust_traces/pwave_jet_pin_e4f03f1/` (in the onia_loop
+  workspace, outside the repository).
+  The TIRust fix is scheduled; until then, switch it on for one P-wave state
+  with a jet at high energy.
 - `docs/benchmarkfolder/research/pwave_fd/` checks the derivative, doubled
   lines included, against finite differences at a relative momentum
   `q0 != 0`.
@@ -937,8 +967,8 @@ Three further checks:
   mixed dual derivative of the whole virtual (every loop group and the
   counterterms) agrees with mixed central differences to 1e-7, the floor of
   the double-precision differences (`e+ e- > chic0 hc` with TIRust da7902b
-  and the bridge patch v16; the pin refuses some raised-power pentagons
-  there; `docs/benchmarkfolder/research/pwave_fd/README.md`).
+  and the bridge patch v16; the pin 6ba4b53 refused some raised-power
+  pentagons there; `docs/benchmarkfolder/research/pwave_fd/README.md`).
 - **Quadruple precision** (`research/two_pwave/qp_check.py`, TIRust d5442e6,
   four points at 7, 10.58 and 30 GeV):
   - The QP 1/eps coefficient matches the prediction to 1e-15 to 2e-14, where

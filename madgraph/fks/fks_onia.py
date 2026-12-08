@@ -987,9 +987,7 @@ def madloop_virtual(process):
 
 def madloop_virtual_legs(legs, model):
     """madloop_virtual from the constituent legs (Legs or the MultiLegs of
-    extract_process) and the model, e.g. for the generation-time warning of
-    loop_onia.unequal_mass_onia_warning, which applies only when MadLoop
-    computes the virtual."""
+    extract_process) and the model."""
     if 'QCD' not in (model.get('perturbation_couplings') or []):
         return False, ('the model %s has no QCD loops (MadLoop: a loop model, e.g. '
                        '"import model loop_sm_onia-c_mass")' % model.get('name'))

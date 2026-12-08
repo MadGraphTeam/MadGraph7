@@ -7815,23 +7815,6 @@ This implies that with decay chains:
                     "loop a bound state needs massive constituents (M = m1 + m2), "
                     "e.g. 'import model loop_sm_onia-c_mass' for charmonia."
                     % (onium.get('name'), part.get('name')))
-        # two bound states with unequal constituent masses (B_c pairs): a
-        # warning, not a refusal (loop_onia.unequal_mass_onia_warning)
-        import madgraph.loop.loop_onia as loop_onia
-        message = loop_onia.unequal_mass_onia_warning(legs, self._curr_model,
-                                                      loop_option)
-        if message:
-            # once per command and kind (two unequal-mass states, or one with
-            # an equal-mass one): LoopInterface.do_add re-adds each process of
-            # a multiparticle definition (p p > Bc+ Bc-), and a bare label
-            # (Bc+ Bc-) each combination of Fock states with its own names
-            key = 'unequal-mass bound states: %s' % (
-                'pair' if 'expected to be unstable' in message else 'mixed')
-            seen = getattr(self, '_onia_warnings_seen', None)
-            if seen is None or key not in seen:
-                logger.warning(message)
-            if seen is not None:
-                seen.add(key)
 
     def zero_onium_constituent_widths(self, matrix_elements):
         """zerowidth_external for the one-loop matrix elements with bound
@@ -7993,32 +7976,17 @@ This implies that with decay chains:
     def extract_process(self, line, proc_number = 0, overall_orders = {},
                         avoid_squared_orders=False):
         """Extract a process definition from a string. Returns
-        a ProcessDefinition.
-
-        The bound-state warnings (validate_loop_onia, the FKS branch of
-        _extract_process) share one set of the warnings given,
-        self._onia_warnings_seen, for the whole call (unless an outer command,
-        such as LoopInterface.do_add, holds one), also when a bare onium label
-        is expanded into its Fock states, each re-added through do_add. Both
-        key it by kind (an unequal-mass pair, or a mixed one; the FKS keys are
-        apart from validate_loop_onia's), so each kind warns once per command."""
+        a ProcessDefinition."""
         # the parentheses of explicit Fock states, masked by
         # extract_decay_chain_process
         line = line.replace('\x01', '(').replace('\x02', ')')
-        first = getattr(self, '_onia_warnings_seen', None) is None
-        if first:
-            self._onia_warnings_seen = set()
-        try:
-            return self._extract_process(line, proc_number=proc_number,
-                                         overall_orders=overall_orders,
-                                         avoid_squared_orders=avoid_squared_orders)
-        finally:
-            if first:
-                self._onia_warnings_seen = None
+        return self._extract_process(line, proc_number=proc_number,
+                                     overall_orders=overall_orders,
+                                     avoid_squared_orders=avoid_squared_orders)
 
     def _extract_process(self, line, proc_number = 0, overall_orders = {},
                          avoid_squared_orders=False):
-        """extract_process without the set of onium warnings"""
+        """extract_process, the parentheses of explicit Fock states restored"""
 
         # 'left [LIxtree=QCD] right' / 'left [treextree] right': two processes
         # on one line, see extract_interference_process
@@ -8761,28 +8729,6 @@ This implies that with decay chains:
                     fks_onia.check_nlo_onia(myleglist, pert_list, fks_mode, self._curr_model)
                 except fks_onia.OniaNLOError as error:
                     raise self.InvalidCmd(str(error))
-                # two bound states with unequal constituent masses (B_c pairs)
-                # and a one-loop virtual from MadLoop ([QCD] in a loop model with
-                # at most two P waves, fks_onia.madloop_virtual; nothing for
-                # [real=] or [LOonly=], nor for the built-in or user virtual):
-                # the warning validate_loop_onia gives for [virt=]
-                # (loop_onia.unequal_mass_onia_warning), not a refusal. Once per
-                # command and kind (two unequal-mass states, or one with an
-                # equal-mass one): the combinations of Fock states of a bare
-                # label each come here with their own names (the set of
-                # extract_process, or of the command that holds one)
-                if fks_onia.madloop_virtual_legs(myleglist, self._curr_model)[0]:
-                    import madgraph.loop.loop_onia as loop_onia
-                    message = loop_onia.unequal_mass_onia_warning(
-                        myleglist, self._curr_model, fks_mode)
-                    if message:
-                        key = 'FKS unequal-mass bound states: %s' % (
-                            'pair' if 'will stop the run' in message else 'mixed')
-                        seen = getattr(self, '_onia_warnings_seen', None)
-                        if seen is None or key not in seen:
-                            logger.warning(message)
-                        if seen is not None:
-                            seen.add(key)
             else:
                 self.validate_loop_onia(myleglist, LoopOption if HasBorn else 'sqrvirt',
                                      perturbation_couplings.split())

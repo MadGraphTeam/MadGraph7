@@ -3666,7 +3666,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 'C     allocatable: gfortran 15.2 re-applies the default initialisation',
                 'C     of the dual numbers to use-associated (non-allocatable) arrays on',
                 'C     entry of the procedures that use them.',
-                'USE ALOHA_OBJECT',
+                'USE ALOHA_OBJECT'] +
+                # the kind of the EP arrays below (private in the EP dual
+                # module, so not re-exported by ALOHA_OBJECT)
+                (['USE EP_PRECISION, ONLY: EPK'] if ep else []) + [
                 'IMPLICIT NONE',
                 'TYPE(ALOHA), ALLOCATABLE :: PWW(:)',
                 'TYPE(DUAL), ALLOCATABLE :: PWAMP(:), PWAMPL(:,:), PWPL(:,:), PWPD(:,:)',

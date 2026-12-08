@@ -745,7 +745,7 @@ class LoopHelasMatrixElement(helas_objects.HelasMatrixElement):
             return True
 
         # Otherwise if any of the two has not process, then they cannot be equal
-        if not self['processes'] or not self['processes']:
+        if not self['processes'] or not other['processes']:
             return False
 
         # Check general properties of this loop_helas matrix element
