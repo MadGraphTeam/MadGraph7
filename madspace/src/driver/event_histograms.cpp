@@ -1,8 +1,6 @@
 #include "madspace/driver/event_histograms.hpp"
 
-#include <atomic>
 #include <cmath>
-#include <limits>
 #include <map>
 
 using namespace madspace;
@@ -19,8 +17,6 @@ bool layout_has(const DataLayout& layout, const std::string& name) {
     return false;
 }
 
-std::atomic<std::size_t> histograms_counter{0};
-
 } // namespace
 
 EventHistograms::EventHistograms(
@@ -30,7 +26,6 @@ EventHistograms::EventHistograms(
     double reference_weight
 ) :
     _context(context),
-    _id(histograms_counter++),
     _specs(specs),
     _reference_weight(
         std::isfinite(reference_weight) && reference_weight != 0.
@@ -85,28 +80,36 @@ EventHistograms::Sums EventHistograms::zero_sums(std::size_t weight_count) const
     return sums;
 }
 
-EventHistograms::ThreadData& EventHistograms::thread_data(std::size_t weight_count) {
-    // Slot of the histograms this thread filled last, found without locking.
-    thread_local std::size_t cached_id = std::numeric_limits<std::size_t>::max();
-    thread_local ThreadData* cached_data = nullptr;
-    if (cached_id != _id) {
-        std::lock_guard<std::mutex> lock(_mutex);
-        if (_thread_data.empty()) {
-            _weight_count = weight_count;
+// Leases a free slot (or a new one) to one fill, returned when it ends.
+class EventHistograms::SlotLease {
+public:
+    explicit SlotLease(EventHistograms& hists) : _hists(hists) {
+        std::lock_guard<std::mutex> lock(hists._mutex);
+        if (hists._free_slots.empty()) {
+            hists._slots.push_back(std::make_unique<Slot>());
+            _slot = hists._slots.back().get();
+            _slot->runtimes.resize(hists._functions.size());
+        } else {
+            _slot = hists._free_slots.back();
+            hists._free_slots.pop_back();
         }
-        auto [it, inserted] = _thread_data.try_emplace(std::this_thread::get_id());
-        if (inserted) {
-            it->second.runtimes.resize(_functions.size());
-            it->second.sums = zero_sums(_weight_count);
-            it->second.square_sums = it->second.sums;
-        }
-        cached_data = &it->second;
-        cached_id = _id;
     }
-    if (weight_count != _weight_count) {
-        throw std::invalid_argument("EventHistograms: inconsistent weight count");
+    ~SlotLease() {
+        std::lock_guard<std::mutex> lock(_hists._mutex);
+        _hists._free_slots.push_back(_slot);
     }
-    return *cached_data;
+    SlotLease(const SlotLease&) = delete;
+    SlotLease& operator=(const SlotLease&) = delete;
+    Slot& operator*() const { return *_slot; }
+
+private:
+    EventHistograms& _hists;
+    Slot* _slot;
+};
+
+std::size_t EventHistograms::weight_count() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _weight_count.value_or(0);
 }
 
 void EventHistograms::fill(
@@ -118,7 +121,11 @@ void EventHistograms::fill(
     if (count == 0) {
         return;
     }
-    ThreadData& data = thread_data(weight_count);
+    SlotLease lease(*this);
+    Slot& data = *lease;
+    if (data.weight_count && *data.weight_count != weight_count) {
+        throw std::invalid_argument("EventHistograms: inconsistent weight count");
+    }
     bool has_subproc = layout_has(buffer.layout(), "subprocess_index");
 
     // group the events by subprocess (the observables depend on the particle
@@ -152,7 +159,7 @@ void EventHistograms::fill(
         }
         auto& runtime = data.runtimes.at(subproc);
         if (!runtime) {
-            std::lock_guard<std::mutex> lock(_mutex);
+            std::lock_guard<std::mutex> lock(_build_mutex);
             runtime = build_runtime(function.function, _context, false);
         }
         TensorVec outputs = runtime->run({momenta});
@@ -177,6 +184,25 @@ void EventHistograms::fill(
         }
     }
 
+    // The weight count is fixed only once a batch is added, not by a failed fill.
+    if (syst_weights.size() < count * weight_count) {
+        throw std::invalid_argument("EventHistograms: too few systematic weights");
+    }
+    if (!data.weight_count) {
+        std::lock_guard<std::mutex> lock(_mutex);
+        if (!_weight_count) {
+            _weight_count = weight_count;
+        } else if (*_weight_count != weight_count) {
+            throw std::invalid_argument("EventHistograms: inconsistent weight count");
+        }
+        data.weight_count = weight_count;
+    }
+    // to_json may read the sums meanwhile; uncontended otherwise
+    std::lock_guard<std::mutex> lock(data.mutex);
+    if (data.sums.empty()) {
+        data.sums = zero_sums(weight_count);
+        data.square_sums = data.sums;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         double w0 = buffer.event(i).weight();
         for (std::size_t o = 0; o < _specs.size(); ++o) {
@@ -207,30 +233,39 @@ void EventHistograms::fill(
 }
 
 json EventHistograms::to_json(const SystematicsCalculator* systematics) const {
-    // Fills may run concurrently (status updates during combine): snapshot under
-    // the lock, the first fill may still set the weight count.
+    // Fills may run concurrently (status updates during combine): snapshot the
+    // slots, each under its own lock, merged in creation order.
     std::size_t weight_count;
-    std::size_t event_count = 0;
-    Sums sums, square_sums;
+    std::vector<Slot*> slots;
     {
+        // not held while merging: fills lease their slots under it
         std::lock_guard<std::mutex> lock(_mutex);
-        weight_count = _weight_count;
-        sums = zero_sums(weight_count);
-        square_sums = sums;
-        auto add = [](Sums& total, const Sums& part) {
-            for (std::size_t o = 0; o < total.size(); ++o) {
-                for (std::size_t c = 0; c < total[o].size(); ++c) {
-                    for (std::size_t b = 0; b < total[o][c].size(); ++b) {
-                        total[o][c][b] += part[o][c][b];
-                    }
+        weight_count = _weight_count.value_or(0);
+        for (auto& slot : _slots) {
+            slots.push_back(slot.get());
+        }
+    }
+    std::size_t event_count = 0;
+    Sums sums = zero_sums(weight_count);
+    Sums square_sums = sums;
+    auto add = [](Sums& total, const Sums& part) {
+        for (std::size_t o = 0; o < total.size(); ++o) {
+            for (std::size_t c = 0; c < total[o].size(); ++c) {
+                for (std::size_t b = 0; b < total[o][c].size(); ++b) {
+                    total[o][c][b] += part[o][c][b];
                 }
             }
-        };
-        for (auto& [thread_id, data] : _thread_data) {
-            event_count += data.event_count;
-            add(sums, data.sums);
-            add(square_sums, data.square_sums);
         }
+    };
+    for (Slot* slot : slots) {
+        std::lock_guard<std::mutex> slot_lock(slot->mutex);
+        // empty, or filled by a first batch that came after the snapshot
+        if (slot->sums.empty() || slot->sums[0].size() != weight_count + 1) {
+            continue;
+        }
+        event_count += slot->event_count;
+        add(sums, slot->sums);
+        add(square_sums, slot->square_sums);
     }
     json result = json::array();
     if (event_count == 0) {

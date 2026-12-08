@@ -98,8 +98,9 @@ def test_weight_histogram_alone():
 
 
 def test_threads_merge_into_one_sample():
-    """Fills from several threads land in per-thread sums: to_json merges
-    them into the histograms of one fill with all the events."""
+    """Concurrent fills land in separate slots: to_json merges them into the
+    histograms of one fill with all the events (each fill repeated, which
+    leaves the bin values unchanged)."""
     n = 120
     momenta = random_momenta(n, seed=13)
     rng = np.random.default_rng(14)
@@ -127,13 +128,21 @@ def test_threads_merge_into_one_sample():
     single.fill(list(weight), [0] * n, momenta, syst.tolist())
     threaded = make()
     chunks = np.array_split(np.arange(n), 4)
-    # all threads alive at once: distinct thread ids, so distinct partial sums
-    barrier = threading.Barrier(len(chunks))
+    # fill releases the GIL: the fills overlap, with to_json reading meanwhile
+    barrier = threading.Barrier(len(chunks) + 1)
+    done = threading.Event()
 
     def fill(*args):
         barrier.wait()
-        threaded.fill(*args)
+        for _ in range(repeats):
+            threaded.fill(*args)
 
+    def read():
+        barrier.wait()
+        while not done.is_set():
+            json.loads(threaded.to_json())
+
+    repeats = 20
     threads = [
         threading.Thread(
             target=fill,
@@ -146,15 +155,34 @@ def test_threads_merge_into_one_sample():
         )
         for c in chunks
     ]
+    reader = threading.Thread(target=read)
+    reader.start()
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    done.set()
+    reader.join()
     assert threaded.weight_count == 2
     expected = json.loads(single.to_json())
     merged = json.loads(threaded.to_json())
     for exp, got in zip(expected, merged):
         assert got["bin_values"] == approx(exp["bin_values"], rel=1e-12)
-        assert got["bin_errors"] == approx(exp["bin_errors"], rel=1e-9, abs=1e-14)
+        # repeats times the events: errors shrink by sqrt(repeats)
+        scaled = [e / np.sqrt(repeats) for e in exp["bin_errors"]]
+        assert got["bin_errors"] == approx(scaled, rel=1e-9, abs=1e-14)
         for exp_w, got_w in zip(exp["weights"], got["weights"]):
             assert got_w["bin_values"] == approx(exp_w["bin_values"], rel=1e-12)
+
+
+def test_failed_first_fill_leaves_weight_count_open():
+    momenta = random_momenta(2, seed=3)
+    ctx = ms.Context(device=ms.cpu_device(), thread_count=1)
+    specs = [ms.EventHistogramSpec("weight", 0.0, 5.0, 10, from_weight=True)]
+    hists = ms.EventHistograms(ctx, specs, [None])
+    with pytest.raises(ValueError, match="too few systematic weights"):
+        hists.fill([1.0, 2.0], [0, 0], momenta, [[1.0, 2.0], [1.0]])
+    assert hists.weight_count == 0
+    hists.fill([1.0, 2.0], [0, 0], momenta)
+    assert hists.weight_count == 0
+    assert json.loads(hists.to_json())[0]["bin_values"]
