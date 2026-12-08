@@ -11,6 +11,7 @@ on:
     paths:
       - vendor/tirust/**
       - madgraph/various/tirust_install.py
+      - madgraph/various/cargo_build.py
       - madgraph/various/rust_dependency_notices.py
       - madgraph/iolibs/template_files/loop_optimized/TIRUST_interface.inc
       - Template/loop_material/StandAlone/SubProcesses/makefile

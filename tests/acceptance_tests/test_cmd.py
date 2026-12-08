@@ -2087,14 +2087,18 @@ class TestCmdShell2(unittest.TestCase,
 
         p p > e+ e- has two flavor indices (d and u type) and only 4 of its 16
         helicities do not vanish. For the scalar backend and simd_128 in double
-        and in mixed precision (one and two SIMD pages at a time), with a first
-        call of one generic event, of 16 events, or of one forward event, then
-        16 generic events (the choice is made):
+        precision, and simd_128 in the default precision FPTYPE=v (one and two
+        SIMD pages at a time), with a first call of one generic event, of 16
+        events, or of one forward event, then 16 generic events (the choice is
+        made):
         * the same helicities are kept, fewer than 16
           (madmatrix_good_helicity_count);
         * the same |M|^2 come out afterwards, and a batch whose flavors
           alternate, leaving partial pages, gives the |M|^2 of single-event
-          calls, event by event.
+          calls, event by event;
+        * those |M|^2 are the ones of the first build (scalar, double
+          precision), to the tolerance of the build: FPTYPE=v differs from it
+          by 3.5e-7 at most on these points (simd_128).
 
         The helicities are chosen per instance, so each first call runs in its
         own process, with an instance of its own. The choice of an mg7 run (see
@@ -2108,7 +2112,7 @@ class TestCmdShell2(unittest.TestCase,
         """
         self._check_umami_first_call([('scalar', 'd', 1e-12),
                                       ('simd_128', 'd', 1e-12),
-                                      ('simd_128', 'm', 1e-6)])
+                                      ('simd_128', 'v', 1e-5)])
 
     def test_standalone_umami_two_to_one(self):
         """a 2 > 1 keeps the helicities of every frame, whatever the first call.
@@ -2267,7 +2271,7 @@ class TestCmdShell2(unittest.TestCase,
         builds = [(backend, fptype, rtol)
                   for backend, compiler in (('cuda', 'nvcc'), ('hip', 'hipcc'))
                   if misc.which(compiler)
-                  for fptype, rtol in (('d', 1e-12), ('m', 1e-6))]
+                  for fptype, rtol in (('d', 1e-12), ('v', 1e-5))]
         if not builds:
             raise unittest.SkipTest('neither nvcc nor hipcc on the PATH')
         self._check_umami_first_call(builds)
@@ -2508,6 +2512,8 @@ class TestCmdShell2(unittest.TestCase,
                 '''))
 
         devnull = open(os.devnull, 'w')
+        self.assertEqual(builds[0][1], 'd', 'the first build is the double precision reference')
+        double = None
         for backend, fptype, rtol in builds:
             build = 'BACKEND=%s FPTYPE=%s' % (backend, fptype)
             subprocess.call(['make', 'cleanall'], stdout=devnull,
@@ -2554,6 +2560,16 @@ class TestCmdShell2(unittest.TestCase,
                     self.assertAlmostEqual(batch, single, delta=rtol * single,
                                            msg='%s: batch and single-event '
                                                '|M|^2 differ' % build)
+            if double is None:
+                double = reference['single']
+                continue
+            for value, ref in zip(reference['single'], double):
+                self.assertAlmostEqual(value, ref, delta=rtol * ref,
+                                       msg='%s: |M|^2 vs the double precision build'
+                                       % build)
+            print('%s: largest relative difference to BACKEND=%s FPTYPE=d %.2e'
+                  % (build, builds[0][0],
+                     max(abs(v - r) / r for v, r in zip(reference['single'], double))))
 
     def test_standalone_cpp(self):
         """test that the scalar C++ standalone exporter is working

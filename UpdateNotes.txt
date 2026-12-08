@@ -40,6 +40,9 @@ ANNOUNCEMENT:
        intrinsic:<name> per named vertex or propagator); a reader refuses a file with an
        unknown feature. execution_semantics is removed: rusticol-batched-f64-v1 is
        batched-f64.v1, v2 is batched-f64.v1 + weyl-energy-sign-helicity.v1.
+   OM: madevent unweighting: the accept/reject numbers came from a generator that was never
+       seeded (same sequence in every job and run), which biased the polar angle of
+       e+ e- > z h by 0.3%. They now come from the seeded phase-space generator.
    OM: MC@NLO shower on macOS: the split-job histograms could be replaced by the AppleDouble
        ._ files that macOS tar adds for files with extended attributes.
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
@@ -85,8 +88,10 @@ ANNOUNCEMENT:
        the electroweak channels (VBS processes) (#469).
    OM: mg7: Ctrl-C during the generation opens a menu to stop early or to change the number
        of events or CPU threads (#399).
-   FS: mg7 on GPU gzips the LHE output with nvCOMP when madspace is built against nvCOMP 5;
-       otherwise through pigz when available (#400).
+   FS: mg7 on GPU gzips the LHE output with nvCOMP when madspace is built against nvCOMP 5
+       or 6 (#598); otherwise through pigz when available (#400). 'install madspace --cuda
+       --nvcomp' installs nvCOMP from PyPI for the CUDA version of nvcc (#624). Default
+       nvCOMP gzip algorithm 2 instead of 5.
    OM: denom64 (FPTYPE=v) is now the default precision of madmatrix, mg7 and madevent with
        madmatrix; two precisions of one backend can coexist in an output. New mg7
        precision check (#497); 'check precision' takes --backend (#212).
@@ -441,7 +446,12 @@ ANNOUNCEMENT:
        $ on a massless particle is refused. check language evaluates every backend at the
        same phase-space point, and the C++ FD vxxxxx has the FD longitudinal polarisation.
 
-   TH: [amplicol] lc_flavors = two_lines_resample (the new default): the leading-colour
+   TH: [amplicol] lc_flavors = all is the default again: the flavour switch of
+       two_lines_resample is experimental and, in its current form, too slow. A launch with
+       [amplicol] flavours of more than two quark lines warns that their event generation
+       might be slow; lc_flavors = two_lines neglects them, at the cost of a bias that is
+       typically at the per-mille level.
+   TH: [amplicol] lc_flavors = two_lines_resample (experimental): the leading-colour
        pass only samples the flavours with at most two quark lines, and the full-colour
        pass switches events to the others (all initial states and both beam
        orientations), in proportion to the leading colour of all flavours at the event,

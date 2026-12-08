@@ -186,6 +186,7 @@ public:
      * have (@ref TPropagatorMapping). The outputs `mass1` and `mass2` are
      * still those of the momenta.
      *
+     * @param fb          Builder to emit into.
      * @param inputs      `momentum1` and `momentum2`, as for the positional
      *                    build_inverse().
      * @param conditions  The conditions, in the order of condition_types().

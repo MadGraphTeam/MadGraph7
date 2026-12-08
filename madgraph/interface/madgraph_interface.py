@@ -10446,7 +10446,19 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
             text = text.replace('DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS)', 
                          'DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS) -Wl,-rpath,%s/lib/' % rootsys)
             open(pjoin(MG5DIR, 'Delphes','Makefile'),'w').write(text)
-            
+
+        # ExRootSTDHEPReader uses Sun RPC (rpc/xdr.h, xdr_*), which recent glibc
+        # (EL9/lxplus, ...) no longer ships: it comes from libtirpc, whose headers
+        # are in /usr/include/tirpc. pkg-config is evaluated by make and expands
+        # to nothing where libtirpc is absent (macOS, glibc with rpc).
+        if name == 'ExRootAnalysis':
+            makefile = pjoin(MG5DIR, name, 'Makefile')
+            text = open(makefile).read()
+            text = text.replace('LIBS = $(ROOTLIBS)\n',
+                'CXXFLAGS += $(shell pkg-config --cflags libtirpc 2>/dev/null)\n'
+                'LIBS = $(ROOTLIBS) $(shell pkg-config --libs libtirpc 2>/dev/null)\n', 1)
+            open(makefile, 'w').write(text)
+
         # For SysCalc link to lhapdf
         if name == 'SysCalc':
             if self.options['lhapdf']:

@@ -74,6 +74,68 @@ jobs:
                 HIPFLAGS=--gcc-toolchain=$(dirname $(which g++))/../..
                 SKBUILD_CMAKE_ARGS="-DENABLE_CUDA=ON;-DENABLE_HIP=ON;-DENABLE_SIMD=ON;-DENABLE_OPENBLAS=OFF;-DENABLE_DOCS=ON"
 
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@v3.2.1
+        with:
+          package-dir: madspace
+        env:
+            # Full matrix only on request: release.yml (full_matrix: true)
+            # builds and publishes every wheel at release time, so building
+            # all five Pythons on each push to main was duplicate work
+            # (~5 runner-hours per push). main and PRs build the smoke subset.
+            CIBW_BUILD: ${{ inputs.full_matrix && matrix.build_full || matrix.build_small }}
+            CIBW_BEFORE_ALL: ${{ matrix.CIBW_BEFORE_ALL }}
+            CIBW_REPAIR_WHEEL_COMMAND: ${{ matrix.CIBW_REPAIR_WHEEL_COMMAND }}
+            CIBW_ENVIRONMENT: ${{ matrix.CIBW_ENVIRONMENT }}
+            MACOSX_DEPLOYMENT_TARGET: ${{ matrix.MACOSX_DEPLOYMENT_TARGET }}
+            CIBW_TEST_REQUIRES: >
+              pytest
+              numpy
+              scipy
+              --extra-index-url https://download.pytorch.org/whl/cpu
+              torch
+            # the GPU runs of these tests are in gpu_runner_ci.yml (job madspace_tests)
+            CIBW_TEST_ENVIRONMENT: MADSPACE_TEST_DEVICE=cpu
+            # runs the unit tests once per SIMD mode supported by the runner
+            CIBW_TEST_COMMAND: >
+              python {project}/madspace/tests/run_simd_modes.py {project}/madspace/tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
+          path: ./wheelhouse/*.whl
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+  # macOS on main, dispatch and release only (about 27 min of one of the
+  # organization's five macOS runners per run): pull requests build the
+  # Linux wheel above. A separate job because a matrix `include` entry cannot
+  # be dropped by a condition (`exclude` is applied before `include`). Keep
+  # its steps identical to build_wheels'. No fail-fast step: it never runs on
+  # a pull request.
+  build_wheels_macos:
+    name: Build wheels on ${{ matrix.os }}
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           # GitHub retires the macos-14 image on 2026-11-02. macos-15 rather
           # than macos-latest, which moves with each new macOS (and Xcode).
           # The deployment target keeps the wheels installable on macOS 14.5+.
@@ -122,17 +184,3 @@ jobs:
         with:
           name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
           path: ./wheelhouse/*.whl
-      - name: Cancel the other CI runs of this commit (fail fast)
-        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
-            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
-          while read -r id; do
-            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
-          done
-          gh run cancel "$RUN_ID" --repo "$REPO" || true

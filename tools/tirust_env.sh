@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Source from the MadGraph checkout. Prefer the pinned dev shell; this offline
 # fallback discovers already-installed tools without modifying reference trees.
+# Cargo needs network access unless its crates are already cached: see the
+# CARGO_HOME note below and tools/tirust_capture/README.md.
 TIRUST_MG_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export TIRUST_MG_ROOT
 # The Python discovery probe imports NumPy before the rest of the environment
@@ -51,9 +53,48 @@ _tirust_find_tool typst '*-typst-0.15.1' '*-typst-*' || return 1
 _tirust_find_tool pdftoppm '*-poppler-utils-*' '*-poppler-*' || return 1
 _tirust_find_tool curl '*-curl-*' || return 1
 _tirust_find_tool wget '*-wget-*' || return 1
-export CARGO_HOME="${CARGO_HOME:-$TIRUST_MG_ROOT/.tirust-build/cargo-home}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TIRUST_MG_ROOT/.tirust-build/target}"
-export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$TIRUST_MG_ROOT/.tirust-build/cargo-build}"
+# Cargo's build-dir (CARGO_BUILD_BUILD_DIR, or build.build-dir in a Cargo
+# configuration) is left to the user's environment: shared build hosts may
+# require Cargo intermediates in a site cache. Without one, Cargo keeps them in
+# the target directory.
+# Cargo's directories as it resolves them from this checkout with CARGO_HOME
+# set to $1 (empty: Cargo's default home): target, build-dir, workspace root.
+_tirust_cargo_dirs() {
+    local home=(env -u CARGO_HOME)
+    [[ -n "$1" ]] && home=(env "CARGO_HOME=$1")
+    (cd "$TIRUST_MG_ROOT" && "${home[@]}" cargo metadata --no-deps --offline --format-version=1 \
+        --manifest-path vendor/tirust/Cargo.toml 2>/dev/null) | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print(d["target_directory"], d.get("build_directory") or "", d["workspace_root"], sep="\n")' 2>/dev/null
+}
+# CARGO_HOME defaults to .tirust-build/cargo-home: once filled, it builds
+# offline and keeps registry and Git checkouts out of $HOME. Another CARGO_HOME
+# can change Cargo's settings: ~/.cargo/config.toml is then read only for builds
+# below $HOME, and a {cargo-cache-home} build-dir follows CARGO_HOME. So the
+# local default applies only if Cargo resolves the same directories with it;
+# otherwise CARGO_HOME stays ~/.cargo, and builds need the crates cached there
+# or network access.
+_tirust_dirs=
+if [[ -z "${CARGO_HOME:-}" ]]; then
+    _tirust_dirs=$(_tirust_cargo_dirs "")
+    if [[ -n "$_tirust_dirs" &&
+          "$_tirust_dirs" == "$(_tirust_cargo_dirs "$TIRUST_MG_ROOT/.tirust-build/cargo-home")" ]]; then
+        export CARGO_HOME="$TIRUST_MG_ROOT/.tirust-build/cargo-home"
+    fi
+fi
+# CARGO_TARGET_DIR holds the final outputs. Its default .tirust-build/target
+# applies unless CARGO_BUILD_TARGET_DIR or build.target-dir sets another one.
+if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    # A probe above already used the CARGO_HOME now in effect.
+    [[ -n "$_tirust_dirs" ]] || _tirust_dirs=$(_tirust_cargo_dirs "${CARGO_HOME:-}")
+    { read -r _tirust_target; read -r _tirust_build; read -r _tirust_root; } <<<"$_tirust_dirs" || :
+    if [[ -n "$_tirust_dirs" && "$_tirust_target" != "$_tirust_root/target" ]]; then
+        export CARGO_TARGET_DIR="$_tirust_target"
+    else
+        export CARGO_TARGET_DIR="$TIRUST_MG_ROOT/.tirust-build/target"
+    fi
+fi
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$TIRUST_MG_ROOT/.tirust-build/cache}"
 export SYMBOLICA_LOCK_DIR="${SYMBOLICA_LOCK_DIR:-$TIRUST_MG_ROOT/.tirust-build/symbolica-locks}"
 export SYMBOLICA_HIDE_BANNER=1
@@ -62,12 +103,12 @@ export RUST_TEST_THREADS=1
 export CC="${CC:-$(command -v cc)}"
 export CXX="${CXX:-$(command -v c++)}"
 export FC="${FC:-$(command -v gfortran)}"
-mkdir -p "$CARGO_HOME" "$SYMBOLICA_LOCK_DIR"
+mkdir -p "$SYMBOLICA_LOCK_DIR"
 for _tirust_font in /nix/store/*-libertinus-*/share/fonts /nix/store/*-dejavu-fonts-*/share/fonts; do
     if [[ -d "$_tirust_font" ]]; then
         TYPST_FONT_PATHS="${TYPST_FONT_PATHS:+$TYPST_FONT_PATHS:}$_tirust_font"
     fi
 done
 export TYPST_FONT_PATHS
-unset _tirust_font _tirust_python
-unset -f _tirust_find_tool
+unset _tirust_font _tirust_python _tirust_dirs _tirust_target _tirust_build _tirust_root
+unset -f _tirust_find_tool _tirust_cargo_dirs

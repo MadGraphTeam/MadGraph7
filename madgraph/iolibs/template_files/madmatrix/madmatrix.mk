@@ -639,7 +639,7 @@ else
   else ifeq ($(BACKEND),avx512y)
     override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=256 # AVX512 with 256 width (ymm registers) [DEFAULT for gcc]
   else ifeq ($(BACKEND),simd_512)
-    override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
+    override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers), auto-vectorised loops too
   endif
 endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
