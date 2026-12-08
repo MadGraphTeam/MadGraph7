@@ -490,7 +490,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
           'print_banner_commands':self.MadLoop_banner}, context={
-                'collier_available':False})
+                'collier_available':False, 'tirust_available':False})
         writer.close()
         
         # Copy the whole MadLoop5_resources directory (empty at this stage)
@@ -2115,14 +2115,15 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                                 link_tir_libs,tir_libs, tir_include=tir_include)
 
         # Finally overwrite MadLoopCommons.f now that we know the availability of
-        # COLLIER.
+        # COLLIER and TIRust.
         MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
                                     "SubProcesses","MadLoopCommons.inc")).read()
         writer = writers.FortranWriter(os.path.join(self.dir_path, 
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
           'print_banner_commands':self.MadLoop_banner}, context={
-                'collier_available':self.tir_available_dict['collier']})
+                'collier_available':self.tir_available_dict['collier'],
+                'tirust_available':self.tir_available_dict['tirust']})
         writer.close()
 
     def link_files_from_Subprocesses(self,proc_name):
