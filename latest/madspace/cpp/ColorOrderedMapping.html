@@ -825,7 +825,7 @@
 <dt class="sig sig-object cpp" id="_CPPv4N8madspace19ColorOrderedMapping7OptionsE">
 <span id="_CPPv3N8madspace19ColorOrderedMapping7OptionsE"></span><span id="_CPPv2N8madspace19ColorOrderedMapping7OptionsE"></span><span id="madspace::ColorOrderedMapping::Options"></span><span class="target" id="structmadspace_1_1ColorOrderedMapping_1_1Options"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">Options</span></span></span><a class="headerlink" href="#_CPPv4N8madspace19ColorOrderedMapping7OptionsE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Settings of the chain. </p>
-<p>Besides these, the chain follows AmpliCol’s gen23 [2]: a side of exactly two particles (with the other side not empty) is one 2-&gt;3 step with the opposite beam as the previous emission, the composite and rest masses are sampled as <code class="docutils literal notranslate"><span class="pre">1/sqrt(s)</span></code> (flat in the mass), and the s23 random numbers of the 2-&gt;3 steps are remapped with the arcsine map of <a class="reference internal" href="TwoToThreeParticleScattering.html#classmadspace_1_1TwoToThreeParticleScattering"><span class="std std-ref">TwoToThreeParticleScattering</span></a>. </p>
+<p>Besides these, the chain follows AmpliCol’s gen23 [2]: a side of exactly two particles (with the other side not empty) is one 2-&gt;3 step with the opposite beam as the previous emission, the composite and rest masses are sampled as <code class="docutils literal notranslate"><span class="pre">1/sqrt(s)</span></code> (flat in the mass) unless <code class="docutils literal notranslate"><span class="pre">mass_invariant_power</span></code> says otherwise, and the s23 random numbers of the 2-&gt;3 steps are remapped with the arcsine map of <a class="reference internal" href="TwoToThreeParticleScattering.html#classmadspace_1_1TwoToThreeParticleScattering"><span class="std std-ref">TwoToThreeParticleScattering</span></a>. The first peel of each side of three or more particles (or of a single chain) samples the colour-adjacent <code class="docutils literal notranslate"><span class="pre">(beam_own</span> <span class="pre">-</span> <span class="pre">p_peeled)^2</span></code>. </p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
 <dl class="cpp var">
@@ -847,6 +847,13 @@
 <span id="_CPPv3N8madspace19ColorOrderedMapping7Options16cut_aware_branchE"></span><span id="_CPPv2N8madspace19ColorOrderedMapping7Options16cut_aware_branchE"></span><span id="madspace::ColorOrderedMapping::Options::cut_aware_branch__b"></span><span class="target" id="structmadspace_1_1ColorOrderedMapping_1_1Options_1a21013f722f2bf416ef8ac63fedd30677"></span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">cut_aware_branch</span></span></span><a class="headerlink" href="#_CPPv4N8madspace19ColorOrderedMapping7Options16cut_aware_branchE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>In every 2-&gt;3 step, keep the azimuthal solution that passes the pt cuts, and pick with the discrete choice only when both pass, as AmpliCol does. </p>
 <p>The weight assumes uniformly sampled discrete choices: turn it off when they are sampled with a learned distribution. </p>
+</dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace19ColorOrderedMapping7Options20mass_invariant_powerE">
+<span id="_CPPv3N8madspace19ColorOrderedMapping7Options20mass_invariant_powerE"></span><span id="_CPPv2N8madspace19ColorOrderedMapping7Options20mass_invariant_powerE"></span><span id="madspace::ColorOrderedMapping::Options::mass_invariant_power__std::optional:double:"></span><span class="target" id="structmadspace_1_1ColorOrderedMapping_1_1Options_1a356dff3773953a3ccfe1c20530a91214"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">optional</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">double</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">mass_invariant_power</span></span></span><a class="headerlink" href="#_CPPv4N8madspace19ColorOrderedMapping7Options20mass_invariant_powerE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Exponent of the <code class="docutils literal notranslate"><span class="pre">1/s^p</span></code> sampling of the composite and rest masses of the chain; see <a class="reference internal" href="Invariant.html#classmadspace_1_1Invariant"><span class="std std-ref">Invariant</span></a>. </p>
+<p>Unset: 0.5 (flat in the mass, as AmpliCol). 1 flattens a <code class="docutils literal notranslate"><span class="pre">1/s</span></code> propagator. </p>
 </dd></dl>
 
 </div>
@@ -921,6 +928,7 @@
 <li><a class="reference internal" href="#_CPPv4N8madspace19ColorOrderedMapping7Options11color_orderE"><code class="docutils literal notranslate"><span class="pre">color_order</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace19ColorOrderedMapping7Options21chain_invariant_powerE"><code class="docutils literal notranslate"><span class="pre">chain_invariant_power</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace19ColorOrderedMapping7Options16cut_aware_branchE"><code class="docutils literal notranslate"><span class="pre">cut_aware_branch</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace19ColorOrderedMapping7Options20mass_invariant_powerE"><code class="docutils literal notranslate"><span class="pre">mass_invariant_power</span></code></a></li>
 </ul>
 </li>
 </ul>

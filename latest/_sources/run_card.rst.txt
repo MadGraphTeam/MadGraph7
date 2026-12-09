@@ -453,6 +453,11 @@ changed (``set`` takes them as any other).
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
 
+``color_ordered_mass_invariant_power`` (``0.5``)
+    Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
+    :math:`1/s^p` sampling of the masses of the groups of particles of each side. ``0.5``
+    is flat in the mass, as in AmpliCol; ``1`` flattens a :math:`1/s` propagator.
+
 [merging]
 ---------
 
