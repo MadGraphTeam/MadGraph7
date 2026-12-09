@@ -12,12 +12,14 @@ c       VEC    k  v0 v1 v2 v3
 c       VECI   k  v0 v1 v2 v3       (imaginary parts, born_onia_soft_imag)
 c       TEN    mu  t(mu,0..3)       (real part)
 c       TC     tc                   (onia_coulomb_pole)
+c       BSV    mu1 mu2 w1 w2 g      (bsv_onia at mu_N = mu1, mu2: the
+c                                    soft gluon at the Born point)
 c     The first P-wave quarkonium of born_onia.inc. Linked like
 c     test_soft_col_limits, from a P* directory of a compiled aMC@NLO output
 c     (born_onia_identities.mk). Input: the number of points and sqrt(shat)
 c     (0: four times the sum of the final-state masses).
 c**************************************************************************
-      use fks_phase_space_data, only: p_born
+      use fks_phase_space_data, only: p_born, shat
       use mint_module
       use FKSParams
       implicit none
@@ -46,6 +48,9 @@ c**************************************************************************
       character*2 label(nauxmax,npq)
       double precision ceff(nauxmax,npq),mq(npq),mqb(npq)
       double precision veci(0:3,nexternal-1,npq),tc(npq)
+      double precision p(0:3,nexternal),mu1,mu2,bsv1,bsv2
+      character*4 abrv
+      common /to_abrv/ abrv
 
       call setrun
       call setpara('param_card.dat')
@@ -113,5 +118,22 @@ c**************************************************************************
      &           (dble(ten(mu,i,1)),i=0,3)
          enddo
          write(*,'(a,1x,es24.16)') ' TC ',tc(1)
+c        bsv_onia at two NRQCD scales: its mu_N dependence is that of
+c        the LDME counterterms and of the counterterm of the i pi term
+         abrv='full'
+         shat=energy**2
+         do k=1,nexternal
+            if (k.lt.i_fks) p(0:3,k)=p_born(0:3,k)
+            if (k.eq.i_fks) p(0:3,k)=0d0
+            if (k.gt.i_fks) p(0:3,k)=p_born(0:3,k-1)
+         enddo
+         mu1=mq(1)+mqb(1)
+         mu2=mu1/4d0
+         mu_nrqcd_ref_fixed=mu1
+         call bsv_onia(p,0.5d0,bsv1)
+         mu_nrqcd_ref_fixed=mu2
+         call bsv_onia(p,0.5d0,bsv2)
+         mu_nrqcd_ref_fixed=-1d0
+         write(*,'(a,5(1x,es24.16))') ' BSV ',mu1,mu2,bsv1,bsv2,g
       enddo
       end

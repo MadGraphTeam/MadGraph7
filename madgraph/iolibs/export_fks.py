@@ -6840,6 +6840,19 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 
     jamp_optim = True
 
+    def get_context(self, matrix_element, **opts):
+        """The optimized MadLoop context, without MadLoop's NRQCD counterterm
+        of the P-wave bound states (OniaNRQCD: ONIA_NRQCD_CT, SLOOPMATRIX_NRQCD,
+        the switch #OniaNRQCDCounterterm in SLOOPMATRIX). The FKS layer
+        subtracts those counterterms itself (bsv_onia: the i pi part of the
+        P -> S terms, the dipole-dipole exchange of two P-wave states), so in
+        an FKS output the switch would subtract them twice; it is ignored
+        there."""
+        context = loop_exporters.LoopProcessOptimizedExporterFortranSA.get_context(
+            self, matrix_element, **opts)
+        context['OniaNRQCD'] = False
+        return context
+
     def finalize(self, *args, **opts):
         ProcessExporterFortranFKS.finalize(self, *args, **opts)
         #export_v4.ProcessExporterFortranSA.finalize(self, *args, **opts)

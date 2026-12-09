@@ -33,13 +33,17 @@ ANNOUNCEMENT:
        independent momenta (a Z in a 2 -> 3 process) or has absorptive parts (widths, with or
        without parity violation). Before, such processes failed the pole check: e.g. e+ e- >
        chic0(1|3P01) c c~ / h t t~ QED=2 QCD=2 [QCD] in loop_sm_onia-c_mass, 13 of 20 points at
-       20 GeV (|OLP-FKS|/|OLP| up to 6e-4), now 20 of 20 (1e-10, MadLoop's precision; at
+       20 GeV (|OLP-FKS|/|OLP| up to 6e-4), now 20 of 20 (1e-9, MadLoop's precision; at
        every point the change of the pole is the old mismatch to 2e-4). The
        counterterm is the MS-bar one of an off-diagonal, T-odd operator (the P wave on one side
        of the cut, its S-wave daughter on the other, with a Wilson line along the coloured
        particle), set to zero at mu_N as the eight-quark operators. Processes without parity
        violation and without widths in the Born change only within rounding (e.g. g g >
        chic0(1|3P01) c c~ QED=0).
+       MadLoop's own NRQCD counterterm of these poles (#OniaNRQCDCounterterm, ONIA_NRQCD_CT,
+       SLOOPMATRIX_NRQCD; see the MadLoop entry below) is left out of FKS outputs, whose
+       bsv_onia subtracts them: the switch would have subtracted them twice in the virtual of
+       an FKS output with a P-wave bound state; it is ignored there.
    HS: fixed-order NLO with bound states: two bound states with constituents of unequal
        masses (B_c pairs, e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD] in loop_sm_onia) take
        MadLoop's virtual on the TIRust pin e4f03f1 (see the MadLoop entry below). The warning

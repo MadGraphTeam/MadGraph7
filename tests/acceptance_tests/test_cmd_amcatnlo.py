@@ -1706,7 +1706,12 @@ class TestOniaFixedOrder(unittest.TestCase):
           outgoing massive coloured legs k (c and c~), recomputed here from the
           momenta and VECI (the implementation of onia_coulomb_pole; the sign
           and size of the term against MadLoop are those of
-          test_onia_fo_coulomb_pole_madloop).
+          test_onia_fo_coulomb_pole_madloop);
+        - the finite part of the virtual (bsv_onia) at two NRQCD scales mu_N
+          (mu_nrqcd_ref_fixed = M, M/4): its change is that of the LDME
+          counterterms and of the counterterm -T_C log(Q_ES^2/mu_N^2) of the
+          i pi term, (L - T_C) ln(mu_1^2/mu_2^2) in units of alpha_s/(2 pi),
+          L = sum_a 2 c_a eta m_a/M^2 from the printed AUX data.
         Driver: tests/input_files/onia_fks/born_onia_identities.f."""
         processes = {'ee': 'e+ e- > chic0(1|3P01) c c~ / h QED=2 QCD=2',
                      'gg': 'g g > chic0(1|3P01) c c~ QED=0'}
@@ -1750,15 +1755,33 @@ class TestOniaFixedOrder(unittest.TestCase):
                 if not w:
                     continue
                 if w[0] == 'POINT':
-                    pts.append(dict(mom={}, vec={}, veci={}))
+                    pts.append(dict(mom={}, vec={}, veci={}, aux=[]))
                 elif not pts:
                     continue
                 elif w[0] in ('MOM', 'VEC', 'VECI'):
                     pts[-1][w[0].lower()][int(w[1])] = [float(x) for x in w[2:6]]
                 elif w[0] == 'TC':
                     pts[-1]['tc'] = float(w[1])
+                elif w[0] == 'INFO':
+                    pts[-1]['info'] = [int(x) for x in w[1:5]] + [float(x) for x in w[5:7]]
+                elif w[0] == 'AUX':
+                    pts[-1]['aux'].append((float(w[3]), float(w[4])))
+                elif w[0] == 'BSV':
+                    pts[-1]['bsv'] = [float(x) for x in w[1:6]]
             self.assertEqual(len(pts), 3, (tag, out[-2000:]))
+            # the slope check sees the i pi counterterm beyond its tolerance
+            # (|T_C|/|L| up to 1.6e-3 at these points for e+ e-)
             for pt in pts:
+                # the mu_N dependence of bsv_onia
+                spin, jtot, mq, mqb = pt['info'][1], pt['info'][2], pt['info'][4], pt['info'][5]
+                eta = 1. if spin == 0 else (2 * jtot + 1) / 9.
+                ldme = sum(2 * c * eta * b * (2 * spin + 1) / (2 * jtot + 1) / (mq + mqb) ** 2
+                           for c, b in pt['aux'])
+                mu1, mu2, w1, w2, g = pt['bsv']
+                slope = (w2 - w1) / (g ** 2 / (8 * math.pi ** 2)) / math.log(mu1 ** 2 / mu2 ** 2)
+                self.assertAlmostEqual(slope, ldme - pt['tc'],
+                                       delta=1e-9 * (abs(ldme) + abs(pt['tc'])), msg=(tag, pt['bsv']))
+                pt['tc_ldme'] = abs(pt['tc'] / ldme)
                 onium = pt['mom'][3]
                 m2 = dot(onium, onium)
                 scale = max(abs(x) for v in pt['vec'].values() for x in v)
@@ -1782,6 +1805,8 @@ class TestOniaFixedOrder(unittest.TestCase):
                 for v in pt['veci'].values():
                     self.assertLess(abs(dot(onium, v)), 1e-8 * onium[0] * iscale)
                 self.assertAlmostEqual(pt['tc'] / expected, 1., delta=1e-8)
+            if tag == 'ee':
+                self.assertGreater(max(pt['tc_ldme'] for pt in pts), 1e-4)
 
     def test_onia_fo_coulomb_pole_madloop(self):
         """e+ e- > chi_c0 c c~ with the Z at NLO: MadLoop's poles against the FKS
@@ -1804,6 +1829,14 @@ class TestOniaFixedOrder(unittest.TestCase):
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
+        # MadLoop's NRQCD counterterm (#OniaNRQCDCounterterm, ONIA_NRQCD_CT) is
+        # left out of FKS outputs: bsv_onia subtracts the i pi term itself
+        onia_loop = glob.glob(pjoin(self.path, 'SubProcesses', 'P0_*', 'V0_*', 'onia_loop.f'))
+        self.assertTrue(onia_loop)
+        for path in onia_loop:
+            text = open(path).read().upper()
+            self.assertNotIn('ONIA_ADD_NRQCD_CT', text)
+            self.assertNotIn('ONIANRQCDCOUNTERTERM', text)
         card = pjoin(self.path, 'Cards', 'run_card.dat')
         text = open(card).read()
         for key, value in (('pdlabel', 'nn23nlo'), ('ebeam1', '10.0'), ('ebeam2', '10.0')):
