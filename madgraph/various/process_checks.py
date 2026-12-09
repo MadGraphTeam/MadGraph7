@@ -900,10 +900,11 @@ class LoopMatrixElementEvaluator(MatrixElementEvaluator):
         the finite, born, single and double pole of the ME and the fourth is the
         GeV exponent and the second value is a list of 4 momenta for all particles 
         involved. Return the answer in two possible formats, 'tuple' or 'dict'.
-        With two P-wave bound states (MadLoop's onia layer) the 'dict' also
-        has, when check_sa writes them, the NRQCD scale nrqcd_mu_l, 1. if
-        the matrix element includes the counterterm (nrqcd_included), the
-        NRQCD counterterm of the dipole-dipole exchange nrqcd_ct_finite,
+        With P-wave bound states (MadLoop's onia layer: a virtual with one
+        or two, a loop-induced process with two) the 'dict' also has, when
+        check_sa writes them, the NRQCD scale nrqcd_mu_l, 1. if the matrix
+        element includes the counterterm (nrqcd_included), the NRQCD
+        counterterm of ONIA_NRQCD_CT nrqcd_ct_finite,
         nrqcd_ct_1eps, nrqcd_ct_2eps and the sum with it nrqcd_sum_finite,
         nrqcd_sum_1eps, nrqcd_sum_2eps (normalised as finite, 1eps, 2eps).
         With bound states it has the poles that ONIA_IR_POLES predicts,

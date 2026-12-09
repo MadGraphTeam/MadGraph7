@@ -85,7 +85,7 @@ deviation is the summed difference of both poles, divided by
 max(1, |predicted 1/eps| + |predicted 1/eps^2|). There is no verdict when
 MadLoop does not compute the whole poles (`LoopPoleMode` 1 to 3, or COLLIER
 at `LoopPoleMode` -1 without `COLLIERComputeUVpoles` or `COLLIERComputeIRpoles`). With `OniaNRQCDCounterterm`, the predicted
-poles include the counterterm's. `result.dat` gets the keys `ONIA_PRED_1EPS`
+poles include the counterterm's (P-wave outputs). `result.dat` gets the keys `ONIA_PRED_1EPS`
 and `ONIA_PRED_2EPS` (normalised as `1EPS` and `2EPS`), `ONIA_POLE_DEV`, and
 `ONIA_POLE_CHECK` (1 passed, 0 failed, -1 not checked).
 `parse_check_output` returns them as `onia_pred_1eps`, `onia_pred_2eps`,
@@ -149,15 +149,22 @@ of rank 7:
   contains TIRust PR #71, 654045f). It serves `e+ e- > chic0 hc`,
   `g g > chic0 chic0` and `u u~ > chic0 Jpsi(1|3P08)`: the three acceptance
   tests below pass on it. The bridge also serves the heptagons (N = 7) and
-  the rank-7 pentagons of the processes with a jet, but MadLoop's
-  `DETECT_TIRUST`
+  rank-7 loops of the processes with a jet. MadLoop's `DETECT_TIRUST`
   (`Template/loop_material/StandAlone/SubProcesses/MadLoopCommons.inc`)
-  still admits only N, rank <= 6. So on the pin these processes stop at the
-  first heptagon with "No dp loop library can deal with this integral".
-  With `DETECT_TIRUST` widened by hand in the output, as for the checks on
-  da7902b with the bridge patch v16 (below), the pin serves
-  `u u~ > chic0 chic0 g` at 20 GeV (two points: return code 213, poles to
-  2e-8). Widening the template is with the MadLoop+TIRust interface session.
+  asks the installed bridge which loops it serves (`TIRUST_SUPPORTS`; the
+  MadLoop+TIRust interface session, 2026-12-08), instead of admitting
+  N, rank <= 6 as before, so these loops go to TIRust: `u u~ > chic0
+  chic0 g` at 20 GeV gives return code 213 at two points, with poles equal
+  to `ONIA_IR_POLES` to 2e-8 (the values of the earlier check with
+  `DETECT_TIRUST` widened by hand, to the last digit). An integral of the
+  doubled lines beyond the bridge (rank 8 on a heptagon, say) is refused
+  (`TIRUST_TENSOR_POWERS` asks `TIRUST_SUPPORTS_POWERS` first), and the
+  point is reported unstable with the P-wave warning, not wrong. A loop
+  the bridge does not serve goes to the next library of `MLReductionLib`,
+  which lacks the doubled-line integrals of a P wave while the return code
+  still names TIRust; outputs with bound states use `MLReductionLib` 9
+  alone by default, where such a loop stops MadLoop ("No dp loop library
+  can deal with this integral"). Keep it so for P waves.
 - **With the earlier pin 6ba4b53** (2026-11-27 to 2026-12-08), whose bridge
   refused loops with more than six propagators or rank above 6, the three
   acceptance tests passed and the processes with a jet were not served. With
@@ -219,8 +226,8 @@ the others at its first call):
 
 | Option | Default | Outputs | Effect |
 |---|---|---|---|
-| `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
-| `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`, of the dipole-dipole exchange for a virtual and of the whole infrared pole for a loop-induced process (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
+| `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, standalone output, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
+| `#OniaNRQCDCounterterm` | `.FALSE.` | a P-wave bound state (virtual), two P-wave bound states (virtual or loop-induced); not FKS outputs | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`: for a virtual, of the poles that the real emission does not cancel, the i pi part of the P -> S terms ("The i pi part of the P -> S terms" in How it works) and the dipole-dipole exchange of two P-wave states; for a loop-induced process, of the whole infrared pole (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
 | `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
 | `#OniaIRPoleCheckThreshold` | `1.0d-5` | every output with bound states | the threshold of `check_sa`'s IR pole check against `ONIA_IR_POLES` (see Usage); negative: no verdict |
 
@@ -315,7 +322,13 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   - the P -> S term of each state (ONIA_PW2_SOFT_TERM), its pair in an
     S-wave state and the other one still a P wave, linked to each coloured
     leg (the gluons and quarks, and the other state if it is an octet),
-    Y_N = -F sqrt(n_C'/n_C) kappa(v.p_k) k.VS;
+    Y_N = -F sqrt(n_C'/n_C) kappa(v.p_k) k.VS, with the complex kernel
+    kappa = [W'(w) + i pi sigma/s^3]/(M m_k) for a massive k (sigma = 1
+    when k and the state are both outgoing; "The i pi part of the P -> S
+    terms"). a0 is a loop amplitude with absorptive parts, so the i pi
+    part changes POLES(1:2) here even without parity violation; it has the
+    convention of the virtual (checked there numerically), not yet a
+    loop-induced test with sigma = 1;
   - the dipole-dipole exchange (ONIA_PW2_DIPOLE_DIPOLE), both pairs in
     S-wave states, Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 -
     3 w V_N/s^5)], G_N (V_N) contracted with eps1.eps2 ((v2.eps1)(v1.eps2));
@@ -509,7 +522,9 @@ particle. The momenta are on shell with the bound-state mass m1 + m2: set its
   w = v1.v2 >= 1, and an incoming-outgoing pair has no i pi term. The colour
   data put its octet index on its antiquark, as in its soft current.
   - At leading order in v a P-wave pair does not couple to a single gluon or
-    photon (parity and C), so each quark line needs two vertices: a P > P
+    photon (parity and C; a Z or W does couple to 3P1 through its axial
+    current, e+ e- > chic1(1|3P11) [virt=QCD]), so each quark line needs
+    two vertices: a P > P
     decay needs two bosons in the final state. The 1 > 2 decays (chib0 >
     3P0[8] g, 3P0[8] > chic0 g, 3P0[8] > 3P0[8] a) vanish at tree level. A
     singlet into a singlet of another flavour needs final gluons with QCD
@@ -779,9 +794,12 @@ at a time. The pieces are:
   output is written (`madgraph/loop/onia_ep.py`). Only the dispatch and the
   TIRust routines are in the templates. The quadruple-precision rescue is
   unchanged. The code is written for one P-wave state with TIRust from an
-  installation with `raised_power_extended_inputs` in its metadata. Other
-  P-wave outputs print a warning and ignore the switch; non-P-wave outputs
-  ignore it silently. At 1 TeV (u u~ > chic0 g, g g > chic0 g) the stability
+  installation with `raised_power_extended_inputs` in its metadata (and
+  quadruple precision and raised powers), in standalone virtual outputs
+  only (`LoopProcessOptimizedExporterFortranSA`, not loop-induced; the FKS
+  outputs of `[QCD]` on the onia_fks branch have no EP code). Other P-wave
+  outputs, FKS ones included, print a warning and ignore the switch;
+  non-P-wave outputs ignore it silently. At 1 TeV (u u~ > chic0 g, g g > chic0 g) the stability
   test then gains about three digits at about 5 times the double-precision
   time. This needs TIRust's check pass to shift extended inputs at their own
   precision (bridge v2); with the earlier bridge, whose shift is 2^-52, the
@@ -832,7 +850,10 @@ Status:
   `references/tirust_traces/pwave_jet_pin_e4f03f1/` (in the onia_loop
   workspace, outside the repository).
   The TIRust fix is scheduled; until then, switch it on for one P-wave state
-  with a jet at high energy.
+  with a jet at high energy. FKS outputs (onia_fks branch, e.g.
+  `p p > chic0(1|3P01) j [QCD]`) have no `#PWaveExtendedPrecision`
+  (Extended precision, above), so their virtuals at high energy wait for
+  that fix.
 - `docs/benchmarkfolder/research/pwave_fd/` checks the derivative, doubled
   lines included, against finite differences at a relative momentum
   `q0 != 0`.
@@ -866,6 +887,72 @@ The term vanishes when the Born of every S' vanishes, as for
 as in `e+ e- > Jpsi(1|3PJ8) g`. For `g g > etac(1|1P18)` it is -2 C_A, and
 the prediction is the computed 1/eps coefficient, -18.
 
+**The i pi part of the P -> S terms.** For a massive coloured leg k
+produced together with the P-wave state (an octet bound state, a heavy
+quark), the massive soft function of the pair (P, k) has the Coulomb phase
+of two outgoing lines, `W_c(w) = W(w) - i pi w/s` (s = sqrt(w^2-1),
+w = P.k/(M m_k)), and its derivative adds `i pi w/s^3` to the real kernel
+`w W'(w)`. The P -> S term then has the extra single pole
+
+    PIPI = 2 FAC F sqrt(CN) pi Im Z m_k^2 P^2/(v_k^3 (P.k)^3),
+
+Z the complex sum `conj(Born) X (k.VS)` of the link
+(`ONIA_PW_SOFT_POLE`, one state; `ONIA_PW2_SOFT_TERM`, two). Im Z needs a
+relative phase between the Born and the soft current. It has two sources:
+- a naive-T-odd part, an `epsilon(p1,p2,p3,p4)`, so four independent
+  momenta at least (not in 2 -> 2 processes): vector-axial couplings (the
+  Z, a W), and possibly a single selected J_z or helicity configuration
+  even with photons alone (it would cancel in the sum over +-J_z; not
+  checked yet). This part changes sign under a reflection (p_y -> -p_y) and
+  integrates to zero over reflection-symmetric phase space;
+- a P-even part from the absorptive phases of the Born, the widths of
+  s-channel propagators (or the complex-mass scheme). For
+  `e+ e- > chic0(1|3P01) c c~` at 20 GeV it is 7.3e-6 and 2.5e-6 of
+  Born x alpha_s/(2 pi) at the two test points (0.4 % and 2.4 % of the
+  term), and exactly zero with the Z width set to zero. It does not
+  integrate to zero.
+
+The term vanishes for a massless k (the i pi of ln(-s_jk) does not depend
+on the relative momentum), for an incoming k, for a decaying P-wave state,
+and for real couplings without widths once the J_z and helicities are
+summed. P-wave + Z processes whose coloured partners are all massless
+(`u u~ > Jpsi(1|3P08) z`, `u d~ > w+ chic0(1|3P01) g`) have none. Without
+it, the predicted 1/eps was 8.7e-5 off MadLoop's computed one for
+`e+ e- > chic0(1|3P01) Jpsi(1|3P18) g` and 2.9e-4, 1.7e-5 for
+`e+ e- > chic0(1|3P01) c c~` (both with the Z, at 20 GeV); with it they
+agree within the accuracy of the virtual (3e-9; 3e-12 at the two points
+of the second process, their mirrors and with the Z width set to zero).
+
+The real emission does not cancel this pole: its eikonal factor is real, so
+the integrated soft counterterms cancel only the Re Z part of the kernel.
+No single-pair NRQCD matrix element absorbs it either. Its natural home is
+a matrix element of the pair together with k, which depends on the
+velocity of k and is not universal (Nayak, Qiu, Sterman, arXiv:0711.3476;
+for an onium k, the eight-quark operators of He, Kniehl, Wang,
+arXiv:1809.07993). The scheme, as for the dipole-dipole term below: the
+MS-bar NRQCD counterterm
+
+    -PIPI [1/eps + ln(mu_R^2/mu_L^2)],
+
+with that matrix element set to zero at the NRQCD scale mu_L. Observables
+that are odd under a reflection (and the width part) keep a dependence on
+mu_L; quote its variation as an uncertainty. `ONIA_NRQCD_CT` has it in
+every P-wave virtual output (with two P-wave states, together with the
+dipole-dipole term). `ONIA_PW_IPI_POLE(P_PHYS, POLE)` returns PIPI (units
+of POLES(1) of `ONIA_IR_POLES`, which includes it);
+`ONIA_PW_NRQCD_POLE(P_PHYS, PIPI, PDD)` returns PIPI and the dipole-dipole
+part PDD (zero for one P-wave state). In FKS runs (branch onia_fks) the
+FKS layer predicts this pole in `getpoles_onia` and adds its counterterm in
+`bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm;
+keep `#OniaNRQCDCounterterm` off there, or it is subtracted twice.
+
+**Loops with a Z or W.** Closed quark loops attached to a Z (or W) and
+gluons cancel the axial anomaly only over complete doublets. In processes
+with a Z or W in the loops, exclude `t t~ b b~` together (as in
+`e+ e- > chic0(1|3P01) c c~ / t t~ b b~ QED=2 [virt=QCD]`) or keep both;
+`/ t t~` alone leaves the anomaly of the b loops, a gauge-dependent result
+that MadLoop's stability tests do not see.
+
 **Two P-wave states.** The single pole has three parts
 (`docs/benchmarkfolder/research/two_pwave/README.md`):
 - the colour-linked Borns of the mixed derivative, as for one state;
@@ -879,8 +966,11 @@ the prediction is the computed 1/eps coefficient, -18.
   `loop_onia.pwave_dipole_dipole`.
 
 The virtual stays the plain QCD one. `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns
-the MS-bar NRQCD counterterm, `-PDD [1/eps + ln(mu_R^2/mu_L^2)]`, in the units
-of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO layer. For
+the MS-bar NRQCD counterterm, `-(PDD + PIPI) [1/eps + ln(mu_R^2/mu_L^2)]`,
+PIPI the i pi parts of both P -> S terms ("The i pi part of the P -> S
+terms"), in the
+units of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO
+layer; with one P-wave state, `-PIPI [...]`. For
 `e+ e- > chic0 hc` the predicted 1/eps coefficient per Born reproduces the
 independent evaluation of the research folder: 0.71157569957729 at
 sqrt(s) = 10.6 GeV, 0.72155466286996 at 7 GeV and 0.67519653345551 at 30 GeV,
@@ -888,19 +978,21 @@ to 6e-15.
 
 `SLOOPMATRIX_NRQCD(P_PHYS, MU_L, ANS)` and
 `SLOOPMATRIX_THRES_NRQCD(P_PHYS, MU_L, ANS, PREC_ASKED, PREC_FOUND, RET_CODE)`
-(both two-P-wave outputs, virtual and loop-induced) return the result of
+(P-wave virtuals and two-P-wave loop-induced outputs) return the result of
 `SLOOPMATRIX` (`SLOOPMATRIX_THRES`) with the counterterm added
 (`ONIA_ADD_NRQCD_CT(P_PHYS, MU_L, ANS)`, which adds `ONIA_NRQCD_CT` at the same
 point to ANS(1:3,0), and to ANS(1:3,1) with one squared split order): the
 result in the MS-bar scheme of NRQCD at MU_L, without the dipole-dipole pole
-(a loop-induced result without any pole: its counterterm has the P -> S terms
-too, "Infrared pole of two P waves").
+and the i pi part of the P -> S poles (a loop-induced result without any pole: its
+counterterm has the whole P -> S terms, "Infrared pole of two P waves").
 PREC_FOUND and RET_CODE are those of the loop matrix element. For
 `e+ e- > chic0 hc`, whose whole 1/eps is the dipole-dipole term, the 1/eps of
 the result is 1e-11 of that of the virtual (at 10.6 GeV).
 
 SLOOPMATRIX itself adds the counterterm with the options of
-`MadLoopParams.dat` (both two-P-wave outputs; the others ignore them):
+`MadLoopParams.dat` (P-wave virtuals, two-P-wave loop-induced outputs; the
+others ignore them; keep it off in FKS outputs, whose FKS layer subtracts
+the counterterms in `bsv_onia`):
 
 | Option | Default | |
 |---|---|---|
@@ -915,12 +1007,12 @@ The counterterm is that of the result summed over the polarisations: after
 routines add it to one configuration, which is not meaningful. Use them with
 the polarisation sum.)
 
-`check_sa` of both two-P-wave outputs prints, after the matrix element, the
+`check_sa` of these outputs prints, after the matrix element, the
 counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with
 OniaNRQCDCounterterm the matrix element itself, and then also the result
 without it); at the default scale mu_L = MU_R the finite part of the
-counterterm is zero and the result keeps no dipole-dipole pole (no pole at all
-for a loop-induced process). The
+counterterm is zero and the result keeps no dipole-dipole pole and no
+i pi P -> S pole (no pole at all for a loop-induced process). The
 loop-induced one also prints the poles of the matrix element. `result.dat` has
 the keys (after `2EPS`):
 

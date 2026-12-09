@@ -386,11 +386,8 @@ class TestLoopOniaGeneration(unittest.TestCase):
                                        key='unequal')
         self.assertEqual(warnings('g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 1)
-        # the deprecated no-op kept for onia_fks's FKS branch
-        legs = self.cmd._curr_amps[0].get('process').get('legs')
-        for option in ('virt', 'sqrvirt', 'all', 'real'):
-            self.assertIsNone(loop_onia.unequal_mass_onia_warning(
-                legs, self.cmd._curr_model, option))
+        # the warning function itself is gone (onia_fks no longer calls it)
+        self.assertFalse(hasattr(loop_onia, 'unequal_mass_onia_warning'))
         self.assertEqual(warnings(
             'l+ l- > Bc+(1|1S01) Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]'), [])
         self.assertEqual(len(self.cmd._curr_amps), 2)
@@ -813,14 +810,15 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertNotIn('nrqcd_mu_l', evaluator.parse_check_output('FIN 1.0', format='dict'))
 
     def test_two_pwave_check_sa(self):
-        """check_sa of the two-P-wave outputs (check_sa.inc of the virtual,
-        check_sa_loop_induced.inc): the NRQCD counterterm of ONIA_NRQCD_CT
-        (CT(1:2) of the virtual, CT(1:3) loop-induced) at the NRQCD scale
-        OniaNRQCDScale of MadLoopParams.dat (ONIA_NRQCD_SCALE), printed with
-        the sum (the matrix element itself when SLOOPMATRIX includes it,
-        ONIA_NRQCD_CT_INCLUDED) and written to result.dat (NRQCD_MU_L,
-        NRQCD_INCLUDED, CT_*, SUM_*), only with two P-wave bound states; the
-        loop-induced one also prints the poles."""
+        """check_sa of the outputs with ONIA_NRQCD_CT (check_sa.inc of a P-wave
+        virtual, OniaNRQCD; check_sa_loop_induced.inc of two P-wave states,
+        OniaPwave2): the NRQCD counterterm (CT(1:2) of the virtual, CT(1:3)
+        loop-induced) at the NRQCD scale OniaNRQCDScale of MadLoopParams.dat
+        (ONIA_NRQCD_SCALE), printed with the sum (the matrix element itself
+        when SLOOPMATRIX includes it, ONIA_NRQCD_CT_INCLUDED) and written to
+        result.dat (NRQCD_MU_L, NRQCD_INCLUDED, CT_*, SUM_*); the label of the
+        virtual names the dipole-dipole exchange with two P-wave states only;
+        the loop-induced one also prints the poles."""
         import madgraph.iolibs.file_writers as writers
         tdir = os.path.join(mg_root, 'madgraph', 'iolibs', 'template_files', 'loop_optimized')
         keys = ['NRQCD_MU_L', 'CT_FIN', 'CT_1EPS', 'CT_2EPS', 'SUM_FIN', 'SUM_1EPS', 'SUM_2EPS']
@@ -832,13 +830,21 @@ class TestLoopOniaGeneration(unittest.TestCase):
                     ('check_sa.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT(1:2))', False),
                     ('check_sa_loop_induced.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT)', True)):
                 text = open(os.path.join(tdir, name)).read()
-                for pw2 in (True, False):
+                # (OniaNRQCD, OniaPwave2): two P waves, one (a virtual: the
+                # counterterm; loop-induced: none), an S wave
+                for nrqcd, two in ((True, True), (not li, False), (False, False)):
                     writer = writers.FortranWriter(os.path.join(tmp, 'check_sa.f'))
                     lines = writer.preprocess_template(
-                        text, context={'Onia': True, 'OniaPwave2': pw2, 'UseDensity': False})
+                        text, context={'Onia': True, 'OniaPwave2': two, 'OniaNRQCD': nrqcd,
+                                       'UseDensity': False})
                     writer.close()
                     body = '\n'.join(lines)
-                    tag = (name, pw2)
+                    tag = (name, nrqcd, two)
+                    pw2 = nrqcd
+                    if not li:
+                        self.assertEqual('the dipole-dipole exchange and' in body, two and nrqcd, tag)
+                        self.assertEqual('NRQCD counterterm of the i pi part of the P -> S' in body,
+                                         nrqcd and not two, tag)
                     self.assertEqual(body.count(call), 1 if pw2 else 0, tag)
                     for text_once in once:
                         self.assertEqual(body.count(text_once), 1 if pw2 else 0, (tag, text_once))
@@ -856,6 +862,21 @@ class TestLoopOniaGeneration(unittest.TestCase):
                         self.assertEqual('Matrix element 1eps' in body, pw2, tag)
         finally:
             shutil.rmtree(tmp)
+
+    def test_nrqcd_counterterm_outputs(self):
+        """ONIA_NRQCD_CT (template context OniaNRQCD): every virtual with a
+        P-wave bound state (the i pi part of its P -> S poles; with two, the
+        dipole-dipole exchange too) and a loop-induced process with two
+        (its whole infrared pole); not an S-wave output, nor a loop-induced
+        one with one P-wave state (finite)."""
+        cases = [('g g > etac(1|1S01) g [virt=QCD]', False),
+                 ('g g > chic2(1|3P21) [virt=QCD]', True),
+                 ('e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]', True),
+                 ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]', False),
+                 ('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]', True)]
+        for process, expected in cases:
+            me = self.matrix_element(process)
+            self.assertEqual(loop_onia.has_nrqcd_counterterm(me), expected, process)
 
     def test_two_pwave_projection_data(self):
         """e+ e- > chic0 hc: two P-wave bound states, in the order of their dual

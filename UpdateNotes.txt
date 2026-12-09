@@ -153,21 +153,43 @@ ANNOUNCEMENT:
        (B_c pairs, e.g. g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD]), which the earlier pin
        6ba4b53 refused in part, so their virtual was unstable (return code 4xx, wrong
        poles). The warning that 'generate' gave for them in the meantime is removed
-       (loop_onia.unequal_mass_onia_warning stays as a no-op for onia_fks's FKS branch).
+       (loop_onia.unequal_mass_onia_warning too, once onia_fks no longer called it).
        The bridge v16 also serves loops of up to seven propagators and rank 7 (TIRust PR
-       #71: two P waves with a jet), but MadLoop's DETECT_TIRUST still admits N, rank <= 6,
-       so it does not use them yet. It returns the low words of raised-power results and
-       takes extended (hi + lo) inputs, so outputs with one P-wave bound state now carry
-       the code of #PWaveExtendedPrecision (off by default).
+       #71: two P waves with a jet), and MadLoop's DETECT_TIRUST now asks the installed
+       bridge which loops it serves (it admitted N, rank <= 6), so they are used:
+       u u~ > chic0(1|3P01) chic0(1|3P01) g [virt=QCD] gives return code 213 at 20 GeV,
+       with poles equal to the prediction to 2e-8. The bridge v16 returns the low words of
+       raised-power results and takes extended (hi + lo) inputs, so standalone outputs
+       with one P-wave bound state now carry the code of #PWaveExtendedPrecision (off by
+       default; FKS outputs, on the onia_fks branch, have no such code and ignore the
+       switch with a warning).
        Known issue on this pin: with #PWaveExtendedPrecision off, TIRust e4f03f1 refuses
        most points of one P-wave bound state with a jet at high energy, in double and in
        quadruple precision (u u~ > chic0(1|3P01) g at 1 TeV: 1154 of 2000 points unstable;
        20 GeV is not affected). With the switch on, the 24 points checked at 1 TeV are
-       all served. Reported to TIRust; switch it on for these processes until the fix.
+       all served. Reported to TIRust; switch it on for these processes until the fix
+       (standalone outputs; an FKS output of onia_fks, e.g. p p > chic0(1|3P01) j [QCD],
+       waits for it).
    HS: Bug fix: on a TIRust installation with extended inputs (the pin e4f03f1), an output
        with one P-wave bound state did not compile: the module of its dual arrays (PW_DUAL
        in polynomial.f) declared the EP arrays of #PWaveExtendedPrecision with the kind EPK
        without using the module that defines it (EP_PRECISION).
+   HS: Bug fix, MadLoop with a P-wave bound state: the predicted single pole (ONIA_IR_POLES,
+       check_sa's verdict) lacked the i pi part of the P -> S term of a P-wave state produced
+       with a massive coloured partner (a heavy quark, an octet bound state): the Coulomb phase
+       of their massive soft function times Im Z. Im Z is non-zero with vector-axial couplings
+       (the Z, a W) in 2 -> 3 processes and with widths. For e+ e- > chic0(1|3P01) Jpsi(1|3P18) g
+       at 20 GeV the prediction was 8.7e-5 off MadLoop's computed pole, now 3e-9; for
+       e+ e- > chic0(1|3P01) c c~, 2.9e-4, now 3e-12. Also in the loop-induced prediction
+       (its kappa). The virtual itself is unchanged.
+   HS: MadLoop, P-wave bound states: the real emission does not cancel that i pi pole, so the
+       MS-bar NRQCD counterterm ONIA_NRQCD_CT now subtracts it, as the dipole-dipole term:
+       -(PIPI + PDD)[1/eps + ln(mu_R^2/mu_L^2)], in every P-wave virtual output. One-P-wave
+       virtuals now also have #OniaNRQCDCounterterm, #OniaNRQCDScale, SLOOPMATRIX_NRQCD,
+       SLOOPMATRIX_THRES_NRQCD and check_sa's NRQCD keys. ONIA_PW_IPI_POLE and
+       ONIA_PW_NRQCD_POLE return the parts of the pole it removes. In FKS outputs (branch
+       onia_fks) the FKS layer subtracts it; keep #OniaNRQCDCounterterm off there. See
+       docs/onia_loop.md, "The i pi part of the P -> S terms".
    HS: Bug fix: in the MadLoop modes [virt=] and [sqrvirt=] a multiparticle
        label with bound states (p p > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]) generated
        the free constituent quarks (g g > c c~ c c~): the processes re-added one by one

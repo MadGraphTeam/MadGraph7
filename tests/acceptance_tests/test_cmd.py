@@ -5639,6 +5639,86 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertLess(abs(r['finite_norm'] / -31.1590105103 - 1.),
                         max(5e-9, r['accuracy']))
 
+    def test_two_pwave_z_jet_loop_standalone(self):
+        """One-loop QCD virtual of e+ e- > chic0 + 3P1[8] g with the Z: a
+        parity-violating 2 -> 3 process. The P -> S term of chic0 linked to
+        the massive octet has an i pi part (the Coulomb phase of the massive
+        soft function, ONIA_PW2_SOFT_TERM), whose coefficient Im Z comes
+        from the vector-axial couplings of the Z (and its width). At 20 GeV,
+        point 0: ONIA_IR_POLES against its value with that part (8.7e-5
+        apart without it) and against the computed 1/eps; 1/eps^2 = -3 per
+        Born * alpha_s/(2 pi); the finite part against its value on the pin
+        e4f03f1; ONIA_NRQCD_CT at mu_L = MU_R is minus the i pi part and the
+        dipole-dipole part (ONIA_PW_NRQCD_POLE). Needs TIRust with raised
+        propagator powers, two of them dotted (TIRUST_LIB)."""
+        r, = self.run_two_pwave(
+            'e+ e- > chic0(1|3P01) Jpsi(1|3P18) g [virt=QCD]', 'twopw_eeg', 20.0, 1)
+        self.assertEqual(r['ret_code'] // 100, 2)
+        self.assertLess(abs(r['predicted_single_norm'] / -13.650729907405129 - 1.), 1e-12)
+        self.assertLess(abs(r['single_norm'] / r['predicted_single_norm'] - 1.), 1e-8)
+        self.assertLess(abs(r['double_norm'] / -3. - 1.), 1e-9)
+        self.assertLess(abs(r['finite_norm'] / 59.05814953310798 - 1.),
+                        max(5e-9, r['accuracy']))
+        # the i pi part (ONIA_PW_NRQCD_POLE): needed (the computed pole is
+        # 8.7e-5 off the prediction without it), and ONIA_NRQCD_CT at
+        # mu_L = MU_R is minus it and the dipole-dipole part
+        without = r['predicted_single_norm'] - r['ipi_pole_norm']
+        self.assertGreater(abs(r['single_norm'] / without - 1.), 5e-5)
+        self.assertLess(abs(r['nrqcd_ct'][1] / -(r['ipi_pole'] + r['dd_pole']) - 1.), 1e-12)
+        self.assertEqual(r['nrqcd_ct'][0], 0.)
+
+    def test_one_pwave_z_loop_standalone(self):
+        """One-loop QCD virtual of e+ e- > chic0 c c~ with the Z: one P-wave
+        state with massive coloured partners. The P -> S term
+        (ONIA_PW_SOFT_POLE) of the outgoing c and c~ has the i pi part of
+        the massive soft function, with the coefficient Im Z: a naive-T-odd
+        part (the vector-axial couplings of the Z), odd under p_y -> -p_y,
+        and a P-even part from the Z width. At 20 GeV, two points and their
+        mirrors p_y -> -p_y, with the Z width of the card and without:
+        - ONIA_IR_POLES against its value with that part (2.9e-4 and 1.7e-5
+          apart without it) and against the computed 1/eps; no 1/eps^2; the
+          finite part against its value on the pin e4f03f1;
+        - the i pi part (ONIA_PW_NRQCD_POLE) against its value; ONIA_NRQCD_CT
+          at mu_L = MU_R is minus it (no dipole-dipole part);
+        - with the width, its even part (p and mirror) against its value
+          (7.3e-6 and 2.5e-6 of Born * alpha_s/(2 pi)); without it, the Born
+          is mirror-symmetric and the i pi part exactly odd.
+        Needs TIRust with raised propagator powers (TIRUST_LIB)."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        results = self.run_two_pwave(
+            'e+ e- > chic0(1|3P01) c c~ / t t~ b b~ QED=2 [virt=QCD]', 'onepw_eecc', 20.0, 2)
+        for r, pred, finite, ipi in zip(results, (5.607053076395716, 6.37623478992033),
+                                        (91.71438247281802, 96.79085019001946),
+                                        (-0.0016497389344823923, 0.00010533215137437796)):
+            self.assertEqual(r['ret_code'] // 100, 2)
+            self.assertLess(abs(r['predicted_single_norm'] / pred - 1.), 1e-12)
+            self.assertLess(abs(r['single_norm'] / r['predicted_single_norm'] - 1.), 1e-9)
+            self.assertLess(abs(r['double_norm']), 1e-9)
+            self.assertLess(abs(r['finite_norm'] / finite - 1.), max(5e-9, r['accuracy']))
+            self.assertLess(abs(r['ipi_pole_norm'] / ipi - 1.), 1e-9)
+            self.assertEqual(r['dd_pole'], 0.)
+            self.assertLess(abs(r['nrqcd_ct'][1] / -r['ipi_pole'] - 1.), 1e-12)
+            self.assertEqual(r['nrqcd_ct'][0], 0.)
+        pdir, momenta = self.two_pwave_last
+        mirrors = [[[p[0], p[1], -p[2], p[3]] for p in mom] for mom in momenta]
+        res = onia_loop_check.run_points(pdir, mirrors, warmup=0)
+        for r, rm, even in zip(results, res, (7.333e-6, 2.503e-6)):
+            self.assertEqual(rm['ret_code'] // 100, 2)
+            self.assertLess(abs(rm['single_norm'] / rm['predicted_single_norm'] - 1.), 1e-9)
+            self.assertLess(abs((r['ipi_pole_norm'] + rm['ipi_pole_norm']) / 2. / even - 1.), 1e-3)
+        # the Z without its width
+        onia_loop_check.set_widths(os.path.dirname(os.path.dirname(pdir)), {23: 0.})
+        res = onia_loop_check.run_points(pdir, momenta + mirrors, warmup=0)
+        for r, rm, ipi in zip(res[:2], res[2:], (-0.0016583371155804646, 0.0001029070500423844)):
+            for x in (r, rm):
+                self.assertEqual(x['ret_code'] // 100, 2)
+                self.assertLess(abs(x['single_norm'] / x['predicted_single_norm'] - 1.), 1e-9)
+            self.assertLess(abs(rm['born'] / r['born'] - 1.), 1e-12)
+            self.assertLess(abs(r['ipi_pole_norm'] / ipi - 1.), 1e-9)
+            self.assertLess(abs(r['ipi_pole_norm'] + rm['ipi_pole_norm']), 1e-12 * abs(ipi))
+
     def pinned_tirust(self):
         """The TIRust library directory of the pinned revision
         (tirust_install.UPSTREAM_REVISION): $TIRUST_LIB, else the configured

@@ -49,11 +49,14 @@ C     decaying particle of a decay) and the momenta of the NEXTERNAL
 C     physical legs; writes one RESULT line per point.
 C     With --masses, writes the masses of pmass.inc. With --jz K N JZ1 ...
 C     JZN (bound states), only those J_z of bound state K (ONIA_SELECT_JZ).
-C     An output with ONIA_NRQCD_CT (two P-wave bound states) writes after
-C     each RESULT line its NRQCD counterterm (NRQCDCT: CT(1:3), the
-C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R);
-C     with --mu-l MU_L --nrqcd its RESULT is that of SLOOPMATRIX_THRES_NRQCD
-C     (the counterterm added).
+C     An output with ONIA_NRQCD_CT (a P-wave virtual, two P-wave states
+C     loop-induced) writes after each RESULT line its NRQCD counterterm
+C     (NRQCDCT: CT(1:3), the virtual's CT(3) = 0) at the NRQCD scale of
+C     --mu-l MU_L (default MU_R); with --mu-l MU_L --nrqcd its RESULT is
+C     that of SLOOPMATRIX_THRES_NRQCD (the counterterm added). A P-wave
+C     virtual also writes the parts of its pole that the counterterm
+C     removes (NRQCDPOLE: the i pi part of the P -> S terms, the dipole-dipole
+C     part; ONIA_PW_NRQCD_POLE).
       PROGRAM ML_POINTS_DRIVER
       IMPLICIT NONE
       INTEGER NEXTERNAL, NINCOMING
@@ -67,7 +70,7 @@ C     (the counterterm added).
       INTEGER NDIM, NSO, NPOINTS, K, I, J, RET
       INTEGER*8 T0, T1, RATE
       CHARACTER*64 ARG
-      REAL*8 QREL(3), MU_L, CT(3)
+      REAL*8 QREL(3), MU_L, CT(3), PIPI, PDD
       LOGICAL NRQCD
       INTEGER KJZ, NJZ, JZS(32)
       PI = 4D0*DATAN(1D0)
@@ -119,6 +122,7 @@ C     (the counterterm added).
      &   'RESULT',K,ANS(0,0),ANS(1,0),ANS(2,0),ANS(3,0),PREC(0),RET,
      &   AO2PI,MU,TIME,POLES(1),POLES(2)
 @NRQCDCT@
+@NRQCDPOLE@
       ENDDO
       END
 """
@@ -245,8 +249,13 @@ def build_driver(pdir):
           CALL %sONIA_NRQCD_CT(P,MU,CT)
         ENDIF
         WRITE(*,'(A,I7,3ES26.17E3)') 'NRQCDCT',K,CT(1),CT(2),CT(3)''' % (prefix, prefix)
-    has_ct = onia and 'ONIA_NRQCD_CT' in open(os.path.join(pdir, 'onia_loop.f')).read()
+    onia_text = open(os.path.join(pdir, 'onia_loop.f')).read() if onia else ''
+    has_ct = 'SUBROUTINE %sONIA_NRQCD_CT(' % prefix in onia_text
     source = source.replace('@NRQCDCT@', nrqcd_ct if has_ct else '')
+    nrqcd_pole = '''        CALL %sONIA_PW_NRQCD_POLE(P,PIPI,PDD)
+        WRITE(*,'(A,I7,2ES26.17E3)') 'NRQCDPOLE',K,PIPI,PDD''' % prefix
+    has_pole = 'SUBROUTINE %sONIA_PW_NRQCD_POLE(' % prefix in onia_text
+    source = source.replace('@NRQCDPOLE@', nrqcd_pole if has_pole else '')
     call = '        CALL %sSLOOPMATRIX_THRES(P,ANS,-1D0,PREC,RET)' % prefix
     if has_ct and 'SLOOPMATRIX_THRES_NRQCD' in open(os.path.join(pdir, 'onia_loop.f')).read():
         call = '''        IF (NRQCD) THEN
@@ -316,6 +325,23 @@ def set_masses(outdir, masses):
     open(card, 'w').writelines(lines)
 
 
+def set_widths(outdir, widths):
+    """Set DECAY entries of Cards/param_card.dat, {pdg: value} (e.g. {23: 0.}
+    for the Z without its width; the driver reads the card at each run)."""
+    card = os.path.join(outdir, 'Cards', 'param_card.dat')
+    lines = open(card).read().splitlines(True)
+    done = set()
+    for i, line in enumerate(lines):
+        f = line.split()
+        if len(f) >= 3 and f[0].lower() == 'decay' and f[1].lstrip('-').isdigit() \
+                and int(f[1]) in widths:
+            lines[i] = 'DECAY %d %.10e # set by onia_loop_check\n' % (int(f[1]), widths[int(f[1])])
+            done.add(int(f[1]))
+    if done != set(widths):
+        raise RuntimeError('widths %s not found in %s' % (set(widths) - done, card))
+    open(card, 'w').writelines(lines)
+
+
 def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=None,
                mu_l=None, nrqcd=False):
     """Evaluate the virtual at the given points (lists of 4-vectors); the
@@ -348,6 +374,15 @@ def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=N
     for line in proc.stdout.splitlines():
         if line.startswith('NRQCDCT') and results:
             results[-1]['nrqcd_ct'] = [float(x) for x in line.split()[2:5]]
+            continue
+        if line.startswith('NRQCDPOLE') and results:
+            # the i pi P -> S part and the dipole-dipole part of the
+            # 1/eps coefficient (units of 'single'), which ONIA_NRQCD_CT removes
+            pipi, pdd = (float(x) for x in line.split()[2:4])
+            results[-1]['ipi_pole'] = pipi
+            results[-1]['dd_pole'] = pdd
+            norm = results[-1]['born'] * results[-1]['ao2pi']
+            results[-1]['ipi_pole_norm'] = pipi / norm if norm else float('nan')
             continue
         if not line.startswith('RESULT'):
             continue

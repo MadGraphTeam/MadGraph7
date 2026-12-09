@@ -70,13 +70,17 @@
 #OniaNRQCDCounterterm
 !.FALSE.
 ! Default :: .FALSE.
-!     Outputs with two P-wave bound states only: .TRUE. adds to the result of
-!     SLOOPMATRIX the MS-bar NRQCD counterterm ONIA_NRQCD_CT at the NRQCD
-!     scale OniaNRQCDScale: the virtual without the pole of the dipole-dipole
-!     exchange between them, or the loop-induced |M|^2 without its infrared
-!     pole (the dipole-dipole exchange and the P -> S terms, of a colour-octet
-!     P-wave state for example). .FALSE.: the plain QCD result. Other outputs
-!     ignore it.
+!     Outputs with a P-wave bound state (a virtual) or two (loop-induced)
+!     only: .TRUE. adds to the result of SLOOPMATRIX the MS-bar NRQCD
+!     counterterm ONIA_NRQCD_CT at the NRQCD scale OniaNRQCDScale: the
+!     virtual without the poles that the real emission does not cancel (the
+!     i pi part of the P -> S terms, nonzero with vector-axial couplings
+!     such as the Z in 2 -> 3 processes or with a width, and the dipole-dipole
+!     exchange of two P-wave states), or the loop-induced |M|^2 without its
+!     infrared pole (the dipole-dipole exchange and the P -> S terms, of a
+!     colour-octet P-wave state for example). .FALSE.: the plain QCD result.
+!     Keep .FALSE. in FKS outputs (the FKS layer subtracts these counterterms
+!     itself). Other outputs ignore it.
 
 #OniaNRQCDScale
 !-1.0d0
