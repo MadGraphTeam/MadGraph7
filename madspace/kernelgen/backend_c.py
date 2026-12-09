@@ -266,8 +266,12 @@ _SCALAR_INFIX = dict(_INFIX, **{"and": "&&", "or": "||"})
 
 
 class _Emitter:
-    def __init__(self, trace, target, accumulate, hoist=True, fma=False, extra_dims=0):
+    def __init__(
+        self, trace, target, accumulate, hoist=True, fma=False, extra_dims=0,
+        allow_tapes=False,
+    ):  # fmt: skip
         self.trace, self.target, self.accumulate = trace, target, accumulate
+        self.allow_tapes = allow_tapes
         self.hoist, self.fma, self.extra_dims = hoist, fma, extra_dims
         args = [(n, t, False) for n, t in trace.inputs]
         args += [(n, t, True) for n, t in trace.outputs]
@@ -309,7 +313,6 @@ class _Emitter:
                 "proj",
                 "store",
                 "tape_store",
-                "tape_add",
                 "tape_load",
             ):
                 u[id(n)] = False
@@ -317,7 +320,13 @@ class _Emitter:
                 u[id(n)] = all(u[id(a)] for a in n.args)
             if n.op == "size":
                 self.dims.add(n.attr)
-            elif n.op in ("tape_store", "tape_add"):
+            elif n.op == "tape_store":
+                if not self.allow_tapes:
+                    raise NotImplementedError(
+                        f"{self.trace.name}: the loop state of the backward pass "
+                        "needs auxiliary outputs (not supported yet): write a "
+                        "hand-written backward kernel"
+                    )
                 self.tapes[n.attr] = n.args[0].dtype
             elif n.op == "scan":
                 body = n.attr
@@ -350,7 +359,7 @@ class _Emitter:
                 for x in body.new_carries:
                     need(x)
                 self.mark_broadcasts(body.graph)
-            elif n.op in ("store", "tape_store", "tape_add"):
+            elif n.op in ("store", "tape_store"):
                 need(n.args[0])
             elif n.op not in ("load", "proj", "tape_load", "param"):
                 for x in n.args:
@@ -547,16 +556,6 @@ class _Emitter:
                 idx = self.name(n.args[1])
                 out.append(f"tape{tape}_{slot}[{idx}] = {self.vec(n.args[0])};")
                 continue
-            elif n.op == "tape_add":
-                tape, slot = n.attr
-                idx = self.name(n.args[1])
-                ref = f"tape{tape}_{slot}[{idx}]"
-                if t.vector:
-                    value = t.intrinsics["add"].format(ref, self.vec(n.args[0]))
-                else:
-                    value = f"{ref} + {self.name(n.args[0])}"
-                out.append(f"{ref} = {value};")
-                continue
             elif n.op == "tape_load":
                 tape, slot = n.attr
                 self.names[key] = f"{prefix}{n.id}"
@@ -598,22 +597,11 @@ class _Emitter:
         g = self.graph_no[id(body.graph)]
         count = self.name(n.args[0])
         for (tape, slot), _ in self.tapes.items():
-            # a loop buffer or tape, sized per call; its adjoint, if later
-            # reverse loops add to it, starts at zero
-            if not any(st.op == "tape_store" and st.attr == (tape, slot)
-                       for st in body.graph.effects):  # fmt: skip
-                continue
-            adjoint = (f"d{tape}", slot) in self.tapes
-            if t.cuda:
-                out.append(f"KG_CHECK_LOOP_SIZE({count});")
-                if adjoint:
-                    out.append(
-                        f"for (me_int_t z = 0; z < {count}; ++z) taped{tape}_{slot}[z] = 0.;"
-                    )
-            else:
+            # the tape of a forward loop of a backward kernel, sized per call
+            # (tests only, see allow_tapes)
+            if any(st.op == "tape_store" and st.attr == (tape, slot)
+                   for st in body.graph.effects):  # fmt: skip
                 out.append(f"tape{tape}_{slot}.resize({count});")
-                if adjoint:
-                    out.append(f"tape{f'd{tape}'}_{slot}.assign({count}, {{}});")
         for k, c in enumerate(body.carries):
             init = n.args[1 + k]
             ctype = t.type_of(c.dtype)
@@ -692,10 +680,7 @@ class _Emitter:
             lines.append(ind + self.dim_size(dim))
         for (tape, slot), dtype in sorted(self.tapes.items(), key=str):
             if t.cuda:
-                # per thread, of a fixed maximum size (local memory)
-                ctype = t.type_of(dtype)
-                lines.append(f"{ind}{ctype} tape{tape}_{slot}[KG_MAX_LOOP_SIZE];")
-                continue
+                raise NotImplementedError("loop tapes in CUDA kernels")
             lines.append(f"{ind}std::vector<{t.type_of(dtype)}> tape{tape}_{slot};")
 
         hoisted = [n for n in nodes if self.hoist and self.uniform[id(n)]
@@ -783,12 +768,17 @@ def _flatten(items, indent):
 
 
 def emit_function(
-    trace, target, fname, accumulate=False, hoist=True, fma=False, extra_dims=0
-):
+    trace, target, fname, accumulate=False, hoist=True, fma=False, extra_dims=0,
+    allow_tapes=False,
+):  # fmt: skip
     """Without hoist, loop invariants are recomputed in every iteration. With fma,
     a product used only in an addition or subtraction is fused with it. A kernel
     with ellipsis arguments gets one function per number of extra dimensions,
-    with loops over them around the batch loop."""
+    with loops over them around the batch loop. allow_tapes: keep the loop state
+    of generated backward kernels in std::vectors allocated per call, for tests
+    of the generated gradients; the runtime needs auxiliary outputs instead."""
     if extra_dims and not trace.ellipsis:
         raise ValueError(f"{trace.name}: extra dimensions without an ellipsis")
-    return _Emitter(trace, target, accumulate, hoist, fma, extra_dims).emit(fname)
+    return _Emitter(
+        trace, target, accumulate, hoist, fma, extra_dims, allow_tapes
+    ).emit(fname)

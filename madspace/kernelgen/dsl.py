@@ -327,46 +327,28 @@ class Body:
 
 class Seq:
     """The elements produced by a loop, one per index: nested lists of nodes of
-    the loop body. Returned as a kernel output, the loop stores them there;
-    indexed in a later loop, the loop stores them in a buffer."""
+    the loop body. Returned as a kernel output, the loop stores them there.
+    A later loop can read them only from an output the loop wrote them to
+    (scan(..., into=<output>)), which then serves as scratch memory."""
 
-    def __init__(self, scan_node, elem, dim):
-        self.scan_node, self.elem, self.dim = scan_node, elem, dim
-        self.buffer = None
+    def __init__(self, scan_node, elem, dim, into=None):
+        self.scan_node, self.elem, self.dim, self.into = scan_node, elem, dim, into
 
     def __getitem__(self, i):
-        body = self.scan_node.attr
-        if self.buffer is None:
-            root = self.scan_node.graph
-            while root.parent is not None:
-                root = root.parent
-            self.buffer = f"s{getattr(root, 'n_buffers', 0)}"
-            root.n_buffers = getattr(root, "n_buffers", 0) + 1
-            leaves = []
-
-            def flat(v):
-                if isinstance(v, list):
-                    for x in v:
-                        flat(x)
-                else:
-                    leaves.append(v)
-
-            flat(self.elem)
-            with ir.tracing(body.graph):
-                for k, leaf in enumerate(leaves):
-                    attr = (self.buffer, k)
-                    emit("tape_store", leaf, body.index, attr=attr, dtype="v")
-            ir.add_effect(self.scan_node.graph, self.scan_node)
-        counter = iter(range(1 << 30))
-
-        def load(v):
-            if isinstance(v, list):
-                return [load(x) for x in v]
-            return emit(
-                "tape_load", i, attr=(self.buffer, next(counter)), dtype=v.dtype
+        if self.into is None:
+            raise TypeError(
+                "elements of a loop read by a later loop must be written to an "
+                "output first: scan(..., into=<output name>)"
             )
+        name, otype = self.into
 
-        return load(self.elem)
+        def load(v, tail):
+            if isinstance(v, list):
+                return [load(x, tail + (k,)) for k, x in enumerate(v)]
+            spec, dyn = index_spec((i,) + tail)
+            return emit("load", *dyn, attr=(name, spec), dtype=otype.dtype)
+
+        return load(self.elem, ())
 
 
 def _lift_tree(value):
@@ -375,10 +357,14 @@ def _lift_tree(value):
     return ir.capture(ir.current_graph(), ir._lift(value))
 
 
-def scan(count, fn, init=(), reverse=False):
+def scan(count, fn, init=(), reverse=False, into=None):
     """Loop i over range(count), a Dim, int or integer value: fn(i, *carry)
     returns (new carry tuple, element), the element nested lists of values or
-    None. Returns (final carry tuple, Seq of the elements or None)."""
+    None. Returns (final carry tuple, Seq of the elements or None).
+
+    into: the name of an output whose first dimension the loop runs over. The
+    elements are stored there, and later loops can read them back from it
+    (until a later loop overwrites them, see _check_scratch)."""
     dim = count if isinstance(count, Dim) else None
     if dim is not None:
         count = dim.value()
@@ -407,7 +393,23 @@ def scan(count, fn, init=(), reverse=False):
     final = tuple(
         emit("proj", node, attr=k, dtype=x.dtype) for k, x in enumerate(inits)
     )
-    return final, (None if elem is None else Seq(node, elem, dim))
+    if elem is None:
+        return final, None
+    seq = Seq(node, elem, dim)
+    if into is not None:
+        root = outer
+        while root.parent is not None:
+            root = root.parent
+        otype = dict(getattr(root, "outputs", ())).get(into)
+        if otype is None:
+            raise ValueError(f"into={into!r}: not an output of the kernel")
+        if not otype.shape or otype.shape[0] != dim:
+            raise ValueError(
+                f"into={into!r}: the loop does not run over its first dimension"
+            )
+        _store_seq(into, otype, (), seq)
+        seq.into = (into, otype)
+    return final, seq
 
 
 def fold(count, fn, *init):
@@ -486,8 +488,51 @@ def _store_seq(name, arg_type, prefix, seq, mode="set"):
     ir.add_effect(seq.scan_node.graph, seq.scan_node)
 
 
+def _check_scratch(graph, outputs):
+    """Outputs used as scratch memory (scan(into=...)) are read only before a
+    later loop overwrites them, or in that loop at its own index before the
+    store: the C++ kernels reuse outputs the same way (softmax)."""
+    out_names = {n for n, _ in outputs}
+
+    def stores(n):
+        return {st.attr[0] for st in n.attr.graph.effects if st.op == "store"}
+
+    def loads(g):
+        for x in g.nodes:
+            if x.op == "load" and x.attr[0] in out_names:
+                yield x
+            elif x.op == "scan":
+                yield from loads(x.attr.graph)
+
+    written = {}  # output -> number of loops that stored it so far
+    for n in graph.nodes:
+        if n.op == "load" and n.attr[0] in out_names:
+            raise ValueError(f"output {n.attr[0]} read outside a loop")
+        if n.op != "scan":
+            continue
+        body = n.attr
+        for ld in loads(body.graph):
+            name = ld.attr[0]
+            if written.get(name, 0) == 0:
+                raise ValueError(f"output {name} read before a loop writes it")
+            if written[name] > 1:
+                raise ValueError(f"output {name} read after it was overwritten")
+            if name in stores(n):
+                # read and overwritten in this loop: the same element, first
+                own = ld.graph is body.graph and ld.attr[1] == (("a", 0),)
+                own = own and ld.args[0] is body.index
+                st = next(x for x in body.graph.effects
+                          if x.op == "store" and x.attr[0] == name)  # fmt: skip
+                pos = {id(x): k for k, x in enumerate(body.graph.nodes)}
+                if not own or pos[id(ld)] > pos[id(st)]:
+                    raise ValueError(f"output {name}: element read after its store")
+        for name in stores(n):
+            written[name] = written.get(name, 0) + 1
+
+
 def trace(kdef):
     graph = ir.Graph()
+    graph.outputs = kdef.outputs
     with ir.tracing(graph):
         args = [make_proxy(n, t) for n, t in kdef.inputs]
         result = kdef.fn(*args)
@@ -505,7 +550,10 @@ def trace(kdef):
             for idx, node in pairs:
                 out_nodes[(oname, idx)] = node
             for prefix, seq in seqs:
+                if seq.into is not None and seq.into[0] == oname and not prefix:
+                    continue  # stored there already
                 _store_seq(oname, otype, prefix, seq)
+    _check_scratch(graph, kdef.outputs)
     return Trace(kdef.name, kdef.inputs, kdef.outputs, graph, out_nodes)
 
 
@@ -520,6 +568,7 @@ def trace_backward(kdef, stored_inputs, stored_outputs):
     bw_inputs += [(f"{n}_grad", t) for n, t in kdef.outputs if t.dtype == "f"]
     bw_outputs = [(f"{n}_grad", t) for n, t in kdef.inputs if t.dtype == "f"]
     graph = ir.Graph()
+    graph.outputs = bw_outputs
     with ir.tracing(graph):
         proxies = {n: make_proxy(n, t) for n, t in bw_inputs}
         params = inspect.signature(kdef.backward_fn).parameters

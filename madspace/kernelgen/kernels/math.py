@@ -8,6 +8,7 @@ from ..dsl import (
     fabs,
     fold,
     generate,
+    iconst,
     kernel,
     log,
     max,
@@ -91,9 +92,26 @@ def reduce_sum_vector(in1: F[..., n, m]) -> {"out": F[..., m]}:
     return generate(m, lambda i: fold(n, lambda j, s: s + in1[j][i], 0.0))
 
 
-# The hand-written backward kernel divides the product by each entry and treats
-# zeros separately; the generated one multiplies the products before and after
-# the entry, which needs neither.
 @kernel
 def reduce_product(in1: F[n]) -> {"out": F}:
     return fold(n, lambda i, p: p * in1[i], 1.0)
+
+
+@reduce_product.backward
+def reduce_product_backward(in1, out_grad):
+    # hand-written: a generated one would keep the partial products of the loop
+    def step(i, product, zero_count):
+        val = in1[i]
+        zero_val = val == 0.0
+        product = product * where(zero_val & (zero_count == 0), 1.0, val)
+        zero_count = zero_count + where(zero_val, iconst(1), iconst(0))
+        return product, zero_count
+
+    product, zero_count = fold(n, step, 1.0, iconst(0))
+    zero_product = where(zero_count == 0, product, 0.0)
+
+    def grad(i):
+        val = in1[i]
+        return out_grad * where(val == 0.0, product, zero_product / val)
+
+    return generate(n, grad)

@@ -34,7 +34,9 @@ HERE = Path(__file__).resolve().parent
 # hand-written backward kernels treat these inputs as constants
 STOPPED = {"madnis_softclip": {"q", "norm", "threshold"},
            "madnis_single_channel_variance": {"abs_mean"},
-           "madnis_multi_channel_variance": {"abs_means"}}  # fmt: skip
+           "madnis_multi_channel_variance": {"abs_means"},
+           # as in C++, the hand-written backward has no prior gradient (TODO)
+           "softmax_prior": {"prior"}}  # fmt: skip
 # loops in loops have no generated gradients yet (not differentiable in madspace)
 NESTED = {"reduce_sum_vector"}
 # gradients that are NaN at the test points: the ETmin cuts take sqrt of the
@@ -98,16 +100,35 @@ def test_generated_cpp_matches_handwritten(tmp_path):
         assert_close({output: ref[key]}, {output: ours[key]}, kernel, rtol=1e-12)
 
 
-def _fd_check(kernel, n=1000, h_rel=1e-7):
-    """Generated backward (numpy) vs finite differences, for every float input.
-    Errors are relative to the largest gradient of the event."""
+def _generated_backward(trace):
+    """The generated backward trace, None where it needs a hand-written one."""
+    try:
+        return autodiff.backward(trace)
+    except NotImplementedError:
+        return None
+
+
+def _manual_backward(kdef):
+    if kdef.backward_fn is None:
+        return None
+    return dsl.trace_backward(
+        kdef, [n for n, _ in kdef.inputs], [n for n, _ in kdef.outputs]
+    )
+
+
+def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
+    """Generated or hand-written backward (numpy) vs finite differences, for
+    every float input. Errors are relative to the largest gradient of the event."""
     kdef = REGISTRY[kernel]
     trace = kdef.trace()
+    bw = _manual_backward(kdef) if manual else _generated_backward(trace)
+    if bw is None:
+        pytest.skip("no " + ("hand-written" if manual else "generated") + " backward")
     args = make_inputs(kernel, n, massless=0.0, extra=())
     rng = np.random.default_rng(7)
     out = backend_numpy.run(trace, args)
     grads_out = {f"{o}_grad": rng.normal(size=v.shape) for o, v in out.items()}
-    grads = backend_numpy.run(autodiff.backward(trace), {**args, **grads_out})
+    grads = backend_numpy.run(bw, {**args, **out, **grads_out})
 
     def dloss(a):
         """Change of the loss against `out`, output by output, so that a large
@@ -163,11 +184,12 @@ def _fd_check(kernel, n=1000, h_rel=1e-7):
             )
 
 
+@pytest.mark.parametrize("manual", [False, True])
 @pytest.mark.parametrize("kernel", KERNELS)
-def test_backward_matches_finite_differences(kernel):
-    if kernel in NESTED:
+def test_backward_matches_finite_differences(kernel, manual):
+    if kernel in NESTED and not manual:
         pytest.skip("gradients of nested loops")
-    _fd_check(kernel)
+    _fd_check(kernel, manual)
 
 
 def _backward_traces(nograd_singles=False):
@@ -180,13 +202,13 @@ def _backward_traces(nograd_singles=False):
         traces[kernel] = (trace, False)
         if kernel not in NESTED:
             singles = [n for n, t in trace.inputs if t.single] if nograd_singles else ()
-            bw = autodiff.backward(trace, nograd=singles)
-            traces[f"{kernel}_backward"] = (bw, True)
+            try:
+                bw = autodiff.backward(trace, nograd=singles)
+                traces[f"{kernel}_backward"] = (bw, True)
+            except NotImplementedError:  # needs the hand-written one
+                pass
         if kdef.backward_fn is not None:
-            bw = dsl.trace_backward(
-                kdef, [n for n, _ in kdef.inputs], [n for n, _ in kdef.outputs]
-            )
-            traces[f"{kernel}_manual"] = (bw, True)
+            traces[f"{kernel}_manual"] = (_manual_backward(kdef), True)
     return traces
 
 

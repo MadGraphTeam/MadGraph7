@@ -88,6 +88,7 @@ class Library:
                 accumulate,
                 fma=fma,
                 extra_dims=extra_dims if trace.ellipsis else 0,
+                allow_tapes=True,
             )
             src.append('extern "C" ' + body.replace("[[maybe_unused]] static ", ""))
         source = "\n".join(src)
@@ -252,11 +253,18 @@ class VectorExecutable:
                     accumulate,
                     fma=fma,
                     extra_dims=extra,
+                    allow_tapes=True,
                 )
             )
             src.append(
                 backend_c.emit_function(
-                    trace, vec, f"{fname}_vec", accumulate, fma=fma, extra_dims=extra
+                    trace,
+                    vec,
+                    f"{fname}_vec",
+                    accumulate,
+                    fma=fma,
+                    extra_dims=extra,
+                    allow_tapes=True,
                 )
             )
         table = ", ".join(f"{{{n}_vec, {n}}}" for n in names)

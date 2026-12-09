@@ -1,7 +1,8 @@
 """Neural-network kernels, ported from src/kernels/nn.hpp: the spline steps of
 the normalizing flows and the softmax. The backward kernels of the splines are
-generated; softmax and softmax_prior keep only their output for the backward
-pass, so theirs are written here."""
+generated, except for rqs_find_bin, whose loop state a generated one would
+keep; softmax and softmax_prior keep only their output for the backward pass,
+so theirs are written here."""
 
 from ..dsl import (
     Dim,
@@ -9,6 +10,7 @@ from ..dsl import (
     exp,
     fold,
     generate,
+    iconst,
     itof,
     kernel,
     log1p,
@@ -56,6 +58,52 @@ def rqs_find_bin(
 
     _, _, *condition = fold(b, step, *([0.0] * 8))
     return condition
+
+
+@rqs_find_bin.backward
+def rqs_find_bin_backward(input, in_sizes, condition_grad):
+    # hand-written: a generated one would keep the cumulative widths of the
+    # loop. Unlike the C++ kernel, the bins are selected in a second loop
+    # instead of by scatter_add, and for an input clamped to 1 the last bin
+    # does not get the gradient of cumwidth (cumwidth does not contain it).
+    width_grad = condition_grad[0]
+    height_grad = condition_grad[1]
+    cumwidth_grad = condition_grad[2]
+    cumheight_grad = condition_grad[3]
+    derivative_unorm_grad = condition_grad[4]
+    derivative_plus_one_unorm_grad = condition_grad[5]
+    low_mask = input < 0.0
+    high_mask = input > 1.0
+    input01 = where(high_mask, 1.0, where(low_mask, 0.0, input))
+    bin_factor = 1.0 - MIN_BIN_SIZE * itof(b.value())
+
+    def step(bin, loop_cumwidth, selected_bin):
+        w = MIN_BIN_SIZE + bin_factor * in_sizes[bin]
+        mask = input01 < loop_cumwidth
+        return loop_cumwidth + w, where(mask, selected_bin, bin)
+
+    _, selected_bin = fold(b, step, 0.0, iconst(0))
+
+    def size_grads(bin, sel_grad, cum_grad):
+        return where(
+            bin == selected_bin,
+            bin_factor * sel_grad,
+            where(bin < selected_bin, bin_factor * cum_grad, 0.0),
+        )
+
+    def derivative_grads(bin):
+        return where(
+            bin == selected_bin,
+            derivative_unorm_grad,
+            where(bin == selected_bin + 1, derivative_plus_one_unorm_grad, 0.0),
+        )
+
+    return dict(
+        input=None,
+        in_sizes=generate(b, lambda bin: size_grads(bin, width_grad, cumwidth_grad)),
+        out_sizes=generate(b, lambda bin: size_grads(bin, height_grad, cumheight_grad)),
+        derivatives=generate(b + 1, derivative_grads),
+    )
 
 
 def softplus_derivative(derivative_unorm):
@@ -168,7 +216,8 @@ def softmax(input: F[..., n]) -> dict(output=F[..., n]):
         exp_in = exp(input[i] - in_max)
         return (norm + exp_in,), exp_in
 
-    (norm,), exp_in = scan(n, step, (0.0,))
+    # the output holds the unnormalized values until they are divided by norm
+    (norm,), exp_in = scan(n, step, (0.0,), into="output")
     return generate(n, lambda i: exp_in[i] / norm)
 
 
@@ -184,7 +233,7 @@ def softmax_prior(input: F[n], prior: F[n]) -> dict(output=F[n]):
         unnorm_prob = exp(input[i]) * prior[i]
         return (norm + unnorm_prob,), unnorm_prob
 
-    (norm,), unnorm_prob = scan(n, step, (0.0,))
+    (norm,), unnorm_prob = scan(n, step, (0.0,), into="output")
     return generate(n, lambda i: unnorm_prob[i] / norm)
 
 

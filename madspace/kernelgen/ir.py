@@ -24,11 +24,11 @@ MATH_FUNCS = {
 INT_OPS = {"add", "sub", "mul", "neg", "lt", "le", "eq", "ne", "where", "const", "load"}
 # ops without a type check: loops, run-time sizes, stores and conversions
 STRUCTURAL = {
-    "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_add", "tape_load",
+    "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_load",
     "itof",
 }  # fmt: skip
 # ops with a side effect, never merged or removed as unused
-EFFECTS = {"store", "tape_store", "tape_add"}
+EFFECTS = {"store", "tape_store"}
 # not max and min: a > b ? a : b depends on the order for NaN and signed zeros
 COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 

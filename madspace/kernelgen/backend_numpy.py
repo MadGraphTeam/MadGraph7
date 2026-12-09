@@ -65,9 +65,13 @@ class _Run:
             a = [vals[x.id] for x in n.args]
             if n.op == "load":
                 name = n.attr[0]
-                arr = np.asarray(self.args[name])
+                # an output used as scratch memory is read back (scan(into=))
+                if name in self.types:
+                    arr = np.asarray(self.args[name])
+                else:
+                    arr = self.out[name]
                 idx = self.index(n, vals)
-                if self.types[name].single:
+                if name in self.types and self.types[name].single:
                     vals[n.id] = np.broadcast_to(arr[idx], self.event)
                 else:
                     vals[n.id] = arr[(Ellipsis,) + idx]
@@ -84,15 +88,8 @@ class _Run:
                 self.store(n, vals, a[0])
             elif n.op == "tape_store":
                 self.tapes[(*n.attr, int(a[1]))] = a[0]
-            elif n.op == "tape_add":
-                key = (*n.attr, int(a[1]))
-                self.tapes[key] = self.tapes.get(key, 0.0) + a[0]
             elif n.op == "tape_load":
-                key = (*n.attr, int(a[0]))
-                # an adjoint buffer is zero where nothing was added
-                vals[n.id] = (
-                    self.tapes[key] if key in self.tapes else self.dtype.type(0.0)
-                )
+                vals[n.id] = self.tapes[(*n.attr, int(a[0]))]
             elif n.op == "scan":
                 vals[n.id] = self.scan(n, a)
             elif n.op == "proj":

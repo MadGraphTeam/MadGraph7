@@ -103,7 +103,6 @@ class _Backward:
         self._carry_needs = {}  # carry param id -> needs
         self.body_needs = {}  # id(body) -> needs of its nodes
         self.scan_active = {}  # id(scan node) -> whether it needs gradients
-        self.buffer_needs = {}  # (buffer, slot) of a forward loop -> needs
 
     # ---------------------------------------------------------- needs
 
@@ -112,6 +111,11 @@ class _Backward:
         loop body, outer_needs gives the needs of the enclosing graph."""
         needs = {}
         for n in graph.nodes:
+            if n.op == "load" and n.attr[0] in self.otypes:
+                raise NotImplementedError(
+                    f"{self.trace.name}: an output read back (scan(into=)) needs a "
+                    "hand-written backward kernel"
+                )
             if n.op == "load":
                 needs[n.id] = (
                     n.dtype == "f" and n.attr[0] in self.inputs
@@ -126,11 +130,6 @@ class _Backward:
                     needs[n.id] = n.dtype == "f" and self._carry_needs[n.id]
             elif n.op == "scan":
                 needs[n.id] = self.scan_active[id(n)] = self.scan_needs(n, needs)
-            elif n.op == "tape_store":
-                self.buffer_needs[n.attr] = needs[n.args[0].id]
-                needs[n.id] = False
-            elif n.op == "tape_load":
-                needs[n.id] = n.dtype == "f" and self.buffer_needs.get(n.attr, False)
             elif n.op == "proj":
                 needs[n.id] = n.dtype == "f" and needs[n.args[0].id]
             elif n.op in NON_DIFF or n.op in ir.EFFECTS or n.dtype != "f":
@@ -160,14 +159,11 @@ class _Backward:
 
     # ---------------------------------------------------------- replay
 
-    def replay(self, nodes, remap, top=False, buffers=True):
+    def replay(self, nodes, remap, top=False):
         """Recompute forward nodes in the current graph; stores of forward
-        outputs are dropped, loops with gradients store a tape. Without
-        `buffers`, stores to loop buffers are dropped too (in reverse loops)."""
+        outputs are dropped, loops with gradients store a tape."""
         for n in nodes:
             if n.id in remap:
-                continue
-            if n.op == "tape_store" and not buffers:
                 continue
             if top and n.id in self.stored_out_nodes:
                 oname, idx = self.stored_out_nodes[n.id]
@@ -239,12 +235,6 @@ class _Backward:
             if n.id not in adj or n.op in ("load", "const", "param", "index"):
                 continue
             g = adj.pop(n.id)
-            if n.op == "tape_load":
-                # a loop buffer element: its adjoint goes to the adjoint buffer
-                name, slot = n.attr
-                attr = (f"d{name}", slot)
-                emit("tape_add", g, remap[n.args[0].id], attr=attr, dtype="v")
-                continue
             need = [needs[a.id] for a in n.args]
             grads = _vjp(n.op, g, remap[n.id], [remap[a.id] for a in n.args], need)
             for arg, ga in zip(n.args, grads):
@@ -271,8 +261,7 @@ class _Backward:
         after the loop, and those that a store or an active carry of the next
         iteration depends on."""
         body = node.attr
-        stores = [st.args[0] for st in body.graph.effects if st.op == "store"
-                  or (st.op == "tape_store" and self.buffer_needs.get(st.attr))]  # fmt: skip
+        stores = [st.args[0] for st in body.graph.effects if st.op == "store"]
         active = {k for k, c in enumerate(body.carries)
                   if c.dtype == "f" and (node.id, k) in scan_adj}  # fmt: skip
         while True:
@@ -306,7 +295,7 @@ class _Backward:
                 m[c.id] = emit("tape_load", index, attr=(tape, k), dtype=c.dtype)
             for outer_node, param in free:
                 m[param.id] = ir.capture(graph, remap[outer_node.id])
-            self.replay(body.graph.nodes, m, buffers=False)
+            self.replay(body.graph.nodes, m)
             adj = {}
 
             def seed(n, g):
@@ -325,12 +314,6 @@ class _Backward:
                 attr = (f"{oname}_grad", _shift(spec, -1))
                 g = emit("load", *dyn, attr=attr, dtype="f")
                 seed(st.args[0], g)
-            # adjoints of the loop buffer elements, added by later reverse loops
-            for st in body.graph.effects:
-                if st.op == "tape_store" and self.buffer_needs.get(st.attr):
-                    name, slot = st.attr
-                    g = emit("tape_load", index, attr=(f"d{name}", slot), dtype="f")
-                    seed(st.args[0], g)
             self.sweep(body.graph.nodes, m, body_needs, adj)
             new = [adj.pop(body.carries[k].id, ir.const(0.0)) for k in carries]
             for i, mm in enumerate(free_grad):
