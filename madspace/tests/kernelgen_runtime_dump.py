@@ -15,6 +15,7 @@ from kernelgen_cases import (
     madspace_function,
     make_inputs,
     run_madspace,
+    tensor_inputs,
 )
 
 import madspace as ms
@@ -44,7 +45,8 @@ LAYOUTS = {"c": row_major, "f": batch_minor, "x": batch_minor_extra_last}
 DIFFERENTIABLE = {
     "add", "sub", "div", "sqrt", "square", "log", "pow", "rqs_find_bin",
     "rqs_forward", "rqs_inverse", "softmax", "softmax_prior", "reduce_product",
-    "mul", "convert_float32", "convert_float64", *ACTIVATIONS, *RQS32,
+    "mul", "convert_float32", "convert_float64", *ACTIVATIONS, *RQS32, "gather",
+    "select", "select_with_float32", "sample_discrete_probs_inverse",
 }  # fmt: skip
 
 results = {}
@@ -68,8 +70,8 @@ for kernel in KERNELS:
         madspace_function(kernel, args), ms.Context(ms.cpu_device(), 1)
     )
     inputs = [
-        torch.tensor(args[name], requires_grad=True)
-        for name, _ in REGISTRY[kernel].inputs
+        torch.tensor(args[name], requires_grad=t.dtype in ("f", "s"))
+        for name, t in tensor_inputs(REGISTRY[kernel])
     ]
     outs = module(*inputs)
     outs = outs if isinstance(outs, (tuple, list)) else (outs,)
@@ -78,7 +80,7 @@ for kernel in KERNELS:
         grad = torch.linspace(-1.0, 2.0 + k, out.numel(), dtype=out.dtype)
         loss = loss + (out * grad.reshape(out.shape)).sum()
     loss.backward()
-    for (name, _), tensor in zip(REGISTRY[kernel].inputs, inputs):
+    for (name, _), tensor in zip(tensor_inputs(REGISTRY[kernel]), inputs):
         if tensor.grad is not None:
             results[f"{kernel}:{name}_grad"] = tensor.grad.numpy()
 

@@ -93,6 +93,7 @@ NON_DIFF = {
     "size",
     "index",
     "itof",
+    "ftoi",
     "table",
 } | ir.BOOL_OPS
 
@@ -379,13 +380,17 @@ def _prune_tapes(graph, roots):
         roots = [r for r in roots if r.op != "scan" or ir.has_effect(r.graph, r)]
 
 
-def _loads(graph):
-    """Load nodes of a loop body, nested loops included."""
-    for n in graph.nodes:
+def _loads(body):
+    """Live load nodes of a loop body, nested loops included (replayed forward
+    nodes that nothing uses are not emitted)."""
+    live = ir.topo_live(list(body.new_carries) + list(body.graph.effects))
+    for n in body.graph.nodes:
+        if n.id not in live:
+            continue
         if n.op == "load":
             yield n
         elif n.op == "scan":
-            yield from _loads(n.attr.graph)
+            yield from _loads(n.attr)
 
 
 def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
@@ -443,7 +448,7 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
     for n in graph.nodes:
         loads = [n] if n.op == "load" else []
         if n.op == "scan":
-            loads = list(_loads(n.attr.graph))
+            loads = list(_loads(n.attr))
         for ld in loads:
             if n.id in live and ld.attr[0] not in available:
                 raise ValueError(

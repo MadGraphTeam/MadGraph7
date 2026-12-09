@@ -175,7 +175,7 @@ def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
     types = dict(REGISTRY[name].inputs)
     return {
         k: v.astype(np.float32) if types[k].dtype == "s" else v for k, v in args.items()
-    }
+    }  # size arguments are Python ints
 
 
 # kernels over the momenta of whole events, of N_PART particles
@@ -184,7 +184,7 @@ EVENTS = {
     "scale_half_transverse_mass", "scale_partonic_energy", "cut_one", "cut_all",
     "cut_any", "cut_unphysical", "boost_beam", "boost_beam_inverse",
     "boost_to_zero_rapidity", "mirror_momenta", "momenta_to_x1x2", "pt_eta_phi_x",
-    "invariants_from_momenta", "density_channel_weights",
+    "invariants_from_momenta", "density_channel_weights", "boost_to_frame",
 }  # fmt: skip
 N_PART = 6
 
@@ -214,6 +214,12 @@ def _event(rng, n, massless):
 
 def _event_inputs(name, n, rng, massless):
     p, masses = _event(rng, n, massless)
+    if name == "boost_to_frame":
+        # the rest frame of a light particle is a large boost, which amplifies
+        # rounding: the particle that defines the frame has a mass of 10 to 50
+        k = 3
+        mass = rng.uniform(10.0, 50.0, n)
+        p[:, k, 0] = np.sqrt(mass**2 + (p[:, k, 1:] ** 2).sum(1))
     x1, x2 = rng.uniform(0.01, 1.0, n), rng.uniform(0.01, 1.0, n)
     obs = rng.uniform(0.0, 10.0, n)
     if name == "boost_beam" or name == "boost_beam_inverse":
@@ -239,6 +245,9 @@ def _event_inputs(name, n, rng, massless):
         return dict(p_ext=p, e_cm=np.array(13000.0))
     if name == "pt_eta_phi_x":
         return dict(p_ext=p, x1=x1, x2=x2)
+    if name == "boost_to_frame":
+        # a single particle defines the frame, which leaves it at rest
+        return dict(p_ext=p, frame_mask=_ints([0, 0, 0, 1, 0, 0]))
     if name == "boost_to_zero_rapidity":
         mask = np.array([0, 0, 1, 1, 0, 1], dtype=np.int32)
         return dict(p_ext=p, frame_mask=mask)
@@ -321,10 +330,110 @@ def _chili_inputs(name, n, rng, massless):
     return dict(p_ext=p_ext, e_cm=e_cm, m_out=m_out, pt_min=pt_min, y_max=y_max)
 
 
+INDEXED = {
+    "one_hot", "gather", "gather_int", "gather_vector", "select_int", "select",
+    "select_with_float32", "select_vector", "permute_momenta", "sample_discrete",
+    "sample_discrete_inverse", "sample_discrete_probs", "sample_discrete_probs_reuse",
+    "sample_discrete_probs_inverse", "vegas_forward", "vegas_inverse",
+    "collect_channel_weights", "sde2_channel_weights", "subchannel_weights",
+    "apply_subchannel_weights", "compress_channel_weights", "restore_channel_weights",
+}  # fmt: skip
+
+
+def _ints(values):
+    return np.asarray(values, dtype=np.int32)
+
+
+def _probs(rng, n, k):
+    """Probabilities with zeros, and rows that are all zero."""
+    probs = rng.uniform(0.0, 1.0, (n, k))
+    probs[rng.random((n, k)) < 0.2] = 0.0
+    probs[: n // 20] = 0.0
+    return probs
+
+
+def _indexed_inputs(name, n, rng):
+    """Kernels with integer indices into their arguments, k options."""
+    k = 7
+    index = _ints(rng.integers(0, k, n))
+    if name == "one_hot":
+        return dict(index=_ints(rng.integers(-1, k + 1, n)), option_count=k)
+    if name == "gather":
+        return dict(index=index, choices=rng.normal(size=(n, k)))
+    if name == "gather_int":
+        return dict(index=index, choices=_ints(rng.integers(-5, 50, k)))
+    if name == "gather_vector":
+        return dict(index=index, choices=rng.normal(size=(n, k, 3)))
+    if name == "select_int":
+        return dict(input=_ints(rng.integers(-5, 50, (n, k))),
+                    indices=_ints(rng.integers(0, k, (n, 4))))  # fmt: skip
+    if name in ("select", "select_with_float32"):
+        return dict(input=rng.normal(size=(n, k)), indices=_ints([3, 0, 3, 6]))
+    if name == "select_vector":
+        return dict(input=rng.normal(size=(n, k, 3)),
+                    indices=_ints(rng.integers(0, k, (n, 4))))  # fmt: skip
+    if name == "permute_momenta":
+        perms = _ints([rng.permutation(6) for _ in range(3)])
+        return dict(momenta=rng.normal(size=(n, 6, 4)), permutations=perms,
+                    index=_ints(rng.integers(0, 3, n)))  # fmt: skip
+    if name == "sample_discrete":
+        return dict(r=rng.random(n), option_count=_ints(rng.integers(1, 10, n)))
+    if name == "sample_discrete_inverse":
+        return dict(index=index, option_count=_ints(k))
+    if name == "sample_discrete_probs":
+        return dict(r=rng.random(n), probs=_probs(rng, n, k))
+    if name == "sample_discrete_probs_reuse":
+        return dict(r=rng.random(n), probs=_probs(rng, n, k),
+                    preferred=_ints(rng.integers(-1, k, n)))  # fmt: skip
+    if name == "sample_discrete_probs_inverse":
+        return dict(index=index, probs=_probs(rng, n, k))
+    if name in ("vegas_forward", "vegas_inverse"):
+        dims, bins = 3, 8
+        widths = rng.uniform(0.1, 1.0, (dims, bins))
+        grid = np.concatenate([np.zeros((dims, 1)), np.cumsum(widths, 1)], 1)
+        grid /= grid[:, -1:]
+        grid[:, -1] = 1.0
+        return dict(input=rng.uniform(0.0, 1.0 - 1e-12, (n, dims)), grid=grid)
+    if name == "collect_channel_weights":
+        amp2 = rng.exponential(size=(n, k))
+        amp2[: n // 20] = 0.0
+        # -1 and 5 are not channels
+        return dict(amp2=amp2, channel_indices=_ints([0, 1, 1, 2, -1, 3, 5]),
+                    channel_count=4)  # fmt: skip
+    if name in ("sde2_channel_weights", "subchannel_weights"):
+        c = 5
+        args = dict(
+            invariants=rng.uniform(10.0, 1e4, (n, 6)),
+            masses=rng.uniform(0.0, 100.0, (c, 2)),
+            widths=rng.uniform(0.5, 5.0, (c, 2)),
+            indices=_ints(rng.integers(-1, 6, (c, 2))),
+        )
+        if name == "subchannel_weights":
+            args.update(on_shell=_ints(rng.integers(0, 2, (c, 2))),
+                        group_sizes=_ints([2, 3]))  # fmt: skip
+        return args
+    if name == "apply_subchannel_weights":
+        return dict(
+            channel_weights_in=rng.uniform(size=(n, 3)),
+            subchannel_weights=rng.uniform(size=(n, 4)),
+            channel_indices=_ints([0, 2, 1, 2, 0]),
+            subchannel_indices=_ints([-1, 0, 3, -1, 2]),
+        )
+    compress = dict(channel_index=index, channel_weights=rng.uniform(size=(n, k)),
+                    keep_count=3)  # fmt: skip
+    if name == "compress_channel_weights":
+        return compress
+    out = run_np("compress_channel_weights", compress)
+    return dict(chan_weight_values=out["chan_weight_values"],
+                chan_weight_indices=_ints(out["chan_weight_indices"]), full_count=k)  # fmt: skip
+
+
 def _make_inputs(name, n, seed, massless, extra):
     rng = np.random.default_rng(seed)
     base = base_name(name)
     shape = (n,) + tuple(extra)
+    if name in INDEXED:
+        return _indexed_inputs(name, n, rng)
     if name in EVENTS:
         return _event_inputs(name, n, rng, massless)
     if name in RAMBO:
@@ -687,6 +796,12 @@ def _t_channel_inputs(name, rng, n, r, massless):
     raise KeyError(name)
 
 
+def tensor_inputs(kdef):
+    """The inputs passed as tensors: not the size arguments, which are counts
+    given to the function builder."""
+    return [(n, t) for n, t in kdef.inputs if t.dtype != "z"]
+
+
 def madspace_function(name, args):
     """A madspace Function that runs the one instruction `name`, with the
     argument shapes of `args` (the output shapes from the numpy backend)."""
@@ -696,7 +811,8 @@ def madspace_function(name, args):
     types = dict(kdef.inputs)
     # output shapes from two events
     outs = run_np(
-        name, {k: v if types[k].single else np.asarray(v)[:2] for k, v in args.items()}
+        name,
+        {k: v if types[k].single else np.asarray(v)[:2] for k, v in args.items()},
     )
 
     def mtype(t, value):
@@ -708,11 +824,17 @@ def madspace_function(name, args):
             return ms.Type(dtype, ms.BatchSize.one, shape)
         return ms.Type(dtype, ms.batch_size, shape[1:])
 
+    inputs = tensor_inputs(kdef)
     fb = ms.FunctionBuilder(
-        ms.NamedTypes([(n, mtype(t, args[n])) for n, t in kdef.inputs]),
+        ms.NamedTypes([(n, mtype(t, args[n])) for n, t in inputs]),
         ms.NamedTypes([(n, mtype(t, outs[n])) for n, t in kdef.outputs]),
     )
-    outs = getattr(fb, base_name(name))(*[fb.input(i) for i in range(len(kdef.inputs))])
+    positions = {n: i for i, (n, _) in enumerate(inputs)}
+    values = [
+        int(args[n]) if t.dtype == "z" else fb.input(positions[n])
+        for n, t in kdef.inputs
+    ]
+    outs = getattr(fb, base_name(name))(*values)
     if len(kdef.outputs) == 1:
         outs = [outs]
     for i, out in enumerate(outs):
@@ -733,7 +855,10 @@ def run_madspace(name, args, context=None, layout=None):
     runtime = ms.FunctionRuntime(madspace_function(name, args), context)
     layout = layout or torch.tensor
     outs = runtime.call(
-        [torch.tensor(args[n]) if t.single else layout(args[n]) for n, t in kdef.inputs]
+        [
+            torch.tensor(args[n]) if t.single else layout(args[n])
+            for n, t in tensor_inputs(kdef)
+        ]
     )
     return {
         n: torch.from_dlpack(o).numpy().copy() for (n, _), o in zip(kdef.outputs, outs)

@@ -6,8 +6,10 @@ so theirs are written here."""
 
 from ..dsl import (
     F32,
+    SIZE,
     Dim,
     F,
+    I,
     erf,
     exp,
     expm1,
@@ -414,3 +416,8 @@ def softmax_prior(input: F[n], prior: F[n]) -> dict(output=F[n]):
 def softmax_prior_backward(output, output_grad):
     # TODO: also gradient for prior?
     return _softmax_backward(output, output_grad), None
+
+
+@kernel
+def one_hot(index: I, option_count: SIZE[Dim("n")]) -> {"output": F[Dim("n")]}:
+    return generate(Dim("n"), lambda i: where(i == index, 1.0, 0.0))

@@ -99,7 +99,7 @@ class ArgType:
         return all(isinstance(d, int) for d in self.shape)
 
     def __repr__(self):
-        name = {"f": "F", "s": "F32", "i": "I"}[self.dtype] + (
+        name = {"f": "F", "s": "F32", "i": "I", "z": "SIZE"}[self.dtype] + (
             "S" if self.single else ""
         )
         dims = (["..."] if self.ellipsis else []) + [str(d) for d in self.shape]
@@ -111,6 +111,9 @@ FS = ArgType("f", single=True)
 F32 = ArgType("s")
 I = ArgType("i")
 IS = ArgType("i", single=True)
+# a size argument of the yaml ([size, k]): SIZE[k] sets the run-time dimension
+# k of the outputs; its value is not read
+SIZE = ArgType("z", single=True)
 
 
 def _unary(op, py_func):
@@ -171,6 +174,11 @@ def table(values, index):
 
 def isnan(x):
     return emit("isnan", x) if is_node(x) else math.isnan(x)
+
+
+def ftoi(x):
+    """A float as an integer, rounded towards zero (a C++ conversion)."""
+    return emit("ftoi", x, dtype="i") if is_node(x) else int(x)
 
 
 def itof(x):
@@ -366,6 +374,8 @@ class ArrayProxy:
 def make_proxy(name, arg_type, prefix=()):
     """Nested lists of load nodes for one argument, ArrayProxy for a dimension of
     run-time size."""
+    if arg_type.dtype == "z":
+        return None
     shape = arg_type.shape[len(prefix) :]
     if not shape:
         spec, dyn = index_spec(prefix)
@@ -458,6 +468,9 @@ def scan(count, fn, init=(), reverse=False, into=None):
     info = Body(body, index, carries, new_carry, reverse)
     free = [outer_node for outer_node, _ in body.free.values()]
     node = emit("scan", count, *inits, *free, attr=info, dtype="t")
+    if body.effects:
+        # stores to outputs written explicitly (Output)
+        ir.add_effect(outer, node)
     final = tuple(
         emit("proj", node, attr=k, dtype=x.dtype) for k, x in enumerate(inits)
     )
@@ -490,6 +503,16 @@ def fold(count, fn, *init):
 
     final, _ = scan(count, body, init)
     return final if len(init) != 1 else final[0]
+
+
+def loop(count, fn):
+    """A loop for its stores only (Output): fn(i) returns nothing."""
+
+    def body(i):
+        fn(i)
+        return (), None
+
+    scan(count, body)
 
 
 def generate(count, fn):
@@ -652,7 +675,8 @@ def _check_scratch(graph, outputs):
     """Outputs used as scratch memory (scan(into=...)) are read only before a
     later loop overwrites them, or in that loop at its own index before the
     store: the C++ kernels reuse outputs the same way (softmax)."""
-    out_names = {n for n, _ in outputs}
+    # outputs written explicitly (Output) are memory in program order
+    out_names = {n for n, _ in outputs} - getattr(graph, "written", set())
 
     def stores(n):
         return {st.attr[0] for st in n.attr.graph.effects if st.op == "store"}
@@ -695,6 +719,55 @@ def _check_scratch(graph, outputs):
             written[name] = written.get(name, 0) + 1
 
 
+class Output:
+    """An output used as memory, written and read in program order like in the
+    C++ kernels: out = Output("name"); out[i, j] reads, out.set((i, j), v) and
+    out.add((i, j), v) write. The kernel then returns WRITTEN for it. Not
+    differentiable (loads of outputs have no generated gradients)."""
+
+    def __init__(self, name):
+        graph = ir.current_graph()
+        while graph.parent is not None:
+            graph = graph.parent
+        self.otype = dict(graph.outputs).get(name)
+        if self.otype is None:
+            raise ValueError(f"Output({name!r}): not an output of the kernel")
+        self.name = name
+        graph.written = getattr(graph, "written", set()) | {name}
+
+    def _index(self, index):
+        index = index if isinstance(index, tuple) else (index,)
+        if len(index) != len(self.otype.shape):
+            raise ValueError(
+                f"output {self.name}: needs {len(self.otype.shape)} indices"
+            )
+        return index
+
+    def __getitem__(self, index):
+        spec, dyn = index_spec(self._index(index))
+        return emit("load", *dyn, attr=(self.name, spec), dtype=self.otype.dtype)
+
+    def _store(self, index, value, mode):
+        spec, dyn = index_spec(self._index(index), first_arg=1)
+        value = value if is_node(value) else ir.const(value, self.otype.dtype)
+        emit("store", value, *dyn, attr=(self.name, spec, mode), dtype="v")
+
+    def set(self, index, value):
+        self._store(index, value, "set")
+
+    def add(self, index, value):
+        self._store(index, value, "add")
+
+
+class _Written:
+    def __repr__(self):
+        return "WRITTEN"
+
+
+# returned for an output written with Output
+WRITTEN = _Written()
+
+
 def trace(kdef):
     graph = ir.Graph()
     graph.outputs = kdef.outputs
@@ -711,6 +784,10 @@ def trace(kdef):
             values = [result]
         out_nodes = {}
         for (oname, otype), value in builtins.zip(kdef.outputs, values):
+            if value is WRITTEN:
+                if oname not in getattr(graph, "written", ()):
+                    raise ValueError(f"{kdef.name}: output {oname} is not written")
+                continue
             pairs, seqs = flatten_value(value, otype, oname)
             for idx, node in pairs:
                 out_nodes[(oname, idx)] = node

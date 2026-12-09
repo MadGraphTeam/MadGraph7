@@ -1,0 +1,48 @@
+"""VEGAS grids, ported from src/kernels/vegas.hpp. The yaml iterates over the
+dimensions of the grid like the batch (dims: 2); here the kernels loop over
+them."""
+
+from ..dsl import FS, Dim, F, fold, ftoi, iconst, itof, kernel, scan, where
+
+n, b = Dim("n"), Dim("b")
+
+
+@kernel
+def vegas_forward(input: F[n], grid: FS[n, b]) -> {"output": F[n], "det": F[n]}:
+    def dim(i):
+        grid_i, input_i = grid[i], input[i]
+        bin_count_f = itof(b.value() - 1)
+        bin_index_f = input_i * bin_count_f
+        bin_index = ftoi(bin_index_f)
+        bin_index_rounded = itof(bin_index)
+        left_edge = grid_i[bin_index]
+        right_edge = grid_i[bin_index + 1]
+        bin_size = right_edge - left_edge
+        output = left_edge + (input_i * bin_count_f - bin_index_rounded) * bin_size
+        det = bin_count_f * bin_size
+        return (), [output, det]
+
+    _, seq = scan(n, dim)
+    return seq.part(0), seq.part(1)
+
+
+@kernel
+def vegas_inverse(input: F[n], grid: FS[n, b]) -> {"output": F[n], "det": F[n]}:
+    def dim(i):
+        grid_i, input_i = grid[i], input[i]
+        bin_count = b.value() - 1
+        bin_count_f = itof(bin_count)
+        bin_index = fold(
+            bin_count,
+            lambda k, bin_index: where(input_i >= grid_i[k], k, bin_index),
+            iconst(0),
+        )
+        left_edge = grid_i[bin_index]
+        right_edge = grid_i[bin_index + 1]
+        bin_size = right_edge - left_edge
+        output = (itof(bin_index) + (input_i - left_edge) / bin_size) / bin_count_f
+        det = 1.0 / (bin_count_f * bin_size)
+        return (), [output, det]
+
+    _, seq = scan(n, dim)
+    return seq.part(0), seq.part(1)

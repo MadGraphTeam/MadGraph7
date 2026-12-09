@@ -3,6 +3,7 @@
 from . import (  # noqa: F401
     chili,
     cuts,
+    discrete,
     invariants,
     kinematics,
     madnis,
@@ -14,4 +15,6 @@ from . import (  # noqa: F401
     scale,
     threeparticle,
     twoparticle,
+    util,
+    vegas,
 )

@@ -26,7 +26,7 @@ INT_OPS = {"add", "sub", "mul", "neg", "lt", "le", "eq", "ne", "where", "const",
 # ops without a type check: loops, run-time sizes, stores and conversions
 STRUCTURAL = {
     "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_load",
-    "itof", "cvt", "table",
+    "itof", "ftoi", "cvt", "table",
 }  # fmt: skip
 # float dtypes: "f" double, "s" single precision
 FLOATS = ("f", "s")
@@ -155,6 +155,23 @@ def drop_effect(graph, node):
 
 def has_effect(graph, node):
     return any(x is node for x in graph.effects)
+
+
+def stored_names(graph):
+    """Arguments that stores of a graph or of its loops write to."""
+    names = set()
+    for n in graph.effects:
+        if n.op == "store":
+            names.add(n.attr[0])
+        elif n.op == "scan":
+            names |= stored_names(n.attr.graph)
+    return names
+
+
+def _forget_loads(graph, names):
+    """Loads of names are not reused after a store to them."""
+    for key in [k for k in graph._cse if k[0] == "load" and k[2][0] in names]:
+        del graph._cse[key]
 
 
 def capture(graph, node):
@@ -291,6 +308,10 @@ def emit(op, *args, attr=None, dtype=None):
         node = graph.add(Node(op, args, dtype, attr))
         if op in EFFECTS:
             graph.effects.append(node)
+        if op == "store":
+            _forget_loads(graph, {attr[0]})
+        elif op == "scan":
+            _forget_loads(graph, stored_names(attr.graph))
         return node
     folded = _simplify(op, args, attr)
     if folded is not None:
@@ -363,6 +384,7 @@ _FOLD = {
     "div": lambda a, b: a / b,
     "neg": lambda a: -a,
     "itof": float,
+    "ftoi": lambda a: int(a),
     "lt": lambda a, b: a < b,
     "le": lambda a, b: a <= b,
     "eq": lambda a, b: a == b,

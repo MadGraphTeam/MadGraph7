@@ -3,7 +3,7 @@
 import re
 
 from . import autodiff, backend_c, kernels  # noqa: F401 (registers the kernels)
-from .dsl import REGISTRY, ArgType, Dim
+from .dsl import REGISTRY, ArgType, Dim, Trace
 
 
 def _dim(d):
@@ -22,6 +22,8 @@ def yaml_arg_type(arg, iter_dims=1):
     With iter_dims > 1 (dims in the yaml) the first iter_dims - 1 dimensions are
     iterated over like the batch, an ellipsis in the kernel."""
     t = arg.get("type")
+    if t and t[0] == "size":
+        return ArgType("z", (_dim(t[1]),), single=True)
     # float is double precision, except in instructions with a precision list,
     # whose expanded versions name float32 or float64
     dtypes = {"float": "f", "float64": "f", "float32": "s", "int": "i"}
@@ -47,11 +49,29 @@ def check_signature(kdef, cmd):
         if len(theirs) != len(ours):
             raise ValueError(f"{kdef.name}: {len(ours)} {kind}, yaml has {len(theirs)}")
         for (name, atype), arg in zip(ours, theirs):
-            if arg["name"] != name or yaml_arg_type(arg, cmd.get("dims", 1)) != atype:
+            # dims > 1: the kernel may loop over the iterated dimensions itself
+            allowed = (yaml_arg_type(arg, cmd.get("dims", 1)), yaml_arg_type(arg))
+            if arg["name"] != name or atype not in allowed:
                 raise ValueError(
                     f"{kdef.name}: {kind[:-1]} {name}: {atype} does not match yaml "
                     f"{arg['name']}: {arg.get('type')}"
                 )
+
+
+def with_int_grads(bw, kdef, n_stored):
+    """The backward trace with the argument list of the runtime, which passes a
+    gradient for every output and every input: the integer ones are not used."""
+    stored = bw.inputs[:n_stored]
+    grads_in, grads_out = dict(bw.inputs[n_stored:]), dict(bw.outputs)
+    inputs = stored + [
+        (f"{n}_grad", grads_in.get(f"{n}_grad", t)) for n, t in kdef.outputs
+    ]
+    outputs = [(f"{n}_grad", grads_out.get(f"{n}_grad", t)) for n, t in kdef.inputs]
+    if inputs == bw.inputs and outputs == bw.outputs:
+        return bw
+    result = Trace(bw.name, inputs, outputs, bw.graph, bw.out_nodes, bw.float_dtype)
+    result.tapes = getattr(bw, "tapes", 0)
+    return result
 
 
 def backward_args(cmd):
@@ -174,14 +194,15 @@ def write_cpu(commands, path):
             f"{len(kdef.outputs)}, {name}_single, {ranks}, {scalar}, {vector}}};"
         )
         if differentiable:
-            if any(t.dtype == "i" for t in types):
-                # the runtime passes a gradient for every argument
-                raise ValueError(f"{name}: differentiable with integer arguments")
             in_stored, out_stored = backward_args(cmd)
-            bw = autodiff.backward_of(
+            bw = with_int_grads(
+                autodiff.backward_of(
+                    kdef,
+                    [kdef.inputs[i][0] for i in in_stored],
+                    [kdef.outputs[i][0] for i in out_stored],
+                ),
                 kdef,
-                [kdef.inputs[i][0] for i in in_stored],
-                [kdef.outputs[i][0] for i in out_stored],
+                len(in_stored) + len(out_stored),
             )
             fn = f"{name}_backward"
             scalar, vector = _functions(bw, fn, True, lines)

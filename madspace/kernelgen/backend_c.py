@@ -96,6 +96,7 @@ NEON_OPS = {
     "ne_i": _NOT_U64.format("vceqq_s64({0}, {1})"),
     "where_i": "vbslq_s64({0}, {1}, {2})",
     "itof": "vcvtq_f64_s64({0})",
+    "ftoi": "vcvtq_s64_f64({0})",
 }
 
 # integers on x86: int32 in memory, 64-bit lanes in registers to match the masks
@@ -142,6 +143,7 @@ AVX2_OPS = {
     "const_b": "_mm256_castsi256_pd(_mm256_set1_epi64x({0} ? -1 : 0))",
     "math": "kg_vec::{op}({args})",
     **_INT256,
+    "ftoi": "_mm256_cvtepi32_epi64(_mm256_cvttpd_epi32({0}))",
     # ints fit in 32 bits: their low halves, converted
     "itof": (
         "_mm256_cvtepi32_pd(_mm256_castsi256_si128(_mm256_permutevar8x32_epi32("
@@ -232,9 +234,12 @@ AVX512_OPS = {
     "ne_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_NE)",
     "where_i": "_mm512_mask_blend_epi64({0}, {2}, {1})",
     "itof": "_mm512_cvtepi32_pd(_mm512_cvtepi64_epi32({0}))",
+    "ftoi": "_mm512_cvtepi32_epi64(_mm512_cvttpd_epi32({0}))",
 }
 
-_FLOAT_KEYS = [k for k in NEON_OPS if not k.endswith("_i") and k != "itof"]
+_FLOAT_KEYS = [
+    k for k in NEON_OPS if not k.endswith("_i") and k not in ("itof", "ftoi")
+]
 
 
 def _float32_ops(ops, replace, **overrides):
@@ -489,14 +494,19 @@ class _Emitter:
 
     # ------------------------------------------------------------ memory
 
-    def offset(self, name, spec, node, first_arg=0):
+    def offset(self, name, spec, node, first_arg=0, lane=None):
+        """Offset of an entry; with lane, the index arrays of a gather or
+        scatter (see lanes_prelude) give the indices that differ per event."""
         a = self.arg_index[name]
         terms = []
         for k, i in enumerate(spec):
             if isinstance(i, tuple):
                 x = node.args[i[1]]
-                if not self.uniform[id(x)]:
-                    raise NotImplementedError("indices that differ per event")
+                if self.target.vector and not self.uniform[id(x)]:
+                    if lane is None:
+                        raise NotImplementedError("indices that differ per event")
+                    terms.append(f"kg_ix{i[1]}[{lane}] * a{a}_s{k}")
+                    continue
                 terms.append(f"{self.name(x)} * a{a}_s{k}")
             elif i:
                 terms.append(f"{i} * a{a}_s{k}")
@@ -514,8 +524,65 @@ class _Emitter:
         step = f"a{a}_v" if t.vector else f"a{a}_b"
         return f"{'&' if t.vector else ''}a{a}[b * {step} + {off}]"
 
+    def varying_index(self, node):
+        """Whether a load or store has an index that differs between lanes."""
+        if not self.target.vector or node is None:
+            return False
+        first = 0 if node.op == "load" else 1
+        return any(not self.uniform[id(x)] for x in node.args[first:])
+
+    def lanes_prelude(self, node):
+        """Arrays kg_ix<j> with the lanes of the indices that differ per event."""
+        t = self.target
+        lines = []
+        for j, x in enumerate(node.args):
+            if x.dtype == "i" and not self.uniform[id(x)]:
+                lines.append(f"alignas(64) me_int_t kg_ix{j}[{t.lanes}];")
+                lines.append(
+                    t.intrinsics["store_i"].format(f"kg_ix{j}", self.vec(x)) + ";"
+                )
+        return lines
+
+    def lane_address(self, name, spec, node, lane):
+        a = self.arg_index[name]
+        off = self.offset(name, spec, node, lane=lane)
+        if self.arg_types[name].single:
+            return f"a{a}[{off}]"
+        return f"a{a}[(b + {lane}) * a{a}_v + {off}]"
+
+    def gather_expr(self, n):
+        """A vector load with indices that differ per event, lane by lane."""
+        t = self.target
+        name, spec = n.attr
+        suffix = "_i" if n.dtype == "i" else ""
+        ctype = scalar_type(n.dtype)
+        lines = self.lanes_prelude(n)
+        lines.append(f"alignas(64) {ctype} kg_t[{t.lanes}];")
+        addr = self.lane_address(name, spec, n, "l")
+        lines.append(f"for (int l = 0; l < {t.lanes}; ++l) kg_t[l] = {addr};")
+        lines.append(f"return {t.intrinsics['load' + suffix].format('kg_t')};")
+        return "[&]() { " + " ".join(lines) + " }()"
+
+    def scatter_stmt(self, name, spec, value_node, add, node):
+        t = self.target
+        if self.arg_types[name].single:
+            raise NotImplementedError("vector stores to single outputs")
+        suffix = "_i" if value_node.dtype == "i" else ""
+        ctype = scalar_type(value_node.dtype)
+        lines = self.lanes_prelude(node)
+        lines.append(f"alignas(64) {ctype} kg_t[{t.lanes}];")
+        lines.append(
+            t.intrinsics["store" + suffix].format("kg_t", self.vec(value_node)) + ";"
+        )
+        addr = self.lane_address(name, spec, node, "l")
+        op = "+=" if add else "="
+        lines.append(f"for (int l = 0; l < {t.lanes}; ++l) {addr} {op} kg_t[l];")
+        return "{ " + " ".join(lines) + " }"
+
     def store_stmt(self, name, spec, value_node, add, node=None):
         t = self.target
+        if self.varying_index(node):
+            return self.scatter_stmt(name, spec, value_node, add, node)
         addr = self.address(name, spec, node)
         if t.vector and not self.arg_types[name].single:
             ops = t.intrinsics
@@ -543,7 +610,7 @@ class _Emitter:
             return self.address(n.attr[0], n.attr[1], n)
         if op == "stop_grad":
             return a[0]
-        if op in ("itof", "cvt"):
+        if op in ("itof", "ftoi", "cvt"):
             return f"static_cast<{scalar_type(n.dtype)}>({a[0]})"
         if op == "table":
             return f"{self.tables[(n.attr, n.dtype)]}[{a[0]}]"
@@ -577,6 +644,8 @@ class _Emitter:
     def vector_expr(self, n):
         ops = self.target.intrinsics
         op = n.op
+        if op == "load" and self.varying_index(n):
+            return self.gather_expr(n)
         if op == "load":
             name, spec = n.attr
             key = "load" + ("_i" if n.dtype == "i" else "")
@@ -590,10 +659,10 @@ class _Emitter:
             raise NotImplementedError("conversions in vector code")
         if op == "table":
             raise NotImplementedError("table lookups that differ between events")
-        if op == "itof":
-            if "itof" not in ops:
-                raise NotImplementedError(f"itof on {self.target.name}")
-            return ops["itof"].format(*a)
+        if op in ("itof", "ftoi"):
+            if op not in ops:
+                raise NotImplementedError(f"{op} on {self.target.name}")
+            return ops[op].format(*a)
         if any(x.dtype == "i" for x in n.args):
             return ops[op + "_i"].format(*a)
         if op in ops:
@@ -827,6 +896,8 @@ class _Emitter:
     def dim_size(self, dim):
         """Definition of a run-time size, from the first argument that has it."""
         for name, atype, _ in self.args:
+            if atype.dtype == "z":
+                continue  # a size argument: only the outputs have the size
             for k, d in enumerate(atype.shape):
                 if isinstance(d, Dim) and d.name == dim:
                     i = self.arg_index[name]

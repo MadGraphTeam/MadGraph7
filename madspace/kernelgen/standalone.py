@@ -64,7 +64,7 @@ class KgArg(ctypes.Structure):
 
 
 def _np_dtype(t):
-    return {"f": np.float64, "s": np.float32, "i": np.int32}[t.dtype]
+    return {"f": np.float64, "s": np.float32, "i": np.int32, "z": np.int32}[t.dtype]
 
 
 def _extra_dims(trace, args):

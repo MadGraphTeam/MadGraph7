@@ -27,7 +27,13 @@ TIMED_BACKWARD = {
 
 def worker(batch, repeats, kernels):
     import torch
-    from kernelgen_cases import REGISTRY, base_name, madspace_function, make_inputs
+    from kernelgen_cases import (
+        REGISTRY,
+        base_name,
+        madspace_function,
+        make_inputs,
+        tensor_inputs,
+    )
 
     import madspace as ms
     from madspace.torch import FunctionModule
@@ -44,7 +50,7 @@ def worker(batch, repeats, kernels):
     for kernel in kernels:
         kdef = REGISTRY[kernel]
         args = make_inputs(kernel, batch)
-        inputs = [batch_minor(args[n], t.single) for n, t in kdef.inputs]
+        inputs = [batch_minor(args[n], t.single) for n, t in tensor_inputs(kdef)]
         runtime = ms.FunctionRuntime(madspace_function(kernel, args), context)
         runtime.call(inputs)
         times = []
@@ -55,7 +61,9 @@ def worker(batch, repeats, kernels):
         results[kernel] = float(np.median(times)) / batch * 1e9
         if kernel.startswith("madnis_") or base_name(kernel) in TIMED_BACKWARD:
             module = FunctionModule(madspace_function(kernel, args), context)
-            grad_inputs = [x.clone().requires_grad_(True) for x in inputs]
+            grad_inputs = [
+                x.clone().requires_grad_(x.is_floating_point()) for x in inputs
+            ]
             times = []
             for i in range(repeats + 1):
                 outs = module(*grad_inputs)

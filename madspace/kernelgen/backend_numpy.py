@@ -37,6 +37,10 @@ def sizes_of(trace, args):
     for name, t in trace.inputs:
         if name not in args:
             continue
+        if t.dtype == "z":
+            # a size argument: its value is the dimension
+            sizes[t.shape[0].name] = int(args[name])
+            continue
         shape = np.shape(args[name])[np.ndim(args[name]) - len(t.shape) :]
         for d, n in zip(t.shape, shape):
             if isinstance(d, Dim):
@@ -59,10 +63,27 @@ class _Run:
         self.tapes = {}
 
     def index(self, node, vals):
+        """The index of a load or store: ints, and arrays of the event shape for
+        indices that differ per event (gathers and scatters)."""
         spec = node.attr[1]
-        return tuple(
-            int(vals[node.args[i[1]].id]) if isinstance(i, tuple) else i for i in spec
-        )
+        idx = []
+        for i in spec:
+            if isinstance(i, tuple):
+                v = vals[node.args[i[1]].id]
+                idx.append(np.asarray(v, dtype=np.int64) if np.ndim(v) else int(v))
+            else:
+                idx.append(i)
+        return tuple(idx)
+
+    def varying(self, idx, batched):
+        """An index with per-event arrays as advanced indexing of the event
+        grid, None if it has none."""
+        if not any(np.ndim(i) for i in idx):
+            return None
+        idx = tuple(np.broadcast_to(i, self.event) for i in idx)
+        if not batched:
+            return idx
+        return tuple(np.indices(self.event, sparse=True)) + idx
 
     def graph(self, graph, vals):
         """Evaluates the nodes of a graph; vals has its params already."""
@@ -79,14 +100,22 @@ class _Run:
                 else:
                     arr = self.out[name]
                 idx = self.index(n, vals)
-                if name in self.types and self.types[name].single:
+                single = name in self.types and self.types[name].single
+                gather = self.varying(idx, not single)
+                if gather is not None:
+                    vals[n.id] = arr[gather]
+                elif single:
                     vals[n.id] = np.broadcast_to(arr[idx], self.event)
                 else:
-                    vals[n.id] = arr[(Ellipsis,) + idx]
+                    # a copy: a later store to an output must not change it
+                    vals[n.id] = arr[(Ellipsis,) + idx].copy()
             elif n.op == "const":
                 vals[n.id] = NP_TYPES[n.dtype](n.attr)
             elif n.op == "size":
                 vals[n.id] = np.int64(self.sizes[n.attr])
+            elif n.op == "ftoi":
+                with np.errstate(invalid="ignore"):
+                    vals[n.id] = np.trunc(np.asarray(a[0])).astype(np.int64)
             elif n.op == "itof":
                 vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
             elif n.op == "cvt":
@@ -114,7 +143,8 @@ class _Run:
 
     def scan(self, node, a):
         body = node.attr
-        count = int(a[0])
+        # the same for all events (a load of a single input is broadcast)
+        count = int(np.asarray(a[0]).flat[0])
         n_carry = len(body.carries)
         carries = list(a[1 : 1 + n_carry])
         free = a[1 + n_carry :]
@@ -134,7 +164,17 @@ class _Run:
         idx = self.index(node, vals)
         value = np.broadcast_to(value, self.event)
         target = self.out[name]
-        if self.otypes[name].single:
+        single = self.otypes[name].single
+        scatter = self.varying(idx, not single)
+        if scatter is not None:
+            if single:
+                np.add.at(target, scatter, value)
+            elif mode == "add":
+                target[scatter] += value
+            else:
+                target[scatter] = value
+            return
+        if single:
             # a single output (gradient of a single input) sums over the batch
             target[idx] += value.sum()
         elif mode == "add":

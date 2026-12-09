@@ -1055,3 +1055,41 @@ def invariants_from_momenta(p_ext: MOMENTA, factors: FS[m, n]) -> {"invariants":
         return lsquare(list(fold(n, step, 0.0, 0.0, 0.0, 0.0)))
 
     return generate(m, invariant)
+
+
+# Boost every external momentum into the rest frame of the sum of the momenta
+# selected by frame_mask (the frame the matrix element is evaluated in when
+# me_frame is set). Only matters for amplitudes that are not Lorentz invariant,
+# e.g. polarised ones. Follows madevent's boost_to_frame (genps.f).
+@kernel
+def boost_to_frame(p_ext: MOMENTA, frame_mask: IS[n]) -> {"p_frame": MOMENTA}:
+    def select(i, b0, b1, b2, b3, selected_count, selected_index):
+        selected = frame_mask[i] != 0
+        p_i = p_ext[i]
+        p_boost = [
+            where(selected, b + p_i[j], b) for j, b in enumerate((b0, b1, b2, b3))
+        ]
+        return (
+            *p_boost,
+            where(selected, selected_count + 1, selected_count),
+            where(selected, i, selected_index),
+        )
+
+    *p_boost, selected_count, selected_index = fold(
+        n, select, 0.0, 0.0, 0.0, 0.0, iconst(0), iconst(0)
+    )
+    # no frame is defined: pass the momenta through (boosting by a null vector
+    # gives garbage)
+    none = selected_count == 0
+
+    def boosted(i):
+        p_ext_i = p_ext[i]
+        p_i = boost([p_ext_i[j] for j in range(4)], p_boost, -1.0)
+        # A single defining particle must be exactly at rest: the rounding residue of
+        # boost() would otherwise make polarisation vectors depend on noise.
+        # The energy is left untouched.
+        at_rest = (selected_count == 1) & (i == selected_index)
+        p_i = [p_i[0]] + [where(at_rest, 0.0, p_i[j]) for j in (1, 2, 3)]
+        return [where(none, p_ext_i[j], p_i[j]) for j in range(4)]
+
+    return generate(n, boosted)

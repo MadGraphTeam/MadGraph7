@@ -38,6 +38,8 @@ STOPPED = {"madnis_softclip": {"q", "norm", "threshold"},
            "madnis_multi_channel_variance": {"abs_means"},
            # as in C++, the hand-written backward has no prior gradient (TODO)
            "softmax_prior": {"prior"}}  # fmt: skip
+# outputs whose gradients the hand-written backward kernels leave out
+MANUAL_NO_GRAD = {"sample_discrete_probs_inverse": {"r"}}
 # loops in loops have no generated gradients yet (not differentiable in madspace)
 NESTED = {"reduce_sum_vector"}
 # gradients that are NaN at the test points: the ETmin cuts take sqrt of the
@@ -136,6 +138,8 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
     rng = np.random.default_rng(7)
     out = backend_numpy.run(trace, args)
     grads_out = {f"{o}_grad": rng.normal(size=v.shape) for o, v in out.items()}
+    for o in MANUAL_NO_GRAD.get(kernel, ()) if manual else ():
+        grads_out[f"{o}_grad"][:] = 0.0
     grads = backend_numpy.run(bw, {**args, **out, **grads_out})
 
     def dloss(a):
