@@ -157,6 +157,10 @@ max = _binary("max", lambda a, b: a if a > b else b)
 min = _binary("min", lambda a, b: a if a < b else b)
 
 
+def isnan(x):
+    return emit("isnan", x) if is_node(x) else math.isnan(x)
+
+
 def itof(x):
     """An integer as a float of the kernel's precision."""
     return emit("itof", x) if is_node(x) else float(x)
@@ -478,6 +482,22 @@ def generate(count, fn):
     return seq
 
 
+class Concat:
+    """An output dimension of run-time size filled by fixed entries followed by
+    the elements of a loop, each a list of `width` entries: concat(x1, x2, seq)
+    for an output F[3n+2] from a loop over n with elements of three values."""
+
+    def __init__(self, parts):
+        *self.head, self.seq = parts
+        if not isinstance(self.seq, Seq) or any(isinstance(h, Seq) for h in self.head):
+            raise TypeError("concat: fixed entries followed by one loop")
+        self.width = len(self.seq.elem) if isinstance(self.seq.elem, list) else 1
+
+
+def concat(*parts):
+    return Concat(parts)
+
+
 def flatten_value(value, arg_type, name):
     """(index, node) pairs of a returned nested list, checked against its type,
     and (index prefix, Seq) for the parts produced by loops."""
@@ -486,6 +506,21 @@ def flatten_value(value, arg_type, name):
     def rec(v, prefix):
         depth = len(prefix)
         if depth < len(arg_type.shape) and isinstance(arg_type.shape[depth], Dim):
+            if isinstance(v, Concat):
+                if depth != len(arg_type.shape) - 1:
+                    raise TypeError(f"output {name}: concat only in the last dimension")
+                d, k, w = arg_type.shape[depth], len(v.head), v.width
+                sd = v.seq.dim
+                if sd is None or (d.name, d.scale, d.offset) != (
+                    sd.name,
+                    w * sd.scale,
+                    k + w * sd.offset,
+                ):
+                    raise ValueError(f"output {name}: concat does not fill {d}")
+                for i, x in enumerate(v.head):
+                    rec(x, prefix + (i,))
+                seqs.append((prefix, v))
+                return
             if not isinstance(v, Seq):
                 raise TypeError(f"output {name}: dimension {depth} needs a loop")
             if v.dim is not None and v.dim != arg_type.shape[depth]:
@@ -514,6 +549,17 @@ def flatten_value(value, arg_type, name):
 
 def _store_seq(name, arg_type, prefix, seq, mode="set"):
     """Stores of the loop elements into the output, in the loop body."""
+    if isinstance(seq, Concat):
+        # element i, entry k at offset + width * i + k
+        body = seq.seq.scan_node.attr
+        elems = seq.seq.elem if isinstance(seq.seq.elem, list) else [seq.seq.elem]
+        with ir.tracing(body.graph):
+            for k, v in enumerate(elems):
+                index = body.index * seq.width + (len(seq.head) + k)
+                spec, dyn = index_spec(prefix + (index,), first_arg=1)
+                emit("store", v, *dyn, attr=(name, spec, mode), dtype="v")
+        ir.add_effect(seq.seq.scan_node.graph, seq.seq.scan_node)
+        return
     body = seq.scan_node.attr
     rest = arg_type.shape[len(prefix) + 1 :]
 
@@ -552,27 +598,32 @@ def _check_scratch(graph, outputs):
             elif x.op == "scan":
                 yield from loads(x.attr.graph)
 
+    def check(ld):
+        name = ld.attr[0]
+        if written.get(name, 0) == 0:
+            raise ValueError(f"output {name} read before a loop writes it")
+        if written[name] > 1:
+            raise ValueError(f"output {name} read after it was overwritten")
+
     written = {}  # output -> number of loops that stored it so far
     for n in graph.nodes:
         if n.op == "load" and n.attr[0] in out_names:
-            raise ValueError(f"output {n.attr[0]} read outside a loop")
+            check(n)
         if n.op != "scan":
             continue
         body = n.attr
+        pos = {id(x): k for k, x in enumerate(body.graph.nodes)}
         for ld in loads(body.graph):
+            check(ld)
             name = ld.attr[0]
-            if written.get(name, 0) == 0:
-                raise ValueError(f"output {name} read before a loop writes it")
-            if written[name] > 1:
-                raise ValueError(f"output {name} read after it was overwritten")
             if name in stores(n):
-                # read and overwritten in this loop: the same element, first
-                own = ld.graph is body.graph and ld.attr[1] == (("a", 0),)
+                # read and overwritten in this loop: in its own element, before
+                # the stores
+                own = ld.graph is body.graph and ld.attr[1][:1] == (("a", 0),)
                 own = own and ld.args[0] is body.index
-                st = next(x for x in body.graph.effects
-                          if x.op == "store" and x.attr[0] == name)  # fmt: skip
-                pos = {id(x): k for k, x in enumerate(body.graph.nodes)}
-                if not own or pos[id(ld)] > pos[id(st)]:
+                first = builtins.min(pos[id(x)] for x in body.graph.effects
+                                     if x.op == "store" and x.attr[0] == name)  # fmt: skip
+                if not own or pos[id(ld)] > first:
                     raise ValueError(f"output {name}: element read after its store")
         for name in stores(n):
             written[name] = written.get(name, 0) + 1
@@ -598,7 +649,8 @@ def trace(kdef):
             for idx, node in pairs:
                 out_nodes[(oname, idx)] = node
             for prefix, seq in seqs:
-                if seq.into is not None and seq.into[0] == oname and not prefix:
+                into = getattr(seq, "into", None)
+                if into is not None and into[0] == oname and not prefix:
                     continue  # stored there already
                 _store_seq(oname, otype, prefix, seq)
     _check_scratch(graph, kdef.outputs)

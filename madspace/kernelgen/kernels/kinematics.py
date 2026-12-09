@@ -8,19 +8,29 @@ from ..dsl import (
     EPS,
     EPS2,
     FS,
+    IS,
     PI,
     SMALLEST_NORMAL,
+    Dim,
     F,
+    I,
     atan2,
+    atanh,
+    concat,
     cos,
     exp,
     fabs,
+    fold,
+    generate,
+    iconst,
+    itof,
     kernel,
     log,
     max,
     min,
     positive_pow,
     pow,
+    scan,
     sin,
     sqrt,
     where,
@@ -836,3 +846,212 @@ def t2_inv_value_and_min_max_doublet(
         t_min, t_max, s, m1_2, t1_abs, etmin_i, etmin_ir
     )
     return -lsquare(pb1), t_min, t_max
+
+
+n = Dim("n")
+m = Dim("m")
+MOMENTA = F[n, 4]
+
+
+def boost_beam(q, masses, x1, x2, sign):
+    # Boost along z with rapidity y = log(x1 / x2) / 2 (sign < 0: the inverse). The
+    # first two momenta are the incoming ones.
+    #
+    # The linear form E cosh y + p_z sinh y loses up to e^{2|y|} of relative precision
+    # for momenta moving against the boost. So q_+ = E + p_z -> e^{+y} q_+ and
+    # q_- = E - p_z -> e^{-y} q_- are boosted instead, the smaller of q_+, q_- taken
+    # from the mass shell q_+ q_- = m^2 + p_T^2 (a negative entry in masses means the
+    # mass is read off the momentum). Momenta not on their mass shell to rounding
+    # (e.g. degenerate points) keep the linear boost.
+    exp_rap = sqrt(x1 / x2)
+    exp_rap_inv = sqrt(x2 / x1)
+    e_plus = exp_rap if sign > 0.0 else exp_rap_inv
+    e_minus = exp_rap_inv if sign > 0.0 else exp_rap
+    cosh_rap = 0.5 * (e_plus + e_minus)
+    sinh_rap = 0.5 * (e_plus - e_minus)
+
+    # light-cone components of the outgoing momenta, summed directly and from
+    # the light-cone components the boost uses
+    def step(i, sum_plus_direct, sum_minus_direct, sum_plus, sum_minus):
+        q_i = q[i]
+        mass = masses[i]
+        q0, q1, q2, q3 = q_i[0], q_i[1], q_i[2], q_i[3]
+        lin_0 = q0 * cosh_rap + q3 * sinh_rap
+        lin_3 = q3 * cosh_rap + q0 * sinh_rap
+
+        pt2 = q1 * q1 + q2 * q2
+        m2 = where(mass >= 0.0, mass * mass, max(q0 * q0 - q3 * q3 - pt2, 0.0))
+        trans2 = m2 + pt2
+        q_plus_direct = q0 + q3
+        q_minus_direct = q0 - q3
+        on_shell = fabs(q_plus_direct * q_minus_direct - trans2) <= 1e-13 * q0 * q0
+        light_cone = (q_plus_direct >= 0.0) & (q_minus_direct >= 0.0) & on_shell
+        q_plus = where(
+            light_cone & (q3 < 0.0), trans2 / max(q_minus_direct, EPS2), q_plus_direct
+        )
+        q_minus = where(
+            light_cone & (q3 >= 0.0), trans2 / max(q_plus_direct, EPS2), q_minus_direct
+        )
+        p_plus = e_plus * q_plus
+        p_minus = e_minus * q_minus
+        p_out_i = [
+            where(light_cone, 0.5 * (p_plus + p_minus), lin_0),
+            q1,
+            q2,
+            where(light_cone, 0.5 * (p_plus - p_minus), lin_3),
+        ]
+        outgoing = i >= 2
+        sums = (
+            where(outgoing, sum_plus_direct + q_plus_direct, sum_plus_direct),
+            where(outgoing, sum_minus_direct + q_minus_direct, sum_minus_direct),
+            where(outgoing, sum_plus + q_plus, sum_plus),
+            where(outgoing, sum_minus + q_minus, sum_minus),
+        )
+        return sums, p_out_i
+
+    sums, p_out = scan(n, step, (0.0,) * 4, into="p_out")
+    sum_plus_direct, sum_minus_direct, sum_plus, sum_minus = sums
+
+    # The projection onto the mass shell moves a momentum by its mass-shell error
+    # times e^{|y|}. To keep momentum conserved, the outgoing momentum with the largest
+    # energy is set to the boosted total of the outgoing momenta minus all others. The
+    # total is boosted in light-cone components, using the direct sums where precise
+    # and the sums of the projected components where they cancel.
+    # (only for more than three momenta, as `if (q.size() > 3)` in C++)
+    correct = n.value() > 3
+    energy = 0.5 * (sum_plus_direct + sum_minus_direct)
+    total_plus = e_plus * where(
+        sum_plus_direct >= 0.5 * energy, sum_plus_direct, sum_plus
+    )
+    total_minus = e_minus * where(
+        sum_minus_direct >= 0.5 * energy, sum_minus_direct, sum_minus
+    )
+
+    # the first outgoing momentum starts the search, as best_e = p_out[2][0]
+    def find_best(j, best_e, best_i):
+        i = j + 2
+        e_i = p_out[i][0]
+        larger = (e_i > best_e) | (i == 2)
+        return where(larger, e_i, best_e), where(larger, i, best_i)
+
+    _, best_i = fold(n.value() - 2, find_best, 0.0, iconst(2))
+
+    def others(j, others_plus, others_minus):
+        i = j + 2
+        is_best = best_i == i
+        e_i, pz_i = p_out[i][0], p_out[i][3]
+        return (
+            others_plus + where(is_best, 0.0, e_i + pz_i),
+            others_minus + where(is_best, 0.0, e_i - pz_i),
+        )
+
+    others_plus, others_minus = fold(n.value() - 2, others, 0.0, 0.0)
+    best_plus = total_plus - others_plus
+    best_minus = total_minus - others_minus
+
+    def corrected(i):
+        is_best = correct & (best_i == i)
+        p_i = p_out[i]
+        return [
+            where(is_best, 0.5 * (best_plus + best_minus), p_i[0]),
+            p_i[1],
+            p_i[2],
+            where(is_best, 0.5 * (best_plus - best_minus), p_i[3]),
+        ]
+
+    return generate(n, corrected)
+
+
+# Kernels
+
+
+@kernel(name="boost_beam")
+def boost_beam_(p1: MOMENTA, masses: FS[n], x1: F, x2: F) -> {"p_out": MOMENTA}:
+    return boost_beam(p1, masses, x1, x2, 1.0)
+
+
+@kernel
+def boost_beam_inverse(p1: MOMENTA, masses: FS[n], x1: F, x2: F) -> {"p_out": MOMENTA}:
+    return boost_beam(p1, masses, x1, x2, -1.0)
+
+
+@kernel
+def pt_eta_phi_x(p_ext: F[n + 2, 4], x1: F, x2: F) -> {"output": F[3 * n + 2]}:
+    def particle(j):
+        p_i = p_ext[j + 2]
+        px, py, pz = p_i[1], p_i[2], p_i[3]
+        pt2 = px * px + py * py + 1e-6
+        return [0.5 * log(pt2), atan2(py, px), atanh(pz / sqrt(pt2 + pz * pz))]
+
+    return concat(x1, x2, generate(n, particle))
+
+
+@kernel
+def mirror_momenta(p_ext: MOMENTA, mirror: I) -> {"p_mirror": MOMENTA}:
+    sign = 1.0 - 2.0 * itof(mirror)
+
+    def mirrored(i):
+        p_i = p_ext[i]
+        return [p_i[0], p_i[1], sign * p_i[2], sign * p_i[3]]
+
+    return generate(n, mirrored)
+
+
+@kernel
+def momenta_to_x1x2(p_ext: MOMENTA, e_cm: FS) -> {"x1": F, "x2": F}:
+    return 2.0 * p_ext[0][0] / e_cm, 2.0 * p_ext[1][0] / e_cm
+
+
+# Boost every external momentum along the beam axis into the frame where the
+# sum of the momenta selected by frame_mask has zero rapidity. Followed by
+# kernel_boost_to_frame on the same mask, which is then a transverse boost, it
+# reaches the rest frame of the selection in a way that does not depend on the
+# frame along the beam the momenta come in (lab, partonic CM, the frames of
+# aMC@NLO). The single boost straight to the rest frame does: from two frames
+# related by a boost along z it lands in two rest frames that differ by a
+# (Wigner) rotation, which turns the spin axis of a single selected particle
+# held at rest. For a single particle the composite is the Collins-Soper
+# frame. Same as get_me_frame_boosts in
+# Template/Common/Source/impose_frame_rest.f.
+@kernel
+def boost_to_zero_rapidity(p_ext: MOMENTA, frame_mask: IS[n]) -> {"p_frame": MOMENTA}:
+    def select(i, long_0, long_3, selected_count):
+        selected = frame_mask[i] != 0
+        p_i = p_ext[i]
+        return (
+            where(selected, long_0 + p_i[0], long_0),
+            where(selected, long_3 + p_i[3], long_3),
+            where(selected, selected_count + 1, selected_count),
+        )
+
+    long_0, long_3, selected_count = fold(n, select, 0.0, 0.0, iconst(0))
+    p_long = [long_0, 0.0, 0.0, long_3]
+    # nothing defines a frame, see kernel_boost_to_frame
+    none = selected_count == 0
+
+    def boosted(i):
+        p_i = p_ext[i]
+        b = boost([p_i[k] for k in range(4)], p_long, -1.0)
+        return [where(none, p_i[k], b[k]) for k in range(4)]
+
+    return generate(n, boosted)
+
+
+@kernel
+def invariants_from_momenta(p_ext: MOMENTA, factors: FS[m, n]) -> {"invariants": F[m]}:
+    def invariant(i):
+        factors_i = factors[i]
+
+        def step(j, s0, s1, s2, s3):
+            p_j = p_ext[j]
+            factor_ij = factors_i[j]
+            return (
+                s0 + factor_ij * p_j[0],
+                s1 + factor_ij * p_j[1],
+                s2 + factor_ij * p_j[2],
+                s3 + factor_ij * p_j[3],
+            )
+
+        return lsquare(list(fold(n, step, 0.0, 0.0, 0.0, 0.0)))
+
+    return generate(m, invariant)

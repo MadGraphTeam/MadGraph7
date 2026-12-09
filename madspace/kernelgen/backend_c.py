@@ -95,6 +95,7 @@ NEON_OPS = {
     "eq_i": "vceqq_s64({0}, {1})",
     "ne_i": _NOT_U64.format("vceqq_s64({0}, {1})"),
     "where_i": "vbslq_s64({0}, {1}, {2})",
+    "itof": "vcvtq_f64_s64({0})",
 }
 
 # integers on x86: int32 in memory, 64-bit lanes in registers to match the masks
@@ -141,6 +142,11 @@ AVX2_OPS = {
     "const_b": "_mm256_castsi256_pd(_mm256_set1_epi64x({0} ? -1 : 0))",
     "math": "kg_vec::{op}({args})",
     **_INT256,
+    # ints fit in 32 bits: their low halves, converted
+    "itof": (
+        "_mm256_cvtepi32_pd(_mm256_castsi256_si128(_mm256_permutevar8x32_epi32("
+        "{0}, _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6))))"
+    ),
     # the low 32 bits of every lane
     "store_i": (
         f"_mm_storeu_si128({_M128}, _mm256_castsi256_si128(_mm256_permutevar8x32_epi32("
@@ -225,9 +231,10 @@ AVX512_OPS = {
     "eq_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_EQ)",
     "ne_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_NE)",
     "where_i": "_mm512_mask_blend_epi64({0}, {2}, {1})",
+    "itof": "_mm512_cvtepi32_pd(_mm512_cvtepi64_epi32({0}))",
 }
 
-_FLOAT_KEYS = [k for k in NEON_OPS if not k.endswith("_i")]
+_FLOAT_KEYS = [k for k in NEON_OPS if not k.endswith("_i") and k != "itof"]
 
 
 def _float32_ops(ops, replace, **overrides):

@@ -178,10 +178,94 @@ def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
     }
 
 
+# kernels over the momenta of whole events, of N_PART particles
+EVENTS = {
+    "obs_sqrt_s", "scale_transverse_energy", "scale_transverse_mass",
+    "scale_half_transverse_mass", "scale_partonic_energy", "cut_one", "cut_all",
+    "cut_any", "cut_unphysical", "boost_beam", "boost_beam_inverse",
+    "boost_to_zero_rapidity", "mirror_momenta", "momenta_to_x1x2", "pt_eta_phi_x",
+    "invariants_from_momenta", "density_channel_weights",
+}  # fmt: skip
+N_PART = 6
+
+
+def _event(rng, n, massless):
+    """Momenta (n, N_PART, 4): two massless beams along z and N_PART - 2
+    outgoing particles that they balance, with their masses (-1 for massless
+    ones, whose mass is then read off the momentum)."""
+    k = N_PART - 2
+    p3 = rng.normal(size=(n, k, 3)) * rng.uniform(10.0, 200.0, (n, 1, 1))
+    mass = rng.uniform(0.0, 50.0, (n, k))
+    mass[rng.random((n, k)) < massless] = 0.0
+    e = np.sqrt(mass**2 + (p3**2).sum(-1))
+    out = np.concatenate([e[..., None], p3], -1)
+    tot = out.sum(1)
+    # beams along z: transverse momentum removed from the last particle
+    out[:, -1, 1:3] -= tot[:, 1:3]
+    out[:, -1, 0] = np.sqrt(mass[:, -1] ** 2 + (out[:, -1, 1:] ** 2).sum(-1))
+    tot = out.sum(1)
+    e_a, e_b = (tot[:, 0] + tot[:, 3]) / 2, (tot[:, 0] - tot[:, 3]) / 2
+    z = np.zeros(n)
+    pa = np.stack([e_a, z, z, e_a], 1)
+    pb = np.stack([e_b, z, z, -e_b], 1)
+    masses = np.concatenate([[0.0, 0.0], np.where(rng.random(k) < 0.5, 25.0, -1.0)])
+    return np.concatenate([pa[:, None], pb[:, None], out], 1), masses
+
+
+def _event_inputs(name, n, rng, massless):
+    p, masses = _event(rng, n, massless)
+    x1, x2 = rng.uniform(0.01, 1.0, n), rng.uniform(0.01, 1.0, n)
+    obs = rng.uniform(0.0, 10.0, n)
+    if name == "boost_beam" or name == "boost_beam_inverse":
+        # masses from the momenta of particles of mass 25, -1 for the others
+        m2 = p[..., 0] ** 2 - (p[..., 1:] ** 2).sum(-1)
+        masses = np.where(masses > 0, np.sqrt(np.maximum(m2[0], 0.0)), masses)
+        return dict(p1=p, masses=masses, x1=x1, x2=x2)
+    if name == "cut_one":
+        return dict(obs=obs, min=np.array(2.0), max=np.array(8.0))
+    if name in ("cut_all", "cut_any"):
+        return dict(obs=rng.uniform(0.0, 10.0, (n, 5)) ** 0.3 * 3.0,
+                    min=np.array(2.0), max=np.array(4.5))  # fmt: skip
+    if name == "cut_unphysical":
+        w = rng.normal(size=n)
+        w[rng.random(n) < 0.05] = np.nan
+        p[rng.random((n, N_PART, 4)) < 0.01] = np.nan
+        x1[rng.random(n) < 0.05] = np.nan
+        x2[rng.random(n) < 0.05] = 1.5
+        return dict(w_in=w, p=p, x1=x1, x2=x2)
+    if name == "mirror_momenta":
+        return dict(p_ext=p, mirror=rng.integers(0, 2, n, dtype=np.int32))
+    if name == "momenta_to_x1x2":
+        return dict(p_ext=p, e_cm=np.array(13000.0))
+    if name == "pt_eta_phi_x":
+        return dict(p_ext=p, x1=x1, x2=x2)
+    if name == "boost_to_zero_rapidity":
+        mask = np.array([0, 0, 1, 1, 0, 1], dtype=np.int32)
+        return dict(p_ext=p, frame_mask=mask)
+    if name == "invariants_from_momenta":
+        factors = rng.integers(-1, 2, (3, N_PART)).astype(np.float64)
+        return dict(p_ext=p, factors=factors)
+    if name == "density_channel_weights":
+        d = rng.exponential(size=(n, N_PART))
+        bad = rng.random((n, N_PART))
+        d[bad < 0.1] = -1.0
+        d[(bad > 0.1) & (bad < 0.15)] = np.inf
+        d[(bad > 0.15) & (bad < 0.2)] = np.nan
+        d[: n // 20] = -1.0  # every inverse failed: uniform weights
+        mask = (rng.random((n, N_PART)) < 0.8).astype(np.float64)
+        return dict(densities=d, mask=mask)
+    momenta = p
+    if name == "obs_sqrt_s":
+        return dict(p_ext=momenta)
+    return dict(momenta=momenta)
+
+
 def _make_inputs(name, n, seed, massless, extra):
     rng = np.random.default_rng(seed)
     base = base_name(name)
     shape = (n,) + tuple(extra)
+    if name in EVENTS:
+        return _event_inputs(name, n, rng, massless)
     if base in ACTIVATIONS:
         # both sides of the kinks, and beyond the softplus threshold of 20; gelu
         # closer to 0, where 1 + erf does not cancel to rounding noise
