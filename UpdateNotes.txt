@@ -190,6 +190,18 @@ ANNOUNCEMENT:
        ONIA_PW_NRQCD_POLE return the parts of the pole it removes. In FKS outputs (branch
        onia_fks) the FKS layer subtracts it; keep #OniaNRQCDCounterterm off there. See
        docs/onia_loop.md, "The i pi part of the P -> S terms".
+   HS: Bug fix, MadLoop with a P-wave bound state: the quadruple-precision (and EP) virtual of a
+       process with massless fermion beams (e+ e-, the q q~ channels) was scaled by a wrong spinor
+       normalisation of the beam moving along -z, from -0.9 % to order 1 (EP could return zero
+       as stable), unseen by the stability test. The dual-number HELAS of P-wave outputs
+       (aloha_functions_dual.f, aloha_functions_mp_dual.f) divided by sqrt(p0+p3) of a massless
+       spinor moving backward, and the precision improvement of the phase-space point
+       (MP_IMPROVE_PS_POINT_PRECISION of onia_loop.f) gave that beam the transverse residue of
+       the final momenta. The dual HELAS now takes p0+p3 from pT^2/(|p0|-p3), as the loop HELAS
+       of S-wave outputs, and the beam moving toward -z keeps its direction exactly (the other
+       one takes the residue, as in MadLoop's generic improvement). S-wave outputs, gluon beams
+       and double precision were not affected. Found with onia_fks (e+ e- > chic0(1|3P01) c c~
+       at 91.188 GeV).
    HS: Bug fix: in the MadLoop modes [virt=] and [sqrvirt=] a multiparticle
        label with bound states (p p > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]) generated
        the free constituent quarks (g g > c c~ c c~): the processes re-added one by one

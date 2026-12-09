@@ -326,9 +326,15 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     kappa = [W'(w) + i pi sigma/s^3]/(M m_k) for a massive k (sigma = 1
     when k and the state are both outgoing; "The i pi part of the P -> S
     terms"). a0 is a loop amplitude with absorptive parts, so the i pi
-    part changes POLES(1:2) here even without parity violation; it has the
-    convention of the virtual (checked there numerically), not yet a
-    loop-induced test with sigma = 1;
+    part changes POLES(1:2) here even without parity violation. Checked
+    with `a g > hc(1|1P11) etab(1|1P18) QED=1 / t t~ [sqrvirt=QCD]` (the
+    hc linked to the outgoing 9.4 GeV octet leg; TIRust e4f03f1, seed-1
+    points, code 213): the computed 1/eps agrees with the prediction to
+    3.5e-14 at 14 GeV, 2.4e-11 and 9.1e-11 at 20 GeV, 8.1e-8 at 40 GeV
+    (within the accuracy 4.3e-9 of that point), and 1/eps^2 to 1.1e-13 to
+    7.8e-9; without the i pi part they would miss by 1.22, 1.18, 8.5e-3
+    and 0.18, and the opposite sign is excluded. About 600 s per point, so
+    not an acceptance test;
   - the dipole-dipole exchange (ONIA_PW2_DIPOLE_DIPOLE), both pairs in
     S-wave states, Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 -
     3 w V_N/s^5)], G_N (V_N) contracted with eps1.eps2 ((v2.eps1)(v1.eps2));
@@ -732,7 +738,21 @@ momenta, each bound state on its mass shell, and splits the bound states
 again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). With the TIRust
 pins since 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
 point that fails the double-precision tests is rescued in quadruple
-precision. With the old pin 1c130a81 it was reported unstable.
+precision. With the old pin 1c130a81 it was reported unstable. The beams are
+rebuilt from the final momenta: the one moving toward -z keeps its direction
+exactly, and the other one takes the residue of the final momenta (a
+transverse momentum at their double-precision rounding), as in MadLoop's
+generic improvement. The dual-number HELAS of P-wave outputs
+(`aloha_functions_dual.f`, `aloha_functions_mp_dual.f`, and the EP routines
+derived from them) takes p0+p3 of a massless spinor moving backward from the
+light-cone identity `pT^2/(|p0|-p3)`, as the loop HELAS of S-wave outputs
+(`aloha_functions_loop.f`). Until 2026-12-09 it divided by sqrt(p0+p3), and
+the residue went to the second beam: in P-wave outputs with e+ e- or q q~
+beams this scaled the whole quadruple-precision (and EP) virtual by
+pt^2/((p0+p3)(p0-p3)), from -0.9 % to order 1 (EP could return zero as
+stable), unseen by the stability test (both passes share the momenta).
+S-wave outputs, gluon beams and the double-precision passes were not
+affected.
 
 **Diagnostic.** `ONIA_SET_RELATIVE_MOMENTUM(Q)` gives the constituents the
 relative momentum `+-q` in the rest frame of the pair (`--relmom` of
@@ -901,16 +921,24 @@ Z the complex sum `conj(Born) X (k.VS)` of the link
 relative phase between the Born and the soft current. It has two sources:
 - a naive-T-odd part, an `epsilon(p1,p2,p3,p4)`, so four independent
   momenta at least (not in 2 -> 2 processes): vector-axial couplings (the
-  Z, a W), and possibly a single selected J_z or helicity configuration
-  even with photons alone (it would cancel in the sum over +-J_z; not
-  checked yet). This part changes sign under a reflection (p_y -> -p_y) and
-  integrates to zero over reflection-symmetric phase space;
+  Z, a W), and a single selected J_z (or helicity configuration) even with
+  photons alone. For `e+ e- > chic1(1|3P11) c c~ / z t t~ b b~` at 20 GeV
+  (`ONIA_SELECT_JZ`) it is -/+3.9e-2 and -/+6.5e-3 of Born x
+  alpha_s/(2 pi) for J_z = +-1 (opposite signs), zero for J_z = 0 and in
+  the sum; for `e+ ve > chic0(1|3P01) c s~` -/+8.8e-2 and -/+5.7e-2,
+  unchanged with the W width set to zero (a single s-channel propagator:
+  its phase is common to the Born and the soft current). This part changes
+  sign under a reflection (p_y -> -p_y) and integrates to zero over
+  reflection-symmetric phase space;
 - a P-even part from the absorptive phases of the Born, the widths of
-  s-channel propagators (or the complex-mass scheme). For
-  `e+ e- > chic0(1|3P01) c c~` at 20 GeV it is 7.3e-6 and 2.5e-6 of
-  Born x alpha_s/(2 pi) at the two test points (0.4 % and 2.4 % of the
-  term), and exactly zero with the Z width set to zero. It does not
-  integrate to zero.
+  s-channel propagators that interfere with others (the photon and the Z),
+  or the complex-mass scheme. For `e+ e- > chic0(1|3P01) c c~` at 20 GeV
+  it is 7.3e-6 and 2.5e-6 of Born x alpha_s/(2 pi) at the two test points
+  (0.4 % and 2.4 % of the term), and exactly zero with the Z width set to
+  zero. It is there in 2 -> 2 processes as well:
+  `e+ e- > Bc+(1|1P18) Bc-(1|3S18) / t t~` has 1.1e-4 and 1.7e-4 at
+  20 GeV (2e-5 and 3e-5 of the single pole), 4.9e-6 at 60 GeV, and zero
+  with the Z width set to zero. It does not integrate to zero.
 
 The term vanishes for a massless k (the i pi of ln(-s_jk) does not depend
 on the relative momentum), for an incoming k, for a decaying P-wave state,
@@ -921,7 +949,9 @@ it, the predicted 1/eps was 8.7e-5 off MadLoop's computed one for
 `e+ e- > chic0(1|3P01) Jpsi(1|3P18) g` and 2.9e-4, 1.7e-5 for
 `e+ e- > chic0(1|3P01) c c~` (both with the Z, at 20 GeV); with it they
 agree within the accuracy of the virtual (3e-9; 3e-12 at the two points
-of the second process, their mirrors and with the Z width set to zero).
+of the second process, their mirrors and with the Z width set to zero). The
+J_z, W and B_c cases above agree to 1.2e-12 (36 evaluations, with their
+mirrors; e4f03f1, seed-1 points).
 
 The real emission does not cancel this pole: its eikonal factor is real, so
 the integrated soft counterterms cancel only the Re Z part of the kernel.
