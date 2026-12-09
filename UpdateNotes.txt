@@ -1072,8 +1072,25 @@ ANNOUNCEMENT:
          grouping, but kept the multiparticles of the grouped model: 'all', 'p', 'l+', ...
          held merged particles the reloaded model does not have, so "generate etac > all
          all" and every later line using them stopped on an AttributeError. They now hold
-         the flavours. 'output madevent DIR -f' with group_subprocesses False refuses onia
-         before it deletes DIR (it deleted it, then refused).
+         the flavours, also in an or-multiparticle ("define v = z | a" stopped the reload
+         half-way on a TypeError and left the session without the user's definitions,
+         Fock states and line; from onia_fks). The line keeps what was noted of it before
+         the reload (a polarised line lost the citation of polarised matrix elements).
+         'output madevent DIR -f' with group_subprocesses False refuses onia before it
+         deletes DIR (it deleted it, then refused).
+       - Bug fix: the NLO interfaces reload a flavour-grouped model without grouping too,
+         and kept the merged particles in the multiparticles: after "e+ e- > u u~
+         [real=QCD]", "etac(1|1S01) > all all" stopped on an unknown particle (from
+         onia_fks). The Fock states of the session survive that reload and the switch to
+         the loop model of a [QCD] line: those added with 'add model sm_onia
+         --fock_states_only' were all lost, and a bound-state line after an NLO line
+         stopped on an unknown particle. An NLO line with a bound state goes through the
+         same reload itself, and stopped there too ("generate g g > etac(1|1S01) g [QCD]"
+         after 'add model sm_onia --fock_states_only'); it is now generated.
+       - Bug fix: compute_widths imports its decay model with the flavour grouping of the
+         current model. After a bound state it grouped the flavours again, and 'output'
+         of the generated processes stopped on a KeyError (also after 'set
+         apply_flavor_grouping False' and a re-import).
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

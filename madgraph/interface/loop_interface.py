@@ -371,14 +371,17 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             # Their merged particles (81: the light quarks, ...) are not in the
             # reloaded model: each becomes its flavours (unmerge_multiparticles,
             # as for the reload of the bound states, unmerge_flavors_for_onia).
+            # The Fock states of the session survive too (keep_fock_states).
             saved_multiparticles = copy.deepcopy(self._multiparticles)
             merged = dict(self._curr_model.merged_particles)
+            saved_fockstates = list(self._fockstates)
             self.exec_cmd(" import model %s" % (model_name), precmd=False)
             if active_interface and hasattr(self, 'change_principal_cmd') and \
                         getattr(self, 'current_interface', None) != active_interface:
                 self.change_principal_cmd(active_interface)
             self._multiparticles = self.unmerge_multiparticles(
                                                 saved_multiparticles, merged)
+            self.keep_fock_states(saved_fockstates)
         
         if not isinstance(self._curr_model,loop_base_objects.LoopModel) or \
            self._curr_model['perturbation_couplings']==[] or \
@@ -422,10 +425,14 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
                     #import model with correct treatment of the history
                     #self.history.move_to_last('generate')
                     #last_command = self.history[-1]
+                    # an internal switch too: the Fock states of the session
+                    # survive, if the loop model has their constituents
+                    saved_fockstates = list(self._fockstates)
                     self.exec_cmd(" import model loop_%s%s" % (add_on,model_name), precmd=False)
                     if active_interface and hasattr(self, 'change_principal_cmd') and \
                         getattr(self, 'current_interface', None) != active_interface:
                         self.change_principal_cmd(active_interface)
+                    self.keep_fock_states(saved_fockstates)
                     #self.history.append(last_command)
                 elif stop:
                     raise self.InvalidCmd(

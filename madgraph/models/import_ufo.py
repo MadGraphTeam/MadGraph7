@@ -766,6 +766,10 @@ def import_model(model_name, decay=False, restrict=True, prefix='mdl_',
             #misc.sprint('W merging')
             #model.merge_part_antipart(24)  # W+/W-
 
+        # the flavour grouping asked for (merged particles and FFV couplings): a
+        # model imported again for the same amplitudes, such as the decay model
+        # of compute_widths, must be built alike
+        model.flavor_grouping = bool(options.get('apply_flavor_grouping', True))
         return model
     finally:
         stop_model_log(log_started)
