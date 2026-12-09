@@ -39,9 +39,14 @@ remain unchanged and do not qualify the new source automatically.
 The bridge serves the tensors it has validated: one through six propagators at
 cumulative tensor ranks zero through six, and seven propagators at ranks zero
 through seven, within what TIRust itself admits; the poles-only path stays at
-six propagators and rank six. `ml_tirust_supports` reports this domain, and
-MadLoop's `DETECT_TIRUST` and plan warm-up ask it, so an older bridge leaves
-larger loops to the next library. Integrals are ordinary and undotted, in
+six propagators and rank six. `ml_tirust_qualifies` reports this domain, and
+MadLoop's `DETECT_TIRUST` and plan warm-up ask it through the Fortran module,
+so an older bridge leaves larger loops to the next library. MadLoop binaries
+link the Fortran module (`libtirust.a`) statically and load
+`libmadloop_tirust.so` at run time. Modules from before seven propagators ask
+`ml_tirust_supports`, which keeps answering for N, rank <= 6, so a binary
+built before `install tirust --update` stays consistent and uses the larger
+domain once it is recompiled. Integrals are ordinary and undotted, in
 D=4-2 epsilon.
 Shifts are time-first, the metric is (+,-,-,-), and denominators are
 `(q+p_i)^2-m_i^2`. Exact supplied invariants, squared masses with nonpositive

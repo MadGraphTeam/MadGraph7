@@ -193,9 +193,9 @@ contains
   end subroutine
 
   subroutine check_seven()
-    ! Seven propagators reach TIRust through rank seven, in binary64 and
-    ! binary128; eight propagators and rank seven below seven propagators
-    ! stay outside the qualified domain and leave the output zero.
+    ! Seven propagators reach TIRust at rank seven in binary64 and, for the
+    ! scalar, in binary128; eight propagators and rank seven below seven
+    ! propagators stay outside the qualified domain and leave the output zero.
     real(KI_TIR) :: hp(0:3,7),hs(7,7)
     complex(KI_TIR) :: hm(7),h7(330,4),h0(1,4)
     real(KI_QTIR) :: qhp(0:3,7),qhs(7,7)

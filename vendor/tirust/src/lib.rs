@@ -559,6 +559,8 @@ const QUALIFIED_MAX_RANK: [u16; 8] = [0, 6, 6, 6, 6, 6, 6, 7];
 /// The poles-only executor (patches/0001-direct-poles-only.patch) stops at
 /// N <= 6 and rank <= 6.
 const POLE_MAX: (usize, u16) = (6, 6);
+/// N and rank limits of the first bridge generation (see `ml_tirust_supports`).
+const LEGACY_MAX: (i32, i32) = (6, 6);
 
 /// Why the bridge does not serve (N, rank, compute_finite), or `None` if it does.
 fn refusal(n: i32, rank: i32, compute_finite: i32) -> Option<String> {
@@ -933,12 +935,24 @@ pub unsafe extern "C" fn ml_tirust_context_destroy(handle: *mut Context) -> i32 
         Ok(SUCCESS)
     })
 }
+/// The served domain: `refusal`'s, without its reason.
 #[unsafe(no_mangle)]
-pub extern "C" fn ml_tirust_supports(n: i32, rank: i32, compute_finite: i32) -> i32 {
+pub extern "C" fn ml_tirust_qualifies(n: i32, rank: i32, compute_finite: i32) -> i32 {
     match catch_unwind(|| refusal(n, rank, compute_finite)) {
         Ok(None) => SUCCESS,
         _ => UNSUPPORTED,
     }
+}
+/// The first bridge generation's query, kept at its N <= 6, rank <= 6 answer.
+/// Its Fortran wrapper, linked statically into MadLoop binaries, asks this
+/// symbol from DETECT_TIRUST but refuses N or rank above 6 itself, so a binary
+/// built before an update must keep seeing that domain here.
+#[unsafe(no_mangle)]
+pub extern "C" fn ml_tirust_supports(n: i32, rank: i32, compute_finite: i32) -> i32 {
+    if n > LEGACY_MAX.0 || rank > LEGACY_MAX.1 {
+        return UNSUPPORTED;
+    }
+    ml_tirust_qualifies(n, rank, compute_finite)
 }
 /// # Safety
 /// `handle` is a live context.
@@ -1886,17 +1900,23 @@ mod tests {
             for rank in -1..=9 {
                 let qualified = (1..=6).contains(&n) && (0..=6).contains(&rank)
                     || n == 7 && (0..=7).contains(&rank);
-                assert_eq!(ml_tirust_supports(n, rank, 1) == SUCCESS, qualified, "N={n} rank={rank}");
+                assert_eq!(ml_tirust_qualifies(n, rank, 1) == SUCCESS, qualified, "N={n} rank={rank}");
                 let poles = qualified && n <= 6 && rank <= 6 && cfg!(feature = "poles-only");
-                assert_eq!(ml_tirust_supports(n, rank, 0) == SUCCESS, poles, "poles N={n} rank={rank}");
+                assert_eq!(ml_tirust_qualifies(n, rank, 0) == SUCCESS, poles, "poles N={n} rank={rank}");
+                // Wrappers linked before the N = 7 lift keep their N, rank <= 6 view.
+                let legacy = qualified && n <= 6 && rank <= 6;
+                assert_eq!(ml_tirust_supports(n, rank, 1) == SUCCESS, legacy, "legacy N={n} rank={rank}");
+                assert_eq!(ml_tirust_supports(n, rank, 0) == SUCCESS, poles, "legacy poles N={n} rank={rank}");
                 if qualified {
                     assert!(DirectReductionPlan::supports(&settings((n as usize, rank as u16))));
                 }
             }
         }
         for (n, rank) in [(i32::MIN, 0), (i32::MAX, i32::MAX), (3, i32::MIN), (64, 7)] {
+            assert_eq!(ml_tirust_qualifies(n, rank, 1), UNSUPPORTED);
             assert_eq!(ml_tirust_supports(n, rank, 1), UNSUPPORTED);
         }
+        assert_eq!(ml_tirust_qualifies(3, 2, 2), UNSUPPORTED);
         assert_eq!(ml_tirust_supports(3, 2, 2), UNSUPPORTED);
     }
     #[test]

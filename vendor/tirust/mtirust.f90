@@ -77,7 +77,7 @@ module mtirust
       integer(c_int64_t), value :: bytes
       integer(c_int) :: status
     end function
-    function supports(n,rank,compute_finite) bind(C,name="ml_tirust_supports") result(status)
+    function qualifies(n,rank,compute_finite) bind(C,name="ml_tirust_qualifies") result(status)
       import
       integer(c_int), value :: n,rank,compute_finite
       integer(c_int) :: status
@@ -217,7 +217,7 @@ contains
   logical function tirust_supports(n,rank,compute_finite) result(supported)
     integer, intent(in) :: n,rank
     logical, intent(in) :: compute_finite
-    supported = supports(int(n,c_int),int(rank,c_int), &
+    supported = qualifies(int(n,c_int),int(rank,c_int), &
                          merge(1_c_int,0_c_int,compute_finite)) == TIRUST_SUCCESS
   end function
 
@@ -256,10 +256,15 @@ contains
     status = TIRUST_ERROR
     local_error = 'TIRust input or output dimensions do not match n and rank.'
     count = tirust_coefficient_count(rank)
-    ! The qualified domain is the installed bridge's (ml_tirust_supports).
-    if (count < 1 .or. supports(int(n,c_int),int(rank,c_int),finite) /= TIRUST_SUCCESS) then
+    ! The qualified domain is the installed bridge's (ml_tirust_qualifies).
+    if (count < 1 .or. qualifies(int(n,c_int),int(rank,c_int),finite) /= TIRUST_SUCCESS) then
       status = TIRUST_UNSUPPORTED
-      local_error = 'The installed TIRust bridge does not qualify this n and rank.'
+      if (finite == 0) then
+        local_error = 'The installed TIRust bridge does not qualify this n and rank for poles-only '// &
+                      'evaluation, or was built without poles-only support.'
+      else
+        local_error = 'The installed TIRust bridge does not qualify this n and rank.'
+      endif
       return
     endif
     if (any(p_shape /= [4,n]) .or. any(s_shape /= [n,n]) .or. m_size /= n) return
