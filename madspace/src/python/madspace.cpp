@@ -1112,14 +1112,19 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def(
             py::init([](const std::vector<std::size_t>& color_order,
                         std::optional<double> chain_invariant_power,
-                        bool cut_aware_branch) {
+                        bool cut_aware_branch,
+                        std::optional<double> mass_invariant_power) {
                 return ColorOrderedMapping::Options{
-                    color_order, chain_invariant_power, cut_aware_branch
+                    color_order,
+                    chain_invariant_power,
+                    cut_aware_branch,
+                    mass_invariant_power
                 };
             }),
             py::arg("color_order"),
             py::arg("chain_invariant_power") = std::nullopt,
-            py::arg("cut_aware_branch") = true
+            py::arg("cut_aware_branch") = true,
+            py::arg("mass_invariant_power") = std::nullopt
         )
         .def_readwrite(
             "color_order",
@@ -1135,6 +1140,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "cut_aware_branch",
             &ColorOrderedMapping::Options::cut_aware_branch,
             pydoc::doc("ColorOrderedMapping::Options::cut_aware_branch")
+        )
+        .def_readwrite(
+            "mass_invariant_power",
+            &ColorOrderedMapping::Options::mass_invariant_power,
+            pydoc::doc("ColorOrderedMapping::Options::mass_invariant_power")
         );
     color_ordered_mapping
         .def(
@@ -2472,12 +2482,8 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("diagram_weight", &MLMClustering::diagram_weight)
         .def_property_readonly("picks_diagram", &MLMClustering::picks_diagram)
         .def_property_readonly("pick_tables", &MLMClustering::pick_tables)
-        .def_property_readonly(
-            "propagator_masses", &MLMClustering::propagator_masses
-        )
-        .def_property_readonly(
-            "propagator_widths", &MLMClustering::propagator_widths
-        )
+        .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
+        .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )

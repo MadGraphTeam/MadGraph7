@@ -5,6 +5,14 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
+       particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
+       instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j
+       the efficiency improves x4-10 with VEGAS and up to about x1.7 with MadNIS, MadNIS
+       training is about 25% cheaper, and the 3-quark-line flavours are no longer
+       undersampled. ColorOrderedMapping.Options(mass_invariant_power=...) (hidden run-card
+       option phasespace.color_ordered_mass_invariant_power) sets the sampling of the
+       composite and rest masses (unset: flat in the mass).
    OM: madevent unweighting: the accept/reject numbers came from a generator that was never
        seeded (same sequence in every job and run), which biased the polar angle of
        e+ e- > z h by 0.3%. They now come from the seeded phase-space generator.
