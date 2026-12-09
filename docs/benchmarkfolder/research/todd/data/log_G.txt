@@ -1,0 +1,6 @@
+G built in 43 s: e+ e- > chic0(1|3P01) c c~ / z t t~ b b~ QED=2 [virt=QCD]
+G_p                    [213 1.29e-12 fin=9.174713660962e+01 sgl=5.6183913799e+00]  [213 1.29e-12 fin=9.676381298329e+01 sgl=6.3690055622e+00]
+G_mirror               [213 1.28e-12 fin=9.174713660962e+01 sgl=5.6183913799e+00]  [213 1.29e-12 fin=9.676381298329e+01 sgl=6.3690055622e+00]
+  point 0: finite even 9.1747136610e+01 odd 3.5527136788e-14 | single even 5.6183913799e+00 odd 5.3290705182e-15
+  point 1: finite even 9.6763812983e+01 odd 1.3500311979e-13 | single even 6.3690055622e+00 odd -7.1054273576e-15
+DONE G 44 s

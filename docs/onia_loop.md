@@ -762,7 +762,9 @@ integrals of its doubled lines, and reports other libraries as unstable at
 any q. The Coulomb singularity `C pi^2/v` appears in the finite
 part (`C = C_F` for a singlet, `C_F - C_A/2` for an octet). Subtracted and
 extrapolated to `v = 0`, it gives an independent check of the threshold
-value (`relmom_check` of `tools/onia_loop_validate.py`).
+value (`relmom_check` of `tools/onia_loop_validate.py`). Use the mean of
+`+q` and `-q`: along one direction the potential region leaves a term of
+order `v^0`, odd in the direction of q, which survives at `q -> 0`.
 The physical momenta should put the constituents on their mass shell, a
 bound state of mass `2 sqrt(m^2 + q^2)` (equal masses): the
 quadruple-precision improvement of the point puts them there, so it moves a
@@ -975,6 +977,37 @@ part PDD (zero for one P-wave state). In FKS runs (branch onia_fks) the
 FKS layer predicts this pole in `getpoles_onia` and adds its counterterm in
 `bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm;
 keep `#OniaNRQCDCounterterm` off there, or it is subtracted twice.
+
+The finite part has a naive-T-odd part of its own, much larger than the
+i pi pole term. For `e+ ve > chic0(1|3P01) c s~ / t t~ b b~` at 20 GeV (mu = 20
+GeV) it is -66.36 and -6.398 of Born x alpha_s/(2 pi) at the two test
+points, the even part 0.185 and 66.70 (the Born of the first point is 8
+times smaller; the odd part times the Born is about the same at both). The
+S-wave analog `e+ ve > Jpsi(1|3S11) c s~` has +4.2e-2 and +1.4e-2 (even
+part 57.0 and 51.8). Checks (2026-12-09,
+`docs/benchmarkfolder/research/todd/`):
+- with photons alone (`e+ e- > chic0(1|3P01) c c~ / z`) the odd part is
+  zero (1e-15 of the even part);
+- CP: `e- ve~ > chic0(1|3P01) c~ s` at the reflected points equals the
+  process at the points (1e-13); quadruple precision equals double
+  (4e-13); the mu dependence of the odd part is the odd 1/eps
+  coefficient, the i pi term (1e-10; without
+  `#OniaNRQCDCounterterm`);
+- at a relative momentum q0 (|q0| = 0.54 and 0.054 GeV), the P-wave
+  derivative (TIRust, doubled lines included) agrees with central
+  differences of the values reduced by CutTools and NinjaRS, at the points
+  and their reflections: to 2e-8 at 0.54 GeV, to 3e-7 (CutTools) and 2e-6
+  (NinjaRS) at 0.054 GeV;
+- the mean of the virtual at +q and -q goes to the threshold value as
+  q -> 0, with 1/q and ln(q)/q terms fitted: the odd part to 1e-5 ..
+  2e-3 and 1e-4 .. 5e-3 at the two points, depending on the other terms
+  fitted (2 to 4 % at the second point with a ln q term too), the even
+  part to 1e-3 and 1e-5. A single direction of q
+  does not: the potential region leaves a term of order v^0 that is odd in
+  the direction of q (and 1/q^2 terms in a P wave). In the S-wave analog
+  TIRust, CutTools, IREGI and NinjaRS agree on the odd part at q != 0
+  (1e-11), and the mean of CutTools' values at +q and -q goes to TIRust's
+  threshold value to 8e-7.
 
 **Loops with a Z or W.** Closed quark loops attached to a Z (or W) and
 gluons cancel the axial anomaly only over complete doublets. In processes

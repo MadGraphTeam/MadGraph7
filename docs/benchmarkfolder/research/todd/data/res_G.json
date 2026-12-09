@@ -1,0 +1,42 @@
+{
+ "G_p": [
+  {
+   "born": 2.2863317954816213e-07,
+   "finite_norm": 91.74713660961842,
+   "single_norm": 5.618391379866736,
+   "predicted_single_norm": 5.618391379869049,
+   "ret_code": 213,
+   "accuracy": 1.2852e-12,
+   "ipi_pole_norm": 3.2318896721291404e-17
+  },
+  {
+   "born": 1.0214998932743722e-07,
+   "finite_norm": 96.76381298329373,
+   "single_norm": 6.369005562187877,
+   "predicted_single_norm": 6.369005562185424,
+   "ret_code": 213,
+   "accuracy": 1.2931e-12,
+   "ipi_pole_norm": 1.1062821134394806e-19
+  }
+ ],
+ "G_mirror": [
+  {
+   "born": 2.2863317954816213e-07,
+   "finite_norm": 91.74713660961835,
+   "single_norm": 5.6183913798667255,
+   "predicted_single_norm": 5.618391379869049,
+   "ret_code": 213,
+   "accuracy": 1.2829e-12,
+   "ipi_pole_norm": -3.2318896721291404e-17
+  },
+  {
+   "born": 1.0214998932743722e-07,
+   "finite_norm": 96.76381298329346,
+   "single_norm": 6.369005562187891,
+   "predicted_single_norm": 6.369005562185424,
+   "ret_code": 213,
+   "accuracy": 1.2931e-12,
+   "ipi_pole_norm": -1.1062821134394806e-19
+  }
+ ]
+}
