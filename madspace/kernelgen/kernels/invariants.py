@@ -43,6 +43,11 @@ def breit_wigner_invariant_inverse(
     return r, gm / (dy21 * (s_sub_m2 * s_sub_m2 + gm * gm))
 
 
+# Breit-Wigner density with its peak flattened: 1/((s-m^2)^2+(m*w)^2) outside
+# the window (m -+ window*w)^2, and inside it the constant average of the two
+# edge values. Used for the $-excluded propagators, whose matrix element
+# vanishes in that window: the channel keeps a (flat) coverage of it without
+# piling its points up at the pole.
 def flat_window_segments(mass, width, window, s_min, s_max):
     m2 = mass * mass
     gm = mass * width

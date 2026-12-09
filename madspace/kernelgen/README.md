@@ -27,6 +27,7 @@ def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
   use `where(cond, a, b)`, as the SIMD kernels already do.
 * `max`/`min` have the C++ semantics `a > b ? a : b`. `stop_gradient(x)` is the
   identity with a zero derivative.
+* A port of a C++ kernel keeps the comments of the C++ code, at the same places.
 
 ## Pieces
 

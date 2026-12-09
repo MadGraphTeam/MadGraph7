@@ -35,10 +35,17 @@ def two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2):
     phi = PI * (2.0 * r_phi - 1.0)
     cos_theta = 2.0 * r_cos_theta - 1.0
     m0_clip = max(m0, EPS)
+
+    # this part is based on the mom2cx subroutine from HELAS
+    # used in MG5 (aloha_functions.f)
     ed = (m1 - m2) * (m1 + m2) / m0_clip
     pp2 = ed * ed - 2.0 * (m1 * m1 + m2 * m2) + m0 * m0
     pp_open = 0.5 * where(m1 * m2 == 0.0, m0 - fabs(ed), sqrt(max(pp2, EPS)))
     e1_open = 0.5 * (m0 + ed)
+
+    # Below threshold (m0 < m1 + m2) there is no phase space: substitute a massless
+    # splitting to keep p1 physical (no NaNs in boost) and set det = 0. pp2 > 0 is
+    # the threshold test; pp_open > 0 covers the massless shortcut going negative.
     is_open = (pp2 > 0.0) & (pp_open > 0.0)
     pp = where(is_open, pp_open, 0.5 * m0_clip)
     e1 = where(is_open, e1_open, 0.5 * m0_clip)
@@ -67,7 +74,20 @@ def two_body_decay_inverse_values(p0, p1_com, p2):
     return r_phi, r_cos_theta, m0, m1, m2, det
 
 
+# The range of cos(theta) in a two-body decay generated in the partonic
+# centre-of-mass frame that the cuts on the two products leave open. That frame
+# differs from the lab by a boost along the beam with rapidity
+# y = log(x1 / x2) / 2, so
+#   * both products have the transverse momentum p sin(theta), and
+#     p sin(theta) >= pt_min bounds |cos(theta)|,
+#   * a product's lab rapidity is y + atanh(beta cos(theta)) (beta = p / E,
+#     cos(theta) of the second product is minus that of the first), and
+#     |rapidity| <= y_max bounds cos(theta) from both sides.
+# A negative y_max stands for no bound. For the cuts these come from, y_max is
+# a pseudorapidity cut, which bounds the rapidity because |y| <= |eta|. The
+# returned interval can be empty (lower end above the upper one).
 def com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2):
+    # the momentum and energies of two_body_decay
     m0_clip = max(m0, EPS)
     ed = (m1 - m2) * (m1 + m2) / m0_clip
     pp2 = ed * ed - 2.0 * (m1 * m1 + m2 * m2) + m0 * m0
@@ -87,6 +107,12 @@ def com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2):
     return cos_lo, cos_hi
 
 
+# Kernels
+
+
+# Squeezes the cos(theta) random number of a two_body_decay_com into the range
+# com_cos_theta_window leaves open. The Jacobian is the fraction of the
+# cos(theta) range kept; it is zero when the cuts leave nothing.
 @kernel
 def com_cos_theta_window(
     r_cos_theta: F, m0: F, m1: F, m2: F, x1: F, x2: F, pt_min: FS, y_max1: FS,
@@ -179,6 +205,8 @@ def two_to_two_particle_scattering(
     phi = PI * (2.0 * r_phi - 1.0)
     p1_com, det = p1com_from_tabs_phi(pa_com, s_tot, phi, t_abs, m1, m2, ma_2, mb_2)
     p1_rot = rotate(p1_com, pa_com)
+    # p1 and p2 back to back in the rest frame, the softer one boosted on its
+    # mass shell and the other p_tot minus it; see boost_two_body.
     m_tot = sqrt(max(s_tot, EPS2))
     e2_com = 0.5 * (m_tot - (m1 - m2) * (m1 + m2) / m_tot)
     p2_rot = [max(e2_com, 0.0), -p1_rot[1], -p1_rot[2], -p1_rot[3]]
@@ -204,6 +232,14 @@ def two_to_two_particle_scattering_inverse(
 def double_t_scattering(
     r_phi: F, pa: F[4], pb: F[4], t1_abs: F, t2_abs: F, m1: F
 ) -> dict(p1=F[4], p2=F[4], det=F):
+    # pa + pb -> p1 + p2 with |t1| = -(pa-p1)^2, |t2| = -(pb-p1)^2, phi.
+    # Assumes pa, pb massless. m1 fixed; m2 derived.
+    #
+    # Canonical frame: (pa+pb) rest frame, with pa along +z. The formulas:
+    #   E1   = (t1_abs + t2_abs + 2 m1^2) / (2 sqrt(s))
+    #   pz1  = (t2_abs - t1_abs)          / (2 sqrt(s))
+    #   pt^2 = (t1_abs t2_abs + (t1_abs + t2_abs) m1^2 + m1^4 - s m1^2) / s
+    # Then rotate so canonical-z aligns with pa_com, boost back to lab.
     p_tot = add_mom(pa, pb)
     pa_com = boost(pa, p_tot, -1.0)
     s = lsquare(p_tot)

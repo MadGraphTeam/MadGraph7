@@ -10,6 +10,7 @@ from ..dsl import (
     FS,
     PI,
     F,
+    atan2,
     cos,
     fabs,
     kernel,
@@ -41,6 +42,13 @@ def kaellen(x, y, z):
 
 
 def t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2):
+    # |t| at cos(theta) = 1 and -1 in the rest frame of pa + pb is
+    # (prod -+ yr) / (2 s) - ma^2 - m1^2, with prod = A B, A = s + ma^2 - mb^2,
+    # B = s + m1^2 - m2^2 and yr = sqrt(lambda_a lambda_1). At the lower end
+    # prod and yr cancel up to terms of order m^2, so for prod > 0 their
+    # difference comes from prod^2 - yr^2 = 4 s (ma^2 B^2 + m1^2 A^2 -
+    # 4 s ma^2 m1^2): rounding errors of order eps s, and squared masses of that
+    # size that momenta give for massless particles, then do not shift t_min.
     a = s + ma_2 - mb_2
     b = s + m1_2 - m2_2
     ysqr = kaellen(s, ma_2, mb_2) * kaellen(s, m1_2, m2_2)
@@ -58,10 +66,22 @@ def t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2):
     t_min_tmp = min(t_lo, t_hi)
     t_max_tmp = max(t_lo, t_hi)
     t_min = max(t_min_tmp, 0.0)
+    # an empty range gets a width of at least 1e-14 |t_min|, since EPS can be below one
+    # ulp of t
     t_max = where(t_max_tmp > t_min, t_max_tmp, t_min + max(EPS, 1e-14 * fabs(t_min)))
     return t_min, t_max
 
 
+# Rotation R(q) that takes the z axis onto the direction of q. For q in the upper
+# hemisphere it is the minimal rotation about z x q,
+#
+#         [ 1 - a^2 h   -a b h     a ]
+#   R_+ = [ -a b h     1 - b^2 h   b ],   (a, b, c) = q / |q|,  h = 1 / (1 + c),
+#         [ -a         -b          c ]
+#
+# and in the lower one F R_+(F q) with F = diag(-1, 1, -1), the rotation by pi
+# about y. Both are smooth across q parallel to the z axis, so the frame moves
+# only at rounding level when q does and forward and inverse agree on the azimuth.
 def rotate(p, q):
     qq = sqrt(max(esquare(q), 1e-300))
     neg = q[3] < 0.0
@@ -75,6 +95,7 @@ def rotate(p, q):
     return [p[0], where(neg, -x, x), y, where(neg, -z, z)]
 
 
+# Inverse of `rotate`: R(q)^T.
 def rotate_inverse(p, q):
     qq = sqrt(max(esquare(q), 1e-300))
     neg = q[3] < 0.0
@@ -93,6 +114,7 @@ def rotate_inverse(p, q):
 
 
 def boost(k, p_boost, sign):
+    # numerically more stable than the commonly used form
     p2_boost = lsquare(p_boost)
     rsq = sqrt(max(EPS2, p2_boost))
     k_dot_p = k[1] * p_boost[1] + k[2] * p_boost[2] + k[3] * p_boost[3]
@@ -102,6 +124,13 @@ def boost(k, p_boost, sign):
 
 
 def boost_light_cone(k, k_mass2, p_boost, p_mass2, sign):
+    # Same boost as `boost` for a momentum k of known mass^2 k_mass2, in light-cone
+    # components along the boost axis n: k_+ -> e^{+y} k_+, k_- -> e^{-y} k_-,
+    # k_perp unchanged, e^y = (p0 + |p|) / m. The smaller of k_+, k_- is taken from
+    # the mass shell, k_+ k_- = k_mass2 + k_perp^2, so both boosted components are
+    # products of positive numbers and k stays on shell to a few ulps even against
+    # a boost with gamma >> 1. p_mass2 is the mass^2 of p_boost.
+    # |p| only sets the direction n, hence a tiny floor.
     p_mag = sqrt(max(esquare(p_boost), 1e-300))
     m_p = sqrt(max(p_mass2, EPS2))
     e_plus = (p_boost[0] + p_mag) / m_p
@@ -128,6 +157,11 @@ def boost_light_cone(k, k_mass2, p_boost, p_mass2, sign):
     ]
 
 
+# Lab momenta of a two-body system p_tot -> k1 + k2 given back to back in its
+# rest frame, with k1 + k2 = p_tot by construction. The softer one is boosted
+# with boost_light_cone on its own mass shell and the harder one is p_tot minus
+# it, so that the harder one (at least half the energy) keeps the precision of
+# p_tot and the softer one stays on shell.
 def boost_two_body(k1_rest, k1_mass2, k2_rest, k2_mass2, p_tot, p_tot_mass2):
     k1 = boost_light_cone(k1_rest, k1_mass2, p_tot, p_tot_mass2, 1.0)
     k2 = boost_light_cone(k2_rest, k2_mass2, p_tot, p_tot_mass2, 1.0)
@@ -138,6 +172,8 @@ def boost_two_body(k1_rest, k1_mass2, k2_rest, k2_mass2, p_tot, p_tot_mass2):
 
 
 def p1com_from_tabs_cs(pa_com, s_tot, cos_phi, sin_phi, t_abs, m1, m2, ma_2, mb_2):
+    # this function is based on the gentcms subroutine in MG5 (genps.f)
+    # Note: expects t_abs (positive t invariant)
     m_tot = sqrt(s_tot)
     ed = (m1 - m2) * (m1 + m2) / m_tot
     pp2 = ed * ed - 2.0 * (m1 * m1 + m2 * m2) + s_tot
@@ -147,6 +183,9 @@ def p1com_from_tabs_cs(pa_com, s_tot, cos_phi, sin_phi, t_abs, m1, m2, ma_2, mb_
     )
     e1_com = 0.5 * (m_tot + ed)
     p1_0 = max(e1_com, 0.0)
+    # p1 along pa at |t| = t_lo, against it at t_lo + 4 |pa| pp. t_lo through
+    # E - p = m^2 / (E + p), and p1_z, p1_t from the distances to the ends of
+    # the range: pp^2 - p1_z^2 cancels near an end, and differently with FMA
     plus_a = pa_com[0] + pa_com_mag
     plus_1 = p1_0 + pp
     t_lo = (plus_a - plus_1) * (m1 * m1 / plus_1 - ma_2 / plus_a)
@@ -167,8 +206,6 @@ def p1com_from_tabs_phi(pa_com, s_tot, phi, t_abs, m1, m2, ma_2, mb_2):
 
 
 def phi_m1_m2_from_p1com(p1_com, p2, s_tot, ma_2, mb_2):
-    from ..dsl import atan2
-
     phi = atan2(p1_com[2], p1_com[1])
     det = (2.0 * sqrt(kaellen(s_tot, ma_2, mb_2))) / PI
     m1 = sqrt(max(EPS2, lsquare(p1_com)))
@@ -176,7 +213,7 @@ def phi_m1_m2_from_p1com(p1_com, p2, s_tot, ma_2, mb_2):
     return phi, m1, m2, det
 
 
-# ------------------------------------------------------------------- kernels
+# Kernels
 
 
 @kernel
@@ -200,6 +237,8 @@ def x1x2_to_r(x1: F, x2: F, s_lab: FS) -> dict(r=F, det=F):
 
 @kernel
 def t_inv_min_max(pa: F[4], pb: F[4], m1: F, m2: F) -> dict(t_min=F, t_max=F):
+    # this function is based on the yminmax subroutine in MG5 (genps.f)
+    # returns the absolute value of the t invariant
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     ma_2 = lsquare(pa)
