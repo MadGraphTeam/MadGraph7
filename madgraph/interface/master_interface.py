@@ -240,6 +240,13 @@ class Switcher(object):
             allow_switch = False
         
         argss = cmd.Cmd.split_arg(line)
+        # '--gauge=' after '[QCD]' went with the line to the NLO/loop
+        # interface, which loaded loop_sm and then stopped on 'No particle
+        # --gauge=unitary': refused here, as before the bracket
+        if any(a.startswith('--gauge=') for a in argss) and \
+                any('[' in a for a in argss):
+            raise self.InvalidCmd('--gauge= is for tree-level processes without '
+                                  '[...] (loop, NLO, [amplicol], interference).')
         if len(argss)>=1 and argss[0] in ['process','timing','profile']:
             proc_line = ' '.join(argss[1:])
             (type,nlo_mode,orders)=self.extract_process_type(proc_line)

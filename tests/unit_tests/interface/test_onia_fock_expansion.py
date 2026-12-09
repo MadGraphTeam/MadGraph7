@@ -775,6 +775,26 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                            errorhandling=False)
         self.assertTrue(other._curr_model.get('merged_particles'))
         self.assertTrue(other.options['apply_flavor_grouping'])
+        # --gauge=FD with a bound state is refused before the reload
+        other = MGCmd.MasterCmd()
+        other.no_notification()
+        other.exec_cmd('set automatic_html_opening False --no_save')
+        other.exec_cmd('import model sm_onia-c_mass')
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            other.exec_cmd('generate g g > etac(1|1S01) g --gauge=FD',
+                           errorhandling=False)
+        self.assertIn('FD gauge is not available', str(error.exception))
+        self.assertTrue(other._curr_model.get('merged_particles'))
+        self.assertTrue(other.options['apply_flavor_grouping'])
+        # '--gauge=' after the bracket: refused before the NLO/loop interface
+        # loads loop_sm
+        other = self.new_cmd('sm')
+        for line in ('generate e+ e- > mu+ mu- [QCD] --gauge=unitary',
+                     'generate u u~ > z [virt=QCD] --gauge=unitary'):
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                other.exec_cmd(line, errorhandling=False)
+            self.assertIn('tree-level processes', str(error.exception))
+            self.assertEqual(other._curr_model.get('name'), 'sm')
         # no model yet: the Standard Model is imported before the twin
         other = MGCmd.MasterCmd()
         other.no_notification()
@@ -868,9 +888,11 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
             cmd.exec_cmd('generate z > all all')
             self.assertTrue(len(cmd._curr_amps) > 0, setting)
-            # and back: grouped again
+            # and back: grouped again ('all' rebuilt with the merged
+            # particles; the user's p kept, not the default the reload made)
             cmd = self.new_cmd('sm', grouping=False)
             cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('define p = g u u~')
             cmd.exec_cmd('set apply_flavor_grouping True --no_save')
             cmd.exec_cmd(setting + ' --no_save')
             merged = cmd._curr_model.get('merged_particles')
@@ -878,6 +900,37 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertTrue(any(abs(i) in merged for i in cmd._multiparticles['all']),
                             setting)
             self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            self.assertEqual(sorted(cmd._multiparticles['p']), [-2, 2, 21], setting)
             cmd.exec_cmd('generate z > all all')
             self.assertTrue(len(cmd._curr_amps) > 0, setting)
+
+    def test_or_multiparticles_over_model_imports(self):
+        """'define v = z | a' survives the imports of a session: the loop_sm
+        one of a [QCD] / [virt=QCD] line (add_default_multiparticles indexed
+        the particles with a whole branch, and dropped every such definition),
+        and a re-import; a branch naming an unknown particle is still
+        dropped"""
+        for nlo in ('[QCD]', '[virt=QCD]'):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define v = z | a')
+            cmd.exec_cmd('define q1 = u d')
+            cmd.exec_cmd('generate u u~ > t t~ %s' % nlo)
+            self.assertEqual(cmd._curr_model.get('name'), 'loop_sm', nlo)
+            self.assertEqual(cmd._multiparticles['v'], [[23], [22]], nlo)
+            self.assertEqual(cmd._multiparticles['q1'], [2, 1], nlo)
+        cmd = self.new_cmd('sm')
+        cmd.exec_cmd('define v = z | a')
+        cmd.exec_cmd('import model sm')
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        # a goldstone of the Feynman gauge, gone in the unitary one
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        cmd.exec_cmd('import model sm')
+        cmd.exec_cmd('define v = z | a')
+        cmd.exec_cmd('define vg = z | g0')
+        cmd.exec_cmd('set gauge unitary --no_save')
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        self.assertNotIn('vg', cmd._multiparticles)
 

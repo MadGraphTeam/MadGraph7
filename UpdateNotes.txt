@@ -1117,9 +1117,15 @@ ANNOUNCEMENT:
          current apply_flavor_grouping, which 'set apply_flavor_grouping' changes without
          a reload: the restored multiparticles then held merged particles the model no
          longer had ('generate z > all all' failed). They now become their flavours;
-         after a reload with grouping, the rebuilt defaults stay. 'generate ... --gauge=X'
-         with no model imported imports the Standard Model first (it stopped on an
-         AttributeError).
+         after a reload with grouping, 'all' is the grouped one and the user's own
+         definitions stay. 'generate ... --gauge=X' with no model imported imports the
+         Standard Model first (it stopped on an AttributeError). '--gauge=FD' on a line
+         with a bound state is refused before the model is reloaded, and '--gauge=' after
+         '[QCD]' gets the refusal it gets before the bracket (the line loaded loop_sm and
+         stopped on 'No particle --gauge=unitary').
+       - Bug fix: a multiparticle with alternatives ('define v = z | a') was dropped by
+         every model import, the loop_sm one of a [QCD] or [virt=QCD] line included (its
+         check took a branch for a particle).
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

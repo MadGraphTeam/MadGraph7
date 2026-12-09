@@ -5078,6 +5078,11 @@ This implies that with decay chains:
                     base.get('perturbation_couplings') not in [[], ['QCD']]:
             raise self.InvalidCmd('--gauge= is not available for the model %s.'
                                   % base.get('name'))
+        if gauge == 'FD' and bound_state:
+            # (add_process_in_gauge refuses it after do_add too: the reload
+            # below then changed the session for a line refused anyway)
+            raise self.InvalidCmd('--gauge=FD: the FD gauge is not available '
+                'for this process (spin above one or bound state).')
         # a bound state on the line (bound_state) reloads the session model
         # without flavour grouping: before its twin is made, after the
         # refusals above (inside the twin's scope the reload ran in the
@@ -9831,7 +9836,12 @@ This implies that with decay chains:
         for key in list(self._multiparticles.keys()):
             try:
                 for part in self._multiparticles[key]:
-                    self._curr_model.get('particle_dict')[part]
+                    # the branches of 'define v = z | a' are lists (indexing
+                    # particle_dict with one was a TypeError, and every such
+                    # definition was dropped by each import, the loop_sm one
+                    # of a [QCD] line included)
+                    for pdg in (part if isinstance(part, list) else [part]):
+                        self._curr_model.get('particle_dict')[pdg]
                 if self._curr_model.get_particle(key):
                     raise Exception
             except Exception:
@@ -10292,11 +10302,12 @@ This implies that with decay chains:
         The reload follows the option apply_flavor_grouping, which may have
         changed since the import: a reload without the grouping turns the
         merged particles into their flavours (unmerge_multiparticles); after a
-        reload with it, the rebuilt defaults stay ('all', 'p', ... of the
-        grouped model) and only the other definitions come back. A definition
-        naming a particle the reloaded model lacks is left as the reload made
-        it (it held 81 after 'set apply_flavor_grouping False': 'generate z >
-        all all' failed)."""
+        reload with it, the entries the reload rebuilt with the merged
+        particles ('all') stay, and everything else comes back (the user's
+        'define p = g u u~' included: the reload had turned it into the
+        default p). A definition naming a particle the reloaded model lacks is
+        left as the reload made it (it held 81 after 'set
+        apply_flavor_grouping False': 'generate z > all all' failed)."""
 
         new_merged = self._curr_model.get('merged_particles')
         if merged and not new_merged:
@@ -10308,9 +10319,14 @@ This implies that with decay chains:
                 return all(valid(branch) for branch in ids)
             return all(pdg in known for pdg in ids)
 
+        def holds_merged(ids):
+            if ids and isinstance(ids[0], list):
+                return any(holds_merged(branch) for branch in ids)
+            return any(abs(pdg) in new_merged for pdg in ids)
+
         regrouped = bool(new_merged) and not merged
         for name, ids in saved.items():
-            if regrouped and name in self._multiparticles:
+            if regrouped and holds_merged(self._multiparticles.get(name, [])):
                 continue
             if valid(ids):
                 self._multiparticles[name] = ids
