@@ -409,6 +409,11 @@ class _Emitter:
                     )
                 self.tapes[n.attr] = n.args[0].dtype
             elif n.op == "scan":
+                if self.target.vector and not u[id(n.args[0])]:
+                    # branches (loops of 0 or 1 iterations) are scalar only
+                    raise NotImplementedError(
+                        f"{self.trace.name}: loop counts that differ between events"
+                    )
                 body = n.attr
                 self.analyse(body.graph, list(body.new_carries) + body.graph.effects)
         if self.fma:
@@ -713,6 +718,9 @@ class _Emitter:
                 idx = self.name(n.args[0])
                 out.append(f"const {vtype} {prefix}{n.id} = tape{tape}_{slot}[{idx}];")
                 continue
+            elif n.op == "search":
+                self.search(n, f"{prefix}{n.id}", out)
+                continue
             elif n.op == "stop_grad":
                 self.names[key] = self.name(n.args[0])
                 if self.uniform[key] and t.vector and key in self.need_bcast:
@@ -738,6 +746,26 @@ class _Emitter:
                 out.append(
                     f"const {vtype} {bname} = {self.broadcast(n, self.names[key])};"
                 )
+
+    def search(self, n, name, out):
+        """The bisection loop of the C++ binary_search, which stops at the first
+        segment that contains x."""
+        if self.target.vector and not self.uniform[id(n)]:
+            raise NotImplementedError(f"{self.trace.name}: search in vector code")
+        knots = n.attr[0]
+        a = self.arg_index[knots]
+        ftype = scalar_type(self.arg_types[knots].dtype)
+        x, size = self.name(n.args[0]), self.name(n.args[1])
+        self.names[id(n)] = name
+        out.append(f"me_int_t {name} = 0;")
+        head = f"for (me_int_t low = 0, high = {size}; low <= high;) {{"
+        out.append((head, [
+            "const me_int_t index = low + (high - low) / 2;",
+            f"const {ftype} knot_low = a{a}[index * a{a}_s0];",
+            f"const {ftype} knot_high = a{a}[(index + 1) * a{a}_s0];",
+            f"if (knot_low <= {x} && {x} <= knot_high) {{ {name} = index; break; }}",
+            f"if (knot_low < {x}) low = index + 1; else high = index - 1;",
+        ]))  # fmt: skip
 
     def scan(self, n, out):
         t = self.target
@@ -887,7 +915,7 @@ class _Emitter:
     def used_args(self, graph):
         used = set()
         for n in graph.nodes:
-            if n.op in ("load", "store"):
+            if n.op in ("load", "store", "search"):
                 used.add(n.attr[0])
             elif n.op == "scan":
                 used |= self.used_args(n.attr.graph)
@@ -940,6 +968,16 @@ def vector_target(trace, target):
     if "f" in dtypes or "i" in dtypes:
         raise NotImplementedError(f"{trace.name}: mixed precision in vector code")
     return target.f32
+
+
+def vectorizable(trace):
+    """Whether a kernel has vector code: not for mixed precision and loop counts
+    that differ between events."""
+    try:
+        emit_function(trace, NEON, "probe")
+        return True
+    except NotImplementedError:
+        return False
 
 
 def emit_function(

@@ -95,6 +95,7 @@ NON_DIFF = {
     "itof",
     "ftoi",
     "table",
+    "search",
 } | ir.BOOL_OPS
 
 
@@ -153,6 +154,12 @@ class _Backward:
         """Needs of the body of a loop, fixed point over its carries; returns
         whether anything in it needs a gradient."""
         body = node.attr
+        # the fixed points of enclosing loops evaluate nested loops repeatedly:
+        # the same needs of its arguments give the same result
+        key = (id(node), tuple(outer_needs[a.id] for a in node.args))
+        cache = self.__dict__.setdefault("_scan_cache", {})
+        if key in cache:
+            return cache[key]
         for k, c in enumerate(body.carries):
             self._carry_needs[c.id] = (
                 c.dtype in FLOATS and outer_needs[node.args[1 + k].id]
@@ -166,7 +173,8 @@ class _Backward:
             if not changed:
                 break
         self.body_needs[id(body)] = needs
-        return any(needs.values())
+        cache[key] = any(needs.values())
+        return cache[key]
 
     # ---------------------------------------------------------- replay
 

@@ -47,6 +47,9 @@ NESTED = {"reduce_sum_vector"}
 SINGULAR = {
     "t_inv_min_max_cut": {"pa", "pb"},
     "t_inv_value_and_min_max_cut": {"pa", "pb", "p1", "p2"},
+    # q that is not positive and q at the knots, where the cubic has kinks
+    # (not differentiable in madspace)
+    "interpolate_alpha_s": {"q"},
 }
 
 
@@ -268,15 +271,8 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
     of single inputs, which the runtime does not vectorize."""
     from kernelgen import backend_c, standalone
 
-    def vectorizable(trace):
-        try:
-            backend_c.vector_target(trace, backend_c.NEON)
-            return True
-        except NotImplementedError:  # mixed precision: scalar only
-            return False
-
     traces = _backward_traces(nograd_singles=True)
-    traces = {k: v for k, v in traces.items() if vectorizable(v[0])}
+    traces = {k: v for k, v in traces.items() if backend_c.vectorizable(v[0])}
     try:
         exe = standalone.VectorExecutable(
             traces, target, cache_dir=tmp_path, fma=fma, extra_dims=len(EXTRA)

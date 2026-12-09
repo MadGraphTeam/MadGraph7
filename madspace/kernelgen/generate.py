@@ -136,10 +136,8 @@ def _functions(trace, fname, accumulate, lines):
             )
         )
         scalar.append(f"{fname}_scalar{suffix}")
-        try:
-            backend_c.vector_target(trace, backend_c.NEON)
-        except NotImplementedError:
-            # mixed precision: scalar only, as vectorized: False in C++
+        if not backend_c.vectorizable(trace):
+            # mixed precision or branches: scalar only, as vectorized: False in C++
             vector.append("nullptr")
             continue
         for i, (define, target) in enumerate(backend_c.VECTOR_TARGETS):

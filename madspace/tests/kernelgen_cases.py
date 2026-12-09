@@ -428,10 +428,42 @@ def _indexed_inputs(name, n, rng):
                 chan_weight_indices=_ints(out["chan_weight_indices"]), full_count=k)  # fmt: skip
 
 
+def _padded_knots(knots):
+    """Knots padded by -inf and +inf, as the PDF and alpha_s grids."""
+    return np.concatenate([[-np.inf], knots, [np.inf]])
+
+
+def _pdf_inputs(name, n, rng):
+    """Points within the grid, below and above it in x and Q, at knots, and x or
+    Q that is not positive."""
+    q = np.exp(rng.uniform(np.log(0.5), np.log(2e4), n))
+    q[::7] = rng.choice([0.0, -1.0, 1.0, 10.0, 1e5], len(q[::7]))
+    logq2 = np.linspace(np.log(1.0), np.log(1e8), 12)
+    if name == "interpolate_alpha_s":
+        knots = _padded_knots(logq2)
+        coeffs = rng.uniform(0.05, 0.3, (4, len(knots) - 1))
+        q[1::11] = np.sqrt(np.exp(logq2[rng.integers(0, len(logq2), len(q[1::11]))]))
+        return dict(q=q, grid_logq2=knots, grid_coeffs=coeffs)
+    logx = np.linspace(np.log(1e-7), 0.0, 20)
+    x = np.exp(rng.uniform(np.log(1e-9), np.log(1.2), n))
+    x[3::13] = rng.choice([0.0, -0.1, 1e-7, 1.0], len(x[3::13]))
+    pids = 5
+    nodes = (len(logx) + 1) * (len(logq2) + 1)
+    # positive and negative densities, both branches of the extrapolations
+    coeffs = rng.uniform(-0.2, 1.0, (16, pids, nodes))
+    return dict(
+        x=x, q=q, pid_indices=_ints(rng.integers(0, pids, (n, 3))),
+        grid_logx=_padded_knots(logx), grid_logq2=_padded_knots(logq2),
+        grid_coeffs=coeffs,
+    )  # fmt: skip
+
+
 def _make_inputs(name, n, seed, massless, extra):
     rng = np.random.default_rng(seed)
     base = base_name(name)
     shape = (n,) + tuple(extra)
+    if name in ("interpolate_pdf", "interpolate_alpha_s"):
+        return _pdf_inputs(name, n, rng)
     if name in INDEXED:
         return _indexed_inputs(name, n, rng)
     if name in EVENTS:

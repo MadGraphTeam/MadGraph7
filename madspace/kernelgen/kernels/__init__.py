@@ -11,6 +11,7 @@ from . import (  # noqa: F401
     multichannel,
     nn,
     observables,
+    pdf,
     rambo,
     scale,
     threeparticle,

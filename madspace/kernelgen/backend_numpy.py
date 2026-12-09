@@ -54,6 +54,26 @@ def concrete_shape(shape, sizes):
     )
 
 
+def _search(x, knots):
+    """The bisection of the C++ binary_search for all events at once."""
+    low = np.zeros(x.shape, dtype=np.int64)
+    high = np.full(x.shape, len(knots), dtype=np.int64)
+    result = np.zeros(x.shape, dtype=np.int64)
+    active = np.ones(x.shape, dtype=bool)
+    while active.any():
+        active &= low <= high
+        index = np.clip(low + (high - low) // 2, 0, len(knots) - 2)
+        k_low, k_high = knots[index], knots[index + 1]
+        hit = active & (k_low <= x) & (x <= k_high)
+        miss = active & ~hit
+        up = k_low < x
+        result = np.where(hit, index, result)
+        low = np.where(miss & up, index + 1, low)
+        high = np.where(miss & ~up, index - 1, high)
+        active &= ~hit
+    return result
+
+
 class _Run:
     def __init__(self, trace, args, out, event, dtype, sizes):
         self.args, self.out = args, out
@@ -61,6 +81,8 @@ class _Run:
         self.types = dict(trace.inputs)
         self.otypes = dict(trace.outputs)
         self.tapes = {}
+        # the events a loop with a count that differs per event still runs for
+        self.mask = None
 
     def index(self, node, vals):
         """The index of a load or store: ints, and arrays of the event shape for
@@ -70,6 +92,9 @@ class _Run:
         for i in spec:
             if isinstance(i, tuple):
                 v = vals[node.args[i[1]].id]
+                if self.mask is not None and np.ndim(v):
+                    # events a masked loop does not run for: any valid index
+                    v = np.where(self.mask, v, 0)
                 idx.append(np.asarray(v, dtype=np.int64) if np.ndim(v) else int(v))
             else:
                 idx.append(i)
@@ -116,6 +141,10 @@ class _Run:
             elif n.op == "ftoi":
                 with np.errstate(invalid="ignore"):
                     vals[n.id] = np.trunc(np.asarray(a[0])).astype(np.int64)
+            elif n.op == "search":
+                ktype = NP_TYPES[self.types[n.attr[0]].dtype]
+                knots = np.asarray(self.args[n.attr[0]], dtype=ktype)
+                vals[n.id] = _search(np.broadcast_to(a[0], self.event), knots)
             elif n.op == "itof":
                 vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
             elif n.op == "cvt":
@@ -143,11 +172,14 @@ class _Run:
 
     def scan(self, node, a):
         body = node.attr
-        # the same for all events (a load of a single input is broadcast)
-        count = int(np.asarray(a[0]).flat[0])
+        counts = np.asarray(a[0])
+        # a count that differs per event: up to the largest, masked
+        varying = counts.ndim and not (counts == counts.flat[0]).all()
+        count = int(counts.max()) if varying else int(counts.flat[0])
         n_carry = len(body.carries)
         carries = list(a[1 : 1 + n_carry])
         free = a[1 + n_carry :]
+        outer = self.mask
         order = range(count - 1, -1, -1) if body.reverse else range(count)
         for i in order:
             vals = {body.index.id: np.int64(i)}
@@ -155,8 +187,16 @@ class _Run:
                 vals[p.id] = c
             for p, f in zip(body.free, free):
                 vals[p.id] = f
+            active = None
+            if varying:
+                active = np.broadcast_to(i < counts, self.event)
+                self.mask = active if outer is None else active & outer
             self.graph(body.graph, vals)
-            carries = [vals[c.id] for c in body.new_carries]
+            self.mask = outer
+            new = [vals[c.id] for c in body.new_carries]
+            if active is not None:
+                new = [np.where(active, x, c) for x, c in zip(new, carries)]
+            carries = new
         return carries
 
     def store(self, node, vals, value):
@@ -165,6 +205,16 @@ class _Run:
         value = np.broadcast_to(value, self.event)
         target = self.out[name]
         single = self.otypes[name].single
+        if self.mask is not None:
+            # stores in a masked loop: unchanged for the events it does not run
+            if single or mode == "add":
+                value = np.where(self.mask, value, 0)
+            else:
+                gather = self.varying(idx, True)
+                old = (
+                    target[gather] if gather is not None else target[(Ellipsis,) + idx]
+                )
+                value = np.where(self.mask, value, old)
         scatter = self.varying(idx, not single)
         if scatter is not None:
             if single:

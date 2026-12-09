@@ -26,7 +26,7 @@ INT_OPS = {"add", "sub", "mul", "neg", "lt", "le", "eq", "ne", "where", "const",
 # ops without a type check: loops, run-time sizes, stores and conversions
 STRUCTURAL = {
     "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_load",
-    "itof", "ftoi", "cvt", "table",
+    "itof", "ftoi", "cvt", "table", "search",
 }  # fmt: skip
 # float dtypes: "f" double, "s" single precision
 FLOATS = ("f", "s")

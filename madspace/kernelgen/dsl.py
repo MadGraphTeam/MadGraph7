@@ -181,6 +181,16 @@ def ftoi(x):
     return emit("ftoi", x, dtype="i") if is_node(x) else int(x)
 
 
+def search(x, knots):
+    """The index i of a segment knots[i] <= x <= knots[i + 1] by bisection, the
+    first one it finds (at a knot either neighbour), 0 if there is none (x not
+    a number). knots: a single one-dimensional argument."""
+    if not isinstance(knots, ArrayProxy) or knots.prefix or knots.arg_type.dtype \
+            not in ir.FLOATS or not knots.arg_type.single or len(knots.arg_type.shape) != 1:  # fmt: skip
+        raise TypeError("search: knots must be a single one-dimensional float argument")
+    return emit("search", x, knots.size, attr=(knots.name, ()), dtype="i")
+
+
 def itof(x):
     """An integer as a float of the kernel's precision."""
     return emit("itof", x) if is_node(x) else float(x)
@@ -503,6 +513,22 @@ def fold(count, fn, *init):
 
     final, _ = scan(count, body, init)
     return final if len(init) != 1 else final[0]
+
+
+def when(cond, fn, *default):
+    """fn() for the events where cond holds, else the defaults: a branch, a loop
+    of 0 or 1 iterations, so that fn runs only where needed. fn returns values
+    like the defaults (a tuple or a single value), or without defaults nothing
+    (a branch for its stores to outputs, Output); no vector code."""
+    if not is_node(cond):
+        if cond:
+            return fn()
+        return None if not default else default if len(default) != 1 else default[0]
+    count = where(cond, iconst(1), iconst(0))
+    if not default:
+        loop(count, lambda i: fn())
+        return None
+    return fold(count, lambda i, *carry: fn(), *default)
 
 
 def loop(count, fn):
