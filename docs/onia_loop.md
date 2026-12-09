@@ -983,12 +983,9 @@ it computes the i pi term itself, from the Born (T_C, `onia_coulomb_pole`).
 MadLoop's mu_R is Q_ES there (`BinothLHA.f`), so for one P-wave state with
 mu_L = mu_N both counterterms have the finite part -PIPI ln(Q_ES^2/mu_N^2)
 (with two, the FKS layer has a mu_N per onium, `ONIA_NRQCD_CT` one mu_L).
-From onia_fks 185ee13b3f on, FKS outputs have neither the option nor the
-code that adds the counterterm (`ONIA_ADD_NRQCD_CT`, `SLOOPMATRIX_NRQCD`)
-and ignore `#OniaNRQCDCounterterm`. Up to the pushed onia_fks 5b42acad37
-(2026-12-09), T_C is not there yet (`getpoles_onia` leaves the i pi part
-out), and two-P-wave FKS outputs add the counterterm with the option on:
-keep it off there, or PDD is subtracted twice.
+FKS outputs (onia_fks 1fad774f97 and later) have neither the option nor
+the code that adds the counterterm (`ONIA_ADD_NRQCD_CT`,
+`SLOOPMATRIX_NRQCD`) and ignore `#OniaNRQCDCounterterm`.
 
 The finite part has a naive-T-odd part of its own, much larger than the
 i pi pole term. For `e+ ve > chic0(1|3P01) c s~ / t t~ b b~` at 20 GeV (mu = 20
@@ -1067,7 +1064,7 @@ the result is 1e-11 of that of the virtual (at 10.6 GeV).
 
 SLOOPMATRIX itself adds the counterterm with the options of
 `MadLoopParams.dat` (P-wave virtuals, two-P-wave loop-induced outputs; the
-others ignore them; FKS outputs ignore them from onia_fks 185ee13b3f on,
+others ignore them; FKS outputs ignore them from onia_fks 1fad774f97 on,
 and their FKS layer subtracts the counterterms in `bsv_onia`):
 
 | Option | Default | |
