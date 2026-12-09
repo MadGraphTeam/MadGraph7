@@ -233,7 +233,9 @@ class Switcher(object):
     def _do_add(self, line, *args, **opts):
 
         allow_switch = True
-        if self._curr_amps:
+        # [amplicol] lines are definitions, not amplitudes: an NLO line's
+        # reload of the model erased them without a word
+        if self._curr_amps or getattr(self, '_curr_amplicol_defs', None):
             allow_switch = False
         
         argss = cmd.Cmd.split_arg(line)

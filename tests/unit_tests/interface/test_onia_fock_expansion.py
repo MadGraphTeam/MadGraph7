@@ -556,3 +556,431 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                                     os.listdir(os.path.join(out, 'SubProcesses'))))
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_optimize_over_the_bound_state_reload(self):
+        """--optimize sets the model up (a ModelReader with parameter values)
+        before the line is extracted: the bound-state reload redoes it, and
+        the wrapping keeps import_ufo's record of the grouping (compute_widths
+        then regrouped an unrestricted model, and output failed on -83)"""
+        import os
+        import shutil
+        import tempfile
+        cmd = self.new_cmd('sm_onia-full')
+        cmd.exec_cmd('generate etac(1|1S01) > g g --optimize')
+        self.assertEqual(len(cmd._curr_amps), 1)
+        self.assertEqual(len(cmd._curr_amps[0]['diagrams']), 3)
+        self.assertIn('parameter_dict', cmd._curr_model)
+        self.assertIs(cmd._curr_model.flavor_grouping, False)
+        tmp = tempfile.mkdtemp(prefix='onia_opt_')
+        try:
+            cmd = self.new_cmd('sm-full', grouping=False)
+            cmd.exec_cmd('generate z > ve ve~ --optimize')
+            self.assertIs(cmd._curr_model.flavor_grouping, False)
+            cmd.exec_cmd('compute_widths z --body_decay=2 --output=%s'
+                         % os.path.join(tmp, 'param_card.dat'))
+            self.assertFalse(cmd._curr_model.get('merged_particles'))
+            out = os.path.join(tmp, 'out')
+            cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            self.assertTrue(any(d.startswith('P') for d in
+                                os.listdir(os.path.join(out, 'SubProcesses'))))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_reload_refuses_after_amplicol_lines(self):
+        """An [amplicol] line is a definition, not an amplitude: the
+        bound-state reload refuses after it, as after generated processes (it
+        erased the line without a word)"""
+        import madgraph
+        cmd = self.new_cmd()
+        cmd.exec_cmd('generate g g > t t~ [amplicol]')
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('add process g g > etac(1|1S01) g', errorhandling=False)
+        self.assertIn('flavour grouping', str(error.exception))
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        self.assertTrue(cmd._curr_model.get('merged_particles'))
+
+    def test_model_reloads_keep_added_fock_states(self):
+        """'set gauge' and 'set complex_mass_scheme' reload the model: the Fock
+        states added with 'add model sm_onia --fock_states_only' survive, as
+        over the NLO reloads (keep_fock_states)"""
+        for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
+            cmd = self.new_cmd('sm-c_mass')
+            cmd.exec_cmd('add model sm_onia --fock_states_only')
+            cmd.exec_cmd('define vv = z | a')
+            names = [f.get('name') for f in cmd._fockstates]
+            cmd.exec_cmd(setting + ' --no_save')
+            self.assertEqual([f.get('name') for f in cmd._fockstates], names, setting)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            cmd.exec_cmd('generate g g > etac(1|1S01) g')
+            self.assertEqual(len(cmd._curr_amps), 1, setting)
+
+    def test_decay_chain_core_after_the_reload(self):
+        """A bound state in a decay only: the model is reloaded before the
+        core is extracted, so core and decays share the ungrouped model (the
+        core was built with the merged quarks of the grouped one)"""
+        for line in ('p p > z, z > Jpsi(1|3S11) a',
+                     # the onium name next to the decay's own parenthesis
+                     'p p > z, (z > a Jpsi(1|3S11))'):
+            cores = {}
+            for grouping in (True, False):
+                cmd = self.new_cmd(grouping=grouping)
+                cmd.exec_cmd('generate ' + line)
+                self.assertFalse(cmd._curr_model.get('merged_particles'), line)
+                chain = cmd._curr_amps[0]
+                cores[grouping] = sorted(
+                    amp['process'].base_string() for amp in chain['amplitudes'])
+                for amp in chain['amplitudes']:
+                    self.assertFalse(amp['process']['model'].get('merged_particles'),
+                                     line)
+            self.assertEqual(cores[True], cores[False], line)
+
+    def test_nlo_line_after_amplicol_lines(self):
+        """An NLO line after an [amplicol] line is refused, as after LO
+        amplitudes (its reload erased the [amplicol] definition without a
+        word); a new generate line starts afresh (here not an onium line: those
+        are leading order only)"""
+        import madgraph
+        cmd = self.new_cmd()
+        cmd.exec_cmd('generate g g > t t~ [amplicol]')
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('add process u u~ > t t~ [real=QCD]',
+                         errorhandling=False)
+        self.assertIn('LO/NLO', str(error.exception))
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        cmd.exec_cmd('generate u u~ > t t~ [real=QCD]')
+        self.assertEqual(len(cmd._curr_amplicol_defs), 0)
+        self.assertEqual(len(cmd._fks_multi_proc['born_processes']), 1)
+
+    def test_optimize_with_a_param_card(self):
+        """'--optimize=<param_card>' reads the card (it stopped on an
+        AttributeError, detect_file_type), also over the bound-state reload;
+        a missing card is named; the record of the line's --optimize goes with
+        its definition"""
+        import os
+        import shutil
+        import tempfile
+        import madgraph
+        tmp = tempfile.mkdtemp(prefix='onia_optcard_')
+        try:
+            card = os.path.join(tmp, 'param_card.dat')
+            cmd = self.new_cmd('sm_onia-full', grouping=False)
+            cmd.exec_cmd('compute_widths z --body_decay=2 --output=%s' % card)
+            self.assertTrue(os.path.exists(card))
+            cmd = self.new_cmd('sm_onia-full')
+            cmd.exec_cmd('generate etac(1|1S01) > g g --optimize=%s' % card)
+            self.assertEqual(len(cmd._curr_amps), 1)
+            self.assertEqual(cmd._optimize_param_card, (card,))
+            self.assertIn('parameter_dict', cmd._curr_model)
+            cmd.exec_cmd('import model sm_onia-full')
+            self.assertIsNone(cmd._optimize_param_card)
+            for missing in (os.path.join(tmp, 'none.dat'), tmp):
+                with self.assertRaises(madgraph.InvalidCmd) as error:
+                    cmd.exec_cmd('generate z > ve ve~ --optimize=%s' % missing,
+                                 errorhandling=False)
+                self.assertIn(missing, str(error.exception))
+            # the wrapping keeps the gauge of the model (TMP(7) in FD)
+            cmd = MGCmd.MasterCmd()
+            cmd.no_notification()
+            cmd.exec_cmd('set automatic_html_opening False --no_save')
+            cmd.exec_cmd('set gauge FD --no_save')
+            cmd.exec_cmd('import model sm-full')
+            cmd.exec_cmd('generate t > w+ b --optimize')
+            self.assertEqual(getattr(cmd._curr_model, '_curr_gauge', None), 'FD')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_model_reloads_after_the_grouping_changed(self):
+        """'set gauge' and 'set complex_mass_scheme' reload the model with the
+        option apply_flavor_grouping, which may have changed since the import:
+        without grouping the merged particles of the multiparticles become
+        their flavours ('all' held 81, and 'generate z > all all' failed);
+        with it the rebuilt defaults stay. The user's definitions come back
+        either way"""
+        def flat(ids):
+            return [i for b in ids for i in (b if isinstance(b, list) else [b])]
+        for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
+            cmd = self.new_cmd('sm')
+            self.assertTrue(cmd._curr_model.get('merged_particles'))
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('set apply_flavor_grouping False --no_save')
+            cmd.exec_cmd(setting + ' --no_save')
+            self.assertFalse(cmd._curr_model.get('merged_particles'), setting)
+            known = cmd._curr_model.get('particle_dict')
+            for name, ids in cmd._multiparticles.items():
+                self.assertTrue(all(i in known for i in flat(ids)), (setting, name))
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            cmd.exec_cmd('generate z > all all')
+            self.assertTrue(len(cmd._curr_amps) > 0, setting)
+            # and back: grouped again
+            cmd = self.new_cmd('sm', grouping=False)
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('define p = g u u~')
+            cmd.exec_cmd('set apply_flavor_grouping True --no_save')
+            cmd.exec_cmd(setting + ' --no_save')
+            merged = cmd._curr_model.get('merged_particles')
+            self.assertTrue(merged, setting)
+            self.assertTrue(any(abs(i) in merged for i in cmd._multiparticles['all']),
+                            setting)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            self.assertEqual(sorted(cmd._multiparticles['p']), [-2, 2, 21], setting)
+            cmd.exec_cmd('generate z > all all')
+            self.assertTrue(len(cmd._curr_amps) > 0, setting)
+
+    def test_or_multiparticles_over_model_imports(self):
+        """'define v = z | a' survives the imports of a session: the loop_sm
+        one of a [QCD] / [virt=QCD] line (add_default_multiparticles indexed
+        the particles with a whole branch, and dropped every such definition),
+        and a re-import; a branch naming an unknown particle is still
+        dropped"""
+        for nlo in ('[QCD]', '[virt=QCD]'):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define v = z | a')
+            cmd.exec_cmd('define q1 = u d')
+            cmd.exec_cmd('generate u u~ > t t~ %s' % nlo)
+            self.assertEqual(cmd._curr_model.get('name'), 'loop_sm', nlo)
+            self.assertEqual(cmd._multiparticles['v'], [[23], [22]], nlo)
+            self.assertEqual(cmd._multiparticles['q1'], [2, 1], nlo)
+        cmd = self.new_cmd('sm')
+        cmd.exec_cmd('define v = z | a')
+        cmd.exec_cmd('import model sm')
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        # a goldstone of the Feynman gauge, gone in the unitary one
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        cmd.exec_cmd('import model sm')
+        cmd.exec_cmd('define v = z | a')
+        cmd.exec_cmd('define vg = z | g0')
+        cmd.exec_cmd('set gauge unitary --no_save')
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        self.assertNotIn('vg', cmd._multiparticles)
+        # an or-definition of j (or p) is replaced by the default at the
+        # import: the flavour scheme of p and j takes them for plain lists
+        default = sorted(self.new_cmd('sm')._multiparticles['p'])
+        for name in ('j', 'p'):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define %s = g u u~ | d d~' % name)
+            cmd.exec_cmd('import model sm')
+            for container in ('p', 'j'):
+                self.assertEqual(sorted(cmd._multiparticles[container]), default,
+                                 (name, container))
+            cmd.exec_cmd('generate p p > z')
+            self.assertTrue(len(cmd._curr_amps) > 0, name)
+        # an internal reload restores no definition whose name became a
+        # particle (the Feynman-gauge goldstone g0)
+        cmd = self.new_cmd('sm')
+        cmd.exec_cmd('define g0 = z a')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        self.assertNotIn('g0', cmd._multiparticles)
+        cmd.exec_cmd('generate e+ e- > g0 h')
+        self.assertEqual(cmd._curr_amps[0]['process']['legs'][2]['id'], 250)
+
+    def test_history_after_the_internal_reloads(self):
+        """The history (the proc card of an output) replays to the session's
+        multiparticles and processes after an internal reload of the model
+        ('set gauge', 'set complex_mass_scheme', the bound-state reload, the
+        NLO reload): the 'define p = ... # pass to N flavors' lines the reload
+        wrote replayed over the restored p (u u~, c c~, d d~, s s~ > z for the
+        session's u u~ > z)"""
+        def run(lines):
+            cmd = MGCmd.MasterCmd()
+            cmd.no_notification()
+            for line in ['set automatic_html_opening False --no_save'] + lines:
+                cmd.exec_cmd(line, precmd=True, postcmd=True)
+            return cmd
+
+        def processes(cmd):
+            if getattr(cmd, '_fks_multi_proc', None):
+                return sorted(born.born_amp['process'].base_string() for born in
+                              cmd._fks_multi_proc['born_processes'])
+            return sorted(amp['process'].base_string() for amp in cmd._curr_amps)
+
+        for lines in (
+            ['set apply_flavor_grouping False --no_save', 'import model sm',
+             'define p = g u d u~ d~', 'set gauge Feynman --no_save',
+             'generate p p > z'],
+            ['import model sm', 'define p = g u c d s b u~ c~ d~ s~ b~',
+             'set complex_mass_scheme True --no_save', 'generate p p > z'],
+            ['import model sm', 'define p = g u u~ | c c~',
+             'set gauge Feynman --no_save'],
+            ['import model sm_onia-c_mass', 'define p = g u c u~ c~',
+             'generate p p > etac(1|1S01) z', 'add process p p > z'],
+            ['import model sm', 'define p = g u c d s b u~ c~ d~ s~ b~',
+             'generate p p > z [real=QCD]'],
+            ):
+            live = run(lines)
+            replay = run([str(line) for line in live.history])
+            for name in ('p', 'j'):
+                self.assertEqual(replay._multiparticles[name],
+                                 live._multiparticles[name], (lines, name))
+            self.assertEqual(processes(replay), processes(live), lines)
+
+
+    def test_refused_optimize_card_keeps_the_model(self):
+        """A param_card that does not fit the model is refused, naming the
+        card, and changes nothing in the session's model: one of other blocks
+        ('--optimize=<card>' of sm on sm-full) left an empty ModelReader as the
+        model (every later output stopped on an AssertionError), one refused
+        half-way (an entry missing) left the values it had read (later
+        outputs wrote MT = 200). An Auto width is refused as such"""
+        import os
+        import re
+        import shutil
+        import tempfile
+        import madgraph
+
+        def externals(cmd):
+            return dict((p.name, p.value) for p in
+                        cmd._curr_model['parameters'][('external',)])
+
+        tmp = tempfile.mkdtemp(prefix='onia_badcard_')
+        try:
+            full = os.path.join(tmp, 'full.dat')
+            self.new_cmd('sm-full').exec_cmd(
+                'compute_widths t --body_decay=2 --output=%s' % full)
+            text = open(full).read()
+            cards = {}
+            cards['half'] = re.sub(r'^(\s+6\s+)\S+(\s+#\s*MT\s*)$',
+                                   r'\g<1>2.000000e+02\2', text, flags=re.M)
+            self.assertNotEqual(cards['half'], text)
+            cards['half'] = re.sub(r'^\s+6\s+\S+\s+#\s*ymt\s*\n', '',
+                                   cards['half'], flags=re.M)
+            cards['auto'] = re.sub(r'^(DECAY\s+6\s+)\S+', r'\g<1>Auto', text,
+                                   flags=re.M)
+            for name in ('half', 'auto'):
+                self.assertNotEqual(cards[name], text, name)
+                cards[name], content = os.path.join(tmp, name + '.dat'), cards[name]
+                open(cards[name], 'w').write(content)
+            for model_name in ('sm', 'sm-full'):
+                for name, message in (('half', 'not a param_card of the model'),
+                                      ('auto', 'Auto width')):
+                    cmd = self.new_cmd(model_name)
+                    model, before = cmd._curr_model, externals(cmd)
+                    with self.assertRaises(madgraph.InvalidCmd) as error:
+                        cmd.exec_cmd('generate t > w+ b --optimize=%s' % cards[name],
+                                     errorhandling=False)
+                    self.assertIn(cards[name], str(error.exception))
+                    self.assertIn(message, str(error.exception))
+                    self.assertIs(cmd._curr_model, model, (model_name, name))
+                    self.assertEqual(externals(cmd), before, (model_name, name))
+            card = os.path.join(tmp, 'param_card.dat')
+            self.new_cmd('sm').exec_cmd('compute_widths t --body_decay=2 --output=%s'
+                                        % card)
+            cmd = self.new_cmd('sm-full')
+            model = cmd._curr_model
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                cmd.exec_cmd('generate t > w+ b --optimize=%s' % card,
+                             errorhandling=False)
+            self.assertIn(card, str(error.exception))
+            self.assertIs(cmd._curr_model, model)
+            cmd.exec_cmd('generate t > w+ b')
+            out = os.path.join(tmp, 'out')
+            cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            self.assertTrue(os.path.exists(os.path.join(out, 'Cards',
+                                                        'param_card.dat')))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_all_follows_the_gauge_of_the_reload(self):
+        """'all' is the particles of the model: 'set gauge Feynman' adds the
+        goldstones to it, the multiparticles of the session being kept
+        ('e+ e- > h all' lost 'e+ e- > h g0')"""
+        for model in ('sm', 'sm_onia-c_mass'):
+            cmd = self.new_cmd(model)
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('set gauge Feynman --no_save')
+            ids = set()
+            for particle in cmd._curr_model.get('particles'):
+                ids.update([particle.get_pdg_code(), particle.get_anti_pdg_code()])
+            self.assertIn(250, ids)
+            self.assertEqual(ids - set(cmd._multiparticles['all']), set(), model)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], model)
+            cmd.exec_cmd('generate e+ e- > h all')
+            self.assertIn('e+ e- > h g0',
+                          [amp['process'].base_string() for amp in cmd._curr_amps])
+
+    def test_gauge_switch_of_an_import(self):
+        """'import model' of a model without the unitary gauge switches to the
+        Feynman gauge by reloading it: the new model keeps its own Fock states
+        (none) and flavour scheme, not those of the model loaded before (the
+        3-flavour p of sm_onia-c_mass and its 210 Fock states came back)"""
+        import os
+        import shutil
+        import tempfile
+        tmp = tempfile.mkdtemp(prefix='onia_feynonly_')
+        try:
+            model = os.path.join(tmp, 'sm_feynman_only')
+            shutil.copytree(os.path.join(MGCmd.MG5DIR, 'models', 'sm'), model,
+                            ignore=shutil.ignore_patterns('*.pkl', '*.pyc',
+                                                          '__pycache__'))
+            init = os.path.join(model, '__init__.py')
+            text = open(init).read()
+            self.assertIn('gauge = [0, 1]', text)
+            open(init, 'w').write(text.replace('gauge = [0, 1]', 'gauge = [1]'))
+            reference = self.new_cmd('sm')
+            reference.exec_cmd('set gauge Feynman --no_save')
+            cmd = self.new_cmd('sm_onia-c_mass')
+            self.assertTrue(cmd._fockstates)
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('import model %s' % model)
+            self.assertEqual(cmd.options['gauge'], 'Feynman')
+            self.assertEqual(cmd._fockstates, [])
+            for name in ('p', 'j'):
+                self.assertEqual(sorted(cmd._multiparticles[name]),
+                                 sorted(reference._multiparticles[name]), name)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_internal_reloads_report_the_restored_multiparticles(self):
+        """An internal reload of the model reports the multiparticles as the
+        session has them once restored: not the definitions of the reload
+        ('Pass the definition of j and p to 4 flavour scheme', 'Replaced the
+        definitions of multiparticles p by the default') that the restore
+        undid; a definition the reloaded model cannot hold is reported
+        removed"""
+        for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define p = g u u~')
+            cmd.exec_cmd('define vv = z | a')
+            with self.assertLogs('cmdprint', 'INFO') as logs:
+                cmd.exec_cmd(setting + ' --no_save')
+            text = '\n'.join(logs.output)
+            for message in ('flavour scheme', 'Defined multiparticle', 'Replaced',
+                            'Kept definitions'):
+                self.assertNotIn(message, text, setting)
+            self.assertEqual(cmd._multiparticles['p'], [21, 2, -2], setting)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+        cmd = self.new_cmd('sm')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        cmd.exec_cmd('define vg = z | g0')
+        with self.assertLogs('cmdprint', 'INFO') as logs:
+            cmd.exec_cmd('set gauge unitary --no_save')
+        self.assertIn('Removed obsolete multiparticles vg', '\n'.join(logs.output))
+        self.assertNotIn('vg', cmd._multiparticles)
+        # what the unmerging changes is reported: the bound-state reload, the
+        # NLO reload, and 'set gauge' after 'set apply_flavor_grouping False'
+        cmd = self.new_cmd()
+        cmd.exec_cmd('define p = g u u~ | d d~')
+        cmd.exec_cmd('define qq = _quark _anti_quark')
+        with self.assertLogs('cmdprint', 'INFO') as logs:
+            cmd.exec_cmd('generate g g > etac(1|1S01) g')
+        text = '\n'.join(logs.output)
+        for message in ('flavour scheme', 'Replaced'):
+            self.assertNotIn(message, text)
+        self.assertIn('Defined multiparticle qq = ', text)
+        self.assertEqual(cmd._multiparticles['p'], [[21, 2, -2], [1, -1]])
+        self.assertEqual(sorted(cmd._multiparticles['qq']), [-3, -2, -1, 1, 2, 3])
+        for lines in (['generate u u~ > t t~ [virt=QCD]'],
+                      ['set apply_flavor_grouping False --no_save',
+                       'set gauge Feynman --no_save']):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define qq = _quark _anti_quark')
+            with self.assertLogs('cmdprint', 'INFO') as logs:
+                for line in lines:
+                    cmd.exec_cmd(line)
+            self.assertIn('Defined multiparticle qq = ', '\n'.join(logs.output),
+                          lines)
+            self.assertNotIn(81, cmd._multiparticles['qq'], lines)

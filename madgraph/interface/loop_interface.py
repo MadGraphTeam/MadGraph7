@@ -345,12 +345,19 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             saved_multiparticles = copy.deepcopy(self._multiparticles)
             merged = dict(self._curr_model.merged_particles)
             saved_fockstates = list(self._fockstates)
-            self.exec_cmd(" import model %s" % (model_name), precmd=False)
+            history = list(self.history)
+            with misc.TMP_variable(self, '_restoring_multiparticles', True):
+                self.exec_cmd(" import model %s" % (model_name), precmd=False)
             if active_interface and hasattr(self, 'change_principal_cmd') and \
                         getattr(self, 'current_interface', None) != active_interface:
                 self.change_principal_cmd(active_interface)
+            # (unmerge_multiparticles changes its argument: a copy, so that
+            # the report sees what the unmerging changed)
             self._multiparticles = self.unmerge_multiparticles(
-                                                saved_multiparticles, merged)
+                              copy.deepcopy(saved_multiparticles), merged)
+            self.report_multiparticle_changes(saved_multiparticles)
+            # (the import's own 'define' lines would replay over them)
+            self.drop_reload_defines(history)
             self.keep_fock_states(saved_fockstates)
         
         if not isinstance(self._curr_model,loop_base_objects.LoopModel) or \

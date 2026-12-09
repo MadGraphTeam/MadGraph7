@@ -339,6 +339,40 @@ ANNOUNCEMENT:
          current model. After a bound state it grouped the flavours again, and 'output'
          of the generated processes stopped on a KeyError (also after 'set
          apply_flavor_grouping False' and a re-import).
+       - Bug fix (from onia_fks): more of the model reloads keep what the session had.
+         The bound-state reload keeps the --optimize set-up of the line ('generate
+         etac(1|1S01) > g g --optimize' on an unrestricted model stopped on
+         parameter_dict) and refuses after [amplicol] lines, as after generated processes
+         (their definitions were erased). 'set gauge' and 'set complex_mass_scheme' keep
+         the user's multiparticles and the Fock states added with 'add model sm_onia
+         --fock_states_only' ('all' follows the gauge: the goldstones of the Feynman
+         gauge); after 'set apply_flavor_grouping' they reload with the new grouping,
+         and the multiparticles follow it ('generate z > all all' failed). The gauge
+         switch of 'import model' (a model without the unitary gauge) keeps the new
+         model's own p, j and Fock states. These reloads report the multiparticles
+         as restored, not the definitions of the reload they undid. A
+         bound state in a decay only reloads the model before the core process is
+         extracted, so core and decays share one model. An NLO line after an [amplicol]
+         line is refused, as after LO processes (its reload erased the definition).
+       - Bug fix: 'generate ... --optimize=<param_card>' stopped on an AttributeError (a
+         card check that never existed); the card is now read, and a missing one is
+         named; a card that does not fit the model (other blocks, an entry missing) is
+         refused, naming it, and changes nothing in the model, nor does an Auto width
+         (refused as such). The --optimize model keeps its gauge (FD-gauge outputs of an unrestricted
+         model had TMP(6)).
+       - Bug fix: a multiparticle with alternatives ('define v = z | a') was dropped by
+         every model import, the loop_sm one of a [QCD] or [virt=QCD] line included (its
+         check took a branch for a particle). Such a definition of p or j is still
+         replaced by the default, as the flavour scheme of the model is applied to them.
+         'set gauge' and 'set complex_mass_scheme' put back no definition whose name is a
+         particle of the reloaded model ('define g0 = z a' would hide the goldstone of
+         the Feynman gauge).
+       - Bug fix: the history (the proc card of an output) kept the 'define' lines an
+         internal reload of the model writes ('define p = ... # pass to 4 flavors'),
+         after 'set gauge', 'set complex_mass_scheme', a line with a bound state or an NLO
+         line: replayed, they gave another p than the session had restored. They are now
+         left out (the line that reloads redoes the restore). Or-definitions of p and j
+         replaced at an import are reported as such.
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

@@ -1687,6 +1687,62 @@ class CheckValidForCmd(cmd.CheckCmd):
 
         return param_card
 
+    def optimize_model(self, path):
+        """The --optimize set-up of the current model: a ModelReader with the
+        values of the param_card path (None: the model's defaults). The
+        wrapping copies the model's dict only: import_ufo's record of the
+        flavour grouping (model.flavor_grouping, read by compute_widths and
+        the bound-state reload) and the gauge of the model
+        (_curr_gauge, read by the exporters: TMP(7) in the FD gauge) are
+        carried over."""
+
+        model = self._curr_model
+        if not isinstance(model, model_reader.ModelReader):
+            model = model_reader.ModelReader(self._curr_model)
+            for attr in ('flavor_grouping', '_curr_gauge'):
+                if hasattr(self._curr_model, attr):
+                    setattr(model, attr, getattr(self._curr_model, attr))
+        # The set-up writes the values into the parameters and couplings,
+        # which are the session model's (the wrapping copies the model's dict
+        # only; a restricted model is set up in place): a card refused
+        # half-way (an entry missing, a derived parameter that cannot be
+        # evaluated) left its values in the model, which later outputs wrote,
+        # and a card of other blocks left an empty ModelReader as the model
+        # (every later output stopped on an AssertionError). A refused card
+        # now changes nothing.
+        variables = [var for group in model['parameters'].values()
+                     for var in group] + \
+                    [var for group in model['couplings'].values()
+                     for var in group]
+        values = [(var, getattr(var, 'value', None)) for var in variables]
+        tables = dict((key, dict.get(model, key)) for key in
+                      ('parameter_dict', 'coupling_dict') if key in model)
+
+        def auto_width(card, lhacode):
+            raise madgraph.InvalidCmd('%s has an Auto width (DECAY %s): '
+                'the values of --optimize must be numbers (compute_widths '
+                'writes them)' % (path, ' '.join(str(c) for c in lhacode)))
+
+        try:
+            model.set_parameters_and_couplings(path, auto_width=auto_width)
+        except Exception as error:
+            for var, value in values:
+                var.value = value
+            for key in ('parameter_dict', 'coupling_dict'):
+                if key in tables:
+                    dict.__setitem__(model, key, tables[key])
+                elif key in model:
+                    dict.__delitem__(model, key)
+            # (model_reader's MadGraph5Error: a card that does not fit the
+            # model; other errors propagate as they are)
+            if path is None or isinstance(error, madgraph.InvalidCmd) or \
+                    not isinstance(error, MadGraph5Error):
+                raise
+            raise self.InvalidCmd('%s is not a param_card of the model %s: %s'
+                                  % (path, self._curr_model.get('name'), error))
+        self._curr_model = model
+        self._optimize_param_card = (path,)
+
     def check_generate(self, args):
         """check the validity of args"""
 
@@ -1696,20 +1752,24 @@ class CheckValidForCmd(cmd.CheckCmd):
         
         argproc_noopt = [a for a in args[1:] if not (a.startswith('--') and "=" in a)]
 
+        # the param_card of this line's --optimize (a 1-tuple; None: no
+        # --optimize): the bound-state reload of the model redoes the set-up
+        self._optimize_param_card = None
         if args[-1].startswith('--optimize'):
             if args[2] != '>':
                 raise self.InvalidCmd('optimize mode valid only for 1->N processes. (See model restriction for 2->N)')
             if '=' in args[-1]:
                 path = args[-1].split('=',1)[1]
-                if not os.path.exists(path) or \
-                                self.detect_file_type(path) != 'param_card':
-                    raise self.InvalidCmd('%s is not a valid param_card')
+                # (self.detect_file_type never existed: every
+                # --optimize=<card> stopped on an AttributeError)
+                from madgraph.interface.common_run_interface import CommonRunCmd
+                if not os.path.isfile(path) or \
+                        CommonRunCmd.detect_card_type(path) != 'param_card.dat':
+                    raise self.InvalidCmd('%s is not a valid param_card' % path)
             else:
                 path=None
             # Update the default value of the model here.
-            if not isinstance(self._curr_model, model_reader.ModelReader):
-                self._curr_model = model_reader.ModelReader(self._curr_model)
-            self._curr_model.set_parameters_and_couplings(path)
+            self.optimize_model(path)
         
         self.check_process_format(' '.join(argproc_noopt))            
         
@@ -4036,6 +4096,14 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     _curr_proc_defs = base_objects.ProcessDefinitionList()
     # processes whose matrix elements come from AmpliCol, see split_backend_line
     _curr_amplicol_defs = base_objects.ProcessDefinitionList()
+    # an internal reload of the model puts the session's multiparticles back
+    # over those add_default_multiparticles makes (which then reports
+    # nothing: the caller reports what changed, report_multiparticle_changes)
+    _restoring_multiparticles = False
+    # do_import switching the gauge of the model it just loaded: the
+    # multiparticles and Fock states are still those of the previous model,
+    # and set2_gauge does not put them back
+    _gauge_switch_in_import = False
     _curr_matrix_elements = helas_objects.HelasMultiProcess()
     _curr_helas_model = None
     _curr_exporter = None
@@ -6282,6 +6350,8 @@ This implies that with decay chains:
         """
 
         aloha_lib.KERNEL.clean()
+        # the --optimize of a line belongs to its definition (check_generate)
+        self._optimize_param_card = None
         # Reset amplitudes
         self._curr_amps = diagram_generation.AmplitudeList()
         # Reset Process definition
@@ -7750,6 +7820,14 @@ This implies that with decay chains:
                 return MadGraphCmd.extract_decay_chain_process(self, line,
                                 level_down=level_down, proc_number=proc_number)
 
+        # a bound state in a decay only: the model is reloaded without flavour
+        # grouping before the core is extracted (else the core was built on
+        # the grouped model and the decays on the reloaded one)
+        if not level_down and self._curr_model and \
+                self._curr_model.get('merged_particles') and \
+                self.line_or_decays_have_bound_state(line):
+            self.unmerge_flavors_for_onia()
+
         # Start with process number (identified by "@") and overall orders
         proc_number_pattern = re.compile(r"^(.+)@\s*(\d+)\s*((\w+\s*\<?=\s*\d+\s*)*)$")
         proc_number_re = proc_number_pattern.match(line)
@@ -7906,12 +7984,14 @@ This implies that with decay chains:
                             logger.info('Change to the gauge to Feynman because '+\
                           'this loop model allows for more than just tree level'+\
                                                       ' and QCD perturbations.')
-                            self.do_set('gauge Feynman', log=False)
+                            with misc.TMP_variable(self, '_gauge_switch_in_import', True):
+                                self.do_set('gauge Feynman', log=False)
                             return
                     if 0 not in self._curr_model.get('gauge') :
                         logger_stderr.warning('Change the gauge to Feynman since '+\
                                        'the model does not allow unitary gauge')
-                        self.do_set('gauge Feynman', log=False)
+                        with misc.TMP_variable(self, '_gauge_switch_in_import', True):
+                            self.do_set('gauge Feynman', log=False)
                         return
                 else:
                     if 1 not in self._curr_model.get('gauge') :
@@ -8116,6 +8196,17 @@ This implies that with decay chains:
         """ add default particle from file interface.multiparticles_default.txt
         """
 
+        if self._restoring_multiparticles:
+            # an internal reload: its reports ('Defined multiparticle p =
+            # ...', 'Pass the definition of j and p to 4 flavour scheme')
+            # described definitions that the restore then undid
+            with misc.MuteLogger(['cmdprint'], [logging.ERROR]):
+                return self.add_default_multiparticles_of_model()
+        return self.add_default_multiparticles_of_model()
+
+    def add_default_multiparticles_of_model(self):
+        """The body of add_default_multiparticles"""
+
         defined_multiparticles = list(self._multiparticles.keys())
         removed_multiparticles = []
         # First check if the defined multiparticles are allowed in the
@@ -8124,7 +8215,19 @@ This implies that with decay chains:
         for key in list(self._multiparticles.keys()):
             try:
                 for part in self._multiparticles[key]:
-                    self._curr_model.get('particle_dict')[part]
+                    # the branches of 'define v = z | a' are lists (indexing
+                    # particle_dict with one was a TypeError, and every such
+                    # definition was dropped by each import, the loop_sm one
+                    # of a [QCD] line included)
+                    for pdg in (part if isinstance(part, list) else [part]):
+                        self._curr_model.get('particle_dict')[pdg]
+                # p and j are passed to the flavour scheme of the model below,
+                # which takes them for plain lists: an or-definition of them
+                # is replaced by the default (it got 4 -4 appended to its
+                # branches, and p became that mixture too)
+                if key in ('p', 'j') and \
+                        any(isinstance(part, list) for part in self._multiparticles[key]):
+                    raise Exception
                 if self._curr_model.get_particle(key):
                     raise Exception
             except Exception:
@@ -8223,9 +8326,15 @@ This implies that with decay chains:
             logger.info("Kept definitions of multiparticles %s unchanged" % \
                                          " / ".join(defined_multiparticles))
 
-        for removed_part in removed_multiparticles:
-            if removed_part in self._multiparticles:
-                removed_multiparticles.remove(removed_part)
+        # (a copy: removing from the list being walked skipped every second
+        # name, and 'j' was reported removed when it was replaced like 'p')
+        replaced = [name for name in removed_multiparticles
+                    if name in self._multiparticles]
+        removed_multiparticles = [name for name in removed_multiparticles
+                                  if name not in replaced]
+        if replaced:
+            logger.info("Replaced the definitions of multiparticles %s by the "
+                        "default" % " / ".join(replaced))
 
         if removed_multiparticles:
             logger.info("Removed obsolete multiparticles %s" % \
@@ -8465,6 +8574,16 @@ This implies that with decay chains:
             "runs. Use 'output madevent' to include the running."
             % (', '.join(sorted(used)), self._export_format))
 
+    def line_or_decays_have_bound_state(self, line):
+        """True if the core process or a decay of the line (a decay chain:
+        'core, (decay, ...)') has a bound state (line_has_bound_state of each
+        piece; the parentheses of an onium name are not those of a decay)."""
+
+        line = self.mask_onium_parentheses(line)
+        return any(self.line_has_bound_state(
+                       piece.replace('\x01', '(').replace('\x02', ')'))
+                   for piece in re.sub(r'[()]', ' ', line).split(','))
+
     def line_has_bound_state(self, line):
         """True if a particle of the process line (without a decay chain) is
         a bound state (has_fock_state), read as _extract_process reads it:
@@ -8518,9 +8637,13 @@ This implies that with decay chains:
         """Reload the current model without flavour grouping, keeping the
         multiparticles and the Fock states the user already has."""
 
-        if self._curr_amps:
+        # [amplicol] lines are definitions, not amplitudes: the reload's
+        # clean_process erased them without a word
+        if self._curr_amps or self._curr_amplicol_defs:
             raise self.InvalidCmd("Bound states require the model without flavour "
-                "grouping, but processes were already generated with it. Use "
+                "grouping, but %s already defined with it. Use "
+                % ('processes were' if self._curr_amps else
+                   '[amplicol] processes (generated at output) were') +
                 "'set apply_flavor_grouping False' (and re-import the model) "
                 "before the first generate.")
 
@@ -8540,18 +8663,112 @@ This implies that with decay chains:
         saved_line_state = dict((attr, getattr(self, attr, None)) for attr in
                                 ('_generate_info', '_uses_polarization',
                                  '_quartic_order'))
+        optimize = getattr(self, '_optimize_param_card', None)
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
-        self.exec_cmd('import model %s' % model_name, precmd=False)
+        history = list(self.history)
+        with misc.TMP_variable(self, '_restoring_multiparticles', True):
+            self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
         # the multiparticles hold the merged particles, which the reloaded
         # model has no more ('etac > all all' stopped on an unknown particle,
         # and so did every later line using them)
-        self._multiparticles = self.unmerge_multiparticles(saved_multiparticles,
-                                                           merged)
+        # (unmerge_multiparticles changes its argument: a copy, so that the
+        # report sees what the unmerging changed)
+        self._multiparticles = self.unmerge_multiparticles(
+                              copy.deepcopy(saved_multiparticles), merged)
+        self.report_multiparticle_changes(saved_multiparticles)
+        self.drop_reload_defines(history)
         self._fockstates = saved_fockstates
         self._boundstates = saved_boundstates
         for attr, value in saved_line_state.items():
             setattr(self, attr, value)
+        # the line's --optimize set the old model up (check_generate): the
+        # reloaded one has no parameter values ('generate etac(1|1S01) > g g
+        # --optimize' on an unrestricted model stopped on parameter_dict)
+        if optimize is not None:
+            self.optimize_model(optimize[0])
+
+    def drop_reload_defines(self, before):
+        """Remove from the history the 'define' lines that an internal reload
+        of the model wrote (add_default_multiparticles: the defaults, and
+        'define p = ... # pass to N flavors'), once the session's
+        multiparticles are restored over them. before: list(self.history)
+        taken before the reload. The line that caused the reload ('set gauge',
+        'set complex_mass_scheme', a generate line with a bound state or at
+        NLO) redoes the save and the restore when the history is replayed; the
+        reload's lines replayed after it gave another p than the session had
+        (the proc card of an output generated u u~, c c~, d d~, s s~ > z for
+        the session's u u~ > z). Nothing is removed if the history was
+        reorganised meanwhile (an import line cleans it)."""
+
+        n = len(before)
+        if len(self.history) < n or list(self.history[:n]) != list(before):
+            return
+        self.history[n:] = [line for line in self.history[n:]
+                            if not str(line).startswith('define ')]
+
+    def restore_multiparticles(self, saved, merged):
+        """Put the session's multiparticles (saved: a copy taken before an
+        internal reload of the model, 'set gauge' or 'set complex_mass_scheme';
+        merged: the merged_particles of the model before) back over those the
+        reload rebuilt (add_default_multiparticles drops 'define vv = z | a').
+        The reload follows the option apply_flavor_grouping, which may have
+        changed since the import: a reload without the grouping turns the
+        merged particles into their flavours (unmerge_multiparticles); after a
+        reload with it, the entries the reload rebuilt with the merged
+        particles stay, and everything else comes back (the user's
+        'define p = g u u~' included: the reload had turned it into the
+        default p). A definition naming a particle the reloaded model lacks is
+        left as the reload made it (it held 81 after 'set
+        apply_flavor_grouping False': 'generate z > all all' failed)."""
+
+        new_merged = self._curr_model.get('merged_particles')
+        if merged and not new_merged:
+            # (a copy: the caller reports the changes against saved)
+            saved = self.unmerge_multiparticles(copy.deepcopy(saved), merged)
+        known = self._curr_model.get('particle_dict')
+
+        def valid(ids):
+            if ids and isinstance(ids[0], list):
+                return all(valid(branch) for branch in ids)
+            return all(pdg in known for pdg in ids)
+
+        def holds_merged(ids):
+            if ids and isinstance(ids[0], list):
+                return any(holds_merged(branch) for branch in ids)
+            return any(abs(pdg) in new_merged for pdg in ids)
+
+        regrouped = bool(new_merged) and not merged
+        for name, ids in saved.items():
+            # 'all' is the particles of the model, rebuilt by every import:
+            # the Feynman gauge adds the goldstones ('e+ e- > h all' lost
+            # 'e+ e- > h g0' after 'set gauge Feynman')
+            if name == 'all':
+                continue
+            if regrouped and holds_merged(self._multiparticles.get(name, [])):
+                continue
+            # (a name that is now a particle of the model, as 'import model'
+            # drops it: 'define g0 = z a' then 'set gauge Feynman' hid the
+            # goldstone)
+            if self._curr_model.get_particle(name):
+                continue
+            if valid(ids):
+                self._multiparticles[name] = ids
+
+    def report_multiparticle_changes(self, before):
+        """Report what an internal reload of the model changed in the
+        multiparticles (before: the copy taken before it), once the session's
+        are restored (add_default_multiparticles is quiet during the reload).
+        'all' is the particles of the model."""
+
+        for name in self._multiparticles:
+            if name != 'all' and self._multiparticles[name] != before.get(name):
+                logger.info("Defined multiparticle %s" %
+                            self.multiparticle_string(name))
+        removed = [name for name in before if name not in self._multiparticles]
+        if removed:
+            logger.info("Removed obsolete multiparticles %s" %
+                        " / ".join(removed))
 
     @staticmethod
     def unmerge_multiparticles(multiparticles, merged):
@@ -11712,7 +11929,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 logger.info('Deactivate complex mass scheme.')
         if not self._curr_model:
             return
-        self.do_import("model %s" % self._curr_model.get('name'), options={'allow_qed_cms':True})
+        # the multiparticles and the Fock states survive the reload, as over
+        # 'set gauge' (add_default_multiparticles drops 'define vv = z | a')
+        multiparticles = copy.deepcopy(self._multiparticles)
+        merged = dict(self._curr_model.get('merged_particles'))
+        fockstates = list(self._fockstates)
+        history = list(self.history)
+        with misc.TMP_variable(self, '_restoring_multiparticles', True):
+            self.do_import("model %s" % self._curr_model.get('name'),
+                           options={'allow_qed_cms':True})
+        self.restore_multiparticles(multiparticles, merged)
+        self.report_multiparticle_changes(multiparticles)
+        self.drop_reload_defines(history)
+        self.keep_fock_states(fockstates)
 
     def help_set2_gauge(self):
         """Help for set gauge command"""
@@ -11795,8 +12024,18 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             logger.warning('You will only be able to do tree level'+\
                                 ' and QCD corrections in the unitary gauge.')
 
-
-
+        # the multiparticles and the Fock states of the session survive the
+        # reload of the model (the particles are the same in every gauge):
+        # add_default_multiparticles drops 'define vv = z | a', and
+        # process_model puts back the model's own Fock states ('add model
+        # sm_onia --fock_states_only' was lost). Not when do_import switches
+        # the gauge of the model it just loaded: they belong to the previous
+        # model then (the 5-flavour p of a QED loop model came back as the
+        # 4-flavour p of sm, with the Fock states of sm_onia)
+        restore = not self._gauge_switch_in_import
+        multiparticles = copy.deepcopy(self._multiparticles)
+        fockstates = list(self._fockstates)
+        merged = dict(self._curr_model.get('merged_particles'))
         #re-init all variable
         model_name = self._curr_model.get('modelpath+restriction')
         self._curr_model = None
@@ -11817,7 +12056,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 opts = '--modelname'
             else:
                 opts=''
-            MadGraphCmd.do_import(self,'model %s %s' % (model_name, opts), force=True)
+            history = list(self.history)
+            # (quiet also inside a reload that restores: set
+            # complex_mass_scheme's import may switch the gauge)
+            with misc.TMP_variable(self, '_restoring_multiparticles',
+                                   restore or self._restoring_multiparticles):
+                MadGraphCmd.do_import(self,'model %s %s' % (model_name, opts), force=True)
+            if restore:
+                self.restore_multiparticles(multiparticles, merged)
+                self.report_multiparticle_changes(multiparticles)
+                self.drop_reload_defines(history)
+                self.keep_fock_states(fockstates)
         elif log:
             logger.info('Note that you have to reload the model')
 
