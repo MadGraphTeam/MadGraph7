@@ -36,11 +36,18 @@ def main():
     for sub_dir in ("compgraphs", "python", "cpu", "gpu"):
         (out_dir / sub_dir).mkdir(parents=True, exist_ok=True)
 
+    # kernels written in Python (kernelgen/), behind MADSPACE_KERNELGEN on the CPU
+    from kernelgen import generate as kernelgen
+
+    kernelgen.write_cpu(commands, out_dir / "cpu" / "kernelgen_kernels.inc")
+    kernelgen.write_cuda(commands, out_dir / "gpu" / "kernelgen_kernels_cuda.txt")
+    generated = set(kernelgen.generated_kernels(commands))
+
     function_builder_mixin(commands, out_dir)
     instruction_set_python(commands, out_dir)
     instruction_set_mixin(commands, out_dir)
-    runtime_mixin(commands, "cpu", out_dir)
-    runtime_backward_mixin(commands, "cpu", out_dir)
+    runtime_mixin(commands, "cpu", out_dir, generated)
+    runtime_backward_mixin(commands, "cpu", out_dir, generated)
     runtime_mixin(commands, "gpu", out_dir)
     runtime_backward_mixin(commands, "gpu", out_dir)
     kernel_checks(commands, out_dir)
@@ -324,12 +331,30 @@ def custom_op_func(prefix, cmd):
     return f"{func}<{', '.join(template_args)}>" if template_args else func
 
 
-def runtime_mixin(commands, device, out_dir):
+def kernelgen_case(opcode, call):
+    """Switch case that calls a kernelgen kernel when MADSPACE_KERNELGEN=1."""
+    return (
+        f"case {opcode}:\n"
+        f"    if (kernelgen_enabled()) {{\n"
+        f"        {call};\n"
+        f"        break;\n"
+        f"    }}\n"
+    )
+
+
+def runtime_mixin(commands, device, out_dir, generated=()):
     with open(out_dir / device / "runtime_mixin.inc", "w") as f:
         write_autogen(f)
 
         for name, cmd in commands.items():
             opcode = cmd["opcode"]
+            head = f"case {opcode}:\n"
+            if name in generated:
+                head = kernelgen_case(
+                    opcode,
+                    f"kernelgen_forward(kernelgen_kernels::{name}_spec, "
+                    "instr, locals, device)",
+                )
             base_name = cmd["base_name"]
             suffix = cmd["types_suffix"]
             if cmd.get("custom_op", False):
@@ -357,14 +382,10 @@ def runtime_mixin(commands, device, out_dir):
                     else f"tensor_foreach<{kernel}, {n_inputs}, {n_outputs}, {dims}{device_arg}>"
                 )
                 func = f"batch_foreach<{foreach_func}, {n_inputs}, {n_outputs}>"
-            f.write(
-                f"case {opcode}:\n"
-                f"    {func}(instr, locals, device);\n"
-                f"    break;\n"
-            )
+            f.write(f"{head}    {func}(instr, locals, device);\n    break;\n")
 
 
-def runtime_backward_mixin(commands, device, out_dir):
+def runtime_backward_mixin(commands, device, out_dir, generated=()):
     with open(out_dir / device / "runtime_backward_mixin.inc", "w") as f:
         write_autogen(f)
 
@@ -423,9 +444,15 @@ def runtime_backward_mixin(commands, device, out_dir):
                     f"backward_batch_foreach<{foreach_func}, {n_inputs}, {n_outputs}, "
                     f"{len(in_stored)}, {len(out_stored)}>"
                 )
+                head = f"case {opcode}:\n"
+                if name in generated:
+                    head = kernelgen_case(
+                        opcode,
+                        f"kernelgen_backward(kernelgen_kernels::{name}_backward_spec, "
+                        "instr, locals, local_grads, device)",
+                    )
                 f.write(
-                    f"case {opcode}:\n"
-                    f"    {func}(instr, locals, local_grads, "
+                    f"{head}    {func}(instr, locals, local_grads, "
                     f"{{{in_stored_str}}}, {{{out_stored_str}}}, device);\n"
                     f"    break;\n"
                 )

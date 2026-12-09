@@ -197,8 +197,14 @@ set(
     ${MADSPACE_GENERATED_DIR}/cpu/runtime_mixin.inc
     ${MADSPACE_GENERATED_DIR}/cpu/runtime_backward_mixin.inc
     ${MADSPACE_GENERATED_DIR}/cpu/kernel_checks.inc
+    ${MADSPACE_GENERATED_DIR}/cpu/kernelgen_kernels.inc
     ${MADSPACE_GENERATED_DIR}/gpu/runtime_mixin.inc
     ${MADSPACE_GENERATED_DIR}/gpu/runtime_backward_mixin.inc
+    ${MADSPACE_GENERATED_DIR}/gpu/kernelgen_kernels_cuda.txt
+)
+file(GLOB KERNELGEN_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernelgen/*.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/kernelgen/kernels/*.py"
 )
 
 # Every target below lists one of these files as a source, so CMake reruns
@@ -212,6 +218,7 @@ add_custom_command(
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/instruction_set.yaml"
         "${CMAKE_CURRENT_SOURCE_DIR}/generate_headers.py"
+        ${KERNELGEN_SOURCES}
     COMMENT "Generating madspace instruction-set headers from instruction_set.yaml"
     VERBATIM
 )
@@ -540,6 +547,8 @@ foreach(
         ${MADSPACE_GENERATED_DIR}/cpu/runtime_mixin.inc
         ${MADSPACE_GENERATED_DIR}/cpu/runtime_backward_mixin.inc
         ${MADSPACE_GENERATED_DIR}/cpu/kernel_checks.inc
+        ${MADSPACE_GENERATED_DIR}/cpu/kernelgen_kernels.inc
+        src/cpu/kernelgen.hpp
         src/cpu/tensor.hpp
         src/cpu/simd.hpp
         src/cpu/simd_arm.hpp

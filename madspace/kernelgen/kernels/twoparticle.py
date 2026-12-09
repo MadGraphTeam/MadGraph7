@@ -1,0 +1,233 @@
+"""Two-particle mappings, ported from src/kernels/twoparticle.hpp."""
+
+from ..dsl import (
+    EPS,
+    EPS2,
+    FS,
+    PI,
+    F,
+    atan2,
+    cos,
+    fabs,
+    kernel,
+    log,
+    max,
+    min,
+    sin,
+    sqrt,
+    tanh,
+    where,
+)
+from .kinematics import (
+    add_mom,
+    boost,
+    boost_two_body,
+    esquare,
+    lsquare,
+    p1com_from_tabs_phi,
+    phi_m1_m2_from_p1com,
+    rotate,
+    rotate_inverse,
+)
+
+
+def two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2):
+    phi = PI * (2.0 * r_phi - 1.0)
+    cos_theta = 2.0 * r_cos_theta - 1.0
+    m0_clip = max(m0, EPS)
+    ed = (m1 - m2) * (m1 + m2) / m0_clip
+    pp2 = ed * ed - 2.0 * (m1 * m1 + m2 * m2) + m0 * m0
+    pp_open = 0.5 * where(m1 * m2 == 0.0, m0 - fabs(ed), sqrt(max(pp2, EPS)))
+    e1_open = 0.5 * (m0 + ed)
+    is_open = (pp2 > 0.0) & (pp_open > 0.0)
+    pp = where(is_open, pp_open, 0.5 * m0_clip)
+    e1 = where(is_open, e1_open, 0.5 * m0_clip)
+    sin_theta = sqrt((1.0 - cos_theta) * (1.0 + cos_theta))
+    p1 = [
+        max(e1, 0.0),
+        pp * sin_theta * cos(phi),
+        pp * sin_theta * sin(phi),
+        pp * cos_theta,
+    ]
+    det = where(is_open, PI * pp_open / m0_clip, 0.0)
+    return p1, det
+
+
+def two_body_decay_inverse_values(p0, p1_com, p2):
+    m0 = sqrt(max(EPS2, lsquare(p0)))
+    m1 = sqrt(max(EPS2, lsquare(p1_com)))
+    m2 = sqrt(max(EPS2, lsquare(p2)))
+    pp1 = sqrt(max(EPS2, esquare(p1_com)))
+    cos_theta = p1_com[3] / pp1
+    phi = atan2(p1_com[2], p1_com[1])
+    det_inv = PI * pp1 / max(m0, EPS)
+    r_phi = (phi / PI + 1.0) / 2.0
+    r_cos_theta = (cos_theta + 1.0) / 2.0
+    det = 1.0 / det_inv
+    return r_phi, r_cos_theta, m0, m1, m2, det
+
+
+def com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2):
+    m0_clip = max(m0, EPS)
+    ed = (m1 - m2) * (m1 + m2) / m0_clip
+    pp2 = ed * ed - 2.0 * (m1 * m1 + m2 * m2) + m0 * m0
+    pp = 0.5 * where(m1 * m2 == 0.0, m0 - fabs(ed), sqrt(max(pp2, EPS)))
+    pp = max(pp, EPS)
+    e1 = max(0.5 * (m0 + ed), pp)
+    e2 = max(0.5 * (m0 - ed), pp)
+    pt_ratio = pt_min / pp
+    cos_pt = sqrt(max(1.0 - pt_ratio * pt_ratio, 0.0))
+    cos_lo, cos_hi = -cos_pt, cos_pt
+    y = 0.5 * log(x1 / x2)
+    beta1, beta2 = pp / e1, pp / e2
+    cos_lo = where(y_max1 >= 0.0, max(cos_lo, tanh(-y_max1 - y) / beta1), cos_lo)
+    cos_hi = where(y_max1 >= 0.0, min(cos_hi, tanh(y_max1 - y) / beta1), cos_hi)
+    cos_lo = where(y_max2 >= 0.0, max(cos_lo, tanh(y - y_max2) / beta2), cos_lo)
+    cos_hi = where(y_max2 >= 0.0, min(cos_hi, tanh(y + y_max2) / beta2), cos_hi)
+    return cos_lo, cos_hi
+
+
+@kernel
+def com_cos_theta_window(
+    r_cos_theta: F, m0: F, m1: F, m2: F, x1: F, x2: F, pt_min: FS, y_max1: FS,
+    y_max2: FS,
+) -> dict(r_out=F, det=F):  # fmt: skip
+    lo, hi = com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2)
+    width = max(hi - lo, 0.0)
+    return 0.5 * (lo + 1.0) + 0.5 * width * r_cos_theta, 0.5 * width
+
+
+@kernel
+def com_cos_theta_window_inverse(
+    r_out: F, m0: F, m1: F, m2: F, x1: F, x2: F, pt_min: FS, y_max1: FS, y_max2: FS
+) -> dict(r_cos_theta=F, det=F):
+    lo, hi = com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2)
+    width = max(hi - lo, EPS)
+    return (r_out - 0.5 * (lo + 1.0)) / (0.5 * width), 2.0 / width
+
+
+@kernel
+def two_body_decay_com(
+    r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p1, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
+    p2 = [max(m0 - p1[0], 0.0), -p1[1], -p1[2], -p1[3]]
+    return p1, p2, det
+
+
+@kernel
+def two_body_decay_com_inverse(
+    p1: F[4], p2: F[4]
+) -> dict(r_phi=F, r_cos_theta=F, m0=F, m1=F, m2=F, det=F):
+    return two_body_decay_inverse_values(add_mom(p1, p2), p1, p2)
+
+
+@kernel
+def two_body_decay(
+    r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F, p0: F[4]
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p1_com, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
+    p1 = boost(p1_com, p0, 1.0)
+    p2 = [max(p0[0] - p1[0], 0.0)] + [p0[i] - p1[i] for i in (1, 2, 3)]
+    return p1, p2, det
+
+
+@kernel
+def two_body_decay_inverse(
+    p1: F[4], p2: F[4]
+) -> dict(r_phi=F, r_cos_theta=F, m0=F, m1=F, m2=F, p0=F[4], det=F):
+    p0 = add_mom(p1, p2)
+    p1_com = boost(p1, p0, -1.0)
+    r_phi, r_cos_theta, m0, m1, m2, det = two_body_decay_inverse_values(p0, p1_com, p2)
+    return r_phi, r_cos_theta, m0, m1, m2, p0, det
+
+
+@kernel
+def two_to_two_particle_scattering_com(
+    r_phi: F, pa: F[4], pb: F[4], t_abs: F, m1: F, m2: F
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p_tot = add_mom(pa, pb)
+    s_tot = lsquare(p_tot)
+    ma_2, mb_2 = lsquare(pa), lsquare(pb)
+    phi = PI * (2.0 * r_phi - 1.0)
+    p1_com, det = p1com_from_tabs_phi(pa, s_tot, phi, t_abs, m1, m2, ma_2, mb_2)
+    p1 = rotate(p1_com, pa)
+    p2 = [p_tot[i] - p1[i] for i in range(4)]
+    return p1, p2, det
+
+
+@kernel
+def two_to_two_particle_scattering_com_inverse(
+    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
+) -> dict(r_phi=F, m1=F, m2=F, det=F):
+    p_tot = add_mom(pa, pb)
+    s_tot = lsquare(p_tot)
+    ma_2, mb_2 = lsquare(pa), lsquare(pb)
+    p1_rot = rotate_inverse(p1, pa)
+    phi, m1, m2, det = phi_m1_m2_from_p1com(p1_rot, p2, s_tot, ma_2, mb_2)
+    return phi / PI / 2.0 + 0.5, m1, m2, det
+
+
+@kernel
+def two_to_two_particle_scattering(
+    r_phi: F, pa: F[4], pb: F[4], t_abs: F, m1: F, m2: F
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p_tot = add_mom(pa, pb)
+    pa_com = boost(pa, p_tot, -1.0)
+    s_tot = lsquare(p_tot)
+    ma_2, mb_2 = lsquare(pa), lsquare(pb)
+    phi = PI * (2.0 * r_phi - 1.0)
+    p1_com, det = p1com_from_tabs_phi(pa_com, s_tot, phi, t_abs, m1, m2, ma_2, mb_2)
+    p1_rot = rotate(p1_com, pa_com)
+    m_tot = sqrt(max(s_tot, EPS2))
+    e2_com = 0.5 * (m_tot - (m1 - m2) * (m1 + m2) / m_tot)
+    p2_rot = [max(e2_com, 0.0), -p1_rot[1], -p1_rot[2], -p1_rot[3]]
+    p1, p2 = boost_two_body(p1_rot, m1 * m1, p2_rot, m2 * m2, p_tot, s_tot)
+    return p1, p2, det
+
+
+@kernel
+def two_to_two_particle_scattering_inverse(
+    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
+) -> dict(r_phi=F, m1=F, m2=F, det=F):
+    p_tot = add_mom(pa, pb)
+    p1_com = boost(p1, p_tot, -1.0)
+    pa_com = boost(pa, p_tot, -1.0)
+    p1_rot = rotate_inverse(p1_com, pa_com)
+    s_tot = lsquare(p_tot)
+    ma_2, mb_2 = lsquare(pa), lsquare(pb)
+    phi, m1, m2, det = phi_m1_m2_from_p1com(p1_rot, p2, s_tot, ma_2, mb_2)
+    return phi / PI / 2.0 + 0.5, m1, m2, det
+
+
+@kernel
+def double_t_scattering(
+    r_phi: F, pa: F[4], pb: F[4], t1_abs: F, t2_abs: F, m1: F
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p_tot = add_mom(pa, pb)
+    pa_com = boost(pa, p_tot, -1.0)
+    s = lsquare(p_tot)
+    sqrts = sqrt(max(s, EPS2))
+    m1_2 = m1 * m1
+    e1 = (t1_abs + t2_abs + 2.0 * m1_2) / (2.0 * sqrts)
+    pz1 = (t2_abs - t1_abs) / (2.0 * sqrts)
+    pt2_raw = (t1_abs * t2_abs + (t1_abs + t2_abs) * m1_2 + m1_2 * m1_2 - s * m1_2) / s
+    pt = sqrt(max(pt2_raw, 0.0))
+    phi = PI * (2.0 * r_phi - 1.0)
+    p1_canon = [e1, pt * cos(phi), pt * sin(phi), pz1]
+    p1 = boost(rotate(p1_canon, pa_com), p_tot, 1.0)
+    p2 = [p_tot[i] - p1[i] for i in range(4)]
+    return p1, p2, PI / (2.0 * max(s, EPS))
+
+
+@kernel
+def double_t_scattering_inverse(
+    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
+) -> dict(r_phi=F, det=F):
+    p_tot = add_mom(pa, pb)
+    pa_com = boost(pa, p_tot, -1.0)
+    p1_com = boost(p1, p_tot, -1.0)
+    p1_canon = rotate_inverse(p1_com, pa_com)
+    phi = atan2(p1_canon[2], p1_canon[1])
+    s = lsquare(p_tot)
+    return phi / PI / 2.0 + 0.5, 2.0 * max(s, EPS) / PI

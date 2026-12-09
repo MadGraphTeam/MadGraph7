@@ -1,0 +1,57 @@
+# kernelgen
+
+Kernels written in a subset of Python, compiled to C++ without templates.
+Experimental: a phase 0/1 prototype, used for 30 kernels behind the
+`MADSPACE_KERNELGEN=1` environment variable (CPU only). Without it the
+hand-written kernels in `src/kernels/` run as before.
+
+## Writing a kernel
+
+```python
+from ..dsl import EPS, PI, F, FS, kernel, max, sqrt, where
+
+@kernel
+def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
+) -> dict(p1=F[4], p2=F[4], det=F):
+    p1, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
+    return p1, [max(m0 - p1[0], 0.0), -p1[1], -p1[2], -p1[3]], det
+```
+
+* The annotations give the signature: `F` a float per event, `F[4]` a
+  four-vector per event, `FS` a single float (one value for the whole batch).
+  It has to match the instruction in `instruction_set.yaml`.
+* The function is *traced*: it runs once on proxy values and records every
+  operation. Plain Python is the metaprogramming layer: helper functions are
+  inlined, loops over Python ints unrolled, four-vectors are lists.
+* A per-event value can not steer Python control flow (`if x > 0:` raises);
+  use `where(cond, a, b)`, as the SIMD kernels already do.
+* `max`/`min` have the C++ semantics `a > b ? a : b`. `stop_gradient(x)` is the
+  identity with a zero derivative.
+
+## Pieces
+
+| file | |
+|---|---|
+| `ir.py` | SSA graph, constant folding, exact identities, CSE |
+| `dsl.py` | argument types, math functions, `@kernel`, tracing |
+| `autodiff.py` | reverse mode: a backward `Trace` that recomputes the forward pass |
+| `backend_numpy.py` | interpreter on numpy arrays, for debugging and tests |
+| `backend_c.py` | C++ emitter: scalar, SIMD (the `FVec` types of `src/cpu/simd_*.hpp`), CUDA |
+| `standalone.py` | compile scalar kernels into a shared library, call through ctypes |
+| `generate.py` | writes `kernelgen_kernels.inc` for the CPU runtime (run by `generate_headers.py`) |
+| `kernels/` | the ported kernels |
+
+The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
+(pointer, batch stride, vector step, inner strides) and runs the generated
+scalar or vector function over the thread-pool jobs. The CUDA output is
+written to `generated/gpu/kernelgen_kernels_cuda.txt` but not built yet.
+
+## Tests and benchmarks
+
+* `tests/test_kernelgen.py`: numpy ports vs the C++ kernels, generated vs
+  hand-written in the runtime, backward vs finite differences and vs the
+  hand-written backward kernels, standalone C++ vs numpy.
+* `tests/kernelgen_benchmark.py`: ns/event of both versions, per SIMD mode.
+
+The kernelgen package itself needs only the Python standard library; numpy is
+needed for the numpy backend and the tests.
