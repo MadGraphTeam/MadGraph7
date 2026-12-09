@@ -1,13 +1,18 @@
 """Elementwise math, ported from src/kernels/math.hpp. The backward kernels are
 generated."""
 
-from ..dsl import F, fabs, kernel, log, max, min, positive_pow, sqrt, where
+from ..dsl import F, I, fabs, kernel, log, max, min, positive_pow, sqrt, where
 
 X = F[...]
 
 
 @kernel(name="add")
 def add_(in1: X, in2: X) -> {"out": X}:
+    return in1 + in2
+
+
+@kernel
+def add_int(in1: I[...], in2: I[...]) -> {"out": I[...]}:
     return in1 + in2
 
 

@@ -1,6 +1,4 @@
-"""Three-particle mappings, ported from src/kernels/threeparticle.hpp. The
-kernels with integer arguments (two_to_three_particle_scattering, its inverse
-and two_to_three_branch_choice) are not ported yet."""
+"""Three-particle mappings, ported from src/kernels/threeparticle.hpp."""
 
 from ..dsl import (
     EPS,
@@ -8,10 +6,12 @@ from ..dsl import (
     FS,
     PI,
     F,
+    I,
     atan2,
     cos,
     expm1,
     fabs,
+    iconst,
     kernel,
     log,
     log1p,
@@ -22,7 +22,17 @@ from ..dsl import (
     sqrt,
     where,
 )
-from .kinematics import boost, esquare, lsquare, p1com_from_tabs_phi
+from .kinematics import (
+    boost,
+    boost_two_body,
+    esquare,
+    kaellen,
+    lsquare,
+    p1com_from_tabs_cs,
+    p1com_from_tabs_phi,
+    rotate_two_ref,
+    rotate_two_ref_inverse,
+)
 
 # Helper functions
 
@@ -594,3 +604,177 @@ def s23_arcsine_sample_inverse(
     r = where(ok, min(max(r_arc, 0.0), 1.0), x)
     dr_dx = where(ok, dr_dx, 1.0)
     return r, where(det_off > 0.0, dr_dx / det_off, 0.0)
+
+
+@kernel
+def two_to_three_particle_scattering(
+    phi_choice: I,
+    pa: F[4],
+    p12: F[4],
+    p3: F[4],
+    u: F,
+    u_c: F,
+    t1_abs: F,
+    m1: F,
+    m2: F,
+) -> dict(p1=F[4], p2=F[4], det=F):
+    # p_12 is an input rather than pa + pb - p3, which would carry an absolute error
+    # of order the beam energy when p_12 is soft.
+    p_12 = p12
+    p_c = [p_12[i] - pa[i] for i in range(4)]
+    pa_com = boost(pa, p_12, -1.0)
+    ma_2 = lsquare(pa)
+    s12 = lsquare(p_12)
+    t2 = lsquare(p_c)
+
+    # On the s23 range, cos(phi) = 2 u - 1 with u = (s23 - s23_min) / (s23_max -
+    # s23_min) and -G4 = lambda(s12, ma^2, t2) / 16 * (s23 - s23_min) * (s23_max -
+    # s23). Both are evaluated through u and 1 - u (inputs) and a range from momenta
+    # (s23_min_max), as forming G4 from the invariants cancels catastrophically for a
+    # soft particle.
+    s23_range = s23_min_max_values(pa, p3, p_12, s12, t1_abs, m1, m2)
+    s23_width = s23_range[1] - s23_range[0]
+    # cos(phi) = u - (1 - u), |sin(phi)| = 2 sqrt(u (1 - u)); dividing by u + (1 - u)
+    # keeps cos^2 + sin^2 = 1 to rounding so that the rotation preserves |p1|.
+    u_sum = u + u_c
+    u_sum_safe = where(u_sum > 0.0, u_sum, 1.0)
+    cos_phi = (u - u_c) / u_sum_safe
+    sin_phi_abs = 2.0 * sqrt(max(u * u_c, 0.0)) / u_sum_safe
+    sin_phi = where(phi_choice == 1, -sin_phi_abs, sin_phi_abs)
+    # 8 sqrt(-G4) = sqrt(lambda) * (s23_max - s23_min) * |sin(phi)|
+    sqrt_neg_gram4_x8 = sqrt(max(kaellen(s12, ma_2, t2), 0.0)) * s23_width * sin_phi_abs
+    # zero weight at the edges of the range (sin(phi) = 0)
+    det_2to3 = where(sqrt_neg_gram4_x8 > 0.0, 1.0 / sqrt_neg_gram4_x8, 0.0)
+
+    p1_com, _ = p1com_from_tabs_cs(
+        pa_com, s12, cos_phi, sin_phi, t1_abs, m1, m2, ma_2, t2
+    )
+    p3_p12 = boost(p3, p_12, -1.0)
+    p1_rot = rotate_two_ref(p1_com, pa_com, p3_p12)
+    # p1 and p2 back to back in the p_12 rest frame, boosted as in boost_two_body
+    m12_rest = sqrt(max(s12, EPS2))
+    e2_com = 0.5 * (m12_rest - (m1 - m2) * (m1 + m2) / m12_rest)
+    p2_rot = [max(e2_com, 0.0), -p1_rot[1], -p1_rot[2], -p1_rot[3]]
+    p1_out, p2_out = boost_two_body(p1_rot, m1 * m1, p2_rot, m2 * m2, p_12, s12)
+    # factor 1/2 as acos allows for two choices of phi
+    return p1_out, p2_out, det_2to3 / 2.0
+
+
+@kernel
+def two_to_three_particle_scattering_inverse(
+    p1: F[4], p2: F[4], p3: F[4], pa: F[4], p12: F[4], t1_abs: F
+) -> dict(m1=F, m2=F, phi_choice=I, u=F, u_c=F, det=F):
+    # p_12 is an input rather than pa + pb - p3, which would carry an absolute error
+    # of order the beam energy when p_12 is soft.
+    p_12 = p12
+    p_c = [p_12[i] - pa[i] for i in range(4)]
+    ma_2 = lsquare(pa)
+    s12 = lsquare(p_12)
+    t2 = lsquare(p_c)
+
+    pa_com = boost(pa, p_12, -1.0)
+    p1_com = boost(p1, p_12, -1.0)
+    p3_p12 = boost(p3, p_12, -1.0)
+    p1_rot = rotate_two_ref_inverse(p1_com, pa_com, p3_p12)
+
+    m1_2 = lsquare(p1)
+    m2_2 = lsquare(p2)
+    phi = atan2(p1_rot[2], p1_rot[1])
+    # choose phi index based on the value of phi
+    phi_choice = where(phi < 0.0, iconst(1), iconst(0))
+
+    # 8 sqrt(-G4) = sqrt(lambda) * (s23_max - s23_min) * |sin(phi)|, see the
+    # forward kernel; |sin(phi)| is read off the momenta directly.
+    s23_range = s23_min_max_values(
+        pa, p3, p_12, s12, t1_abs, sqrt(max(m1_2, 0.0)), sqrt(max(m2_2, 0.0))
+    )
+    pt2_rot = p1_rot[1] * p1_rot[1] + p1_rot[2] * p1_rot[2]
+    sin_phi_abs = where(pt2_rot > 0.0, fabs(p1_rot[2]) / sqrt(pt2_rot), 0.0)
+    # u = (1 + cos phi) / 2 and 1 - u read off the momentum, the one close to
+    # zero as p_y^2 / (2 p_t (p_t -+ p_x)) rather than as a difference
+    pt_rot = sqrt(pt2_rot)
+    px, py2 = p1_rot[1], p1_rot[2] * p1_rot[2]
+    pt_safe = where(pt2_rot > 0.0, pt_rot, 1.0)
+    sum_pos = pt_safe + fabs(px)
+    big = sum_pos / (2.0 * pt_safe)
+    small = py2 / (2.0 * pt_safe * sum_pos)
+    forward = px >= 0.0
+    u = where(pt2_rot > 0.0, where(forward, big, small), 0.5)
+    u_c = where(pt2_rot > 0.0, where(forward, small, big), 0.5)
+    det_2to3 = (
+        sqrt(max(kaellen(s12, ma_2, t2), 0.0))
+        * (s23_range[1] - s23_range[0])
+        * sin_phi_abs
+    )
+    m1 = sqrt(max(EPS2, m1_2))
+    m2 = sqrt(max(EPS2, m2_2))
+    return m1, m2, phi_choice, u, u_c, 2.0 * det_2to3
+
+
+# Whether the solution of the 2->3 step with the given sign of sin(phi) passes
+# the transverse-energy floors, E^2 - p_z^2 >= etmin^2, of p1 and p2. The
+# momenta are formed as in kernel_two_to_three_particle_scattering.
+def two_to_three_branch_passes(
+    pa_com, p3_p12, p_12, s12, cos_phi, sin_phi, t1_abs, m1, m2, ma_2, t2,
+    etmin_1, etmin_2,
+):  # fmt: skip
+    p1_com, _ = p1com_from_tabs_cs(
+        pa_com, s12, cos_phi, sin_phi, t1_abs, m1, m2, ma_2, t2
+    )
+    p1 = boost(rotate_two_ref(p1_com, pa_com, p3_p12), p_12, 1.0)
+    p2 = [p_12[i] - p1[i] for i in range(4)]
+    mt2_1 = (p1[0] - p1[3]) * (p1[0] + p1[3])
+    mt2_2 = (p2[0] - p2[3]) * (p2[0] + p2[3])
+    return ((etmin_1 <= 0.0) | (mt2_1 >= etmin_1 * etmin_1)) & (
+        (etmin_2 <= 0.0) | (mt2_2 >= etmin_2 * etmin_2)
+    )
+
+
+# Choice between the two azimuthal solutions of the 2->3 step as in AmpliCol's
+# gen23_one_step: both are formed, and only those passing the
+# transverse-energy floors of p1 and p2 are kept. If both pass, index_in picks
+# one (factor 1); if one passes it is taken whatever index_in is, and the two
+# values of index_in lead to the same point (factor 1/2); if none passes the
+# weight is zero. The factor is that of a uniformly sampled index_in.
+@kernel
+def two_to_three_branch_choice(
+    phi_choice_in: I,
+    pa: F[4],
+    p12: F[4],
+    p3: F[4],
+    u: F,
+    u_c: F,
+    t1_abs: F,
+    m1: F,
+    m2: F,
+    etmin_1: F,
+    etmin_2: F,
+) -> dict(phi_choice=I, factor=F, inv_factor=F):
+    p_12, p_a = p12, pa
+    p_c = [p_12[i] - p_a[i] for i in range(4)]
+    pa_com = boost(p_a, p_12, -1.0)
+    p3_p12 = boost(p3, p_12, -1.0)
+    ma_2 = lsquare(p_a)
+    s12 = lsquare(p_12)
+    t2 = lsquare(p_c)
+    u_sum = u + u_c
+    u_sum_safe = where(u_sum > 0.0, u_sum, 1.0)
+    cos_phi = (u - u_c) / u_sum_safe
+    sin_phi_abs = 2.0 * sqrt(max(u * u_c, 0.0)) / u_sum_safe
+    # index 0: sin(phi) >= 0, index 1: sin(phi) < 0 (as the scattering kernel)
+    args = (t1_abs, m1, m2, ma_2, t2, etmin_1, etmin_2)
+    pass_0 = two_to_three_branch_passes(
+        pa_com, p3_p12, p_12, s12, cos_phi, sin_phi_abs, *args
+    )
+    pass_1 = two_to_three_branch_passes(
+        pa_com, p3_p12, p_12, s12, cos_phi, -sin_phi_abs, *args
+    )
+    index = phi_choice_in
+    index_out = where(
+        pass_0 & pass_1,
+        index,
+        where(pass_0, iconst(0), where(pass_1, iconst(1), index)),
+    )
+    factor = where(pass_0 & pass_1, 1.0, where(pass_0 | pass_1, 0.5, 0.0))
+    inv_factor = where(pass_0 & pass_1, 1.0, where(pass_0 | pass_1, 2.0, 0.0))
+    return index_out, factor, inv_factor

@@ -53,7 +53,8 @@ def run(trace, args, accumulate=None):
                 else:
                     vals[n.id] = arr[(Ellipsis,) + idx]
             elif n.op == "const":
-                vals[n.id] = n.attr if n.dtype == "b" else dtype.type(n.attr)
+                consts = {"b": bool, "i": np.int64, "f": dtype.type}
+                vals[n.id] = consts[n.dtype](n.attr)
             elif n.op == "stop_grad":
                 vals[n.id] = vals[n.args[0].id]
             else:

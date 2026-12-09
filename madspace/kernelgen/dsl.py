@@ -123,6 +123,11 @@ def positive_pow(base, exponent):
     return where(positive, pow(where(positive, base, 1.0), exponent), 0.0)
 
 
+def iconst(value):
+    """An integer constant, for integer outputs that are not computed from inputs."""
+    return ir.const(value, "i")
+
+
 def stop_gradient(x):
     """Identity in the forward pass, zero derivative in the backward pass."""
     return emit("stop_grad", x) if is_node(x) else x

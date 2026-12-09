@@ -145,6 +145,9 @@ def write_cpu(commands, path):
             f"{len(kdef.outputs)}, {name}_single, {ranks}, {scalar}, {vector}}};"
         )
         if differentiable:
+            if any(t.dtype != "f" for t in types):
+                # the runtime passes a gradient for every argument
+                raise ValueError(f"{name}: differentiable with integer arguments")
             in_stored, out_stored = backward_args(cmd)
             bw = autodiff.backward(
                 trace,

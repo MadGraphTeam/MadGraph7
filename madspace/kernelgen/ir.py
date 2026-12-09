@@ -16,6 +16,8 @@ MATH_FUNCS = {
     "atanh": 1, "sinh": 1, "cosh": 1, "tanh": 1, "exp": 1, "expm1": 1, "log": 1,
     "log1p": 1, "fabs": 1, "erf": 1, "atan2": 2, "pow": 2, "max": 2, "min": 2,
 }  # fmt: skip
+# ops that also take integers; an int and a float never mix
+INT_OPS = {"add", "sub", "neg", "lt", "le", "eq", "ne", "where", "const", "load"}
 # not max and min: a > b ? a : b depends on the order for NaN and signed zeros
 COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 
@@ -138,22 +140,39 @@ def is_node(x):
 def const(value, dtype=None):
     if dtype is None:
         dtype = "b" if isinstance(value, bool) else "f"
-    value = bool(value) if dtype == "b" else float(value)
+    value = {"b": bool, "i": int, "f": float}[dtype](value)
     return emit("const", attr=value, dtype=dtype)
 
 
-def _lift(x):
+def _lift(x, int_context=False):
     if isinstance(x, Node):
         return x
     if isinstance(x, (bool, int, float)):
-        return const(x)
+        # a Python int next to an integer value is an integer constant
+        is_int = isinstance(x, int) and not isinstance(x, bool)
+        return const(x, "i" if int_context and is_int else None)
     raise TypeError(f"can not use {type(x).__name__} in a kernel expression")
+
+
+def _check_types(op, args):
+    values = args[1:] if op == "where" else args
+    dtypes = {a.dtype for a in values}
+    if "i" in dtypes:
+        if op not in INT_OPS:
+            raise TypeError(f"{op} does not take integers")
+        if "f" in dtypes:
+            raise TypeError(f"{op}: integer and float operands")
 
 
 def emit(op, *args, attr=None, dtype=None):
     """Append a node, after constant folding, identities and CSE."""
     graph = current_graph()
-    args = tuple(_lift(a) for a in args)
+    values = args[1:] if op == "where" else args
+    int_context = any(isinstance(a, Node) and a.dtype == "i" for a in values)
+    args = tuple(
+        _lift(a, int_context and (op != "where" or k > 0)) for k, a in enumerate(args)
+    )
+    _check_types(op, args)
     if dtype is None:
         if op in BOOL_OPS:
             dtype = "b"
@@ -193,7 +212,7 @@ def _simplify(op, args, attr):
             value = _FOLD[op](*[a.attr for a in args])
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
-        return const(value, "b" if op in BOOL_OPS else "f")
+        return const(value, "b" if op in BOOL_OPS else args[0].dtype)
     if op == "mul":
         if _is_const(args[1], 1.0):
             return args[0]

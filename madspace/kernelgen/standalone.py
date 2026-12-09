@@ -15,7 +15,7 @@ _PRELUDE = """
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-using me_int_t = std::int64_t;
+using me_int_t = std::int32_t; // as madspace
 struct KgArg {
     void* data;
     std::size_t bstride;
@@ -25,6 +25,7 @@ struct KgArg {
     std::size_t extent[3];
 };
 inline double where(bool c, double a, double b) { return c ? a : b; }
+inline me_int_t where(bool c, me_int_t a, me_int_t b) { return c ? a : b; }
 inline double max(double a, double b) { return a > b ? a : b; }
 inline double min(double a, double b) { return a < b ? a : b; }
 // fused multiply-add where the hardware has it, as the vector kernels
@@ -52,6 +53,10 @@ class KgArg(ctypes.Structure):
         ("estride", ctypes.c_size_t * 3),
         ("extent", ctypes.c_size_t * 3),
     ]
+
+
+def _np_dtype(t):
+    return np.float64 if t.dtype == "f" else np.int32
 
 
 def _extra_dims(trace, args):
@@ -126,14 +131,15 @@ class Library:
         outs = {}
         for name, t in trace.outputs:
             if accumulate is not None and name in accumulate:
-                outs[name] = np.array(accumulate[name], dtype=np.float64, copy=True)
+                outs[name] = np.array(accumulate[name], dtype=_np_dtype(t), copy=True)
             else:
                 outs[name] = np.zeros(
-                    t.shape if t.single else (batch,) + extra + t.shape
+                    t.shape if t.single else (batch,) + extra + t.shape,
+                    dtype=_np_dtype(t),
                 )
         arrays = [
-            np.ascontiguousarray(args[n], dtype=np.float64) if n in args else None
-            for n, _ in trace.inputs
+            np.ascontiguousarray(args[n], dtype=_np_dtype(t)) if n in args else None
+            for n, t in trace.inputs
         ] + [outs[n] for n, _ in trace.outputs]
         kg_args = (KgArg * len(arrays))()
         all_types = list(types.values()) + [t for _, t in trace.outputs]
@@ -184,7 +190,9 @@ int main() {
         for (auto& s : args[i].stride) s = read_u64();
         for (auto& s : args[i].estride) s = read_u64();
         for (auto& s : args[i].extent) s = read_u64();
-        data[i].resize(read_u64());
+        std::uint64_t bytes = read_u64();
+        data[i].resize((bytes + 7) / 8);
+        // padded to 8 bytes, as written by VectorExecutable.call
         if (std::fread(data[i].data(), 8, data[i].size(), stdin) != data[i].size()) {
             return 1;
         }
@@ -269,12 +277,15 @@ class VectorExecutable:
         extra = _extra_dims(trace, args)
         arrays = []
         for name, t in trace.inputs + trace.outputs:
+            dtype = _np_dtype(t)
             if name in args:
-                arr = np.asarray(args[name], dtype=np.float64)
+                arr = np.asarray(args[name], dtype=dtype)
             elif accumulate is not None and name in accumulate:
-                arr = np.asarray(accumulate[name], dtype=np.float64)
+                arr = np.asarray(accumulate[name], dtype=dtype)
             else:
-                arr = np.zeros(t.shape if t.single else (batch,) + extra + t.shape)
+                arr = np.zeros(
+                    t.shape if t.single else (batch,) + extra + t.shape, dtype=dtype
+                )
             arrays.append((arr, t))
         head = [self.index[fname], batch, len(arrays), int(vector)]
         blob = [np.array(head, dtype=np.uint64)]
@@ -283,36 +294,38 @@ class VectorExecutable:
             n_extra = len(extra) if t.ellipsis and not t.single else 0
             if t.single:
                 flat = np.ascontiguousarray(arr).ravel()
-                strides = [s // 8 for s in np.ascontiguousarray(arr).strides]
+                strides = [s // arr.itemsize for s in np.ascontiguousarray(arr).strides]
                 head = [0, 0]
             else:
                 # batch-minor: batch stride 1, as madspace tensors
                 moved = np.ascontiguousarray(np.moveaxis(arr, 0, -1))
                 flat = moved.ravel()
-                strides = [s // 8 for s in moved.strides[:-1]]
+                strides = [s // arr.itemsize for s in moved.strides[:-1]]
                 head = [1, 1]
             estrides = (strides[:n_extra] + [0, 0, 0])[:3]
             extents = (list(extra[:n_extra]) + [0, 0, 0])[:3]
             strides = (strides[n_extra:] + [0, 0, 0])[:3]
             blob.append(
                 np.array(
-                    head + strides + estrides + extents + [flat.size], dtype=np.uint64
+                    head + strides + estrides + extents + [flat.nbytes],
+                    dtype=np.uint64,
                 )
             )
-            blob.append(flat)
-            layouts.append((arr.shape, t.single))
-        data = b"".join(x.tobytes() for x in blob)
+            # padded to 8 bytes, as the buffers of the executable
+            blob.append(flat.tobytes() + bytes(-flat.nbytes % 8))
+            layouts.append((arr.shape, t.single, arr.dtype))
+        data = b"".join(x if isinstance(x, bytes) else x.tobytes() for x in blob)
         out = subprocess.run(
-            [str(self.exe)], input=data, capture_output=True, check=True
+            [str(self.exe)], input=data, capture_output=True, check=True, timeout=120
         )
-        raw = np.frombuffer(out.stdout, dtype=np.float64)
-        n_vector = int(np.frombuffer(out.stdout[:8], dtype=np.uint64)[0])
-        pos, results = 1, {}
+        raw = out.stdout
+        n_vector = int(np.frombuffer(raw[:8], dtype=np.uint64)[0])
+        pos, results = 8, {}
         names = [n for n, _ in trace.inputs + trace.outputs]
-        for name, (shape, single) in zip(names, layouts):
+        for name, (shape, single, dtype) in zip(names, layouts):
             size = int(np.prod(shape))
-            chunk = raw[pos : pos + size]
-            pos += size
+            chunk = np.frombuffer(raw, dtype=dtype, count=size, offset=pos)
+            pos += -(-size * np.dtype(dtype).itemsize // 8) * 8
             if single:
                 results[name] = chunk.reshape(shape)
             else:

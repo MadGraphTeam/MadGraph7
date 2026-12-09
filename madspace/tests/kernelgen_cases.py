@@ -60,6 +60,9 @@ MATH = {"add", "sub", "div", "sqrt", "square", "log", "pow", "min", "max", "abs"
 def _ellipsis_inputs(name, n, rng, massless, extra):
     """Math and observable inputs with the extra dimensions."""
     shape = (n,) + tuple(extra)
+    if name == "add_int":
+        ints = rng.integers(-1000, 1000, (2,) + shape, dtype=np.int32)
+        return dict(in1=ints[0], in2=ints[1])
     if name in MATH:
         # some non-positive values for the clamps of sqrt, log and pow
         x = rng.uniform(-0.5, 3.0, shape)
@@ -224,7 +227,7 @@ def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
             pdf1=rng.uniform(0, 10, n), pdf2=rng.uniform(0, 10, n),
             matrix_element=rng.uniform(0, 1e-3, n), e_cm2=_single(13000.0**2),
         )  # fmt: skip
-    if name.startswith(("three_body_decay", "s23_")):
+    if name.startswith(("three_body_decay", "s23_", "two_to_three")):
         return _three_particle_inputs(name, rng, n, massless)
     if (
         name.startswith(("t_inv_", "t_rapidity", "t1_", "t2_"))
@@ -274,11 +277,13 @@ def _three_particle_inputs(name, rng, n, massless):
         r_e1=rng.random(n), r_e2=rng.random(n), r_phi=rng.random(n),
         r_cos_theta=rng.random(n), r_beta=rng.random(n),
     )  # fmt: skip
+    if name in ("three_body_decay_inverse", "three_body_decay_com_inverse") or (
+        name == "two_to_three_particle_scattering_inverse"
+    ):
+        # the inverses rebuild masses from p^2, rounding noise of size
+        # sqrt(eps) E for massless momenta, which their outputs inherit
+        massless = 0.0
     if name.startswith("three_body_decay"):
-        if name.endswith("_inverse"):
-            # the inverse rebuilds masses from p^2, rounding noise of size
-            # sqrt(eps) E for massless momenta, which r_e1 and det inherit
-            massless = 0.0
         m0 = rng.uniform(50.0, 500.0, n)
         m1, m2, m3 = _three_masses(rng, n, m0, massless)
         args = dict(**decay, m0=m0, m1=m1, m2=m2, m3=m3)
@@ -315,6 +320,33 @@ def _three_particle_inputs(name, rng, n, massless):
     s23_min_cut = lo + rng.uniform(-0.5, 0.5, n) * (hi - lo)
     s23_min_cut[rng.random(n) < 0.3] = 0.0
     cuts["s23_min_cut"] = s23_min_cut
+    u = rng.random(n)
+    phi_choice = rng.integers(0, 2, n, dtype=np.int32)
+    scatter = dict(
+        pa=pa, p12=p12, p3=p3, u=u, u_c=1.0 - u, t1_abs=t1_abs, m1=m1, m2=m2
+    )  # fmt: skip
+    if name == "two_to_three_particle_scattering":
+        return dict(phi_choice=phi_choice, **scatter)
+    if name == "two_to_three_particle_scattering_inverse":
+        return dict(p1=p1, p2=p2, p3=p3, pa=pa, p12=p12, t1_abs=t1_abs)
+    if name == "two_to_three_branch_choice":
+        # with pa along z the two solutions are mirror images about a plane
+        # containing z and pass the same cuts: tilt the event about x
+        angle = rng.uniform(0.0, 0.8, n)
+        c, s_ = np.cos(angle), np.sin(angle)
+
+        def tilt(p):
+            return np.stack(
+                [p[:, 0], p[:, 1], c * p[:, 2] - s_ * p[:, 3],
+                 s_ * p[:, 2] + c * p[:, 3]], 1,
+            )  # fmt: skip
+
+        for key in ("pa", "p12", "p3"):
+            scatter[key] = tilt(scatter[key])
+        return dict(
+            phi_choice_in=phi_choice, **scatter, etmin_1=4 * etmin_1,
+            etmin_2=4 * etmin_2,
+        )  # fmt: skip
     if name == "s23_min_max":
         return dict(pa=pa, p12=p12, p3=p3, t1_abs=t1_abs, m1=m1, m2=m2)
     if name == "s23_value_and_min_max":
@@ -410,10 +442,11 @@ def madspace_function(name, extra=EXTRA):
     kdef = REGISTRY[name]
 
     def mtype(t):
+        dtype = ms.DataType.float64 if t.dtype == "f" else ms.DataType.int32
         if t.single:
-            return ms.Type(ms.DataType.float64, ms.BatchSize.one, list(t.shape))
+            return ms.Type(dtype, ms.BatchSize.one, list(t.shape))
         shape = batched_shape(t, 0, extra)[1:]
-        return ms.Type(ms.DataType.float64, ms.batch_size, list(shape))
+        return ms.Type(dtype, ms.batch_size, list(shape))
 
     fb = ms.FunctionBuilder(
         ms.NamedTypes([(n, mtype(t)) for n, t in kdef.inputs]),

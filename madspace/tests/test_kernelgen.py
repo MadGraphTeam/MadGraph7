@@ -10,6 +10,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -114,7 +115,7 @@ def _fd_check(kernel, n=1000, h_rel=1e-7):
         np.abs(np.spacing(out[k]) * grads_out[f"{k}_grad"]).reshape(n, -1).sum(1)
         for k in out
     )
-    batched = [(name, t) for name, t in kdef.inputs if not t.single]
+    batched = [(n, t) for n, t in kdef.inputs if not t.single and t.dtype == "f"]
     event_scale = np.zeros(n)
     for name, _ in batched:
         if name in SINGULAR.get(kernel, ()):
@@ -215,7 +216,7 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
             out, n_vector = exe.call(name, args, accumulate)
             scalar, _ = exe.call(name, args, accumulate, vector=False)
         except subprocess.CalledProcessError as err:
-            if err.returncode < 0:  # SIGILL: instruction set not supported
+            if err.returncode == -signal.SIGILL:  # instruction set not supported
                 pytest.skip(f"{target} compiled, cannot run on this machine")
             raise
         for key in out:

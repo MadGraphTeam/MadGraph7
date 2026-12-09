@@ -69,7 +69,32 @@ NEON_OPS = {
     "const_b": "vdupq_n_u64({0} ? ~0ULL : 0ULL)",
     # transcendental functions, see src/cpu/kernelgen_simd.hpp
     "math": "kg_vec::{op}({args})",
+    # integers: int32 in memory, int64x2_t in registers to match the masks
+    "load_i": "vmovl_s32(vld1_s32({0}))",
+    "load_single_i": "vdupq_n_s64(*{0})",
+    "store_i": "vst1_s32({0}, vmovn_s64({1}))",
+    "const_i": "vdupq_n_s64({0})",
+    "add_i": "vaddq_s64({0}, {1})",
+    "sub_i": "vsubq_s64({0}, {1})",
+    "neg_i": "vnegq_s64({0})",
+    "lt_i": "vcltq_s64({0}, {1})",
+    "le_i": "vcleq_s64({0}, {1})",
+    "eq_i": "vceqq_s64({0}, {1})",
+    "ne_i": _NOT_U64.format("vceqq_s64({0}, {1})"),
+    "where_i": "vbslq_s64({0}, {1}, {2})",
 }
+
+# integers on x86: int32 in memory, 64-bit lanes in registers to match the masks
+_M128 = "reinterpret_cast<__m128i*>({0})"
+_INT256 = {
+    "load_i": f"_mm256_cvtepi32_epi64(_mm_loadu_si128({_M128}))",
+    "load_single_i": "_mm256_set1_epi64x(*{0})",
+    "const_i": "_mm256_set1_epi64x({0})",
+    "add_i": "_mm256_add_epi64({0}, {1})",
+    "sub_i": "_mm256_sub_epi64({0}, {1})",
+    "neg_i": "_mm256_sub_epi64(_mm256_setzero_si256(), {0})",
+}
+_ONES256 = "_mm256_castsi256_pd(_mm256_set1_epi64x(-1))"
 
 # AVX2 on __m256d, masks are __m256d; max_pd/min_pd are a > b ? a : b (a < b)
 _SIGN = "_mm256_set1_pd(-0.0)"
@@ -102,6 +127,20 @@ AVX2_OPS = {
     "const_f": "_mm256_set1_pd({0})",
     "const_b": "_mm256_castsi256_pd(_mm256_set1_epi64x({0} ? -1 : 0))",
     "math": "kg_vec::{op}({args})",
+    **_INT256,
+    # the low 32 bits of every lane
+    "store_i": (
+        f"_mm_storeu_si128({_M128}, _mm256_castsi256_si128(_mm256_permutevar8x32_epi32("
+        "{1}, _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6))))"
+    ),
+    "lt_i": "_mm256_castsi256_pd(_mm256_cmpgt_epi64({1}, {0}))",
+    "le_i": f"_mm256_xor_pd(_mm256_castsi256_pd(_mm256_cmpgt_epi64({{0}}, {{1}})), {_ONES256})",
+    "eq_i": "_mm256_castsi256_pd(_mm256_cmpeq_epi64({0}, {1}))",
+    "ne_i": f"_mm256_xor_pd(_mm256_castsi256_pd(_mm256_cmpeq_epi64({{0}}, {{1}})), {_ONES256})",
+    "where_i": (
+        "_mm256_castpd_si256(_mm256_blendv_pd(_mm256_castsi256_pd({2}), "
+        "_mm256_castsi256_pd({1}), {0}))"
+    ),
 }
 
 # AVX-512VL on __m256d with __mmask8 masks (the avx512y build)
@@ -120,6 +159,12 @@ AVX512Y_OPS = dict(
         "where_b": "static_cast<__mmask8>(({0} & {1}) | (~{0} & {2}))",
         "const_b": "static_cast<__mmask8>({0} ? 0xF : 0)",
     },
+    store_i=f"_mm_storeu_si128({_M128}, _mm256_cvtepi64_epi32({{1}}))",
+    lt_i="_mm256_cmp_epi64_mask({0}, {1}, _MM_CMPINT_LT)",
+    le_i="_mm256_cmp_epi64_mask({0}, {1}, _MM_CMPINT_LE)",
+    eq_i="_mm256_cmp_epi64_mask({0}, {1}, _MM_CMPINT_EQ)",
+    ne_i="_mm256_cmp_epi64_mask({0}, {1}, _MM_CMPINT_NE)",
+    where_i="_mm256_mask_blend_epi64({0}, {2}, {1})",
 )
 
 # AVX-512F on __m512d with __mmask8 masks
@@ -155,6 +200,18 @@ AVX512_OPS = {
     "const_f": "_mm512_set1_pd({0})",
     "const_b": "static_cast<__mmask8>({0} ? 0xFF : 0)",
     "math": "kg_vec::{op}({args})",
+    "load_i": "_mm512_cvtepi32_epi64(_mm256_loadu_si256(reinterpret_cast<__m256i*>({0})))",
+    "load_single_i": "_mm512_set1_epi64(*{0})",
+    "store_i": "_mm256_storeu_si256(reinterpret_cast<__m256i*>({0}), _mm512_cvtepi64_epi32({1}))",
+    "const_i": "_mm512_set1_epi64({0})",
+    "add_i": "_mm512_add_epi64({0}, {1})",
+    "sub_i": "_mm512_sub_epi64({0}, {1})",
+    "neg_i": "_mm512_sub_epi64(_mm512_setzero_si512(), {0})",
+    "lt_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_LT)",
+    "le_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_LE)",
+    "eq_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_EQ)",
+    "ne_i": "_mm512_cmp_epi64_mask({0}, {1}, _MM_CMPINT_NE)",
+    "where_i": "_mm512_mask_blend_epi64({0}, {2}, {1})",
 }
 
 SCALAR = Target("scalar", "double", "bool", "me_int_t")
@@ -188,6 +245,8 @@ CUDA = Target("cuda", "double", "bool", "me_int_t", cuda=True)
 def _literal(value, dtype, target):
     if dtype == "b":
         return "true" if value else "false"
+    if dtype == "i":
+        return str(int(value))
     if math.isnan(value):
         text = "NAN"
     elif math.isinf(value):
@@ -233,9 +292,8 @@ class _Emitter:
         if not t.vector:
             return self.address(name, idx)
         if t.intrinsics:
-            if node.dtype != "f":
-                raise NotImplementedError("integer loads with intrinsics")
             key = "load_single" if self.arg_types[name].single else "load"
+            key += "_i" if node.dtype == "i" else ""
             return t.intrinsics[key].format(self.address(name, idx))
         vtype = t.type_of(node.dtype)
         func = "vload_broadcast" if self.arg_types[name].single else "vload"
@@ -283,10 +341,12 @@ class _Emitter:
         ops = self.target.intrinsics
         op = node.op
         if op == "const":
-            key = "const_b" if node.dtype == "b" else "const_f"
+            key = "const_" + node.dtype
             return ops[key].format(_literal(node.attr, node.dtype, self.target))
         if op == "where":
-            return ops["where_b" if node.dtype == "b" else "where_f"].format(*a)
+            return ops["where_" + node.dtype].format(*a)
+        if any(x.dtype == "i" for x in node.args):
+            return ops[op + "_i"].format(*a)
         if op in ops:
             return ops[op].format(*a)
         if op in ir.MATH_FUNCS:
@@ -407,9 +467,12 @@ class _Emitter:
             addr = self.address(oname, idx)
             if t.intrinsics:
                 ops = t.intrinsics
+                suffix = "_i" if node.dtype == "i" else ""
                 if self.accumulate:
-                    value = ops["add"].format(ops["load"].format(addr), value)
-                stores.append(ops["store"].format(addr, value) + ";")
+                    value = ops["add" + suffix].format(
+                        ops["load" + suffix].format(addr), value
+                    )
+                stores.append(ops["store" + suffix].format(addr, value) + ";")
             elif t.vector:
                 if self.accumulate:
                     vtype = t.type_of(node.dtype)

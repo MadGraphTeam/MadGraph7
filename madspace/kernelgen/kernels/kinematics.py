@@ -175,6 +175,85 @@ def rotate_inverse(p, q):
     ]
 
 
+# Orthonormal frame (x_hat, y_hat, z_hat), spatial components 1..3, with z_hat
+# along q_z and x_hat along the part of q_x perpendicular to it. Shared by
+# rotate_two_ref and its inverse so that both build the identical frame.
+#
+# Both vectors are normalised by their own length, so the frame does not depend
+# on their scale. The perpendicular part of q_x gets a second Gram-Schmidt pass to
+# keep the frame orthonormal when q_x is close to z_hat. If q_x has no usable
+# perpendicular part (parallel to q_z to ~1e-14, or zero) a fixed axis
+# perpendicular to z_hat is used.
+def two_ref_frame(q_z, q_x):
+    qz_n = sqrt(max(esquare(q_z), 1e-300))
+    zx, zy, zz = q_z[1] / qz_n, q_z[2] / qz_n, q_z[3] / qz_n
+
+    qx_n = sqrt(max(esquare(q_x), 1e-300))
+    ux, uy, uz = q_x[1] / qx_n, q_x[2] / qx_n, q_x[3] / qx_n
+    u_dot_z = ux * zx + uy * zy + uz * zz
+    rx0 = ux - u_dot_z * zx
+    ry0 = uy - u_dot_z * zy
+    rz0 = uz - u_dot_z * zz
+    r_dot_z = rx0 * zx + ry0 * zy + rz0 * zz
+    rx = rx0 - r_dot_z * zx
+    ry = ry0 - r_dot_z * zy
+    rz = rz0 - r_dot_z * zz
+    rn2 = rx * rx + ry * ry + rz * rz
+
+    # fallback: the world x (or y, if z_hat is close to x) axis, made
+    # perpendicular to z_hat
+    use_y = fabs(zx) > 0.9
+    ex = where(use_y, 0.0, 1.0)
+    ey = where(use_y, 1.0, 0.0)
+    e_dot_z = ex * zx + ey * zy
+    fx = ex - e_dot_z * zx
+    fy = ey - e_dot_z * zy
+    fz = -e_dot_z * zz
+    degenerate = rn2 < 1e-28
+    rx = where(degenerate, fx, rx)
+    ry = where(degenerate, fy, ry)
+    rz = where(degenerate, fz, rz)
+    rn = sqrt(max(rx * rx + ry * ry + rz * rz, 1e-300))
+    xx, xy, xz = rx / rn, ry / rn, rz / rn
+
+    # y_hat = z_hat x x_hat
+    yx = zy * xz - zz * xy
+    yy = zz * xx - zx * xz
+    yz = zx * xy - zy * xx
+    return [0.0, xx, xy, xz], [0.0, yx, yy, yz], [0.0, zx, zy, zz]
+
+
+def rotate_two_ref(p, q_z, q_x):
+    # Forward rotation: take p from the canonical frame (e_z along q_z, e_x
+    # along the part of q_x perpendicular to it, see two_ref_frame) into the
+    # lab frame. Energy unchanged.
+    #
+    # Used by kernel_two_to_three_particle_scattering: q_z = pa_com,
+    # q_x = p3 boosted into the p_12 rest frame. Picks a unique azimuth
+    # so that the (q_z, q_x) plane is the phi=0 half-plane.
+    x, y, z = two_ref_frame(q_z, q_x)
+    # world spatial = p[1]*x_hat + p[2]*y_hat + p[3]*z_hat
+    return [
+        p[0],
+        p[1] * x[1] + p[2] * y[1] + p[3] * z[1],
+        p[1] * x[2] + p[2] * y[2] + p[3] * z[2],
+        p[1] * x[3] + p[2] * y[3] + p[3] * z[3],
+    ]
+
+
+def rotate_two_ref_inverse(p, q_z, q_x):
+    # Inverse of rotate_two_ref: take a vector p from the lab frame into the
+    # canonical frame defined by (q_z, q_x). Energy unchanged.
+    x, y, z = two_ref_frame(q_z, q_x)
+    # canonical components = world spatial . (x_hat, y_hat, z_hat)
+    return [
+        p[0],
+        p[1] * x[1] + p[2] * x[2] + p[3] * x[3],
+        p[1] * y[1] + p[2] * y[2] + p[3] * y[3],
+        p[1] * z[1] + p[2] * z[2] + p[3] * z[3],
+    ]
+
+
 def boost(k, p_boost, sign):
     # numerically more stable than the commonly used form
     p2_boost = lsquare(p_boost)

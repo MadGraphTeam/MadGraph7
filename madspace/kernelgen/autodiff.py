@@ -94,8 +94,9 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
     out_types = dict(trace.outputs)
     bw_inputs = [(n, in_types[n]) for n in stored_inputs]
     bw_inputs += [(n, out_types[n]) for n in stored_outputs]
-    bw_inputs += [(f"{n}_grad", t) for n, t in trace.outputs]
-    bw_outputs = [(f"{n}_grad", t) for n, t in trace.inputs]
+    # integer arguments have no gradients
+    bw_inputs += [(f"{n}_grad", t) for n, t in trace.outputs if t.dtype == "f"]
+    bw_outputs = [(f"{n}_grad", t) for n, t in trace.inputs if t.dtype == "f"]
 
     stored_out_nodes = {}
     for (oname, idx), node in trace.out_nodes.items():
