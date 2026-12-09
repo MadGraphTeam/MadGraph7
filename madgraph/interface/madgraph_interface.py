@@ -8531,18 +8531,41 @@ This implies that with decay chains:
         saved_fockstates = list(self._fockstates)
         saved_boundstates = dict(self._boundstates)
         merged = dict(self._curr_model.get('merged_particles'))
-        # the import resets the generate line, which output needs for the
-        # proc card (procdef_mg5.dat)
-        saved_generate_info = self._generate_info
+        # the import resets what do_add noted of the line before extracting it:
+        # the generate line, which output needs for the proc card
+        # (procdef_mg5.dat), the polarisation citation ('{...}') and the order
+        # of the four-gluon merging. (Not the diagrams kept for that merging,
+        # _quartic_pristine: they belong to processes no more generated, as
+        # _curr_amps is empty here, and the reload's None is right.)
+        saved_line_state = dict((attr, getattr(self, attr, None)) for attr in
+                                ('_generate_info', '_uses_polarization',
+                                 '_quartic_order'))
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
-        # the multiparticles hold the merged particles (81: the flavours
-        # [1, 2, 3], -81 their antiparticles), which the reloaded model has no
-        # more: each becomes its flavours ('all', 'p', 'j', 'l+', ... and the
-        # user's own definitions; a line such as 'etac > all all' stopped on
-        # an unknown particle, and so did every later line using them)
+        # the multiparticles hold the merged particles, which the reloaded
+        # model has no more ('etac > all all' stopped on an unknown particle,
+        # and so did every later line using them)
+        self._multiparticles = self.unmerge_multiparticles(saved_multiparticles,
+                                                           merged)
+        self._fockstates = saved_fockstates
+        self._boundstates = saved_boundstates
+        for attr, value in saved_line_state.items():
+            setattr(self, attr, value)
+
+    @staticmethod
+    def unmerge_multiparticles(multiparticles, merged):
+        """The multiparticles (a dict of the session's definitions, changed in
+        place and returned) for the model reloaded without flavour grouping:
+        each merged particle of `merged` (the merged_particles of the grouped
+        model, e.g. 81: the flavours [1, 2, 3], -81 their antiparticles) becomes
+        its flavours, in 'all', 'p', 'j', 'l+', ... and the user's own
+        definitions. An or-multiparticle ('define v = z | a', a list of id
+        lists) is unmerged branch by branch."""
+
         def unmerged(ids):
+            if ids and isinstance(ids[0], list):
+                return [unmerged(branch) for branch in ids]
             out = []
             for pdg in ids:
                 flavours = merged.get(abs(pdg))
@@ -8551,12 +8574,28 @@ This implies that with decay chains:
                     if one not in out:
                         out.append(one)
             return out
-        for name, ids in saved_multiparticles.items():
-            saved_multiparticles[name] = unmerged(ids)
-        self._multiparticles = saved_multiparticles
-        self._fockstates = saved_fockstates
-        self._boundstates = saved_boundstates
-        self._generate_info = saved_generate_info
+
+        for name in list(multiparticles):
+            multiparticles[name] = unmerged(multiparticles[name])
+        return multiparticles
+
+    def keep_fock_states(self, fockstates):
+        """Put back the Fock states of the session (a list saved before an
+        internal reload of the model: without flavour grouping, or its loop
+        version for an NLO line), which the import replaced by those of the
+        reloaded model: Fock states added with 'add model X --fock_states_only'
+        were lost. As in add_fock_states, a Fock state is kept if the model has
+        its constituents."""
+
+        particles = self._curr_model['particles']
+        known = set(f.get('name') for f in self._fockstates)
+        for fock in fockstates:
+            if fock.get('name') not in known and \
+                    all(particles.get_copy(p) for p in fock.get('particles')):
+                self._fockstates.append(fock)
+                known.add(fock.get('name'))
+        if self._fockstates and not self._boundstates:
+            self.add_default_boundstates()
 
     def add_default_fockstates(self):
         """Load the Fock states shipped by the current model (its boundstates.py),
@@ -13941,8 +13980,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             
         if not model:
             modelname = self._curr_model.get('modelpath+restriction')
+            # with the flavour grouping of the current model, on which the
+            # generated amplitudes were built: a bound state or an NLO line
+            # reloads it without grouping, and 'output' then failed on a
+            # regrouped decay model (KeyError). The option may have changed
+            # since the import ('set apply_flavor_grouping' reloads nothing).
+            grouping = getattr(self._curr_model, 'flavor_grouping', None)
+            options = {} if grouping is None else \
+                      {'apply_flavor_grouping': grouping}
             with misc.MuteLogger(['madgraph'], ['INFO']):
-                model = import_ufo.import_model(modelname, decay=True)
+                model = import_ufo.import_model(modelname, decay=True,
+                                                options=options)
         self._curr_model = model
             
         if not isinstance(model, model_reader.ModelReader):

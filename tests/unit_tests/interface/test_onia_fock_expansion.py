@@ -422,11 +422,137 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         if not cmd._curr_model.get('merged_particles'):
             self.skipTest('no flavour grouping in this setup')
         cmd.exec_cmd('define myq = u d~ g')
+        # an or-multiparticle, a list of id lists (unmerged branch by branch;
+        # abs() of a list stopped the reload half-way)
+        cmd.exec_cmd('define v = z | a')
+        # merged particles named by the user, alone and in an or-branch
+        cmd.exec_cmd('define q1 = _quark _anti_quark')
+        cmd.exec_cmd('define w2 = _quark | a')
         cmd.exec_cmd('generate etac(1|1S01) > all all')
         self.assertFalse(cmd._curr_model.get('merged_particles'))
-        known = set(cmd._curr_model.get('particle_dict').keys())
-        for name, ids in cmd._multiparticles.items():
-            self.assertTrue(set(ids) <= known, (name, ids))
+        self.assertEqual(self.unknown_ids(cmd), {})
         self.assertEqual(sorted(cmd._multiparticles['myq']), [-1, 2, 21])
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        self.assertEqual(sorted(cmd._multiparticles['q1']), [-3, -2, -1, 1, 2, 3])
+        self.assertEqual(cmd._multiparticles['w2'], [[1, 2, 3], [22]])
         cmd.exec_cmd('generate z > all all')
         self.assertTrue(len(cmd._curr_amps) > 0)
+
+    @staticmethod
+    def unknown_ids(cmd):
+        """The ids of each multiparticle that the current model does not have"""
+        known = set(cmd._curr_model.get('particle_dict').keys())
+        unknown = {}
+        for name, ids in cmd._multiparticles.items():
+            flat = sum(ids, []) if ids and isinstance(ids[0], list) else ids
+            if set(flat) - known:
+                unknown[name] = sorted(set(flat) - known)
+        return unknown
+
+    def test_multiparticles_after_the_nlo_reload(self):
+        """The NLO interfaces reload the model without flavour grouping too
+        (CommonLoopInterface.validate_model): the multiparticles hold the
+        flavours afterwards ('all' kept 81, 82, 83, and 'etac > all all' after
+        an NLO line stopped on an unknown particle)"""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model sm_onia-c_mass')
+        if not cmd._curr_model.get('merged_particles'):
+            self.skipTest('no flavour grouping in this setup')
+        cmd.exec_cmd('define v = z | a')
+        # merged particles named by the user, alone and in an or-branch
+        cmd.exec_cmd('define q1 = _quark _anti_quark')
+        cmd.exec_cmd('define w2 = _quark | a')
+        # an NLO line without bound states (on every onia branch)
+        cmd.exec_cmd('generate e+ e- > u u~ [real=QCD]')
+        self.assertFalse(cmd._curr_model.get('merged_particles'))
+        self.assertEqual(self.unknown_ids(cmd), {})
+        self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
+        self.assertEqual(sorted(cmd._multiparticles['q1']), [-3, -2, -1, 1, 2, 3])
+        self.assertEqual(cmd._multiparticles['w2'], [[1, 2, 3], [22]])
+        cmd.exec_cmd('generate etac(1|1S01) > all all')
+        self.assertTrue(len(cmd._curr_amps) > 0)
+
+    @staticmethod
+    def new_cmd(model='sm_onia-c_mass', grouping=True):
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        if not grouping:
+            cmd.exec_cmd('set apply_flavor_grouping False')
+        cmd.exec_cmd('import model %s' % model)
+        return cmd
+
+    def test_fock_states_after_the_nlo_reloads(self):
+        """The NLO interfaces reload the model without flavour grouping, and a
+        [QCD] line then loads its loop version: the Fock states the session
+        added ('add model sm_onia --fock_states_only') survive both, as the
+        multiparticles do (they were all lost, and a bound-state line after an
+        NLO line stopped on an unknown particle)"""
+        for nlo_line, model in (('e+ e- > u u~ [real=QCD]', 'sm-c_mass'),
+                                ('e+ e- > u u~ [QCD]', 'loop_sm-c_mass')):
+            cmd = self.new_cmd('sm-c_mass')
+            if not cmd._curr_model.get('merged_particles'):
+                self.skipTest('no flavour grouping in this setup')
+            self.assertEqual(cmd._fockstates, [])
+            cmd.exec_cmd('add model sm_onia --fock_states_only')
+            names = [f.get('name') for f in cmd._fockstates]
+            self.assertIn('etac(1|1S01)', names)
+            cmd.exec_cmd('generate %s' % nlo_line)
+            self.assertEqual(cmd._curr_model.get('name'), model)
+            self.assertFalse(cmd._curr_model.get('merged_particles'))
+            self.assertEqual([f.get('name') for f in cmd._fockstates], names)
+            self.assertIn('etac', cmd._boundstates)
+            cmd.exec_cmd('generate g g > etac(1|1S01) g')
+            self.assertEqual(len(cmd._curr_amps), 1)
+            cmd.exec_cmd('generate g g > etac g')
+            self.assertEqual(len(cmd._curr_amps), 4)
+
+    def test_line_state_after_the_bound_state_reload(self):
+        """The reload for bound states resets what do_add noted of the line
+        before extracting it: it kept the generate line, but a polarised line
+        lost the citation of polarised matrix elements (and the order of the
+        four-gluon merging was that of no process). The line ends as in a
+        session without flavour grouping (no reload)"""
+        state = {}
+        for grouping in (True, False):
+            cmd = self.new_cmd(grouping=grouping)
+            cmd.exec_cmd('generate e+ e- > etac(1|1S01) z{0}')
+            self.assertFalse(cmd._curr_model.get('merged_particles'))
+            state[grouping] = dict((attr, getattr(cmd, attr)) for attr in
+                ('_generate_info', '_uses_polarization', '_quartic_order'))
+        self.assertTrue(state[False]['_uses_polarization'])
+        self.assertEqual(state[True], state[False])
+
+    def test_compute_widths_after_a_bound_state(self):
+        """compute_widths imports the decay model with the flavour grouping of
+        the current model: after a bound state (which reloads it without) it
+        grouped the flavours again, and 'output' of the generated process
+        failed on the regrouped model (KeyError). The same holds whatever the
+        option says when it changed after the import ('set
+        apply_flavor_grouping' reloads nothing)"""
+        import os
+        import shutil
+        import tempfile
+        cases = (('sm_onia-c_mass', [], 'Jpsi(1|3S11) > mu+ mu-', False),
+                 ('sm', ['set apply_flavor_grouping False'], 'e+ e- > u u~', True),
+                 ('sm', ['set apply_flavor_grouping False', 'import model sm',
+                         'set apply_flavor_grouping True'], 'e+ e- > u u~', False))
+        for model, commands, line, grouped in cases:
+            cmd = self.new_cmd(model)
+            for command in commands:
+                cmd.exec_cmd(command)
+            cmd.exec_cmd('generate %s' % line)
+            tmp = tempfile.mkdtemp(prefix='onia_cw_')
+            try:
+                cmd.exec_cmd('compute_widths z --body_decay=2 --output=%s'
+                             % os.path.join(tmp, 'param_card.dat'))
+                self.assertEqual(bool(cmd._curr_model.get('merged_particles')),
+                                 grouped, (model, commands))
+                out = os.path.join(tmp, 'out')
+                cmd.exec_cmd('output standalone_fortran %s -f' % out)
+                self.assertTrue(any(d.startswith('P') for d in
+                                    os.listdir(os.path.join(out, 'SubProcesses'))))
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
