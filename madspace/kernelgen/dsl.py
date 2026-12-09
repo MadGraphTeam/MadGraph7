@@ -255,7 +255,16 @@ class KernelDef:
             with ir.precision(self.float_dtype):
                 self._trace = trace(self)
             self._trace.float_dtype = self.float_dtype
+            self._trace.kdef = self
         return self._trace
+
+    def trace_for_autodiff(self):
+        """The trace with the elements of loops that later loops read back
+        recomputed instead of loaded from the outputs."""
+        with ir.precision(self.float_dtype), recompute_read_back():
+            result = trace(self)
+        result.float_dtype = self.float_dtype
+        return result
 
     def backward(self, fn):
         """Register a hand-written backward kernel instead of the generated one,
@@ -418,6 +427,9 @@ class Seq:
 
     def __init__(self, scan_node, elem, dim, into=None):
         self.scan_node, self.elem, self.dim, self.into = scan_node, elem, dim, into
+        # (fn, init, reverse) of the loop, to recompute its elements (see
+        # recompute_read_back)
+        self.loop = None
 
     def part(self, k):
         """The elements of entry k of a loop that produces tuples of values."""
@@ -429,6 +441,8 @@ class Seq:
                 "elements of a loop read by a later loop must be written to an "
                 "output first: scan(..., into=<output name>)"
             )
+        if _recompute_read_back and self.loop is not None:
+            return self.recompute(i)
         name, otype = self.into
 
         def load(v, tail):
@@ -438,6 +452,35 @@ class Seq:
             return emit("load", *dyn, attr=(name, spec), dtype=otype.dtype)
 
         return load(self.elem, ())
+
+    def recompute(self, i):
+        """The element i computed again, from the carries of the loop at
+        iteration i (a loop over the iterations before it), instead of read
+        back from the output: a graph without memory dependencies for autodiff."""
+        fn, init, reverse = self.loop
+        if reverse:
+            raise NotImplementedError("read back of the elements of a reverse loop")
+        graph = ir.current_graph()
+        carries = [ir.capture(graph, x) for x in init]
+        if carries:
+            carries, _ = scan(i, lambda j, *c: (fn(j, *c)[0], None), carries)
+        _, elem = fn(i, *carries)
+        return _lift_tree(elem)
+
+
+# while tracing for autodiff: Seq elements read back are recomputed (see
+# Seq.recompute)
+_recompute_read_back = False
+
+
+class recompute_read_back:
+    def __enter__(self):
+        global _recompute_read_back
+        self.old, _recompute_read_back = _recompute_read_back, True
+
+    def __exit__(self, *exc):
+        global _recompute_read_back
+        _recompute_read_back = self.old
 
 
 def _lift_tree(value):
@@ -499,8 +542,12 @@ def scan(count, fn, init=(), reverse=False, into=None):
             raise ValueError(
                 f"into={into!r}: the loop does not run over its first dimension"
             )
-        _store_seq(into, otype, (), seq)
+        # (for autodiff the elements read back are recomputed, and only the
+        # values the kernel returns are stored)
+        if not _recompute_read_back:
+            _store_seq(into, otype, (), seq)
         seq.into = (into, otype)
+        seq.loop = (fn, inits, reverse)
     return final, seq
 
 
@@ -821,7 +868,8 @@ def trace(kdef):
             for prefix, seq in seqs:
                 into = getattr(seq, "into", None)
                 if into is not None and into[0] == oname and not prefix:
-                    continue  # stored there already
+                    if not _recompute_read_back:
+                        continue  # stored there already
                 _store_seq(oname, otype, prefix, seq)
     _check_scratch(graph, kdef.outputs)
     return Trace(kdef.name, kdef.inputs, kdef.outputs, graph, out_nodes)

@@ -80,7 +80,6 @@ class _Run:
         self.event, self.dtype, self.sizes = event, dtype, sizes
         self.types = dict(trace.inputs)
         self.otypes = dict(trace.outputs)
-        self.tapes = {}
         # the events a loop with a count that differs per event still runs for
         self.mask = None
 
@@ -155,10 +154,6 @@ class _Run:
                 vals[n.id] = a[0]
             elif n.op == "store":
                 self.store(n, vals, a[0])
-            elif n.op == "tape_store":
-                self.tapes[(*n.attr, int(a[1]))] = a[0]
-            elif n.op == "tape_load":
-                vals[n.id] = self.tapes[(*n.attr, int(a[0]))]
             elif n.op == "scan":
                 vals[n.id] = self.scan(n, a)
             elif n.op == "proj":

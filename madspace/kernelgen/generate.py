@@ -70,7 +70,6 @@ def with_int_grads(bw, kdef, n_stored):
     if inputs == bw.inputs and outputs == bw.outputs:
         return bw
     result = Trace(bw.name, inputs, outputs, bw.graph, bw.out_nodes, bw.float_dtype)
-    result.tapes = getattr(bw, "tapes", 0)
     return result
 
 

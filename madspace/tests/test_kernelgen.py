@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 from kernelgen_cases import (
     EXTRA,
     KERNELS,
@@ -27,6 +28,7 @@ from kernelgen_cases import (
     dsl,
     make_inputs,
     run_madspace,
+    run_madspace_backward,
     run_np,
 )
 
@@ -35,21 +37,34 @@ HERE = Path(__file__).resolve().parent
 # hand-written backward kernels treat these inputs as constants
 STOPPED = {"madnis_softclip": {"q", "norm", "threshold"},
            "madnis_single_channel_variance": {"abs_mean"},
-           "madnis_multi_channel_variance": {"abs_means"},
-           # as in C++, the hand-written backward has no prior gradient (TODO)
-           "softmax_prior": {"prior"}}  # fmt: skip
+           "madnis_multi_channel_variance": {"abs_means"}}  # fmt: skip
+# as in C++, the hand-written backward has no prior gradient (TODO)
+MANUAL_STOPPED = {"softmax_prior": {"prior"}}
+
+
+def _on_shell_beam_inputs(args):
+    """boost_beam projects momenta onto their mass shell: a step off it changes
+    the branch. Massive particles with masses read off keep each step on it."""
+    p = args["p1"].copy()
+    mass = np.random.default_rng(3).uniform(5.0, 50.0, p.shape[:2])
+    p[..., 0] = np.sqrt(mass**2 + (p[..., 1:] ** 2).sum(-1))
+    return {**args, "p1": p, "masses": -np.ones_like(args["masses"])}
+
+
+# inputs of the gradient checks that differ from make_inputs
+GRAD_INPUTS = {"boost_beam": _on_shell_beam_inputs,
+             "boost_beam_inverse": _on_shell_beam_inputs}  # fmt: skip
 # outputs whose gradients the hand-written backward kernels leave out
 MANUAL_NO_GRAD = {"sample_discrete_probs_inverse": {"r"}}
-# loops in loops have no generated gradients yet (not differentiable in madspace)
-NESTED = {"reduce_sum_vector"}
-# gradients that are NaN at the test points: the ETmin cuts take sqrt of the
-# transverse momentum of pa + pb, zero for beams along z
+# inputs at points where the kernel is not differentiable: q that is not
+# positive and q at the knots, where the cubic has kinks
 SINGULAR = {
-    "t_inv_min_max_cut": {"pa", "pb"},
-    "t_inv_value_and_min_max_cut": {"pa", "pb", "p1", "p2"},
-    # q that is not positive and q at the knots, where the cubic has kinks
-    # (not differentiable in madspace)
     "interpolate_alpha_s": {"q"},
+    # massless beams sit on a kink of the bounds in pa^2, pb^2 (one-sided
+    # derivatives differ); along the light cone the gradient is exact
+    "t_inv_min_max_cut": {"pa", "pb"},
+    "t_inv_value_and_min_max_cut": {"pa", "pb"},
+    "interpolate_pdf": {"x", "q"},
 }
 
 
@@ -113,6 +128,65 @@ def test_generated_cpp_matches_handwritten(tmp_path):
         assert_close({output: ref[key]}, {output: ours[key]}, kernel, rtol=1e-12)
 
 
+def _generated_only_backward():
+    """Kernels whose madspace backward is the generated one alone."""
+    commands = {}
+    for doc in yaml.safe_load_all((HERE.parent / "instruction_set.yaml").read_text()):
+        commands.update(doc)
+    return sorted(
+        k for k in KERNELS
+        if isinstance(commands.get(k), dict)
+        and commands[k].get("differentiable") == "generated"
+    )  # fmt: skip
+
+
+# det = s_lab / (2 y_max) inside the window: its gradient cancels to rounding
+# noise, which then sets the scale
+RUNTIME_BACKWARD_RTOL = {"x1x2_to_r_window": 1e-3}
+
+
+@pytest.mark.parametrize("kernel", _generated_only_backward())
+def test_runtime_backward_matches_numpy(kernel):
+    """The generated backward in the madspace runtime against the numpy one."""
+    args = make_inputs(kernel, 500, massless=0.0, extra=())
+    args = GRAD_INPUTS.get(kernel, lambda a: a)(args)
+    trace = REGISTRY[kernel].trace()
+    out = backend_numpy.run(trace, args)
+    rng = np.random.default_rng(5)
+    out_grads = {
+        o: rng.normal(size=np.shape(v)) * (t.dtype == "f")
+        for (o, t), v in zip(trace.outputs, out.values())
+    }
+    ref = backend_numpy.run(
+        autodiff.backward(trace),
+        {**args, **{f"{o}_grad": g for o, g in out_grads.items()}},
+    )
+    ours = run_madspace_backward(kernel, args, out_grads)
+    n = len(next(iter(ours.values())))
+    expected = {k: ref.get(f"{k}_grad", np.zeros_like(g)) for k, g in ours.items()}
+    for name in SINGULAR.get(kernel, ()):
+        if np.shape(args[name])[-1:] == (4,):
+            # massless momenta on a kink: rounding picks the side, the
+            # derivative along the light cone (1, 0, 0, p_z / E) is the same
+            along = args[name][..., 3] / args[name][..., 0]
+            for grads in (ours, expected):
+                grads[name] = grads[name].copy()
+                grads[name][..., 0] += along * grads[name][..., 3]
+                grads[name][..., 3] = 0.0
+    # relative to the largest gradient of the event: components that cancel
+    # analytically are rounding noise of that size, amplified by cancellations
+    # (normalised weights, logs at window edges) where FMA rounds differently
+    flat = [np.abs(np.nan_to_num(e)).reshape(n, -1) for e in expected.values()]
+    scale = np.max(np.concatenate(flat, axis=1), axis=1)
+    for name, grad in ours.items():
+        diff = np.abs(grad - expected[name]).reshape(n, -1)
+        rtol = RUNTIME_BACKWARD_RTOL.get(kernel, 1e-6)
+        bad = ~(diff <= rtol * scale[:, None]) & ~(
+            np.isnan(grad) & np.isnan(expected[name])
+        ).reshape(n, -1)
+        assert not bad.any(), (kernel, name, np.argwhere(bad)[:5])
+
+
 def _generated_backward(trace):
     """The generated backward trace, None where it needs a hand-written one."""
     try:
@@ -138,6 +212,7 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
     if bw is None:
         pytest.skip("no " + ("hand-written" if manual else "generated") + " backward")
     args = make_inputs(kernel, n, massless=0.0, extra=())
+    args = GRAD_INPUTS.get(kernel, lambda a: a)(args)
     rng = np.random.default_rng(7)
     out = backend_numpy.run(trace, args)
     grads_out = {f"{o}_grad": rng.normal(size=v.shape) for o, v in out.items()}
@@ -166,7 +241,10 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
         g = np.abs(grads[f"{name}_grad"]).reshape(n, -1).max(1)
         event_scale = np.maximum(event_scale, g)
     for name, t in batched:
-        if name in STOPPED.get(kernel, ()):
+        stopped = STOPPED.get(kernel, set()) | (
+            MANUAL_STOPPED.get(kernel, set()) if manual else set()
+        )
+        if name in stopped:
             assert f"{name}_grad" not in grads or not grads[f"{name}_grad"].any()
             continue
         if name in SINGULAR.get(kernel, ()):
@@ -174,7 +252,8 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
         a = args[name]
         # relative to the largest component of the event, so that small values
         # (1 - x of a lepton beam) get a step that keeps their sign
-        h = h_rel * np.maximum(np.abs(a).reshape(n, -1).max(1), 1e-30)
+        finite = np.where(np.isfinite(a), np.abs(a), 0.0)
+        h = h_rel * np.maximum(finite.reshape(n, -1).max(1), 1e-30)
         for idx in np.ndindex(*np.shape(a)[1:]):
             sel = (slice(None),) + idx
             up = {k: v.copy() for k, v in args.items()}
@@ -202,8 +281,6 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
 @pytest.mark.parametrize("manual", [False, True])
 @pytest.mark.parametrize("kernel", KERNELS)
 def test_backward_matches_finite_differences(kernel, manual):
-    if kernel in NESTED and not manual:
-        pytest.skip("gradients of nested loops")
     _fd_check(kernel, manual)
 
 
@@ -215,13 +292,12 @@ def _backward_traces(nograd_singles=False):
         kdef = REGISTRY[kernel]
         trace = kdef.trace()
         traces[kernel] = (trace, False)
-        if kernel not in NESTED:
-            singles = [n for n, t in trace.inputs if t.single] if nograd_singles else ()
-            try:
-                bw = autodiff.backward(trace, nograd=singles)
-                traces[f"{kernel}_backward"] = (bw, True)
-            except NotImplementedError:  # needs the hand-written one
-                pass
+        singles = [n for n, t in trace.inputs if t.single] if nograd_singles else ()
+        try:
+            bw = autodiff.backward(trace, nograd=singles)
+            traces[f"{kernel}_backward"] = (bw, True)
+        except NotImplementedError:  # needs the hand-written one
+            pass
         if kdef.backward_fn is not None:
             traces[f"{kernel}_manual"] = (_manual_backward(kdef), True)
     return traces

@@ -874,6 +874,33 @@ def madspace_function(name, args):
     return fb.function()
 
 
+def run_madspace_backward(name, args, output_grads, context=None):
+    """Input grads of the instruction `name` from the madspace backward pass,
+    for the float inputs with a batch dimension."""
+    import torch
+
+    import madspace as ms
+
+    kdef = REGISTRY[name]
+    if context is None:
+        context = ms.Context(ms.cpu_device(), 1)
+    runtime = ms.FunctionRuntime(madspace_function(name, args), context)
+    inputs = tensor_inputs(kdef)
+    grad_inputs = [not t.single and t.dtype == "f" for _, t in inputs]
+    _, local_grads, eval_grad = runtime.call_with_grad(
+        [torch.tensor(args[n]) for n, _ in inputs], grad_inputs
+    )
+    saved = [None if g is None else torch.from_dlpack(g) for g in local_grads]
+    input_grads, _ = runtime.call_backward(
+        [torch.tensor(output_grads[n]) for n, _ in kdef.outputs], saved, eval_grad
+    )
+    return {
+        n: torch.from_dlpack(g).numpy().copy()
+        for (n, _), g, wanted in zip(inputs, input_grads, grad_inputs)
+        if wanted and g is not None
+    }
+
+
 def run_madspace(name, args, context=None, layout=None):
     """layout: a function from a numpy array to the torch tensor to pass,
     default a C-contiguous copy."""

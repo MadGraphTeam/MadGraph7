@@ -569,7 +569,11 @@ def t_cut_bounds_etmin(p_tot, pa, m1_2, m2_2, etmin_1, etmin_2):
     # peeled jet (2): pt floor^2 = etmin_2^2 - m2^2; recoil (1) floor corrected
     # for the system's own pt.
     pt2_floor = etmin_2 * etmin_2 - m2_2
-    d = sqrt(pt_tot2) - sqrt(max(pt2_floor, 0.0))
+    # |pT| without the infinite derivative of sqrt at pT = 0 (beams along z):
+    # same value, derivative 0 there
+    nonzero = pt_tot2 > 0.0
+    pt_tot = where(nonzero, sqrt(where(nonzero, pt_tot2, 1.0)), 0.0)
+    d = pt_tot - sqrt(max(pt2_floor, 0.0))
     et_corr = sqrt(m1_2 + d * d)
     eff_1 = max(etmin_1, where(pt_tot2 < pt2_floor, et_corr, sqrt(max(m1_2, 0.0))))
     eff_2 = max(etmin_2, sqrt(max(m2_2, 0.0)))

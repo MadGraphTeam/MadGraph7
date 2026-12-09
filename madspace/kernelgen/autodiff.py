@@ -4,11 +4,13 @@ The backward kernel recomputes the forward pass from its stored arguments (no
 intermediate values are kept between the passes) and then sweeps the graph in
 reverse. It is itself a `Trace`, so every backend can emit it.
 
-A loop (scan) is differentiated with a loop in the other direction. The forward
-loop of the backward kernel stores its carried values per iteration (a tape);
-the reverse loop reads them back, recomputes the body of that iteration and
-sweeps it in reverse. Its carried values are the adjoints of the forward
-carries and the accumulated adjoints of the outer values the body uses.
+A loop (scan) is differentiated with a loop in the other direction. Each of
+its iterations recomputes the carried values of the forward loop at that
+iteration with a forward loop over the iterations before it (quadratic in the
+loop length, but nothing is kept between the passes, and nested loops work the
+same way), recomputes the body and sweeps it in reverse. Its carried values are
+the adjoints of the forward carries and the accumulated adjoints of the outer
+values the body uses.
 """
 
 from . import dsl, ir
@@ -110,9 +112,9 @@ class _Backward:
         self.stored_out_nodes = stored_out_nodes
         self.inputs = {n for n, _ in trace.inputs}
         self.otypes = dict(trace.outputs)
-        self.tape_of = {}  # forward scan -> tape id
-        self.n_tapes = 0
-        self._carry_needs = {}  # carry param id -> needs
+        self._carry_needs = (
+            {}
+        )  # id(carry param) -> needs (node ids repeat across bodies)
         self.body_needs = {}  # id(body) -> needs of its nodes
         self.scan_active = {}  # id(scan node) -> whether it needs gradients
 
@@ -139,7 +141,7 @@ class _Backward:
                     outer = list(graph.free.values())[k][0]
                     needs[n.id] = outer_needs[outer.id]
                 else:
-                    needs[n.id] = n.dtype in FLOATS and self._carry_needs[n.id]
+                    needs[n.id] = n.dtype in FLOATS and self._carry_needs[id(n)]
             elif n.op == "scan":
                 needs[n.id] = self.scan_active[id(n)] = self.scan_needs(n, needs)
             elif n.op == "proj":
@@ -161,15 +163,15 @@ class _Backward:
         if key in cache:
             return cache[key]
         for k, c in enumerate(body.carries):
-            self._carry_needs[c.id] = (
+            self._carry_needs[id(c)] = (
                 c.dtype in FLOATS and outer_needs[node.args[1 + k].id]
             )
         while True:
             needs = self.needs(body.graph, outer_needs)
             changed = False
             for c, new in zip(body.carries, body.new_carries):
-                if c.dtype in FLOATS and needs[new.id] and not self._carry_needs[c.id]:
-                    self._carry_needs[c.id] = changed = True
+                if c.dtype in FLOATS and needs[new.id] and not self._carry_needs[id(c)]:
+                    self._carry_needs[id(c)] = changed = True
             if not changed:
                 break
         self.body_needs[id(body)] = needs
@@ -180,7 +182,7 @@ class _Backward:
 
     def replay(self, nodes, remap, top=False):
         """Recompute forward nodes in the current graph; stores of forward
-        outputs are dropped, loops with gradients store a tape."""
+        outputs are dropped."""
         for n in nodes:
             if n.id in remap:
                 continue
@@ -192,19 +194,16 @@ class _Backward:
             elif n.op == "store":
                 continue
             elif n.op == "scan":
-                tape = None
-                if self.scan_active.get(id(n)):
-                    if not top:
-                        raise NotImplementedError("gradients of nested loops")
-                    tape = self.tape_of[n] = self.n_tapes
-                    self.n_tapes += 1
-                remap[n.id] = self.clone_scan(n, remap, tape)
+                remap[n.id] = self.clone_scan(n, remap)
             else:
                 remap[n.id] = emit(
                     n.op, *[remap[a.id] for a in n.args], attr=n.attr, dtype=n.dtype
                 )
 
-    def clone_scan(self, node, remap, tape):
+    def clone_scan(self, node, remap, count=None, offset=None):
+        """The forward loop in the current graph, without its stores. With count
+        and offset (values of the current graph): only the iterations offset to
+        offset + count - 1, from the initial carries."""
         body = node.attr
         outer = ir.current_graph()
         graph = ir.Graph(parent=outer)
@@ -214,22 +213,38 @@ class _Backward:
                 graph.add(ir.Node("param", (), c.dtype, ("carry", k)))
                 for k, c in enumerate(body.carries)
             ]
-            m = {body.index.id: index}
+            shifted = index if offset is None else index + ir.capture(graph, offset)
+            m = {body.index.id: shifted}
             m.update({c.id: new for c, new in zip(body.carries, carries)})
             for outer_node, param in body.graph.free.values():
                 m[param.id] = ir.capture(graph, remap[outer_node.id])
             self.replay(body.graph.nodes, m)
-            if tape is not None:
-                for k, c in enumerate(carries):
-                    emit("tape_store", c, index, attr=(tape, k), dtype="v")
             new = [ir.capture(graph, m[c.id]) for c in body.new_carries]
         info = Body(graph, index, carries, new, body.reverse)
-        args = [remap[a.id] for a in node.args[: 1 + len(carries)]]
+        args = [ir.capture(outer, remap[a.id]) for a in node.args[: 1 + len(carries)]]
+        if count is not None:
+            args[0] = count
         free = [o for o, _ in graph.free.values()]
         scan = emit("scan", *args, *free, attr=info, dtype="t")
         if graph.effects:
             outer.effects.append(scan)
         return scan
+
+    def carries_at(self, node, remap, index):
+        """The carries of a forward loop at the start of its iteration `index`,
+        recomputed by a loop over the iterations before it (after it, for a
+        reverse loop): quadratic in the loop length, but no loop state to keep
+        between the forward and the backward kernel."""
+        body = node.attr
+        if body.reverse:
+            count = ir.capture(ir.current_graph(), remap[node.args[0].id])
+            prefix = self.clone_scan(node, remap, count - index - 1, index + 1)
+        else:
+            prefix = self.clone_scan(node, remap, index)
+        return [
+            emit("proj", prefix, attr=k, dtype=c.dtype)
+            for k, c in enumerate(body.carries)
+        ]
 
     # ---------------------------------------------------------- sweep
 
@@ -295,7 +310,6 @@ class _Backward:
     def backward_scan(self, node, remap, needs, scan_adj, accumulate):
         body = node.attr
         body_needs = self.body_needs[id(body)]
-        tape = self.tape_of[node]
         count = remap[node.args[0].id]
         carries = self.active_carries(node, scan_adj)
         free = list(body.graph.free.values())
@@ -313,8 +327,8 @@ class _Backward:
                 for k, dt in enumerate(ctypes + ftypes)
             ]
             m = {body.index.id: index}
-            for k, c in enumerate(body.carries):
-                m[c.id] = emit("tape_load", index, attr=(tape, k), dtype=c.dtype)
+            for c, value in zip(body.carries, self.carries_at(node, remap, index)):
+                m[c.id] = value
             for outer_node, param in free:
                 m[param.id] = ir.capture(graph, remap[outer_node.id])
             self.replay(body.graph.nodes, m)
@@ -357,35 +371,11 @@ class _Backward:
             accumulate(free[mm][0], g)
 
 
-def _live_nodes(graph, roots):
-    """Live nodes of a graph and of the bodies of its live loops."""
-    live = ir.topo_live(roots)
+def _all_nodes(graph):
     for n in graph.nodes:
-        if n.id in live:
-            yield n
-            if n.op == "scan":
-                body = n.attr
-                yield from _live_nodes(
-                    body.graph, list(body.new_carries) + body.graph.effects
-                )
-
-
-def _prune_tapes(graph, roots):
-    """Drops the tape stores of carries the reverse loops do not read; a forward
-    loop left without effects or used results is then removed as dead."""
-    while True:
-        nodes = list(_live_nodes(graph, roots))
-        read = {n.attr for n in nodes if n.op == "tape_load"}
-        dead = [n for n in nodes if n.op == "tape_store" and n.attr not in read]
-        if not dead:
-            return
-        for st in dead:
-            ir.drop_effect(st.graph, st)
-        # loops whose body lost its effects
-        for n in nodes:
-            if n.op == "scan" and not n.attr.graph.effects:
-                ir.drop_effect(n.graph, n)
-        roots = [r for r in roots if r.op != "scan" or ir.has_effect(r.graph, r)]
+        yield n
+        if n.op == "scan":
+            yield from _all_nodes(n.attr.graph)
 
 
 def _loads(body):
@@ -408,6 +398,14 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
     `<output>_grad` per output; results: `<input>_grad` per float input, to be
     accumulated into. A stored output is loaded instead of recomputed. Input
     grads that are identically zero are left out of `out_nodes`."""
+    outputs = {n for n, _ in trace.outputs}
+    if any(n.op == "load" and n.attr[0] in outputs for n in _all_nodes(trace.graph)):
+        # loops that read back what earlier loops wrote to an output: trace
+        # again with those elements recomputed
+        kdef = getattr(trace, "kdef", None)
+        if kdef is None:
+            raise NotImplementedError(f"{trace.name}: an output read back")
+        trace = kdef.trace_for_autodiff()
     if stored_inputs is None:
         stored_inputs = [n for n, _ in trace.inputs]
     in_types = dict(trace.inputs)
@@ -448,8 +446,6 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
             adj[node.id] = adj[node.id] + g if node.id in adj else g
         out_nodes = ctx.sweep(trace.nodes, remap, needs, adj, top=True)
 
-    _prune_tapes(graph, list(out_nodes.values()) + graph.effects)
-
     # every load that survives must be an argument of the backward kernel
     available = {n for n, _ in bw_inputs}
     live = ir.topo_live(list(out_nodes.values()) + graph.effects)
@@ -467,7 +463,6 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
         f"{trace.name}_backward", bw_inputs, bw_outputs, graph, out_nodes,
         getattr(trace, "float_dtype", "f"),
     )  # fmt: skip
-    bw.tapes = ctx.n_tapes
     return bw
 
 
