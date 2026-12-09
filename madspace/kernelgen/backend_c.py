@@ -19,19 +19,62 @@ _INFIX = {
 
 
 class Target:
-    """Type names and memory access for one kind of generated function."""
+    """Type names and memory access for one kind of generated function. With
+    `intrinsics` the vector code is written with those directly instead of the
+    FVec wrappers; `lanes` is then the vector length."""
 
-    def __init__(self, name, ftype, btype, itype, vector=False, cuda=False):
+    def __init__(
+        self, name, ftype, btype, itype, vector=False, cuda=False, intrinsics=None,
+        lanes=None,
+    ):  # fmt: skip
         self.name, self.ftype, self.btype, self.itype = name, ftype, btype, itype
         self.vector, self.cuda = vector, cuda
+        self.intrinsics, self.lanes = intrinsics, lanes
         self.scalar_ftype = "float" if ftype in ("float", "FVec32") else "double"
 
     def type_of(self, dtype):
         return {"f": self.ftype, "b": self.btype, "i": self.itype}[dtype]
 
 
+# NEON intrinsics for float64x2_t; masks are uint64x2_t
+_NOT_U64 = "vreinterpretq_u64_u32(vmvnq_u32(vreinterpretq_u32_u64({0})))"
+NEON_OPS = {
+    "add": "vaddq_f64({0}, {1})",
+    "sub": "vsubq_f64({0}, {1})",
+    "mul": "vmulq_f64({0}, {1})",
+    "div": "vdivq_f64({0}, {1})",
+    "neg": "vnegq_f64({0})",
+    "fma": "vfmaq_f64({2}, {0}, {1})",
+    "lt": "vcltq_f64({0}, {1})",
+    "le": "vcleq_f64({0}, {1})",
+    "eq": "vceqq_f64({0}, {1})",
+    "ne": _NOT_U64.format("vceqq_f64({0}, {1})"),
+    "and": "vandq_u64({0}, {1})",
+    "or": "vorrq_u64({0}, {1})",
+    "not": _NOT_U64,
+    "isnan": _NOT_U64.format("vceqq_f64({0}, {0})"),
+    # C++ semantics a > b ? a : b, as the FVec max and min
+    "max": "vbslq_f64(vcgtq_f64({0}, {1}), {0}, {1})",
+    "min": "vbslq_f64(vcltq_f64({0}, {1}), {0}, {1})",
+    "fabs": "vabsq_f64({0})",
+    "sqrt": "vsqrtq_f64({0})",
+    "where_f": "vbslq_f64({0}, {1}, {2})",
+    "where_b": "vbslq_u64({0}, {1}, {2})",
+    "load": "vld1q_f64({0})",
+    "load_single": "vld1q_dup_f64({0})",
+    "store": "vst1q_f64({0}, {1})",
+    "const_f": "vdupq_n_f64({0})",
+    "const_b": "vdupq_n_u64({0} ? ~0ULL : 0ULL)",
+    # transcendental functions, see src/cpu/kernelgen_neon.hpp
+    "math": "kg_neon::{op}({args})",
+}
+
 SCALAR = Target("scalar", "double", "bool", "me_int_t")
 SIMD = Target("simd", "FVec", "BVec", "IVec", vector=True)
+NEON = Target(
+    "neon", "float64x2_t", "uint64x2_t", "int64x2_t", vector=True,
+    intrinsics=NEON_OPS, lanes=2,
+)  # fmt: skip
 CUDA = Target("cuda", "double", "bool", "me_int_t", cuda=True)
 
 
@@ -77,9 +120,28 @@ class _Emitter:
         t = self.target
         if not t.vector:
             return self.address(name, idx)
+        if t.intrinsics:
+            if node.dtype != "f":
+                raise NotImplementedError("integer loads with intrinsics")
+            key = "load_single" if self.arg_types[name].single else "load"
+            return t.intrinsics[key].format(self.address(name, idx))
         vtype = t.type_of(node.dtype)
         func = "vload_broadcast" if self.arg_types[name].single else "vload"
         return f"{func}(VecTag<{vtype}>{{}}, {self.address(name, idx)})"
+
+    def intrinsic_expr(self, node, a):
+        ops = self.target.intrinsics
+        op = node.op
+        if op == "const":
+            key = "const_b" if node.dtype == "b" else "const_f"
+            return ops[key].format(_literal(node.attr, node.dtype, self.target))
+        if op == "where":
+            return ops["where_b" if node.dtype == "b" else "where_f"].format(*a)
+        if op in ops:
+            return ops[op].format(*a)
+        if op in ir.MATH_FUNCS:
+            return ops["math"].format(op=op, args=", ".join(a))
+        raise NotImplementedError(op)
 
     def expr(self, node, v):
         t = self.target
@@ -87,6 +149,8 @@ class _Emitter:
         op = node.op
         if op == "load":
             return self.load(node)
+        if t.intrinsics and op != "stop_grad":
+            return self.intrinsic_expr(node, a)
         if op == "const":
             return _literal(node.attr, node.dtype, t)
         if op == "stop_grad":
@@ -171,7 +235,12 @@ class _Emitter:
         for (oname, idx), node in trace.out_nodes.items():
             value = v[node.id]
             addr = self.address(oname, idx)
-            if t.vector:
+            if t.intrinsics:
+                ops = t.intrinsics
+                if self.accumulate:
+                    value = ops["add"].format(ops["load"].format(addr), value)
+                stores.append(ops["store"].format(addr, value) + ";")
+            elif t.vector:
                 if self.accumulate:
                     vtype = t.type_of(node.dtype)
                     value = f"vload(VecTag<{vtype}>{{}}, {addr}) + {value}"
@@ -187,7 +256,7 @@ class _Emitter:
             lines += [ind + s for s in body + stores]
             lines.append("}")
             return "\n".join(lines)
-        step = f"{t.ftype}::lanes" if t.vector else "1"
+        step = str(t.lanes) if t.lanes else f"{t.ftype}::lanes" if t.vector else "1"
         cond = f"b + {step} <= end" if t.vector else "b < end"
         lines.append(f"{ind}std::size_t b = begin;")
         lines.append(f"{ind}for (; {cond}; b += {step}) {{")

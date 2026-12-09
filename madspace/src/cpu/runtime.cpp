@@ -132,6 +132,9 @@ using namespace madspace::kernels;
 #endif
 
 // kernels generated from kernelgen/, see kernelgen.hpp
+#ifdef USE_SIMD_NEON
+#include "kernelgen_neon.hpp"
+#endif
 #include "kernelgen_kernels.inc"
 
 namespace {

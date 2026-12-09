@@ -549,6 +549,7 @@ foreach(
         ${MADSPACE_GENERATED_DIR}/cpu/kernel_checks.inc
         ${MADSPACE_GENERATED_DIR}/cpu/kernelgen_kernels.inc
         src/cpu/kernelgen.hpp
+        src/cpu/kernelgen_neon.hpp
         src/cpu/tensor.hpp
         src/cpu/simd.hpp
         src/cpu/simd_arm.hpp
