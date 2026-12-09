@@ -65,6 +65,10 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
         if r2.dtype == np.float32 or x2.dtype == np.float32:
             # a few ulp: float32 math functions of numpy and libm differ
             tol = builtins.max(tol, 4 * float(np.finfo(np.float32).eps))
+        if kernel.startswith("fast_rambo"):
+            # a chain of n - 1 boosts: the hand-written scalar and NEON kernels
+            # already differ by ~7e-13 of the largest momentum
+            tol = rtol * 10
         if kernel.startswith("softmax") and name.endswith("_grad"):
             # output * (grad - sum) cancels to ~1e-4 of its terms, which are
             # ~1: rounding of the terms, fused or not, relative to the result

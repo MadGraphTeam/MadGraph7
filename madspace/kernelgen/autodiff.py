@@ -86,7 +86,15 @@ def _vjp(op, g, y, args, need):
     raise NotImplementedError(f"no derivative for {op}")
 
 
-NON_DIFF = {"const", "load", "stop_grad", "size", "index", "itof"} | ir.BOOL_OPS
+NON_DIFF = {
+    "const",
+    "load",
+    "stop_grad",
+    "size",
+    "index",
+    "itof",
+    "table",
+} | ir.BOOL_OPS
 
 
 def _shift(spec, by):
@@ -415,6 +423,16 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
                     "load", attr=(f"{oname}_grad", idx), dtype=out_types[oname].dtype
                 )
                 adj[node.id] = adj[node.id] + g if node.id in adj else g
+        # stores outside loops, at run-time indices (concat)
+        for st in trace.graph.effects:
+            if st.op != "store" or not needs[st.args[0].id]:
+                continue
+            oname, spec, _ = st.attr
+            dyn = [remap[a.id] for a in st.args[1:]]
+            attr = (f"{oname}_grad", _shift(spec, -1))
+            g = emit("load", *dyn, attr=attr, dtype=out_types[oname].dtype)
+            node = st.args[0]
+            adj[node.id] = adj[node.id] + g if node.id in adj else g
         out_nodes = ctx.sweep(trace.nodes, remap, needs, adj, top=True)
 
     _prune_tapes(graph, list(out_nodes.values()) + graph.effects)

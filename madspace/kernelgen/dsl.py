@@ -157,6 +157,18 @@ max = _binary("max", lambda a, b: a if a > b else b)
 min = _binary("min", lambda a, b: a if a < b else b)
 
 
+def table(values, index):
+    """values[index] for a constant list of floats and an integer index that is
+    the same for all events of a batch in vector code (it may depend on loop
+    indices and sizes)."""
+    values = tuple(float(v) for v in values)
+    if not is_node(index):
+        return values[index]
+    if index.op == "const":
+        return ir.const(values[index.attr], ir.float_dtype())
+    return emit("table", index, attr=values, dtype=ir.float_dtype())
+
+
 def isnan(x):
     return emit("isnan", x) if is_node(x) else math.isnan(x)
 
@@ -386,6 +398,10 @@ class Seq:
     def __init__(self, scan_node, elem, dim, into=None):
         self.scan_node, self.elem, self.dim, self.into = scan_node, elem, dim, into
 
+    def part(self, k):
+        """The elements of entry k of a loop that produces tuples of values."""
+        return Seq(self.scan_node, self.elem[k], self.dim)
+
     def __getitem__(self, i):
         if self.into is None:
             raise TypeError(
@@ -483,15 +499,36 @@ def generate(count, fn):
 
 
 class Concat:
-    """An output dimension of run-time size filled by fixed entries followed by
-    the elements of a loop, each a list of `width` entries: concat(x1, x2, seq)
-    for an output F[3n+2] from a loop over n with elements of three values."""
+    """An output dimension of run-time size assembled from parts, in order:
+    single entries and the elements of loops (Seq). In the last dimension of an
+    output a loop element that is a list fills len(list) entries; elsewhere
+    every element fills one. concat(x1, x2, seq) is an output F[3n+2] from a
+    loop over n with elements of three values."""
 
     def __init__(self, parts):
-        *self.head, self.seq = parts
-        if not isinstance(self.seq, Seq) or any(isinstance(h, Seq) for h in self.head):
-            raise TypeError("concat: fixed entries followed by one loop")
-        self.width = len(self.seq.elem) if isinstance(self.seq.elem, list) else 1
+        self.parts = list(parts)
+        if not any(isinstance(p, Seq) for p in self.parts):
+            raise TypeError("concat: needs at least one loop")
+
+    def width(self, seq, last):
+        return len(seq.elem) if last and isinstance(seq.elem, list) else 1
+
+    def size(self, last):
+        """The size as (dimension name, scale, offset)."""
+        scale, offset, name = 0, 0, None
+        for p in self.parts:
+            if not isinstance(p, Seq):
+                offset += 1
+                continue
+            if p.dim is None:
+                raise ValueError("concat: a loop over a Dim is needed")
+            if name not in (None, p.dim.name):
+                raise ValueError("concat: loops over different dimensions")
+            name = p.dim.name
+            w = self.width(p, last)
+            scale += w * p.dim.scale
+            offset += w * p.dim.offset
+        return name, scale, offset
 
 
 def concat(*parts):
@@ -507,18 +544,10 @@ def flatten_value(value, arg_type, name):
         depth = len(prefix)
         if depth < len(arg_type.shape) and isinstance(arg_type.shape[depth], Dim):
             if isinstance(v, Concat):
-                if depth != len(arg_type.shape) - 1:
-                    raise TypeError(f"output {name}: concat only in the last dimension")
-                d, k, w = arg_type.shape[depth], len(v.head), v.width
-                sd = v.seq.dim
-                if sd is None or (d.name, d.scale, d.offset) != (
-                    sd.name,
-                    w * sd.scale,
-                    k + w * sd.offset,
-                ):
+                d = arg_type.shape[depth]
+                last = depth == len(arg_type.shape) - 1
+                if v.size(last) != (d.name, d.scale, d.offset):
                     raise ValueError(f"output {name}: concat does not fill {d}")
-                for i, x in enumerate(v.head):
-                    rec(x, prefix + (i,))
                 seqs.append((prefix, v))
                 return
             if not isinstance(v, Seq):
@@ -550,15 +579,7 @@ def flatten_value(value, arg_type, name):
 def _store_seq(name, arg_type, prefix, seq, mode="set"):
     """Stores of the loop elements into the output, in the loop body."""
     if isinstance(seq, Concat):
-        # element i, entry k at offset + width * i + k
-        body = seq.seq.scan_node.attr
-        elems = seq.seq.elem if isinstance(seq.seq.elem, list) else [seq.seq.elem]
-        with ir.tracing(body.graph):
-            for k, v in enumerate(elems):
-                index = body.index * seq.width + (len(seq.head) + k)
-                spec, dyn = index_spec(prefix + (index,), first_arg=1)
-                emit("store", v, *dyn, attr=(name, spec, mode), dtype="v")
-        ir.add_effect(seq.seq.scan_node.graph, seq.seq.scan_node)
+        _store_concat(name, arg_type, prefix, seq, mode)
         return
     body = seq.scan_node.attr
     rest = arg_type.shape[len(prefix) + 1 :]
@@ -580,6 +601,51 @@ def _store_seq(name, arg_type, prefix, seq, mode="set"):
     with ir.tracing(body.graph):
         rec(seq.elem, ())
     ir.add_effect(seq.scan_node.graph, seq.scan_node)
+
+
+def _store_concat(name, arg_type, prefix, cat, mode):
+    """Stores of the parts of a concat: a single entry at its offset, entry k of
+    element i of a loop with width w at offset + w i + k."""
+    rest = arg_type.shape[len(prefix) + 1 :]
+    last = not rest
+    graph = ir.current_graph()
+
+    def store(v, index, tail=()):
+        if len(tail) < len(rest):
+            if len(v) != rest[len(tail)]:
+                raise ValueError(f"output {name}: wrong element size")
+            for k, x in enumerate(v):
+                store(x, index, tail + (k,))
+            return
+        spec, dyn = index_spec(prefix + (index,) + tail, first_arg=1)
+        emit("store", v, *dyn, attr=(name, spec, mode), dtype="v")
+
+    # the offset of a part: single entries before it, and (Dim, width) of the
+    # loops before it, built in the graph that uses it (loop bodies may not
+    # use values of the enclosing graph they did not capture when traced)
+    singles, loops = 0, []
+
+    def offset():
+        o = singles
+        for dim, w in loops:
+            o = dim.value() * w + o
+        return o
+
+    for part in cat.parts:
+        if not isinstance(part, Seq):
+            store(part, offset())
+            singles += 1
+            continue
+        w = cat.width(part, last)
+        body = part.scan_node.attr
+        with ir.tracing(body.graph):
+            elems = part.elem if w > 1 else [part.elem]
+            start = offset()
+            for k, v in enumerate(elems):
+                store(v, body.index * w + start + k)
+        if not ir.has_effect(part.scan_node.graph, part.scan_node):
+            ir.add_effect(part.scan_node.graph, part.scan_node)
+        loops.append((part.dim, w))
 
 
 def _check_scratch(graph, outputs):

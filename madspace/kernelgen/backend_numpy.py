@@ -91,6 +91,8 @@ class _Run:
                 vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
             elif n.op == "cvt":
                 vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
+            elif n.op == "table":
+                vals[n.id] = np.asarray(n.attr, dtype=NP_TYPES[n.dtype])[a[0]]
             elif n.op == "stop_grad":
                 vals[n.id] = a[0]
             elif n.op == "store":

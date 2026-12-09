@@ -357,6 +357,7 @@ class _Emitter:
         self.need_bcast = set()
         self.tapes = {}  # (tape, slot) -> dtype
         self.dims = set()
+        self.tables = {}  # (values, dtype) -> array name
 
     # ------------------------------------------------------------ analysis
 
@@ -392,6 +393,8 @@ class _Emitter:
                 u[id(n)] = all(u[id(a)] for a in n.args)
             if n.op == "size":
                 self.dims.add(n.attr)
+            elif n.op == "table":
+                self.tables.setdefault((n.attr, n.dtype), f"kg_table{len(self.tables)}")
             elif n.op == "tape_store":
                 if not self.allow_tapes:
                     raise NotImplementedError(
@@ -542,6 +545,8 @@ class _Emitter:
             return a[0]
         if op in ("itof", "cvt"):
             return f"static_cast<{scalar_type(n.dtype)}>({a[0]})"
+        if op == "table":
+            return f"{self.tables[(n.attr, n.dtype)]}[{a[0]}]"
         if op in _SCALAR_INFIX:
             return f"{a[0]} {_SCALAR_INFIX[op]} {a[1]}"
         if op == "not":
@@ -583,6 +588,8 @@ class _Emitter:
             return ops["where_" + n.dtype].format(*a)
         if op == "cvt":
             raise NotImplementedError("conversions in vector code")
+        if op == "table":
+            raise NotImplementedError("table lookups that differ between events")
         if op == "itof":
             if "itof" not in ops:
                 raise NotImplementedError(f"itof on {self.target.name}")
@@ -750,6 +757,12 @@ class _Emitter:
                 )
         for dim in sorted(self.dims):
             lines.append(ind + self.dim_size(dim))
+        for (values, dtype), tname in self.tables.items():
+            lit = ", ".join(
+                _literal(v, dtype, SCALAR if not t.cuda else t) for v in values
+            )
+            qual = "const" if t.cuda else "static constexpr"
+            lines.append(f"{ind}{qual} {scalar_type(dtype)} {tname}[] = {{{lit}}};")
         for (tape, slot), dtype in sorted(self.tapes.items(), key=str):
             if t.cuda:
                 raise NotImplementedError("loop tapes in CUDA kernels")

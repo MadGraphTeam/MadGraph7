@@ -260,12 +260,77 @@ def _event_inputs(name, n, rng, massless):
     return dict(momenta=momenta)
 
 
+RAMBO = {
+    "fast_rambo_massless", "fast_rambo_massless_inverse", "fast_rambo_massless_com",
+    "fast_rambo_massive", "fast_rambo_massive_inverse", "fast_rambo_massive_com",
+}  # fmt: skip
+CHILI = {"chili_forward", "chili_inverse"}
+
+
+def _rambo_inputs(name, n, rng, massless):
+    k = N_PART
+    r = rng.uniform(1e-6, 1.0 - 1e-6, (n, 3 * k - 4))
+    e_cm = rng.uniform(100.0, 3000.0, n)
+    masses = rng.uniform(0.0, 1.0, (n, k)) * e_cm[:, None] / (2 * k)
+    masses[rng.random((n, k)) < massless] = 0.0
+    p3 = rng.normal(size=(n, 3)) * e_cm[:, None] * 0.5
+    p0 = np.concatenate([np.sqrt(e_cm**2 + (p3**2).sum(1))[:, None], p3], 1)
+    base = name.removesuffix("_inverse")
+    args = dict(r=r, e_cm=e_cm)
+    if "massive" in base:
+        args["masses"] = masses
+    if not name.endswith("_inverse"):
+        if not base.endswith("_com"):
+            args["p0"] = p0
+        return args
+    args["p0"] = p0
+    p_out = run_np(base, args)["p_out"]
+    out = dict(p_out=p_out, e_cm=e_cm)
+    if "massive" in base:
+        out["masses"] = masses
+    return out
+
+
+def _chili_inputs(name, n, rng, massless):
+    k = N_PART - 2
+    e_cm = rng.uniform(500.0, 13000.0, n)
+    m_out = rng.uniform(0.0, 100.0, (n, k))
+    m_out[rng.random((n, k)) < massless] = 0.0
+    pt_min = np.array([20.0, 0.0, 10.0, 0.0])[:k]
+    y_max = np.array([5.0, 1e3, 2.5, 4.0])[:k]
+    args = dict(r=rng.uniform(1e-6, 1.0 - 1e-6, (n, 3 * k - 2)), e_cm=e_cm,
+                m_out=m_out, pt_min=pt_min, y_max=y_max)  # fmt: skip
+    # without the points where the last particle's rapidity range is empty
+    # (NaN momenta, in C++ alike), so that gradients can be compared
+    p_ext = run_np("chili_forward", args)["p_ext"]
+    ok = np.isfinite(p_ext).all((1, 2))
+    p_ext = p_ext[ok]
+    args = {
+        key: v[ok] if key in ("r", "e_cm", "m_out") else v for key, v in args.items()
+    }
+    if len(p_ext) < n:
+        more = _chili_inputs(name, n - len(p_ext), rng, massless)
+        if name == "chili_forward":
+            return {key: v if key in ("pt_min", "y_max") else np.concatenate([v, more[key]])
+                    for key, v in args.items()}  # fmt: skip
+        p_ext = np.concatenate([p_ext, more["p_ext"]])
+        for key in ("e_cm", "m_out"):
+            args[key] = np.concatenate([args[key], more[key]])
+    if name == "chili_forward":
+        return args
+    return dict(p_ext=p_ext, e_cm=e_cm, m_out=m_out, pt_min=pt_min, y_max=y_max)
+
+
 def _make_inputs(name, n, seed, massless, extra):
     rng = np.random.default_rng(seed)
     base = base_name(name)
     shape = (n,) + tuple(extra)
     if name in EVENTS:
         return _event_inputs(name, n, rng, massless)
+    if name in RAMBO:
+        return _rambo_inputs(name, n, rng, massless)
+    if name in CHILI:
+        return _chili_inputs(name, n, rng, massless)
     if base in ACTIVATIONS:
         # both sides of the kinks, and beyond the softplus threshold of 20; gelu
         # closer to 0, where 1 + erf does not cancel to rounding noise
