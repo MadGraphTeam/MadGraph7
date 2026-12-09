@@ -25,6 +25,14 @@ struct KgArg {
 inline double where(bool c, double a, double b) { return c ? a : b; }
 inline double max(double a, double b) { return a > b ? a : b; }
 inline double min(double a, double b) { return a < b ? a : b; }
+// fused multiply-add where the hardware has it, as the vector kernels
+inline double kg_fma(double a, double b, double c) {
+#if defined(__FMA__) || defined(__aarch64__)
+    return std::fma(a, b, c);
+#else
+    return a * b + c;
+#endif
+}
 using std::acos; using std::asinh; using std::atan; using std::atan2;
 using std::atanh; using std::cos; using std::cosh; using std::erf; using std::exp;
 using std::expm1; using std::fabs; using std::log; using std::log1p; using std::pow;
@@ -45,10 +53,12 @@ class KgArg(ctypes.Structure):
 class Library:
     """traces: {function name: (trace, accumulate)}."""
 
-    def __init__(self, traces, flags=("-O3",), cache_dir=None):
+    def __init__(self, traces, flags=("-O3",), cache_dir=None, fma=False):
         src = [_PRELUDE]
         for fname, (trace, accumulate) in traces.items():
-            body = backend_c.emit_function(trace, backend_c.SCALAR, fname, accumulate)
+            body = backend_c.emit_function(
+                trace, backend_c.SCALAR, fname, accumulate, fma=fma
+            )
             src.append('extern "C" ' + body.replace("[[maybe_unused]] static ", ""))
         source = "\n".join(src)
         digest = hashlib.sha1((source + " ".join(flags)).encode()).hexdigest()[:16]
@@ -137,6 +147,7 @@ static std::uint64_t read_u64() {
 }
 int main() {
     std::uint64_t index = read_u64(), batch = read_u64(), n_args = read_u64();
+    std::uint64_t use_vector = read_u64();
     std::vector<KgArg> args(n_args);
     std::vector<std::vector<double>> data(n_args);
     for (std::uint64_t i = 0; i < n_args; ++i) {
@@ -149,7 +160,7 @@ int main() {
         }
         args[i].data = data[i].data();
     }
-    std::size_t b = kg_table[index].vector(args.data(), 0, batch);
+    std::size_t b = use_vector ? kg_table[index].vector(args.data(), 0, batch) : 0;
     std::fwrite(&b, 8, 1, stdout);
     kg_table[index].scalar(args.data(), b, batch);
     for (auto& d : data) std::fwrite(d.data(), 8, d.size(), stdout);
@@ -176,7 +187,7 @@ class VectorExecutable:
 
     traces: {function name: (trace, accumulate)}."""
 
-    def __init__(self, traces, target, flags=("-O2",), cache_dir=None):
+    def __init__(self, traces, target, flags=("-O2",), cache_dir=None, fma=False):
         vec = {t.name: t for _, t in backend_c.VECTOR_TARGETS}[target]
         header = Path(__file__).resolve().parent.parent / "src" / "cpu"
         src = [_PRELUDE, "#include <cstdlib>", _ENTRY]
@@ -185,9 +196,13 @@ class VectorExecutable:
         names = list(traces)
         for fname, (trace, accumulate) in traces.items():
             src.append(
-                backend_c.emit_function(trace, backend_c.SCALAR, fname, accumulate)
+                backend_c.emit_function(
+                    trace, backend_c.SCALAR, fname, accumulate, fma=fma
+                )
             )
-            src.append(backend_c.emit_function(trace, vec, f"{fname}_vec", accumulate))
+            src.append(
+                backend_c.emit_function(trace, vec, f"{fname}_vec", accumulate, fma=fma)
+            )
         table = ", ".join(f"{{{n}_vec, {n}}}" for n in names)
         src.append(f"static const KgEntry kg_table[] = {{{table}}};")
         src.append(_MAIN)
@@ -206,9 +221,9 @@ class VectorExecutable:
             )
         self.traces, self.index = traces, {n: i for i, n in enumerate(names)}
 
-    def call(self, fname, args, accumulate=None):
+    def call(self, fname, args, accumulate=None, vector=True):
         """Like Library.call; returns the outputs and the number of entries the
-        vector function processed."""
+        vector function processed. Without vector, all go to the scalar one."""
         trace, _ = self.traces[fname]
         batch = max(len(args[n]) for n, t in trace.inputs if not t.single and n in args)
         arrays = []
@@ -220,7 +235,8 @@ class VectorExecutable:
             else:
                 arr = np.zeros(t.shape if t.single else (batch,) + t.shape)
             arrays.append((arr, t))
-        blob = [np.array([self.index[fname], batch, len(arrays)], dtype=np.uint64)]
+        head = [self.index[fname], batch, len(arrays), int(vector)]
+        blob = [np.array(head, dtype=np.uint64)]
         layouts = []
         for arr, t in arrays:
             if t.single:

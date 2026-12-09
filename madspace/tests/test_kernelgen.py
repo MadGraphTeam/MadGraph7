@@ -157,10 +157,12 @@ def test_standalone_cpp_matches_numpy(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("c++") is None, reason="needs a C++ compiler")
+@pytest.mark.parametrize("fma", [False, True])
 @pytest.mark.parametrize("target", ["neon", "avx2", "avx512y", "avx512"])
-def test_vector_intrinsics_match_numpy(target, tmp_path):
-    """Vector kernels with intrinsics, libm on each lane. Backward kernels without
-    gradients of single inputs, which the runtime does not vectorize."""
+def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
+    """Vector kernels with intrinsics, libm on each lane, against numpy and
+    bit for bit against the scalar kernels. Backward kernels without gradients
+    of single inputs, which the runtime does not vectorize."""
     from kernelgen import standalone
 
     traces = {}
@@ -170,17 +172,21 @@ def test_vector_intrinsics_match_numpy(target, tmp_path):
         traces[kernel] = (trace, False)
         traces[f"{kernel}_backward"] = (autodiff.backward(trace, nograd=singles), True)
     try:
-        exe = standalone.VectorExecutable(traces, target, cache_dir=tmp_path)
+        exe = standalone.VectorExecutable(traces, target, cache_dir=tmp_path, fma=fma)
     except subprocess.CalledProcessError:
         pytest.skip(f"cannot compile for {target}")
 
     def call(name, args, accumulate=None):
         try:
-            return exe.call(name, args, accumulate)
+            out, n_vector = exe.call(name, args, accumulate)
+            scalar, _ = exe.call(name, args, accumulate, vector=False)
         except subprocess.CalledProcessError as err:
             if err.returncode < 0:  # SIGILL: instruction set not supported
                 pytest.skip(f"{target} compiled, cannot run on this machine")
             raise
+        for key in out:
+            np.testing.assert_array_equal(out[key], scalar[key], err_msg=key)
+        return out, n_vector
 
     rng = np.random.default_rng(4)
     batch = 203  # not a multiple of the lanes: the scalar function does the rest
@@ -192,7 +198,8 @@ def test_vector_intrinsics_match_numpy(target, tmp_path):
         trace, _ = traces[f"{kernel}_backward"]
         if not trace.outputs:
             continue
-        bw_args = dict(args)
+        # gradients are singular at zero masses, as in the finite-difference test
+        bw_args = make_inputs(kernel, batch, massless=0.0)
         for name, t in trace.inputs:
             if name.endswith("_grad"):
                 bw_args[name] = rng.normal(size=(batch,) + t.shape)

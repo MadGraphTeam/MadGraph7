@@ -4,6 +4,7 @@
 // over a batch range, so only these few dispatch functions are templates.
 
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -11,6 +12,15 @@
 
 namespace madspace {
 namespace cpu {
+
+// fused multiply-add where the hardware has it, as the vector kernels
+inline double kg_fma(double a, double b, double c) {
+#if defined(__FMA__) || defined(__aarch64__)
+    return std::fma(a, b, c);
+#else
+    return a * b + c;
+#endif
+}
 
 // One kernel argument: data, batch stride for the scalar functions, step per
 // batch entry for the vector functions (1, or 0 for padded literals) and the

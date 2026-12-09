@@ -45,6 +45,8 @@ NEON_OPS = {
     "div": "vdivq_f64({0}, {1})",
     "neg": "vnegq_f64({0})",
     "fma": "vfmaq_f64({2}, {0}, {1})",
+    "fms": "vnegq_f64(vfmsq_f64({2}, {0}, {1}))",
+    "fnma": "vfmsq_f64({2}, {0}, {1})",
     "lt": "vcltq_f64({0}, {1})",
     "le": "vcleq_f64({0}, {1})",
     "eq": "vceqq_f64({0}, {1})",
@@ -78,6 +80,8 @@ AVX2_OPS = {
     "div": "_mm256_div_pd({0}, {1})",
     "neg": f"_mm256_xor_pd({{0}}, {_SIGN})",
     "fma": "_mm256_fmadd_pd({0}, {1}, {2})",
+    "fms": "_mm256_fmsub_pd({0}, {1}, {2})",
+    "fnma": "_mm256_fnmadd_pd({0}, {1}, {2})",
     "lt": "_mm256_cmp_pd({0}, {1}, _CMP_LT_OQ)",
     "le": "_mm256_cmp_pd({0}, {1}, _CMP_LE_OQ)",
     "eq": "_mm256_cmp_pd({0}, {1}, _CMP_EQ_OQ)",
@@ -129,6 +133,8 @@ AVX512_OPS = {
         f"_mm512_castsi512_pd(_mm512_xor_si512(_mm512_castpd_si512({{0}}), {_SIGN512}))"
     ),
     "fma": "_mm512_fmadd_pd({0}, {1}, {2})",
+    "fms": "_mm512_fmsub_pd({0}, {1}, {2})",
+    "fnma": "_mm512_fnmadd_pd({0}, {1}, {2})",
     "lt": "_mm512_cmp_pd_mask({0}, {1}, _CMP_LT_OQ)",
     "le": "_mm512_cmp_pd_mask({0}, {1}, _CMP_LE_OQ)",
     "eq": "_mm512_cmp_pd_mask({0}, {1}, _CMP_EQ_OQ)",
@@ -194,9 +200,9 @@ def _literal(value, dtype, target):
 
 
 class _Emitter:
-    def __init__(self, trace, target, accumulate, hoist=True):
+    def __init__(self, trace, target, accumulate, hoist=True, fma=False):
         self.trace, self.target, self.accumulate = trace, target, accumulate
-        self.hoist = hoist
+        self.hoist, self.fma = hoist, fma
         args = [(n, t, False) for n, t in trace.inputs]
         args += [(n, t, True) for n, t in trace.outputs]
         self.args = args
@@ -229,6 +235,44 @@ class _Emitter:
         vtype = t.type_of(node.dtype)
         func = "vload_broadcast" if self.arg_types[name].single else "vload"
         return f"{func}(VecTag<{vtype}>{{}}, {self.address(name, idx)})"
+
+    def fused_expr(self, node, v):
+        """a*b + c, a*b - c or c - a*b as one fused multiply-add."""
+        kind, mul, c = self.fused[node.id]
+        a, b = (v[x.id] for x in mul.args)
+        c = v[c.id]
+        t = self.target
+        if t.intrinsics:
+            return t.intrinsics[kind].format(a, b, c)
+        fma = "fma" if t.cuda else "kg_fma"
+        return {
+            "fma": f"{fma}({a}, {b}, {c})",
+            "fms": f"{fma}({a}, {b}, -{c})",
+            "fnma": f"{fma}(-{a}, {b}, {c})",
+        }[kind]
+
+    def find_fused(self, nodes, roots):
+        """Adds and subtractions with a product that has no other use."""
+        uses = {}
+        for n in nodes:
+            for x in n.args:
+                uses[x.id] = uses.get(x.id, 0) + 1
+        for n in roots:
+            uses[n.id] = uses.get(n.id, 0) + 1
+
+        def single_mul(x):
+            return x.op == "mul" and x.dtype == "f" and uses.get(x.id) == 1
+
+        fused = {}
+        for n in nodes:
+            if n.op not in ("add", "sub"):
+                continue
+            x, y = n.args
+            if single_mul(x):
+                fused[n.id] = ("fma" if n.op == "add" else "fms", x, y)
+            elif single_mul(y):
+                fused[n.id] = ("fma" if n.op == "add" else "fnma", y, x)
+        return fused
 
     def intrinsic_expr(self, node, a):
         ops = self.target.intrinsics
@@ -318,14 +362,21 @@ class _Emitter:
                     f"{ind}const std::size_t a{i}_s{k} = {src}[{i}].stride[{k}];"
                 )
 
+        self.fused = (
+            self.find_fused(nodes, trace.out_nodes.values()) if self.fma else {}
+        )
+        fused_muls = {mul.id for _, mul, _ in self.fused.values()}
         v = {}
         body = []
         for n in nodes:
             if n.op == "stop_grad":
                 v[n.id] = v[n.args[0].id]
                 continue
+            if n.id in fused_muls:
+                continue
             name = f"v{n.id}"
-            stmt = f"const {t.type_of(n.dtype)} {name} = {self.expr(n, v)};"
+            expr = self.fused_expr(n, v) if n.id in self.fused else self.expr(n, v)
+            stmt = f"const {t.type_of(n.dtype)} {name} = {expr};"
             v[n.id] = name
             if n.id in invariant:
                 lines.append(ind + stmt)
@@ -368,6 +419,7 @@ class _Emitter:
         return "\n".join(lines)
 
 
-def emit_function(trace, target, fname, accumulate=False, hoist=True):
-    """Without hoist, loop invariants are recomputed in every iteration."""
-    return _Emitter(trace, target, accumulate, hoist).emit(fname)
+def emit_function(trace, target, fname, accumulate=False, hoist=True, fma=False):
+    """Without hoist, loop invariants are recomputed in every iteration. With fma,
+    a product used only in an addition or subtraction is fused with it."""
+    return _Emitter(trace, target, accumulate, hoist, fma).emit(fname)
