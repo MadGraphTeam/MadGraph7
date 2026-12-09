@@ -1130,6 +1130,12 @@ ANNOUNCEMENT:
          'set gauge' and 'set complex_mass_scheme' no longer put back a definition whose
          name is a particle of the reloaded model ('define g0 = z a' hid the goldstone of
          the Feynman gauge).
+       - Bug fix: the history (the proc card of an output) kept the 'define' lines an
+         internal reload of the model writes ('define p = ... # pass to 4 flavors'),
+         after 'set gauge', 'set complex_mass_scheme', a line with a bound state or an NLO
+         line: replayed, they gave another p than the session had restored. They are now
+         left out (the line that reloads redoes the restore). Replaced or-definitions of p
+         and j are reported as such.
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

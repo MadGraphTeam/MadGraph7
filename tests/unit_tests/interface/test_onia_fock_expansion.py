@@ -954,3 +954,43 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         cmd.exec_cmd('generate e+ e- > g0 h')
         self.assertEqual(cmd._curr_amps[0]['process']['legs'][2]['id'], 250)
 
+    def test_history_after_the_internal_reloads(self):
+        """The history (the proc card of an output) replays to the session's
+        multiparticles and processes after an internal reload of the model
+        ('set gauge', 'set complex_mass_scheme', the bound-state reload, the
+        NLO reload): the 'define p = ... # pass to N flavors' lines the reload
+        wrote replayed over the restored p (u u~, c c~, d d~, s s~ > z for the
+        session's u u~ > z)"""
+        def run(lines):
+            cmd = MGCmd.MasterCmd()
+            cmd.no_notification()
+            for line in ['set automatic_html_opening False --no_save'] + lines:
+                cmd.exec_cmd(line, precmd=True, postcmd=True)
+            return cmd
+
+        def processes(cmd):
+            if getattr(cmd, '_fks_multi_proc', None):
+                return sorted(born.born_amp['process'].base_string() for born in
+                              cmd._fks_multi_proc['born_processes'])
+            return sorted(amp['process'].base_string() for amp in cmd._curr_amps)
+
+        for lines in (
+            ['set apply_flavor_grouping False --no_save', 'import model sm',
+             'define p = g u d u~ d~', 'set gauge Feynman --no_save',
+             'generate p p > z'],
+            ['import model sm', 'define p = g u c d s b u~ c~ d~ s~ b~',
+             'set complex_mass_scheme True --no_save', 'generate p p > z'],
+            ['import model sm', 'define p = g u u~ | c c~',
+             'set gauge Feynman --no_save'],
+            ['import model sm_onia-c_mass', 'define p = g u c u~ c~',
+             'generate p p > etac(1|1S01) z', 'add process p p > z'],
+            ['import model sm', 'define p = g u c d s b u~ c~ d~ s~ b~',
+             'generate p p > z [real=QCD]'],
+            ):
+            live = run(lines)
+            replay = run([str(line) for line in live.history])
+            for name in ('p', 'j'):
+                self.assertEqual(replay._multiparticles[name],
+                                 live._multiparticles[name], (lines, name))
+            self.assertEqual(processes(replay), processes(live), lines)
+

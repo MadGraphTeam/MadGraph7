@@ -9947,9 +9947,15 @@ This implies that with decay chains:
             logger.info("Kept definitions of multiparticles %s unchanged" % \
                                          " / ".join(defined_multiparticles))
 
-        for removed_part in removed_multiparticles:
-            if removed_part in self._multiparticles:
-                removed_multiparticles.remove(removed_part)
+        # (a copy: removing from the list being walked skipped every second
+        # name, and 'j' was reported removed when it was replaced like 'p')
+        replaced = [name for name in removed_multiparticles
+                    if name in self._multiparticles]
+        removed_multiparticles = [name for name in removed_multiparticles
+                                  if name not in replaced]
+        if replaced:
+            logger.info("Replaced the definitions of multiparticles %s by the "
+                        "default" % " / ".join(replaced))
 
         if removed_multiparticles:
             logger.info("Removed obsolete multiparticles %s" % \
@@ -10284,6 +10290,7 @@ This implies that with decay chains:
                                  '_use_crossing_off'))
         optimize = getattr(self, '_optimize_param_card', None)
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
+        history = list(self.history)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
         # the multiparticles hold the merged particles, which the reloaded
@@ -10291,6 +10298,7 @@ This implies that with decay chains:
         # and so did every later line using them)
         self._multiparticles = self.unmerge_multiparticles(saved_multiparticles,
                                                            merged)
+        self.drop_reload_defines(history)
         self._fockstates = saved_fockstates
         self._boundstates = saved_boundstates
         for attr, value in saved_line_state.items():
@@ -10300,6 +10308,25 @@ This implies that with decay chains:
         # --optimize' on an unrestricted model stopped on parameter_dict)
         if optimize is not None:
             self.optimize_model(optimize[0])
+
+    def drop_reload_defines(self, before):
+        """Remove from the history the 'define' lines that an internal reload
+        of the model wrote (add_default_multiparticles: the defaults, and
+        'define p = ... # pass to N flavors'), once the session's
+        multiparticles are restored over them. before: list(self.history)
+        taken before the reload. The line that caused the reload ('set gauge',
+        'set complex_mass_scheme', a generate line with a bound state or at
+        NLO) redoes the save and the restore when the history is replayed; the
+        reload's lines replayed after it gave another p than the session had
+        (the proc card of an output generated u u~, c c~, d d~, s s~ > z for
+        the session's u u~ > z). Nothing is removed if the history was
+        reorganised meanwhile (an import line cleans it)."""
+
+        n = len(before)
+        if len(self.history) < n or list(self.history[:n]) != list(before):
+            return
+        self.history[n:] = [line for line in self.history[n:]
+                            if not str(line).startswith('define ')]
 
     def restore_multiparticles(self, saved, merged):
         """Put the session's multiparticles (saved: a copy taken before an
@@ -13535,8 +13562,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         multiparticles = copy.deepcopy(self._multiparticles)
         merged = dict(self._curr_model.get('merged_particles'))
         fockstates = list(self._fockstates)
+        history = list(self.history)
         self.do_import("model %s" % self._curr_model.get('name'), options={'allow_qed_cms':True})
         self.restore_multiparticles(multiparticles, merged)
+        self.drop_reload_defines(history)
         self.keep_fock_states(fockstates)
 
     def help_set2_gauge(self):
@@ -13707,8 +13736,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 opts = '--modelname'
             else:
                 opts=''
+            history = list(self.history)
             MadGraphCmd.do_import(self,'model %s %s' % (model_name, opts), force=True)
             self.restore_multiparticles(multiparticles, merged)
+            self.drop_reload_defines(history)
             self.keep_fock_states(fockstates)
         elif log:
             logger.info('Note that you have to reload the model')
