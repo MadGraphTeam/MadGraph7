@@ -28,11 +28,15 @@ struct KgArg {
     std::size_t size[3];
 };
 inline double where(bool c, double a, double b) { return c ? a : b; }
+inline float where(bool c, float a, float b) { return c ? a : b; }
 inline me_int_t where(bool c, me_int_t a, me_int_t b) { return c ? a : b; }
 inline double max(double a, double b) { return a > b ? a : b; }
 inline double min(double a, double b) { return a < b ? a : b; }
+inline float max(float a, float b) { return a > b ? a : b; }
+inline float min(float a, float b) { return a < b ? a : b; }
 // fused multiply-add where the hardware has it, as the vector kernels
-inline double kg_fma(double a, double b, double c) {
+template <class T>
+inline T kg_fma(T a, T b, T c) {
 #if defined(__FMA__) || defined(__aarch64__)
     return std::fma(a, b, c);
 #else
@@ -60,7 +64,7 @@ class KgArg(ctypes.Structure):
 
 
 def _np_dtype(t):
-    return np.float64 if t.dtype == "f" else np.int32
+    return {"f": np.float64, "s": np.float32, "i": np.int32}[t.dtype]
 
 
 def _extra_dims(trace, args):

@@ -11,6 +11,7 @@ uses (free values) as `param` nodes, see dsl.scan.
 """
 
 import math
+import struct
 
 # ops with a boolean result
 BOOL_OPS = {"lt", "le", "eq", "ne", "and", "or", "not", "isnan"}
@@ -25,8 +26,14 @@ INT_OPS = {"add", "sub", "mul", "neg", "lt", "le", "eq", "ne", "where", "const",
 # ops without a type check: loops, run-time sizes, stores and conversions
 STRUCTURAL = {
     "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_load",
-    "itof",
+    "itof", "cvt",
 }  # fmt: skip
+# float dtypes: "f" double, "s" single precision
+FLOATS = ("f", "s")
+# constant folding in single precision: the operations that IEEE rounds
+# correctly, so that folding in double and rounding gives the float result
+_FOLD_FLOAT32 = {"add", "sub", "mul", "div", "neg", "sqrt", "fabs", "max", "min",
+                 "lt", "le", "eq", "ne", "itof", "cvt"}  # fmt: skip
 # ops with a side effect, never merged or removed as unused
 EFFECTS = {"store", "tape_store"}
 # not max and min: a > b ? a : b depends on the order for NaN and signed zeros
@@ -34,7 +41,8 @@ COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 
 
 class Node:
-    """One SSA value. `dtype` is "f" (float), "i" (int) or "b" (bool)."""
+    """One SSA value. `dtype` is "f" (double), "s" (float), "i" (int) or "b"
+    (bool)."""
 
     __slots__ = ("op", "args", "dtype", "attr", "id", "graph")
 
@@ -187,24 +195,58 @@ class tracing:
         _graphs.pop()
 
 
+_float_dtypes = ["f"]
+
+
+def float_dtype():
+    """The float type of Python numbers and of new floats (itof) in the kernel
+    being traced: "s" in the single-precision version of a kernel."""
+    return _float_dtypes[-1]
+
+
+class precision:
+    """Context manager for the float type of a traced kernel."""
+
+    def __init__(self, dtype):
+        self.dtype = dtype
+
+    def __enter__(self):
+        _float_dtypes.append(self.dtype)
+
+    def __exit__(self, *exc):
+        _float_dtypes.pop()
+
+
+def round_float32(x):
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
 def is_node(x):
     return isinstance(x, Node)
 
 
 def const(value, dtype=None):
     if dtype is None:
-        dtype = "b" if isinstance(value, bool) else "f"
-    value = {"b": bool, "i": int, "f": float}[dtype](value)
+        dtype = "b" if isinstance(value, bool) else float_dtype()
+    if dtype == "s":
+        value = round_float32(float(value))
+    else:
+        value = {"b": bool, "i": int, "f": float}[dtype](value)
     return emit("const", attr=value, dtype=dtype)
 
 
-def _lift(x, int_context=False):
+def _lift(x, int_context=False, float_context=None):
     if isinstance(x, Node):
         return x
     if isinstance(x, (bool, int, float)):
-        # a Python int next to an integer value is an integer constant
+        # a Python int next to an integer value is an integer constant, a
+        # number next to a float value has its precision
         is_int = isinstance(x, int) and not isinstance(x, bool)
-        return const(x, "i" if int_context and is_int else None)
+        if int_context and is_int:
+            return const(x, "i")
+        if isinstance(x, bool):
+            return const(x)
+        return const(x, float_context)
     raise TypeError(f"can not use {type(x).__name__} in a kernel expression")
 
 
@@ -214,8 +256,10 @@ def _check_types(op, args):
     if "i" in dtypes:
         if op not in INT_OPS:
             raise TypeError(f"{op} does not take integers")
-        if "f" in dtypes:
+        if dtypes & set(FLOATS):
             raise TypeError(f"{op}: integer and float operands")
+    if "f" in dtypes and "s" in dtypes:
+        raise TypeError(f"{op}: double and float operands, convert one explicitly")
 
 
 def emit(op, *args, attr=None, dtype=None):
@@ -223,8 +267,13 @@ def emit(op, *args, attr=None, dtype=None):
     graph = current_graph()
     values = args[1:] if op == "where" else args
     int_context = any(isinstance(a, Node) and a.dtype == "i" for a in values)
+    floats = [a.dtype for a in values if isinstance(a, Node) and a.dtype in FLOATS]
+    float_context = floats[0] if floats else None
     args = tuple(
-        capture(graph, _lift(a, int_context and (op != "where" or k > 0)))
+        capture(
+            graph,
+            _lift(a, int_context and (op != "where" or k > 0), float_context),
+        )
         for k, a in enumerate(args)
     )
     if op not in STRUCTURAL:
@@ -233,7 +282,7 @@ def emit(op, *args, attr=None, dtype=None):
         if op in BOOL_OPS:
             dtype = "b"
         elif op == "itof":
-            dtype = "f"
+            dtype = float_dtype()
         elif op == "where":
             dtype = args[1].dtype
         else:
@@ -269,11 +318,14 @@ def _simplify(op, args, attr):
     if op == "const":
         return None
     if args and all(_is_const(a) for a in args) and op in _FOLD:
+        dtype = "b" if op in BOOL_OPS else float_dtype() if op == "itof" else None
+        dtype = dtype or args[-1].dtype
+        if "s" in {a.dtype for a in args} | {dtype} and op not in _FOLD_FLOAT32:
+            return None
         try:
             value = _FOLD[op](*[a.attr for a in args])
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
-        dtype = "b" if op in BOOL_OPS else "f" if op == "itof" else args[0].dtype
         return const(value, dtype)
     if op == "mul":
         if _is_const(args[1], 1.0):

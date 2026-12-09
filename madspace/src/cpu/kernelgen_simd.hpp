@@ -36,42 +36,56 @@
 
 namespace madspace::cpu::kg_vec {
 
+// float64 vectors (vec) and float32 vectors (vec32, twice the lanes)
 #if defined(USE_SIMD_NEON)
 using vec = float64x2_t;
-inline constexpr int lanes = 2;
+using vec32 = float32x4_t;
 inline void store(double* p, vec x) { vst1q_f64(p, x); }
 inline vec load(const double* p) { return vld1q_f64(p); }
+inline void store(float* p, vec32 x) { vst1q_f32(p, x); }
+inline vec32 load(const float* p) { return vld1q_f32(p); }
 #define KG_SLEEF(f, u) Sleef_##f##d2_##u
+#define KG_SLEEF32(f, u) Sleef_##f##f4_##u
 #elif defined(USE_SIMD_AVX512)
 using vec = __m512d;
-inline constexpr int lanes = 8;
+using vec32 = __m512;
 inline void store(double* p, vec x) { _mm512_storeu_pd(p, x); }
 inline vec load(const double* p) { return _mm512_loadu_pd(p); }
+inline void store(float* p, vec32 x) { _mm512_storeu_ps(p, x); }
+inline vec32 load(const float* p) { return _mm512_loadu_ps(p); }
 #define KG_SLEEF(f, u) Sleef_##f##d8_##u##avx512f
+#define KG_SLEEF32(f, u) Sleef_##f##f16_##u##avx512f
 #else
 using vec = __m256d;
-inline constexpr int lanes = 4;
+using vec32 = __m256;
 inline void store(double* p, vec x) { _mm256_storeu_pd(p, x); }
 inline vec load(const double* p) { return _mm256_loadu_pd(p); }
+inline void store(float* p, vec32 x) { _mm256_storeu_ps(p, x); }
+inline vec32 load(const float* p) { return _mm256_loadu_ps(p); }
 #define KG_SLEEF(f, u) Sleef_##f##d4_##u##avx2
+#define KG_SLEEF32(f, u) Sleef_##f##f8_##u##avx2
 #endif
 
-template <class F>
-inline vec lanes1(F f, vec x) {
-    alignas(64) double a[lanes];
+// lanes of V with elements S
+template <class S, class V>
+inline constexpr int n_lanes = sizeof(V) / sizeof(S);
+
+template <class S, class V, class F>
+inline V lanes1(F f, V x) {
+    alignas(64) S a[n_lanes<S, V>];
     store(a, x);
-    for (int i = 0; i < lanes; ++i) {
+    for (int i = 0; i < n_lanes<S, V>; ++i) {
         a[i] = f(a[i]);
     }
     return load(a);
 }
 
-template <class F>
-inline vec lanes2(F f, vec x, vec y) {
-    alignas(64) double a[lanes], b[lanes];
+template <class S, class V, class F>
+inline V lanes2(F f, V x, V y) {
+    alignas(64) S a[n_lanes<S, V>], b[n_lanes<S, V>];
     store(a, x);
     store(b, y);
-    for (int i = 0; i < lanes; ++i) {
+    for (int i = 0; i < n_lanes<S, V>; ++i) {
         a[i] = f(a[i], b[i]);
     }
     return load(a);
@@ -79,33 +93,49 @@ inline vec lanes2(F f, vec x, vec y) {
 
 #define KG_LIBM1(f)                                                                    \
     inline vec f(vec x) {                                                              \
-        return lanes1([](double a) { return std::f(a); }, x);                          \
+        return lanes1<double>([](double a) { return std::f(a); }, x);                  \
+    }                                                                                  \
+    inline vec32 f(vec32 x) {                                                          \
+        return lanes1<float>([](float a) { return std::f(a); }, x);                    \
     }
 #define KG_LIBM2(f)                                                                    \
     inline vec f(vec x, vec y) {                                                       \
-        return lanes2([](double a, double b) { return std::f(a, b); }, x, y);          \
+        return lanes2<double>([](double a, double b) { return std::f(a, b); }, x, y);  \
+    }                                                                                  \
+    inline vec32 f(vec32 x, vec32 y) {                                                 \
+        return lanes2<float>([](float a, float b) { return std::f(a, b); }, x, y);     \
     }
 
 #if KG_APPLE_MATH
-inline simd_double2 to_simd(vec x) {
-    simd_double2 r;
-    std::memcpy(&r, &x, sizeof(r));
-    return r;
-}
-inline vec from_simd(simd_double2 x) {
-    vec r;
+template <class T, class V>
+inline T bit_cast(V x) {
+    T r;
     std::memcpy(&r, &x, sizeof(r));
     return r;
 }
 #define KG_MATH1(f, u)                                                                 \
-    inline vec f(vec x) { return from_simd(simd::f(to_simd(x))); }
+    inline vec f(vec x) { return bit_cast<vec>(simd::f(bit_cast<simd_double2>(x))); }  \
+    inline vec32 f(vec32 x) {                                                          \
+        return bit_cast<vec32>(simd::f(bit_cast<simd_float4>(x)));                     \
+    }
 #define KG_MATH2(f, u)                                                                 \
-    inline vec f(vec x, vec y) { return from_simd(simd::f(to_simd(x), to_simd(y))); }
+    inline vec f(vec x, vec y) {                                                       \
+        return bit_cast<vec>(                                                          \
+            simd::f(bit_cast<simd_double2>(x), bit_cast<simd_double2>(y))              \
+        );                                                                             \
+    }                                                                                  \
+    inline vec32 f(vec32 x, vec32 y) {                                                 \
+        return bit_cast<vec32>(                                                        \
+            simd::f(bit_cast<simd_float4>(x), bit_cast<simd_float4>(y))                \
+        );                                                                             \
+    }
 #elif KG_VECTOR_MATH != 0
 #define KG_MATH1(f, u)                                                                 \
-    inline vec f(vec x) { return KG_SLEEF(f, u)(x); }
+    inline vec f(vec x) { return KG_SLEEF(f, u)(x); }                                  \
+    inline vec32 f(vec32 x) { return KG_SLEEF32(f, u)(x); }
 #define KG_MATH2(f, u)                                                                 \
-    inline vec f(vec x, vec y) { return KG_SLEEF(f, u)(x, y); }
+    inline vec f(vec x, vec y) { return KG_SLEEF(f, u)(x, y); }                        \
+    inline vec32 f(vec32 x, vec32 y) { return KG_SLEEF32(f, u)(x, y); }
 #else
 #define KG_MATH1(f, u) KG_LIBM1(f)
 #define KG_MATH2(f, u) KG_LIBM2(f)
@@ -134,6 +164,7 @@ KG_MATH1(asinh, u10)
 #endif
 
 #undef KG_SLEEF
+#undef KG_SLEEF32
 #undef KG_LIBM1
 #undef KG_LIBM2
 #undef KG_MATH1

@@ -55,11 +55,13 @@ class Dim:
 
 
 class ArgType:
-    """Argument annotation: dtype ("f" or "i"), per-event shape, whether the
+    """Argument annotation: dtype ("f" double, "s" float or "i"), per-event shape, whether the
     argument is single (one value for the whole batch, no batch dimension) and
     whether it has extra leading dimensions (an ellipsis, `...` in the yaml).
 
     F is a float per event, F[4] a four-vector, FS a single float, I an int.
+    F32 is single precision; in a kernel with precisions, F has the precision
+    of each version.
     F[..., 4] is a four-vector for every entry of the extra dimensions, F[...]
     a float for each; the kernel body sees one entry, the generated code loops
     over the extra dimensions. F[n, 4] with n = Dim("n") has n four-vectors,
@@ -97,13 +99,16 @@ class ArgType:
         return all(isinstance(d, int) for d in self.shape)
 
     def __repr__(self):
-        name = {"f": "F", "i": "I"}[self.dtype] + ("S" if self.single else "")
+        name = {"f": "F", "s": "F32", "i": "I"}[self.dtype] + (
+            "S" if self.single else ""
+        )
         dims = (["..."] if self.ellipsis else []) + [str(d) for d in self.shape]
         return name + (f"[{', '.join(dims)}]" if dims else "")
 
 
 F = ArgType("f")
 FS = ArgType("f", single=True)
+F32 = ArgType("s")
 I = ArgType("i")
 IS = ArgType("i", single=True)
 
@@ -153,8 +158,18 @@ min = _binary("min", lambda a, b: a if a < b else b)
 
 
 def itof(x):
-    """An integer as a float."""
+    """An integer as a float of the kernel's precision."""
     return emit("itof", x) if is_node(x) else float(x)
+
+
+def to_float32(x):
+    """A double rounded to single precision."""
+    return emit("cvt", x, dtype="s")
+
+
+def to_float64(x):
+    """A float in double precision."""
+    return emit("cvt", x, dtype="f")
 
 
 def where(cond, a, b):
@@ -191,29 +206,46 @@ REGISTRY = {}
 class KernelDef:
     """A kernel function with its signature, traced on demand."""
 
-    def __init__(self, fn, name, inputs, outputs):
+    def __init__(self, fn, name, inputs, outputs, float_dtype="f"):
         self.fn, self.name = fn, name
         self.inputs = inputs  # [(name, ArgType)]
         self.outputs = outputs  # [(name, ArgType)]
+        self.float_dtype = float_dtype  # of Python numbers in the kernel
         self._trace = None
         self.backward_fn = None
+        self.versions = [self]  # one per precision
 
     def trace(self):
         if self._trace is None:
-            self._trace = trace(self)
+            with ir.precision(self.float_dtype):
+                self._trace = trace(self)
+            self._trace.float_dtype = self.float_dtype
         return self._trace
 
     def backward(self, fn):
         """Register a hand-written backward kernel instead of the generated one,
         see trace_backward."""
-        self.backward_fn = fn
+        for version in self.versions:
+            version.backward_fn = fn
         return fn
 
 
-def kernel(fn=None, *, name=None):
+PRECISIONS = {"float32": "s", "float64": "f"}
+
+
+def _with_precision(args, dtype):
+    return [(n, ArgType(dtype, t.shape, t.single, t.ellipsis) if t.dtype == "f" else t)
+            for n, t in args]  # fmt: skip
+
+
+def kernel(fn=None, *, name=None, precisions=None):
     """Declare a kernel. Inputs come from the parameter annotations, outputs from
     the return annotation, a dict of name -> ArgType. The function returns the
-    outputs as a dict, a tuple or a single value."""
+    outputs as a dict, a tuple or a single value.
+
+    precisions: e.g. ("float32", "float64"), as `precision` in the yaml: one
+    kernel <name>_<precision> per entry, in which F and Python numbers have that
+    precision. The decorator returns the first."""
 
     def wrap(fn):
         sig = inspect.signature(fn)
@@ -231,11 +263,26 @@ def kernel(fn=None, *, name=None):
         if any(t.ellipsis for t in batched) and not all(t.ellipsis for t in batched):
             # they share the extra dimensions
             raise TypeError(f"{fn.__name__}: an ellipsis on all batched arguments")
-        kdef = KernelDef(fn, name or fn.__name__, inputs, outputs)
-        if kdef.name in REGISTRY:
-            raise ValueError(f"kernel {kdef.name} defined twice")
-        REGISTRY[kdef.name] = kdef
-        return kdef
+        base = name or fn.__name__
+        if precisions is None:
+            kdefs = [KernelDef(fn, base, inputs, outputs)]
+        else:
+            kdefs = [
+                KernelDef(
+                    fn,
+                    f"{base}_{p}",
+                    _with_precision(inputs, PRECISIONS[p]),
+                    _with_precision(outputs, PRECISIONS[p]),
+                    PRECISIONS[p],
+                )  # fmt: skip
+                for p in precisions
+            ]
+        for kdef in kdefs:
+            kdef.versions = kdefs
+            if kdef.name in REGISTRY:
+                raise ValueError(f"kernel {kdef.name} defined twice")
+            REGISTRY[kdef.name] = kdef
+        return kdefs[0]
 
     return wrap(fn) if fn is not None else wrap
 
@@ -243,9 +290,10 @@ def kernel(fn=None, *, name=None):
 class Trace:
     """A traced kernel: graph, plus output nodes keyed by (output, index)."""
 
-    def __init__(self, name, inputs, outputs, graph, out_nodes):
+    def __init__(self, name, inputs, outputs, graph, out_nodes, float_dtype="f"):
         self.name, self.inputs, self.outputs = name, inputs, outputs
         self.graph, self.out_nodes = graph, out_nodes
+        self.float_dtype = float_dtype
 
     @property
     def effects(self):
@@ -447,9 +495,9 @@ def flatten_value(value, arg_type, name):
         if depth == len(arg_type.shape):
             if isinstance(v, (list, tuple)):
                 raise ValueError(f"output {name}: too many dimensions")
-            node = v if is_node(v) else ir.const(v)
-            if arg_type.dtype == "f" and node.dtype != "f":
-                raise TypeError(f"output {name}: expected float")
+            node = v if is_node(v) else ir.const(v, arg_type.dtype)
+            if node.dtype != arg_type.dtype:
+                raise TypeError(f"output {name}: expected {arg_type}, got {node.dtype}")
             out.append((prefix, node))
             return
         if len(v) != arg_type.shape[depth]:
@@ -565,11 +613,11 @@ def trace_backward(kdef, stored_inputs, stored_outputs):
     in_types, out_types = dict(kdef.inputs), dict(kdef.outputs)
     bw_inputs = [(n, in_types[n]) for n in stored_inputs]
     bw_inputs += [(n, out_types[n]) for n in stored_outputs]
-    bw_inputs += [(f"{n}_grad", t) for n, t in kdef.outputs if t.dtype == "f"]
-    bw_outputs = [(f"{n}_grad", t) for n, t in kdef.inputs if t.dtype == "f"]
+    bw_inputs += [(f"{n}_grad", t) for n, t in kdef.outputs if t.dtype in ir.FLOATS]
+    bw_outputs = [(f"{n}_grad", t) for n, t in kdef.inputs if t.dtype in ir.FLOATS]
     graph = ir.Graph()
     graph.outputs = bw_outputs
-    with ir.tracing(graph):
+    with ir.tracing(graph), ir.precision(kdef.float_dtype):
         proxies = {n: make_proxy(n, t) for n, t in bw_inputs}
         params = inspect.signature(kdef.backward_fn).parameters
         missing = [p for p in params if p not in proxies]
@@ -591,4 +639,7 @@ def trace_backward(kdef, stored_inputs, stored_outputs):
                 out_nodes[(oname, idx)] = node
             for prefix, seq in seqs:
                 _store_seq(oname, otype, prefix, seq, mode="add")
-    return Trace(f"{kdef.name}_backward", bw_inputs, bw_outputs, graph, out_nodes)
+    return Trace(
+        f"{kdef.name}_backward", bw_inputs, bw_outputs, graph, out_nodes,
+        kdef.float_dtype,
+    )  # fmt: skip

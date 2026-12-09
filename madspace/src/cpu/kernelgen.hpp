@@ -24,6 +24,13 @@ inline double kg_fma(double a, double b, double c) {
     return a * b + c;
 #endif
 }
+inline float kg_fma(float a, float b, float c) {
+#if defined(__FMA__) || defined(__aarch64__)
+    return std::fma(a, b, c);
+#else
+    return a * b + c;
+#endif
+}
 
 // One kernel argument: data, batch stride for the scalar functions, step per
 // batch entry for the vector functions (1, or 0 for padded literals), the

@@ -146,11 +146,53 @@ def _loop_inputs(name, n, rng, extra):
     raise KeyError(name)
 
 
+def base_name(name):
+    """The instruction of a kernel without its precision suffix."""
+    for suffix in ("_float32", "_float64"):
+        if name.endswith(suffix) and len(REGISTRY[name].versions) > 1:
+            return name[: -len(suffix)]
+    return name
+
+
+ACTIVATIONS = {
+    "relu",
+    "leaky_relu",
+    "elu",
+    "gelu",
+    "sigmoid",
+    "softplus",
+    "scaled_tanh",
+}
+RQS32 = {"rqs_forward_with_float32", "rqs_inverse_with_float32"}
+
+
 def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
     """Physical inputs for one kernel: batched arrays (n, ...) and singles without
     batch dimension. `massless` is the fraction of exactly massless particles,
-    `extra` the extra dimensions of ellipsis arguments."""
+    `extra` the extra dimensions of ellipsis arguments. Float32 arguments are
+    rounded to single precision."""
+    args = _make_inputs(name, n, seed, massless, extra)
+    types = dict(REGISTRY[name].inputs)
+    return {
+        k: v.astype(np.float32) if types[k].dtype == "s" else v for k, v in args.items()
+    }
+
+
+def _make_inputs(name, n, seed, massless, extra):
     rng = np.random.default_rng(seed)
+    base = base_name(name)
+    shape = (n,) + tuple(extra)
+    if base in ACTIVATIONS:
+        # both sides of the kinks, and beyond the softplus threshold of 20; gelu
+        # closer to 0, where 1 + erf does not cancel to rounding noise
+        return dict(in1=rng.normal(size=shape) * (2.0 if base == "gelu" else 8.0))
+    if base == "mul":
+        return dict(in1=rng.normal(size=shape), in2=rng.normal(size=shape))
+    if base in ("convert_float32", "convert_float64"):
+        return dict(in1=rng.normal(size=shape) * 10.0 ** rng.uniform(-5, 5, shape))
+    if base in RQS32:
+        find, condition = _spline(rng, shape, base == "rqs_inverse_with_float32")
+        return dict(input=find["input"], condition=condition)
     if name in LOOPS:
         return _loop_inputs(name, n, rng, extra)
     if REGISTRY[name].trace().ellipsis:
@@ -509,7 +551,9 @@ def madspace_function(name, args):
     )
 
     def mtype(t, value):
-        dtype = ms.DataType.float64 if t.dtype == "f" else ms.DataType.int32
+        dtype = {
+            "f": ms.DataType.float64, "s": ms.DataType.float32, "i": ms.DataType.int32
+        }[t.dtype]  # fmt: skip
         shape = list(np.shape(value))
         if t.single:
             return ms.Type(dtype, ms.BatchSize.one, shape)
@@ -519,7 +563,7 @@ def madspace_function(name, args):
         ms.NamedTypes([(n, mtype(t, args[n])) for n, t in kdef.inputs]),
         ms.NamedTypes([(n, mtype(t, outs[n])) for n, t in kdef.outputs]),
     )
-    outs = getattr(fb, name)(*[fb.input(i) for i in range(len(kdef.inputs))])
+    outs = getattr(fb, base_name(name))(*[fb.input(i) for i in range(len(kdef.inputs))])
     if len(kdef.outputs) == 1:
         outs = [outs]
     for i, out in enumerate(outs):

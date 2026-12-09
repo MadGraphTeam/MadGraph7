@@ -5,9 +5,12 @@ keep; softmax and softmax_prior keep only their output for the backward pass,
 so theirs are written here."""
 
 from ..dsl import (
+    F32,
     Dim,
     F,
+    erf,
     exp,
+    expm1,
     fold,
     generate,
     iconst,
@@ -17,10 +20,15 @@ from ..dsl import (
     max,
     scan,
     sqrt,
+    tanh,
+    to_float32,
+    to_float64,
     where,
 )
 
 LOG_TWO = 0.69314718055994530942
+SQRT_HALF = 0.70710678118654752440
+TWO_DIV_SQRT_PI = 1.12837916709551257390
 MIN_BIN_SIZE = 1e-3
 MIN_DERIVATIVE = 1e-3
 
@@ -104,6 +112,153 @@ def rqs_find_bin_backward(input, in_sizes, condition_grad):
         out_sizes=generate(b, lambda bin: size_grads(bin, height_grad, cumheight_grad)),
         derivatives=generate(b + 1, derivative_grads),
     )
+
+
+# The activations are instantiated in float32 and float64. Python numbers take
+# the precision of the kernel, so float32 code does not get promoted to double.
+#
+# Each activation has the value functions forward(x) and backward(x, y, g), the
+# latter the input gradient for the input x, the output y and the output
+# gradient g. The element-wise kernels and the matmuls with a fused activation
+# (still C++) share them, so that both round alike.
+PRECISIONS = ("float32", "float64")
+X = F[...]
+
+
+def relu_forward(x):
+    return where(x < 0.0, 0.0, x)
+
+
+def relu_backward(x, y, g):
+    return where(x < 0.0, 0.0, g)
+
+
+def leaky_relu_forward(x):
+    return where(x < 0.0, x * 0.01, x)
+
+
+def leaky_relu_backward(x, y, g):
+    return where(x < 0.0, g * 0.01, g)
+
+
+def elu_forward(x):
+    return where(x < 0.0, expm1(x), x)
+
+
+def elu_backward(x, y, g):
+    return where(x < 0.0, g * exp(x), g)
+
+
+def gelu_forward(x):
+    return 0.5 * x * (1.0 + erf(SQRT_HALF * x))
+
+
+def gelu_backward(x, y, g):
+    cdf = 0.5 * (1.0 + erf(SQRT_HALF * x))
+    pdf = (0.5 * SQRT_HALF * TWO_DIV_SQRT_PI) * exp(-0.5 * x * x)
+    return g * (cdf + x * pdf)
+
+
+# the backward pass uses the output
+def sigmoid_forward(x):
+    return 1.0 / (1.0 + exp(-x))
+
+
+def sigmoid_backward(x, y, g):
+    return g * y * (1.0 - y)
+
+
+def softplus_forward(x):
+    return where(x < 20.0, log1p(exp(x)), x)
+
+
+def softplus_backward(x, y, g):
+    z = exp(x)
+    return where(x < 20.0, g * z / (1.0 + z), g)
+
+
+@kernel(name="relu", precisions=PRECISIONS)
+def relu(in1: X) -> {"out": X}:
+    return relu_forward(in1)
+
+
+@relu.backward
+def relu_bw(in1, out_grad):
+    return relu_backward(in1, in1, out_grad)
+
+
+@kernel(name="leaky_relu", precisions=PRECISIONS)
+def leaky_relu(in1: X) -> {"out": X}:
+    return leaky_relu_forward(in1)
+
+
+@leaky_relu.backward
+def leaky_relu_bw(in1, out_grad):
+    return leaky_relu_backward(in1, in1, out_grad)
+
+
+@kernel(name="elu", precisions=PRECISIONS)
+def elu(in1: X) -> {"out": X}:
+    return elu_forward(in1)
+
+
+@elu.backward
+def elu_bw(in1, out_grad):
+    return elu_backward(in1, in1, out_grad)
+
+
+@kernel(name="gelu", precisions=PRECISIONS)
+def gelu(in1: X) -> {"out": X}:
+    return gelu_forward(in1)
+
+
+@gelu.backward
+def gelu_bw(in1, out_grad):
+    return gelu_backward(in1, in1, out_grad)
+
+
+@kernel(name="sigmoid", precisions=PRECISIONS)
+def sigmoid(in1: X) -> {"out": X}:
+    return sigmoid_forward(in1)
+
+
+@sigmoid.backward
+def sigmoid_bw(out, out_grad):
+    return sigmoid_backward(out, out, out_grad)
+
+
+@kernel(name="softplus", precisions=PRECISIONS)
+def softplus(in1: X) -> {"out": X}:
+    return softplus_forward(in1)
+
+
+@softplus.backward
+def softplus_bw(in1, out_grad):
+    return softplus_backward(in1, in1, out_grad)
+
+
+@kernel(name="scaled_tanh", precisions=PRECISIONS)
+def scaled_tanh(in1: X) -> {"out": X}:
+    return 4.0 * tanh(in1 / 4.0)
+
+
+@scaled_tanh.backward
+def scaled_tanh_bw(out, out_grad):
+    y_scaled = out / 4.0
+    return out_grad * (1.0 - y_scaled) * (1.0 + y_scaled)
+
+
+# Precision conversions
+
+
+@kernel
+def convert_float32(in1: X) -> {"out": F32[...]}:
+    return to_float32(in1)
+
+
+@kernel
+def convert_float64(in1: F32[...]) -> {"out": X}:
+    return to_float64(in1)
 
 
 def softplus_derivative(derivative_unorm):
@@ -200,6 +355,24 @@ def rqs_inverse_values(input, condition):
 @kernel
 def rqs_inverse(input: F[...], condition: F[..., 6]) -> dict(output=F[...], det=F[...]):
     return rqs_inverse_values(input, condition)
+
+
+# the same, with the output also written in single precision; the gradient of
+# the single-precision copy of the output adds to the output gradient
+@kernel
+def rqs_forward_with_float32(
+    input: F[...], condition: F[..., 6]
+) -> dict(output=F[...], det=F[...], output32=F32[...]):
+    output, det = rqs_forward_values(input, condition)
+    return output, det, to_float32(output)
+
+
+@kernel
+def rqs_inverse_with_float32(
+    input: F[...], condition: F[..., 6]
+) -> dict(output=F[...], det=F[...], output32=F32[...]):
+    output, det = rqs_inverse_values(input, condition)
+    return output, det, to_float32(output)
 
 
 def _softmax_backward(output, output_grad):

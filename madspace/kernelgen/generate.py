@@ -22,7 +22,10 @@ def yaml_arg_type(arg, iter_dims=1):
     With iter_dims > 1 (dims in the yaml) the first iter_dims - 1 dimensions are
     iterated over like the batch, an ellipsis in the kernel."""
     t = arg.get("type")
-    if not t or t[0] not in ("float", "int"):
+    # float is double precision, except in instructions with a precision list,
+    # whose expanded versions name float32 or float64
+    dtypes = {"float": "f", "float64": "f", "float32": "s", "int": "i"}
+    if not t or t[0] not in dtypes:
         return None
     single = len(t) > 1 and t[1] == "single"
     dims = t[1 + single :]
@@ -35,7 +38,7 @@ def yaml_arg_type(arg, iter_dims=1):
     dims = [_dim(d) for d in dims]
     if any(d is None for d in dims):
         return None
-    return ArgType("f" if t[0] == "float" else "i", tuple(dims), single, ellipsis)
+    return ArgType(dtypes[t[0]], tuple(dims), single, ellipsis)
 
 
 def check_signature(kdef, cmd):
@@ -65,8 +68,8 @@ def generated_kernels(commands):
     result = {}
     for name, kdef in REGISTRY.items():
         cmd = commands.get(name)
-        if cmd is None or cmd.get("precision"):
-            raise ValueError(f"kernelgen kernel {name} has no plain yaml instruction")
+        if cmd is None:
+            raise ValueError(f"kernelgen kernel {name} has no yaml instruction")
         check_signature(kdef, cmd)
         result[name] = (kdef, bool(cmd.get("differentiable")))
     return result
@@ -112,6 +115,13 @@ def _functions(trace, fname, accumulate, lines):
                 extra_dims=extra,
             )
         )
+        scalar.append(f"{fname}_scalar{suffix}")
+        try:
+            backend_c.vector_target(trace, backend_c.NEON)
+        except NotImplementedError:
+            # mixed precision: scalar only, as vectorized: False in C++
+            vector.append("nullptr")
+            continue
         for i, (define, target) in enumerate(backend_c.VECTOR_TARGETS):
             lines.append(f"#{'if' if i == 0 else 'elif'} defined({define})")
             lines.append(
@@ -125,7 +135,6 @@ def _functions(trace, fname, accumulate, lines):
                 )
             )
         lines.append("#endif")
-        scalar.append(f"{fname}_scalar{suffix}")
         vector.append(f"KG_VECTOR({fname}_simd{suffix})")
     return "{" + ", ".join(scalar) + "}", "{" + ", ".join(vector) + "}"
 
@@ -165,7 +174,7 @@ def write_cpu(commands, path):
             f"{len(kdef.outputs)}, {name}_single, {ranks}, {scalar}, {vector}}};"
         )
         if differentiable:
-            if any(t.dtype != "f" for t in types):
+            if any(t.dtype == "i" for t in types):
                 # the runtime passes a gradient for every argument
                 raise ValueError(f"{name}: differentiable with integer arguments")
             in_stored, out_stored = backward_args(cmd)

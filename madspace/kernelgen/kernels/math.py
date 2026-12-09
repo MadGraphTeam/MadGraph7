@@ -36,6 +36,11 @@ def sub_(in1: X, in2: X) -> {"out": X}:
     return in1 - in2
 
 
+@kernel(name="mul", precisions=("float32", "float64"))
+def mul_(in1: X, in2: X) -> {"out": X}:
+    return in1 * in2
+
+
 @kernel(name="div")
 def div_(in1: X, in2: X) -> {"out": X}:
     return in1 / in2

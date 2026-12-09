@@ -7,8 +7,11 @@ import sys
 import numpy as np
 import torch
 from kernelgen_cases import (
+    ACTIVATIONS,
     KERNELS,
     REGISTRY,
+    RQS32,
+    base_name,
     madspace_function,
     make_inputs,
     run_madspace,
@@ -41,6 +44,7 @@ LAYOUTS = {"c": row_major, "f": batch_minor, "x": batch_minor_extra_last}
 DIFFERENTIABLE = {
     "add", "sub", "div", "sqrt", "square", "log", "pow", "rqs_find_bin",
     "rqs_forward", "rqs_inverse", "softmax", "softmax_prior", "reduce_product",
+    "mul", "convert_float32", "convert_float64", *ACTIVATIONS, *RQS32,
 }  # fmt: skip
 
 results = {}
@@ -54,7 +58,7 @@ for kernel in KERNELS:
     else:
         for name, value in run_madspace(kernel, args).items():
             results[f"{kernel}:{name}"] = value
-    if not kernel.startswith("madnis_") and kernel not in DIFFERENTIABLE:
+    if not kernel.startswith("madnis_") and base_name(kernel) not in DIFFERENTIABLE:
         continue
     if kernel == "rqs_find_bin":
         # for an input clamped to 1 the hand-written backward adds the gradient
@@ -71,7 +75,7 @@ for kernel in KERNELS:
     outs = outs if isinstance(outs, (tuple, list)) else (outs,)
     loss = 0.0
     for k, out in enumerate(outs):
-        grad = torch.linspace(-1.0, 2.0 + k, out.numel(), dtype=torch.float64)
+        grad = torch.linspace(-1.0, 2.0 + k, out.numel(), dtype=out.dtype)
         loss = loss + (out * grad.reshape(out.shape)).sum()
     loss.backward()
     for (name, _), tensor in zip(REGISTRY[kernel].inputs, inputs):

@@ -7,6 +7,7 @@
 * generated vector intrinsics of each ISA, standalone (x86 through Rosetta on Macs)
 """
 
+import builtins
 import json
 import os
 import shutil
@@ -61,6 +62,9 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
         scale = finite.max(0, keepdims=True)
         rebuilt = name in ("m1", "m2") and "inverse" in kernel
         tol = np.sqrt(rtol) if rebuilt or kernel == "obs_mass" else rtol
+        if r2.dtype == np.float32 or x2.dtype == np.float32:
+            # a few ulp: float32 math functions of numpy and libm differ
+            tol = builtins.max(tol, 4 * float(np.finfo(np.float32).eps))
         if kernel.startswith("softmax") and name.endswith("_grad"):
             # output * (grad - sum) cancels to ~1e-4 of its terms, which are
             # ~1: rounding of the terms, fused or not, relative to the result
@@ -254,9 +258,17 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
     """Vector kernels with intrinsics, libm on each lane, against numpy and
     bit for bit against the scalar kernels. Backward kernels without gradients
     of single inputs, which the runtime does not vectorize."""
-    from kernelgen import standalone
+    from kernelgen import backend_c, standalone
+
+    def vectorizable(trace):
+        try:
+            backend_c.vector_target(trace, backend_c.NEON)
+            return True
+        except NotImplementedError:  # mixed precision: scalar only
+            return False
 
     traces = _backward_traces(nograd_singles=True)
+    traces = {k: v for k, v in traces.items() if vectorizable(v[0])}
     try:
         exe = standalone.VectorExecutable(
             traces, target, cache_dir=tmp_path, fma=fma, extra_dims=len(EXTRA)
@@ -279,6 +291,8 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
     rng = np.random.default_rng(4)
     batch = 203  # not a multiple of the lanes: the scalar function does the rest
     for kernel in KERNELS:
+        if kernel not in traces:
+            continue
         args = make_inputs(kernel, batch)
         out, n_vector = call(kernel, args)
         assert n_vector > 0

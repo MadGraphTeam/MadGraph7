@@ -30,15 +30,23 @@ class Target:
 
     def __init__(
         self, name, ftype, btype, itype, vector=False, cuda=False, intrinsics=None,
-        lanes=None,
+        lanes=None, stype="float",
     ):  # fmt: skip
         self.name, self.ftype, self.btype, self.itype = name, ftype, btype, itype
+        self.stype = stype
         self.vector, self.cuda = vector, cuda
         self.intrinsics, self.lanes = intrinsics, lanes
-        self.scalar_ftype = "float" if ftype in ("float", "FVec32") else "double"
+        self.f32 = None  # the float32 version of a vector target
 
     def type_of(self, dtype):
-        return {"f": self.ftype, "b": self.btype, "i": self.itype}[dtype]
+        t = {"f": self.ftype, "s": self.stype, "b": self.btype, "i": self.itype}[dtype]
+        if t is None:
+            raise NotImplementedError(f"{dtype} values on {self.name}")
+        return t
+
+
+def scalar_type(dtype):
+    return {"f": "double", "s": "float", "b": "bool", "i": "me_int_t"}[dtype]
 
 
 # NEON intrinsics for float64x2_t; masks are uint64x2_t
@@ -219,6 +227,52 @@ AVX512_OPS = {
     "where_i": "_mm512_mask_blend_epi64({0}, {2}, {1})",
 }
 
+_FLOAT_KEYS = [k for k in NEON_OPS if not k.endswith("_i")]
+
+
+def _float32_ops(ops, replace, **overrides):
+    """The float64 intrinsics of the float keys, renamed for float32."""
+    result = {}
+    for key in _FLOAT_KEYS:
+        text = ops[key]
+        for old, new in replace:
+            text = text.replace(old, new)
+        result[key] = text
+    result.update(overrides)
+    result["where_s"], result["const_s"] = result["where_f"], result["const_f"]
+    return result
+
+
+# float32 vectors have twice the lanes, masks the same width as the floats
+NEON32_OPS = _float32_ops(
+    NEON_OPS,
+    [("_f64", "_f32"), ("_u64", "_u32")],
+    ne="vmvnq_u32(vceqq_f32({0}, {1}))",
+    **{"not": "vmvnq_u32({0})"},
+    isnan="vmvnq_u32(vceqq_f32({0}, {0}))",
+    const_b="vdupq_n_u32({0} ? ~0U : 0U)",
+)
+AVX2_32_OPS = _float32_ops(
+    AVX2_OPS,
+    [("_pd", "_ps"), ("_sd", "_ss"), ("epi64x", "epi32"), ("-0.0", "-0.0f")],
+)
+AVX512Y_32_OPS = _float32_ops(
+    AVX512Y_OPS,
+    [("_pd", "_ps"), ("_sd", "_ss"), ("epi64x", "epi32"), ("-0.0", "-0.0f")],
+    **{
+        "not": "static_cast<__mmask8>(~{0})",
+        "const_b": "static_cast<__mmask8>({0} ? 0xFF : 0)",
+    },
+)
+AVX512_32_OPS = _float32_ops(
+    AVX512_OPS,
+    [("_pd", "_ps"), ("__mmask8", "__mmask16"), ("0xFF", "0xFFFF")],
+    neg=(
+        "_mm512_castsi512_ps(_mm512_xor_si512(_mm512_castps_si512({0}), "
+        "_mm512_set1_epi32(0x80000000)))"
+    ),
+)
+
 SCALAR = Target("scalar", "double", "bool", "me_int_t")
 NEON = Target(
     "neon", "float64x2_t", "uint64x2_t", "int64x2_t", vector=True,
@@ -236,6 +290,17 @@ AVX512 = Target(
     "avx512", "__m512d", "__mmask8", "__m512i", vector=True,
     intrinsics=AVX512_OPS, lanes=8,
 )  # fmt: skip
+# float32 versions: no float64 and no integer values
+for _t, _stype, _btype, _ops in (
+    (NEON, "float32x4_t", "uint32x4_t", NEON32_OPS),
+    (AVX2, "__m256", "__m256", AVX2_32_OPS),
+    (AVX512Y, "__m256", "__mmask8", AVX512Y_32_OPS),
+    (AVX512, "__m512", "__mmask16", AVX512_32_OPS),
+):
+    _t.f32 = Target(
+        _t.name + "_f32", None, _btype, None, vector=True, intrinsics=_ops,
+        lanes=2 * _t.lanes, stype=_stype,
+    )  # fmt: skip
 # vector targets of the generated kernels, with the define of their build
 VECTOR_TARGETS = [
     ("USE_SIMD_NEON", NEON),
@@ -257,8 +322,8 @@ def _literal(value, dtype, target):
         text = "INFINITY" if value > 0 else "-INFINITY"
     else:
         text = repr(float(value))
-    if target.scalar_ftype == "float":
-        text = f"static_cast<float>({text})"
+    if dtype == "s" and math.isfinite(value):
+        text += "f"
     return text
 
 
@@ -381,7 +446,7 @@ class _Emitter:
 
         def single_mul(x):
             return (
-                x.op == "mul" and x.dtype == "f" and uses.get(id(x)) == 1
+                x.op == "mul" and x.dtype in ir.FLOATS and uses.get(id(x)) == 1
                 and x.graph is n.graph
             )  # fmt: skip
 
@@ -468,8 +533,8 @@ class _Emitter:
             return self.address(n.attr[0], n.attr[1], n)
         if op == "stop_grad":
             return a[0]
-        if op == "itof":
-            return f"static_cast<{t.scalar_ftype}>({a[0]})"
+        if op in ("itof", "cvt"):
+            return f"static_cast<{scalar_type(n.dtype)}>({a[0]})"
         if op in _SCALAR_INFIX:
             return f"{a[0]} {_SCALAR_INFIX[op]} {a[1]}"
         if op == "not":
@@ -509,6 +574,8 @@ class _Emitter:
         a = [self.vec(x) for x in n.args]
         if op == "where":
             return ops["where_" + n.dtype].format(*a)
+        if op == "cvt":
+            raise NotImplementedError("conversions in vector code")
         if op == "itof":
             if "itof" not in ops:
                 raise NotImplementedError(f"itof on {self.target.name}")
@@ -577,9 +644,7 @@ class _Emitter:
                     expr = self.vector_expr(n)
                 else:
                     expr = self.scalar_expr(n)
-                ctype = t.type_of(n.dtype) if vector else SCALAR.type_of(n.dtype)
-                if n.dtype == "f" and not vector:
-                    ctype = t.scalar_ftype
+                ctype = t.type_of(n.dtype) if vector else scalar_type(n.dtype)
                 name = f"{prefix}{n.id}"
                 self.names[key] = name
                 out.append(f"const {ctype} {name} = {expr};")
@@ -651,7 +716,7 @@ class _Emitter:
             if name not in used:
                 continue
             i = self.arg_index[name]
-            ctype = t.scalar_ftype if atype.dtype == "f" else "me_int_t"
+            ctype = scalar_type(atype.dtype)
             lines.append(
                 f"{ind}{ctype}* a{i} = static_cast<{ctype}*>({src}[{i}].data);"
             )
@@ -767,6 +832,25 @@ def _flatten(items, indent):
     return lines
 
 
+def _dtypes(graph):
+    for n in graph.nodes:
+        yield n.dtype
+        if n.op == "scan":
+            yield from _dtypes(n.attr.graph)
+
+
+def vector_target(trace, target):
+    """The float64 or the float32 version of a vector target, by the floats of
+    the kernel; kernels with both have no vector version."""
+    dtypes = {t.dtype for _, t in trace.inputs + trace.outputs}
+    dtypes |= set(_dtypes(trace.graph))
+    if "s" not in dtypes:
+        return target
+    if "f" in dtypes or "i" in dtypes:
+        raise NotImplementedError(f"{trace.name}: mixed precision in vector code")
+    return target.f32
+
+
 def emit_function(
     trace, target, fname, accumulate=False, hoist=True, fma=False, extra_dims=0,
     allow_tapes=False,
@@ -779,6 +863,8 @@ def emit_function(
     of the generated gradients; the runtime needs auxiliary outputs instead."""
     if extra_dims and not trace.ellipsis:
         raise ValueError(f"{trace.name}: extra dimensions without an ellipsis")
+    if target.vector:
+        target = vector_target(trace, target)
     return _Emitter(
         trace, target, accumulate, hoist, fma, extra_dims, allow_tapes
     ).emit(fname)

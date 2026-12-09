@@ -4,6 +4,8 @@ Arrays have the batch dimension first; single arguments have no batch dimension.
 Loops over run-time sizes run as Python loops over vectorized loop bodies.
 """
 
+import math
+
 import numpy as np
 
 from .dsl import Dim
@@ -18,10 +20,15 @@ _OPS = {
     "tanh": np.tanh, "exp": np.exp, "expm1": np.expm1, "log": np.log,
     "log1p": np.log1p, "fabs": np.abs, "atan2": np.arctan2, "pow": np.power,
     "where": np.where,
+    "erf": np.vectorize(math.erf, otypes=[np.float64]),
     # C++ semantics, NaN handling included: max(a, b) = a > b ? a : b
     "max": lambda a, b: np.where(a > b, a, b),
     "min": lambda a, b: np.where(a < b, a, b),
 }  # fmt: skip
+
+
+# numpy types of the IR dtypes
+NP_TYPES = {"f": np.float64, "s": np.float32, "i": np.int64, "b": np.bool_}
 
 
 def sizes_of(trace, args):
@@ -67,7 +74,8 @@ class _Run:
                 name = n.attr[0]
                 # an output used as scratch memory is read back (scan(into=))
                 if name in self.types:
-                    arr = np.asarray(self.args[name])
+                    # as the C++ arguments, in the type of the kernel argument
+                    arr = np.asarray(self.args[name], dtype=NP_TYPES[n.dtype])
                 else:
                     arr = self.out[name]
                 idx = self.index(n, vals)
@@ -76,12 +84,13 @@ class _Run:
                 else:
                     vals[n.id] = arr[(Ellipsis,) + idx]
             elif n.op == "const":
-                consts = {"b": bool, "i": np.int64, "f": self.dtype.type}
-                vals[n.id] = consts[n.dtype](n.attr)
+                vals[n.id] = NP_TYPES[n.dtype](n.attr)
             elif n.op == "size":
                 vals[n.id] = np.int64(self.sizes[n.attr])
             elif n.op == "itof":
-                vals[n.id] = np.asarray(a[0]).astype(self.dtype)
+                vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
+            elif n.op == "cvt":
+                vals[n.id] = np.asarray(a[0]).astype(NP_TYPES[n.dtype])
             elif n.op == "stop_grad":
                 vals[n.id] = a[0]
             elif n.op == "store":
@@ -95,7 +104,11 @@ class _Run:
             elif n.op == "proj":
                 vals[n.id] = a[0][n.attr]
             else:
-                vals[n.id] = _OPS[n.op](*a)
+                v = _OPS[n.op](*a)
+                if n.dtype == "s":
+                    # numpy promotes mixed scalars, and erf is evaluated in double
+                    v = np.asarray(v).astype(np.float32)
+                vals[n.id] = v
 
     def scan(self, node, a):
         body = node.attr
@@ -146,16 +159,14 @@ def run(trace, args, accumulate=None):
         if t.ellipsis and not t.single and name in args:
             arr = np.asarray(args[name])
             event = arr.shape[: arr.ndim - len(t.shape)]
-    dtype = np.result_type(*[np.asarray(a).dtype for a in args.values()])
-    if not np.issubdtype(dtype, np.floating):
-        dtype = np.float64
+    dtype = np.float64
     sizes = sizes_of(trace, args)
     out = {}
     for oname, otype in trace.outputs:
+        np_dtype = NP_TYPES[otype.dtype]
         if accumulate is not None and oname in accumulate:
-            out[oname] = np.array(accumulate[oname], dtype=dtype, copy=True)
+            out[oname] = np.array(accumulate[oname], dtype=np_dtype, copy=True)
         else:
-            np_dtype = dtype if otype.dtype == "f" else np.int64
             shape = concrete_shape(otype.shape, sizes)
             out[oname] = np.zeros(
                 shape if otype.single else event + shape, dtype=np_dtype

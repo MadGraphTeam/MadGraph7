@@ -13,7 +13,7 @@ carries and the accumulated adjoints of the outer values the body uses.
 
 from . import dsl, ir
 from .dsl import Body, Trace, where
-from .ir import emit
+from .ir import FLOATS, emit
 
 
 def _vjp(op, g, y, args, need):
@@ -31,6 +31,8 @@ def _vjp(op, g, y, args, need):
         return [g / b if need[0] else None, -(g * y) / b if need[1] else None]
     if op == "neg":
         return [-g]
+    if op == "cvt":
+        return [emit("cvt", g, dtype=a.dtype)]
     if op == "sqrt":
         return [0.5 * g / y]
     if op == "sin":
@@ -118,7 +120,7 @@ class _Backward:
                 )
             if n.op == "load":
                 needs[n.id] = (
-                    n.dtype == "f" and n.attr[0] in self.inputs
+                    n.dtype in FLOATS and n.attr[0] in self.inputs
                     and n.attr[0] not in self.nograd
                 )  # fmt: skip
             elif n.op == "param":
@@ -127,12 +129,12 @@ class _Backward:
                     outer = list(graph.free.values())[k][0]
                     needs[n.id] = outer_needs[outer.id]
                 else:
-                    needs[n.id] = n.dtype == "f" and self._carry_needs[n.id]
+                    needs[n.id] = n.dtype in FLOATS and self._carry_needs[n.id]
             elif n.op == "scan":
                 needs[n.id] = self.scan_active[id(n)] = self.scan_needs(n, needs)
             elif n.op == "proj":
-                needs[n.id] = n.dtype == "f" and needs[n.args[0].id]
-            elif n.op in NON_DIFF or n.op in ir.EFFECTS or n.dtype != "f":
+                needs[n.id] = n.dtype in FLOATS and needs[n.args[0].id]
+            elif n.op in NON_DIFF or n.op in ir.EFFECTS or n.dtype not in FLOATS:
                 needs[n.id] = False
             else:
                 needs[n.id] = any(needs[a.id] for a in n.args)
@@ -144,13 +146,13 @@ class _Backward:
         body = node.attr
         for k, c in enumerate(body.carries):
             self._carry_needs[c.id] = (
-                c.dtype == "f" and outer_needs[node.args[1 + k].id]
+                c.dtype in FLOATS and outer_needs[node.args[1 + k].id]
             )
         while True:
             needs = self.needs(body.graph, outer_needs)
             changed = False
             for c, new in zip(body.carries, body.new_carries):
-                if c.dtype == "f" and needs[new.id] and not self._carry_needs[c.id]:
+                if c.dtype in FLOATS and needs[new.id] and not self._carry_needs[c.id]:
                     self._carry_needs[c.id] = changed = True
             if not changed:
                 break
@@ -263,12 +265,12 @@ class _Backward:
         body = node.attr
         stores = [st.args[0] for st in body.graph.effects if st.op == "store"]
         active = {k for k, c in enumerate(body.carries)
-                  if c.dtype == "f" and (node.id, k) in scan_adj}  # fmt: skip
+                  if c.dtype in FLOATS and (node.id, k) in scan_adj}  # fmt: skip
         while True:
             roots = stores + [body.new_carries[k] for k in active]
             live = ir.topo_live([r for r in roots if r.graph is body.graph])
             new = {k for k, c in enumerate(body.carries)
-                   if c.dtype == "f" and c.id in live} | active  # fmt: skip
+                   if c.dtype in FLOATS and c.id in live} | active  # fmt: skip
             if new == active:
                 return sorted(active)
             active = new
@@ -281,14 +283,17 @@ class _Backward:
         carries = self.active_carries(node, scan_adj)
         free = list(body.graph.free.values())
         free_grad = [m for m, (o, _) in enumerate(free) if needs[o.id]]
-        inits = [scan_adj.get((node.id, k), ir.const(0.0)) for k in carries]
+        ctypes = [body.carries[k].dtype for k in carries]
+        ftypes = [free[mm][0].dtype for mm in free_grad]
+        inits = [scan_adj.get((node.id, k), ir.const(0.0, body.carries[k].dtype))
+                 for k in carries]  # fmt: skip
         outer = ir.current_graph()
         graph = ir.Graph(parent=outer)
         with ir.tracing(graph):
             index = emit("index", dtype="i")
             params = [
-                graph.add(ir.Node("param", (), "f", ("carry", k)))
-                for k in range(len(carries) + len(free_grad))
+                graph.add(ir.Node("param", (), dt, ("carry", k)))
+                for k, dt in enumerate(ctypes + ftypes)
             ]
             m = {body.index.id: index}
             for k, c in enumerate(body.carries):
@@ -308,29 +313,30 @@ class _Backward:
                 if st.op != "store":
                     continue
                 oname, spec, _ = st.attr
-                if self.otypes[oname].dtype != "f":
+                if self.otypes[oname].dtype not in FLOATS:
                     continue
                 dyn = [m[a.id] for a in st.args[1:]]
                 attr = (f"{oname}_grad", _shift(spec, -1))
-                g = emit("load", *dyn, attr=attr, dtype="f")
+                g = emit("load", *dyn, attr=attr, dtype=self.otypes[oname].dtype)
                 seed(st.args[0], g)
             self.sweep(body.graph.nodes, m, body_needs, adj)
-            new = [adj.pop(body.carries[k].id, ir.const(0.0)) for k in carries]
+            new = [adj.pop(body.carries[k].id, ir.const(0.0, dt))
+                   for k, dt in zip(carries, ctypes)]  # fmt: skip
             for i, mm in enumerate(free_grad):
                 g = adj.pop(free[mm][1].id, None)
                 p = params[len(carries) + i]
                 new.append(p if g is None else p + g)
             new = [ir.capture(graph, x) for x in new]
         info = Body(graph, index, params, new, not body.reverse)
-        args = inits + [ir.const(0.0)] * len(free_grad)
+        args = inits + [ir.const(0.0, dt) for dt in ftypes]
         outer_free = [o for o, _ in graph.free.values()]
         scan = emit("scan", count, *args, *outer_free, attr=info, dtype="t")
         if graph.effects:
             outer.effects.append(scan)
         for i, k in enumerate(carries):
-            accumulate(node.args[1 + k], emit("proj", scan, attr=i, dtype="f"))
+            accumulate(node.args[1 + k], emit("proj", scan, attr=i, dtype=ctypes[i]))
         for i, mm in enumerate(free_grad):
-            g = emit("proj", scan, attr=len(carries) + i, dtype="f")
+            g = emit("proj", scan, attr=len(carries) + i, dtype=ftypes[i])
             accumulate(free[mm][0], g)
 
 
@@ -388,8 +394,8 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
     bw_inputs = [(n, in_types[n]) for n in stored_inputs]
     bw_inputs += [(n, out_types[n]) for n in stored_outputs]
     # integer arguments have no gradients
-    bw_inputs += [(f"{n}_grad", t) for n, t in trace.outputs if t.dtype == "f"]
-    bw_outputs = [(f"{n}_grad", t) for n, t in trace.inputs if t.dtype == "f"]
+    bw_inputs += [(f"{n}_grad", t) for n, t in trace.outputs if t.dtype in FLOATS]
+    bw_outputs = [(f"{n}_grad", t) for n, t in trace.inputs if t.dtype in FLOATS]
 
     stored_out_nodes = {}
     for (oname, idx), node in trace.out_nodes.items():
@@ -399,13 +405,15 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
     ctx = _Backward(trace, set(nograd), stored_out_nodes)
     needs = ctx.needs(trace.graph)
     graph = ir.Graph()
-    with ir.tracing(graph):
+    with ir.tracing(graph), ir.precision(getattr(trace, "float_dtype", "f")):
         remap = {}
         ctx.replay(trace.nodes, remap, top=True)
         adj = {}
         for (oname, idx), node in trace.out_nodes.items():
             if needs[node.id]:
-                g = emit("load", attr=(f"{oname}_grad", idx), dtype="f")
+                g = emit(
+                    "load", attr=(f"{oname}_grad", idx), dtype=out_types[oname].dtype
+                )
                 adj[node.id] = adj[node.id] + g if node.id in adj else g
         out_nodes = ctx.sweep(trace.nodes, remap, needs, adj, top=True)
 
@@ -424,7 +432,10 @@ def backward(trace, stored_inputs=None, stored_outputs=(), nograd=()):
                     f"{trace.name}: backward needs input {ld.attr[0]}, which is not "
                     "stored"
                 )
-    bw = Trace(f"{trace.name}_backward", bw_inputs, bw_outputs, graph, out_nodes)
+    bw = Trace(
+        f"{trace.name}_backward", bw_inputs, bw_outputs, graph, out_nodes,
+        getattr(trace, "float_dtype", "f"),
+    )  # fmt: skip
     bw.tapes = ctx.n_tapes
     return bw
 

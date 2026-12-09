@@ -20,13 +20,14 @@ import numpy as np
 # kernels whose backward pass is timed, besides the madnis ones
 TIMED_BACKWARD = {
     "rqs_find_bin", "rqs_forward", "rqs_inverse", "softmax", "softmax_prior",
-    "reduce_product",
+    "reduce_product", "mul", "relu", "leaky_relu", "elu", "gelu", "sigmoid",
+    "softplus", "scaled_tanh",
 }  # fmt: skip
 
 
 def worker(batch, repeats, kernels):
     import torch
-    from kernelgen_cases import REGISTRY, madspace_function, make_inputs
+    from kernelgen_cases import REGISTRY, base_name, madspace_function, make_inputs
 
     import madspace as ms
     from madspace.torch import FunctionModule
@@ -52,7 +53,7 @@ def worker(batch, repeats, kernels):
             runtime.call(inputs)
             times.append(time.perf_counter() - t0)
         results[kernel] = float(np.median(times)) / batch * 1e9
-        if kernel.startswith("madnis_") or kernel in TIMED_BACKWARD:
+        if kernel.startswith("madnis_") or base_name(kernel) in TIMED_BACKWARD:
             module = FunctionModule(madspace_function(kernel, args), context)
             grad_inputs = [x.clone().requires_grad_(True) for x in inputs]
             times = []
@@ -78,12 +79,14 @@ def main():
     parser.add_argument("--variants", default="0,1")
     parser.add_argument("--out")
     parser.add_argument("--worker", action="store_true")
+    parser.add_argument("--kernels", help="comma-separated subset of the kernels")
     args = parser.parse_args()
 
     from kernelgen_cases import KERNELS
 
+    kernels = args.kernels.split(",") if args.kernels else KERNELS
     if args.worker:
-        print(json.dumps(worker(args.batch, args.repeats, KERNELS)))
+        print(json.dumps(worker(args.batch, args.repeats, kernels)))
         return
 
     runs = {}
@@ -93,6 +96,8 @@ def main():
                 env = dict(os.environ, MADSPACE_SIMD_MODE=mode, MADSPACE_KERNELGEN=kg)
                 cmd = [sys.executable, __file__, "--worker", "--batch", str(args.batch),
                        "--repeats", str(args.repeats)]  # fmt: skip
+                if args.kernels:
+                    cmd += ["--kernels", args.kernels]
                 out = subprocess.run(
                     cmd, env=env, check=True, capture_output=True, text=True
                 )
