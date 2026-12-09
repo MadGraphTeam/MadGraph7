@@ -146,7 +146,16 @@ c     Convention for dual computations (same as loop)
 c        sqp0p3 is 0 for a momentum along -z, as in HELAS, and so are its
 c        derivatives where p0 + p3 = 0 (the dual square root of 0 has none)
          call sqp0p3%initZERO()
-         if((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
+         if((p(3)%comp(0)%re.lt.0d0).and.((p(1)%comp(0)%re.ne.0d0).or.
+     &      (p(2)%comp(0)%re.ne.0d0))) then
+c           p0 + p3 cancels for a backward-moving momentum: take it from
+c           the light-cone identity p+ p- = pT^2 (aloha_functions_loop.f)
+            if (p(0)%comp(0)%re.ge.0d0) then
+               sqp0p3 = sqrt((p(1)*p(1)+p(2)*p(2))/(p(0)-p(3)))*nsf
+            else
+               sqp0p3 = sqrt((p(1)*p(1)+p(2)*p(2))/(-p(0)-p(3)))*nsf
+            endif
+         elseif((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
      &      (p(3)%comp(0)%re.gt.0d0)) then
             if (p(0)%comp(0)%re+p(3)%comp(0)%re.gt.rZero)
      &         sqp0p3 = sqrt(p(0)+p(3))*nsf
@@ -285,7 +294,14 @@ c
 c        sqp0p3 is 0 for a momentum along -z, as in HELAS, and so are its
 c        derivatives where p0 + p3 = 0 (the dual square root of 0 has none)
          call sqp0p3%initZERO()
-         if((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
+         if((p(3)%comp(0)%re.lt.0d0).and.((p(1)%comp(0)%re.ne.0d0).or.
+     &      (p(2)%comp(0)%re.ne.0d0))) then
+c           p0 + p3 cancels for a backward-moving momentum: take it from
+c           the light-cone identity p+ p- = pT^2 (aloha_functions_loop.f)
+            sqp0p3%comp(0) = sqrt((p(1)%comp(0)%re**2
+     &       +p(2)%comp(0)%re**2)/(abs(p(0)%comp(0)%re)
+     &       -p(3)%comp(0)%re))*nsf
+         elseif((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
      &      (p(3)%comp(0)%re.gt.0d0)) then
             sqp0p3%comp(0) = sqrt(max(p(0)%comp(0)%re+
      &                        p(3)%comp(0)%re,rZero))*nsf
@@ -427,7 +443,16 @@ c     Convention for dual computations (same as loop)
 c        sqp0p3 is 0 for a momentum along -z, as in HELAS, and so are its
 c        derivatives where p0 + p3 = 0 (the dual square root of 0 has none)
          call sqp0p3%initZERO()
-         if((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
+         if((p(3)%comp(0)%re.lt.0d0).and.((p(1)%comp(0)%re.ne.0d0).or.
+     &      (p(2)%comp(0)%re.ne.0d0))) then
+c           p0 + p3 cancels for a backward-moving momentum: take it from
+c           the light-cone identity p+ p- = pT^2 (aloha_functions_loop.f)
+            if (p(0)%comp(0)%re.ge.0d0) then
+               sqp0p3 = sqrt((p(1)*p(1)+p(2)*p(2))/(p(0)-p(3)))*nsf
+            else
+               sqp0p3 = sqrt((p(1)*p(1)+p(2)*p(2))/(-p(0)-p(3)))*nsf
+            endif
+         elseif((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
      &      (p(3)%comp(0)%re.gt.0d0)) then
             if (p(0)%comp(0)%re+p(3)%comp(0)%re.gt.rZero)
      &         sqp0p3 = sqrt(p(0)+p(3))*nsf
@@ -562,7 +587,14 @@ c
 c        sqp0p3 is 0 for a momentum along -z, as in HELAS, and so are its
 c        derivatives where p0 + p3 = 0 (the dual square root of 0 has none)
          call sqp0p3%initZERO()
-         if((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
+         if((p(3)%comp(0)%re.lt.0d0).and.((p(1)%comp(0)%re.ne.0d0).or.
+     &      (p(2)%comp(0)%re.ne.0d0))) then
+c           p0 + p3 cancels for a backward-moving momentum: take it from
+c           the light-cone identity p+ p- = pT^2 (aloha_functions_loop.f)
+            sqp0p3%comp(0) = dsqrt((p(1)%comp(0)%re**2
+     &       +p(2)%comp(0)%re**2)/(abs(p(0)%comp(0)%re)
+     &       -p(3)%comp(0)%re))*nsf
+         elseif((p(1)%comp(0)%re.ne.0d0).or.(p(2)%comp(0)%re.ne.0d0).or.
      &      (p(3)%comp(0)%re.gt.0d0)) then
             sqp0p3%comp(0) = dsqrt(max(p(0)%comp(0)%re+
      &                        p(3)%comp(0)%re,rZero))*nsf

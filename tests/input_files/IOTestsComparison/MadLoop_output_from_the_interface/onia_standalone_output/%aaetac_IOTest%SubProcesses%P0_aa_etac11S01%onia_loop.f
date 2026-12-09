@@ -345,11 +345,11 @@ C     with the masses the loops use (the double-precision squared
 C      masses,
 C     MP_ONIA_MASSES) and conserve momentum: the physical final-state
 C     particles are put on their mass shell (keeping their 3-momenta; a
-C     bound state of mass m1+m2), the initial momenta are rebuilt from
-C      the
-C     final ones along their original directions, and the bound states
-C      are
-C     split again into their constituents at zero relative momentum.
+C     bound state of mass m1+m2), one initial momentum is rebuilt along
+C     its original direction (the one moving toward -z) and the other
+C      one
+C     is the rest of the final momenta, and the bound states are split
+C     again into their constituents at zero relative momentum.
       IMPLICIT NONE
       INTEGER NEXTERNAL, NEXTERNAL_PHYS, NINCOMING
       PARAMETER (NEXTERNAL=4, NEXTERNAL_PHYS=3)
@@ -360,7 +360,8 @@ C     split again into their constituents at zero relative momentum.
       LOGICAL KEEP_PHYS(NEXTERNAL_PHYS)
       REAL*16 CMASS(NEXTERNAL), PMASS(NEXTERNAL_PHYS)
       REAL*16 PF(0:3), NDIR(3), A, C, E0, DEN, DISC, KMOM
-      INTEGER I
+      REAL*16 K1, K2
+      INTEGER I, IR, IT
       INCLUDE 'onia_loop_data.inc'
       REAL*8 QREST(3)
       COMMON/ML5_0_ONIA_RELMOM/QREST
@@ -391,21 +392,47 @@ C         the diagnostic relative momentum: 2 sqrt(m^2+q^2)
       IF (NINCOMING.EQ.1) THEN
         P_PHYS(0:3,1)=PF(0:3)
       ELSE
-        KMOM=SQRT(P_PHYS(1,1)**2+P_PHYS(2,1)**2+P_PHYS(3,1)**2)
+C       One beam (R) keeps its direction exactly and the other one (T)
+C       takes the residue of the final momenta (a transverse momentum
+C        at
+C       their double-precision rounding). R is the beam moving toward
+C        -z,
+C       so that a massless one along -z stays exactly on the axis: the
+C       dual-number HELAS of P-wave outputs took p0+p3 of a massless
+C       spinor as a cancelling sum (now from p+ p- = pT^2), and that
+C       residue on the beam scaled the virtual by
+C        pt^2/((p0+p3)(p0-p3)),
+C       of order 1 in quadruple precision. MadLoop's generic
+C        improvement
+C       also puts the residue on the beam with pz > 0.
+        IR=1
+        K1=SQRT(P_PHYS(1,1)**2+P_PHYS(2,1)**2+P_PHYS(3,1)**2)
+        K2=SQRT(P_PHYS(1,2)**2+P_PHYS(2,2)**2+P_PHYS(3,2)**2)
+        IF (K1.GT.0.0E0_16.AND.K2.GT.0.0E0_16) THEN
+          IF (P_PHYS(3,2)/K2.LT.P_PHYS(3,1)/K1) IR=2
+        ENDIF
+        IT=3-IR
+        KMOM=SQRT(P_PHYS(1,IR)**2+P_PHYS(2,IR)**2+P_PHYS(3,IR)**2)
         IF (KMOM.GT.0.0E0_16) THEN
-          NDIR(1:3)=P_PHYS(1:3,1)/KMOM
-C         p1 = (sqrt(k^2+m1^2), k n) with (PF-p1)^2 = m2^2
+          NDIR(1:3)=P_PHYS(1:3,IR)/KMOM
+C         pR = (sqrt(k^2+mR^2), k n) with (PF-pR)^2 = mT^2: the root
+C         nearer the input |pR| (both are positive only when both
+C          massive
+C         beams move along n)
           E0=PF(0)
           C=PF(1)*NDIR(1)+PF(2)*NDIR(2)+PF(3)*NDIR(3)
-          A=(E0**2-PF(1)**2-PF(2)**2-PF(3)**2+PMASS(1)**2-PMASS(2)**2)
-     $     /2.0E0_16
+          A=(E0**2-PF(1)**2-PF(2)**2-PF(3)**2
+     &     +PMASS(IR)**2-PMASS(IT)**2)/2.0E0_16
           DEN=E0**2-C**2
-          DISC=A**2-DEN*PMASS(1)**2
+          DISC=A**2-DEN*PMASS(IR)**2
           IF (DEN.GT.0.0E0_16.AND.DISC.GE.0.0E0_16) THEN
-            KMOM=(A*C+E0*SQRT(DISC))/DEN
-            P_PHYS(0,1)=SQRT(KMOM**2+PMASS(1)**2)
-            P_PHYS(1:3,1)=KMOM*NDIR(1:3)
-            P_PHYS(0:3,2)=PF(0:3)-P_PHYS(0:3,1)
+            K1=(A*C+E0*SQRT(DISC))/DEN
+            K2=(A*C-E0*SQRT(DISC))/DEN
+            IF (K2.GT.0.0E0_16.AND.ABS(K2-KMOM).LT.ABS(K1-KMOM)) K1=K2
+            KMOM=K1
+            P_PHYS(0,IR)=SQRT(KMOM**2+PMASS(IR)**2)
+            P_PHYS(1:3,IR)=KMOM*NDIR(1:3)
+            P_PHYS(0:3,IT)=PF(0:3)-P_PHYS(0:3,IR)
           ENDIF
         ENDIF
       ENDIF

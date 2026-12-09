@@ -249,8 +249,9 @@ the others at its first call):
 | `#OniaIRPoleCheckThreshold` | `1.0d-5` | every output with bound states | the threshold of `check_sa`'s IR pole check against `ONIA_IR_POLES` (see Usage); negative: no verdict |
 
 The card's comments say the same; `banner.MadLoopParam` knows the four
-entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
-P-wave outputs) return the two NRQCD entries, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (P-wave
+virtuals, two-P-wave loop-induced outputs) return the two NRQCD entries,
+and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
 the counterterm at any MU_L whatever the card says.
 
 Refused with an explanatory error:
@@ -342,9 +343,15 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     kappa = [W'(w) + i pi sigma/s^3]/(M m_k) for a massive k (sigma = 1
     when k and the state are both outgoing; "The i pi part of the P -> S
     terms"). a0 is a loop amplitude with absorptive parts, so the i pi
-    part changes POLES(1:2) here even without parity violation; it has the
-    convention of the virtual (checked there numerically), not yet a
-    loop-induced test with sigma = 1;
+    part changes POLES(1:2) here even without parity violation. Checked
+    with `a g > hc(1|1P11) etab(1|1P18) QED=1 / t t~ [sqrvirt=QCD]` (the
+    hc linked to the outgoing 9.4 GeV octet leg; TIRust e4f03f1, seed-1
+    points, code 213): the computed 1/eps agrees with the prediction to
+    3.5e-14 at 14 GeV, 2.4e-11 and 9.1e-11 at 20 GeV, 8.1e-8 at 40 GeV
+    (within the accuracy 4.3e-9 of that point), and 1/eps^2 to 1.1e-13 to
+    7.8e-9; without the i pi part they would miss by 1.22, 1.18, 8.5e-3
+    and 0.18, and the opposite sign is excluded. About 600 s per point, so
+    not an acceptance test;
   - the dipole-dipole exchange (ONIA_PW2_DIPOLE_DIPOLE), both pairs in
     S-wave states, Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 -
     3 w V_N/s^5)], G_N (V_N) contracted with eps1.eps2 ((v2.eps1)(v1.eps2));
@@ -748,7 +755,21 @@ momenta, each bound state on its mass shell, and splits the bound states
 again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). With the TIRust
 pins since 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
 point that fails the double-precision tests is rescued in quadruple
-precision. With the old pin 1c130a81 it was reported unstable.
+precision. With the old pin 1c130a81 it was reported unstable. The beams are
+rebuilt from the final momenta: the one moving toward -z keeps its direction
+exactly, and the other one takes the residue of the final momenta (a
+transverse momentum at their double-precision rounding), as in MadLoop's
+generic improvement. The dual-number HELAS of P-wave outputs
+(`aloha_functions_dual.f`, `aloha_functions_mp_dual.f`, and the EP routines
+derived from them) takes p0+p3 of a massless spinor moving backward from the
+light-cone identity `pT^2/(|p0|-p3)`, as the loop HELAS of S-wave outputs
+(`aloha_functions_loop.f`). Until 2026-12-09 it divided by sqrt(p0+p3), and
+the residue went to the second beam: in P-wave outputs with e+ e- or q q~
+beams this scaled the whole quadruple-precision (and EP) virtual by
+pt^2/((p0+p3)(p0-p3)), from -0.9 % to order 1 (EP could return zero as
+stable), unseen by the stability test (both passes share the momenta).
+S-wave outputs, gluon beams and the double-precision passes were not
+affected.
 
 **Diagnostic.** `ONIA_SET_RELATIVE_MOMENTUM(Q)` gives the constituents the
 relative momentum `+-q` in the rest frame of the pair (`--relmom` of
@@ -758,7 +779,9 @@ integrals of its doubled lines, and reports other libraries as unstable at
 any q. The Coulomb singularity `C pi^2/v` appears in the finite
 part (`C = C_F` for a singlet, `C_F - C_A/2` for an octet). Subtracted and
 extrapolated to `v = 0`, it gives an independent check of the threshold
-value (`relmom_check` of `tools/onia_loop_validate.py`).
+value (`relmom_check` of `tools/onia_loop_validate.py`). Use the mean of
+`+q` and `-q`: along one direction the potential region leaves a term of
+order `v^0`, odd in the direction of q, which survives at `q -> 0`.
 The physical momenta should put the constituents on their mass shell, a
 bound state of mass `2 sqrt(m^2 + q^2)` (equal masses): the
 quadruple-precision improvement of the point puts them there, so it moves a
@@ -917,16 +940,24 @@ Z the complex sum `conj(Born) X (k.VS)` of the link
 relative phase between the Born and the soft current. It has two sources:
 - a naive-T-odd part, an `epsilon(p1,p2,p3,p4)`, so four independent
   momenta at least (not in 2 -> 2 processes): vector-axial couplings (the
-  Z, a W), and possibly a single selected J_z or helicity configuration
-  even with photons alone (it would cancel in the sum over +-J_z; not
-  checked yet). This part changes sign under a reflection (p_y -> -p_y) and
-  integrates to zero over reflection-symmetric phase space;
+  Z, a W), and a single selected J_z (or helicity configuration) even with
+  photons alone. For `e+ e- > chic1(1|3P11) c c~ / z t t~ b b~` at 20 GeV
+  (`ONIA_SELECT_JZ`) it is -/+3.9e-2 and -/+6.5e-3 of Born x
+  alpha_s/(2 pi) for J_z = +-1 (opposite signs), zero for J_z = 0 and in
+  the sum; for `e+ ve > chic0(1|3P01) c s~` -/+8.8e-2 and -/+5.7e-2,
+  unchanged with the W width set to zero (a single s-channel propagator:
+  its phase is common to the Born and the soft current). This part changes
+  sign under a reflection (p_y -> -p_y) and integrates to zero over
+  reflection-symmetric phase space;
 - a P-even part from the absorptive phases of the Born, the widths of
-  s-channel propagators (or the complex-mass scheme). For
-  `e+ e- > chic0(1|3P01) c c~` at 20 GeV it is 7.3e-6 and 2.5e-6 of
-  Born x alpha_s/(2 pi) at the two test points (0.4 % and 2.4 % of the
-  term), and exactly zero with the Z width set to zero. It does not
-  integrate to zero.
+  s-channel propagators that interfere with others (the photon and the Z),
+  or the complex-mass scheme. For `e+ e- > chic0(1|3P01) c c~` at 20 GeV
+  it is 7.3e-6 and 2.5e-6 of Born x alpha_s/(2 pi) at the two test points
+  (0.4 % and 2.4 % of the term), and exactly zero with the Z width set to
+  zero. It is there in 2 -> 2 processes as well:
+  `e+ e- > Bc+(1|1P18) Bc-(1|3S18) / t t~` has 1.1e-4 and 1.7e-4 at
+  20 GeV (2e-5 and 3e-5 of the single pole), 4.9e-6 at 60 GeV, and zero
+  with the Z width set to zero. It does not integrate to zero.
 
 The term vanishes for a massless k (the i pi of ln(-s_jk) does not depend
 on the relative momentum), for an incoming k, for a decaying P-wave state,
@@ -937,7 +968,9 @@ it, the predicted 1/eps was 8.7e-5 off MadLoop's computed one for
 `e+ e- > chic0(1|3P01) Jpsi(1|3P18) g` and 2.9e-4, 1.7e-5 for
 `e+ e- > chic0(1|3P01) c c~` (both with the Z, at 20 GeV); with it they
 agree within the accuracy of the virtual (3e-9; 3e-12 at the two points
-of the second process, their mirrors and with the Z width set to zero).
+of the second process, their mirrors and with the Z width set to zero). The
+J_z, W and B_c cases above agree to 1.2e-12 (36 evaluations, with their
+mirrors; e4f03f1, seed-1 points).
 
 The real emission does not cancel this pole: its eikonal factor is real, so
 the integrated soft counterterms cancel only the Re Z part of the kernel.
@@ -959,8 +992,49 @@ of POLES(1) of `ONIA_IR_POLES`, which includes it);
 `ONIA_PW_NRQCD_POLE(P_PHYS, PIPI, PDD)` returns PIPI and the dipole-dipole
 part PDD (zero for one P-wave state). In FKS runs (branch onia_fks) the
 FKS layer predicts this pole in `getpoles_onia` and adds its counterterm in
-`bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm;
-keep `#OniaNRQCDCounterterm` off there, or it is subtracted twice.
+`bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm. It
+calls none of these routines, which stay in FKS outputs for comparison:
+it computes the i pi term itself, from the Born (T_C, `onia_coulomb_pole`).
+MadLoop's mu_R is Q_ES there (`BinothLHA.f`), so for one P-wave state with
+mu_L = mu_N both counterterms have the finite part -PIPI ln(Q_ES^2/mu_N^2)
+(with two, the FKS layer has a mu_N per onium, `ONIA_NRQCD_CT` one mu_L).
+From onia_fks 185ee13b3f on, FKS outputs have neither the option nor the
+code that adds the counterterm (`ONIA_ADD_NRQCD_CT`, `SLOOPMATRIX_NRQCD`)
+and ignore `#OniaNRQCDCounterterm`. Up to the pushed onia_fks 5b42acad37
+(2026-12-09), T_C is not there yet (`getpoles_onia` leaves the i pi part
+out), and two-P-wave FKS outputs add the counterterm with the option on:
+keep it off there, or PDD is subtracted twice.
+
+The finite part has a naive-T-odd part of its own, much larger than the
+i pi pole term. For `e+ ve > chic0(1|3P01) c s~ / t t~ b b~` at 20 GeV (mu = 20
+GeV) it is -66.36 and -6.398 of Born x alpha_s/(2 pi) at the two test
+points, the even part 0.185 and 66.70 (the Born of the first point is 8
+times smaller; the odd part times the Born is about the same at both). The
+S-wave analog `e+ ve > Jpsi(1|3S11) c s~` has +4.2e-2 and +1.4e-2 (even
+part 57.0 and 51.8). Checks (2026-12-09,
+`docs/benchmarkfolder/research/todd/`):
+- with photons alone (`e+ e- > chic0(1|3P01) c c~ / z`) the odd part is
+  zero (1e-15 of the even part);
+- CP: `e- ve~ > chic0(1|3P01) c~ s` at the reflected points equals the
+  process at the points (1e-13); quadruple precision equals double
+  (4e-13); the mu dependence of the odd part is the odd 1/eps
+  coefficient, the i pi term (1e-10; without
+  `#OniaNRQCDCounterterm`);
+- at a relative momentum q0 (|q0| = 0.54 and 0.054 GeV), the P-wave
+  derivative (TIRust, doubled lines included) agrees with central
+  differences of the values reduced by CutTools and NinjaRS, at the points
+  and their reflections: to 2e-8 at 0.54 GeV, to 3e-7 (CutTools) and 2e-6
+  (NinjaRS) at 0.054 GeV;
+- the mean of the virtual at +q and -q goes to the threshold value as
+  q -> 0, with 1/q and ln(q)/q terms fitted: the odd part to 1e-5 ..
+  2e-3 and 1e-4 .. 5e-3 at the two points, depending on the other terms
+  fitted (2 to 4 % at the second point with a ln q term too), the even
+  part to 1e-3 and 1e-5. A single direction of q
+  does not: the potential region leaves a term of order v^0 that is odd in
+  the direction of q (and 1/q^2 terms in a P wave). In the S-wave analog
+  TIRust, CutTools, IREGI and NinjaRS agree on the odd part at q != 0
+  (1e-11), and the mean of CutTools' values at +q and -q goes to TIRust's
+  threshold value to 8e-7.
 
 **Loops with a Z or W.** Closed quark loops attached to a Z (or W) and
 gluons cancel the axial anomaly only over complete doublets. In processes
@@ -985,9 +1059,10 @@ The virtual stays the plain QCD one. `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns
 the MS-bar NRQCD counterterm, `-(PDD + PIPI) [1/eps + ln(mu_R^2/mu_L^2)]`,
 PIPI the i pi parts of both P -> S terms ("The i pi part of the P -> S
 terms"), in the
-units of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO
-layer; with one P-wave state, `-PIPI [...]`. For
-`e+ e- > chic0 hc` the predicted 1/eps coefficient per Born reproduces the
+units of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient); with one
+P-wave state, `-PIPI [...]`. The FKS layer (onia_fks) does not call it: it
+subtracts these terms itself, in `bsv_onia`. For `e+ e- > chic0 hc` the
+predicted 1/eps coefficient per Born reproduces the
 independent evaluation of the research folder: 0.71157569957729 at
 sqrt(s) = 10.6 GeV, 0.72155466286996 at 7 GeV and 0.67519653345551 at 30 GeV,
 to 6e-15.
@@ -1007,8 +1082,8 @@ the result is 1e-11 of that of the virtual (at 10.6 GeV).
 
 SLOOPMATRIX itself adds the counterterm with the options of
 `MadLoopParams.dat` (P-wave virtuals, two-P-wave loop-induced outputs; the
-others ignore them; keep it off in FKS outputs, whose FKS layer subtracts
-the counterterms in `bsv_onia`):
+others ignore them; FKS outputs ignore them from onia_fks 185ee13b3f on,
+and their FKS layer subtracts the counterterms in `bsv_onia`):
 
 | Option | Default | |
 |---|---|---|

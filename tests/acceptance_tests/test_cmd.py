@@ -5682,7 +5682,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           at mu_L = MU_R is minus it (no dipole-dipole part);
         - with the width, its even part (p and mirror) against its value
           (7.3e-6 and 2.5e-6 of Born * alpha_s/(2 pi)); without it, the Born
-          is mirror-symmetric and the i pi part exactly odd.
+          is mirror-symmetric and the i pi part exactly odd;
+        - forced quadruple precision and EP at rotated and tilted points: the
+          1/eps against the prediction (the spinor of the e- beam,
+          MP_IMPROVE_PS_POINT_PRECISION and the dual HELAS).
         Needs TIRust with raised propagator powers (TIRUST_LIB)."""
         import sys
         sys.path.insert(0, pjoin(MG5DIR, 'tools'))
@@ -5718,6 +5721,26 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             self.assertLess(abs(rm['born'] / r['born'] - 1.), 1e-12)
             self.assertLess(abs(r['ipi_pole_norm'] / ipi - 1.), 1e-9)
             self.assertLess(abs(r['ipi_pole_norm'] + rm['ipi_pole_norm']), 1e-12 * abs(ipi))
+        # forced quadruple precision and EP, at the points rotated about z
+        # (the e- beam got the residue of the final momenta; with the old
+        # code +6.7 % and -20 % in QP) and tilted about x by 1e-15 rad (the
+        # beams slightly off the axis; with the old dual HELAS 5.7e-5)
+        import math
+        def rotate(mom, angle, axis):
+            c, s = math.cos(angle), math.sin(angle)
+            i, j = (1, 2) if axis == 'z' else (2, 3)
+            out = [list(p) for p in mom]
+            for p, q in zip(out, mom):
+                p[i], p[j] = c * q[i] - s * q[j], s * q[i] + c * q[j]
+            return out
+        rotated = [rotate(momenta[0], 0.7, 'z'), rotate(momenta[1], 2.1, 'z'),
+                   rotate(momenta[0], 1e-15, 'x'), rotate(momenta[1], 1e-15, 'x')]
+        for params in ({'CTModeRun': '4'},
+                       {'CTModeRun': '1', 'PWaveExtendedPrecision': '.TRUE.'}):
+            onia_loop_check.set_reduction(os.path.dirname(os.path.dirname(pdir)), [9], params)
+            for x in onia_loop_check.run_points(pdir, rotated, warmup=0):
+                self.assertEqual(x['ret_code'] // 100, 1)
+                self.assertLess(abs(x['single_norm'] / x['predicted_single_norm'] - 1.), 1e-9)
 
     def pinned_tirust(self):
         """The TIRust library directory of the pinned revision

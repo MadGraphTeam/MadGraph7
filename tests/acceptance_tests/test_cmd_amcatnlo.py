@@ -1823,7 +1823,9 @@ class TestOniaFixedOrder(unittest.TestCase):
                  'set notification_center False --no_save',
                  'set tirust %s --no_save' % tirust,
                  'import model loop_sm_onia-c_mass',
-                 'generate e+ e- > chic0(1|3P01) c c~ / h t t~ QED=2 QCD=2 [QCD]',
+                 # t t~ and b b~ together: the closed quark loops with the Z
+                 # cancel the axial anomaly over complete doublets
+                 'generate e+ e- > chic0(1|3P01) c c~ / h t t~ b b~ QED=2 QCD=2 [QCD]',
                  'output %s' % self.path]
         open(pjoin(self.tmpdir, 'cmd'), 'w').write('\n'.join(lines) + '\n')
         interface = MGCmd.MasterCmd()
