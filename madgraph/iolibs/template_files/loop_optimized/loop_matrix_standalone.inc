@@ -889,7 +889,8 @@ C The starting loop wavefunctions do not depend on the relative momentum
   ENDIF
 ## } else {
   IF (PWaveExtendedPrecision) THEN
-    WRITE(*,*) 'WARNING:: #PWaveExtendedPrecision is ignored: this output has no extended-precision code (it needs one P-wave bound state and a TIRust installation with extended inputs, raised_power_extended_inputs).'
+    WRITE(*,*) 'WARNING:: #PWaveExtendedPrecision is ignored: this output has no extended-precision code.'
+    WRITE(*,*) 'It is written only in standalone virtual outputs (not loop-induced, not FKS) with one P-wave bound state, on a TIRust installation with quadruple precision, raised powers and extended inputs (raised_power_extended_inputs).'
   ENDIF
 ## }
 ## }

@@ -321,7 +321,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
                                    'print_banner_commands':self.MadLoop_banner},
-                                            context={'collier_available':False})
+                                            context={'collier_available':False,
+                                                     'tirust_available':False})
         writer.close()
                                        
         # Write the cts_mpc.h and cts_mprec.h files imported from CutTools
@@ -7132,7 +7133,8 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
                                    'print_banner_commands':self.MadLoop_banner},
-               context={'collier_available':self.tir_available_dict['collier']})
+               context={'collier_available':self.tir_available_dict['collier'],
+                        'tirust_available':self.tir_available_dict['tirust']})
         writer.close()
 
         # link the files from the MODEL

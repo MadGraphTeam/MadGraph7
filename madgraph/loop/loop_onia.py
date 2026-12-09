@@ -61,15 +61,6 @@ class OniaLoopError(MadGraph5Error):
     """A loop process with bound states outside of what MadLoop supports."""
 
 
-def unequal_mass_onia_warning(legs, model, loop_option):
-    """Deprecated, always None. Until the TIRust pin e4f03f1 this was the
-    warning about two bound states with constituents of unequal masses
-    (B_c pairs) in a process with a one-loop virtual; the pin serves them.
-    Kept only because the FKS branch of onia_fks's _extract_process still
-    calls it: remove it once that call is gone."""
-    return None
-
-
 def has_onia(matrix_element):
     """True if the (loop) matrix element has bound states."""
     try:
@@ -285,6 +276,20 @@ def has_pwave(matrix_element):
         if onium and onium.get('L', 0) >= 1:
             return True
     return False
+
+
+def has_nrqcd_counterterm(matrix_element):
+    """True if the output has the MS-bar NRQCD counterterm ONIA_NRQCD_CT
+    (SLOOPMATRIX_NRQCD, #OniaNRQCDCounterterm; template context OniaNRQCD):
+    a virtual with a P-wave bound state (of the poles that the real emission
+    does not cancel: the i pi part of the P -> S terms and the
+    dipole-dipole exchange of two P-wave states) or a loop-induced process
+    with two (of its whole infrared pole). A loop-induced process with one
+    P-wave state is finite."""
+    if not has_pwave(matrix_element):
+        return False
+    return bool(matrix_element.get('processes')[0].get('has_born')) or \
+        npwave(matrix_element) == 2
 
 
 # The standalone outputs whose HELAS library cannot serve all their matrix

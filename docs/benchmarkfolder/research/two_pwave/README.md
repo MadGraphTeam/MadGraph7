@@ -354,11 +354,16 @@ f1 -> f1 - i pi/(2 s^3),     f2 -> f2 + 3 i pi w/(2 s^5)
 4 Re[f1_c Z_G + f2_c Z_V] = 4 [f1 Re Z_G + f2 Re Z_V] + 2 pi [Im Z_G/s^3 - 3 w Im Z_V/s^5]
 ```
 
-with Z_G, Z_V the complex sums of sect. 4.3. Z_G and Z_V are real for any
-2 -> 2 process: after the polarisation sums the interference is a real scalar
-of three independent momenta, and B and |A(q=0)> carry the same projector
-types. `sigma3_check.py` finds Im Z = 0 exactly for `e+e- > chic0 hc`. The
-iπ terms therefore drop for both specialisations below. Keep them (with this
+with Z_G, Z_V the complex sums of sect. 4.3. With real couplings and no
+widths, Z_G and Z_V are real for any 2 -> 2 process: after the polarisation
+sums the interference is a real scalar of three independent momenta, and B
+and |A(q=0)> carry the same projector types. (Added 2026-12-09: widths or
+complex-mass couplings give the Born absorptive phases, which this argument
+does not cover; for `e+ e- > chic0 hc` Im Z_G stays zero, at 1e-14 of |Z_G|,
+even with the Z and its width, by C parity: both pairs come from the same
+current. See note 2 of sect. 7.) `sigma3_check.py` finds Im Z = 0 exactly for
+`e+e- > chic0 hc`. The iπ terms therefore drop for both specialisations
+below. Keep them (with this
 sign, for amplitudes with Feynman's +i0) for 2 -> 3 processes, and check them
 there against MadLoop's computed poles.
 
@@ -455,8 +460,9 @@ F_i(k) are the factors of `ONIA_PW_SOFT_POLE` for state i: MSUM_i/sqrt(2 N_c)
 and D survive, and F/M = 4/(sqrt(6) 2m) = sqrt(2/N_c)/m (Delta) or 1/m (D).
 
 The imaginary-part line is singular at w -> 1 (Coulomb exchange between the
-two pairs). Since Im Z = 0 for 2 -> 2, it can be guarded by `IF (s > 0)`, or
-left out with an assertion `|Im Z| <= 1e-10 |Z|` in the tests.
+two pairs). It is guarded by `IF (s > 0)`. (Added 2026-12-09: an assertion
+`|Im Z| <= 1e-10 |Z|` would be wrong for 2 -> 3 processes with a Z or W and
+for processes with widths; the code keeps the term.)
 
 ## 5. MS-bar NRQCD counterterm
 
@@ -611,10 +617,18 @@ w = K1.K2/M^2 = (s - 2 M^2)/(2 M^2),   M = 2 m_c.
 2. **Imaginary parts in term 2.** For a massive coloured leg k outgoing
    together with the P-wave state, d_q of -i pi w/s gives
    `w W_c' = w W' + i pi w/s^3`. The cross vector becomes
-   `-2 FAC F sqrt(CN) [Re Z F_m - (pi w/s^3) Im Z]/(P.k)`. Today's code keeps
-   only Re Z. This is exact for 2 -> 2 (Im Z = 0, sect. 3.3) and for massless
-   k (the i pi of ln(-s_jk) is q-independent). For 2 -> 3 processes with a
-   massive outgoing coloured partner it may matter.
+   `-2 FAC F sqrt(CN) [Re Z F_m - (pi w/s^3) Im Z]/(P.k)`. Resolved
+   2026-12-09: the code keeps Im Z (ONIA_PW_SOFT_POLE, ONIA_PW2_SOFT_TERM,
+   the loop-induced kappa). It matters for 2 -> 3 processes with the Z and a
+   massive outgoing coloured partner: e+ e- > chic0(1|3P01) Jpsi(1|3P18) g
+   (8.7e-5 of the pole without it, 3e-9 with it) and e+ e- > chic0(1|3P01)
+   c c~ (2.9e-4; 3e-12). Im Z has a naive-T-odd part (an epsilon tensor:
+   vector-axial couplings) and a P-even part from widths (7.3e-6 of
+   Born x alpha_s/(2 pi) for the latter process at 20 GeV, zero with WZ = 0).
+   The real emission does not cancel it; the NRQCD counterterm of sect. 5
+   now subtracts it too, -(PDD + PIPI)[1/eps + ln(mu_R^2/mu_L^2)]
+   (docs/onia_loop.md, "The i pi part of the P -> S terms"). Exact zero
+   remains for massless k (the i pi of ln(-s_jk) is q-independent).
 3. **The four HKW interferences** (their `g g -> P[8] P[8] + g` discussion)
    correspond here to the colour combinations (S1',S2') in
    {(1,8),(8,8)} x {(1,8),(8,8)} of two octet P waves. All of them are

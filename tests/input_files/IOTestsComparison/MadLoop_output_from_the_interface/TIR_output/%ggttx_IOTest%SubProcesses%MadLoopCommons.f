@@ -566,12 +566,11 @@ C     It can easily be increased if necessary.
       END
 
       SUBROUTINE DETECT_TIRUST(NLOOPLINE,RANK,COMPLEX_MASS,LPASS)
-C     The installed bridge qualifies undotted SM tensors through N=R=6.
+C     TIRust is not available in this output.
       IMPLICIT NONE
       INTEGER NLOOPLINE,RANK
       LOGICAL COMPLEX_MASS,LPASS
-      LPASS=NLOOPLINE.GE.1.AND.NLOOPLINE.LE.6.AND.
-     &      RANK.GE.0.AND.RANK.LE.6
+      LPASS=.FALSE.
       END
 
       SUBROUTINE DETECT_NINJARS(NLOOPLINE,RANK,COMPLEX_MASS,LPASS)

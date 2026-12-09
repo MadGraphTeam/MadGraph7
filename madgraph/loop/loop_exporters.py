@@ -530,7 +530,7 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
           'print_banner_commands':self.MadLoop_banner}, context={
-                'collier_available':False})
+                'collier_available':False, 'tirust_available':False})
         writer.close()
         
         # Copy the whole MadLoop5_resources directory (empty at this stage)
@@ -975,6 +975,9 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
                 'Onia': loop_onia.has_onia(matrix_element),
                 'OniaPwave': loop_onia.has_pwave(matrix_element),
                 'OniaPwave2': loop_onia.npwave(matrix_element) == 2,
+                # ONIA_NRQCD_CT and OniaNRQCDCounterterm: a P-wave virtual,
+                # a loop-induced process with two P waves
+                'OniaNRQCD': loop_onia.has_nrqcd_counterterm(matrix_element),
                 'OniaInitial': loop_onia.has_initial_onia(matrix_element),
                 'OniaPwaveEP': False}
 
@@ -2779,14 +2782,15 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                                 link_tir_libs,tir_libs, tir_include=tir_include)
 
         # Finally overwrite MadLoopCommons.f now that we know the availability of
-        # COLLIER.
+        # COLLIER and TIRust.
         MadLoopCommon = open(os.path.join(self.loop_dir,'StandAlone', 
                                     "SubProcesses","MadLoopCommons.inc")).read()
         writer = writers.FortranWriter(os.path.join(self.dir_path, 
                                              "SubProcesses","MadLoopCommons.f"))
         writer.writelines(MadLoopCommon%{
           'print_banner_commands':self.MadLoop_banner}, context={
-                'collier_available':self.tir_available_dict['collier']})
+                'collier_available':self.tir_available_dict['collier'],
+                'tirust_available':self.tir_available_dict['tirust']})
         writer.close()
 
     def link_files_from_Subprocesses(self,proc_name):

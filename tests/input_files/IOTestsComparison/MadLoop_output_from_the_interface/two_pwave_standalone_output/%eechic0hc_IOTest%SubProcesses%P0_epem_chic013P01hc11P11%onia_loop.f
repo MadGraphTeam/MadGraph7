@@ -177,14 +177,17 @@ C     precision).
         ACCURACY(I)=1D0
       ENDDO
       ENDIF
-C     Two P-wave bound states: with OniaNRQCDCounterterm
+C     P-wave bound states: with OniaNRQCDCounterterm
 C      (MadLoopParams.dat)
-C     the MS-bar NRQCD counterterm of the dipole-dipole exchange at the
-C     NRQCD scale OniaNRQCDScale added (ONIA_ADD_NRQCD_CT), with the
-C      J_z
-C     and helicities selected, before a selected configuration is
-C      scaled;
-C     not within SLOOPMATRIX_NRQCD, which adds it at its own scale
+C     the MS-bar NRQCD counterterm ONIA_NRQCD_CT at the NRQCD scale
+C     OniaNRQCDScale added (ONIA_ADD_NRQCD_CT): of the poles that the
+C      real
+C     emission does not cancel (the i pi part of the P -> S
+C     terms, and the dipole-dipole exchange of two P-wave states), of
+C      the
+C     whole pole of a loop-induced process; with the J_z and helicities
+C     selected, before a selected configuration is scaled; not within
+C     SLOOPMATRIX_NRQCD, which adds it at its own scale
       IF (ONIANRQCDCOUNTERTERM.AND.
      &  .NOT.ML5_0_ONIA_NRQCD_CT_SUSPENDED(.FALSE.,.FALSE.)) THEN
       CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,
@@ -1343,7 +1346,8 @@ C     projected Born amplitudes
       BORN2=BORN2*FACT/DBLE(ONIA_IDEN)
       END
 
-      SUBROUTINE ML5_0_ONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,CONTR)
+      SUBROUTINE ML5_0_ONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,CONTR,CIPI,
+     & CDD)
 C     Two P-wave bound states: the single pole of the virtual beyond
 C      the
 C     colour-linked Borns, in units of alpha_s/(2 pi), at the point of
@@ -1354,20 +1358,27 @@ C      (term 2,
 C     ONIA_PW2_SOFT_TERM) and the dipole-dipole exchange between the
 C      two
 C     states (term 3, ONIA_PW2_DIPOLE_DIPOLE; He, Kniehl, Wang,
-C     arXiv:1809.07993)
+C     arXiv:1809.07993). CIPI (the i pi parts of the P -> S
+C     terms) and CDD (= PDD) are the parts of CONTR that the real
+C      emission
+C     does not cancel and the MS-bar NRQCD counterterm removes
+C     (ONIA_PW_NRQCD_POLE, ONIA_NRQCD_CT).
       IMPLICIT NONE
       INTEGER NEXTERNAL, NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL=6, NEXTERNAL_PHYS=4)
       REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), PMASS(NEXTERNAL_PHYS)
-      REAL*8 CMASS(NEXTERNAL), CONTR
-      REAL*8 C1, C2, PDD
-      CALL ML5_0_ONIA_PW2_SOFT_TERM(1,P_PHYS,PMASS,CMASS,C1)
-      CALL ML5_0_ONIA_PW2_SOFT_TERM(2,P_PHYS,PMASS,CMASS,C2)
+      REAL*8 CMASS(NEXTERNAL), CONTR, CIPI, CDD
+      REAL*8 C1, C2, D1, D2, PDD
+      CALL ML5_0_ONIA_PW2_SOFT_TERM(1,P_PHYS,PMASS,CMASS,C1,D1)
+      CALL ML5_0_ONIA_PW2_SOFT_TERM(2,P_PHYS,PMASS,CMASS,C2,D2)
       CALL ML5_0_ONIA_PW2_DIPOLE_DIPOLE(CMASS,PDD)
       CONTR=C1+C2+PDD
+      CIPI=D1+D2
+      CDD=PDD
       END
 
-      SUBROUTINE ML5_0_ONIA_PW2_SOFT_TERM(S,P_PHYS,PMASS,CMASS,CONTR)
+      SUBROUTINE ML5_0_ONIA_PW2_SOFT_TERM(S,P_PHYS,PMASS,CMASS,CONTR,
+     & CIPI)
 C     The P -> S term of P-wave state S (1: ONIA_IPW, 2: ONIA_IPW2)
 C      with
 C     the other state differentiated: ONIA_PW_SOFT_POLE of one P-wave
@@ -1375,14 +1386,15 @@ C      state
 C     with its amplitudes VS -> VS_S and its colour data
 C     (onia_loop_pwsoft.inc, loop_onia.pwave_soft_current of state S;
 C      the
-C     other state is a coloured leg if it is an octet)
+C     other state is a coloured leg if it is an octet). CIPI: its i pi
+C     part, as in ONIA_PW_SOFT_POLE of one P-wave state.
       IMPLICIT NONE
       INTEGER NEXTERNAL, NEXTERNAL_PHYS, NBORNAMPS
       PARAMETER (NEXTERNAL=6, NEXTERNAL_PHYS=4)
       PARAMETER (NBORNAMPS=16)
       INTEGER S
       REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), PMASS(NEXTERNAL_PHYS)
-      REAL*8 CMASS(NEXTERNAL), CONTR
+      REAL*8 CMASS(NEXTERNAL), CONTR, CIPI
       INCLUDE 'onia_loop_data.inc'
       INCLUDE 'onia_loop_pwsoft.inc'
       COMPLEX*16 BPROJ(NBORNAMPS,ONIA_NOTHERS,ONIA_NJZT)
@@ -1403,7 +1415,13 @@ C     other state is a coloured leg if it is an octet)
       COMPLEX*16 JFLOW(ONIA_NFLOW,ONIA_NOTHERS,ONIA_NJZT)
       COMPLEX*16 JS(PWS_NFMAX), ML5_0_ONIA_SANDWICH
       INTEGER L, A, I, J, O, T, KL, IPHYS, KS, B
+      INTEGER NINCOMING
+      PARAMETER (NINCOMING=2)
+      REAL*8 PI, TERM
+      LOGICAL PW_OUT
       CONTR=0D0
+      CIPI=0D0
+      PI=4D0*DATAN(1D0)
       DO O=1,ONIA_NOTHERS
         DO T=1,ONIA_NJZT
           CALL ML5_0_ONIA_BORN_FLOWS(BPROJ(1,O,T),JFLOW(1,O,T))
@@ -1416,6 +1434,8 @@ C     other state is a coloured leg if it is an octet)
         KS=ONIA_IPW2
         VS=VS2
       ENDIF
+C     a produced state S (the i pi part of the massive kernel below)
+      PW_OUT=.TRUE.
       IPHYS=ONIA_MAPPING(ONIA_Q1(KS))
       K(0:3)=P_PHYS(0:3,IPHYS)
       KTOT2=K(0)**2-K(1)**2-K(2)**2-K(3)**2
@@ -1463,6 +1483,15 @@ C       the colour basis of S-wave state A of state S
           V=SQRT(1D0-MK2*KTOT2/PKK**2)
           CONTR=CONTR+VK/PKK*MK2*KTOT2/(2D0*V**3*PKK**2)
      &     *(2D0*V/(1D0-V**2)-LOG((1D0+V)/(1D0-V)))
+C         k outgoing with state S: the i pi part of the kernel, as
+C         in ONIA_PW_SOFT_POLE (k is the other state, an octet, in
+C         e+ e- > chic0(1|3P01) Jpsi(1|3P18) g, Im Z from the Z)
+          IF (PW_OUT.AND.KL.GT.NINCOMING) THEN
+            TERM=2D0*FAC*F*SQRT(PWS_CNORM(A,S))*DIMAG(Z)/PKK
+     &       *PI*MK2*KTOT2/(V**3*PKK**2)
+            CONTR=CONTR+TERM
+            CIPI=CIPI+TERM
+          ENDIF
         ENDIF
       ENDDO
       END
@@ -1594,37 +1623,6 @@ C     2 -> 2 processes, where Z_G and Z_V are real)
       S=SQRT(MAX(W**2-1D0,0D0))
       IF (S.GT.0D0) PDD=PDD+2D0*PI*(DIMAG(ZG)/S**3-3D0*W*DIMAG(ZV)/S*
      $ *5)
-      END
-
-      SUBROUTINE ML5_0_ONIA_NRQCD_CT(P_PHYS,MU_L,CT)
-C     Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C     dipole-dipole exchange (the eight-quark operators of He, Kniehl,
-C     Wang, arXiv:1809.07993; research/two_pwave/README.md sect. 5),
-C      for
-C     the physical momenta P_PHYS and the NRQCD scale MU_L, in the
-C      units of
-C     ANS(1:2) of SLOOPMATRIX at the scale MU_R (alpha_s/(2 pi)
-C     (4 pi)^eps/Gamma(1-eps)): CT(1) the finite part, CT(2) the
-C     coefficient of 1/eps,
-C     CT = -PDD [1/eps + ln(mu_R^2/mu_L^2)].
-C     The virtual V of SLOOPMATRIX is the plain QCD one: V + CT has no
-C     dipole-dipole pole. It is not added to ANS.
-      IMPLICIT NONE
-      INTEGER NEXTERNAL, NEXTERNAL_PHYS
-      PARAMETER (NEXTERNAL=6, NEXTERNAL_PHYS=4)
-      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, CT(2)
-      INCLUDE 'coupl.inc'
-      REAL*8 P(0:3,NEXTERNAL), CMASS(NEXTERNAL), PDD, AO2PI, PI
-      REAL*8 P_REST(0:3,NEXTERNAL_PHYS)
-      PI=4D0*DATAN(1D0)
-      AO2PI=G**2/(8D0*PI**2)
-      CALL ML5_0_ONIA_PW_NEAR_REST(P_PHYS,P_REST)
-      CALL ML5_0_ONIA_CONSTITUENT_MOMENTA(P_REST,P)
-      CALL ML5_0_ONIA_PREPARE(P)
-      CALL ML5_0_ONIA_MASSES(CMASS)
-      CALL ML5_0_ONIA_PW2_DIPOLE_DIPOLE(CMASS,PDD)
-      CT(2)=-AO2PI*PDD
-      CT(1)=-AO2PI*PDD*LOG(MU_R**2/MU_L**2)
       END
 
       LOGICAL FUNCTION ML5_0_ONIA_PW_DIRECTION(P,H,IDIR,PD)
@@ -3318,7 +3316,7 @@ C      MU_R).
       COMPLEX*16 JFLOW(ONIA_NFLOW,ONIA_NOTHERS,ONIA_NJZT)
       COMPLEX*16 ML5_0_ONIA_SANDWICH
       INTEGER L, I, J, O, T, JL, KL
-      REAL*8 PSPOLE
+      REAL*8 PSPOLE, PSIPI, PSDD
       PI=4D0*DATAN(1D0)
       MU2=MU_R**2
       AO2PI=G**2/(8D0*PI**2)
@@ -3379,26 +3377,124 @@ C     (colour-octet bound state)
         POLES(1)=POLES(1)-ONIA_LEG_GAMMA(J)*BORN2
       ENDDO
 C     the P -> S transitions of the soft current of the P-wave state
-      CALL ML5_0_ONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,PSPOLE)
+      CALL ML5_0_ONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,PSPOLE,PSIPI,
+     & PSDD)
       POLES(1)=POLES(1)+PSPOLE
       POLES(1)=AO2PI*POLES(1)
       POLES(2)=AO2PI*POLES(2)
       END
 
+      SUBROUTINE ML5_0_ONIA_PW_NRQCD_POLE(P_USER,PIPI,PDD)
+C     The parts of the single pole of the virtual (POLES(1) of
+C     ONIA_IR_POLES, in its units: alpha_s/(2 pi) included) that the
+C      real
+C     emission does not cancel and the MS-bar NRQCD counterterm removes
+C     (ONIA_NRQCD_CT), at the physical momenta P_USER: PIPI the i pi
+C      part
+C     of the P -> S terms (CIPI of ONIA_PW_SOFT_POLE; zero for massless
+C     legs k, an incoming k, a decaying P-wave state, and for real
+C     couplings without widths after the J_z and helicity sums; its
+C     naive-T-odd part also for 2 -> 2 processes) and
+C     PDD the dipole-dipole exchange of two P-wave states, its i pi
+C      part
+C     included (He, Kniehl, Wang, arXiv:1809.07993; zero for one)
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL=6, NEXTERNAL_PHYS=4)
+      REAL*8 P_USER(0:3,NEXTERNAL_PHYS), PIPI, PDD
+      INCLUDE 'onia_loop_data.inc'
+      INCLUDE 'coupl.inc'
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), P(0:3,NEXTERNAL)
+      REAL*8 CMASS(NEXTERNAL), PMASS(NEXTERNAL_PHYS)
+      REAL*8 CONTR, CIPI, CDD, AO2PI, PI
+      INTEGER I
+      PI=4D0*DATAN(1D0)
+      AO2PI=G**2/(8D0*PI**2)
+C     as in ONIA_IR_POLES: a P-wave state almost at rest put exactly
+C      at rest
+      CALL ML5_0_ONIA_PW_NEAR_REST(P_USER,P_PHYS)
+      CALL ML5_0_ONIA_CONSTITUENT_MOMENTA(P_PHYS,P)
+      CALL ML5_0_ONIA_PREPARE(P)
+      CALL ML5_0_ONIA_MASSES(CMASS)
+      PMASS(1:NEXTERNAL_PHYS)=0D0
+      DO I=1,NEXTERNAL
+        PMASS(ONIA_MAPPING(I))=PMASS(ONIA_MAPPING(I))+CMASS(I)
+      ENDDO
+      CALL ML5_0_ONIA_PW_SOFT_POLE(P_PHYS,PMASS,CMASS,CONTR,CIPI,CDD)
+      PIPI=AO2PI*CIPI
+      PDD=AO2PI*CDD
+      END
+
+      SUBROUTINE ML5_0_ONIA_PW_IPI_POLE(P_PHYS,POLE)
+C     The i pi part POLE of the P -> S terms in the single pole of the
+C     virtual, in the units of POLES(1) of ONIA_IR_POLES (which
+C      includes
+C     it), at the physical momenta P_PHYS: a P-wave state produced
+C      with a
+C     massive coloured leg k (the Coulomb phase of their massive soft
+C     function), proportional to Im Z: naive-T-odd (vector-axial
+C     couplings such as the Z, four independent momenta at least; a
+C     single J_z or helicity) or P-even from a width.
+C     The real emission (real integrated soft counterterms) does not
+C     cancel it; its MS-bar NRQCD counterterm is
+C     -POLE [1/eps + ln(mu_R^2/mu_L^2)]
+C     (part of ONIA_NRQCD_CT). For the NLO layer (getpoles_onia,
+C      bsv_onia).
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=4)
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), POLE, PDD
+      CALL ML5_0_ONIA_PW_NRQCD_POLE(P_PHYS,POLE,PDD)
+      END
+
+      SUBROUTINE ML5_0_ONIA_NRQCD_CT(P_PHYS,MU_L,CT)
+C     P-wave bound states, a virtual: the MS-bar NRQCD counterterm of
+C      the
+C     poles of the virtual that the real emission does not cancel, for
+C      the
+C     physical momenta P_PHYS and the NRQCD scale MU_L, in the units of
+C     ANS(1:2) of SLOOPMATRIX at the scale MU_R (alpha_s/(2 pi)
+C     (4 pi)^eps/Gamma(1-eps)): CT(1) the finite part, CT(2) the
+C     coefficient of 1/eps,
+C     CT = -(PIPI + PDD) [1/eps + ln(mu_R^2/mu_L^2)],
+C     PIPI the i pi part of the P -> S terms
+C     (ONIA_PW_IPI_POLE) and PDD the dipole-dipole exchange of two
+C     P-wave states (the eight-quark operators of He, Kniehl, Wang,
+C     arXiv:1809.07993; research/two_pwave/README.md sect. 5), both
+C      from
+C     ONIA_PW_NRQCD_POLE. The virtual V of SLOOPMATRIX is the plain
+C      QCD one:
+C     V + CT has neither pole. It is not added to ANS.
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=4)
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, CT(2)
+      INCLUDE 'coupl.inc'
+      REAL*8 PIPI, PDD
+      CALL ML5_0_ONIA_PW_NRQCD_POLE(P_PHYS,PIPI,PDD)
+      CT(2)=-(PIPI+PDD)
+      CT(1)=CT(2)*LOG(MU_R**2/MU_L**2)
+      END
+
 C     -----------------------------------------------------------------
 C     -----
-C     Two P-wave bound states: the loop matrix element with the MS-bar
-C      NRQCD
-C     counterterm of the dipole-dipole exchange (ONIA_NRQCD_CT) added
+C     P-wave bound states: the virtual with the MS-bar NRQCD
+C      counterterm
+C     (ONIA_NRQCD_CT) of its poles that the real emission does not
+C      cancel
+C     added (the i pi part of the P -> S terms; the dipole-dipole
+C      exchange)
 C     -----------------------------------------------------------------
 C     -----
 
       SUBROUTINE ML5_0_SLOOPMATRIX_NRQCD(P_PHYS,MU_L,ANS)
 C     SLOOPMATRIX(P_PHYS,ANS) with the NRQCD counterterm at the NRQCD
 C      scale
-C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual (or the loop-induced
-C     |M|^2) without the pole of the dipole-dipole exchange, in the
-C     MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
+C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual without the poles
+C      that
+C     the real emission does not cancel (the i pi part of the P -> S
+C     terms; with two P-wave states the dipole-dipole exchange), in
+C     the MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=4)
@@ -3441,9 +3537,8 @@ C      coefficients
 C     of 1/eps and 1/eps^2 summed over the squared split orders, and
 C      with
 C     a single squared split order ANS(1:3,1) too.
-C     The virtual: CT(1:2) (no 1/eps^2), and ANS + CT has no
-C      dipole-dipole
-C     pole.
+C     The virtual: CT(1:2) (no 1/eps^2), and ANS + CT has neither the
+C     i pi P -> S pole nor the dipole-dipole one.
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=4)
@@ -3469,9 +3564,8 @@ C     SLOOPMATRIX_THRES_NRQCD); with SET, set to VALUE first
       END
 
       LOGICAL FUNCTION ML5_0_ONIA_NRQCD_CT_INCLUDED()
-C     Whether SLOOPMATRIX adds the NRQCD counterterm of the
-C      dipole-dipole
-C     exchange (OniaNRQCDCounterterm of MadLoopParams.dat)
+C     Whether SLOOPMATRIX adds the NRQCD counterterm of ONIA_NRQCD_CT
+C     (OniaNRQCDCounterterm of MadLoopParams.dat)
       IMPLICIT NONE
       INCLUDE 'MadLoopParams.inc'
       ML5_0_ONIA_NRQCD_CT_INCLUDED=ONIANRQCDCOUNTERTERM

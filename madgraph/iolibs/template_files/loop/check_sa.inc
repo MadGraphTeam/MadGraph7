@@ -15,10 +15,11 @@ C
 
       INTEGER NPSPOINTS
       PARAMETER (NPSPOINTS = 4)
-## if(OniaPwave2) {
-C Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C dipole-dipole exchange printed below (ONIA_NRQCD_CT), at the NRQCD scale
-C OniaNRQCDScale of MadLoopParams.dat, and the sum with it
+## if(OniaNRQCD) {
+C P-wave bound states: the MS-bar NRQCD counterterm printed below
+C (ONIA_NRQCD_CT: the i pi part of the P -> S poles, and the dipole-dipole
+C exchange of two P-wave states), at the NRQCD scale OniaNRQCDScale of
+C MadLoopParams.dat, and the sum with it
       REAL*8 ONIA_CT(3), ONIA_SUM(3), ONIA_MU_L, ONIA_NORM
       REAL*8 %(proc_prefix)sONIA_NRQCD_SCALE
       LOGICAL %(proc_prefix)sONIA_NRQCD_CT_INCLUDED, ONIA_INCLUDED
@@ -314,9 +315,9 @@ C
 	  ENDIF
       write (*,*) "---------------------------------"
 
-## if(OniaPwave2) {
-C Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C dipole-dipole exchange (ONIA_NRQCD_CT) at the NRQCD scale OniaNRQCDScale
+## if(OniaNRQCD) {
+C P-wave bound states: the MS-bar NRQCD counterterm (ONIA_NRQCD_CT) at
+C the NRQCD scale OniaNRQCDScale
 C (MadLoopParams.dat), and the result with it (as SLOOPMATRIX_NRQCD); with
 C OniaNRQCDCounterterm the matrix element above includes it already
       ONIA_MU_L=%(proc_prefix)sONIA_NRQCD_SCALE()
@@ -328,7 +329,13 @@ C OniaNRQCDCounterterm the matrix element above includes it already
       ELSE
         ONIA_SUM(1:3)=MATELEM(1:3,0)+ONIA_CT(1:3)
       ENDIF
-      write (*,*) "NRQCD counterterm of the dipole-dipole exchange, mu_L =", ONIA_MU_L
+## if(OniaPwave2) {
+      write (*,*) "NRQCD counterterm of the dipole-dipole exchange and",
+     &  " the i pi P -> S poles, mu_L =", ONIA_MU_L
+## } else {
+      write (*,*) "NRQCD counterterm of the i pi part of the P -> S",
+     &  " pole, mu_L =", ONIA_MU_L
+## }
       IF (ONIA_INCLUDED) THEN
         write (*,*) " (included in the matrix element above:",
      &   " OniaNRQCDCounterterm of MadLoopParams.dat)"
@@ -354,7 +361,7 @@ C OniaIRPoleCheckThreshold (MadLoopParams.dat; negative: no verdict). Not
 C checked when MadLoop does not compute the whole poles (LoopPoleMode 1 to
 C 3, or COLLIER at LoopPoleMode -1 without its UV or IR poles).
       CALL %(proc_prefix)sONIA_IR_POLES(P,ONIA_PRED)
-## if(OniaPwave2) {
+## if(OniaNRQCD) {
       IF (ONIA_INCLUDED) ONIA_PRED(1:2)=ONIA_PRED(1:2)+ONIA_CT(2:3)
 ## }
       ONIA_PCHECK=-1
@@ -415,9 +422,9 @@ C     UV and IR poles only if COLLIERComputeUVpoles and IRpoles are set)
         write (69,'(a4,1x,1ES30.15E3)') '1EPS',MATELEM(2,0)/AO2PI
         write (69,'(a4,1x,1ES30.15E3)') '2EPS',MATELEM(3,0)/AO2PI
 	  ENDIF
-## if(OniaPwave2) {
-C     Two P-wave bound states: the NRQCD scale, the NRQCD counterterm of the
-C     dipole-dipole exchange (ONIA_NRQCD_CT) and the sum with it
+## if(OniaNRQCD) {
+C     P-wave bound states: the NRQCD scale, the NRQCD counterterm
+C     (ONIA_NRQCD_CT) and the sum with it
 C     (normalised as FIN)
       IF (MATELEM(0,0).NE.0.0d0) THEN
         ONIA_NORM=MATELEM(0,0)*AO2PI
