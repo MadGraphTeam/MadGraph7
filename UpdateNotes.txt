@@ -1091,6 +1091,18 @@ ANNOUNCEMENT:
          current model. After a bound state it grouped the flavours again, and 'output'
          of the generated processes stopped on a KeyError (also after 'set
          apply_flavor_grouping False' and a re-import).
+       - Bug fix (from onia_fks): more of the model reloads keep what the session had.
+         The '--gauge=' twin model takes the flavour grouping of the session model,
+         not the option (after a bound state and 'set apply_flavor_grouping True' it
+         was grouped next to an ungrouped model, and output failed). The --optimize
+         set-up survives the bound-state reload ('generate etac(1|1S01) > g g
+         --optimize' on an unrestricted model stopped on parameter_dict), and its
+         ModelReader keeps the record of the grouping (compute_widths regrouped an
+         unrestricted model). The bound-state reload keeps --use_crossing=False of the
+         line, and refuses after an [amplicol] line instead of erasing it. 'set gauge'
+         and 'set complex_mass_scheme' keep the Fock states added with 'add model
+         sm_onia --fock_states_only'. A bound state in a decay only reloads the model
+         before the core process is extracted, so core and decays share one model.
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

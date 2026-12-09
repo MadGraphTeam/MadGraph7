@@ -610,6 +610,9 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             cmd.exec_cmd('add model sm_onia --fock_states_only')
             cmd.exec_cmd('generate g g > etac(1|1S01) g [%s]' % nlo)
             self.assertFalse(cmd._curr_model.get('merged_particles'))
+            # the tree model stays: the onium virtual is the built-in one
+            self.assertEqual(cmd._curr_model.get('name'), 'sm-c_mass', nlo)
+            self.assertNotIn('loop', type(cmd._curr_model).__name__.lower(), nlo)
             self.assertIn('etac(1|1S01)', [f.get('name') for f in cmd._fockstates])
             borns = cmd._fks_multi_proc['born_processes']
             self.assertEqual(len(borns), 1, nlo)
@@ -617,3 +620,115 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             onia = [leg['onium']['name'] for leg in borns[0].born_amp['process']['legs']
                     if leg.get('onium')]
             self.assertEqual(onia, ['etac(1|1S01)'] * 2, nlo)
+
+    def test_gauge_twin_takes_the_grouping_of_the_model(self):
+        """The --gauge= twin is imported with the flavour grouping of the
+        session model (model.flavor_grouping), not with the option: after the
+        bound-state reload and 'set apply_flavor_grouping True' it was grouped
+        next to an ungrouped model, and output failed (AttributeError)"""
+        import os
+        import shutil
+        import tempfile
+        cmd = self.new_cmd()
+        cmd.exec_cmd('generate e+ e- > etac(1|1S01) z')
+        self.assertFalse(cmd._curr_model.get('merged_particles'))
+        cmd.exec_cmd('set apply_flavor_grouping True --no_save')
+        cmd.exec_cmd('add process e+ e- > u u~ --gauge=FD')
+        self.assertEqual(len(cmd._curr_amps), 2)
+        twin = cmd._gauge_models['FD'][1]
+        self.assertFalse(twin.get('merged_particles'))
+        tmp = tempfile.mkdtemp(prefix='onia_twin_')
+        try:
+            out = os.path.join(tmp, 'out')
+            cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            dirs = [d for d in os.listdir(os.path.join(out, 'SubProcesses'))
+                    if d.startswith('P')]
+            self.assertEqual(len(dirs), 2, dirs)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_optimize_over_the_bound_state_reload(self):
+        """--optimize sets the model up (a ModelReader with parameter values)
+        before the line is extracted: the bound-state reload redoes it, and
+        the wrapping keeps import_ufo's record of the grouping (compute_widths
+        then regrouped an unrestricted model, and output failed on -83)"""
+        import os
+        import shutil
+        import tempfile
+        cmd = self.new_cmd('sm_onia-full')
+        cmd.exec_cmd('generate etac(1|1S01) > g g --optimize')
+        self.assertEqual(len(cmd._curr_amps), 1)
+        self.assertEqual(len(cmd._curr_amps[0]['diagrams']), 3)
+        self.assertIn('parameter_dict', cmd._curr_model)
+        self.assertIs(cmd._curr_model.flavor_grouping, False)
+        tmp = tempfile.mkdtemp(prefix='onia_opt_')
+        try:
+            cmd = self.new_cmd('sm-full', grouping=False)
+            cmd.exec_cmd('generate z > ve ve~ --optimize')
+            self.assertIs(cmd._curr_model.flavor_grouping, False)
+            cmd.exec_cmd('compute_widths z --body_decay=2 --output=%s'
+                         % os.path.join(tmp, 'param_card.dat'))
+            self.assertFalse(cmd._curr_model.get('merged_particles'))
+            out = os.path.join(tmp, 'out')
+            cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            self.assertTrue(any(d.startswith('P') for d in
+                                os.listdir(os.path.join(out, 'SubProcesses'))))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_reload_keeps_the_crossing_choice(self):
+        """--use_crossing=False of a bound-state line holds for the whole
+        definition, as in a session without flavour grouping: the reload's
+        clean_process had put crossing back on"""
+        state = {}
+        for grouping in (True, False):
+            cmd = self.new_cmd(grouping=grouping)
+            cmd.exec_cmd('generate g g > etac(1|1S01) g --use_crossing=False')
+            cmd.exec_cmd('add process p p > e+ e-')
+            state[grouping] = (cmd._use_crossing, cmd._use_crossing_off)
+        self.assertEqual(state[False], (False, True))
+        self.assertEqual(state[True], state[False])
+
+    def test_reload_refuses_after_amplicol_lines(self):
+        """An [amplicol] line is a definition, not an amplitude: the
+        bound-state reload refuses after it, as after generated processes (it
+        erased the line without a word)"""
+        import madgraph
+        cmd = self.new_cmd()
+        cmd.exec_cmd('generate g g > t t~ [amplicol]')
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('add process g g > etac(1|1S01) g', errorhandling=False)
+        self.assertIn('flavour grouping', str(error.exception))
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        self.assertTrue(cmd._curr_model.get('merged_particles'))
+
+    def test_model_reloads_keep_added_fock_states(self):
+        """'set gauge' and 'set complex_mass_scheme' reload the model: the Fock
+        states added with 'add model sm_onia --fock_states_only' survive, as
+        over the NLO reloads (keep_fock_states)"""
+        for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
+            cmd = self.new_cmd('sm-c_mass')
+            cmd.exec_cmd('add model sm_onia --fock_states_only')
+            names = [f.get('name') for f in cmd._fockstates]
+            cmd.exec_cmd(setting + ' --no_save')
+            self.assertEqual([f.get('name') for f in cmd._fockstates], names, setting)
+            cmd.exec_cmd('generate g g > etac(1|1S01) g')
+            self.assertEqual(len(cmd._curr_amps), 1, setting)
+
+    def test_decay_chain_core_after_the_reload(self):
+        """A bound state in a decay only: the model is reloaded before the
+        core is extracted, so core and decays share the ungrouped model (the
+        core was built with the merged quarks of the grouped one)"""
+        cores = {}
+        for grouping in (True, False):
+            cmd = self.new_cmd(grouping=grouping)
+            cmd.exec_cmd('generate p p > z, z > Jpsi(1|3S11) a')
+            self.assertFalse(cmd._curr_model.get('merged_particles'))
+            chain = cmd._curr_amps[0]
+            cores[grouping] = sorted(
+                amp['process'].base_string() for amp in chain['amplitudes'])
+            for amp in chain['amplitudes']:
+                self.assertFalse(amp['process']['model'].get('merged_particles'))
+        self.assertEqual(cores[True], cores[False])
+

@@ -1991,6 +1991,21 @@ class CheckValidForCmd(cmd.CheckCmd):
 
         return param_card
 
+    def optimize_model(self, path):
+        """The --optimize set-up of the current model: a ModelReader with the
+        values of the param_card path (None: the model's defaults). The
+        wrapping copies the model's dict only: import_ufo's record of the
+        flavour grouping (model.flavor_grouping, read by compute_widths, the
+        --gauge= twin and the bound-state reload) is carried over."""
+
+        if not isinstance(self._curr_model, model_reader.ModelReader):
+            grouping = getattr(self._curr_model, 'flavor_grouping', None)
+            self._curr_model = model_reader.ModelReader(self._curr_model)
+            if grouping is not None:
+                self._curr_model.flavor_grouping = grouping
+        self._curr_model.set_parameters_and_couplings(path)
+        self._optimize_param_card = (path,)
+
     def check_generate(self, args):
         """check the validity of args"""
 
@@ -2000,6 +2015,9 @@ class CheckValidForCmd(cmd.CheckCmd):
         
         argproc_noopt = [a for a in args[1:] if not (a.startswith('--') and "=" in a)]
 
+        # the param_card of this line's --optimize (a 1-tuple; None: no
+        # --optimize): the bound-state reload of the model redoes the set-up
+        self._optimize_param_card = None
         if args[-1].startswith('--optimize'):
             if args[2] != '>':
                 raise self.InvalidCmd('optimize mode valid only for 1->N processes. (See model restriction for 2->N)')
@@ -2011,9 +2029,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             else:
                 path=None
             # Update the default value of the model here.
-            if not isinstance(self._curr_model, model_reader.ModelReader):
-                self._curr_model = model_reader.ModelReader(self._curr_model)
-            self._curr_model.set_parameters_and_couplings(path)
+            self.optimize_model(path)
         
         self.check_process_format(' '.join(argproc_noopt))            
         
@@ -5053,8 +5069,12 @@ This implies that with decay chains:
                 base.get('modelpath+restriction'),
                 prefix=(aloha.aloha_prefix == 'mdl_'),
                 complex_mass_scheme=self.options['complex_mass_scheme'],
+                # the grouping of the base model: 'set apply_flavor_grouping'
+                # reloads nothing, and a bound state reloads the model without
+                # it (a grouped twin next to an ungrouped base: output failed)
                 options={'apply_flavor_grouping':
-                         self.options.get('apply_flavor_grouping', True)})
+                         getattr(base, 'flavor_grouping',
+                                 self.options.get('apply_flavor_grouping', True))})
         twin._curr_gauge = gauge
         if 'modelname' not in self.history.get('full_model_line'):
             twin.pass_particles_name_in_mg_default()
@@ -9399,6 +9419,16 @@ This implies that with decay chains:
                 return MadGraphCmd.extract_decay_chain_process(self, line,
                                 level_down=level_down, proc_number=proc_number)
 
+        # a bound state in a decay only: the model is reloaded without flavour
+        # grouping before the core is extracted (else the core was built on
+        # the grouped model and the decays on the reloaded one)
+        if not level_down and self._curr_model and \
+                self._curr_model.get('merged_particles') and \
+                any(self.line_has_bound_state(
+                        piece.replace('\x01', '(').replace('\x02', ')'))
+                    for piece in re.sub(r'[()]', ' ', line).split(',')):
+            self.unmerge_flavors_for_onia()
+
         # Start with process number (identified by "@") and overall orders
         proc_number_pattern = re.compile(r"^(.+)@\s*(\d+)\s*((\w+\s*\<?=\s*\d+\s*)*)$")
         proc_number_re = proc_number_pattern.match(line)
@@ -10172,7 +10202,9 @@ This implies that with decay chains:
         """Reload the current model without flavour grouping, keeping the
         multiparticles and the Fock states the user already has."""
 
-        if self._curr_amps:
+        # [amplicol] lines are definitions, not amplitudes: the reload's
+        # clean_process erased them without a word
+        if self._curr_amps or self._curr_amplicol_defs:
             raise self.InvalidCmd("Bound states require the model without flavour "
                 "grouping, but processes were already generated with it. Use "
                 "'set apply_flavor_grouping False' (and re-import the model) "
@@ -10190,10 +10222,14 @@ This implies that with decay chains:
         # (procdef_mg5.dat), the polarisation citation ('{...}') and the order
         # of the four-gluon merging. (Not the diagrams kept for that merging,
         # _quartic_pristine: they belong to processes no more generated, as
-        # _curr_amps is empty here, and the reload's None is right.)
+        # _curr_amps is empty here, and the reload's None is right.) And the
+        # crossing choice of the definition (--use_crossing, resolved by do_add
+        # before the line is extracted).
         saved_line_state = dict((attr, getattr(self, attr, None)) for attr in
                                 ('_generate_info', '_uses_polarization',
-                                 '_quartic_order'))
+                                 '_quartic_order', '_use_crossing',
+                                 '_use_crossing_off'))
+        optimize = getattr(self, '_optimize_param_card', None)
         self.exec_cmd('set apply_flavor_grouping False', precmd=False)
         self.exec_cmd('import model %s' % model_name, precmd=False)
         assert not self._curr_model.get('merged_particles')
@@ -10206,6 +10242,11 @@ This implies that with decay chains:
         self._boundstates = saved_boundstates
         for attr, value in saved_line_state.items():
             setattr(self, attr, value)
+        # the line's --optimize set the old model up (check_generate): the
+        # reloaded one has no parameter values ('generate etac(1|1S01) > g g
+        # --optimize' on an unrestricted model stopped on parameter_dict)
+        if optimize is not None:
+            self.optimize_model(optimize[0])
 
     @staticmethod
     def unmerge_multiparticles(multiparticles, merged):
@@ -13394,7 +13435,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 logger.info('Deactivate complex mass scheme.')
         if not self._curr_model:
             return
+        # the Fock states survive the reload (keep_fock_states)
+        fockstates = list(self._fockstates)
         self.do_import("model %s" % self._curr_model.get('name'), options={'allow_qed_cms':True})
+        self.keep_fock_states(fockstates)
 
     def help_set2_gauge(self):
         """Help for set gauge command"""
@@ -13540,6 +13584,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # drops the ones of 'define V z|a', whose entries are lists, and edits
         # the lists of p and j in place for the flavour scheme of the model
         multiparticles = copy.deepcopy(self._multiparticles)
+        # and so do its Fock states ('add model sm_onia --fock_states_only'
+        # were lost: process_model puts back the model's own)
+        fockstates = list(self._fockstates)
         #re-init all variable
         model_name = self._curr_model.get('modelpath+restriction')
         self._curr_model = None
@@ -13562,6 +13609,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 opts=''
             MadGraphCmd.do_import(self,'model %s %s' % (model_name, opts), force=True)
             self._multiparticles.update(multiparticles)
+            self.keep_fock_states(fockstates)
         elif log:
             logger.info('Note that you have to reload the model')
 
