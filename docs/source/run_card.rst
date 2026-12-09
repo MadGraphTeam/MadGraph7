@@ -447,7 +447,10 @@ changed (``set`` takes them as any other).
     on the unreduced channels). ``true`` applies it then as well.
 
 ``invariant_power`` (``0.7``)
-    Exponent :math:`p` of the :math:`1/s^p` sampling of time-like invariants.
+    Exponent :math:`p` of the :math:`1/s^p` sampling of time-like invariants. The partonic
+    :math:`\hat s` of a hadron collision falls faster with the parton luminosity and is
+    sampled as :math:`1/\hat s^{1.5}` where masses or cuts bound it from below
+    (:math:`1/\hat s^{1.2}` with ``[amplicol]``), and with this exponent otherwise.
 
 ``adaptive_symmetry_sampling`` (``true``)
     Learn the probabilities of the permutations of identical particles instead of using
