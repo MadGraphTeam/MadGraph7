@@ -2023,9 +2023,12 @@ class CheckValidForCmd(cmd.CheckCmd):
                 raise self.InvalidCmd('optimize mode valid only for 1->N processes. (See model restriction for 2->N)')
             if '=' in args[-1]:
                 path = args[-1].split('=',1)[1]
+                # (self.detect_file_type never existed: every
+                # --optimize=<card> stopped on an AttributeError)
+                from madgraph.interface.common_run_interface import CommonRunCmd
                 if not os.path.exists(path) or \
-                                self.detect_file_type(path) != 'param_card':
-                    raise self.InvalidCmd('%s is not a valid param_card')
+                        CommonRunCmd.detect_card_type(path) != 'param_card.dat':
+                    raise self.InvalidCmd('%s is not a valid param_card' % path)
             else:
                 path=None
             # Update the default value of the model here.
@@ -5016,6 +5019,13 @@ This implies that with decay chains:
                 raise self.InvalidCmd('An output is waiting for its model '
                                       '(--postpone_model): --gauge= is not '
                                       'available until it is written.')
+            # a bound state reloads the model without flavour grouping: the
+            # session model, before its twin is made (inside the twin's scope
+            # the reload ran in the session gauge, and the grouped model came
+            # back afterwards)
+            if self._curr_model and self._curr_model.get('merged_particles') \
+                    and self.line_or_decays_have_bound_state(line):
+                self.unmerge_flavors_for_onia()
             model = self.model_for_gauge(gauge)
             nb_amps = len(self._curr_amps)
             # a bare onium label adds a process definition per combination
@@ -7500,6 +7510,8 @@ This implies that with decay chains:
         """
 
         aloha_lib.KERNEL.clean()
+        # the --optimize of a line belongs to its definition (check_generate)
+        self._optimize_param_card = None
         # Reset amplitudes
         self._curr_amps = diagram_generation.AmplitudeList()
         # Reset Process definition
@@ -9424,9 +9436,7 @@ This implies that with decay chains:
         # the grouped model and the decays on the reloaded one)
         if not level_down and self._curr_model and \
                 self._curr_model.get('merged_particles') and \
-                any(self.line_has_bound_state(
-                        piece.replace('\x01', '(').replace('\x02', ')'))
-                    for piece in re.sub(r'[()]', ' ', line).split(',')):
+                self.line_or_decays_have_bound_state(line):
             self.unmerge_flavors_for_onia()
 
         # Start with process number (identified by "@") and overall orders
@@ -10149,6 +10159,16 @@ This implies that with decay chains:
             "runs. Use 'output madevent' to include the running."
             % (', '.join(sorted(used)), self._export_format))
 
+    def line_or_decays_have_bound_state(self, line):
+        """True if the core process or a decay of the line (a decay chain:
+        'core, (decay, ...)') has a bound state (line_has_bound_state of each
+        piece; the parentheses of an onium name are not those of a decay)."""
+
+        line = self.mask_onium_parentheses(line)
+        return any(self.line_has_bound_state(
+                       piece.replace('\x01', '(').replace('\x02', ')'))
+                   for piece in re.sub(r'[()]', ' ', line).split(','))
+
     def line_has_bound_state(self, line):
         """True if a particle of the process line (without a decay chain) is
         a bound state (has_fock_state), read as _extract_process reads it:
@@ -10206,7 +10226,9 @@ This implies that with decay chains:
         # clean_process erased them without a word
         if self._curr_amps or self._curr_amplicol_defs:
             raise self.InvalidCmd("Bound states require the model without flavour "
-                "grouping, but processes were already generated with it. Use "
+                "grouping, but %s already defined with it. Use "
+                % ('processes were' if self._curr_amps else
+                   '[amplicol] processes (generated at output) were') +
                 "'set apply_flavor_grouping False' (and re-import the model) "
                 "before the first generate.")
 
@@ -13435,9 +13457,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                 logger.info('Deactivate complex mass scheme.')
         if not self._curr_model:
             return
-        # the Fock states survive the reload (keep_fock_states)
+        # the multiparticles and the Fock states survive the reload, as over
+        # 'set gauge' (add_default_multiparticles drops 'define vv = z | a')
+        multiparticles = copy.deepcopy(self._multiparticles)
         fockstates = list(self._fockstates)
         self.do_import("model %s" % self._curr_model.get('name'), options={'allow_qed_cms':True})
+        self._multiparticles.update(multiparticles)
         self.keep_fock_states(fockstates)
 
     def help_set2_gauge(self):

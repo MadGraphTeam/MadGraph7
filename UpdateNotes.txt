@@ -1101,8 +1101,16 @@ ANNOUNCEMENT:
          unrestricted model). The bound-state reload keeps --use_crossing=False of the
          line, and refuses after an [amplicol] line instead of erasing it. 'set gauge'
          and 'set complex_mass_scheme' keep the Fock states added with 'add model
-         sm_onia --fock_states_only'. A bound state in a decay only reloads the model
-         before the core process is extracted, so core and decays share one model.
+         sm_onia --fock_states_only' ('set complex_mass_scheme' also the user's
+         multiparticles, as 'set gauge' does). A bound state in a decay only reloads the
+         model before the core process is extracted, so core and decays share one model,
+         and a bound state on a '--gauge=X' line reloads the session model before its
+         twin is made (the amplitude was built in the session gauge and the grouped
+         model came back). An NLO line after an [amplicol] line is refused, as after LO
+         processes (its reload erased the [amplicol] definition).
+       - Bug fix: 'generate ... --optimize=<param_card>' stopped on an AttributeError
+         (a card check that never existed); the card is now read, and a missing one is
+         named.
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

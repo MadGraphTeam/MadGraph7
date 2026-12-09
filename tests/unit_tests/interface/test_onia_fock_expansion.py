@@ -612,7 +612,9 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertFalse(cmd._curr_model.get('merged_particles'))
             # the tree model stays: the onium virtual is the built-in one
             self.assertEqual(cmd._curr_model.get('name'), 'sm-c_mass', nlo)
-            self.assertNotIn('loop', type(cmd._curr_model).__name__.lower(), nlo)
+            # (dict.get: a tree Model has no such property; every restricted
+            # model, loop_sm-c_mass too, is a RestrictModel)
+            self.assertFalse(dict.get(cmd._curr_model, 'perturbation_couplings'), nlo)
             self.assertIn('etac(1|1S01)', [f.get('name') for f in cmd._fockstates])
             borns = cmd._fks_multi_proc['born_processes']
             self.assertEqual(len(borns), 1, nlo)
@@ -710,9 +712,11 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
             cmd = self.new_cmd('sm-c_mass')
             cmd.exec_cmd('add model sm_onia --fock_states_only')
+            cmd.exec_cmd('define vv = z | a')
             names = [f.get('name') for f in cmd._fockstates]
             cmd.exec_cmd(setting + ' --no_save')
             self.assertEqual([f.get('name') for f in cmd._fockstates], names, setting)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
             cmd.exec_cmd('generate g g > etac(1|1S01) g')
             self.assertEqual(len(cmd._curr_amps), 1, setting)
 
@@ -720,15 +724,95 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         """A bound state in a decay only: the model is reloaded before the
         core is extracted, so core and decays share the ungrouped model (the
         core was built with the merged quarks of the grouped one)"""
-        cores = {}
-        for grouping in (True, False):
-            cmd = self.new_cmd(grouping=grouping)
-            cmd.exec_cmd('generate p p > z, z > Jpsi(1|3S11) a')
-            self.assertFalse(cmd._curr_model.get('merged_particles'))
-            chain = cmd._curr_amps[0]
-            cores[grouping] = sorted(
-                amp['process'].base_string() for amp in chain['amplitudes'])
-            for amp in chain['amplitudes']:
-                self.assertFalse(amp['process']['model'].get('merged_particles'))
-        self.assertEqual(cores[True], cores[False])
+        for line in ('p p > z, z > Jpsi(1|3S11) a',
+                     # the onium name next to the decay's own parenthesis
+                     'p p > z, (z > a Jpsi(1|3S11))'):
+            cores = {}
+            for grouping in (True, False):
+                cmd = self.new_cmd(grouping=grouping)
+                cmd.exec_cmd('generate ' + line)
+                self.assertFalse(cmd._curr_model.get('merged_particles'), line)
+                chain = cmd._curr_amps[0]
+                cores[grouping] = sorted(
+                    amp['process'].base_string() for amp in chain['amplitudes'])
+                for amp in chain['amplitudes']:
+                    self.assertFalse(amp['process']['model'].get('merged_particles'),
+                                     line)
+            self.assertEqual(cores[True], cores[False], line)
+
+    def test_gauge_line_with_a_bound_state(self):
+        """A bound state on a '--gauge=X' line reloads the session model before
+        its twin is made: the amplitude is built in the gauge of the line on
+        the ungrouped model, and the session keeps the ungrouped model (the
+        reload ran inside the twin's scope, in the session gauge, and the
+        grouped model came back: output failed)"""
+        import os
+        import shutil
+        import tempfile
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        cmd.exec_cmd('import model sm_onia-c_mass')
+        cmd.exec_cmd('generate e+ e- > etac(1|1S01) z --gauge=unitary')
+        self.assertFalse(cmd._curr_model.get('merged_particles'))
+        model = cmd._curr_amps[0]['process']['model']
+        self.assertFalse(model.get('merged_particles'))
+        self.assertEqual(getattr(model, '_curr_gauge', None), 'unitary')
+        cmd.exec_cmd('add process e+ e- > u u~')
+        tmp = tempfile.mkdtemp(prefix='onia_gauge_')
+        try:
+            out = os.path.join(tmp, 'out')
+            cmd.exec_cmd('output standalone_fortran %s -f' % out)
+            dirs = [d for d in os.listdir(os.path.join(out, 'SubProcesses'))
+                    if d.startswith('P')]
+            self.assertEqual(len(dirs), 2, dirs)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_nlo_line_after_amplicol_lines(self):
+        """An NLO line after an [amplicol] line is refused, as after LO
+        amplitudes (its reload erased the [amplicol] definition without a
+        word); a new generate line starts afresh"""
+        import madgraph
+        cmd = self.new_cmd()
+        cmd.exec_cmd('generate g g > t t~ [amplicol]')
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('add process g g > etac(1|1S01) g [real=QCD]',
+                         errorhandling=False)
+        self.assertIn('LO/NLO', str(error.exception))
+        self.assertEqual(len(cmd._curr_amplicol_defs), 1)
+        cmd.exec_cmd('generate g g > etac(1|1S01) g [real=QCD]')
+        self.assertEqual(len(cmd._curr_amplicol_defs), 0)
+        self.assertEqual(len(cmd._fks_multi_proc['born_processes']), 1)
+
+    def test_optimize_with_a_param_card(self):
+        """'--optimize=<param_card>' reads the card (it stopped on an
+        AttributeError, detect_file_type), also over the bound-state reload;
+        a missing card is named; the record of the line's --optimize goes with
+        its definition"""
+        import os
+        import shutil
+        import tempfile
+        import madgraph
+        tmp = tempfile.mkdtemp(prefix='onia_optcard_')
+        try:
+            card = os.path.join(tmp, 'param_card.dat')
+            cmd = self.new_cmd('sm_onia-full', grouping=False)
+            cmd.exec_cmd('compute_widths z --body_decay=2 --output=%s' % card)
+            self.assertTrue(os.path.exists(card))
+            cmd = self.new_cmd('sm_onia-full')
+            cmd.exec_cmd('generate etac(1|1S01) > g g --optimize=%s' % card)
+            self.assertEqual(len(cmd._curr_amps), 1)
+            self.assertEqual(cmd._optimize_param_card, (card,))
+            self.assertIn('parameter_dict', cmd._curr_model)
+            cmd.exec_cmd('import model sm_onia-full')
+            self.assertIsNone(cmd._optimize_param_card)
+            missing = os.path.join(tmp, 'none.dat')
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                cmd.exec_cmd('generate z > ve ve~ --optimize=%s' % missing,
+                             errorhandling=False)
+            self.assertIn(missing, str(error.exception))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
