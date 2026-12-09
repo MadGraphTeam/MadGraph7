@@ -1,10 +1,10 @@
 """Scale choices, ported from src/kernels/scale.hpp."""
 
-from ..dsl import Dim, F, fold, kernel, max, sqrt
+from ..dsl import Dim, Float, fold, kernel, max, sqrt
 
 n = Dim("n")
-MOMENTA = F[n, 4]
-SCALE = {"scale": F}
+MOMENTA = Float[n, 4]
+SCALE = {"scale": Float}
 
 # Helper functions
 

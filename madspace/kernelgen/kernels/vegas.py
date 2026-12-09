@@ -2,13 +2,15 @@
 dimensions of the grid like the batch (dims: 2); here the kernels loop over
 them."""
 
-from ..dsl import FS, Dim, F, fold, ftoi, iconst, itof, kernel, scan, where
+from ..dsl import Dim, Float, SingleFloat, fold, ftoi, iconst, itof, kernel, scan, where
 
 n, b = Dim("n"), Dim("b")
 
 
 @kernel
-def vegas_forward(input: F[n], grid: FS[n, b]) -> {"output": F[n], "det": F[n]}:
+def vegas_forward(
+    input: Float[n], grid: SingleFloat[n, b]
+) -> {"output": Float[n], "det": Float[n]}:
     def dim(i):
         grid_i, input_i = grid[i], input[i]
         bin_count_f = itof(b.value() - 1)
@@ -27,7 +29,9 @@ def vegas_forward(input: F[n], grid: FS[n, b]) -> {"output": F[n], "det": F[n]}:
 
 
 @kernel
-def vegas_inverse(input: F[n], grid: FS[n, b]) -> {"output": F[n], "det": F[n]}:
+def vegas_inverse(
+    input: Float[n], grid: SingleFloat[n, b]
+) -> {"output": Float[n], "det": Float[n]}:
     def dim(i):
         grid_i, input_i = grid[i], input[i]
         bin_count = b.value() - 1

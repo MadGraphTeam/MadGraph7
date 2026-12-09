@@ -1,14 +1,14 @@
 """Multi-channel weights, ported from src/kernels/multichannel.hpp."""
 
 from ..dsl import (
-    FS,
-    IS,
-    SIZE,
     WRITTEN,
     Dim,
-    F,
-    I,
+    Float,
+    Int,
     Output,
+    SingleFloat,
+    SingleInt,
+    Size,
     fold,
     generate,
     iconst,
@@ -23,7 +23,9 @@ n, m, c, d, g, k = Dim("n"), Dim("m"), Dim("c"), Dim("d"), Dim("g"), Dim("k")
 
 
 @kernel
-def density_channel_weights(densities: F[n], mask: F[n]) -> {"channel_weights": F[n]}:
+def density_channel_weights(
+    densities: Float[n], mask: Float[n]
+) -> {"channel_weights": Float[n]}:
     # A density that is not a finite positive number (an inverse mapping that
     # failed) counts as zero: that channel cannot have produced the event.
     def step(i, norm, mask_count):
@@ -51,8 +53,8 @@ def density_channel_weights(densities: F[n], mask: F[n]) -> {"channel_weights": 
 
 @kernel
 def collect_channel_weights(
-    amp2: F[n], channel_indices: IS[n], channel_count: SIZE[c]
-) -> {"channel_weights": F[c]}:
+    amp2: Float[n], channel_indices: SingleInt[n], channel_count: Size[c]
+) -> {"channel_weights": Float[c]}:
     channel_weights = Output("channel_weights")
     channel_count = c.value()
     loop(c, lambda i: channel_weights.set(i, 0.0))
@@ -81,8 +83,11 @@ def collect_channel_weights(
 
 @kernel
 def sde2_channel_weights(
-    invariants: F[m], masses: FS[c, n], widths: FS[c, n], indices: IS[c, n]
-) -> {"channel_weights": F[c]}:
+    invariants: Float[m],
+    masses: SingleFloat[c, n],
+    widths: SingleFloat[c, n],
+    indices: SingleInt[c, n],
+) -> {"channel_weights": Float[c]}:
     # TODO: MG has a special case here if tprid != 0. check what that is and if we need
     # it...
     def channel(i, channel_weights_norm):
@@ -107,13 +112,13 @@ def sde2_channel_weights(
 
 @kernel
 def subchannel_weights(
-    invariants: F[m],
-    masses: FS[c, n],
-    widths: FS[c, n],
-    indices: IS[c, n],
-    on_shell: IS[c, n],
-    group_sizes: IS[g],
-) -> {"channel_weights": F[c]}:
+    invariants: Float[m],
+    masses: SingleFloat[c, n],
+    widths: SingleFloat[c, n],
+    indices: SingleInt[c, n],
+    on_shell: SingleInt[c, n],
+    group_sizes: SingleInt[g],
+) -> {"channel_weights": Float[c]}:
     # the channels come in groups of group_sizes, each normalized to one
     channel_weights = Output("channel_weights")
 
@@ -156,11 +161,11 @@ def subchannel_weights(
 
 @kernel
 def apply_subchannel_weights(
-    channel_weights_in: F[c],
-    subchannel_weights: F[n],
-    channel_indices: IS[d],
-    subchannel_indices: IS[d],
-) -> {"channel_weights_out": F[d]}:
+    channel_weights_in: Float[c],
+    subchannel_weights: Float[n],
+    channel_indices: SingleInt[d],
+    subchannel_indices: SingleInt[d],
+) -> {"channel_weights_out": Float[d]}:
     def weight(i):
         mask = subchannel_indices[i] == -1
         chan_weight = channel_weights_in[channel_indices[i]]
@@ -172,8 +177,8 @@ def apply_subchannel_weights(
 
 @kernel
 def compress_channel_weights(
-    channel_index: I, channel_weights: F[n], keep_count: SIZE[k]
-) -> {"chan_weight_values": F[k], "chan_weight_indices": I[k]}:
+    channel_index: Int, channel_weights: Float[n], keep_count: Size[k]
+) -> {"chan_weight_values": Float[k], "chan_weight_indices": Int[k]}:
     chan_weight_values = Output("chan_weight_values")
     chan_weight_indices = Output("chan_weight_indices")
     keep_index = channel_index
@@ -211,8 +216,8 @@ def compress_channel_weights(
 
 @kernel
 def restore_channel_weights(
-    chan_weight_values: F[k], chan_weight_indices: I[k], full_count: SIZE[n]
-) -> {"channel_weights": F[n]}:
+    chan_weight_values: Float[k], chan_weight_indices: Int[k], full_count: Size[n]
+) -> {"channel_weights": Float[n]}:
     channel_weights = Output("channel_weights")
     epsilon = 1e-12
     loop(n, lambda i: channel_weights.set(i, epsilon))
@@ -230,7 +235,7 @@ def restore_channel_weights(
 
 @kernel
 def permute_momenta(
-    momenta: F[n, 4], permutations: IS[m, n], index: I
-) -> {"output": F[n, 4]}:
+    momenta: Float[n, 4], permutations: SingleInt[m, n], index: Int
+) -> {"output": Float[n, 4]}:
     perm = permutations[index]
     return generate(n, lambda i: momenta[perm[i]])

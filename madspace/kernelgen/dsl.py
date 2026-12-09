@@ -59,12 +59,13 @@ class ArgType:
     argument is single (one value for the whole batch, no batch dimension) and
     whether it has extra leading dimensions (an ellipsis, `...` in the yaml).
 
-    F is a float per event, F[4] a four-vector, FS a single float, I an int.
-    F32 is single precision; in a kernel with precisions, F has the precision
-    of each version.
-    F[..., 4] is a four-vector for every entry of the extra dimensions, F[...]
-    a float for each; the kernel body sees one entry, the generated code loops
-    over the extra dimensions. F[n, 4] with n = Dim("n") has n four-vectors,
+    Float is a float per event, Float[4] a four-vector, SingleFloat a single
+    float, Int an int. Float32 is single precision; in a kernel with
+    precisions, Float has the precision of each version.
+    Float[..., 4] is a four-vector for every entry of the extra dimensions,
+    Float[...] a float for each; the kernel body sees one entry, the generated
+    code loops over the extra dimensions. Float[n, 4] with n = Dim("n") has n
+    four-vectors,
     a number known at run time; the body indexes it with loop indices."""
 
     def __init__(self, dtype, shape=(), single=False, ellipsis=False):
@@ -99,21 +100,21 @@ class ArgType:
         return all(isinstance(d, int) for d in self.shape)
 
     def __repr__(self):
-        name = {"f": "F", "s": "F32", "i": "I", "z": "SIZE"}[self.dtype] + (
-            "S" if self.single else ""
-        )
+        name = {"f": "Float", "s": "Float32", "i": "Int", "z": "Size"}[self.dtype]
+        if self.single and self.dtype != "z":
+            name = "Single" + name
         dims = (["..."] if self.ellipsis else []) + [str(d) for d in self.shape]
         return name + (f"[{', '.join(dims)}]" if dims else "")
 
 
-F = ArgType("f")
-FS = ArgType("f", single=True)
-F32 = ArgType("s")
-I = ArgType("i")
-IS = ArgType("i", single=True)
-# a size argument of the yaml ([size, k]): SIZE[k] sets the run-time dimension
+Float = ArgType("f")
+SingleFloat = ArgType("f", single=True)
+Float32 = ArgType("s")
+Int = ArgType("i")
+SingleInt = ArgType("i", single=True)
+# a size argument of the yaml ([size, k]): Size[k] sets the run-time dimension
 # k of the outputs; its value is not read
-SIZE = ArgType("z", single=True)
+Size = ArgType("z", single=True)
 
 
 def _unary(op, py_func):
@@ -278,7 +279,7 @@ def kernel(fn=None, *, name=None, precisions=None):
     outputs as a dict, a tuple or a single value.
 
     precisions: e.g. ("float32", "float64"), as `precision` in the yaml: one
-    kernel <name>_<precision> per entry, in which F and Python numbers have that
+    kernel <name>_<precision> per entry, in which Float and Python numbers have that
     precision. The decorator returns the first."""
 
     def wrap(fn):
@@ -551,7 +552,7 @@ class Concat:
     """An output dimension of run-time size assembled from parts, in order:
     single entries and the elements of loops (Seq). In the last dimension of an
     output a loop element that is a list fills len(list) entries; elsewhere
-    every element fills one. concat(x1, x2, seq) is an output F[3n+2] from a
+    every element fills one. concat(x1, x2, seq) is an output Float[3n+2] from a
     loop over n with elements of three values."""
 
     def __init__(self, parts):

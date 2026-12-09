@@ -3,13 +3,13 @@ differ per event are gathers in vector code; the generated backward kernels
 add into the gathered entries (scatter_add in C++)."""
 
 from ..dsl import (
-    F32,
-    IS,
     WRITTEN,
     Dim,
-    F,
-    I,
+    Float,
+    Float32,
+    Int,
     Output,
+    SingleInt,
     generate,
     kernel,
     loop,
@@ -22,42 +22,42 @@ n, m, k = Dim("n"), Dim("m"), Dim("k")
 
 
 @kernel
-def gather(index: I, choices: F[n]) -> {"output": F}:
+def gather(index: Int, choices: Float[n]) -> {"output": Float}:
     return choices[index]
 
 
 @kernel
-def gather_int(index: I, choices: IS[n]) -> {"output": I}:
+def gather_int(index: Int, choices: SingleInt[n]) -> {"output": Int}:
     return choices[index]
 
 
 @kernel
-def gather_vector(index: I, choices: F[n, m]) -> {"output": F[m]}:
+def gather_vector(index: Int, choices: Float[n, m]) -> {"output": Float[m]}:
     choice_i = choices[index]
     return generate(m, lambda j: choice_i[j])
 
 
 @kernel
-def select_int(input: I[n], indices: I[m]) -> {"output": I[m]}:
+def select_int(input: Int[n], indices: Int[m]) -> {"output": Int[m]}:
     return generate(m, lambda i: input[indices[i]])
 
 
 @kernel
-def select(input: F[n], indices: IS[m]) -> {"output": F[m]}:
+def select(input: Float[n], indices: SingleInt[m]) -> {"output": Float[m]}:
     return generate(m, lambda i: input[indices[i]])
 
 
 # select with a single-precision copy of the gathered entries
 @kernel
 def select_with_float32(
-    input: F[n], indices: IS[m]
-) -> {"output": F[m], "output32": F32[m]}:
+    input: Float[n], indices: SingleInt[m]
+) -> {"output": Float[m], "output32": Float32[m]}:
     values = lambda i: input[indices[i]]  # noqa: E731
     return generate(m, values), generate(m, lambda i: to_float32(values(i)))
 
 
 @kernel
-def select_vector(input: F[n, k], indices: I[m]) -> {"output": F[m, k]}:
+def select_vector(input: Float[n, k], indices: Int[m]) -> {"output": Float[m, k]}:
     output = Output("output")
 
     def row(i):

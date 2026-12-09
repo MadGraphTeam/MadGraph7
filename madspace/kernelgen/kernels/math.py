@@ -3,8 +3,8 @@ generated."""
 
 from ..dsl import (
     Dim,
-    F,
-    I,
+    Float,
+    Int,
     fabs,
     fold,
     generate,
@@ -18,7 +18,7 @@ from ..dsl import (
     where,
 )
 
-X = F[...]
+X = Float[...]
 
 
 @kernel(name="add")
@@ -27,7 +27,7 @@ def add_(in1: X, in2: X) -> {"out": X}:
 
 
 @kernel
-def add_int(in1: I[...], in2: I[...]) -> {"out": I[...]}:
+def add_int(in1: Int[...], in2: Int[...]) -> {"out": Int[...]}:
     return in1 + in2
 
 
@@ -88,17 +88,17 @@ m = Dim("m")
 
 
 @kernel
-def reduce_sum(in1: F[..., n]) -> {"out": F[...]}:
+def reduce_sum(in1: Float[..., n]) -> {"out": Float[...]}:
     return fold(n, lambda i, s: s + in1[i], 0.0)
 
 
 @kernel
-def reduce_sum_vector(in1: F[..., n, m]) -> {"out": F[..., m]}:
+def reduce_sum_vector(in1: Float[..., n, m]) -> {"out": Float[..., m]}:
     return generate(m, lambda i: fold(n, lambda j, s: s + in1[j][i], 0.0))
 
 
 @kernel
-def reduce_product(in1: F[n]) -> {"out": F}:
+def reduce_product(in1: Float[n]) -> {"out": Float}:
     return fold(n, lambda i, p: p * in1[i], 1.0)
 
 

@@ -4,12 +4,12 @@ extrapolations run only for the points outside of the grid; like the C++
 kernels (vectorized: False) these have no vector code."""
 
 from ..dsl import (
-    FS,
     WRITTEN,
     Dim,
-    F,
-    I,
+    Float,
+    Int,
     Output,
+    SingleFloat,
     exp,
     fabs,
     iconst,
@@ -196,13 +196,13 @@ def pdf_outside_grid(x, q, pid_indices, grid_logx, grid_logq2, grid_coeffs, pdf)
 # coefficients are zero.
 @kernel
 def interpolate_pdf(
-    x: F,
-    q: F,
-    pid_indices: I[n],
-    grid_logx: FS[a],
-    grid_logq2: FS[b],
-    grid_coeffs: FS[16, c, d],
-) -> {"pdf": F[n]}:
+    x: Float,
+    q: Float,
+    pid_indices: Int[n],
+    grid_logx: SingleFloat[a],
+    grid_logq2: SingleFloat[b],
+    grid_coeffs: SingleFloat[16, c, d],
+) -> {"pdf": Float[n]}:
     pdf = Output("pdf")
     logx, logq2 = log(x), log(q * q)
     x_index, logx_low, logx_high = binary_search(logx, grid_logx)
@@ -241,8 +241,8 @@ def interpolate_pdf(
 # AlphaSGrid::initialize_coefficients).
 @kernel
 def interpolate_alpha_s(
-    q: F, grid_logq2: FS[b + 1], grid_coeffs: FS[4, b]
-) -> {"alpha_s": F}:
+    q: Float, grid_logq2: SingleFloat[b + 1], grid_coeffs: SingleFloat[4, b]
+) -> {"alpha_s": Float}:
     logq2 = log(q * q)
     q2_index, logq2_low, logq2_high = binary_search(logq2, grid_logq2)
 

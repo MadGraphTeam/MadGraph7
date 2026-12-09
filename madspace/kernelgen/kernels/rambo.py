@@ -9,7 +9,7 @@ from ..dsl import (
     EPS,
     PI,
     Dim,
-    F,
+    Float,
     atan2,
     concat,
     cos,
@@ -26,8 +26,8 @@ from ..dsl import (
 from .kinematics import boost, lsquare
 
 n = Dim("n")
-R = F[3 * n - 4]
-MOMENTA = F[n, 4]
+R = Float[3 * n - 4]
+MOMENTA = Float[n, 4]
 
 # constants and helper functions
 
@@ -310,21 +310,23 @@ def fast_rambo_massive_body_inverse(p_out, e_cm, masses):
 
 
 @kernel
-def fast_rambo_massless(r: R, e_cm: F, p0: F[4]) -> {"p_out": MOMENTA, "det": F}:
+def fast_rambo_massless(
+    r: R, e_cm: Float, p0: Float[4]
+) -> {"p_out": MOMENTA, "det": Float}:
     return fast_rambo_massless_body(r, e_cm, p0)
 
 
 @kernel
 def fast_rambo_massless_inverse(
-    p_out: MOMENTA, e_cm: F
-) -> {"r": R, "p0": F[4], "det": F}:
+    p_out: MOMENTA, e_cm: Float
+) -> {"r": R, "p0": Float[4], "det": Float}:
     p0 = get_p0_from_momenta(p_out)
     r, det = fast_rambo_massless_body_inverse(p_out, e_cm)
     return r, p0, det
 
 
 @kernel
-def fast_rambo_massless_com(r: R, e_cm: F) -> {"p_out": MOMENTA, "det": F}:
+def fast_rambo_massless_com(r: R, e_cm: Float) -> {"p_out": MOMENTA, "det": Float}:
     return fast_rambo_massless_body(r, e_cm, [e_cm, 0.0, 0.0, 0.0])
 
 
@@ -333,20 +335,22 @@ def fast_rambo_massless_com(r: R, e_cm: F) -> {"p_out": MOMENTA, "det": F}:
 
 @kernel
 def fast_rambo_massive(
-    r: R, e_cm: F, masses: F[n], p0: F[4]
-) -> {"p_out": MOMENTA, "det": F}:
+    r: R, e_cm: Float, masses: Float[n], p0: Float[4]
+) -> {"p_out": MOMENTA, "det": Float}:
     return fast_rambo_massive_body(r, e_cm, masses, p0)
 
 
 @kernel
-def fast_rambo_massive_com(r: R, e_cm: F, masses: F[n]) -> {"p_out": MOMENTA, "det": F}:
+def fast_rambo_massive_com(
+    r: R, e_cm: Float, masses: Float[n]
+) -> {"p_out": MOMENTA, "det": Float}:
     return fast_rambo_massive_body(r, e_cm, masses, [e_cm, 0.0, 0.0, 0.0])
 
 
 @kernel
 def fast_rambo_massive_inverse(
-    p_out: MOMENTA, e_cm: F, masses: F[n]
-) -> {"r": R, "p0": F[4], "det": F}:
+    p_out: MOMENTA, e_cm: Float, masses: Float[n]
+) -> {"r": R, "p0": Float[4], "det": Float}:
     p0 = get_p0_from_momenta(p_out)
     r, det = fast_rambo_massive_body_inverse(p_out, e_cm, masses)
     return r, p0, det

@@ -7,13 +7,13 @@ the C++ code so that both round the same way.
 from ..dsl import (
     EPS,
     EPS2,
-    FS,
-    IS,
     PI,
     SMALLEST_NORMAL,
     Dim,
-    F,
-    I,
+    Float,
+    Int,
+    SingleFloat,
+    SingleInt,
     atan2,
     atanh,
     concat,
@@ -368,26 +368,30 @@ def phi_m1_m2_from_p1com(p1_com, p2, s_tot, ma_2, mb_2):
 
 
 @kernel
-def com_p_in(e_cm: F) -> dict(p1=F[4], p2=F[4]):
+def com_p_in(e_cm: Float) -> dict(p1=Float[4], p2=Float[4]):
     p_com = e_cm / 2.0
     return dict(p1=[p_com, 0.0, 0.0, p_com], p2=[p_com, 0.0, 0.0, -p_com])
 
 
 @kernel
-def r_to_x1x2(r: F, s_hat: F, s_lab: FS) -> dict(x1=F, x2=F, det=F):
+def r_to_x1x2(
+    r: Float, s_hat: Float, s_lab: SingleFloat
+) -> dict(x1=Float, x2=Float, det=Float):
     tau = s_hat / s_lab
     return pow(tau, r), pow(tau, 1.0 - r), fabs(log(tau)) / s_lab
 
 
 @kernel
-def x1x2_to_r(x1: F, x2: F, s_lab: FS) -> dict(r=F, det=F):
+def x1x2_to_r(x1: Float, x2: Float, s_lab: SingleFloat) -> dict(r=Float, det=Float):
     tau = x1 * x2
     log_tau = log(tau)
     return log(x1) / log_tau, fabs(1.0 / log_tau) * s_lab
 
 
 @kernel
-def t_inv_min_max(pa: F[4], pb: F[4], m1: F, m2: F) -> dict(t_min=F, t_max=F):
+def t_inv_min_max(
+    pa: Float[4], pb: Float[4], m1: Float, m2: Float
+) -> dict(t_min=Float, t_max=Float):
     # this function is based on the yminmax subroutine in MG5 (genps.f)
     # returns the absolute value of the t invariant
     p_tot = add_mom(pa, pb)
@@ -403,7 +407,9 @@ def t_inv_min_max(pa: F[4], pb: F[4], m1: F, m2: F) -> dict(t_min=F, t_max=F):
 # |y| <= min(y_max, L / 2), and the Jacobian shrinks by the same factor.
 # Where the window does not bind, this is r_to_x1x2 itself.
 @kernel
-def r_to_x1x2_window(r: F, s_hat: F, s_lab: FS, y_max: FS) -> dict(x1=F, x2=F, det=F):
+def r_to_x1x2_window(
+    r: Float, s_hat: Float, s_lab: SingleFloat, y_max: SingleFloat
+) -> dict(x1=Float, x2=Float, det=Float):
     tau = s_hat / s_lab
     log_tau_abs = fabs(log(tau))
     squeeze = min(2.0 * y_max / max(log_tau_abs, EPS), 1.0)
@@ -414,7 +420,9 @@ def r_to_x1x2_window(r: F, s_hat: F, s_lab: FS, y_max: FS) -> dict(x1=F, x2=F, d
 
 
 @kernel
-def x1x2_to_r_window(x1: F, x2: F, s_lab: FS, y_max: FS) -> dict(r=F, det=F):
+def x1x2_to_r_window(
+    x1: Float, x2: Float, s_lab: SingleFloat, y_max: SingleFloat
+) -> dict(r=Float, det=Float):
     tau = x1 * x2
     log_tau = log(tau)
     log_tau_abs = fabs(log_tau)
@@ -442,8 +450,12 @@ def x1x2_to_r_window(x1: F, x2: F, s_lab: FS, y_max: FS) -> dict(r=F, det=F):
 # backend. The raw pow sees no base that is not positive (see positive_pow).
 @kernel
 def lepton_x_sample(
-    r: F, x_min: F, width: F, power: FS, jacobian_power: FS
-) -> dict(x=F, one_minus_x=F, det=F):
+    r: Float,
+    x_min: Float,
+    width: Float,
+    power: SingleFloat,
+    jacobian_power: SingleFloat,
+) -> dict(x=Float, one_minus_x=Float, det=Float):
     omb = 1.0 - power
     a = 1.0 / omb
     valid = width > 0.0
@@ -460,8 +472,8 @@ def lepton_x_sample(
 # number gives r = 0 and a zero Jacobian.
 @kernel
 def lepton_x_sample_inverse(
-    one_minus_x: F, width: F, power: FS, jacobian_power: FS
-) -> dict(r=F, det=F):
+    one_minus_x: Float, width: Float, power: SingleFloat, jacobian_power: SingleFloat
+) -> dict(r=Float, det=Float):
     omx = max(one_minus_x, SMALLEST_NORMAL)
     omb = 1.0 - power
     valid = width > 0.0
@@ -472,8 +484,13 @@ def lepton_x_sample_inverse(
 
 @kernel
 def diff_cross_section(
-    x1: F, x2: F, pdf1: F, pdf2: F, matrix_element: F, e_cm2: FS
-) -> dict(result=F):
+    x1: Float,
+    x2: Float,
+    pdf1: Float,
+    pdf2: Float,
+    matrix_element: Float,
+    e_cm2: SingleFloat,
+) -> dict(result=Float):
     return (
         INV_GEV2_TO_PB * matrix_element * pdf1 * pdf2
         / (2.0 * e_cm2 * x1 * x1 * x2 * x2)
@@ -482,8 +499,8 @@ def diff_cross_section(
 
 @kernel
 def t_inv_value_and_min_max(
-    pa: F[4], pb: F[4], p1: F[4], p2: F[4]
-) -> dict(t_abs=F, t_min=F, t_max=F):
+    pa: Float[4], pb: Float[4], p1: Float[4], p2: Float[4]
+) -> dict(t_abs=Float, t_min=Float, t_max=Float):
     # returns the absolute value of the t invariant and its min/max
     pa1 = [pa[i] - p1[i] for i in range(4)]
     p_tot = add_mom(pa, pb)
@@ -521,7 +538,9 @@ def t_light_cone(q, p, mq2, mp2):
 
 
 @kernel
-def t_inv_value(pa: F[4], pb: F[4], p1: F[4], p2: F[4], m1: F, m2: F) -> dict(t_abs=F):
+def t_inv_value(
+    pa: Float[4], pb: Float[4], p1: Float[4], p2: Float[4], m1: Float, m2: Float
+) -> dict(t_abs=Float):
     # t = (pa - p1)^2 = (pb - p2)^2, from the pair with the smaller masses, with
     # those of the outgoing particles given
     ma_2, mb_2 = lsquare(pa), lsquare(pb)
@@ -585,8 +604,8 @@ def t_cut_clamp(pa, p_tot, tmn, tmx, m1_2, m2_2, etmin_1, etmin_2):
 # sampling; the real cut is applied on the final momenta.
 @kernel
 def t_inv_min_max_cut(
-    pa: F[4], pb: F[4], m1: F, m2: F, etmin_1: F, etmin_2: F
-) -> dict(t_min=F, t_max=F):
+    pa: Float[4], pb: Float[4], m1: Float, m2: Float, etmin_1: Float, etmin_2: Float
+) -> dict(t_min=Float, t_max=Float):
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     ma_2 = lsquare(pa)
@@ -631,9 +650,9 @@ def rapidity_bound_on(y_max):
 # every point anyway, and the range stays a valid one to sample.
 @kernel
 def t_rapidity_clamp(
-    t_min: F, t_max: F, pa: F[4], pb: F[4], m1: F, m2: F, x1: F, x2: F,
-    beam_sign: FS, y_max1: FS, y_max2: FS,
-) -> dict(t_min_out=F, t_max_out=F):  # fmt: skip
+    t_min: Float, t_max: Float, pa: Float[4], pb: Float[4], m1: Float, m2: Float, x1: Float, x2: Float,
+    beam_sign: SingleFloat, y_max1: SingleFloat, y_max2: SingleFloat,
+) -> dict(t_min_out=Float, t_max_out=Float):  # fmt: skip
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     m1_2, m2_2 = m1 * m1, m2 * m2
@@ -684,9 +703,9 @@ def t_rapidity_clamp(
 # input range.
 @kernel
 def t1_rapidity_clamp_doublet(
-    t1_min: F, t1_max: F, pa: F[4], pb: F[4], m1: F, mir_min: F, etmin_1: F,
-    etmin_2: F, x1: F, x2: F, beam_sign: FS, y_max1: FS, y_max2: FS,
-) -> dict(t1_min_out=F, t1_max_out=F):  # fmt: skip
+    t1_min: Float, t1_max: Float, pa: Float[4], pb: Float[4], m1: Float, mir_min: Float, etmin_1: Float,
+    etmin_2: Float, x1: Float, x2: Float, beam_sign: SingleFloat, y_max1: SingleFloat, y_max2: SingleFloat,
+) -> dict(t1_min_out=Float, t1_max_out=Float):  # fmt: skip
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     m1_2 = m1 * m1
@@ -749,9 +768,9 @@ def t1_rapidity_clamp_doublet(
 # kernel_t_rapidity_clamp.
 @kernel
 def t2_rapidity_clamp_doublet(
-    t2_min: F, t2_max: F, pa: F[4], pb: F[4], m1: F, t1_abs: F, x1: F, x2: F,
-    beam_sign: FS, y_max1: FS, y_max2: FS,
-) -> dict(t2_min_out=F, t2_max_out=F):  # fmt: skip
+    t2_min: Float, t2_max: Float, pa: Float[4], pb: Float[4], m1: Float, t1_abs: Float, x1: Float, x2: Float,
+    beam_sign: SingleFloat, y_max1: SingleFloat, y_max2: SingleFloat,
+) -> dict(t2_min_out=Float, t2_max_out=Float):  # fmt: skip
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     m1_2 = m1 * m1
@@ -782,8 +801,13 @@ def t2_rapidity_clamp_doublet(
 
 @kernel
 def t_inv_value_and_min_max_cut(
-    pa: F[4], pb: F[4], p1: F[4], p2: F[4], etmin_1: F, etmin_2: F
-) -> dict(t_abs=F, t_min=F, t_max=F):
+    pa: Float[4],
+    pb: Float[4],
+    p1: Float[4],
+    p2: Float[4],
+    etmin_1: Float,
+    etmin_2: Float,
+) -> dict(t_abs=Float, t_min=Float, t_max=Float):
     pa1 = [pa[i] - p1[i] for i in range(4)]
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
@@ -799,8 +823,13 @@ def t_inv_value_and_min_max_cut(
 
 @kernel
 def t1_inv_min_max_doublet(
-    pa: F[4], pb: F[4], m1: F, mir_min: F, etmin_i: F, etmin_ir: F
-) -> dict(t_min=F, t_max=F):
+    pa: Float[4],
+    pb: Float[4],
+    m1: Float,
+    mir_min: Float,
+    etmin_i: Float,
+    etmin_ir: Float,
+) -> dict(t_min=Float, t_max=Float):
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     m1_2 = m1 * m1
@@ -810,8 +839,14 @@ def t1_inv_min_max_doublet(
 
 @kernel
 def t1_inv_value_and_min_max_doublet(
-    pa: F[4], pb: F[4], p1: F[4], m1: F, mir_min: F, etmin_i: F, etmin_ir: F
-) -> dict(t_abs=F, t_min=F, t_max=F):
+    pa: Float[4],
+    pb: Float[4],
+    p1: Float[4],
+    m1: Float,
+    mir_min: Float,
+    etmin_i: Float,
+    etmin_ir: Float,
+) -> dict(t_abs=Float, t_min=Float, t_max=Float):
     pa1 = [pa[i] - p1[i] for i in range(4)]
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
@@ -823,8 +858,14 @@ def t1_inv_value_and_min_max_doublet(
 
 @kernel
 def t2_inv_min_max_doublet(
-    pa: F[4], pb: F[4], m1: F, mir_min: F, t1_abs: F, etmin_i: F, etmin_ir: F
-) -> dict(t_min=F, t_max=F):
+    pa: Float[4],
+    pb: Float[4],
+    m1: Float,
+    mir_min: Float,
+    t1_abs: Float,
+    etmin_i: Float,
+    etmin_ir: Float,
+) -> dict(t_min=Float, t_max=Float):
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
     m1_2 = m1 * m1
@@ -834,9 +875,9 @@ def t2_inv_min_max_doublet(
 
 @kernel
 def t2_inv_value_and_min_max_doublet(
-    pa: F[4], pb: F[4], p1: F[4], m1: F, mir_min: F, t1_abs: F, etmin_i: F,
-    etmin_ir: F,
-) -> dict(t_abs=F, t_min=F, t_max=F):  # fmt: skip
+    pa: Float[4], pb: Float[4], p1: Float[4], m1: Float, mir_min: Float, t1_abs: Float, etmin_i: Float,
+    etmin_ir: Float,
+) -> dict(t_abs=Float, t_min=Float, t_max=Float):  # fmt: skip
     pb1 = [pb[i] - p1[i] for i in range(4)]
     p_tot = add_mom(pa, pb)
     s = lsquare(p_tot)
@@ -850,7 +891,7 @@ def t2_inv_value_and_min_max_doublet(
 
 n = Dim("n")
 m = Dim("m")
-MOMENTA = F[n, 4]
+MOMENTA = Float[n, 4]
 
 
 def boost_beam(q, masses, x1, x2, sign):
@@ -966,17 +1007,23 @@ def boost_beam(q, masses, x1, x2, sign):
 
 
 @kernel(name="boost_beam")
-def boost_beam_(p1: MOMENTA, masses: FS[n], x1: F, x2: F) -> {"p_out": MOMENTA}:
+def boost_beam_(
+    p1: MOMENTA, masses: SingleFloat[n], x1: Float, x2: Float
+) -> {"p_out": MOMENTA}:
     return boost_beam(p1, masses, x1, x2, 1.0)
 
 
 @kernel
-def boost_beam_inverse(p1: MOMENTA, masses: FS[n], x1: F, x2: F) -> {"p_out": MOMENTA}:
+def boost_beam_inverse(
+    p1: MOMENTA, masses: SingleFloat[n], x1: Float, x2: Float
+) -> {"p_out": MOMENTA}:
     return boost_beam(p1, masses, x1, x2, -1.0)
 
 
 @kernel
-def pt_eta_phi_x(p_ext: F[n + 2, 4], x1: F, x2: F) -> {"output": F[3 * n + 2]}:
+def pt_eta_phi_x(
+    p_ext: Float[n + 2, 4], x1: Float, x2: Float
+) -> {"output": Float[3 * n + 2]}:
     def particle(j):
         p_i = p_ext[j + 2]
         px, py, pz = p_i[1], p_i[2], p_i[3]
@@ -987,7 +1034,7 @@ def pt_eta_phi_x(p_ext: F[n + 2, 4], x1: F, x2: F) -> {"output": F[3 * n + 2]}:
 
 
 @kernel
-def mirror_momenta(p_ext: MOMENTA, mirror: I) -> {"p_mirror": MOMENTA}:
+def mirror_momenta(p_ext: MOMENTA, mirror: Int) -> {"p_mirror": MOMENTA}:
     sign = 1.0 - 2.0 * itof(mirror)
 
     def mirrored(i):
@@ -998,7 +1045,7 @@ def mirror_momenta(p_ext: MOMENTA, mirror: I) -> {"p_mirror": MOMENTA}:
 
 
 @kernel
-def momenta_to_x1x2(p_ext: MOMENTA, e_cm: FS) -> {"x1": F, "x2": F}:
+def momenta_to_x1x2(p_ext: MOMENTA, e_cm: SingleFloat) -> {"x1": Float, "x2": Float}:
     return 2.0 * p_ext[0][0] / e_cm, 2.0 * p_ext[1][0] / e_cm
 
 
@@ -1014,7 +1061,9 @@ def momenta_to_x1x2(p_ext: MOMENTA, e_cm: FS) -> {"x1": F, "x2": F}:
 # frame. Same as get_me_frame_boosts in
 # Template/Common/Source/impose_frame_rest.f.
 @kernel
-def boost_to_zero_rapidity(p_ext: MOMENTA, frame_mask: IS[n]) -> {"p_frame": MOMENTA}:
+def boost_to_zero_rapidity(
+    p_ext: MOMENTA, frame_mask: SingleInt[n]
+) -> {"p_frame": MOMENTA}:
     def select(i, long_0, long_3, selected_count):
         selected = frame_mask[i] != 0
         p_i = p_ext[i]
@@ -1038,7 +1087,9 @@ def boost_to_zero_rapidity(p_ext: MOMENTA, frame_mask: IS[n]) -> {"p_frame": MOM
 
 
 @kernel
-def invariants_from_momenta(p_ext: MOMENTA, factors: FS[m, n]) -> {"invariants": F[m]}:
+def invariants_from_momenta(
+    p_ext: MOMENTA, factors: SingleFloat[m, n]
+) -> {"invariants": Float[m]}:
     def invariant(i):
         factors_i = factors[i]
 
@@ -1062,7 +1113,7 @@ def invariants_from_momenta(p_ext: MOMENTA, factors: FS[m, n]) -> {"invariants":
 # me_frame is set). Only matters for amplitudes that are not Lorentz invariant,
 # e.g. polarised ones. Follows madevent's boost_to_frame (genps.f).
 @kernel
-def boost_to_frame(p_ext: MOMENTA, frame_mask: IS[n]) -> {"p_frame": MOMENTA}:
+def boost_to_frame(p_ext: MOMENTA, frame_mask: SingleInt[n]) -> {"p_frame": MOMENTA}:
     def select(i, b0, b1, b2, b3, selected_count, selected_index):
         selected = frame_mask[i] != 0
         p_i = p_ext[i]

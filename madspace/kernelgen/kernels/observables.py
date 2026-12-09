@@ -1,10 +1,24 @@
 """Observables, ported from src/kernels/observables.hpp."""
 
-from ..dsl import EPS, PI, Dim, F, acos, atan2, fabs, kernel, log, max, min, sqrt, where
+from ..dsl import (
+    EPS,
+    PI,
+    Dim,
+    Float,
+    acos,
+    atan2,
+    fabs,
+    kernel,
+    log,
+    max,
+    min,
+    sqrt,
+    where,
+)
 from .kinematics import lsquare
 
-P = F[..., 4]
-OBS = {"obs": F[...]}
+P = Float[..., 4]
+OBS = {"obs": Float[...]}
 
 # Helper functions
 
@@ -118,6 +132,6 @@ def obs_pair_mass(p1: P, p2: P) -> OBS:
 
 
 @kernel
-def obs_sqrt_s(p_ext: F[Dim("n"), 4]) -> {"obs": F}:
+def obs_sqrt_s(p_ext: Float[Dim("n"), 4]) -> {"obs": Float}:
     p_tot = [p_ext[0][k] + p_ext[1][k] for k in range(4)]
     return sqrt(max(lsquare(p_tot), 0.0))

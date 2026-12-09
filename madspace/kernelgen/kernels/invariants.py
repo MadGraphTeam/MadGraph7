@@ -1,24 +1,26 @@
 """Invariant mappings, ported from src/kernels/invariants.hpp."""
 
-from ..dsl import FS, F, atan, kernel, log, pow, tan, where
+from ..dsl import Float, SingleFloat, atan, kernel, log, pow, tan, where
 
 
 @kernel
-def uniform_invariant(r: F, s_min: F, s_max: F) -> dict(s=F, gs=F):
+def uniform_invariant(r: Float, s_min: Float, s_max: Float) -> dict(s=Float, gs=Float):
     gs = s_max - s_min
     return s_min + gs * r, gs
 
 
 @kernel
-def uniform_invariant_inverse(s: F, s_min: F, s_max: F) -> dict(r=F, gs=F):
+def uniform_invariant_inverse(
+    s: Float, s_min: Float, s_max: Float
+) -> dict(r=Float, gs=Float):
     gs = 1.0 / (s_max - s_min)
     return (s - s_min) * gs, gs
 
 
 @kernel
 def breit_wigner_invariant(
-    r: F, mass: FS, width: FS, s_min: F, s_max: F
-) -> dict(s=F, gs=F):
+    r: Float, mass: SingleFloat, width: SingleFloat, s_min: Float, s_max: Float
+) -> dict(s=Float, gs=Float):
     m2 = mass * mass
     gm = mass * width
     y1 = atan((s_min - m2) / gm)
@@ -31,8 +33,8 @@ def breit_wigner_invariant(
 
 @kernel
 def breit_wigner_invariant_inverse(
-    s: F, mass: FS, width: FS, s_min: F, s_max: F
-) -> dict(r=F, gs=F):
+    s: Float, mass: SingleFloat, width: SingleFloat, s_min: Float, s_max: Float
+) -> dict(r=Float, gs=Float):
     m2 = mass * mass
     gm = mass * width
     y1 = atan((s_min - m2) / gm)
@@ -71,8 +73,13 @@ def flat_window_segments(mass, width, window, s_min, s_max):
 
 @kernel
 def flat_window_breit_wigner_invariant(
-    r: F, mass: FS, width: FS, window: FS, s_min: F, s_max: F
-) -> dict(s=F, gs=F):
+    r: Float,
+    mass: SingleFloat,
+    width: SingleFloat,
+    window: SingleFloat,
+    s_min: Float,
+    s_max: Float,
+) -> dict(s=Float, gs=Float):
     m2, gm, a, b, c, y_min, y_b, w1, w2, w_tot = flat_window_segments(
         mass, width, window, s_min, s_max
     )
@@ -92,8 +99,13 @@ def flat_window_breit_wigner_invariant(
 
 @kernel
 def flat_window_breit_wigner_invariant_inverse(
-    s: F, mass: FS, width: FS, window: FS, s_min: F, s_max: F
-) -> dict(r=F, gs=F):
+    s: Float,
+    mass: SingleFloat,
+    width: SingleFloat,
+    window: SingleFloat,
+    s_min: Float,
+    s_max: Float,
+) -> dict(r=Float, gs=Float):
     m2, gm, a, b, c, y_min, y_b, w1, w2, w_tot = flat_window_segments(
         mass, width, window, s_min, s_max
     )
@@ -112,7 +124,9 @@ def flat_window_breit_wigner_invariant_inverse(
 
 
 @kernel
-def stable_invariant(r: F, mass: FS, s_min: F, s_max: F) -> dict(s=F, gs=F):
+def stable_invariant(
+    r: Float, mass: SingleFloat, s_min: Float, s_max: Float
+) -> dict(s=Float, gs=Float):
     m2 = mass * mass - 1e-2
     q_max = s_max - m2
     q_min = s_min - m2
@@ -121,7 +135,9 @@ def stable_invariant(r: F, mass: FS, s_min: F, s_max: F) -> dict(s=F, gs=F):
 
 
 @kernel
-def stable_invariant_inverse(s: F, mass: FS, s_min: F, s_max: F) -> dict(r=F, gs=F):
+def stable_invariant_inverse(
+    s: Float, mass: SingleFloat, s_min: Float, s_max: Float
+) -> dict(r=Float, gs=Float):
     m2 = mass * mass - 1e-2
     q_max = s_max - m2
     q_min = s_min - m2
@@ -131,7 +147,9 @@ def stable_invariant_inverse(s: F, mass: FS, s_min: F, s_max: F) -> dict(r=F, gs
 
 
 @kernel
-def stable_invariant_nu(r: F, mass: FS, nu: FS, s_min: F, s_max: F) -> dict(s=F, gs=F):
+def stable_invariant_nu(
+    r: Float, mass: SingleFloat, nu: SingleFloat, s_min: Float, s_max: Float
+) -> dict(s=Float, gs=Float):
     m2 = mass * mass - 1e-2
     q_max = s_max - m2
     q_min = s_min - m2
@@ -144,8 +162,8 @@ def stable_invariant_nu(r: F, mass: FS, nu: FS, s_min: F, s_max: F) -> dict(s=F,
 
 @kernel
 def stable_invariant_nu_inverse(
-    s: F, mass: FS, nu: FS, s_min: F, s_max: F
-) -> dict(r=F, gs=F):
+    s: Float, mass: SingleFloat, nu: SingleFloat, s_min: Float, s_max: Float
+) -> dict(r=Float, gs=Float):
     m2 = mass * mass - 1e-2
     q = s - m2
     q_max = s_max - m2

@@ -3,9 +3,9 @@
 from ..dsl import (
     EPS,
     EPS2,
-    FS,
     PI,
-    F,
+    Float,
+    SingleFloat,
     atan2,
     cos,
     fabs,
@@ -115,9 +115,9 @@ def com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2):
 # cos(theta) range kept; it is zero when the cuts leave nothing.
 @kernel
 def com_cos_theta_window(
-    r_cos_theta: F, m0: F, m1: F, m2: F, x1: F, x2: F, pt_min: FS, y_max1: FS,
-    y_max2: FS,
-) -> dict(r_out=F, det=F):  # fmt: skip
+    r_cos_theta: Float, m0: Float, m1: Float, m2: Float, x1: Float, x2: Float, pt_min: SingleFloat, y_max1: SingleFloat,
+    y_max2: SingleFloat,
+) -> dict(r_out=Float, det=Float):  # fmt: skip
     lo, hi = com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2)
     width = max(hi - lo, 0.0)
     return 0.5 * (lo + 1.0) + 0.5 * width * r_cos_theta, 0.5 * width
@@ -125,8 +125,16 @@ def com_cos_theta_window(
 
 @kernel
 def com_cos_theta_window_inverse(
-    r_out: F, m0: F, m1: F, m2: F, x1: F, x2: F, pt_min: FS, y_max1: FS, y_max2: FS
-) -> dict(r_cos_theta=F, det=F):
+    r_out: Float,
+    m0: Float,
+    m1: Float,
+    m2: Float,
+    x1: Float,
+    x2: Float,
+    pt_min: SingleFloat,
+    y_max1: SingleFloat,
+    y_max2: SingleFloat,
+) -> dict(r_cos_theta=Float, det=Float):
     lo, hi = com_cos_theta_window_values(m0, m1, m2, x1, x2, pt_min, y_max1, y_max2)
     width = max(hi - lo, EPS)
     return (r_out - 0.5 * (lo + 1.0)) / (0.5 * width), 2.0 / width
@@ -134,8 +142,8 @@ def com_cos_theta_window_inverse(
 
 @kernel
 def two_body_decay_com(
-    r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
-) -> dict(p1=F[4], p2=F[4], det=F):
+    r_phi: Float, r_cos_theta: Float, m0: Float, m1: Float, m2: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     p1, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
     p2 = [max(m0 - p1[0], 0.0), -p1[1], -p1[2], -p1[3]]
     return p1, p2, det
@@ -143,15 +151,15 @@ def two_body_decay_com(
 
 @kernel
 def two_body_decay_com_inverse(
-    p1: F[4], p2: F[4]
-) -> dict(r_phi=F, r_cos_theta=F, m0=F, m1=F, m2=F, det=F):
+    p1: Float[4], p2: Float[4]
+) -> dict(r_phi=Float, r_cos_theta=Float, m0=Float, m1=Float, m2=Float, det=Float):
     return two_body_decay_inverse_values(add_mom(p1, p2), p1, p2)
 
 
 @kernel
 def two_body_decay(
-    r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F, p0: F[4]
-) -> dict(p1=F[4], p2=F[4], det=F):
+    r_phi: Float, r_cos_theta: Float, m0: Float, m1: Float, m2: Float, p0: Float[4]
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     p1_com, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
     p1 = boost(p1_com, p0, 1.0)
     p2 = [max(p0[0] - p1[0], 0.0)] + [p0[i] - p1[i] for i in (1, 2, 3)]
@@ -160,8 +168,10 @@ def two_body_decay(
 
 @kernel
 def two_body_decay_inverse(
-    p1: F[4], p2: F[4]
-) -> dict(r_phi=F, r_cos_theta=F, m0=F, m1=F, m2=F, p0=F[4], det=F):
+    p1: Float[4], p2: Float[4]
+) -> dict(
+    r_phi=Float, r_cos_theta=Float, m0=Float, m1=Float, m2=Float, p0=Float[4], det=Float
+):
     p0 = add_mom(p1, p2)
     p1_com = boost(p1, p0, -1.0)
     r_phi, r_cos_theta, m0, m1, m2, det = two_body_decay_inverse_values(p0, p1_com, p2)
@@ -170,8 +180,8 @@ def two_body_decay_inverse(
 
 @kernel
 def two_to_two_particle_scattering_com(
-    r_phi: F, pa: F[4], pb: F[4], t_abs: F, m1: F, m2: F
-) -> dict(p1=F[4], p2=F[4], det=F):
+    r_phi: Float, pa: Float[4], pb: Float[4], t_abs: Float, m1: Float, m2: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     p_tot = add_mom(pa, pb)
     s_tot = lsquare(p_tot)
     ma_2, mb_2 = lsquare(pa), lsquare(pb)
@@ -184,8 +194,8 @@ def two_to_two_particle_scattering_com(
 
 @kernel
 def two_to_two_particle_scattering_com_inverse(
-    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
-) -> dict(r_phi=F, m1=F, m2=F, det=F):
+    p1: Float[4], p2: Float[4], pa: Float[4], pb: Float[4]
+) -> dict(r_phi=Float, m1=Float, m2=Float, det=Float):
     p_tot = add_mom(pa, pb)
     s_tot = lsquare(p_tot)
     ma_2, mb_2 = lsquare(pa), lsquare(pb)
@@ -196,8 +206,8 @@ def two_to_two_particle_scattering_com_inverse(
 
 @kernel
 def two_to_two_particle_scattering(
-    r_phi: F, pa: F[4], pb: F[4], t_abs: F, m1: F, m2: F
-) -> dict(p1=F[4], p2=F[4], det=F):
+    r_phi: Float, pa: Float[4], pb: Float[4], t_abs: Float, m1: Float, m2: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     p_tot = add_mom(pa, pb)
     pa_com = boost(pa, p_tot, -1.0)
     s_tot = lsquare(p_tot)
@@ -216,8 +226,8 @@ def two_to_two_particle_scattering(
 
 @kernel
 def two_to_two_particle_scattering_inverse(
-    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
-) -> dict(r_phi=F, m1=F, m2=F, det=F):
+    p1: Float[4], p2: Float[4], pa: Float[4], pb: Float[4]
+) -> dict(r_phi=Float, m1=Float, m2=Float, det=Float):
     p_tot = add_mom(pa, pb)
     p1_com = boost(p1, p_tot, -1.0)
     pa_com = boost(pa, p_tot, -1.0)
@@ -230,8 +240,8 @@ def two_to_two_particle_scattering_inverse(
 
 @kernel
 def double_t_scattering(
-    r_phi: F, pa: F[4], pb: F[4], t1_abs: F, t2_abs: F, m1: F
-) -> dict(p1=F[4], p2=F[4], det=F):
+    r_phi: Float, pa: Float[4], pb: Float[4], t1_abs: Float, t2_abs: Float, m1: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     # pa + pb -> p1 + p2 with |t1| = -(pa-p1)^2, |t2| = -(pb-p1)^2, phi.
     # Assumes pa, pb massless. m1 fixed; m2 derived.
     #
@@ -258,8 +268,8 @@ def double_t_scattering(
 
 @kernel
 def double_t_scattering_inverse(
-    p1: F[4], p2: F[4], pa: F[4], pb: F[4]
-) -> dict(r_phi=F, det=F):
+    p1: Float[4], p2: Float[4], pa: Float[4], pb: Float[4]
+) -> dict(r_phi=Float, det=Float):
     p_tot = add_mom(pa, pb)
     pa_com = boost(pa, p_tot, -1.0)
     p1_com = boost(p1, p_tot, -1.0)

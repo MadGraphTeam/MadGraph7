@@ -3,10 +3,10 @@
 from ..dsl import (
     EPS,
     EPS2,
-    FS,
     PI,
-    F,
-    I,
+    Float,
+    Int,
+    SingleFloat,
     atan2,
     cos,
     expm1,
@@ -235,8 +235,16 @@ def s23_sampling_range(range_):
 
 @kernel
 def three_body_decay_com(
-    r_e1: F, r_e2: F, r_phi: F, r_cos_theta: F, r_beta: F, m0: F, m1: F, m2: F, m3: F
-) -> dict(p1=F[4], p2=F[4], p3=F[4], det=F):
+    r_e1: Float,
+    r_e2: Float,
+    r_phi: Float,
+    r_cos_theta: Float,
+    r_beta: Float,
+    m0: Float,
+    m1: Float,
+    m2: Float,
+    m3: Float,
+) -> dict(p1=Float[4], p2=Float[4], p3=Float[4], det=Float):
     p1, p2, det = three_body_decay_values(
         r_e1, r_e2, r_phi, r_cos_theta, r_beta, m0, m1, m2, m3
     )
@@ -246,25 +254,25 @@ def three_body_decay_com(
 
 
 @kernel
-def three_body_decay_com_inverse(p1: F[4], p2: F[4], p3: F[4]) -> dict(
-    r_e1=F, r_e2=F, r_phi=F, r_cos_theta=F, r_beta=F, m0=F, m1=F, m2=F, m3=F, det=F
+def three_body_decay_com_inverse(p1: Float[4], p2: Float[4], p3: Float[4]) -> dict(
+    r_e1=Float, r_e2=Float, r_phi=Float, r_cos_theta=Float, r_beta=Float, m0=Float, m1=Float, m2=Float, m3=Float, det=Float
 ):  # fmt: skip
     return three_body_decay_inverse_values(p1, p2, p3)
 
 
 @kernel
 def three_body_decay(
-    r_e1: F,
-    r_e2: F,
-    r_phi: F,
-    r_cos_theta: F,
-    r_beta: F,
-    m0: F,
-    m1: F,
-    m2: F,
-    m3: F,
-    p0: F[4],
-) -> dict(p1=F[4], p2=F[4], p3=F[4], det=F):
+    r_e1: Float,
+    r_e2: Float,
+    r_phi: Float,
+    r_cos_theta: Float,
+    r_beta: Float,
+    m0: Float,
+    m1: Float,
+    m2: Float,
+    m3: Float,
+    p0: Float[4],
+) -> dict(p1=Float[4], p2=Float[4], p3=Float[4], det=Float):
     p1_tmp, p2_tmp, det = three_body_decay_values(
         r_e1, r_e2, r_phi, r_cos_theta, r_beta, m0, m1, m2, m3
     )
@@ -281,9 +289,9 @@ def three_body_decay(
 
 
 @kernel
-def three_body_decay_inverse(p1: F[4], p2: F[4], p3: F[4]) -> dict(
-    r_e1=F, r_e2=F, r_phi=F, r_cos_theta=F, r_beta=F, m0=F, m1=F, m2=F, m3=F,
-    p0=F[4], det=F,
+def three_body_decay_inverse(p1: Float[4], p2: Float[4], p3: Float[4]) -> dict(
+    r_e1=Float, r_e2=Float, r_phi=Float, r_cos_theta=Float, r_beta=Float, m0=Float, m1=Float, m2=Float, m3=Float,
+    p0=Float[4], det=Float,
 ):  # fmt: skip
     # Define total momentum
     ptot = [p1[i] + p2[i] + p3[i] for i in range(4)]
@@ -299,8 +307,8 @@ def three_body_decay_inverse(p1: F[4], p2: F[4], p3: F[4]) -> dict(
 
 @kernel
 def s23_min_max(
-    pa: F[4], p12: F[4], p3: F[4], t1_abs: F, m1: F, m2: F
-) -> dict(s23_min=F, s23_max=F):
+    pa: Float[4], p12: Float[4], p3: Float[4], t1_abs: Float, m1: Float, m2: Float
+) -> dict(s23_min=Float, s23_max=Float):
     # this function is based on the sminmax subroutine from Rikkert
     # expects t1_abs (positive t invariant) as input
     return s23_sampling_range(
@@ -310,8 +318,8 @@ def s23_min_max(
 
 @kernel
 def s23_value_and_min_max(
-    pa: F[4], p3: F[4], t1_abs: F, p1: F[4], p2: F[4]
-) -> dict(s_23=F, s23_min=F, s23_max=F):
+    pa: Float[4], p3: Float[4], t1_abs: Float, p1: Float[4], p2: Float[4]
+) -> dict(s_23=Float, s23_min=Float, s23_max=Float):
     # this function is based on the sminmax subroutine from Rikkert
     # expects t1_abs (positive t invariant) as input
     p_12 = [p1[i] + p2[i] for i in range(4)]
@@ -369,17 +377,17 @@ def s23_etmin_clamp(
 # the ETmin refinement of s23_etmin_clamp.
 @kernel
 def s23_min_max_cut(
-    pa: F[4],
-    p12: F[4],
-    p3: F[4],
-    t1_abs: F,
-    m1: F,
-    m2: F,
-    etmin_1: F,
-    etmin_2: F,
-    drcut: F,
-    s23_min_cut: F,
-) -> dict(s23_min=F, s23_max=F):
+    pa: Float[4],
+    p12: Float[4],
+    p3: Float[4],
+    t1_abs: Float,
+    m1: Float,
+    m2: Float,
+    etmin_1: Float,
+    etmin_2: Float,
+    drcut: Float,
+    s23_min_cut: Float,
+) -> dict(s23_min=Float, s23_max=Float):
     m3_2 = lsquare(p3)
     m1_2 = m1 * m1
     m2_2 = m2 * m2
@@ -399,16 +407,16 @@ def s23_min_max_cut(
 
 @kernel
 def s23_value_and_min_max_cut(
-    pa: F[4],
-    p3: F[4],
-    t1_abs: F,
-    p1: F[4],
-    p2: F[4],
-    etmin_1: F,
-    etmin_2: F,
-    drcut: F,
-    s23_min_cut: F,
-) -> dict(s_23=F, s23_min=F, s23_max=F):
+    pa: Float[4],
+    p3: Float[4],
+    t1_abs: Float,
+    p1: Float[4],
+    p2: Float[4],
+    etmin_1: Float,
+    etmin_2: Float,
+    drcut: Float,
+    s23_min_cut: Float,
+) -> dict(s_23=Float, s23_min=Float, s23_max=Float):
     p_12 = [p1[i] + p2[i] for i in range(4)]
     p_23 = [p2[i] + p3[i] for i in range(4)]
     m3_2 = lsquare(p3)
@@ -472,7 +480,9 @@ def s23_arcsine_angles(s_min, s_max, s_phys_min, s_phys_max):
 # s23 itself is sampled; the arcsine sampling below gives u and 1 - u
 # directly and keeps their relative precision at the edges of the range.
 @kernel
-def s23_position(s23: F, s_phys_min: F, s_phys_max: F) -> dict(u=F, u_c=F):
+def s23_position(
+    s23: Float, s_phys_min: Float, s_phys_max: Float
+) -> dict(u=Float, u_c=Float):
     lo, hi = s_phys_min, s_phys_max
     width = hi - lo
     width_safe = where(width > 0.0, width, 1.0)
@@ -521,8 +531,14 @@ def s23_power_offsets(x, x_c, s_min, s_max, power, mass):
 # through s23 itself would lose relative precision near the edges.
 @kernel
 def s23_arcsine_sample(
-    r: F, s_min: F, s_max: F, s_phys_min: F, s_phys_max: F, power: FS, mass: FS
-) -> dict(u=F, u_c=F, det=F):
+    r: Float,
+    s_min: Float,
+    s_max: Float,
+    s_phys_min: Float,
+    s_phys_max: Float,
+    power: SingleFloat,
+    mass: SingleFloat,
+) -> dict(u=Float, u_c=Float, det=Float):
     theta_a, theta_b = s23_arcsine_angles(s_min, s_max, s_phys_min, s_phys_max)
     dtheta = theta_b - theta_a
     den = sin(dtheta) * sin(theta_a + theta_b)
@@ -555,8 +571,15 @@ def s23_arcsine_sample(
 
 @kernel
 def s23_arcsine_sample_inverse(
-    u: F, u_c: F, s_min: F, s_max: F, s_phys_min: F, s_phys_max: F, power: FS, mass: FS
-) -> dict(r=F, det=F):
+    u: Float,
+    u_c: Float,
+    s_min: Float,
+    s_max: Float,
+    s_phys_min: Float,
+    s_phys_max: Float,
+    power: SingleFloat,
+    mass: SingleFloat,
+) -> dict(r=Float, det=Float):
     lo, hi, a, b, pw = s_phys_min, s_phys_max, s_min, s_max, power
     width = hi - lo
     # distances of s23 to both ends of the sampled range
@@ -608,16 +631,16 @@ def s23_arcsine_sample_inverse(
 
 @kernel
 def two_to_three_particle_scattering(
-    phi_choice: I,
-    pa: F[4],
-    p12: F[4],
-    p3: F[4],
-    u: F,
-    u_c: F,
-    t1_abs: F,
-    m1: F,
-    m2: F,
-) -> dict(p1=F[4], p2=F[4], det=F):
+    phi_choice: Int,
+    pa: Float[4],
+    p12: Float[4],
+    p3: Float[4],
+    u: Float,
+    u_c: Float,
+    t1_abs: Float,
+    m1: Float,
+    m2: Float,
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     # p_12 is an input rather than pa + pb - p3, which would carry an absolute error
     # of order the beam energy when p_12 is soft.
     p_12 = p12
@@ -662,8 +685,8 @@ def two_to_three_particle_scattering(
 
 @kernel
 def two_to_three_particle_scattering_inverse(
-    p1: F[4], p2: F[4], p3: F[4], pa: F[4], p12: F[4], t1_abs: F
-) -> dict(m1=F, m2=F, phi_choice=I, u=F, u_c=F, det=F):
+    p1: Float[4], p2: Float[4], p3: Float[4], pa: Float[4], p12: Float[4], t1_abs: Float
+) -> dict(m1=Float, m2=Float, phi_choice=Int, u=Float, u_c=Float, det=Float):
     # p_12 is an input rather than pa + pb - p3, which would carry an absolute error
     # of order the beam energy when p_12 is soft.
     p_12 = p12
@@ -738,18 +761,18 @@ def two_to_three_branch_passes(
 # weight is zero. The factor is that of a uniformly sampled index_in.
 @kernel
 def two_to_three_branch_choice(
-    phi_choice_in: I,
-    pa: F[4],
-    p12: F[4],
-    p3: F[4],
-    u: F,
-    u_c: F,
-    t1_abs: F,
-    m1: F,
-    m2: F,
-    etmin_1: F,
-    etmin_2: F,
-) -> dict(phi_choice=I, factor=F, inv_factor=F):
+    phi_choice_in: Int,
+    pa: Float[4],
+    p12: Float[4],
+    p3: Float[4],
+    u: Float,
+    u_c: Float,
+    t1_abs: Float,
+    m1: Float,
+    m2: Float,
+    etmin_1: Float,
+    etmin_2: Float,
+) -> dict(phi_choice=Int, factor=Float, inv_factor=Float):
     p_12, p_a = p12, pa
     p_c = [p_12[i] - p_a[i] for i in range(4)]
     pa_com = boost(p_a, p_12, -1.0)

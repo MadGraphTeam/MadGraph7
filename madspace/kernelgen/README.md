@@ -8,19 +8,22 @@ hand-written kernels in `src/kernels/` run as before.
 ## Writing a kernel
 
 ```python
-from ..dsl import EPS, PI, F, FS, kernel, max, sqrt, where
+from ..dsl import EPS, PI, Float, kernel, max, sqrt, where
 
 @kernel
-def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
-) -> dict(p1=F[4], p2=F[4], det=F):
+def two_body_decay_com(
+    r_phi: Float, r_cos_theta: Float, m0: Float, m1: Float, m2: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
     p1, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
     return p1, [max(m0 - p1[0], 0.0), -p1[1], -p1[2], -p1[3]], det
 ```
 
-* The annotations give the signature: `F` a float per event, `F[4]` a
-  four-vector per event, `FS` a single float (one value for the whole batch).
+* The annotations give the signature: `Float` a float per event, `Float[4]` a
+  four-vector per event, `SingleFloat` a single float (one value for the whole
+  batch), `Int` and `SingleInt` integers, `Float32` single precision and
+  `Size[k]` a count that sets the run-time dimension k of the outputs.
   It has to match the instruction in `instruction_set.yaml`.
-* `F[..., 4]` (`[float, ..., 4]` in the yaml) has extra dimensions between the
+* `Float[..., 4]` (`[float, ..., 4]` in the yaml) has extra dimensions between the
   batch and the event dimensions, the same for every batched argument. The body
   sees one entry; the generator writes a version for 0 to 3 extra dimensions
   with loops around the batch loop, and the runtime merges the leading

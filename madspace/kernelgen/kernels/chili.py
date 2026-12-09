@@ -2,10 +2,10 @@
 
 from ..dsl import (
     EPS,
-    FS,
     PI,
     Dim,
-    F,
+    Float,
+    SingleFloat,
     atan2,
     concat,
     cos,
@@ -67,8 +67,12 @@ def y_max_of(e_cm2, mt2, y_max_i):
 
 @kernel
 def chili_forward(
-    r: F[3 * n - 2], e_cm: F, m_out: F[n], pt_min: FS[n], y_max: FS[n]
-) -> {"p_ext": F[n + 2, 4], "det": F}:
+    r: Float[3 * n - 2],
+    e_cm: Float,
+    m_out: Float[n],
+    pt_min: SingleFloat[n],
+    y_max: SingleFloat[n],
+) -> {"p_ext": Float[n + 2, 4], "det": Float}:
     # Handle the first n-1 outgoing t-channel particles
     e_cm2 = e_cm * e_cm
     pt_max = e_cm / 2.0  # loose bound; points with x1 or x2 >= 1 get zero weight
@@ -141,8 +145,12 @@ def chili_forward(
 
 @kernel
 def chili_inverse(
-    p_ext: F[n + 2, 4], e_cm: F, m_out: F[n], pt_min: FS[n], y_max: FS[n]
-) -> {"r": F[3 * n - 2], "det": F}:
+    p_ext: Float[n + 2, 4],
+    e_cm: Float,
+    m_out: Float[n],
+    pt_min: SingleFloat[n],
+    y_max: SingleFloat[n],
+) -> {"r": Float[3 * n - 2], "det": Float}:
     # Handle the first n-1 outgoing particles
     # need same sums as in forward mapping
     e_cm2 = e_cm * e_cm

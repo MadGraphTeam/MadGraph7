@@ -5,11 +5,11 @@ keep; softmax and softmax_prior keep only their output for the backward pass,
 so theirs are written here."""
 
 from ..dsl import (
-    F32,
-    SIZE,
     Dim,
-    F,
-    I,
+    Float,
+    Float32,
+    Int,
+    Size,
     erf,
     exp,
     expm1,
@@ -40,8 +40,11 @@ n = Dim("n")
 
 @kernel
 def rqs_find_bin(
-    input: F[...], in_sizes: F[..., b], out_sizes: F[..., b], derivatives: F[..., b + 1]
-) -> dict(condition=F[..., 6]):
+    input: Float[...],
+    in_sizes: Float[..., b],
+    out_sizes: Float[..., b],
+    derivatives: Float[..., b + 1],
+) -> dict(condition=Float[..., 6]):
     low_mask = input < 0.0
     high_mask = input > 1.0
     input01 = where(high_mask, 1.0, where(low_mask, 0.0, input))
@@ -124,7 +127,7 @@ def rqs_find_bin_backward(input, in_sizes, condition_grad):
 # gradient g. The element-wise kernels and the matmuls with a fused activation
 # (still C++) share them, so that both round alike.
 PRECISIONS = ("float32", "float64")
-X = F[...]
+X = Float[...]
 
 
 def relu_forward(x):
@@ -254,12 +257,12 @@ def scaled_tanh_bw(out, out_grad):
 
 
 @kernel
-def convert_float32(in1: X) -> {"out": F32[...]}:
+def convert_float32(in1: X) -> {"out": Float32[...]}:
     return to_float32(in1)
 
 
 @kernel
-def convert_float64(in1: F32[...]) -> {"out": X}:
+def convert_float64(in1: Float32[...]) -> {"out": X}:
     return to_float64(in1)
 
 
@@ -310,7 +313,9 @@ def rqs_forward_values(input, condition):
 
 
 @kernel
-def rqs_forward(input: F[...], condition: F[..., 6]) -> dict(output=F[...], det=F[...]):
+def rqs_forward(
+    input: Float[...], condition: Float[..., 6]
+) -> dict(output=Float[...], det=Float[...]):
     return rqs_forward_values(input, condition)
 
 
@@ -355,7 +360,9 @@ def rqs_inverse_values(input, condition):
 
 
 @kernel
-def rqs_inverse(input: F[...], condition: F[..., 6]) -> dict(output=F[...], det=F[...]):
+def rqs_inverse(
+    input: Float[...], condition: Float[..., 6]
+) -> dict(output=Float[...], det=Float[...]):
     return rqs_inverse_values(input, condition)
 
 
@@ -363,16 +370,16 @@ def rqs_inverse(input: F[...], condition: F[..., 6]) -> dict(output=F[...], det=
 # the single-precision copy of the output adds to the output gradient
 @kernel
 def rqs_forward_with_float32(
-    input: F[...], condition: F[..., 6]
-) -> dict(output=F[...], det=F[...], output32=F32[...]):
+    input: Float[...], condition: Float[..., 6]
+) -> dict(output=Float[...], det=Float[...], output32=Float32[...]):
     output, det = rqs_forward_values(input, condition)
     return output, det, to_float32(output)
 
 
 @kernel
 def rqs_inverse_with_float32(
-    input: F[...], condition: F[..., 6]
-) -> dict(output=F[...], det=F[...], output32=F32[...]):
+    input: Float[...], condition: Float[..., 6]
+) -> dict(output=Float[...], det=Float[...], output32=Float32[...]):
     output, det = rqs_inverse_values(input, condition)
     return output, det, to_float32(output)
 
@@ -383,7 +390,7 @@ def _softmax_backward(output, output_grad):
 
 
 @kernel
-def softmax(input: F[..., n]) -> dict(output=F[..., n]):
+def softmax(input: Float[..., n]) -> dict(output=Float[..., n]):
     # the maximum cancels in the result, it only keeps exp from overflowing
     in_max = fold(n, lambda i, m: max(input[i], m), 0.0)
 
@@ -402,7 +409,7 @@ def softmax_backward(output, output_grad):
 
 
 @kernel
-def softmax_prior(input: F[n], prior: F[n]) -> dict(output=F[n]):
+def softmax_prior(input: Float[n], prior: Float[n]) -> dict(output=Float[n]):
     # TODO: solve exp->inf issue
     def step(i, norm):
         unnorm_prob = exp(input[i]) * prior[i]
@@ -419,5 +426,5 @@ def softmax_prior_backward(output, output_grad):
 
 
 @kernel
-def one_hot(index: I, option_count: SIZE[Dim("n")]) -> {"output": F[Dim("n")]}:
+def one_hot(index: Int, option_count: Size[Dim("n")]) -> {"output": Float[Dim("n")]}:
     return generate(Dim("n"), lambda i: where(i == index, 1.0, 0.0))

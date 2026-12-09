@@ -1,9 +1,21 @@
 """Discrete sampling, ported from src/kernels/discrete.hpp."""
 
-from ..dsl import IS, Dim, F, I, fold, ftoi, generate, iconst, itof, kernel, where
+from ..dsl import (
+    Dim,
+    Float,
+    Int,
+    SingleInt,
+    fold,
+    ftoi,
+    generate,
+    iconst,
+    itof,
+    kernel,
+    where,
+)
 
 n = Dim("n")
-PROBS = F[n]
+PROBS = Float[n]
 
 
 def prob_norm_of(probs):
@@ -17,20 +29,22 @@ def safe(prob_norm):
 
 
 @kernel
-def sample_discrete(r: F, option_count: I) -> {"output": I, "det": F}:
+def sample_discrete(r: Float, option_count: Int) -> {"output": Int, "det": Float}:
     opt_count_f = itof(option_count)
     option = ftoi(r * opt_count_f)
     return option, opt_count_f
 
 
 @kernel
-def sample_discrete_inverse(index: I, option_count: IS) -> {"r": F, "det": F}:
+def sample_discrete_inverse(
+    index: Int, option_count: SingleInt
+) -> {"r": Float, "det": Float}:
     opt_count_f, index_f = itof(option_count), itof(index)
     return (index_f + 0.5) / opt_count_f, 1.0 / opt_count_f
 
 
 @kernel
-def sample_discrete_probs(r: F, probs: PROBS) -> {"output": I, "det": F}:
+def sample_discrete_probs(r: Float, probs: PROBS) -> {"output": Int, "det": Float}:
     prob_norm = safe(prob_norm_of(probs))
 
     def step(i, cum_prob, prob_out, option):
@@ -46,8 +60,8 @@ def sample_discrete_probs(r: F, probs: PROBS) -> {"output": I, "det": F}:
 
 @kernel
 def sample_discrete_probs_reuse(
-    r: F, probs: PROBS, preferred: I
-) -> {"output": I, "replaced": I}:
+    r: Float, probs: PROBS, preferred: Int
+) -> {"output": Int, "replaced": Int}:
     def totals(i, norm, eligible):
         eligible = where((preferred == i) & (probs[i] > 0.0), iconst(1), eligible)
         return norm + probs[i], eligible
@@ -66,7 +80,9 @@ def sample_discrete_probs_reuse(
 
 
 @kernel
-def sample_discrete_probs_inverse(index: I, probs: PROBS) -> {"r": F, "det": F}:
+def sample_discrete_probs_inverse(
+    index: Int, probs: PROBS
+) -> {"r": Float, "det": Float}:
     prob_norm = prob_norm_of(probs)
     norm = safe(prob_norm)
 
