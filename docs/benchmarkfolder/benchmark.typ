@@ -415,8 +415,9 @@ transitions add to the virtual has three parts:
 - *LDME counterterm,* $-8\/(m_Q m_(overline(Q))) sum_(S') c_(S') M(r_(S'))$, the
   pole absorbed into the long-distance matrix element of $S'$.
 
-The formula is that of `getpoles_onia` on `onia_fks` (`ONIA_PW_SOFT_POLE`). For
-equal masses the self term and the LDME counterterm cancel. The cross vectors
+`ONIA_PW_SOFT_POLE` (MadLoop) and `getpoles_onia` (`onia_fks`) compute this
+pole each by itself, without the self term and the LDME counterterm (below,
+unequal constituent masses). For equal masses the self term and the LDME counterterm cancel. The cross vectors
 vanish by colour conservation when the bound state has a single coloured
 partner, as in $e^+ e^- -> c overline(c)[P^((8))] thin g$, or when every $S'$ Born
 vanishes, as in the $2 -> 1$ processes but $g g -> c overline(c)[""^1 P_1^((8))]$.

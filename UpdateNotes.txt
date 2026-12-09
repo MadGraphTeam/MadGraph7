@@ -188,8 +188,9 @@ ANNOUNCEMENT:
        virtuals now also have #OniaNRQCDCounterterm, #OniaNRQCDScale, SLOOPMATRIX_NRQCD,
        SLOOPMATRIX_THRES_NRQCD and check_sa's NRQCD keys. ONIA_PW_IPI_POLE and
        ONIA_PW_NRQCD_POLE return the parts of the pole it removes. In FKS outputs (branch
-       onia_fks) the FKS layer subtracts it; keep #OniaNRQCDCounterterm off there. See
-       docs/onia_loop.md, "The i pi part of the P -> S terms".
+       onia_fks) the FKS layer subtracts the term itself and does not call these routines;
+       keep #OniaNRQCDCounterterm off there (onia_fks 185ee13b3f removes the option from FKS
+       outputs). See docs/onia_loop.md, "The i pi part of the P -> S terms".
    HS: Bug fix, MadLoop with a P-wave bound state: the quadruple-precision (and EP) virtual of a
        process with massless fermion beams (e+ e-, the q q~ channels) was scaled by a wrong spinor
        normalisation of the beam moving along -z, from -0.9 % to order 1 (EP could return zero

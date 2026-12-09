@@ -3465,8 +3465,9 @@ C     single J_z or helicity) or P-even from a width.
 C     The real emission (real integrated soft counterterms) does not
 C     cancel it; its MS-bar NRQCD counterterm is
 C     -POLE [1/eps + ln(mu_R^2/mu_L^2)]
-C     (part of ONIA_NRQCD_CT). For the NLO layer (getpoles_onia,
-C      bsv_onia).
+C     (part of ONIA_NRQCD_CT). For comparison with the T_C of the FKS
+C     layer (onia_coulomb_pole, branch onia_fks), which computes the
+C     term itself from the Born and does not call this routine.
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=4)

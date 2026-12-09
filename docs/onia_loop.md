@@ -232,15 +232,17 @@ the others at its first call):
 | `#OniaIRPoleCheckThreshold` | `1.0d-5` | every output with bound states | the threshold of `check_sa`'s IR pole check against `ONIA_IR_POLES` (see Usage); negative: no verdict |
 
 The card's comments say the same; `banner.MadLoopParam` knows the four
-entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
-P-wave outputs) return the two NRQCD entries, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (P-wave
+virtuals, two-P-wave loop-induced outputs) return the two NRQCD entries,
+and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
 the counterterm at any MU_L whatever the card says.
 
 Refused with an explanatory error:
 - more than two P-wave bound states, and states with L >= 2;
 - a bound state in the initial state other than a decaying one alone in
   the initial state (2 > N);
-- the FKS modes `[QCD]` and `[real=QCD]` (developed on the `onia_fks` branch);
+- the FKS modes `[QCD]`, `[real=QCD]` and `[LOonly=QCD]` (developed on the
+  `onia_fks` branch);
 - a `[virt=QCD]` process whose tree-level amplitude the colour projection
   removes (its virtual would vanish): it is loop-induced, `[sqrvirt=QCD]`;
 - `[virt=QED]`;
@@ -975,8 +977,18 @@ of POLES(1) of `ONIA_IR_POLES`, which includes it);
 `ONIA_PW_NRQCD_POLE(P_PHYS, PIPI, PDD)` returns PIPI and the dipole-dipole
 part PDD (zero for one P-wave state). In FKS runs (branch onia_fks) the
 FKS layer predicts this pole in `getpoles_onia` and adds its counterterm in
-`bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm;
-keep `#OniaNRQCDCounterterm` off there, or it is subtracted twice.
+`bsv_onia`, with the NRQCD scale mu_N of each onium's LDME counterterm. It
+calls none of these routines, which stay in FKS outputs for comparison:
+it computes the i pi term itself, from the Born (T_C, `onia_coulomb_pole`).
+MadLoop's mu_R is Q_ES there (`BinothLHA.f`), so for one P-wave state with
+mu_L = mu_N both counterterms have the finite part -PIPI ln(Q_ES^2/mu_N^2)
+(with two, the FKS layer has a mu_N per onium, `ONIA_NRQCD_CT` one mu_L).
+From onia_fks 185ee13b3f on, FKS outputs have neither the option nor the
+code that adds the counterterm (`ONIA_ADD_NRQCD_CT`, `SLOOPMATRIX_NRQCD`)
+and ignore `#OniaNRQCDCounterterm`. Up to the pushed onia_fks 5b42acad37
+(2026-12-09), T_C is not there yet (`getpoles_onia` leaves the i pi part
+out), and two-P-wave FKS outputs add the counterterm with the option on:
+keep it off there, or PDD is subtracted twice.
 
 The finite part has a naive-T-odd part of its own, much larger than the
 i pi pole term. For `e+ ve > chic0(1|3P01) c s~ / t t~ b b~` at 20 GeV (mu = 20
@@ -1032,9 +1044,10 @@ The virtual stays the plain QCD one. `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns
 the MS-bar NRQCD counterterm, `-(PDD + PIPI) [1/eps + ln(mu_R^2/mu_L^2)]`,
 PIPI the i pi parts of both P -> S terms ("The i pi part of the P -> S
 terms"), in the
-units of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO
-layer; with one P-wave state, `-PIPI [...]`. For
-`e+ e- > chic0 hc` the predicted 1/eps coefficient per Born reproduces the
+units of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient); with one
+P-wave state, `-PIPI [...]`. The FKS layer (onia_fks) does not call it: it
+subtracts these terms itself, in `bsv_onia`. For `e+ e- > chic0 hc` the
+predicted 1/eps coefficient per Born reproduces the
 independent evaluation of the research folder: 0.71157569957729 at
 sqrt(s) = 10.6 GeV, 0.72155466286996 at 7 GeV and 0.67519653345551 at 30 GeV,
 to 6e-15.
@@ -1054,8 +1067,8 @@ the result is 1e-11 of that of the virtual (at 10.6 GeV).
 
 SLOOPMATRIX itself adds the counterterm with the options of
 `MadLoopParams.dat` (P-wave virtuals, two-P-wave loop-induced outputs; the
-others ignore them; keep it off in FKS outputs, whose FKS layer subtracts
-the counterterms in `bsv_onia`):
+others ignore them; FKS outputs ignore them from onia_fks 185ee13b3f on,
+and their FKS layer subtracts the counterterms in `bsv_onia`):
 
 | Option | Default | |
 |---|---|---|

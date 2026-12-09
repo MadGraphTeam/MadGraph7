@@ -79,8 +79,9 @@
 !     exchange of two P-wave states), or the loop-induced |M|^2 without its
 !     infrared pole (the dipole-dipole exchange and the P -> S terms, of a
 !     colour-octet P-wave state for example). .FALSE.: the plain QCD result.
-!     Keep .FALSE. in FKS outputs (the FKS layer subtracts these counterterms
-!     itself). Other outputs ignore it.
+!     Other outputs ignore it. FKS outputs (branch onia_fks): keep .FALSE.
+!     (their FKS layer subtracts these counterterms itself); from onia_fks
+!     185ee13b3f on they ignore it.
 
 #OniaNRQCDScale
 !-1.0d0
