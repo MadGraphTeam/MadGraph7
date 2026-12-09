@@ -16,7 +16,8 @@ MATH_FUNCS = {
     "atanh": 1, "sinh": 1, "cosh": 1, "tanh": 1, "exp": 1, "expm1": 1, "log": 1,
     "log1p": 1, "fabs": 1, "erf": 1, "atan2": 2, "pow": 2, "max": 2, "min": 2,
 }  # fmt: skip
-COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or", "max", "min"}
+# not max and min: a > b ? a : b depends on the order for NaN and signed zeros
+COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 
 
 class Node:
