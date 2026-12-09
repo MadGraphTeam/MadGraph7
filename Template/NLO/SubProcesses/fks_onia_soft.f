@@ -389,8 +389,8 @@ c     counterterm of bsv_onia. To these adds sum_H T_C(H), the i pi of the
 c     massive-leg kernel (onia_coulomb_pole), cancelled by its
 c     counterterm in bsv_onia: zero after the spin and colour sums unless
 c     the Born has parity-violating couplings (2 -> 3 and more) or
-c     absorptive parts (widths). There is no double pole. Born momenta
-c     p_born.
+c     absorptive parts (widths, also without parity violation). There is
+c     no double pole. Born momenta p_born.
 c**************************************************************************
       use fks_phase_space_data, only: p_born
       implicit none
@@ -491,10 +491,12 @@ c
 c       T_C(H) = - pi sum_k k.VECI(k,H)/(P.k) m_k^2 P^2/(v_k^3 (P.k)^2)
 c
 c     (= 2 w f1i(w) k.VECI/(P.k), f1i of onia_f12). VECI is the
-c     imaginary part of the cross vectors (BORN_ONIA_SOFT_IMAG), zero
-c     after the spin and colour sums unless the Born is parity-violating
-c     (a Z in a 2 -> 3 process) or absorptive (widths, complex
-c     couplings). Massless legs have no such term (their
+c     imaginary part of the cross vectors (BORN_ONIA_SOFT_IMAG); T_C is
+c     zero after the spin and colour sums unless the Born is
+c     parity-violating with four independent momenta (a Z in a 2 -> 3
+c     process; with three, VECI is an axial vector orthogonal to them)
+c     or absorptive (widths, complex couplings). Massless legs have no
+c     such term (their
 c     i pi does not depend on the relative momentum), nor have incoming
 c     legs and decaying onia (sigma = 0). k is contracted as
 c     k_perp = k - (P.k/P^2) P, the same since P.VECI = 0, so that the

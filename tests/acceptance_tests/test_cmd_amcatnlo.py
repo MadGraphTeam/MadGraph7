@@ -1704,7 +1704,9 @@ class TestOniaFixedOrder(unittest.TestCase):
           rounding for g g;
         - T_C = -pi sum_k k.VECI(k)/(P.k) m_k^2 P^2/(v_k^3 (P.k)^2) over the
           outgoing massive coloured legs k (c and c~), recomputed here from the
-          momenta and VECI.
+          momenta and VECI (the implementation of onia_coulomb_pole; the sign
+          and size of the term against MadLoop are those of
+          test_onia_fo_coulomb_pole_madloop).
         Driver: tests/input_files/onia_fks/born_onia_identities.f."""
         processes = {'ee': 'e+ e- > chic0(1|3P01) c c~ / h QED=2 QCD=2',
                      'gg': 'g g > chic0(1|3P01) c c~ QED=0'}
@@ -1723,11 +1725,12 @@ class TestOniaFixedOrder(unittest.TestCase):
             interface = MGCmd.MasterCmd()
             interface.no_notification()
             interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
-            if tag == 'gg':
-                card = pjoin(path, 'Cards', 'run_card.dat')
-                text = open(card).read()
-                open(card, 'w').write(re.sub(r'^(\s*)\S+(\s*=\s*pdlabel\b)', r'\1nn23nlo\2',
-                                             text, flags=re.M))
+            # no LHAPDF needed (for e+ e-, lpp = 0, the treatment of the cards
+            # would still call lhapdf-config with pdlabel = lhapdf)
+            card = pjoin(path, 'Cards', 'run_card.dat')
+            text = open(card).read()
+            open(card, 'w').write(re.sub(r'^(\s*)\S+(\s*=\s*pdlabel\b)', r'\1nn23nlo\2',
+                                         text, flags=re.M))
             open(pjoin(self.tmpdir, 'compile'), 'w').write(
                 'set automatic_html_opening False\ncompile FO -f\n')
             subprocess.run([pjoin(path, 'bin', 'aMCatNLO'), pjoin(self.tmpdir, 'compile')],
@@ -1779,6 +1782,47 @@ class TestOniaFixedOrder(unittest.TestCase):
                 for v in pt['veci'].values():
                     self.assertLess(abs(dot(onium, v)), 1e-8 * onium[0] * iscale)
                 self.assertAlmostEqual(pt['tc'] / expected, 1., delta=1e-8)
+
+    def test_onia_fo_coulomb_pole_madloop(self):
+        """e+ e- > chi_c0 c c~ with the Z at NLO: MadLoop's poles against the FKS
+        ones (check_poles of compile FO, 20 points at 20 GeV), which include the
+        i pi (Coulomb) term of the P wave and the outgoing c, c~
+        (onia_coulomb_pole), non-zero with the Z (parity violation in 2 -> 3,
+        width). Without the term 13 of the 20 points failed (|OLP - FKS|/|OLP|
+        up to 6e-4); with it they agree to MadLoop's precision (1e-9). Needs
+        TIRust."""
+        tirust = self.tirust_libdir()
+        if not tirust:
+            self.skipTest('TIRust is not installed (install tirust, or set TIRUST_LIB)')
+        lines = ['set automatic_html_opening False --no_save',
+                 'set notification_center False --no_save',
+                 'set tirust %s --no_save' % tirust,
+                 'import model loop_sm_onia-c_mass',
+                 'generate e+ e- > chic0(1|3P01) c c~ / h t t~ QED=2 QCD=2 [QCD]',
+                 'output %s' % self.path]
+        open(pjoin(self.tmpdir, 'cmd'), 'w').write('\n'.join(lines) + '\n')
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
+        card = pjoin(self.path, 'Cards', 'run_card.dat')
+        text = open(card).read()
+        for key, value in (('pdlabel', 'nn23nlo'), ('ebeam1', '10.0'), ('ebeam2', '10.0')):
+            text = re.sub(r'^(\s*)\S+(\s*=\s*%s\b)' % key, r'\g<1>%s\2' % value, text, flags=re.M)
+        open(card, 'w').write(text)
+        open(pjoin(self.tmpdir, 'compile'), 'w').write(
+            'set automatic_html_opening False\ncompile FO -f\n')
+        subprocess.run([pjoin(self.path, 'bin', 'aMCatNLO'), pjoin(self.tmpdir, 'compile')],
+                       cwd=self.path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        log = open(glob.glob(pjoin(self.path, 'SubProcesses', 'P0_*', 'check_poles.log'))[0]).read()
+        num = r'([-+0-9.EeDd]+)'
+        poles = re.findall(r'COEFFICIENT SINGLE POLE:\s*MadFKS:\s*%s\s*OLP:\s*%s' % (num, num), log)
+        self.assertEqual(len(re.findall(r'(?m)^\s*PASSED\b', log)), 20, log[-3000:])
+        self.assertEqual(len(re.findall(r'(?m)^\s*FAILED\b', log)), 0, log[-3000:])
+        self.assertGreaterEqual(len(poles), 20, log[-3000:])
+        for fks, olp in poles:
+            fks, olp = (float(x.replace('D', 'E').replace('d', 'e')) for x in (fks, olp))
+            self.assertLess(abs(olp - fks), 1e-7 * abs(olp), (fks, olp))
 
     def test_onia_fo_leptonium(self):
         """p p > ditauonium(3S1) at NLO: the light-quark form factor"""

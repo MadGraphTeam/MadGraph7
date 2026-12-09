@@ -480,11 +480,13 @@ C     VECI(:,K,H) = -2 Im{A^* T_K . Q_eff(CC') P^mu A(r')},
 C     with the sums, factors and signs of VEC(:,K,H), so that
 C     VEC + i VECI = -2 A^* T_K . Q_eff P^mu A(r'). After the sums
 C     over helicities and colours, VECI is zero (within rounding)
-C     unless the Born has parity-violating couplings (with four
-C     independent momenta: a Z in a 2 -> 3 process) or absorptive
-C     parts (widths, complex couplings). It multiplies the i pi of
-C     the massive-leg kernel of the virtual (ONIA_COULOMB_POLE,
-C     fks_onia_soft.f).
+C     unless the Born has parity-violating couplings (then VECI can
+C     be an axial vector eps^mu(a,b,c) of three momenta, which drops
+C     out of the contractions with the momenta unless the Born has
+C     four independent ones: a Z in a 2 -> 3 process) or absorptive
+C     parts (widths, complex couplings). Its contractions with the
+C     momenta multiply the i pi of the massive-leg kernel of the
+C     virtual (ONIA_COULOMB_POLE, fks_onia_soft.f).
       IMPLICIT NONE
       INCLUDE 'born_onia.inc'
       INTEGER    NB
