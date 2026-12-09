@@ -933,4 +933,24 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         cmd.exec_cmd('set gauge unitary --no_save')
         self.assertEqual(cmd._multiparticles['v'], [[23], [22]])
         self.assertNotIn('vg', cmd._multiparticles)
+        # an or-definition of j (or p) is replaced by the default at the
+        # import: the flavour scheme of p and j takes them for plain lists
+        default = sorted(self.new_cmd('sm')._multiparticles['p'])
+        for name in ('j', 'p'):
+            cmd = self.new_cmd('sm')
+            cmd.exec_cmd('define %s = g u u~ | d d~' % name)
+            cmd.exec_cmd('import model sm')
+            for container in ('p', 'j'):
+                self.assertEqual(sorted(cmd._multiparticles[container]), default,
+                                 (name, container))
+            cmd.exec_cmd('generate p p > z')
+            self.assertTrue(len(cmd._curr_amps) > 0, name)
+        # an internal reload restores no definition whose name became a
+        # particle (the Feynman-gauge goldstone g0)
+        cmd = self.new_cmd('sm')
+        cmd.exec_cmd('define g0 = z a')
+        cmd.exec_cmd('set gauge Feynman --no_save')
+        self.assertNotIn('g0', cmd._multiparticles)
+        cmd.exec_cmd('generate e+ e- > g0 h')
+        self.assertEqual(cmd._curr_amps[0]['process']['legs'][2]['id'], 250)
 

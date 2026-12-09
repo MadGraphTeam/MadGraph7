@@ -1125,7 +1125,11 @@ ANNOUNCEMENT:
          stopped on 'No particle --gauge=unitary').
        - Bug fix: a multiparticle with alternatives ('define v = z | a') was dropped by
          every model import, the loop_sm one of a [QCD] or [virt=QCD] line included (its
-         check took a branch for a particle).
+         check took a branch for a particle). Such a definition of p or j is still
+         replaced by the default, as the flavour scheme of the model is applied to them.
+         'set gauge' and 'set complex_mass_scheme' no longer put back a definition whose
+         name is a particle of the reloaded model ('define g0 = z a' hid the goldstone of
+         the Feynman gauge).
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as

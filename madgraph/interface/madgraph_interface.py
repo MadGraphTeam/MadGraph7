@@ -9842,6 +9842,13 @@ This implies that with decay chains:
                     # of a [QCD] line included)
                     for pdg in (part if isinstance(part, list) else [part]):
                         self._curr_model.get('particle_dict')[pdg]
+                # p and j are passed to the flavour scheme of the model below,
+                # which takes them for plain lists: an or-definition of them
+                # is replaced by the default (it got 4 -4 appended to its
+                # branches, and p became that mixture too)
+                if key in ('p', 'j') and \
+                        any(isinstance(part, list) for part in self._multiparticles[key]):
+                    raise Exception
                 if self._curr_model.get_particle(key):
                     raise Exception
             except Exception:
@@ -10327,6 +10334,11 @@ This implies that with decay chains:
         regrouped = bool(new_merged) and not merged
         for name, ids in saved.items():
             if regrouped and holds_merged(self._multiparticles.get(name, [])):
+                continue
+            # (a name that is now a particle of the model, as 'import model'
+            # drops it: 'define g0 = z a' then 'set gauge Feynman' hid the
+            # goldstone)
+            if self._curr_model.get_particle(name):
                 continue
             if valid(ids):
                 self._multiparticles[name] = ids
