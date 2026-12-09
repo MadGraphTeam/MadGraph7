@@ -779,7 +779,7 @@ fixed parameters. Their entries are described below.</p>
 </section>
 <section id="hidden-option-groups">
 <h2>Hidden option groups<a class="headerlink" href="#hidden-option-groups" title="Link to this heading">¶</a></h2>
-<p>To keep the card short, some option groups are left out of it by default: <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code>,
+<p>To keep the card short, some option groups are left out of it by default: <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code> (shown once <code class="docutils literal notranslate"><span class="pre">save_gridpack</span></code> is on),
 <code class="docutils literal notranslate"><span class="pre">[cluster]</span></code> (with <code class="docutils literal notranslate"><span class="pre">[cluster_train]</span></code> and <code class="docutils literal notranslate"><span class="pre">[cluster_deploy]</span></code>),
 <code class="docutils literal notranslate"><span class="pre">[vegas]</span></code>, <code class="docutils literal notranslate"><span class="pre">[custom_functions]</span></code>, <code class="docutils literal notranslate"><span class="pre">[surrogate]</span></code>, <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> (shown for an output with
 <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> processes), <code class="docutils literal notranslate"><span class="pre">[merging]</span></code> (shown for a merged sample) and every <code class="docutils literal notranslate"><span class="pre">[madnis]</span></code> option but <code class="docutils literal notranslate"><span class="pre">enable</span></code> and <code class="docutils literal notranslate"><span class="pre">train_batches</span></code>
@@ -855,7 +855,8 @@ Hidden: written to the card only once changed.</p>
 <p>Gridpacks are self-contained event generators created after the survey and training.
 See <a class="reference internal" href="gridpacks.html"><span class="doc">Gridpacks</span></a> for details.</p>
 <dl>
-<dt><code class="docutils literal notranslate"><span class="pre">save_gridpack</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Create a gridpack at the end of the run.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">save_gridpack</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Create a gridpack at the end of the run. Turning it on with <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">save_gridpack</span> <span class="pre">true</span></code>
+raises <code class="docutils literal notranslate"><span class="pre">madnis.train_batches</span></code> from its default to 10000, see <a class="reference internal" href="gridpacks.html"><span class="doc">Gridpacks</span></a>.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">include_source</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Ship the process source code instead of the compiled libraries.</p>
 </dd>
@@ -1414,7 +1415,7 @@ loss. Change the network shapes last.</p>
 <dl class="simple">
 <dt><code class="docutils literal notranslate"><span class="pre">enable</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Train MadNIS networks.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">train_batches</span></code> (<code class="docutils literal notranslate"><span class="pre">1000</span></code>)</dt><dd><p>Number of training batches.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">train_batches</span></code> (<code class="docutils literal notranslate"><span class="pre">1000</span></code>)</dt><dd><p>Number of training batches. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">save_gridpack</span> <span class="pre">true</span></code> raises the default to 10000.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">batch_size_per_channel</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Minimum number of training events per active channel.</p>
 </dd>

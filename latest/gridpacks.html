@@ -770,6 +770,16 @@ launch
 <code class="docutils literal notranslate"><span class="pre">output_dir</span></code> of the <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code> section if it is set. It is a plain directory. With
 <code class="docutils literal notranslate"><span class="pre">compress</span> <span class="pre">=</span> <span class="pre">true</span></code>, it is packed into <code class="docutils literal notranslate"><span class="pre">gridpack.tar.gz</span></code> instead, ready to be moved to
 another machine.</p>
+<p>Turning <code class="docutils literal notranslate"><span class="pre">save_gridpack</span></code> on adds the rest of the <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code> section to the card. With
+<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">save_gridpack</span> <span class="pre">true</span></code> (or <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">gridpack</span> <span class="pre">true</span></code>) at the launch prompt, it also raises
+<code class="docutils literal notranslate"><span class="pre">madnis.train_batches</span></code> from its default of 1000 to 10000, since a gridpack is meant for
+large-scale event generation. For very large samples, consider training even longer. For
+guidance on the training time, see Sec. 4.2 and Figs. 5 and 6 of
+<a class="reference external" href="https://arxiv.org/abs/2610.17177">arXiv:2610.17177</a>. <code class="docutils literal notranslate"><span class="pre">train_batches</span></code> is left alone if
+you set it yourself in the same session, if it is not at its default or if
+<code class="docutils literal notranslate"><span class="pre">madnis.enable</span> <span class="pre">=</span> <span class="pre">false</span></code>, and <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">save_gridpack</span> <span class="pre">false</span></code> changes it back. Editing
+<code class="docutils literal notranslate"><span class="pre">save_gridpack</span></code> in the card file, or launching with <code class="docutils literal notranslate"><span class="pre">-f</span></code>, leaves <code class="docutils literal notranslate"><span class="pre">train_batches</span></code>
+unchanged.</p>
 <p>By default, the run stops once the gridpack is ready and does not generate events. See
 <a class="reference internal" href="#gridpack-run-mode"><span class="std std-ref">Ending the run</span></a> for the other options.</p>
 <p>A gridpack contains:</p>
