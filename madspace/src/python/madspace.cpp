@@ -225,6 +225,14 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::init<std::string>(), py::arg("name"), pydoc::doc("BatchSize::BatchSize")
         )
         .def_readonly_static("one", &BatchSize::one, pydoc::doc("BatchSize::one"))
+        .def(
+            "__eq__",
+            [](const BatchSize& self, const BatchSize& other) { return self == other; }
+        )
+        .def(
+            "__ne__",
+            [](const BatchSize& self, const BatchSize& other) { return self != other; }
+        )
         .def("__str__", &to_string<BatchSize>)
         .def("__repr__", &to_string<BatchSize>);
     m.attr("batch_size") = py::cast(batch_size);
@@ -2472,12 +2480,8 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("diagram_weight", &MLMClustering::diagram_weight)
         .def_property_readonly("picks_diagram", &MLMClustering::picks_diagram)
         .def_property_readonly("pick_tables", &MLMClustering::pick_tables)
-        .def_property_readonly(
-            "propagator_masses", &MLMClustering::propagator_masses
-        )
-        .def_property_readonly(
-            "propagator_widths", &MLMClustering::propagator_widths
-        )
+        .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
+        .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )
