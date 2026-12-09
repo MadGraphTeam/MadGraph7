@@ -62,14 +62,13 @@ def _ints(name, values, lines):
 
 
 def _vector_functions(trace, fname, accumulate):
-    """NEON intrinsics on ARM, the FVec wrappers for the other instruction sets."""
-    return [
-        "#if defined(USE_SIMD_NEON)",
-        backend_c.emit_function(trace, backend_c.NEON, fname, accumulate),
-        "#elif defined(USE_SIMD)",
-        backend_c.emit_function(trace, backend_c.SIMD, fname, accumulate),
-        "#endif",
-    ]
+    """One version with the intrinsics of each SIMD build."""
+    lines = []
+    for i, (define, target) in enumerate(backend_c.VECTOR_TARGETS):
+        lines.append(f"#{'if' if i == 0 else 'elif'} defined({define})")
+        lines.append(backend_c.emit_function(trace, target, fname, accumulate))
+    lines.append("#endif")
+    return lines
 
 
 def write_cpu(commands, path):

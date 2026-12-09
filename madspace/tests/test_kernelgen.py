@@ -4,6 +4,7 @@
 * generated C++ in the runtime (MADSPACE_KERNELGEN=1) vs hand-written (=0)
 * generated backward kernels vs finite differences and the hand-written ones
 * generated scalar C++, compiled standalone, vs the numpy backend
+* generated vector intrinsics of each ISA, standalone (x86 through Rosetta on Macs)
 """
 
 import json
@@ -152,4 +153,50 @@ def test_standalone_cpp_matches_numpy(tmp_path):
         }
         ref = backend_numpy.run(trace, bw_args, accumulate=start)
         ours = lib.call(f"{kernel}_backward", bw_args, accumulate=start)
+        assert_close(ref, ours, f"{kernel}_backward", rtol=1e-9)
+
+
+@pytest.mark.skipif(shutil.which("c++") is None, reason="needs a C++ compiler")
+@pytest.mark.parametrize("target", ["neon", "avx2", "avx512y", "avx512"])
+def test_vector_intrinsics_match_numpy(target, tmp_path):
+    """Vector kernels with intrinsics, libm on each lane. Backward kernels without
+    gradients of single inputs, which the runtime does not vectorize."""
+    from kernelgen import standalone
+
+    traces = {}
+    for kernel in KERNELS:
+        trace = REGISTRY[kernel].trace()
+        singles = [n for n, t in trace.inputs if t.single]
+        traces[kernel] = (trace, False)
+        traces[f"{kernel}_backward"] = (autodiff.backward(trace, nograd=singles), True)
+    try:
+        exe = standalone.VectorExecutable(traces, target, cache_dir=tmp_path)
+    except subprocess.CalledProcessError:
+        pytest.skip(f"cannot compile for {target}")
+
+    def call(name, args, accumulate=None):
+        try:
+            return exe.call(name, args, accumulate)
+        except subprocess.CalledProcessError as err:
+            if err.returncode < 0:  # SIGILL: instruction set not supported
+                pytest.skip(f"{target} compiled, cannot run on this machine")
+            raise
+
+    rng = np.random.default_rng(4)
+    batch = 203  # not a multiple of the lanes: the scalar function does the rest
+    for kernel in KERNELS:
+        args = make_inputs(kernel, batch)
+        out, n_vector = call(kernel, args)
+        assert n_vector > 0
+        assert_close(run_np(kernel, args), out, kernel, rtol=1e-12)
+        trace, _ = traces[f"{kernel}_backward"]
+        if not trace.outputs:
+            continue
+        bw_args = dict(args)
+        for name, t in trace.inputs:
+            if name.endswith("_grad"):
+                bw_args[name] = rng.normal(size=(batch,) + t.shape)
+        start = {n: rng.normal(size=(batch,) + t.shape) for n, t in trace.outputs}
+        ref = backend_numpy.run(trace, bw_args, accumulate=start)
+        ours, _ = call(f"{kernel}_backward", bw_args, accumulate=start)
         assert_close(ref, ours, f"{kernel}_backward", rtol=1e-9)

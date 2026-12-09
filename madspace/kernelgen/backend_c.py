@@ -65,8 +65,90 @@ NEON_OPS = {
     "store": "vst1q_f64({0}, {1})",
     "const_f": "vdupq_n_f64({0})",
     "const_b": "vdupq_n_u64({0} ? ~0ULL : 0ULL)",
-    # transcendental functions, see src/cpu/kernelgen_neon.hpp
-    "math": "kg_neon::{op}({args})",
+    # transcendental functions, see src/cpu/kernelgen_simd.hpp
+    "math": "kg_vec::{op}({args})",
+}
+
+# AVX2 on __m256d, masks are __m256d; max_pd/min_pd are a > b ? a : b (a < b)
+_SIGN = "_mm256_set1_pd(-0.0)"
+AVX2_OPS = {
+    "add": "_mm256_add_pd({0}, {1})",
+    "sub": "_mm256_sub_pd({0}, {1})",
+    "mul": "_mm256_mul_pd({0}, {1})",
+    "div": "_mm256_div_pd({0}, {1})",
+    "neg": f"_mm256_xor_pd({{0}}, {_SIGN})",
+    "fma": "_mm256_fmadd_pd({0}, {1}, {2})",
+    "lt": "_mm256_cmp_pd({0}, {1}, _CMP_LT_OQ)",
+    "le": "_mm256_cmp_pd({0}, {1}, _CMP_LE_OQ)",
+    "eq": "_mm256_cmp_pd({0}, {1}, _CMP_EQ_OQ)",
+    "ne": "_mm256_cmp_pd({0}, {1}, _CMP_NEQ_UQ)",
+    "and": "_mm256_and_pd({0}, {1})",
+    "or": "_mm256_or_pd({0}, {1})",
+    "not": "_mm256_xor_pd({0}, _mm256_castsi256_pd(_mm256_set1_epi64x(-1)))",
+    "isnan": "_mm256_cmp_pd({0}, {0}, _CMP_UNORD_Q)",
+    "max": "_mm256_max_pd({0}, {1})",
+    "min": "_mm256_min_pd({0}, {1})",
+    "fabs": f"_mm256_andnot_pd({_SIGN}, {{0}})",
+    "sqrt": "_mm256_sqrt_pd({0})",
+    "where_f": "_mm256_blendv_pd({2}, {1}, {0})",
+    "where_b": "_mm256_blendv_pd({2}, {1}, {0})",
+    "load": "_mm256_loadu_pd({0})",
+    "load_single": "_mm256_broadcast_sd({0})",
+    "store": "_mm256_storeu_pd({0}, {1})",
+    "const_f": "_mm256_set1_pd({0})",
+    "const_b": "_mm256_castsi256_pd(_mm256_set1_epi64x({0} ? -1 : 0))",
+    "math": "kg_vec::{op}({args})",
+}
+
+# AVX-512VL on __m256d with __mmask8 masks (the avx512y build)
+AVX512Y_OPS = dict(
+    AVX2_OPS,
+    lt="_mm256_cmp_pd_mask({0}, {1}, _CMP_LT_OQ)",
+    le="_mm256_cmp_pd_mask({0}, {1}, _CMP_LE_OQ)",
+    eq="_mm256_cmp_pd_mask({0}, {1}, _CMP_EQ_OQ)",
+    ne="_mm256_cmp_pd_mask({0}, {1}, _CMP_NEQ_UQ)",
+    isnan="_mm256_cmp_pd_mask({0}, {0}, _CMP_UNORD_Q)",
+    where_f="_mm256_mask_blend_pd({0}, {2}, {1})",
+    **{
+        "and": "static_cast<__mmask8>({0} & {1})",
+        "or": "static_cast<__mmask8>({0} | {1})",
+        "not": "static_cast<__mmask8>(~{0} & 0xF)",
+        "where_b": "static_cast<__mmask8>(({0} & {1}) | (~{0} & {2}))",
+        "const_b": "static_cast<__mmask8>({0} ? 0xF : 0)",
+    },
+)
+
+# AVX-512F on __m512d with __mmask8 masks
+_SIGN512 = "_mm512_set1_epi64(0x8000000000000000LL)"
+AVX512_OPS = {
+    "add": "_mm512_add_pd({0}, {1})",
+    "sub": "_mm512_sub_pd({0}, {1})",
+    "mul": "_mm512_mul_pd({0}, {1})",
+    "div": "_mm512_div_pd({0}, {1})",
+    "neg": (
+        f"_mm512_castsi512_pd(_mm512_xor_si512(_mm512_castpd_si512({{0}}), {_SIGN512}))"
+    ),
+    "fma": "_mm512_fmadd_pd({0}, {1}, {2})",
+    "lt": "_mm512_cmp_pd_mask({0}, {1}, _CMP_LT_OQ)",
+    "le": "_mm512_cmp_pd_mask({0}, {1}, _CMP_LE_OQ)",
+    "eq": "_mm512_cmp_pd_mask({0}, {1}, _CMP_EQ_OQ)",
+    "ne": "_mm512_cmp_pd_mask({0}, {1}, _CMP_NEQ_UQ)",
+    "and": "static_cast<__mmask8>({0} & {1})",
+    "or": "static_cast<__mmask8>({0} | {1})",
+    "not": "static_cast<__mmask8>(~{0})",
+    "isnan": "_mm512_cmp_pd_mask({0}, {0}, _CMP_UNORD_Q)",
+    "max": "_mm512_max_pd({0}, {1})",
+    "min": "_mm512_min_pd({0}, {1})",
+    "fabs": "_mm512_abs_pd({0})",
+    "sqrt": "_mm512_sqrt_pd({0})",
+    "where_f": "_mm512_mask_blend_pd({0}, {2}, {1})",
+    "where_b": "static_cast<__mmask8>(({0} & {1}) | (~{0} & {2}))",
+    "load": "_mm512_loadu_pd({0})",
+    "load_single": "_mm512_set1_pd(*{0})",
+    "store": "_mm512_storeu_pd({0}, {1})",
+    "const_f": "_mm512_set1_pd({0})",
+    "const_b": "static_cast<__mmask8>({0} ? 0xFF : 0)",
+    "math": "kg_vec::{op}({args})",
 }
 
 SCALAR = Target("scalar", "double", "bool", "me_int_t")
@@ -75,6 +157,25 @@ NEON = Target(
     "neon", "float64x2_t", "uint64x2_t", "int64x2_t", vector=True,
     intrinsics=NEON_OPS, lanes=2,
 )  # fmt: skip
+AVX2 = Target(
+    "avx2", "__m256d", "__m256d", "__m256i", vector=True, intrinsics=AVX2_OPS,
+    lanes=4,
+)  # fmt: skip
+AVX512Y = Target(
+    "avx512y", "__m256d", "__mmask8", "__m256i", vector=True,
+    intrinsics=AVX512Y_OPS, lanes=4,
+)  # fmt: skip
+AVX512 = Target(
+    "avx512", "__m512d", "__mmask8", "__m512i", vector=True,
+    intrinsics=AVX512_OPS, lanes=8,
+)  # fmt: skip
+# vector targets of the generated kernels, with the define of their build
+VECTOR_TARGETS = [
+    ("USE_SIMD_NEON", NEON),
+    ("USE_SIMD_AVX512", AVX512),
+    ("USE_SIMD_AVX512Y", AVX512Y),
+    ("USE_SIMD_AVX2", AVX2),
+]
 CUDA = Target("cuda", "double", "bool", "me_int_t", cuda=True)
 
 

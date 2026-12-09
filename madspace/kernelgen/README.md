@@ -36,8 +36,8 @@ def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
 | `dsl.py` | argument types, math functions, `@kernel`, tracing |
 | `autodiff.py` | reverse mode: a backward `Trace` that recomputes the forward pass |
 | `backend_numpy.py` | interpreter on numpy arrays, for debugging and tests |
-| `backend_c.py` | C++ emitter: scalar, SIMD (the `FVec` types of `src/cpu/simd_*.hpp`), CUDA |
-| `standalone.py` | compile scalar kernels into a shared library, call through ctypes |
+| `backend_c.py` | C++ emitter: scalar, vector intrinsics (NEON, AVX2, AVX-512 on 256 and 512 bits; transcendental functions from `src/cpu/kernelgen_simd.hpp`), CUDA |
+| `standalone.py` | compile scalar kernels into a shared library, call through ctypes; vector kernels of any ISA in an executable fed through stdin (x86 under Rosetta on Macs) |
 | `generate.py` | writes `kernelgen_kernels.inc` for the CPU runtime (run by `generate_headers.py`) |
 | `kernels/` | the ported kernels |
 
@@ -50,7 +50,8 @@ written to `generated/gpu/kernelgen_kernels_cuda.txt` but not built yet.
 
 * `tests/test_kernelgen.py`: numpy ports vs the C++ kernels, generated vs
   hand-written in the runtime, backward vs finite differences and vs the
-  hand-written backward kernels, standalone C++ vs numpy.
+  hand-written backward kernels, standalone C++ vs numpy, the vector intrinsics
+  of each ISA vs numpy (AVX-512 is skipped where it cannot run).
 * `tests/kernelgen_benchmark.py`: ns/event of both versions, per SIMD mode.
 
 The kernelgen package itself needs only the Python standard library; numpy is
