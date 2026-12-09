@@ -10,6 +10,9 @@ from .ir import Node, emit, is_node
 PI = 3.14159265358979323846
 EPS = 1e-12
 EPS2 = 1e-24
+# The smallest normal double, the floor of quantities such as 1 - x that have
+# to stay positive and normal where a power of a random number underflows.
+SMALLEST_NORMAL = 2.2250738585072014e-308
 
 
 class ArgType:
@@ -98,6 +101,15 @@ def where(cond, a, b):
     if not is_node(cond):
         return a if cond else b
     return emit("where", cond, a, b)
+
+
+# base^exponent, zero for a base that is not positive or not a number. The
+# base is replaced before pow sees it: with a fractional exponent a negative
+# base gives NaN, and one NaN in a SIMD lane is enough to spoil the whole
+# batch.
+def positive_pow(base, exponent):
+    positive = base > 0.0
+    return where(positive, pow(where(positive, base, 1.0), exponent), 0.0)
 
 
 def stop_gradient(x):

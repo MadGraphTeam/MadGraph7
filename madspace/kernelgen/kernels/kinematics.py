@@ -9,19 +9,24 @@ from ..dsl import (
     EPS2,
     FS,
     PI,
+    SMALLEST_NORMAL,
     F,
     atan2,
     cos,
+    exp,
     fabs,
     kernel,
     log,
     max,
     min,
+    positive_pow,
     pow,
     sin,
     sqrt,
     where,
 )
+
+INV_GEV2_TO_PB = 0.38937937217186e9
 
 
 def lsquare(p):
@@ -70,6 +75,63 @@ def t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2):
     # ulp of t
     t_max = where(t_max_tmp > t_min, t_max_tmp, t_min + max(EPS, 1e-14 * fabs(t_min)))
     return t_min, t_max
+
+
+def t1_inv_min_max_doublet_values(s, m1_2, mir_min_2):
+    # |t1| bounds for pa+pb -> p_i + p_ir with massless pa,pb, fixed m_i,
+    # and m_ir >= mir_min. Same shape as standard t bounds with
+    # ma=mb=0, m2=mir_min.
+    return t_inv_min_max_values(s, 0.0, 0.0, m1_2, mir_min_2)
+
+
+def t2_inv_min_max_doublet_values(s, m1_2, mir_min_2, t1_abs):
+    # |t2| bounds given fixed s, m_i, mir_min, |t1|.
+    # Derivation (abs-value convention): from the signed-t formulas in the
+    # Fortran double_t, flip both signs.
+    denom = m1_2 + t1_abs + EPS
+    t2_min_raw = m1_2 * (s - t1_abs - m1_2) / denom
+    t2_max_raw = s - t1_abs - m1_2 - mir_min_2
+    t2_min = max(t2_min_raw, 0.0)
+    t2_max = where(t2_max_raw > t2_min, t2_max_raw, t2_min + EPS)
+    return t2_min, t2_max
+
+
+# ETmin floor on the double-t central single particle (mass^2 m1_2) and its recoil
+# system, ported from AmpliCol double_t. AmpliCol writes signed-t (lines 605-608);
+# we work in |t| = -t, so its tmin=max/tmax=min map to our |t|_min/|t|_max with both
+# edges negated.
+def doublet_t1_etmin_clamp(t_min, t_max, s, m1_2, etmin_i, etmin_ir):
+    sqrt_s = sqrt(max(s, EPS))
+    ei2 = etmin_i * etmin_i
+    eir2 = etmin_ir * etmin_ir
+    lam = (
+        s * s + ei2 * ei2 + eir2 * eir2 - 2.0 * s * ei2 - 2.0 * ei2 * eir2
+        - 2.0 * eir2 * s
+    )  # fmt: skip
+    pzmax = sqrt(max(lam, 0.0)) / (2.0 * sqrt_s)
+    e_i_max = sqrt_s - sqrt(max(eir2 + pzmax * pzmax, 0.0))
+    cut_min = sqrt_s * (e_i_max - pzmax) - m1_2
+    cut_max = sqrt_s * (e_i_max + pzmax) - m1_2
+    active = (etmin_i > EPS) | (etmin_ir > EPS)
+    lo = where(active, max(t_min, cut_min), t_min)
+    hi = where(active, min(t_max, cut_max), t_max)
+    ok = hi > lo
+    return where(ok, lo, t_min), where(ok, hi, t_max)
+
+
+# ETmin floor on |t2| given the sampled |t1| (= t1_abs). AmpliCol double_t lines
+# 625-626 (signed t).
+def doublet_t2_etmin_clamp(t_min, t_max, s, m1_2, t1_abs, etmin_i, etmin_ir):
+    ei2 = etmin_i * etmin_i
+    eir2 = etmin_ir * etmin_ir
+    denom2 = s - t1_abs - m1_2
+    cut_min = s * ei2 / max(m1_2 + t1_abs, EPS) - m1_2
+    cut_max = s * (1.0 - eir2 / max(denom2, EPS)) - m1_2
+    active = (etmin_i > EPS) | (etmin_ir > EPS)
+    lo = where(active, max(t_min, cut_min), t_min)
+    hi = where(active & (denom2 > EPS), min(t_max, cut_max), t_max)
+    ok = hi > lo
+    return where(ok, lo, t_min), where(ok, hi, t_max)
 
 
 # Rotation R(q) that takes the z axis onto the direction of q. For q in the upper
@@ -244,3 +306,454 @@ def t_inv_min_max(pa: F[4], pb: F[4], m1: F, m2: F) -> dict(t_min=F, t_max=F):
     ma_2 = lsquare(pa)
     mb_2 = lsquare(pb)
     return t_inv_min_max_values(s, ma_2, mb_2, m1 * m1, m2 * m2)
+
+
+# r_to_x1x2 with the rapidity of the partonic system, y = log(x1 / x2) / 2,
+# restricted to |y| <= y_max. r_to_x1x2 has y = (1 - 2 r) L / 2 with
+# L = -log(tau), uniform over |y| <= L / 2; here the same line is squeezed to
+# |y| <= min(y_max, L / 2), and the Jacobian shrinks by the same factor.
+# Where the window does not bind, this is r_to_x1x2 itself.
+@kernel
+def r_to_x1x2_window(r: F, s_hat: F, s_lab: FS, y_max: FS) -> dict(x1=F, x2=F, det=F):
+    tau = s_hat / s_lab
+    log_tau_abs = fabs(log(tau))
+    squeeze = min(2.0 * y_max / max(log_tau_abs, EPS), 1.0)
+    r_window = where(squeeze < 1.0, 0.5 + (r - 0.5) * squeeze, r)
+    x1 = pow(tau, r_window)
+    x2 = pow(tau, 1.0 - r_window)
+    return x1, x2, squeeze * log_tau_abs / s_lab
+
+
+@kernel
+def x1x2_to_r_window(x1: F, x2: F, s_lab: FS, y_max: FS) -> dict(r=F, det=F):
+    tau = x1 * x2
+    log_tau = log(tau)
+    log_tau_abs = fabs(log_tau)
+    squeeze = min(2.0 * y_max / max(log_tau_abs, EPS), 1.0)
+    r_window = log(x1) / log_tau
+    r = where(squeeze < 1.0, 0.5 + (r_window - 0.5) / squeeze, r_window)
+    return r, s_lab / (squeeze * log_tau_abs)
+
+
+# The momentum fraction of a lepton beam from a random number, as generate_x_ee
+# of genps_fks.f samples it for a lepton density that behaves as (1 - x)^(-p)
+# (lpp = +-3, +-4 of MadGraph): with a = 1 / (1 - p) and the width w = 1 -
+# x_min of the range of x, which the caller passes so that it can keep digits
+# that 1 - x_min would lose,
+# x = x_min + w (1 - r^a) and 1 - x = w r^a, which
+# stays exact for x close to 1, at least the smallest normal double, and x
+# keeps its precision close to a small x_min. The Jacobian
+# dx / dr = a w r^(a - 1) = a w^(1 - p) (1 - x)^p
+# contains (1 - x)^p, which cancels the peak of the density. Here 1 - x
+# enters the Jacobian to the power jacobian_power, p for a full density and
+# 0 for one that carries (1 - x)^p itself (a reduced density). That factor
+# is computed from 1 - x, which stays a normal double where r^(a - 1) does
+# not. A range that is empty or not a number (w <= 0 or NaN) gives x = 1,
+# 1 - x the smallest normal double and a zero Jacobian, the same on every
+# backend. The raw pow sees no base that is not positive (see positive_pow).
+@kernel
+def lepton_x_sample(
+    r: F, x_min: F, width: F, power: FS, jacobian_power: FS
+) -> dict(x=F, one_minus_x=F, det=F):
+    omb = 1.0 - power
+    a = 1.0 / omb
+    valid = width > 0.0
+    wv = where(valid, width, 1.0)
+    ra = pow(r, a)
+    omx = where(valid, max(wv * ra, SMALLEST_NORMAL), SMALLEST_NORMAL)
+    x = where(valid, min((1.0 - ra) * wv + x_min, 1.0), 1.0)
+    det = a * positive_pow(width, omb) * pow(omx, jacobian_power)
+    return x, omx, det
+
+
+# The inverse of kernel_lepton_x_sample, from 1 - x and the width w of the
+# range, with the reciprocal of its Jacobian. A range that is empty or not a
+# number gives r = 0 and a zero Jacobian.
+@kernel
+def lepton_x_sample_inverse(
+    one_minus_x: F, width: F, power: FS, jacobian_power: FS
+) -> dict(r=F, det=F):
+    omx = max(one_minus_x, SMALLEST_NORMAL)
+    omb = 1.0 - power
+    valid = width > 0.0
+    r = where(valid, pow(min(omx / where(valid, width, 1.0), 1.0), omb), 0.0)
+    det = omb * positive_pow(width, -omb) * pow(omx, -jacobian_power)
+    return r, det
+
+
+@kernel
+def diff_cross_section(
+    x1: F, x2: F, pdf1: F, pdf2: F, matrix_element: F, e_cm2: FS
+) -> dict(result=F):
+    return (
+        INV_GEV2_TO_PB * matrix_element * pdf1 * pdf2
+        / (2.0 * e_cm2 * x1 * x1 * x2 * x2)
+    )  # fmt: skip
+
+
+@kernel
+def t_inv_value_and_min_max(
+    pa: F[4], pb: F[4], p1: F[4], p2: F[4]
+) -> dict(t_abs=F, t_min=F, t_max=F):
+    # returns the absolute value of the t invariant and its min/max
+    pa1 = [pa[i] - p1[i] for i in range(4)]
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    t_temp = lsquare(pa1)
+    ma_2 = lsquare(pa)
+    mb_2 = lsquare(pb)
+    m1_2 = lsquare(p1)
+    m2_2 = lsquare(p2)
+    t_min, t_max = t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2)
+    return -t_temp, t_min, t_max
+
+
+# t = (q - p)^2 for an incoming q and an outgoing p with the squared masses
+# mq2 and mp2, from their light-cone components along their own directions,
+# q_+ = E + |q| and q_- = mq2 / q_+:
+#   t = (p_+ - q_+) (mp2 / p_+ - mq2 / q_+) - 2 X,  X = |q| |p| - q.p,
+# with X = |q x p|^2 / (|q| |p| + q.p) where the angle between them is below
+# pi / 2. Near the collinear limit no terms of order E^2 cancel, so that t has
+# the relative precision of the momenta where both masses vanish.
+def t_light_cone(q, p, mq2, mp2):
+    q_mag, p_mag = sqrt(esquare(q)), sqrt(esquare(p))
+    q_plus, p_plus = q[0] + q_mag, p[0] + p_mag
+    dot = q[1] * p[1] + q[2] * p[2] + q[3] * p[3]
+    c1 = q[2] * p[3] - q[3] * p[2]
+    c2 = q[3] * p[1] - q[1] * p[3]
+    c3 = q[1] * p[2] - q[2] * p[1]
+    qp = q_mag * p_mag
+    x = where(dot > 0.0, (c1 * c1 + c2 * c2 + c3 * c3) / max(qp + dot, EPS2), qp - dot)
+    valid = (q_plus > 0.0) & (p_plus > 0.0)
+    safe_q, safe_p = where(valid, q_plus, 1.0), where(valid, p_plus, 1.0)
+    light_cone = (safe_p - safe_q) * (mp2 / safe_p - mq2 / safe_q) - 2.0 * x
+    direct = mq2 + mp2 - 2.0 * (q[0] * p[0] - dot)
+    return where(valid, light_cone, direct)
+
+
+@kernel
+def t_inv_value(pa: F[4], pb: F[4], p1: F[4], p2: F[4], m1: F, m2: F) -> dict(t_abs=F):
+    # t = (pa - p1)^2 = (pb - p2)^2, from the pair with the smaller masses, with
+    # those of the outgoing particles given
+    ma_2, mb_2 = lsquare(pa), lsquare(pb)
+    m1_2, m2_2 = m1 * m1, m2 * m2
+    t_a = t_light_cone(pa, p1, ma_2, m1_2)
+    t_b = t_light_cone(pb, p2, mb_2, m2_2)
+    return -where(fabs(ma_2) + m1_2 <= fabs(mb_2) + m2_2, t_a, t_b)
+
+
+# Cut-derived |t| interval from the AmpliCol/gen23 ETmin construction
+# (phase_space_gen23.f03, gen23_one_step, lines 698-727).
+# Convention chosen to match the kernels' m1/m2 mass labels:
+#   particle 1 == recoil system    "ir"  (mass^2 m1_2, ETmin floor etmin_1)
+#   particle 2 == single peeled jet "i"  (mass^2 m2_2, ETmin floor etmin_2)
+# t is measured w.r.t. beam a: t = (pa - p1)^2 = (pb - p2)^2, so the angle->|t|
+# offset carries the recoil mass^2 (m1).
+def t_cut_bounds_etmin(p_tot, pa, m1_2, m2_2, etmin_1, etmin_2):
+    # squared masses recomputed from momenta (inverse direction) can be slightly
+    # negative; clamp them so that the square roots below cannot give NaN
+    m1_2 = max(m1_2, 0.0)
+    m2_2 = max(m2_2, 0.0)
+    pt_tot2 = p_tot[1] * p_tot[1] + p_tot[2] * p_tot[2]
+    s = lsquare(p_tot)
+    piir0 = sqrt(max(s, 0.0) + pt_tot2)
+    ppa0 = (p_tot[0] * pa[0] - p_tot[3] * pa[3]) / piir0
+    # peeled jet (2): pt floor^2 = etmin_2^2 - m2^2; recoil (1) floor corrected
+    # for the system's own pt.
+    pt2_floor = etmin_2 * etmin_2 - m2_2
+    d = sqrt(pt_tot2) - sqrt(max(pt2_floor, 0.0))
+    et_corr = sqrt(m1_2 + d * d)
+    eff_1 = max(etmin_1, where(pt_tot2 < pt2_floor, et_corr, sqrt(max(m1_2, 0.0))))
+    eff_2 = max(etmin_2, sqrt(max(m2_2, 0.0)))
+    base = piir0 * piir0 - eff_2 * eff_2 + eff_1 * eff_1
+    root = (
+        (piir0 - eff_2 - eff_1) * (piir0 + eff_2 - eff_1)
+        * (piir0 - eff_2 + eff_1) * (piir0 + eff_2 + eff_1)
+    )  # fmt: skip
+    rootsq = sqrt(max(root, 0.0))
+    ratio = ppa0 / piir0
+    # signed-t -> |t|: min uses (base - root), max uses (base + root); the
+    # angle->|t| offset carries the recoil mass^2 (m1).
+    return ratio * (base - rootsq) - m1_2, ratio * (base + rootsq) - m1_2
+
+
+def t_cut_clamp(pa, p_tot, tmn, tmx, m1_2, m2_2, etmin_1, etmin_2):
+    # particle 1 = recoil (m1, etmin_1), particle 2 = peeled (m2, etmin_2)
+    cut_min, cut_max = t_cut_bounds_etmin(p_tot, pa, m1_2, m2_2, etmin_1, etmin_2)
+
+    # The ETmin bound is too tight if pa is not along the beam axis; then only the
+    # kinematic bounds are used.
+    proj_pt2 = pa[1] * pa[1] + pa[2] * pa[2]
+    proj_along_z = proj_pt2 <= (pa[0] * pa[0]) * 1e-9
+    tmn_c = where(proj_along_z, max(tmn, cut_min), tmn)
+    tmx_c = where(proj_along_z, min(tmx, cut_max), tmx)
+    ok = tmx_c > tmn_c
+    return where(ok, tmn_c, tmn), where(ok, tmx_c, tmx)
+
+
+# Clamp the kinematic |t| range against the ETmin cut interval. Returns the
+# bounds on the absolute (positive) t invariant. The ETmin bound only improves
+# sampling; the real cut is applied on the final momenta.
+@kernel
+def t_inv_min_max_cut(
+    pa: F[4], pb: F[4], m1: F, m2: F, etmin_1: F, etmin_2: F
+) -> dict(t_min=F, t_max=F):
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    ma_2 = lsquare(pa)
+    mb_2 = lsquare(pb)
+    m1_2 = m1 * m1
+    m2_2 = m2 * m2
+    tmn, tmx = t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2)
+    return t_cut_clamp(pa, p_tot, tmn, tmx, m1_2, m2_2, etmin_1, etmin_2)
+
+
+def logistic(z):
+    return 1.0 / (1.0 + exp(-z))
+
+
+# exp with its argument kept where the result is finite, so that a product
+# with a vanishing factor stays 0 instead of becoming 0 * inf = NaN
+def bounded_exp(z):
+    return exp(min(max(z, -700.0), 700.0))
+
+
+# Whether a rapidity bound handed to the |t| clamps below is in use: negative
+# means no bound, and so does one of 100 or more, which no momentum a collider
+# event can hold gets near. Dropping it only widens the range, so it stays a
+# consequence of the cuts, and it keeps every exponential below finite.
+def rapidity_bound_on(y_max):
+    return (y_max >= 0.0) & (y_max < 100.0)
+
+
+# Narrows the |t| range of a 2 -> 2 scattering pa pb -> p1 p2 whose incoming
+# momenta are the two (massless) beams in the partonic centre-of-mass frame,
+# given bounds on the absolute lab rapidities of the outgoing p1 (y_max1, the
+# recoil) and p2 (y_max2, the peeled particle); negative means no bound.
+# With P = pa + pb and t = (pa - p1)^2 = (pb - p2)^2:
+#   w = pb.p2 = (m2^2 + |t|) / 2,   pa.p2 = A - w,  A = P.p2 = (s + m2^2 - m1^2)/2,
+# and the rapidity of a momentum q along pa is log(pb.q / pa.q) / 2, so
+#   y_a(p2) = log(w / (A - w)) / 2,
+#   y_a(p1) = log((s/2 - w) / (s/2 - A + w)) / 2,
+# both monotonic in w. The lab rapidity along pa is y_a + y_boost, where
+# y_boost = beam_sign * log(x1 / x2) / 2 (beam_sign = +1 if pa is beam 1), and
+# |y_lab| <= y_max turns into an interval of w, hence of |t|. If the clamp
+# would leave nothing, the input range is returned: the cuts then reject
+# every point anyway, and the range stays a valid one to sample.
+@kernel
+def t_rapidity_clamp(
+    t_min: F, t_max: F, pa: F[4], pb: F[4], m1: F, m2: F, x1: F, x2: F,
+    beam_sign: FS, y_max1: FS, y_max2: FS,
+) -> dict(t_min_out=F, t_max_out=F):  # fmt: skip
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2, m2_2 = m1 * m1, m2 * m2
+    a = 0.5 * (s + m2_2 - m1_2)
+    b = 0.5 * s - a
+    y_boost = beam_sign * 0.5 * log(x1 / x2)
+
+    on1, on2 = rapidity_bound_on(y_max1), rapidity_bound_on(y_max2)
+
+    # Each bound on w is turned into one on |t| = 2 w - m2^2 and only then
+    # compared with the input range, which an unused or looser bound therefore
+    # leaves exactly as it was.
+    lo, hi = t_min, t_max
+    # peeled particle: w / (A - w) = exp(2 y_a), increasing in w
+    w_lo2 = a * logistic(2.0 * (-y_max2 - y_boost))
+    w_hi2 = a * logistic(2.0 * (y_max2 - y_boost))
+    lo = where(on2, max(lo, 2.0 * w_lo2 - m2_2), lo)
+    hi = where(on2, min(hi, 2.0 * w_hi2 - m2_2), hi)
+    # recoil: (s/2 - w) / (B + w) = exp(z), z = 2 y_a, gives
+    # w = (s/2) logistic(-z) - B logistic(z), decreasing in z
+    z_hi, z_lo = 2.0 * (y_max1 - y_boost), 2.0 * (-y_max1 - y_boost)
+    w_lo1 = 0.5 * s * logistic(-z_hi) - b * logistic(z_hi)
+    w_hi1 = 0.5 * s * logistic(-z_lo) - b * logistic(z_lo)
+    lo = where(on1, max(lo, 2.0 * w_lo1 - m2_2), lo)
+    hi = where(on1, min(hi, 2.0 * w_hi1 - m2_2), hi)
+
+    ok = hi > lo
+    return where(ok, lo, t_min), where(ok, hi, t_max)
+
+
+# Narrows |t1| of the double-t central block (see kernel_t2_rapidity_clamp_doublet) to
+# the values that leave some |t2| for the rapidity bounds. At fixed |t1| every
+# bound on |t2| is linear in |t1|:
+#   p1 (bound y_max1): (m1^2 + |t1|) e^{2 lo1} - m1^2 <= |t2|
+#                       <= (m1^2 + |t1|) e^{2 hi1} - m1^2,
+#   p2 (bound y_max2): s - (s - m1^2 - |t1|) e^{2 hi2} - m1^2 <= |t2|
+#                       <= s - (s - m1^2 - |t1|) e^{2 lo2} - m1^2,
+#   kinematics:        0 <= |t2| <= s - |t1| - m1^2 - mir_min^2,
+# (lo, hi = -+y_max - y_boost), so each lower <= upper pair is a half-line in
+# |t1|. The kinematic lower end used here (0) is below the true one, so the
+# interval contains every |t1| that has a passing |t2|.
+# The transverse-energy floors add two more: for any momentum q,
+# (2 pa.q)(2 pb.q) = s M_T(q)^2, with M_T of a system at least the sum of its
+# members' m_T, and pb.q = pa.q e^{2 y_a(q)}. For p1, M_T >= etmin_1 and
+# y_a <= hi1 give (m1^2 + |t1|) >= sqrt(s) etmin_1 e^{-hi1}; for p2
+# (2 pa.p2 = s - m1^2 - |t1|), M_T >= etmin_2 and y_a(p2) <= hi2 give
+# (s - m1^2 - |t1|) >= sqrt(s) etmin_2 e^{-hi2}. An empty result returns the
+# input range.
+@kernel
+def t1_rapidity_clamp_doublet(
+    t1_min: F, t1_max: F, pa: F[4], pb: F[4], m1: F, mir_min: F, etmin_1: F,
+    etmin_2: F, x1: F, x2: F, beam_sign: FS, y_max1: FS, y_max2: FS,
+) -> dict(t1_min_out=F, t1_max_out=F):  # fmt: skip
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    y_boost = beam_sign * 0.5 * log(x1 / x2)
+    e1_lo = bounded_exp(2.0 * (-y_max1 - y_boost))
+    e1_hi = bounded_exp(2.0 * (y_max1 - y_boost))
+    e2_lo = bounded_exp(2.0 * (-y_max2 - y_boost))
+    e2_hi = bounded_exp(2.0 * (y_max2 - y_boost))
+    on1, on2 = rapidity_bound_on(y_max1), rapidity_bound_on(y_max2)
+
+    # the bounds on |t2| as alpha + beta |t1|; an inactive one is replaced by
+    # the kinematic bound of the same side
+    lo_alpha = [
+        0.0,
+        where(on1, m1_2 * e1_lo - m1_2, 0.0),
+        where(on2, s - (s - m1_2) * e2_hi - m1_2, 0.0),
+    ]
+    lo_beta = [0.0, where(on1, e1_lo, 0.0), where(on2, e2_hi, 0.0)]
+    kin_alpha = s - m1_2 - mir_min * mir_min
+    hi_alpha = [
+        kin_alpha,
+        where(on1, m1_2 * e1_hi - m1_2, kin_alpha),
+        where(on2, s - (s - m1_2) * e2_lo - m1_2, kin_alpha),
+    ]
+    hi_beta = [-1.0, where(on1, e1_hi, -1.0), where(on2, e2_lo, -1.0)]
+
+    lo, hi = t1_min, t1_max
+    sqrt_s = sqrt(max(s, EPS))
+    lo = where(
+        on1, max(lo, sqrt_s * etmin_1 * bounded_exp(-(y_max1 - y_boost)) - m1_2), lo
+    )
+    hi = where(
+        on2,
+        min(hi, s - m1_2 - sqrt_s * etmin_2 * bounded_exp(-(y_max2 - y_boost))),
+        hi,
+    )
+    feasible = lo <= hi
+    for i in range(3):
+        for j in range(3):
+            # lo_alpha_i + lo_beta_i t <= hi_alpha_j + hi_beta_j t
+            slope = lo_beta[i] - hi_beta[j]
+            rhs = hi_alpha[j] - lo_alpha[i]
+            bound = rhs / where(slope == 0.0, 1.0, slope)
+            hi = where(slope > 0.0, min(hi, bound), hi)
+            lo = where(slope < 0.0, max(lo, bound), lo)
+            feasible = feasible & ((slope != 0.0) | (rhs >= 0.0))
+    # with no bound in use, the input range stands as it is
+    ok = (on1 | on2) & feasible & (hi > lo)
+    return where(ok, lo, t1_min), where(ok, hi, t1_max)
+
+
+# Narrows |t2| of the double-t central block pa pb -> p1 p2 (pa, pb the massless
+# beams, |t1| = -(pa - p1)^2, |t2| = -(pb - p1)^2, see kernel_double_t_scattering)
+# given |t1| and bounds on the absolute lab rapidities of p1 (y_max1) and p2
+# (y_max2); negative means no bound. Here pa.p1 = (m1^2 + |t1|) / 2 and
+# pb.p1 = (m1^2 + |t2|) / 2, and for p2 = pa + pb - p1, pa.p2 = s/2 - pa.p1 and
+# pb.p2 = s/2 - pb.p1, so both rapidities along pa, log(pb.q / pa.q) / 2, are
+# monotonic in |t2| at fixed |t1|. The lab rapidity is that plus y_boost =
+# beam_sign * log(x1 / x2) / 2. An empty result returns the input range, as in
+# kernel_t_rapidity_clamp.
+@kernel
+def t2_rapidity_clamp_doublet(
+    t2_min: F, t2_max: F, pa: F[4], pb: F[4], m1: F, t1_abs: F, x1: F, x2: F,
+    beam_sign: FS, y_max1: FS, y_max2: FS,
+) -> dict(t2_min_out=F, t2_max_out=F):  # fmt: skip
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    y_boost = beam_sign * 0.5 * log(x1 / x2)
+    # pa.p1, and pb.p1 as the variable w
+    a1 = 0.5 * (m1_2 + t1_abs)
+    a2 = 0.5 * s - a1
+
+    on1, on2 = rapidity_bound_on(y_max1), rapidity_bound_on(y_max2)
+
+    # bounds on w = pb.p1, turned into |t2| = 2 w - m1^2 before they meet the
+    # input range (see kernel_t_rapidity_clamp)
+    lo, hi = t2_min, t2_max
+    # p1: w / a1 = exp(2 y_a), increasing in w
+    w_lo1 = a1 * bounded_exp(2.0 * (-y_max1 - y_boost))
+    w_hi1 = a1 * bounded_exp(2.0 * (y_max1 - y_boost))
+    lo = where(on1, max(lo, 2.0 * w_lo1 - m1_2), lo)
+    hi = where(on1, min(hi, 2.0 * w_hi1 - m1_2), hi)
+    # p2: (s/2 - w) / a2 = exp(2 y_a), decreasing in w
+    w_lo2 = 0.5 * s - a2 * bounded_exp(2.0 * (y_max2 - y_boost))
+    w_hi2 = 0.5 * s - a2 * bounded_exp(2.0 * (-y_max2 - y_boost))
+    lo = where(on2, max(lo, 2.0 * w_lo2 - m1_2), lo)
+    hi = where(on2, min(hi, 2.0 * w_hi2 - m1_2), hi)
+
+    ok = hi > lo
+    return where(ok, lo, t2_min), where(ok, hi, t2_max)
+
+
+@kernel
+def t_inv_value_and_min_max_cut(
+    pa: F[4], pb: F[4], p1: F[4], p2: F[4], etmin_1: F, etmin_2: F
+) -> dict(t_abs=F, t_min=F, t_max=F):
+    pa1 = [pa[i] - p1[i] for i in range(4)]
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    t_temp = lsquare(pa1)
+    ma_2 = lsquare(pa)
+    mb_2 = lsquare(pb)
+    m1_2 = lsquare(p1)
+    m2_2 = lsquare(p2)
+    tmn, tmx = t_inv_min_max_values(s, ma_2, mb_2, m1_2, m2_2)
+    t_min, t_max = t_cut_clamp(pa, p_tot, tmn, tmx, m1_2, m2_2, etmin_1, etmin_2)
+    return -t_temp, t_min, t_max
+
+
+@kernel
+def t1_inv_min_max_doublet(
+    pa: F[4], pb: F[4], m1: F, mir_min: F, etmin_i: F, etmin_ir: F
+) -> dict(t_min=F, t_max=F):
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    t_min, t_max = t1_inv_min_max_doublet_values(s, m1_2, mir_min * mir_min)
+    return doublet_t1_etmin_clamp(t_min, t_max, s, m1_2, etmin_i, etmin_ir)
+
+
+@kernel
+def t1_inv_value_and_min_max_doublet(
+    pa: F[4], pb: F[4], p1: F[4], m1: F, mir_min: F, etmin_i: F, etmin_ir: F
+) -> dict(t_abs=F, t_min=F, t_max=F):
+    pa1 = [pa[i] - p1[i] for i in range(4)]
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    t_min, t_max = t1_inv_min_max_doublet_values(s, m1_2, mir_min * mir_min)
+    t_min, t_max = doublet_t1_etmin_clamp(t_min, t_max, s, m1_2, etmin_i, etmin_ir)
+    return -lsquare(pa1), t_min, t_max
+
+
+@kernel
+def t2_inv_min_max_doublet(
+    pa: F[4], pb: F[4], m1: F, mir_min: F, t1_abs: F, etmin_i: F, etmin_ir: F
+) -> dict(t_min=F, t_max=F):
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    t_min, t_max = t2_inv_min_max_doublet_values(s, m1_2, mir_min * mir_min, t1_abs)
+    return doublet_t2_etmin_clamp(t_min, t_max, s, m1_2, t1_abs, etmin_i, etmin_ir)
+
+
+@kernel
+def t2_inv_value_and_min_max_doublet(
+    pa: F[4], pb: F[4], p1: F[4], m1: F, mir_min: F, t1_abs: F, etmin_i: F,
+    etmin_ir: F,
+) -> dict(t_abs=F, t_min=F, t_max=F):  # fmt: skip
+    pb1 = [pb[i] - p1[i] for i in range(4)]
+    p_tot = add_mom(pa, pb)
+    s = lsquare(p_tot)
+    m1_2 = m1 * m1
+    t_min, t_max = t2_inv_min_max_doublet_values(s, m1_2, mir_min * mir_min, t1_abs)
+    t_min, t_max = doublet_t2_etmin_clamp(
+        t_min, t_max, s, m1_2, t1_abs, etmin_i, etmin_ir
+    )
+    return -lsquare(pb1), t_min, t_max

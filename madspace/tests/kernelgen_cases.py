@@ -154,6 +154,40 @@ def make_inputs(name, n, seed=1, massless=0.2):
             args = {"r_out": r_out, **args}
         return args
 
+    if name in ("r_to_x1x2_window", "x1x2_to_r_window"):
+        s_lab, y_max = _single(13000.0**2), _single(1.5)
+        args = dict(r=r, s_hat=rng.uniform(100.0, 1e6, n), s_lab=s_lab, y_max=y_max)
+        if name == "x1x2_to_r_window":
+            out = run_np("r_to_x1x2_window", args)
+            return dict(x1=out["x1"], x2=out["x2"], s_lab=s_lab, y_max=y_max)
+        return args
+    if base == "lepton_x_sample":
+        x_min = rng.uniform(0.0, 0.99, n)
+        width = 1.0 - x_min
+        width[rng.random(n) < 0.05] = 0.0  # empty ranges
+        args = dict(
+            r=r, x_min=x_min, width=width, power=_single(0.8),
+            jacobian_power=_single(0.8),
+        )  # fmt: skip
+        if inverse:
+            out = run_np(base, args)
+            return dict(
+                one_minus_x=out["one_minus_x"], width=width, power=args["power"],
+                jacobian_power=args["jacobian_power"],
+            )  # fmt: skip
+        return args
+    if name == "diff_cross_section":
+        return dict(
+            x1=rng.uniform(1e-3, 1, n), x2=rng.uniform(1e-3, 1, n),
+            pdf1=rng.uniform(0, 10, n), pdf2=rng.uniform(0, 10, n),
+            matrix_element=rng.uniform(0, 1e-3, n), e_cm2=_single(13000.0**2),
+        )  # fmt: skip
+    if (
+        name.startswith(("t_inv_", "t_rapidity", "t1_", "t2_"))
+        and name != "t_inv_min_max"
+    ):
+        return _t_channel_inputs(name, rng, n, r, massless)
+
     if name == "com_p_in":
         return dict(e_cm=rng.uniform(10.0, 1000.0, n))
     if name == "r_to_x1x2":
@@ -169,6 +203,75 @@ def make_inputs(name, n, seed=1, massless=0.2):
         e_cm = np.sqrt((pa[:, 0] + pb[:, 0]) ** 2 - (pa[:, 3] + pb[:, 3]) ** 2)
         m1, m2 = _masses(rng, n, e_cm, massless)
         return dict(pa=pa, pb=pb, m1=m1, m2=m2)
+    raise KeyError(name)
+
+
+def _com_beams(rng, n):
+    """Two massless beams in their centre-of-mass frame, with x1, x2."""
+    e = rng.uniform(50.0, 3000.0, n)
+    z = np.zeros(n)
+    pa = np.stack([e, z, z, e], 1)
+    pb = np.stack([e, z, z, -e], 1)
+    return pa, pb, rng.uniform(0.01, 1.0, n), rng.uniform(0.01, 1.0, n)
+
+
+def _t_channel_inputs(name, rng, n, r, massless):
+    """t-channel bounds, values and clamps: beams, masses, ETmin floors (a fifth
+    zero), a t inside its kinematic range and the momenta it gives."""
+    pa, pb, x1, x2 = _com_beams(rng, n)
+    e_cm = 2.0 * pa[:, 0]
+    m1, m2 = _masses(rng, n, e_cm, massless)
+    etmin_1, etmin_2 = rng.uniform(0.0, 0.1, n) * e_cm, rng.uniform(0.0, 0.1, n) * e_cm
+    etmin_1[rng.random(n) < 0.2] = 0.0
+    etmin_2[rng.random(n) < 0.2] = 0.0
+    t = run_np("t_inv_min_max", dict(pa=pa, pb=pb, m1=m1, m2=m2))
+    t_abs = t["t_min"] + r * (t["t_max"] - t["t_min"])
+    out = run_np(
+        "two_to_two_particle_scattering",
+        dict(r_phi=rng.random(n), pa=pa, pb=pb, t_abs=t_abs, m1=m1, m2=m2),
+    )
+    p1, p2 = out["p1"], out["p2"]
+    clamp = dict(
+        x1=x1, x2=x2, beam_sign=_single(1.0), y_max1=_single(2.5),
+        y_max2=_single(4.0),
+    )  # fmt: skip
+    if name == "t_inv_value_and_min_max":
+        return dict(pa=pa, pb=pb, p1=p1, p2=p2)
+    if name == "t_inv_value":
+        return dict(pa=pa, pb=pb, p1=p1, p2=p2, m1=m1, m2=m2)
+    if name == "t_inv_min_max_cut":
+        return dict(pa=pa, pb=pb, m1=m1, m2=m2, etmin_1=etmin_1, etmin_2=etmin_2)
+    if name == "t_inv_value_and_min_max_cut":
+        return dict(pa=pa, pb=pb, p1=p1, p2=p2, etmin_1=etmin_1, etmin_2=etmin_2)
+    if name == "t_rapidity_clamp":
+        return dict(
+            t_min=t["t_min"], t_max=t["t_max"], pa=pa, pb=pb, m1=m1, m2=m2, **clamp
+        )
+    # double-t central block: p1 of mass m1 against a recoil of at least mir_min
+    mir_min = m2
+    doublet = dict(pa=pa, pb=pb, m1=m1, mir_min=mir_min)
+    et = dict(etmin_i=etmin_1, etmin_ir=etmin_2)
+    t1 = run_np("t1_inv_min_max_doublet", dict(**doublet, **et))
+    t1_abs = t1["t_min"] + r * (t1["t_max"] - t1["t_min"])
+    if name == "t1_inv_min_max_doublet":
+        return dict(**doublet, **et)
+    if name == "t1_inv_value_and_min_max_doublet":
+        return dict(pa=pa, pb=pb, p1=p1, m1=m1, mir_min=mir_min, **et)
+    if name == "t2_inv_min_max_doublet":
+        return dict(**doublet, t1_abs=t1_abs, **et)
+    if name == "t2_inv_value_and_min_max_doublet":
+        return dict(pa=pa, pb=pb, p1=p1, m1=m1, mir_min=mir_min, t1_abs=t1_abs, **et)
+    if name == "t1_rapidity_clamp_doublet":
+        return dict(
+            t1_min=t1["t_min"], t1_max=t1["t_max"], **doublet, etmin_1=etmin_1,
+            etmin_2=etmin_2, **clamp,
+        )  # fmt: skip
+    if name == "t2_rapidity_clamp_doublet":
+        t2 = run_np("t2_inv_min_max_doublet", dict(**doublet, t1_abs=t1_abs, **et))
+        return dict(
+            t2_min=t2["t_min"], t2_max=t2["t_max"], pa=pa, pb=pb, m1=m1,
+            t1_abs=t1_abs, **clamp,
+        )  # fmt: skip
     raise KeyError(name)
 
 
