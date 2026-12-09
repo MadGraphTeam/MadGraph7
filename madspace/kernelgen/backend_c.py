@@ -80,8 +80,8 @@ NEON_OPS = {
     "store": "vst1q_f64({0}, {1})",
     "const_f": "vdupq_n_f64({0})",
     "const_b": "vdupq_n_u64({0} ? ~0ULL : 0ULL)",
-    # transcendental functions, see src/cpu/kernelgen_simd.hpp
-    "math": "kg_vec::{op}({args})",
+    # transcendental functions, see vector_math_prelude
+    "math": "kg_math::{op}({args})",
     # integers: int32 in memory, int64x2_t in registers to match the masks
     "load_i": "vmovl_s32(vld1_s32({0}))",
     "load_single_i": "vdupq_n_s64(*{0})",
@@ -141,7 +141,7 @@ AVX2_OPS = {
     "store": "_mm256_storeu_pd({0}, {1})",
     "const_f": "_mm256_set1_pd({0})",
     "const_b": "_mm256_castsi256_pd(_mm256_set1_epi64x({0} ? -1 : 0))",
-    "math": "kg_vec::{op}({args})",
+    "math": "kg_math::{op}({args})",
     **_INT256,
     "ftoi": "_mm256_cvtepi32_epi64(_mm256_cvttpd_epi32({0}))",
     # ints fit in 32 bits: their low halves, converted
@@ -220,7 +220,7 @@ AVX512_OPS = {
     "store": "_mm512_storeu_pd({0}, {1})",
     "const_f": "_mm512_set1_pd({0})",
     "const_b": "static_cast<__mmask8>({0} ? 0xFF : 0)",
-    "math": "kg_vec::{op}({args})",
+    "math": "kg_math::{op}({args})",
     "load_i": "_mm512_cvtepi32_epi64(_mm256_loadu_si256(reinterpret_cast<__m256i*>({0})))",
     "load_single_i": "_mm512_set1_epi64(*{0})",
     "store_i": "_mm256_storeu_si256(reinterpret_cast<__m256i*>({0}), _mm512_cvtepi64_epi32({1}))",
@@ -321,6 +321,85 @@ VECTOR_TARGETS = [
     ("USE_SIMD_AVX2", AVX2),
 ]
 CUDA = Target("cuda", "double", "bool", "me_int_t", cuda=True)
+
+# transcendental functions of the vector code (kg_math::f), one or two arguments
+VECTOR_MATH_1 = (
+    "sin", "cos", "tan", "atan", "acos", "atanh", "sinh", "cosh", "tanh", "exp",
+    "expm1", "log", "log1p", "erf", "asinh",
+)  # fmt: skip
+VECTOR_MATH_2 = ("atan2", "pow")
+VECTOR_MATH = ("libm", "apple", "sleef")
+# headers of the intrinsics of each vector target
+VECTOR_HEADERS = {
+    "neon": ["<arm_neon.h>"],
+    "avx2": ["<immintrin.h>"],
+    "avx512y": ["<immintrin.h>"],
+    "avx512": ["<immintrin.h>"],
+}
+# suffixes of the sleef functions: float64, float32
+_SLEEF = {
+    "neon": ("d2_u10", "f4_u10"),
+    "avx2": ("d4_u10avx2", "f8_u10avx2"),
+    "avx512y": ("d4_u10avx2", "f8_u10avx2"),
+    "avx512": ("d8_u10avx512f", "f16_u10avx512f"),
+}
+
+
+def vector_math_prelude(target, policy):
+    """Includes and the namespace kg_math with the transcendental functions of
+    the vector code of a target, for float64 and float32 vectors:
+      libm  libm on each lane, the same results as the scalar code
+      apple Apple's <simd/math.h> (NEON only; asinh stays on libm, which is
+            faster), up to a few ulp from libm
+      sleef sleef, like the hand-written SIMD kernels"""
+    if policy not in VECTOR_MATH:
+        raise ValueError(f"vector math {policy!r}: one of {VECTOR_MATH}")
+    if policy == "apple" and target.name != "neon":
+        raise ValueError("vector math apple: NEON only")
+    headers = ["<cmath>", "<cstring>", *VECTOR_HEADERS[target.name]]
+    headers += {"apple": ["<simd/simd.h>"], "sleef": ["<sleef.h>"]}.get(policy, [])
+    lines = [f"#include {h}" for h in headers]
+    lines += ["", "namespace madspace::cpu::kg_math {", ""]
+    if policy == "apple":
+        lines += [
+            "template <class T, class V>",
+            "inline T bit_cast(V x) {",
+            "    T r;",
+            "    std::memcpy(&r, &x, sizeof(r));",
+            "    return r;",
+            "}",
+            "",
+        ]
+    precisions = [(target, "double", _SLEEF[target.name][0], "simd_double"),
+                  (target.f32, "float", _SLEEF[target.name][1], "simd_float")]  # fmt: skip
+    for vt, scalar, sleef, simd in precisions:
+        vtype = vt.ftype or vt.stype
+        lanes = vt.lanes
+        ops = vt.intrinsics
+        for f in VECTOR_MATH_1 + VECTOR_MATH_2:
+            two = f in VECTOR_MATH_2
+            params = f"{vtype} x, {vtype} y" if two else f"{vtype} x"
+            args = "x, y" if two else "x"
+            if policy == "libm" or (policy == "apple" and f == "asinh"):
+                body = [f"alignas(64) {scalar} a[{lanes}];"]
+                body.append(ops["store"].format("a", "x") + ";")
+                if two:
+                    body.append(f"alignas(64) {scalar} b[{lanes}];")
+                    body.append(ops["store"].format("b", "y") + ";")
+                call = f"std::{f}(a[i], b[i])" if two else f"std::{f}(a[i])"
+                body.append(f"for (int i = 0; i < {lanes}; ++i) a[i] = {call};")
+                body.append(f"return {ops['load'].format('a')};")
+            elif policy == "apple":
+                stype = f"{simd}{lanes}"
+                cast = ", ".join(f"bit_cast<{stype}>({v})" for v in args.split(", "))
+                body = [f"return bit_cast<{vtype}>(simd::{f}({cast}));"]
+            else:
+                body = [f"return Sleef_{f}{sleef}({args});"]
+            lines.append(f"inline {vtype} {f}({params}) {{")
+            lines += ["    " + b for b in body]
+            lines.append("}")
+    lines += ["", "} // namespace madspace::cpu::kg_math", ""]
+    return "\n".join(lines)
 
 
 def _literal(value, dtype, target):
@@ -639,7 +718,7 @@ class _Emitter:
         t = self.target
         if vector:
             return t.intrinsics[kind].format(a, b, c)
-        fma = "fma" if t.cuda else "kg_fma"
+        fma = "fma" if t.cuda else "std::fma"
         return {
             "fma": f"{fma}({a}, {b}, {c})",
             "fms": f"{fma}({a}, {b}, -{c})",

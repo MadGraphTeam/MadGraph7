@@ -34,15 +34,6 @@ inline double max(double a, double b) { return a > b ? a : b; }
 inline double min(double a, double b) { return a < b ? a : b; }
 inline float max(float a, float b) { return a > b ? a : b; }
 inline float min(float a, float b) { return a < b ? a : b; }
-// fused multiply-add where the hardware has it, as the vector kernels
-template <class T>
-inline T kg_fma(T a, T b, T c) {
-#if defined(__FMA__) || defined(__aarch64__)
-    return std::fma(a, b, c);
-#else
-    return a * b + c;
-#endif
-}
 using std::acos; using std::asinh; using std::atan; using std::atan2;
 using std::atanh; using std::cos; using std::cosh; using std::erf; using std::exp;
 using std::expm1; using std::fabs; using std::log; using std::log1p; using std::pow;
@@ -226,7 +217,7 @@ VECTOR_FLAGS = {
         "-arch", "x86_64", "-mavx2", "-mfma", "-mavx512f", "-mavx512vl",
         "-mavx512dq", "-DUSE_SIMD_AVX512Y=1",
     ],
-    "avx512": ["-arch", "x86_64", "-mavx512f", "-DUSE_SIMD_AVX512=1"],
+    "avx512": ["-arch", "x86_64", "-mavx512f", "-mfma", "-DUSE_SIMD_AVX512=1"],
 }  # fmt: skip
 
 
@@ -234,7 +225,7 @@ class VectorExecutable:
     """Generated vector kernels of one target with their scalar versions for the
     remaining entries, in an executable that gets its arguments on stdin. It can
     run kernels of another architecture, e.g. x86 through Rosetta. Transcendental
-    functions are libm on each lane (KG_VECTOR_MATH 0).
+    functions are libm on each lane (vector math libm).
 
     traces: {function name: (trace, accumulate)}."""
 
@@ -242,9 +233,8 @@ class VectorExecutable:
         self, traces, target, flags=("-O2",), cache_dir=None, fma=False, extra_dims=0
     ):
         vec = {t.name: t for _, t in backend_c.VECTOR_TARGETS}[target]
-        header = Path(__file__).resolve().parent.parent / "src" / "cpu"
         src = [_PRELUDE, "#include <cstdlib>", _ENTRY]
-        src.append('#include "kernelgen_simd.hpp"')
+        src.append(backend_c.vector_math_prelude(vec, "libm"))
         src.append("using namespace madspace::cpu;")
         names = list(traces)
         for fname, (trace, accumulate) in traces.items():
@@ -275,8 +265,8 @@ class VectorExecutable:
         src.append(f"static const KgEntry kg_table[] = {{{table}}};")
         src.append(_MAIN)
         source = "\n".join(src)
-        all_flags = ["-std=c++17", *flags, *VECTOR_FLAGS[target], f"-I{header}"]
-        key = source + " ".join(all_flags) + (header / "kernelgen_simd.hpp").read_text()
+        all_flags = ["-std=c++17", *flags, *VECTOR_FLAGS[target]]
+        key = source + " ".join(all_flags)
         digest = hashlib.sha1(key.encode()).hexdigest()[:16]
         cache = Path(cache_dir or tempfile.gettempdir()) / "kernelgen_standalone"
         cache.mkdir(parents=True, exist_ok=True)

@@ -45,16 +45,23 @@ def two_body_decay_com(
 | `dsl.py` | argument types, math functions, `@kernel`, tracing |
 | `autodiff.py` | reverse mode: a backward `Trace` that recomputes the forward pass |
 | `backend_numpy.py` | interpreter on numpy arrays, for debugging and tests |
-| `backend_c.py` | C++ emitter: scalar, vector intrinsics (NEON, AVX2, AVX-512 on 256 and 512 bits; transcendental functions from `src/cpu/kernelgen_simd.hpp`), CUDA |
+| `backend_c.py` | C++ emitter: scalar, vector intrinsics (NEON, AVX2, AVX-512 on 256 and 512 bits; transcendental functions written per target and vector math policy by `vector_math_prelude`), CUDA |
 | `standalone.py` | compile scalar kernels into a shared library, call through ctypes; vector kernels of any ISA in an executable fed through stdin (x86 under Rosetta on Macs) |
-| `generate.py` | writes `kernelgen_kernels.inc` for the CPU runtime (run by `generate_headers.py`) |
+| `generate.py` | writes one file per CPU level that the build has, `kernelgen_<level>.inc` (scalar, neon, avx2, avx512y, avx512), with the scalar and vector functions and dispatch tables of that level; `kernelgen_cuda.inc` for CUDA builds (run by `generate_headers.py`) |
 | `kernels/` | the ported kernels |
 
 The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
 (pointer, batch stride, vector step, inner strides, strides and sizes of the
 extra dimensions) and runs the generated scalar or vector function over the
 thread-pool jobs. The CUDA output is
-written to `generated/gpu/kernelgen_kernels_cuda.txt` but not built yet.
+written to `generated/gpu/kernelgen_cuda.inc` in CUDA builds but not compiled yet.
+
+Code generation fixes everything that differs between levels, without macros:
+`runtime.cpp` only selects the file of its level. FMA is used in the vector
+levels and in the scalar level of platforms whose baseline has it (ARM64), in
+the scalar and vector functions of a level alike. The vector math of
+`KERNELGEN_VECTOR_MATH` (auto: Apple's on Apple ARM, libm on other ARM, sleef on
+x86) is resolved by CMake.
 
 ## Tests and benchmarks
 

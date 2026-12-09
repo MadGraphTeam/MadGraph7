@@ -131,11 +131,18 @@ using namespace madspace::kernels;
 #include "kernel_checks.inc"
 #endif
 
-// kernels generated from kernelgen/, see kernelgen.hpp
-#ifdef USE_SIMD
-#include "kernelgen_simd.hpp"
+// kernels generated from kernelgen/ for the level of this build, see kernelgen.hpp
+#if defined(USE_SIMD_NEON)
+#include "kernelgen_neon.inc"
+#elif defined(USE_SIMD_AVX512)
+#include "kernelgen_avx512.inc"
+#elif defined(USE_SIMD_AVX512Y)
+#include "kernelgen_avx512y.inc"
+#elif defined(USE_SIMD_AVX2)
+#include "kernelgen_avx2.inc"
+#else
+#include "kernelgen_scalar.inc"
 #endif
-#include "kernelgen_kernels.inc"
 
 namespace {
 
