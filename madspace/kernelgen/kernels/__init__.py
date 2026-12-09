@@ -6,5 +6,6 @@ from . import (  # noqa: F401
     madnis,
     math,
     observables,
+    threeparticle,
     twoparticle,
 )

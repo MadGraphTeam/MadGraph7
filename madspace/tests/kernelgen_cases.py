@@ -224,6 +224,8 @@ def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
             pdf1=rng.uniform(0, 10, n), pdf2=rng.uniform(0, 10, n),
             matrix_element=rng.uniform(0, 1e-3, n), e_cm2=_single(13000.0**2),
         )  # fmt: skip
+    if name.startswith(("three_body_decay", "s23_")):
+        return _three_particle_inputs(name, rng, n, massless)
     if (
         name.startswith(("t_inv_", "t_rapidity", "t1_", "t2_"))
         and name != "t_inv_min_max"
@@ -255,6 +257,90 @@ def _com_beams(rng, n):
     pa = np.stack([e, z, z, e], 1)
     pb = np.stack([e, z, z, -e], 1)
     return pa, pb, rng.uniform(0.01, 1.0, n), rng.uniform(0.01, 1.0, n)
+
+
+def _three_masses(rng, n, m0, massless):
+    """Three masses with a sum below m0, a fraction `massless` exactly zero."""
+    ms = [rng.uniform(0.01, 0.3, n) * m0 for _ in range(3)]
+    for m in ms:
+        m[rng.random(n) < massless] = 0.0
+    return ms
+
+
+def _three_particle_inputs(name, rng, n, massless):
+    """Three-body decays, and the s23 ranges and maps of 2 -> 3 scattering, from
+    three particles produced by a pair of beams."""
+    decay = dict(
+        r_e1=rng.random(n), r_e2=rng.random(n), r_phi=rng.random(n),
+        r_cos_theta=rng.random(n), r_beta=rng.random(n),
+    )  # fmt: skip
+    if name.startswith("three_body_decay"):
+        if name.endswith("_inverse"):
+            # the inverse rebuilds masses from p^2, rounding noise of size
+            # sqrt(eps) E for massless momenta, which r_e1 and det inherit
+            massless = 0.0
+        m0 = rng.uniform(50.0, 500.0, n)
+        m1, m2, m3 = _three_masses(rng, n, m0, massless)
+        args = dict(**decay, m0=m0, m1=m1, m2=m2, m3=m3)
+        base = name.removesuffix("_inverse")
+        if base == "three_body_decay":
+            p3 = rng.normal(size=(n, 3)) * 300.0
+            args["p0"] = np.concatenate(
+                [np.sqrt(m0**2 + (p3**2).sum(1))[:, None], p3], 1
+            )
+        if name.endswith("_inverse"):
+            out = run_np(base, args)
+            return dict(p1=out["p1"], p2=out["p2"], p3=out["p3"])
+        return args
+
+    pa, pb, _, _ = _com_beams(rng, n)
+    e_cm = 2.0 * pa[:, 0]
+    m1, m2, m3 = _three_masses(rng, n, e_cm, massless)
+    out = run_np("three_body_decay_com", dict(**decay, m0=e_cm, m1=m1, m2=m2, m3=m3))
+    p1, p2, p3 = out["p1"], out["p2"], out["p3"]
+    p12 = p1 + p2
+    q = pa - p1
+    t1_abs = -(q[:, 0] ** 2 - (q[:, 1:] ** 2).sum(1))
+    etmin_1, etmin_2 = (
+        rng.uniform(0.0, 0.05, n) * e_cm,
+        rng.uniform(0.0, 0.05, n) * e_cm,
+    )
+    etmin_1[rng.random(n) < 0.3] = 0.0
+    etmin_2[rng.random(n) < 0.3] = 0.0
+    cuts = dict(etmin_1=etmin_1, etmin_2=etmin_2, drcut=rng.uniform(0.2, 0.6, n))
+    s_range = run_np(
+        "s23_min_max", dict(pa=pa, p12=p12, p3=p3, t1_abs=t1_abs, m1=m1, m2=m2)
+    )
+    lo, hi = s_range["s23_min"], s_range["s23_max"]
+    s23_min_cut = lo + rng.uniform(-0.5, 0.5, n) * (hi - lo)
+    s23_min_cut[rng.random(n) < 0.3] = 0.0
+    cuts["s23_min_cut"] = s23_min_cut
+    if name == "s23_min_max":
+        return dict(pa=pa, p12=p12, p3=p3, t1_abs=t1_abs, m1=m1, m2=m2)
+    if name == "s23_value_and_min_max":
+        return dict(pa=pa, p3=p3, t1_abs=t1_abs, p1=p1, p2=p2)
+    if name == "s23_min_max_cut":
+        return dict(pa=pa, p12=p12, p3=p3, t1_abs=t1_abs, m1=m1, m2=m2, **cuts)
+    if name == "s23_value_and_min_max_cut":
+        return dict(pa=pa, p3=p3, t1_abs=t1_abs, p1=p1, p2=p2, **cuts)
+    # sampling range: a part of the physical range, the whole range for a third
+    a = lo + rng.uniform(0.0, 0.4, n) * (hi - lo)
+    b = hi - rng.uniform(0.0, 0.4, n) * (hi - lo)
+    whole = rng.random(n) < 0.3
+    a[whole], b[whole] = lo[whole], hi[whole]
+    if name == "s23_position":
+        return dict(s23=lo + rng.random(n) * (hi - lo), s_phys_min=lo, s_phys_max=hi)
+    sample = dict(
+        r=rng.random(n), s_min=a, s_max=b, s_phys_min=lo, s_phys_max=hi,
+        power=_single(0.7), mass=_single(10.0),
+    )  # fmt: skip
+    if name == "s23_arcsine_sample":
+        return sample
+    if name == "s23_arcsine_sample_inverse":
+        out = run_np("s23_arcsine_sample", sample)
+        del sample["r"]
+        return dict(u=out["u"], u_c=out["u_c"], **sample)
+    raise KeyError(name)
 
 
 def _t_channel_inputs(name, rng, n, r, massless):
