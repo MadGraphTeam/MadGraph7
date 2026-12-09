@@ -760,6 +760,28 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         self.assertFalse(model.get('merged_particles'))
         self.assertEqual(getattr(model, '_curr_gauge', None), 'unitary')
         cmd.exec_cmd('add process e+ e- > u u~')
+        # a refused line reloads nothing (the model edited since its import)
+        import madgraph
+        other = MGCmd.MasterCmd()
+        other.no_notification()
+        other.exec_cmd('set automatic_html_opening False --no_save')
+        other.exec_cmd('set gauge Feynman --no_save')
+        other.exec_cmd('import model sm-c_mass')
+        # (precmd: the history records the line, model_edited_since_import)
+        other.exec_cmd('add model sm_onia --fock_states_only', precmd=True)
+        self.assertTrue(other.model_edited_since_import())
+        with self.assertRaises(madgraph.InvalidCmd):
+            other.exec_cmd('generate e+ e- > etac(1|1S01) z --gauge=unitary',
+                           errorhandling=False)
+        self.assertTrue(other._curr_model.get('merged_particles'))
+        self.assertTrue(other.options['apply_flavor_grouping'])
+        # no model yet: the Standard Model is imported before the twin
+        other = MGCmd.MasterCmd()
+        other.no_notification()
+        other.exec_cmd('set automatic_html_opening False --no_save')
+        other.exec_cmd('set gauge Feynman --no_save')
+        other.exec_cmd('generate e+ e- > mu+ mu- --gauge=unitary')
+        self.assertEqual(len(other._curr_amps), 1)
         tmp = tempfile.mkdtemp(prefix='onia_gauge_')
         try:
             out = os.path.join(tmp, 'out')
@@ -808,11 +830,54 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertIn('parameter_dict', cmd._curr_model)
             cmd.exec_cmd('import model sm_onia-full')
             self.assertIsNone(cmd._optimize_param_card)
-            missing = os.path.join(tmp, 'none.dat')
-            with self.assertRaises(madgraph.InvalidCmd) as error:
-                cmd.exec_cmd('generate z > ve ve~ --optimize=%s' % missing,
-                             errorhandling=False)
-            self.assertIn(missing, str(error.exception))
+            for missing in (os.path.join(tmp, 'none.dat'), tmp):
+                with self.assertRaises(madgraph.InvalidCmd) as error:
+                    cmd.exec_cmd('generate z > ve ve~ --optimize=%s' % missing,
+                                 errorhandling=False)
+                self.assertIn(missing, str(error.exception))
+            # the wrapping keeps the gauge of the model (TMP(7) in FD)
+            cmd = MGCmd.MasterCmd()
+            cmd.no_notification()
+            cmd.exec_cmd('set automatic_html_opening False --no_save')
+            cmd.exec_cmd('set gauge FD --no_save')
+            cmd.exec_cmd('import model sm-full')
+            cmd.exec_cmd('generate t > w+ b --optimize')
+            self.assertEqual(getattr(cmd._curr_model, '_curr_gauge', None), 'FD')
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_model_reloads_after_the_grouping_changed(self):
+        """'set gauge' and 'set complex_mass_scheme' reload the model with the
+        option apply_flavor_grouping, which may have changed since the import:
+        without grouping the merged particles of the multiparticles become
+        their flavours ('all' held 81, and 'generate z > all all' failed);
+        with it the rebuilt defaults stay. The user's definitions come back
+        either way"""
+        def flat(ids):
+            return [i for b in ids for i in (b if isinstance(b, list) else [b])]
+        for setting in ('set gauge Feynman', 'set complex_mass_scheme True'):
+            cmd = self.new_cmd('sm')
+            self.assertTrue(cmd._curr_model.get('merged_particles'))
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('set apply_flavor_grouping False --no_save')
+            cmd.exec_cmd(setting + ' --no_save')
+            self.assertFalse(cmd._curr_model.get('merged_particles'), setting)
+            known = cmd._curr_model.get('particle_dict')
+            for name, ids in cmd._multiparticles.items():
+                self.assertTrue(all(i in known for i in flat(ids)), (setting, name))
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            cmd.exec_cmd('generate z > all all')
+            self.assertTrue(len(cmd._curr_amps) > 0, setting)
+            # and back: grouped again
+            cmd = self.new_cmd('sm', grouping=False)
+            cmd.exec_cmd('define vv = z | a')
+            cmd.exec_cmd('set apply_flavor_grouping True --no_save')
+            cmd.exec_cmd(setting + ' --no_save')
+            merged = cmd._curr_model.get('merged_particles')
+            self.assertTrue(merged, setting)
+            self.assertTrue(any(abs(i) in merged for i in cmd._multiparticles['all']),
+                            setting)
+            self.assertEqual(cmd._multiparticles['vv'], [[23], [22]], setting)
+            cmd.exec_cmd('generate z > all all')
+            self.assertTrue(len(cmd._curr_amps) > 0, setting)
 

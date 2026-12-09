@@ -1996,13 +1996,17 @@ class CheckValidForCmd(cmd.CheckCmd):
         values of the param_card path (None: the model's defaults). The
         wrapping copies the model's dict only: import_ufo's record of the
         flavour grouping (model.flavor_grouping, read by compute_widths, the
-        --gauge= twin and the bound-state reload) is carried over."""
+        --gauge= twin and the bound-state reload) and the gauge of the model
+        (_curr_gauge, read by the exporters: TMP(7) in the FD gauge) are
+        carried over."""
 
         if not isinstance(self._curr_model, model_reader.ModelReader):
-            grouping = getattr(self._curr_model, 'flavor_grouping', None)
+            kept = dict((attr, getattr(self._curr_model, attr)) for attr in
+                        ('flavor_grouping', '_curr_gauge')
+                        if hasattr(self._curr_model, attr))
             self._curr_model = model_reader.ModelReader(self._curr_model)
-            if grouping is not None:
-                self._curr_model.flavor_grouping = grouping
+            for attr, value in kept.items():
+                setattr(self._curr_model, attr, value)
         self._curr_model.set_parameters_and_couplings(path)
         self._optimize_param_card = (path,)
 
@@ -2026,7 +2030,7 @@ class CheckValidForCmd(cmd.CheckCmd):
                 # (self.detect_file_type never existed: every
                 # --optimize=<card> stopped on an AttributeError)
                 from madgraph.interface.common_run_interface import CommonRunCmd
-                if not os.path.exists(path) or \
+                if not os.path.isfile(path) or \
                         CommonRunCmd.detect_card_type(path) != 'param_card.dat':
                     raise self.InvalidCmd('%s is not a valid param_card' % path)
             else:
@@ -5019,14 +5023,13 @@ This implies that with decay chains:
                 raise self.InvalidCmd('An output is waiting for its model '
                                       '(--postpone_model): --gauge= is not '
                                       'available until it is written.')
-            # a bound state reloads the model without flavour grouping: the
-            # session model, before its twin is made (inside the twin's scope
-            # the reload ran in the session gauge, and the grouped model came
-            # back afterwards)
-            if self._curr_model and self._curr_model.get('merged_particles') \
-                    and self.line_or_decays_have_bound_state(line):
-                self.unmerge_flavors_for_onia()
-            model = self.model_for_gauge(gauge)
+            if not self._curr_model:
+                # as check_generate would, inside do_add (too late for the twin)
+                logger.info("No model currently active, so we import the "
+                            "Standard Model")
+                self.do_import('model sm')
+            model = self.model_for_gauge(
+                gauge, bound_state=self.line_or_decays_have_bound_state(line))
             nb_amps = len(self._curr_amps)
             # a bare onium label adds a process definition per combination
             # of Fock states
@@ -5052,7 +5055,7 @@ This implies that with decay chains:
             self._process_lines.append((raw_line, nb_proc))
             self.apply_automatic_gauge()
 
-    def model_for_gauge(self, gauge):
+    def model_for_gauge(self, gauge, bound_state=False):
         """The session model in another gauge, for the processes of a line
         with '--gauge=X'.  Imported once per session model (import model and
         set gauge make a new one)."""
@@ -5065,7 +5068,8 @@ This implies that with decay chains:
                 'gauge. Use "set gauge %s" before the import instead.' % gauge)
         base = self._curr_model
         cached = self._gauge_models.get(gauge)
-        if cached and cached[0] is base:
+        if cached and cached[0] is base and \
+                not (bound_state and base.get('merged_particles')):
             return cached[1]
         if gauge == 'FD' and 1 not in base.get('gauge'):
             raise self.InvalidCmd('The model %s has no FD gauge (no goldstone '
@@ -5074,6 +5078,16 @@ This implies that with decay chains:
                     base.get('perturbation_couplings') not in [[], ['QCD']]:
             raise self.InvalidCmd('--gauge= is not available for the model %s.'
                                   % base.get('name'))
+        # a bound state on the line (bound_state) reloads the session model
+        # without flavour grouping: before its twin is made, after the
+        # refusals above (inside the twin's scope the reload ran in the
+        # session gauge, and the grouped model came back afterwards)
+        if bound_state and base.get('merged_particles'):
+            self.unmerge_flavors_for_onia()
+            base = self._curr_model
+            cached = self._gauge_models.get(gauge)
+            if cached and cached[0] is base:
+                return cached[1]
         with aloha.gauge_scope(gauge):
             twin = import_ufo.import_model(
                 base.get('modelpath+restriction'),
@@ -10270,6 +10284,37 @@ This implies that with decay chains:
         if optimize is not None:
             self.optimize_model(optimize[0])
 
+    def restore_multiparticles(self, saved, merged):
+        """Put the session's multiparticles (saved: a copy taken before an
+        internal reload of the model, 'set gauge' or 'set complex_mass_scheme';
+        merged: the merged_particles of the model before) back over those the
+        reload rebuilt (add_default_multiparticles drops 'define vv = z | a').
+        The reload follows the option apply_flavor_grouping, which may have
+        changed since the import: a reload without the grouping turns the
+        merged particles into their flavours (unmerge_multiparticles); after a
+        reload with it, the rebuilt defaults stay ('all', 'p', ... of the
+        grouped model) and only the other definitions come back. A definition
+        naming a particle the reloaded model lacks is left as the reload made
+        it (it held 81 after 'set apply_flavor_grouping False': 'generate z >
+        all all' failed)."""
+
+        new_merged = self._curr_model.get('merged_particles')
+        if merged and not new_merged:
+            saved = self.unmerge_multiparticles(saved, merged)
+        known = self._curr_model.get('particle_dict')
+
+        def valid(ids):
+            if ids and isinstance(ids[0], list):
+                return all(valid(branch) for branch in ids)
+            return all(pdg in known for pdg in ids)
+
+        regrouped = bool(new_merged) and not merged
+        for name, ids in saved.items():
+            if regrouped and name in self._multiparticles:
+                continue
+            if valid(ids):
+                self._multiparticles[name] = ids
+
     @staticmethod
     def unmerge_multiparticles(multiparticles, merged):
         """The multiparticles (a dict of the session's definitions, changed in
@@ -13460,9 +13505,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # the multiparticles and the Fock states survive the reload, as over
         # 'set gauge' (add_default_multiparticles drops 'define vv = z | a')
         multiparticles = copy.deepcopy(self._multiparticles)
+        merged = dict(self._curr_model.get('merged_particles'))
         fockstates = list(self._fockstates)
         self.do_import("model %s" % self._curr_model.get('name'), options={'allow_qed_cms':True})
-        self._multiparticles.update(multiparticles)
+        self.restore_multiparticles(multiparticles, merged)
         self.keep_fock_states(fockstates)
 
     def help_set2_gauge(self):
@@ -13612,6 +13658,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # and so do its Fock states ('add model sm_onia --fock_states_only'
         # were lost: process_model puts back the model's own)
         fockstates = list(self._fockstates)
+        merged = dict(self._curr_model.get('merged_particles'))
         #re-init all variable
         model_name = self._curr_model.get('modelpath+restriction')
         self._curr_model = None
@@ -13633,7 +13680,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             else:
                 opts=''
             MadGraphCmd.do_import(self,'model %s %s' % (model_name, opts), force=True)
-            self._multiparticles.update(multiparticles)
+            self.restore_multiparticles(multiparticles, merged)
             self.keep_fock_states(fockstates)
         elif log:
             logger.info('Note that you have to reload the model')

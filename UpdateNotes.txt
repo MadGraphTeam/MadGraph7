@@ -1110,7 +1110,16 @@ ANNOUNCEMENT:
          processes (its reload erased the [amplicol] definition).
        - Bug fix: 'generate ... --optimize=<param_card>' stopped on an AttributeError
          (a card check that never existed); the card is now read, and a missing one is
-         named.
+         named. As with --optimize alone, the session model keeps the card's values
+         for the later lines and outputs. The --optimize model keeps its gauge (FD-gauge
+         outputs of an unrestricted model had TMP(6)).
+       - Bug fix: 'set gauge' and 'set complex_mass_scheme' reload the model with the
+         current apply_flavor_grouping, which 'set apply_flavor_grouping' changes without
+         a reload: the restored multiparticles then held merged particles the model no
+         longer had ('generate z > all all' failed). They now become their flavours;
+         after a reload with grouping, the rebuilt defaults stay. 'generate ... --gauge=X'
+         with no model imported imports the Standard Model first (it stopped on an
+         AttributeError).
        - Bug fix: 'generate etac(1|1S01) > g g --optimize' (and every onium decay) had no
          diagram: the mass check of --optimize took the decaying particle as one
          constituent and subtracted the other's mass. A decaying bound state now counts as
