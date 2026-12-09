@@ -1,9 +1,12 @@
 """Interpreting backend on numpy arrays, for debugging and as a test reference.
 
 Arrays have the batch dimension first; single arguments have no batch dimension.
+Loops over run-time sizes run as Python loops over vectorized loop bodies.
 """
 
 import numpy as np
+
+from .dsl import Dim
 
 _OPS = {
     "add": np.add, "sub": np.subtract, "mul": np.multiply, "div": np.divide,
@@ -19,6 +22,113 @@ _OPS = {
     "max": lambda a, b: np.where(a > b, a, b),
     "min": lambda a, b: np.where(a < b, a, b),
 }  # fmt: skip
+
+
+def sizes_of(trace, args):
+    """Values of the run-time dimensions, from the argument shapes."""
+    sizes = {}
+    for name, t in trace.inputs:
+        if name not in args:
+            continue
+        shape = np.shape(args[name])[np.ndim(args[name]) - len(t.shape) :]
+        for d, n in zip(t.shape, shape):
+            if isinstance(d, Dim):
+                sizes[d.name] = (n - d.offset) // d.scale
+    return sizes
+
+
+def concrete_shape(shape, sizes):
+    return tuple(
+        (d.scale * sizes[d.name] + d.offset) if isinstance(d, Dim) else d for d in shape
+    )
+
+
+class _Run:
+    def __init__(self, trace, args, out, event, dtype, sizes):
+        self.args, self.out = args, out
+        self.event, self.dtype, self.sizes = event, dtype, sizes
+        self.types = dict(trace.inputs)
+        self.otypes = dict(trace.outputs)
+        self.tapes = {}
+
+    def index(self, node, vals):
+        spec = node.attr[1]
+        return tuple(
+            int(vals[node.args[i[1]].id]) if isinstance(i, tuple) else i for i in spec
+        )
+
+    def graph(self, graph, vals):
+        """Evaluates the nodes of a graph; vals has its params already."""
+        for n in graph.nodes:
+            if n.op in ("param", "index"):
+                continue
+            a = [vals[x.id] for x in n.args]
+            if n.op == "load":
+                name = n.attr[0]
+                arr = np.asarray(self.args[name])
+                idx = self.index(n, vals)
+                if self.types[name].single:
+                    vals[n.id] = np.broadcast_to(arr[idx], self.event)
+                else:
+                    vals[n.id] = arr[(Ellipsis,) + idx]
+            elif n.op == "const":
+                consts = {"b": bool, "i": np.int64, "f": self.dtype.type}
+                vals[n.id] = consts[n.dtype](n.attr)
+            elif n.op == "size":
+                vals[n.id] = np.int64(self.sizes[n.attr])
+            elif n.op == "itof":
+                vals[n.id] = np.asarray(a[0]).astype(self.dtype)
+            elif n.op == "stop_grad":
+                vals[n.id] = a[0]
+            elif n.op == "store":
+                self.store(n, vals, a[0])
+            elif n.op == "tape_store":
+                self.tapes[(*n.attr, int(a[1]))] = a[0]
+            elif n.op == "tape_add":
+                key = (*n.attr, int(a[1]))
+                self.tapes[key] = self.tapes.get(key, 0.0) + a[0]
+            elif n.op == "tape_load":
+                key = (*n.attr, int(a[0]))
+                # an adjoint buffer is zero where nothing was added
+                vals[n.id] = (
+                    self.tapes[key] if key in self.tapes else self.dtype.type(0.0)
+                )
+            elif n.op == "scan":
+                vals[n.id] = self.scan(n, a)
+            elif n.op == "proj":
+                vals[n.id] = a[0][n.attr]
+            else:
+                vals[n.id] = _OPS[n.op](*a)
+
+    def scan(self, node, a):
+        body = node.attr
+        count = int(a[0])
+        n_carry = len(body.carries)
+        carries = list(a[1 : 1 + n_carry])
+        free = a[1 + n_carry :]
+        order = range(count - 1, -1, -1) if body.reverse else range(count)
+        for i in order:
+            vals = {body.index.id: np.int64(i)}
+            for p, c in zip(body.carries, carries):
+                vals[p.id] = c
+            for p, f in zip(body.free, free):
+                vals[p.id] = f
+            self.graph(body.graph, vals)
+            carries = [vals[c.id] for c in body.new_carries]
+        return carries
+
+    def store(self, node, vals, value):
+        name, _, mode = node.attr
+        idx = self.index(node, vals)
+        value = np.broadcast_to(value, self.event)
+        target = self.out[name]
+        if self.otypes[name].single:
+            # a single output (gradient of a single input) sums over the batch
+            target[idx] += value.sum()
+        elif mode == "add":
+            target[(Ellipsis,) + idx] += value
+        else:
+            target[(Ellipsis,) + idx] = value
 
 
 def run(trace, args, accumulate=None):
@@ -42,38 +152,24 @@ def run(trace, args, accumulate=None):
     dtype = np.result_type(*[np.asarray(a).dtype for a in args.values()])
     if not np.issubdtype(dtype, np.floating):
         dtype = np.float64
-    vals = {}
-    with np.errstate(all="ignore"):
-        for n in trace.nodes:
-            if n.op == "load":
-                name, idx = n.attr
-                arr = np.asarray(args[name])
-                if types[name].single:
-                    vals[n.id] = np.broadcast_to(arr[idx], event)
-                else:
-                    vals[n.id] = arr[(Ellipsis,) + idx]
-            elif n.op == "const":
-                consts = {"b": bool, "i": np.int64, "f": dtype.type}
-                vals[n.id] = consts[n.dtype](n.attr)
-            elif n.op == "stop_grad":
-                vals[n.id] = vals[n.args[0].id]
-            else:
-                vals[n.id] = _OPS[n.op](*[vals[a.id] for a in n.args])
+    sizes = sizes_of(trace, args)
     out = {}
     for oname, otype in trace.outputs:
         if accumulate is not None and oname in accumulate:
             out[oname] = np.array(accumulate[oname], dtype=dtype, copy=True)
         else:
             np_dtype = dtype if otype.dtype == "f" else np.int64
-            out[oname] = np.zeros(event + otype.shape, dtype=np_dtype)
+            shape = concrete_shape(otype.shape, sizes)
+            out[oname] = np.zeros(
+                shape if otype.single else event + shape, dtype=np_dtype
+            )
+    vals = {}
+    with np.errstate(all="ignore"):
+        _Run(trace, args, out, event, dtype, sizes).graph(trace.graph, vals)
     otypes = dict(trace.outputs)
-    for oname, otype in trace.outputs:
-        if otype.single and not (accumulate is not None and oname in accumulate):
-            out[oname] = np.zeros(otype.shape, dtype=out[oname].dtype)
     for (oname, idx), node in trace.out_nodes.items():
         value = np.broadcast_to(vals[node.id], event)
         if otypes[oname].single:
-            # a single output (gradient of a single input) sums over the batch
             out[oname][idx] += value.sum()
             continue
         target = (Ellipsis,) + idx

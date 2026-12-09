@@ -3643,11 +3643,11 @@ rqs_inverse_with_float32:
 softmax:
   inputs:
     - name: input
-      type: [float, ...]
+      type: [float, ..., n]
       desc: "logits"
   outputs:
     - name: output
-      type: [float, ...]
+      type: [float, ..., n]
       desc: "normalized probabilities"
       backward_arg: True
   differentiable: True

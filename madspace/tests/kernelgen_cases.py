@@ -13,7 +13,7 @@ _SRC = str(Path(__file__).resolve().parent.parent)
 if _SRC not in sys.path:
     sys.path.append(_SRC)
 
-from kernelgen import autodiff, backend_numpy, kernels  # noqa: E402,F401
+from kernelgen import autodiff, backend_numpy, dsl, kernels  # noqa: E402,F401
 from kernelgen.dsl import REGISTRY  # noqa: E402
 
 KERNELS = sorted(REGISTRY)
@@ -87,11 +87,72 @@ def _ellipsis_inputs(name, n, rng, massless, extra):
     return dict(p=momentum())
 
 
+# kernels with dimensions of run-time size, and their sizes in the tests
+LOOPS = {
+    "rqs_find_bin", "rqs_forward", "rqs_inverse", "softmax", "softmax_prior",
+    "reduce_sum", "reduce_sum_vector", "reduce_product",
+    "madnis_multi_channel_variance",
+}  # fmt: skip
+N_BINS, N_DIM = 5, 6
+
+
+def _spline(rng, shape, inverse):
+    """Spline parameters as the flows produce them: bin sizes from a softmax,
+    an input in [0, 1] with some outside, and the condition of its bin."""
+
+    def sizes():
+        z = rng.normal(size=shape + (N_BINS,))
+        return np.exp(z) / np.exp(z).sum(-1, keepdims=True)
+
+    in_sizes, out_sizes = sizes(), sizes()
+    derivatives = rng.normal(size=shape + (N_BINS + 1,)) * 3.0
+    x = rng.uniform(-0.1, 1.1, shape)
+    if inverse:
+        in_sizes, out_sizes = out_sizes, in_sizes
+    find = dict(
+        input=x, in_sizes=in_sizes, out_sizes=out_sizes, derivatives=derivatives
+    )
+    return find, run_np("rqs_find_bin", find)["condition"]
+
+
+def _loop_inputs(name, n, rng, extra):
+    shape = (n,) + tuple(extra)
+    if name == "rqs_find_bin":
+        return _spline(rng, shape, False)[0]
+    if name in ("rqs_forward", "rqs_inverse"):
+        find, condition = _spline(rng, shape, name == "rqs_inverse")
+        return dict(input=find["input"], condition=condition)
+    if name == "softmax":
+        return dict(input=rng.normal(size=shape + (N_DIM,)) * 3.0)
+    if name == "softmax_prior":
+        return dict(
+            input=rng.normal(size=(n, N_DIM)), prior=rng.uniform(0.1, 1.0, (n, N_DIM))
+        )
+    if name == "reduce_sum":
+        return dict(in1=rng.normal(size=shape + (N_DIM,)))
+    if name == "reduce_sum_vector":
+        return dict(in1=rng.normal(size=shape + (N_DIM, 4)))
+    if name == "reduce_product":
+        x = rng.uniform(0.5, 2.0, (n, N_DIM)) * rng.choice([-1.0, 1.0], (n, N_DIM))
+        # exact zeros: one in a tenth of the events, two in another tenth
+        x[: n // 10, 2] = 0.0
+        x[n // 10 : n // 5, 1:3] = 0.0
+        return dict(in1=x)
+    if name == "madnis_multi_channel_variance":
+        return dict(
+            vars=rng.uniform(0.1, 2.0, (n, N_DIM)),
+            abs_means=rng.uniform(0.5, 2.0, (n, N_DIM)),
+        )
+    raise KeyError(name)
+
+
 def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
     """Physical inputs for one kernel: batched arrays (n, ...) and singles without
     batch dimension. `massless` is the fraction of exactly massless particles,
     `extra` the extra dimensions of ellipsis arguments."""
     rng = np.random.default_rng(seed)
+    if name in LOOPS:
+        return _loop_inputs(name, n, rng, extra)
     if REGISTRY[name].trace().ellipsis:
         return _ellipsis_inputs(name, n, rng, massless, extra)
     r = rng.random(n)
@@ -435,22 +496,28 @@ def _t_channel_inputs(name, rng, n, r, massless):
     raise KeyError(name)
 
 
-def madspace_function(name, extra=EXTRA):
-    """A madspace Function that runs the one instruction `name`."""
+def madspace_function(name, args):
+    """A madspace Function that runs the one instruction `name`, with the
+    argument shapes of `args` (the output shapes from the numpy backend)."""
     import madspace as ms
 
     kdef = REGISTRY[name]
+    types = dict(kdef.inputs)
+    # output shapes from two events
+    outs = run_np(
+        name, {k: v if types[k].single else np.asarray(v)[:2] for k, v in args.items()}
+    )
 
-    def mtype(t):
+    def mtype(t, value):
         dtype = ms.DataType.float64 if t.dtype == "f" else ms.DataType.int32
+        shape = list(np.shape(value))
         if t.single:
-            return ms.Type(dtype, ms.BatchSize.one, list(t.shape))
-        shape = batched_shape(t, 0, extra)[1:]
-        return ms.Type(dtype, ms.batch_size, list(shape))
+            return ms.Type(dtype, ms.BatchSize.one, shape)
+        return ms.Type(dtype, ms.batch_size, shape[1:])
 
     fb = ms.FunctionBuilder(
-        ms.NamedTypes([(n, mtype(t)) for n, t in kdef.inputs]),
-        ms.NamedTypes([(n, mtype(t)) for n, t in kdef.outputs]),
+        ms.NamedTypes([(n, mtype(t, args[n])) for n, t in kdef.inputs]),
+        ms.NamedTypes([(n, mtype(t, outs[n])) for n, t in kdef.outputs]),
     )
     outs = getattr(fb, name)(*[fb.input(i) for i in range(len(kdef.inputs))])
     if len(kdef.outputs) == 1:
@@ -470,11 +537,7 @@ def run_madspace(name, args, context=None, layout=None):
     kdef = REGISTRY[name]
     if context is None:
         context = ms.Context(ms.cpu_device(), 1)
-    extra = ()
-    if kdef.trace().ellipsis:
-        name0, t0 = next((n, t) for n, t in kdef.inputs if not t.single)
-        extra = np.shape(args[name0])[1 : np.ndim(args[name0]) - len(t0.shape)]
-    runtime = ms.FunctionRuntime(madspace_function(name, extra), context)
+    runtime = ms.FunctionRuntime(madspace_function(name, args), context)
     layout = layout or torch.tensor
     outs = runtime.call(
         [torch.tensor(args[n]) if t.single else layout(args[n]) for n, t in kdef.inputs]

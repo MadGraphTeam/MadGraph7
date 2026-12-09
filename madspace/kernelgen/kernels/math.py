@@ -1,7 +1,21 @@
 """Elementwise math, ported from src/kernels/math.hpp. The backward kernels are
 generated."""
 
-from ..dsl import F, I, fabs, kernel, log, max, min, positive_pow, sqrt, where
+from ..dsl import (
+    Dim,
+    F,
+    I,
+    fabs,
+    fold,
+    generate,
+    kernel,
+    log,
+    max,
+    min,
+    positive_pow,
+    sqrt,
+    where,
+)
 
 X = F[...]
 
@@ -61,3 +75,25 @@ def max_(in1: X, in2: X) -> {"out": X}:
 @kernel(name="abs")
 def abs_(input: X) -> {"out": X}:
     return fabs(input)
+
+
+n = Dim("n")
+m = Dim("m")
+
+
+@kernel
+def reduce_sum(in1: F[..., n]) -> {"out": F[...]}:
+    return fold(n, lambda i, s: s + in1[i], 0.0)
+
+
+@kernel
+def reduce_sum_vector(in1: F[..., n, m]) -> {"out": F[..., m]}:
+    return generate(m, lambda i: fold(n, lambda j, s: s + in1[j][i], 0.0))
+
+
+# The hand-written backward kernel divides the product by each entry and treats
+# zeros separately; the generated one multiplies the products before and after
+# the entry, which needs neither.
+@kernel
+def reduce_product(in1: F[n]) -> {"out": F}:
+    return fold(n, lambda i, p: p * in1[i], 1.0)

@@ -1,16 +1,21 @@
 """C++ code generation: plain functions without templates, one per target.
 
 Every kernel becomes a loop over the batch range [begin, end). Arguments are
-passed as an array of `KgArg` (data pointer, batch stride, SIMD vector step and
-the strides of the per-event dimensions, see src/cpu/kernelgen.hpp). Each IR
-node is one statement, so the result does not depend on the compiler fusing
-multiplies and adds differently per target. Constants, single inputs and
-everything computed from them only are hoisted out of the loop.
+passed as an array of `KgArg` (data pointer, batch stride, SIMD vector step,
+strides and sizes of the per-event dimensions, see src/cpu/kernelgen.hpp). Each
+IR node is one statement, so the result does not depend on the compiler fusing
+multiplies and adds differently per target.
+
+Values that are the same for every event (uniform: constants, single inputs,
+run-time sizes, loop indices and everything computed from them only) are scalars
+also in the vector code, broadcast where a vector operation uses them. Uniform
+values outside of loops are hoisted out of the batch loop.
 """
 
 import math
 
 from . import ir
+from .dsl import Dim
 
 _INFIX = {
     "add": "+", "sub": "-", "mul": "*", "div": "/", "lt": "<", "le": "<=",
@@ -215,7 +220,6 @@ AVX512_OPS = {
 }
 
 SCALAR = Target("scalar", "double", "bool", "me_int_t")
-SIMD = Target("simd", "FVec", "BVec", "IVec", vector=True)
 NEON = Target(
     "neon", "float64x2_t", "uint64x2_t", "int64x2_t", vector=True,
     intrinsics=NEON_OPS, lanes=2,
@@ -258,54 +262,224 @@ def _literal(value, dtype, target):
     return text
 
 
+_SCALAR_INFIX = dict(_INFIX, **{"and": "&&", "or": "||"})
+
+
 class _Emitter:
-    def __init__(self, trace, target, accumulate, hoist=True, fma=False):
+    def __init__(self, trace, target, accumulate, hoist=True, fma=False, extra_dims=0):
         self.trace, self.target, self.accumulate = trace, target, accumulate
-        self.hoist, self.fma = hoist, fma
-        self.extra_dims = 0
+        self.hoist, self.fma, self.extra_dims = hoist, fma, extra_dims
         args = [(n, t, False) for n, t in trace.inputs]
         args += [(n, t, True) for n, t in trace.outputs]
         self.args = args
         self.arg_index = {n: i for i, (n, _, _) in enumerate(args)}
         self.arg_types = {n: t for n, t, _ in args}
+        self.src = "args.args" if target.cuda else "args"
+        self.names, self.bnames, self.uniform = {}, {}, {}
+        self.graph_no = {id(trace.graph): 0}
+        self.live, self.fused, self.fused_muls = {}, {}, set()
+        self.need_bcast = set()
+        self.tapes = {}  # (tape, slot) -> dtype
+        self.dims = set()
 
-    def offset(self, name, idx):
+    # ------------------------------------------------------------ analysis
+
+    def root(self, n):
+        """The node a free param stands for."""
+        while n.op == "param" and n.attr[0] == "free":
+            n = list(n.graph.free.values())[n.attr[1]][0]
+        return n
+
+    def analyse(self, graph, roots):
+        no = self.graph_no.setdefault(id(graph), len(self.graph_no))
+        live = ir.topo_live(roots)
+        self.live[id(graph)] = live
+        nodes = [n for n in graph.nodes if n.id in live]
+        for n in nodes:
+            u = self.uniform
+            if n.op in ("const", "size", "index"):
+                u[id(n)] = True
+            elif n.op == "load":
+                single = self.arg_types[n.attr[0]].single
+                u[id(n)] = single and all(u[id(a)] for a in n.args)
+            elif n.op == "param":
+                u[id(n)] = n.attr[0] == "free" and u[id(self.root(n))]
+            elif n.op in (
+                "scan",
+                "proj",
+                "store",
+                "tape_store",
+                "tape_add",
+                "tape_load",
+            ):
+                u[id(n)] = False
+            else:
+                u[id(n)] = all(u[id(a)] for a in n.args)
+            if n.op == "size":
+                self.dims.add(n.attr)
+            elif n.op in ("tape_store", "tape_add"):
+                self.tapes[n.attr] = n.args[0].dtype
+            elif n.op == "scan":
+                body = n.attr
+                self.analyse(body.graph, list(body.new_carries) + body.graph.effects)
+        if self.fma:
+            self.fused.update(self.find_fused(nodes, roots))
+            self.fused_muls |= {id(mul) for _, mul, _ in self.fused.values()}
+        del no
+
+    def mark_broadcasts(self, graph, extra_roots=()):
+        """Uniform values that vector operations use."""
+        u = self.uniform
+
+        def need(x):
+            if u[id(x)]:
+                self.need_bcast.add(id(self.root(x)))
+
+        live = self.live[id(graph)]
+        for n in graph.nodes:
+            if n.id not in live or u[id(n)] or id(n) in self.fused_muls:
+                continue
+            if id(n) in self.fused:
+                _, mul, c = self.fused[id(n)]
+                for x in (*mul.args, c):
+                    need(x)
+            elif n.op == "scan":
+                body = n.attr
+                for x in n.args[1 : 1 + len(body.carries)]:
+                    need(x)
+                for x in body.new_carries:
+                    need(x)
+                self.mark_broadcasts(body.graph)
+            elif n.op in ("store", "tape_store", "tape_add"):
+                need(n.args[0])
+            elif n.op not in ("load", "proj", "tape_load", "param"):
+                for x in n.args:
+                    need(x)
+        for x in extra_roots:
+            need(x)
+
+    def find_fused(self, nodes, roots):
+        """Adds and subtractions with a product that has no other use."""
+        uses = {}
+        for n in nodes:
+            for x in n.args:
+                uses[id(x)] = uses.get(id(x), 0) + 1
+            if n.op == "scan":
+                for x in n.attr.new_carries:
+                    uses[id(x)] = uses.get(id(x), 0) + 1
+        for n in roots:
+            uses[id(n)] = uses.get(id(n), 0) + 1
+
+        def single_mul(x):
+            return (
+                x.op == "mul" and x.dtype == "f" and uses.get(id(x)) == 1
+                and x.graph is n.graph
+            )  # fmt: skip
+
+        fused = {}
+        for n in nodes:
+            if n.op not in ("add", "sub") or n.dtype != "f":
+                continue
+            x, y = n.args
+            if single_mul(x):
+                fused[id(n)] = ("fma" if n.op == "add" else "fms", x, y)
+            elif single_mul(y):
+                fused[id(n)] = ("fma" if n.op == "add" else "fnma", y, x)
+        return fused
+
+    # ------------------------------------------------------------ names
+
+    def name(self, n):
+        return self.names[id(self.root(n))]
+
+    def vec(self, n):
+        """The value as an operand of a vector operation."""
+        if self.target.vector and self.uniform[id(n)]:
+            return self.bnames[id(self.root(n))]
+        return self.name(n)
+
+    def broadcast(self, n, name):
+        t = self.target
+        key = "const_" + n.dtype
+        return t.intrinsics[key].format(name)
+
+    # ------------------------------------------------------------ memory
+
+    def offset(self, name, spec, node, first_arg=0):
         a = self.arg_index[name]
-        terms = [f"{i} * a{a}_s{k}" for k, i in enumerate(idx) if i]
+        terms = []
+        for k, i in enumerate(spec):
+            if isinstance(i, tuple):
+                x = node.args[i[1]]
+                if not self.uniform[id(x)]:
+                    raise NotImplementedError("indices that differ per event")
+                terms.append(f"{self.name(x)} * a{a}_s{k}")
+            elif i:
+                terms.append(f"{i} * a{a}_s{k}")
         atype = self.arg_types[name]
         if atype.ellipsis and not atype.single:
             terms = [f"e{j} * a{a}_e{j}" for j in range(self.extra_dims)] + terms
         return " + ".join(terms) if terms else "0"
 
-    def address(self, name, idx):
+    def address(self, name, spec, node=None):
         a = self.arg_index[name]
         t = self.target
-        off = self.offset(name, idx)
+        off = self.offset(name, spec, node)
         if self.arg_types[name].single:
-            return f"a{a}[{off}]" if not t.vector else f"&a{a}[{off}]"
+            return f"a{a}[{off}]"
         step = f"a{a}_v" if t.vector else f"a{a}_b"
         return f"{'&' if t.vector else ''}a{a}[b * {step} + {off}]"
 
-    def load(self, node):
-        name, idx = node.attr
+    def store_stmt(self, name, spec, value_node, add, node=None):
         t = self.target
-        if not t.vector:
-            return self.address(name, idx)
-        if t.intrinsics:
-            key = "load_single" if self.arg_types[name].single else "load"
-            key += "_i" if node.dtype == "i" else ""
-            return t.intrinsics[key].format(self.address(name, idx))
-        vtype = t.type_of(node.dtype)
-        func = "vload_broadcast" if self.arg_types[name].single else "vload"
-        return f"{func}(VecTag<{vtype}>{{}}, {self.address(name, idx)})"
+        addr = self.address(name, spec, node)
+        if t.vector and not self.arg_types[name].single:
+            ops = t.intrinsics
+            suffix = "_i" if value_node.dtype == "i" else ""
+            value = self.vec(value_node)
+            if add:
+                value = ops["add" + suffix].format(
+                    ops["load" + suffix].format(addr), value
+                )
+            return ops["store" + suffix].format(addr, value) + ";"
+        if t.vector:
+            # a single output: a gradient summed over the batch, scalar code only
+            raise NotImplementedError("vector stores to single outputs")
+        return f"{addr} {'+=' if add else '='} {self.name(value_node)};"
 
-    def fused_expr(self, node, v):
-        """a*b + c, a*b - c or c - a*b as one fused multiply-add."""
-        kind, mul, c = self.fused[node.id]
-        a, b = (v[x.id] for x in mul.args)
-        c = v[c.id]
+    # ------------------------------------------------------------ expressions
+
+    def scalar_expr(self, n):
         t = self.target
-        if t.intrinsics:
+        a = [self.name(x) for x in n.args]
+        op = n.op
+        if op == "const":
+            return _literal(n.attr, n.dtype, SCALAR if not t.cuda else t)
+        if op == "load":
+            return self.address(n.attr[0], n.attr[1], n)
+        if op == "stop_grad":
+            return a[0]
+        if op == "itof":
+            return f"static_cast<{t.scalar_ftype}>({a[0]})"
+        if op in _SCALAR_INFIX:
+            return f"{a[0]} {_SCALAR_INFIX[op]} {a[1]}"
+        if op == "not":
+            return f"!{a[0]}"
+        if op == "neg":
+            return f"-{a[0]}"
+        if op == "where":
+            return f"{a[0]} ? {a[1]} : {a[2]}"
+        if op == "isnan" or op in ir.MATH_FUNCS:
+            return f"{op}({', '.join(a)})"
+        raise NotImplementedError(op)
+
+    def fused_expr(self, n, vector):
+        kind, mul, c = self.fused[id(n)]
+        get = self.vec if vector else self.name
+        a, b = (get(x) for x in mul.args)
+        c = get(c)
+        t = self.target
+        if vector:
             return t.intrinsics[kind].format(a, b, c)
         fma = "fma" if t.cuda else "kg_fma"
         return {
@@ -314,38 +488,23 @@ class _Emitter:
             "fnma": f"{fma}(-{a}, {b}, {c})",
         }[kind]
 
-    def find_fused(self, nodes, roots):
-        """Adds and subtractions with a product that has no other use."""
-        uses = {}
-        for n in nodes:
-            for x in n.args:
-                uses[x.id] = uses.get(x.id, 0) + 1
-        for n in roots:
-            uses[n.id] = uses.get(n.id, 0) + 1
-
-        def single_mul(x):
-            return x.op == "mul" and x.dtype == "f" and uses.get(x.id) == 1
-
-        fused = {}
-        for n in nodes:
-            if n.op not in ("add", "sub"):
-                continue
-            x, y = n.args
-            if single_mul(x):
-                fused[n.id] = ("fma" if n.op == "add" else "fms", x, y)
-            elif single_mul(y):
-                fused[n.id] = ("fma" if n.op == "add" else "fnma", y, x)
-        return fused
-
-    def intrinsic_expr(self, node, a):
+    def vector_expr(self, n):
         ops = self.target.intrinsics
-        op = node.op
-        if op == "const":
-            key = "const_" + node.dtype
-            return ops[key].format(_literal(node.attr, node.dtype, self.target))
+        op = n.op
+        if op == "load":
+            name, spec = n.attr
+            key = "load" + ("_i" if n.dtype == "i" else "")
+            return ops[key].format(self.address(name, spec, n))
+        if op == "stop_grad":
+            return self.vec(n.args[0])
+        a = [self.vec(x) for x in n.args]
         if op == "where":
-            return ops["where_" + node.dtype].format(*a)
-        if any(x.dtype == "i" for x in node.args):
+            return ops["where_" + n.dtype].format(*a)
+        if op == "itof":
+            if "itof" not in ops:
+                raise NotImplementedError(f"itof on {self.target.name}")
+            return ops["itof"].format(*a)
+        if any(x.dtype == "i" for x in n.args):
             return ops[op + "_i"].format(*a)
         if op in ops:
             return ops[op].format(*a)
@@ -353,48 +512,139 @@ class _Emitter:
             return ops["math"].format(op=op, args=", ".join(a))
         raise NotImplementedError(op)
 
-    def expr(self, node, v):
+    # ------------------------------------------------------------ statements
+
+    def stmts(self, graph, nodes, out):
+        """Statements of the nodes of one graph, appended to out (lines and
+        nested blocks as (header, lines) pairs)."""
         t = self.target
-        a = [v[x.id] for x in node.args]
-        op = node.op
-        if op == "load":
-            return self.load(node)
-        if t.intrinsics and op != "stop_grad":
-            return self.intrinsic_expr(node, a)
-        if op == "const":
-            return _literal(node.attr, node.dtype, t)
-        if op == "stop_grad":
-            return a[0]
-        if op in _INFIX:
-            return f"{a[0]} {_INFIX[op]} {a[1]}"
-        if op == "and":
-            return f"{a[0]} {'&' if t.vector else '&&'} {a[1]}"
-        if op == "or":
-            return f"{a[0]} {'|' if t.vector else '||'} {a[1]}"
-        if op == "not":
-            return f"!{a[0]}"
-        if op == "neg":
-            return f"-{a[0]}"
-        if op in ("where", "isnan") or op in ir.MATH_FUNCS:
-            return f"{op}({', '.join(a)})"
-        raise NotImplementedError(op)
+        g = self.graph_no[id(graph)]
+        prefix = f"v{g}_" if g else "v"
+        for n in nodes:
+            key = id(n)
+            if n.op == "param":
+                if n.attr[0] == "carry":
+                    self.names[key] = f"c{g}_{n.attr[1]}"
+                continue
+            if n.op == "size":
+                self.names[key] = f"n_{n.attr}"
+            elif n.op == "index":
+                self.names[key] = f"i{g}"
+            elif n.op == "proj":
+                gb = self.graph_no[id(n.args[0].attr.graph)]
+                self.names[key] = f"c{gb}_{n.attr}"
+            elif key in self.fused_muls:
+                continue
+            elif n.op == "scan":
+                self.scan(n, out)
+                continue
+            elif n.op == "store":
+                name, spec, mode = n.attr
+                out.append(self.store_stmt(name, spec, n.args[0], mode == "add", n))
+                continue
+            elif n.op == "tape_store":
+                tape, slot = n.attr
+                idx = self.name(n.args[1])
+                out.append(f"tape{tape}_{slot}[{idx}] = {self.vec(n.args[0])};")
+                continue
+            elif n.op == "tape_add":
+                tape, slot = n.attr
+                idx = self.name(n.args[1])
+                ref = f"tape{tape}_{slot}[{idx}]"
+                if t.vector:
+                    value = t.intrinsics["add"].format(ref, self.vec(n.args[0]))
+                else:
+                    value = f"{ref} + {self.name(n.args[0])}"
+                out.append(f"{ref} = {value};")
+                continue
+            elif n.op == "tape_load":
+                tape, slot = n.attr
+                self.names[key] = f"{prefix}{n.id}"
+                vtype = t.type_of(n.dtype)
+                idx = self.name(n.args[0])
+                out.append(f"const {vtype} {prefix}{n.id} = tape{tape}_{slot}[{idx}];")
+                continue
+            elif n.op == "stop_grad":
+                self.names[key] = self.name(n.args[0])
+                if self.uniform[key] and t.vector and key in self.need_bcast:
+                    self.bnames[key] = self.vec(n.args[0])
+                continue
+            else:
+                uniform = self.uniform[key]
+                vector = t.vector and not uniform
+                if key in self.fused:
+                    expr = self.fused_expr(n, vector)
+                elif vector:
+                    expr = self.vector_expr(n)
+                else:
+                    expr = self.scalar_expr(n)
+                ctype = t.type_of(n.dtype) if vector else SCALAR.type_of(n.dtype)
+                if n.dtype == "f" and not vector:
+                    ctype = t.scalar_ftype
+                name = f"{prefix}{n.id}"
+                self.names[key] = name
+                out.append(f"const {ctype} {name} = {expr};")
+            if t.vector and self.uniform[key] and key in self.need_bcast:
+                bname = f"b{self.names[key]}"
+                self.bnames[key] = bname
+                vtype = t.type_of(n.dtype)
+                out.append(
+                    f"const {vtype} {bname} = {self.broadcast(n, self.names[key])};"
+                )
+
+    def scan(self, n, out):
+        t = self.target
+        body = n.attr
+        g = self.graph_no[id(body.graph)]
+        count = self.name(n.args[0])
+        for (tape, slot), _ in self.tapes.items():
+            # a loop buffer or tape, sized per call; its adjoint, if later
+            # reverse loops add to it, starts at zero
+            if not any(st.op == "tape_store" and st.attr == (tape, slot)
+                       for st in body.graph.effects):  # fmt: skip
+                continue
+            adjoint = (f"d{tape}", slot) in self.tapes
+            if t.cuda:
+                out.append(f"KG_CHECK_LOOP_SIZE({count});")
+                if adjoint:
+                    out.append(
+                        f"for (me_int_t z = 0; z < {count}; ++z) taped{tape}_{slot}[z] = 0.;"
+                    )
+            else:
+                out.append(f"tape{tape}_{slot}.resize({count});")
+                if adjoint:
+                    out.append(f"tape{f'd{tape}'}_{slot}.assign({count}, {{}});")
+        for k, c in enumerate(body.carries):
+            init = n.args[1 + k]
+            ctype = t.type_of(c.dtype)
+            out.append(f"{ctype} c{g}_{k} = {self.vec(init)};")
+        if body.reverse:
+            head = f"for (me_int_t i{g} = {count} - 1; i{g} >= 0; --i{g}) {{"
+        else:
+            head = f"for (me_int_t i{g} = 0; i{g} < {count}; ++i{g}) {{"
+        inner = []
+        live = self.live[id(body.graph)]
+        self.stmts(body.graph, [x for x in body.graph.nodes if x.id in live], inner)
+        news = []
+        for k, (c, new) in enumerate(zip(body.carries, body.new_carries)):
+            if new is c:
+                continue
+            ctype = t.type_of(c.dtype)
+            inner.append(f"const {ctype} n{g}_{k} = {self.vec(new)};")
+            news.append(f"c{g}_{k} = n{g}_{k};")
+        inner += news
+        out.append((head, inner))
+
+    # ------------------------------------------------------------ function
 
     def emit(self, fname):
         t = self.target
         trace = self.trace
-        live = ir.topo_live(trace.out_nodes.values())
+        roots = trace.roots
+        self.analyse(trace.graph, roots)
+        self.mark_broadcasts(trace.graph, list(trace.out_nodes.values()))
+        live = self.live[id(trace.graph)]
         nodes = [n for n in trace.nodes if n.id in live]
-
-        # loop-invariant nodes: constants, single inputs and pure functions of them
-        invariant = set()
-        for n in nodes if self.hoist else []:
-            if n.op == "const":
-                invariant.add(n.id)
-            elif n.op == "load":
-                if self.arg_types[n.attr[0]].single:
-                    invariant.add(n.id)
-            elif all(x.id in invariant for x in n.args):
-                invariant.add(n.id)
 
         lines = []
         ind = "    "
@@ -406,14 +656,14 @@ class _Emitter:
             lines.append(
                 f"[[maybe_unused]] static std::size_t {fname}(const KgArg* args, std::size_t begin, std::size_t end) {{"
             )
-        used_args = {n.attr[0] for n in nodes if n.op == "load"}
-        used_args |= {o for o, _ in trace.out_nodes}
+        src = self.src
+        used = self.used_args(trace.graph)
+        used |= {o for o, _ in trace.out_nodes}
         for name, atype, _ in self.args:
-            if name not in used_args:
+            if name not in used:
                 continue
             i = self.arg_index[name]
             ctype = t.scalar_ftype if atype.dtype == "f" else "me_int_t"
-            src = "args.args" if t.cuda else "args"
             lines.append(
                 f"{ind}{ctype}* a{i} = static_cast<{ctype}*>({src}[{i}].data);"
             )
@@ -434,52 +684,30 @@ class _Emitter:
         if self.extra_dims:
             # the extra dimensions are the same for every batched argument
             ref = next(self.arg_index[n] for n, a, _ in self.args if not a.single)
-            src = "args.args" if t.cuda else "args"
             for j in range(self.extra_dims):
                 lines.append(
                     f"{ind}const std::size_t n_e{j} = {src}[{ref}].extent[{j}];"
                 )
+        for dim in sorted(self.dims):
+            lines.append(ind + self.dim_size(dim))
+        for (tape, slot), dtype in sorted(self.tapes.items(), key=str):
+            if t.cuda:
+                # per thread, of a fixed maximum size (local memory)
+                ctype = t.type_of(dtype)
+                lines.append(f"{ind}{ctype} tape{tape}_{slot}[KG_MAX_LOOP_SIZE];")
+                continue
+            lines.append(f"{ind}std::vector<{t.type_of(dtype)}> tape{tape}_{slot};")
 
-        self.fused = (
-            self.find_fused(nodes, trace.out_nodes.values()) if self.fma else {}
-        )
-        fused_muls = {mul.id for _, mul, _ in self.fused.values()}
-        v = {}
+        hoisted = [n for n in nodes if self.hoist and self.uniform[id(n)]
+                   and n.op not in ("index",)]  # fmt: skip
+        pre = []
+        self.stmts(trace.graph, hoisted, pre)
+        lines += [ind + x for x in pre]
         body = []
-        for n in nodes:
-            if n.op == "stop_grad":
-                v[n.id] = v[n.args[0].id]
-                continue
-            if n.id in fused_muls:
-                continue
-            name = f"v{n.id}"
-            expr = self.fused_expr(n, v) if n.id in self.fused else self.expr(n, v)
-            stmt = f"const {t.type_of(n.dtype)} {name} = {expr};"
-            v[n.id] = name
-            if n.id in invariant:
-                lines.append(ind + stmt)
-            else:
-                body.append(stmt)
-
-        stores = []
+        hoisted_ids = {id(n) for n in hoisted}
+        self.stmts(trace.graph, [n for n in nodes if id(n) not in hoisted_ids], body)
         for (oname, idx), node in trace.out_nodes.items():
-            value = v[node.id]
-            addr = self.address(oname, idx)
-            if t.intrinsics:
-                ops = t.intrinsics
-                suffix = "_i" if node.dtype == "i" else ""
-                if self.accumulate:
-                    value = ops["add" + suffix].format(
-                        ops["load" + suffix].format(addr), value
-                    )
-                stores.append(ops["store" + suffix].format(addr, value) + ";")
-            elif t.vector:
-                if self.accumulate:
-                    vtype = t.type_of(node.dtype)
-                    value = f"vload(VecTag<{vtype}>{{}}, {addr}) + {value}"
-                stores.append(f"vstore({addr}, {value});")
-            else:
-                stores.append(f"{addr} {'+=' if self.accumulate else '='} {value};")
+            body.append(self.store_stmt(oname, idx, node, self.accumulate))
 
         # loops over the extra dimensions, outside the batch loop so that it
         # runs over contiguous entries
@@ -499,23 +727,59 @@ class _Emitter:
             )
             lines.append(f"{ind}if (b >= end) return;")
             lines += extra_open
-            lines += [inner + s for s in body + stores]
+            lines += _flatten(body, inner)
             lines += extra_close
             lines.append("}")
             return "\n".join(lines)
-        step = str(t.lanes) if t.lanes else f"{t.ftype}::lanes" if t.vector else "1"
+        step = str(t.lanes) if t.vector else "1"
         cond = f"b + {step} <= end" if t.vector else "b < end"
         lines.append(f"{ind}std::size_t b = begin;")
         lines += extra_open
         if self.extra_dims:
             lines.append(f"{inner}b = begin;")
         lines.append(f"{inner}for (; {cond}; b += {step}) {{")
-        lines += [inner + ind + s for s in body + stores]
+        lines += _flatten(body, inner + ind)
         lines.append(f"{inner}}}")
         lines += extra_close
         lines.append(f"{ind}return b;")
         lines.append("}")
         return "\n".join(lines)
+
+    def used_args(self, graph):
+        used = set()
+        for n in graph.nodes:
+            if n.op in ("load", "store"):
+                used.add(n.attr[0])
+            elif n.op == "scan":
+                used |= self.used_args(n.attr.graph)
+        return used
+
+    def dim_size(self, dim):
+        """Definition of a run-time size, from the first argument that has it."""
+        for name, atype, _ in self.args:
+            for k, d in enumerate(atype.shape):
+                if isinstance(d, Dim) and d.name == dim:
+                    i = self.arg_index[name]
+                    size = f"static_cast<me_int_t>({self.src}[{i}].size[{k}])"
+                    if d.offset:
+                        size = f"({size} - {d.offset})"
+                    if d.scale != 1:
+                        size = f"{size} / {d.scale}"
+                    return f"const me_int_t n_{dim} = {size};"
+        raise ValueError(f"no argument has the dimension {dim}")
+
+
+def _flatten(items, indent):
+    lines = []
+    for x in items:
+        if isinstance(x, tuple):
+            head, inner = x
+            lines.append(indent + head)
+            lines += _flatten(inner, indent + "    ")
+            lines.append(indent + "}")
+        else:
+            lines.append(indent + x)
+    return lines
 
 
 def emit_function(
@@ -527,6 +791,4 @@ def emit_function(
     with loops over them around the batch loop."""
     if extra_dims and not trace.ellipsis:
         raise ValueError(f"{trace.name}: extra dimensions without an ellipsis")
-    emitter = _Emitter(trace, target, accumulate, hoist, fma)
-    emitter.extra_dims = extra_dims
-    return emitter.emit(fname)
+    return _Emitter(trace, target, accumulate, hoist, fma, extra_dims).emit(fname)

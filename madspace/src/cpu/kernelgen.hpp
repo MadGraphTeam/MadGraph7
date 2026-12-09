@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 #include "madspace/driver/tensor.hpp"
 
@@ -26,8 +27,9 @@ inline double kg_fma(double a, double b, double c) {
 
 // One kernel argument: data, batch stride for the scalar functions, step per
 // batch entry for the vector functions (1, or 0 for padded literals), the
-// strides of the per-event dimensions and, for kernels with ellipsis arguments,
-// the strides and sizes of the extra dimensions between batch and event.
+// strides and sizes of the per-event dimensions and, for kernels with ellipsis
+// arguments, the strides and sizes of the extra dimensions between batch and
+// event.
 struct KgArg {
     void* data;
     std::size_t bstride;
@@ -35,6 +37,7 @@ struct KgArg {
     std::size_t stride[3];
     std::size_t estride[3];
     std::size_t extent[3];
+    std::size_t size[3];
 };
 
 // processes the batch entries [begin, end), the vector variants only whole
@@ -148,7 +151,9 @@ inline void kg_make_arg(
     // batch, extra and per-event dimensions
     std::size_t first = single ? 1 : layout.merged + layout.extra;
     for (std::size_t i = 0; i < 3; ++i) {
-        arg.stride[i] = first + i < shape.size() ? stride[first + i] : 0;
+        bool inside = first + i < shape.size();
+        arg.stride[i] = inside ? stride[first + i] : 0;
+        arg.size[i] = inside ? shape[first + i] : 0;
     }
     for (std::size_t j = 0; j < 3; ++j) {
         std::size_t dim = layout.merged + j;

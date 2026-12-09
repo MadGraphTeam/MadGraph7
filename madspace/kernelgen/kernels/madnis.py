@@ -2,7 +2,7 @@
 are generated; stop_gradient reproduces the inputs the hand-written ones treat
 as constants."""
 
-from ..dsl import F, asinh, fabs, kernel, stop_gradient
+from ..dsl import Dim, F, asinh, fabs, fold, kernel, sqrt, stop_gradient
 
 
 @kernel
@@ -25,3 +25,18 @@ def madnis_variance(f: F, g: F, q: F, mean: F) -> dict(w=F):
 @kernel
 def madnis_single_channel_variance(var: F, abs_mean: F) -> dict(loss=F):
     return var / stop_gradient(abs_mean * abs_mean)
+
+
+c = Dim("c")
+
+
+@kernel
+def madnis_multi_channel_variance(vars: F[c], abs_means: F[c]) -> dict(loss=F):
+    std_sum, abs_mean_sum = fold(
+        c,
+        lambda i, s, a: (s + sqrt(vars[i] + 1e-15), a + abs_means[i]),
+        0.0,
+        0.0,
+    )
+    std_sum_norm = std_sum / stop_gradient(abs_mean_sum)
+    return std_sum_norm * std_sum_norm

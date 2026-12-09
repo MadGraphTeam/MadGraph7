@@ -17,6 +17,12 @@ import time
 
 import numpy as np
 
+# kernels whose backward pass is timed, besides the madnis ones
+TIMED_BACKWARD = {
+    "rqs_find_bin", "rqs_forward", "rqs_inverse", "softmax", "softmax_prior",
+    "reduce_product",
+}  # fmt: skip
+
 
 def worker(batch, repeats, kernels):
     import torch
@@ -38,7 +44,7 @@ def worker(batch, repeats, kernels):
         kdef = REGISTRY[kernel]
         args = make_inputs(kernel, batch)
         inputs = [batch_minor(args[n], t.single) for n, t in kdef.inputs]
-        runtime = ms.FunctionRuntime(madspace_function(kernel), context)
+        runtime = ms.FunctionRuntime(madspace_function(kernel, args), context)
         runtime.call(inputs)
         times = []
         for _ in range(repeats):
@@ -46,15 +52,16 @@ def worker(batch, repeats, kernels):
             runtime.call(inputs)
             times.append(time.perf_counter() - t0)
         results[kernel] = float(np.median(times)) / batch * 1e9
-        if kernel.startswith("madnis_"):
-            module = FunctionModule(madspace_function(kernel), context)
+        if kernel.startswith("madnis_") or kernel in TIMED_BACKWARD:
+            module = FunctionModule(madspace_function(kernel, args), context)
             grad_inputs = [x.clone().requires_grad_(True) for x in inputs]
-            out_grad = torch.ones(batch, dtype=torch.float64)
             times = []
             for i in range(repeats + 1):
-                out = module(*grad_inputs)
+                outs = module(*grad_inputs)
+                outs = outs if isinstance(outs, (tuple, list)) else (outs,)
+                grads = [torch.ones_like(o) for o in outs]
                 t0 = time.perf_counter()
-                out.backward(out_grad)
+                torch.autograd.backward(outs, grads)
                 if i:
                     times.append(time.perf_counter() - t0)
             results[f"{kernel}:backward"] = float(np.median(times)) / batch * 1e9

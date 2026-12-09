@@ -15,6 +15,45 @@ EPS2 = 1e-24
 SMALLEST_NORMAL = 2.2250738585072014e-308
 
 
+class Dim:
+    """A dimension whose size is known at run time, `scale * name + offset`.
+    Dim("b") + 1 is the size b + 1; the generated code reads b from the
+    arguments."""
+
+    def __init__(self, name, scale=1, offset=0):
+        self.name, self.scale, self.offset = name, scale, offset
+
+    def __add__(self, k):
+        return Dim(self.name, self.scale, self.offset + k)
+
+    def __sub__(self, k):
+        return Dim(self.name, self.scale, self.offset - k)
+
+    def __rmul__(self, k):
+        return Dim(self.name, self.scale * k, self.offset * k)
+
+    def _key(self):
+        return (self.name, self.scale, self.offset)
+
+    def __eq__(self, other):
+        return isinstance(other, Dim) and self._key() == other._key()
+
+    def __hash__(self):
+        return hash(self._key())
+
+    def __repr__(self):
+        scale = "" if self.scale == 1 else str(self.scale)
+        offset = f"{self.offset:+d}" if self.offset else ""
+        return f"{scale}{self.name}{offset}"
+
+    def value(self):
+        """The size as an integer value in the kernel."""
+        n = emit("size", attr=self.name, dtype="i")
+        if self.scale != 1:
+            n = n * self.scale
+        return n + self.offset if self.offset else n
+
+
 class ArgType:
     """Argument annotation: dtype ("f" or "i"), per-event shape, whether the
     argument is single (one value for the whole batch, no batch dimension) and
@@ -23,7 +62,8 @@ class ArgType:
     F is a float per event, F[4] a four-vector, FS a single float, I an int.
     F[..., 4] is a four-vector for every entry of the extra dimensions, F[...]
     a float for each; the kernel body sees one entry, the generated code loops
-    over the extra dimensions."""
+    over the extra dimensions. F[n, 4] with n = Dim("n") has n four-vectors,
+    a number known at run time; the body indexes it with loop indices."""
 
     def __init__(self, dtype, shape=(), single=False, ellipsis=False):
         self.dtype, self.shape, self.single = dtype, tuple(shape), single
@@ -50,6 +90,11 @@ class ArgType:
     @property
     def size(self):
         return math.prod(self.shape)
+
+    @property
+    def static(self):
+        """Whether every per-event dimension has a fixed size."""
+        return all(isinstance(d, int) for d in self.shape)
 
     def __repr__(self):
         name = {"f": "F", "i": "I"}[self.dtype] + ("S" if self.single else "")
@@ -107,6 +152,11 @@ max = _binary("max", lambda a, b: a if a > b else b)
 min = _binary("min", lambda a, b: a if a < b else b)
 
 
+def itof(x):
+    """An integer as a float."""
+    return emit("itof", x) if is_node(x) else float(x)
+
+
 def where(cond, a, b):
     """Elementwise select, the only per-event branch."""
     if not is_node(cond):
@@ -154,8 +204,8 @@ class KernelDef:
         return self._trace
 
     def backward(self, fn):
-        """Register a hand-written backward kernel instead of the generated one.
-        `fn(*stored_args, *output_grads)` returns the input grads (None for none)."""
+        """Register a hand-written backward kernel instead of the generated one,
+        see trace_backward."""
         self.backward_fn = fn
         return fn
 
@@ -198,6 +248,15 @@ class Trace:
         self.graph, self.out_nodes = graph, out_nodes
 
     @property
+    def effects(self):
+        """Loops that store outputs, and stores at run-time indices."""
+        return self.graph.effects
+
+    @property
+    def roots(self):
+        return list(self.out_nodes.values()) + self.effects
+
+    @property
     def nodes(self):
         return self.graph.nodes
 
@@ -207,22 +266,182 @@ class Trace:
         return any(t.ellipsis for _, t in self.inputs + self.outputs)
 
 
+def index_spec(prefix, first_arg=0):
+    """Index of a load or store: ints, and ("a", j) for an index that is the
+    value args[j] of the node. Returns (spec, dynamic index values)."""
+    spec, dyn = [], []
+    for i in prefix:
+        if is_node(i):
+            if i.dtype != "i":
+                raise TypeError("an index must be an integer")
+            spec.append(("a", first_arg + len(dyn)))
+            dyn.append(i)
+        else:
+            spec.append(int(i))
+    return tuple(spec), dyn
+
+
+class ArrayProxy:
+    """An argument dimension of run-time size, indexed by integer values."""
+
+    def __init__(self, name, arg_type, prefix):
+        self.name, self.arg_type, self.prefix = name, arg_type, prefix
+        self.dim = arg_type.shape[len(prefix)]
+
+    def __getitem__(self, i):
+        return make_proxy(self.name, self.arg_type, self.prefix + (i,))
+
+    @property
+    def size(self):
+        return self.dim.value()
+
+    def __iter__(self):
+        raise TypeError("loop over a run-time dimension with scan, fold or generate")
+
+
 def make_proxy(name, arg_type, prefix=()):
-    """Nested lists of load nodes for one argument."""
+    """Nested lists of load nodes for one argument, ArrayProxy for a dimension of
+    run-time size."""
     shape = arg_type.shape[len(prefix) :]
     if not shape:
-        return emit(
-            "load", attr=(name, prefix), dtype=arg_type.dtype if arg_type else "f"
-        )
+        spec, dyn = index_spec(prefix)
+        return emit("load", *dyn, attr=(name, spec), dtype=arg_type.dtype)
+    if isinstance(shape[0], Dim):
+        return ArrayProxy(name, arg_type, prefix)
     return [make_proxy(name, arg_type, prefix + (i,)) for i in range(shape[0])]
 
 
+class Body:
+    """Loop body of a scan node: its graph, the index and carry params, the new
+    carries and whether the loop runs backwards."""
+
+    def __init__(self, graph, index, carries, new_carries, reverse):
+        self.graph, self.index, self.carries = graph, index, carries
+        self.new_carries, self.reverse = new_carries, reverse
+
+    @property
+    def free(self):
+        """Params of the outer values used, in the order of the scan arguments."""
+        return [param for _, param in self.graph.free.values()]
+
+
+class Seq:
+    """The elements produced by a loop, one per index: nested lists of nodes of
+    the loop body. Returned as a kernel output, the loop stores them there;
+    indexed in a later loop, the loop stores them in a buffer."""
+
+    def __init__(self, scan_node, elem, dim):
+        self.scan_node, self.elem, self.dim = scan_node, elem, dim
+        self.buffer = None
+
+    def __getitem__(self, i):
+        body = self.scan_node.attr
+        if self.buffer is None:
+            root = self.scan_node.graph
+            while root.parent is not None:
+                root = root.parent
+            self.buffer = f"s{getattr(root, 'n_buffers', 0)}"
+            root.n_buffers = getattr(root, "n_buffers", 0) + 1
+            leaves = []
+
+            def flat(v):
+                if isinstance(v, list):
+                    for x in v:
+                        flat(x)
+                else:
+                    leaves.append(v)
+
+            flat(self.elem)
+            with ir.tracing(body.graph):
+                for k, leaf in enumerate(leaves):
+                    attr = (self.buffer, k)
+                    emit("tape_store", leaf, body.index, attr=attr, dtype="v")
+            ir.add_effect(self.scan_node.graph, self.scan_node)
+        counter = iter(range(1 << 30))
+
+        def load(v):
+            if isinstance(v, list):
+                return [load(x) for x in v]
+            return emit(
+                "tape_load", i, attr=(self.buffer, next(counter)), dtype=v.dtype
+            )
+
+        return load(self.elem)
+
+
+def _lift_tree(value):
+    if isinstance(value, (list, tuple)):
+        return [_lift_tree(v) for v in value]
+    return ir.capture(ir.current_graph(), ir._lift(value))
+
+
+def scan(count, fn, init=(), reverse=False):
+    """Loop i over range(count), a Dim, int or integer value: fn(i, *carry)
+    returns (new carry tuple, element), the element nested lists of values or
+    None. Returns (final carry tuple, Seq of the elements or None)."""
+    dim = count if isinstance(count, Dim) else None
+    if dim is not None:
+        count = dim.value()
+    elif not is_node(count):
+        count = ir.const(count, "i")
+    inits = [ir._lift(x) for x in init]
+    outer = ir.current_graph()
+    body = ir.Graph(parent=outer)
+    with ir.tracing(body):
+        index = emit("index", dtype="i")
+        carries = [
+            body.add(ir.Node("param", (), x.dtype, ("carry", k)))
+            for k, x in enumerate(inits)
+        ]
+        new_carry, elem = fn(index, *carries)
+        new_carry = _lift_tree(list(new_carry))
+        if len(new_carry) != len(inits):
+            raise ValueError("the loop body changes the number of carried values")
+        for k, (old, new) in enumerate(zip(inits, new_carry)):
+            if old.dtype != new.dtype:
+                raise TypeError(f"carry {k}: {old.dtype} becomes {new.dtype}")
+        elem = None if elem is None else _lift_tree(elem)
+    info = Body(body, index, carries, new_carry, reverse)
+    free = [outer_node for outer_node, _ in body.free.values()]
+    node = emit("scan", count, *inits, *free, attr=info, dtype="t")
+    final = tuple(
+        emit("proj", node, attr=k, dtype=x.dtype) for k, x in enumerate(inits)
+    )
+    return final, (None if elem is None else Seq(node, elem, dim))
+
+
+def fold(count, fn, *init):
+    """Loop with carried values only: fn(i, *carry) returns the new carry, a
+    tuple or a single value; returns the final carry the same way."""
+
+    def body(i, *carry):
+        new = fn(i, *carry)
+        return (new if isinstance(new, tuple) else (new,)), None
+
+    final, _ = scan(count, body, init)
+    return final if len(init) != 1 else final[0]
+
+
+def generate(count, fn):
+    """The values fn(i) for i in range(count), to be returned as an output."""
+    _, seq = scan(count, lambda i: ((), fn(i)))
+    return seq
+
+
 def flatten_value(value, arg_type, name):
-    """(index, node) pairs of a returned nested list, checked against its type."""
-    out = []
+    """(index, node) pairs of a returned nested list, checked against its type,
+    and (index prefix, Seq) for the parts produced by loops."""
+    out, seqs = [], []
 
     def rec(v, prefix):
         depth = len(prefix)
+        if depth < len(arg_type.shape) and isinstance(arg_type.shape[depth], Dim):
+            if not isinstance(v, Seq):
+                raise TypeError(f"output {name}: dimension {depth} needs a loop")
+            if v.dim is not None and v.dim != arg_type.shape[depth]:
+                raise ValueError(f"output {name}: loop over {v.dim}, not {arg_type}")
+            seqs.append((prefix, v))
+            return
         if depth == len(arg_type.shape):
             if isinstance(v, (list, tuple)):
                 raise ValueError(f"output {name}: too many dimensions")
@@ -240,7 +459,31 @@ def flatten_value(value, arg_type, name):
             rec(x, prefix + (i,))
 
     rec(value, ())
-    return out
+    return out, seqs
+
+
+def _store_seq(name, arg_type, prefix, seq, mode="set"):
+    """Stores of the loop elements into the output, in the loop body."""
+    body = seq.scan_node.attr
+    rest = arg_type.shape[len(prefix) + 1 :]
+
+    def rec(v, tail):
+        if len(tail) == len(rest):
+            if isinstance(v, (list, tuple)):
+                raise ValueError(f"output {name}: too many dimensions")
+            spec, dyn = index_spec(prefix + (body.index,) + tail, first_arg=1)
+            emit("store", v, *dyn, attr=(name, spec, mode), dtype="v")
+            return
+        if isinstance(rest[len(tail)], Dim):
+            raise TypeError(f"output {name}: only one run-time dimension")
+        if len(v) != rest[len(tail)]:
+            raise ValueError(f"output {name}: wrong element size")
+        for i, x in enumerate(v):
+            rec(x, tail + (i,))
+
+    with ir.tracing(body.graph):
+        rec(seq.elem, ())
+    ir.add_effect(seq.scan_node.graph, seq.scan_node)
 
 
 def trace(kdef):
@@ -258,6 +501,45 @@ def trace(kdef):
             values = [result]
         out_nodes = {}
         for (oname, otype), value in builtins.zip(kdef.outputs, values):
-            for idx, node in flatten_value(value, otype, oname):
+            pairs, seqs = flatten_value(value, otype, oname)
+            for idx, node in pairs:
                 out_nodes[(oname, idx)] = node
+            for prefix, seq in seqs:
+                _store_seq(oname, otype, prefix, seq)
     return Trace(kdef.name, kdef.inputs, kdef.outputs, graph, out_nodes)
+
+
+def trace_backward(kdef, stored_inputs, stored_outputs):
+    """Trace of the hand-written backward kernel of kdef, with the arguments of
+    the generated ones (see autodiff.backward). fn gets the stored inputs and
+    outputs and the output grads it names as parameters (`<output>_grad`) and
+    returns the input gradients, None for none."""
+    in_types, out_types = dict(kdef.inputs), dict(kdef.outputs)
+    bw_inputs = [(n, in_types[n]) for n in stored_inputs]
+    bw_inputs += [(n, out_types[n]) for n in stored_outputs]
+    bw_inputs += [(f"{n}_grad", t) for n, t in kdef.outputs if t.dtype == "f"]
+    bw_outputs = [(f"{n}_grad", t) for n, t in kdef.inputs if t.dtype == "f"]
+    graph = ir.Graph()
+    with ir.tracing(graph):
+        proxies = {n: make_proxy(n, t) for n, t in bw_inputs}
+        params = inspect.signature(kdef.backward_fn).parameters
+        missing = [p for p in params if p not in proxies]
+        if missing:
+            raise ValueError(f"{kdef.name}: backward needs {missing}, not stored")
+        result = kdef.backward_fn(*[proxies[p] for p in params])
+        if isinstance(result, dict):
+            values = [result.get(n[: -len("_grad")]) for n, _ in bw_outputs]
+        elif isinstance(result, tuple):
+            values = list(result)
+        else:
+            values = [result]
+        out_nodes = {}
+        for (oname, otype), value in builtins.zip(bw_outputs, values):
+            if value is None:
+                continue
+            pairs, seqs = flatten_value(value, otype, oname)
+            for idx, node in pairs:
+                out_nodes[(oname, idx)] = node
+            for prefix, seq in seqs:
+                _store_seq(oname, otype, prefix, seq, mode="add")
+    return Trace(f"{kdef.name}_backward", bw_inputs, bw_outputs, graph, out_nodes)

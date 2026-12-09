@@ -37,7 +37,11 @@ def batch_minor_extra_last(a):
 
 
 LAYOUTS = {"c": row_major, "f": batch_minor, "x": batch_minor_extra_last}
-DIFFERENTIABLE_MATH = {"add", "sub", "div", "sqrt", "square", "log", "pow"}
+# kernels whose backward pass is compared, besides the madnis ones
+DIFFERENTIABLE = {
+    "add", "sub", "div", "sqrt", "square", "log", "pow", "rqs_find_bin",
+    "rqs_forward", "rqs_inverse", "softmax", "softmax_prior", "reduce_product",
+}  # fmt: skip
 
 results = {}
 for kernel in KERNELS:
@@ -50,16 +54,26 @@ for kernel in KERNELS:
     else:
         for name, value in run_madspace(kernel, args).items():
             results[f"{kernel}:{name}"] = value
-    if not kernel.startswith("madnis_") and kernel not in DIFFERENTIABLE_MATH:
+    if not kernel.startswith("madnis_") and kernel not in DIFFERENTIABLE:
         continue
-    module = FunctionModule(madspace_function(kernel), ms.Context(ms.cpu_device(), 1))
+    if kernel == "rqs_find_bin":
+        # for an input clamped to 1 the hand-written backward adds the gradient
+        # of cumwidth to the last bin too, which cumwidth does not depend on
+        args = dict(args, input=np.clip(args["input"], 0.0, 0.999))
+    module = FunctionModule(
+        madspace_function(kernel, args), ms.Context(ms.cpu_device(), 1)
+    )
     inputs = [
         torch.tensor(args[name], requires_grad=True)
         for name, _ in REGISTRY[kernel].inputs
     ]
-    out = module(*inputs)
-    grad = torch.linspace(-1.0, 2.0, out.numel(), dtype=torch.float64)
-    out.backward(grad.reshape(out.shape))
+    outs = module(*inputs)
+    outs = outs if isinstance(outs, (tuple, list)) else (outs,)
+    loss = 0.0
+    for k, out in enumerate(outs):
+        grad = torch.linspace(-1.0, 2.0 + k, out.numel(), dtype=torch.float64)
+        loss = loss + (out * grad.reshape(out.shape)).sum()
+    loss.backward()
     for (name, _), tensor in zip(REGISTRY[kernel].inputs, inputs):
         if tensor.grad is not None:
             results[f"{kernel}:{name}_grad"] = tensor.grad.numpy()

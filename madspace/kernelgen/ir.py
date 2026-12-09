@@ -4,6 +4,10 @@ A kernel is a Python function over proxy values. Calling it records every
 operation into a `Graph` of SSA `Node`s, so Python acts as the metaprogramming
 layer: helper functions are inlined and loops over Python ints are unrolled.
 Values that differ per event can not steer Python control flow, use `where`.
+
+Loops over a size known only at run time are `scan` nodes: their body is a
+nested Graph with the loop index, the carried values and the outer values it
+uses (free values) as `param` nodes, see dsl.scan.
 """
 
 import math
@@ -17,7 +21,14 @@ MATH_FUNCS = {
     "log1p": 1, "fabs": 1, "erf": 1, "atan2": 2, "pow": 2, "max": 2, "min": 2,
 }  # fmt: skip
 # ops that also take integers; an int and a float never mix
-INT_OPS = {"add", "sub", "neg", "lt", "le", "eq", "ne", "where", "const", "load"}
+INT_OPS = {"add", "sub", "mul", "neg", "lt", "le", "eq", "ne", "where", "const", "load"}
+# ops without a type check: loops, run-time sizes, stores and conversions
+STRUCTURAL = {
+    "size", "index", "param", "scan", "proj", "store", "tape_store", "tape_add", "tape_load",
+    "itof",
+}  # fmt: skip
+# ops with a side effect, never merged or removed as unused
+EFFECTS = {"store", "tape_store", "tape_add"}
 # not max and min: a > b ? a : b depends on the order for NaN and signed zeros
 COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 
@@ -25,7 +36,7 @@ COMMUTATIVE = {"add", "mul", "eq", "ne", "and", "or"}
 class Node:
     """One SSA value. `dtype` is "f" (float), "i" (int) or "b" (bool)."""
 
-    __slots__ = ("op", "args", "dtype", "attr", "id")
+    __slots__ = ("op", "args", "dtype", "attr", "id", "graph")
 
     def __init__(self, op, args, dtype, attr):
         self.op, self.args, self.dtype, self.attr = op, args, dtype, attr
@@ -105,9 +116,52 @@ class Node:
 
 
 class Graph:
-    def __init__(self):
+    """Nodes in creation order, which is a topological order. A loop body has
+    the enclosing graph as parent; `free` maps the id of an outer node it uses to
+    (outer node, param node), `effects` are its stores and loops with stores."""
+
+    def __init__(self, parent=None):
         self.nodes = []
         self._cse = {}
+        self.parent = parent
+        self.free = {}
+        self.effects = []
+
+    def add(self, node):
+        node.id = len(self.nodes)
+        node.graph = self
+        self.nodes.append(node)
+        return node
+
+
+def add_effect(graph, node):
+    """Adds a node to the effects of its graph once (by identity: == on nodes
+    builds a comparison)."""
+    if not any(x is node for x in graph.effects):
+        graph.effects.append(node)
+
+
+def drop_effect(graph, node):
+    graph.effects[:] = [x for x in graph.effects if x is not node]
+
+
+def has_effect(graph, node):
+    return any(x is node for x in graph.effects)
+
+
+def capture(graph, node):
+    """`node` as seen from `graph`: itself, or a param for a node of an
+    enclosing graph."""
+    if node.graph is graph:
+        return node
+    if graph.parent is None:
+        raise ValueError(f"{node} belongs to another kernel")
+    outer = capture(graph.parent, node)
+    entry = graph.free.get(outer.id)
+    if entry is None:
+        param = graph.add(Node("param", (), outer.dtype, ("free", len(graph.free))))
+        entry = graph.free[outer.id] = (outer, param)
+    return entry[1]
 
 
 _graphs = []
@@ -170,16 +224,25 @@ def emit(op, *args, attr=None, dtype=None):
     values = args[1:] if op == "where" else args
     int_context = any(isinstance(a, Node) and a.dtype == "i" for a in values)
     args = tuple(
-        _lift(a, int_context and (op != "where" or k > 0)) for k, a in enumerate(args)
+        capture(graph, _lift(a, int_context and (op != "where" or k > 0)))
+        for k, a in enumerate(args)
     )
-    _check_types(op, args)
+    if op not in STRUCTURAL:
+        _check_types(op, args)
     if dtype is None:
         if op in BOOL_OPS:
             dtype = "b"
+        elif op == "itof":
+            dtype = "f"
         elif op == "where":
             dtype = args[1].dtype
         else:
             dtype = args[0].dtype if args else "f"
+    if op in EFFECTS or op in ("scan", "param", "index"):
+        node = graph.add(Node(op, args, dtype, attr))
+        if op in EFFECTS:
+            graph.effects.append(node)
+        return node
     folded = _simplify(op, args, attr)
     if folded is not None:
         return folded
@@ -190,9 +253,7 @@ def emit(op, *args, attr=None, dtype=None):
     key = (op, key_args, attr, dtype)
     node = graph._cse.get(key)
     if node is None:
-        node = Node(op, args, dtype, attr)
-        node.id = len(graph.nodes)
-        graph.nodes.append(node)
+        node = graph.add(Node(op, args, dtype, attr))
         graph._cse[key] = node
     return node
 
@@ -212,7 +273,8 @@ def _simplify(op, args, attr):
             value = _FOLD[op](*[a.attr for a in args])
         except (ValueError, ZeroDivisionError, OverflowError):
             return None
-        return const(value, "b" if op in BOOL_OPS else args[0].dtype)
+        dtype = "b" if op in BOOL_OPS else "f" if op == "itof" else args[0].dtype
+        return const(value, dtype)
     if op == "mul":
         if _is_const(args[1], 1.0):
             return args[0]
@@ -248,6 +310,7 @@ _FOLD = {
     "mul": lambda a, b: a * b,
     "div": lambda a, b: a / b,
     "neg": lambda a: -a,
+    "itof": float,
     "lt": lambda a, b: a < b,
     "le": lambda a, b: a <= b,
     "eq": lambda a, b: a == b,
@@ -269,7 +332,7 @@ _FOLD = {
 
 
 def topo_live(roots):
-    """Ids of all nodes the roots depend on."""
+    """Ids of all nodes of one graph the roots depend on."""
     live, stack = set(), list(roots)
     while stack:
         n = stack.pop()

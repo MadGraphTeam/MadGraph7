@@ -23,7 +23,7 @@ from kernelgen_cases import (
     REGISTRY,
     autodiff,
     backend_numpy,
-    batched_shape,
+    dsl,
     make_inputs,
     run_madspace,
     run_np,
@@ -33,7 +33,10 @@ HERE = Path(__file__).resolve().parent
 
 # hand-written backward kernels treat these inputs as constants
 STOPPED = {"madnis_softclip": {"q", "norm", "threshold"},
-           "madnis_single_channel_variance": {"abs_mean"}}  # fmt: skip
+           "madnis_single_channel_variance": {"abs_mean"},
+           "madnis_multi_channel_variance": {"abs_means"}}  # fmt: skip
+# loops in loops have no generated gradients yet (not differentiable in madspace)
+NESTED = {"reduce_sum_vector"}
 # gradients that are NaN at the test points: the ETmin cuts take sqrt of the
 # transverse momentum of pa + pb, zero for beams along z
 SINGULAR = {
@@ -56,6 +59,10 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
         scale = finite.max(0, keepdims=True)
         rebuilt = name in ("m1", "m2") and "inverse" in kernel
         tol = np.sqrt(rtol) if rebuilt or kernel == "obs_mass" else rtol
+        if kernel.startswith("softmax") and name.endswith("_grad"):
+            # output * (grad - sum) cancels to ~1e-4 of its terms, which are
+            # ~1: rounding of the terms, fused or not, relative to the result
+            tol = rtol * 1e4
         bad = ~((np.abs(r2 - x2) <= tol * scale) | (np.isnan(r2) & np.isnan(x2)))
         assert not bad.any(), (
             f"{kernel}.{name}: {bad.sum()} values differ, e.g. "
@@ -132,7 +139,7 @@ def _fd_check(kernel, n=1000, h_rel=1e-7):
         # relative to the largest component of the event, so that small values
         # (1 - x of a lepton beam) get a step that keeps their sign
         h = h_rel * np.maximum(np.abs(a).reshape(n, -1).max(1), 1e-30)
-        for idx in np.ndindex(*t.shape) if t.shape else [()]:
+        for idx in np.ndindex(*np.shape(a)[1:]):
             sel = (slice(None),) + idx
             up = {k: v.copy() for k, v in args.items()}
             down = {k: v.copy() for k, v in args.items()}
@@ -158,35 +165,64 @@ def _fd_check(kernel, n=1000, h_rel=1e-7):
 
 @pytest.mark.parametrize("kernel", KERNELS)
 def test_backward_matches_finite_differences(kernel):
+    if kernel in NESTED:
+        pytest.skip("gradients of nested loops")
     _fd_check(kernel)
+
+
+def _backward_traces(nograd_singles=False):
+    """Forward and backward traces: generated backward kernels (all inputs
+    stored) and the hand-written ones (all inputs and outputs stored)."""
+    traces = {}
+    for kernel in KERNELS:
+        kdef = REGISTRY[kernel]
+        trace = kdef.trace()
+        traces[kernel] = (trace, False)
+        if kernel not in NESTED:
+            singles = [n for n, t in trace.inputs if t.single] if nograd_singles else ()
+            bw = autodiff.backward(trace, nograd=singles)
+            traces[f"{kernel}_backward"] = (bw, True)
+        if kdef.backward_fn is not None:
+            bw = dsl.trace_backward(
+                kdef, [n for n, _ in kdef.inputs], [n for n, _ in kdef.outputs]
+            )
+            traces[f"{kernel}_manual"] = (bw, True)
+    return traces
+
+
+def _backward_args(kernel, trace, args, rng):
+    """Arguments of a backward kernel: the inputs, forward outputs and random
+    output gradients, and random start values of the input gradients."""
+    out = run_np(kernel, args)
+    bw_args = {**args, **out}
+    for name, _ in trace.inputs:
+        if name.endswith("_grad"):
+            bw_args[name] = rng.normal(size=np.shape(out[name[: -len("_grad")]]))
+    start = {
+        name: rng.normal(size=np.shape(args[name[: -len("_grad")]]))
+        for name, _ in trace.outputs
+    }
+    return bw_args, start
 
 
 @pytest.mark.skipif(shutil.which("c++") is None, reason="needs a C++ compiler")
 def test_standalone_cpp_matches_numpy(tmp_path):
     from kernelgen import standalone
 
-    traces = {}
-    for kernel in KERNELS:
-        trace = REGISTRY[kernel].trace()
-        traces[kernel] = (trace, False)
-        traces[f"{kernel}_backward"] = (autodiff.backward(trace), True)
+    traces = _backward_traces()
     lib = standalone.Library(traces, cache_dir=tmp_path, extra_dims=len(EXTRA))
     rng = np.random.default_rng(3)
     for kernel in KERNELS:
         args = make_inputs(kernel, 500)
         assert_close(run_np(kernel, args), lib.call(kernel, args), kernel, rtol=1e-12)
-        trace, _ = traces[f"{kernel}_backward"]
-        bw_args = dict(args)
-        for name, t in trace.inputs:
-            if name.endswith("_grad"):
-                bw_args[name] = rng.normal(size=batched_shape(t, 500))
-        start = {
-            name: rng.normal(size=t.shape if t.single else batched_shape(t, 500))
-            for name, t in trace.outputs
-        }
-        ref = backend_numpy.run(trace, bw_args, accumulate=start)
-        ours = lib.call(f"{kernel}_backward", bw_args, accumulate=start)
-        assert_close(ref, ours, f"{kernel}_backward", rtol=1e-9)
+        for suffix in ("_backward", "_manual"):
+            if kernel + suffix not in traces:
+                continue
+            trace, _ = traces[kernel + suffix]
+            bw_args, start = _backward_args(kernel, trace, args, rng)
+            ref = backend_numpy.run(trace, bw_args, accumulate=start)
+            ours = lib.call(kernel + suffix, bw_args, accumulate=start)
+            assert_close(ref, ours, kernel + suffix, rtol=1e-9)
 
 
 @pytest.mark.skipif(shutil.which("c++") is None, reason="needs a C++ compiler")
@@ -198,12 +234,7 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
     of single inputs, which the runtime does not vectorize."""
     from kernelgen import standalone
 
-    traces = {}
-    for kernel in KERNELS:
-        trace = REGISTRY[kernel].trace()
-        singles = [n for n, t in trace.inputs if t.single]
-        traces[kernel] = (trace, False)
-        traces[f"{kernel}_backward"] = (autodiff.backward(trace, nograd=singles), True)
+    traces = _backward_traces(nograd_singles=True)
     try:
         exe = standalone.VectorExecutable(
             traces, target, cache_dir=tmp_path, fma=fma, extra_dims=len(EXTRA)
@@ -230,18 +261,18 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
         out, n_vector = call(kernel, args)
         assert n_vector > 0
         assert_close(run_np(kernel, args), out, kernel, rtol=1e-12)
-        trace, _ = traces[f"{kernel}_backward"]
-        if not trace.outputs:
-            continue
-        # gradients are singular at zero masses, as in the finite-difference test
-        bw_args = make_inputs(kernel, batch, massless=0.0)
-        for name, t in trace.inputs:
-            if name.endswith("_grad"):
-                bw_args[name] = rng.normal(size=batched_shape(t, batch))
-        start = {n: rng.normal(size=batched_shape(t, batch)) for n, t in trace.outputs}
-        ours, _ = call(f"{kernel}_backward", bw_args, accumulate=start)
-        # fused, a tie in max/where (equal bounds of two formulas) can round to
-        # the other branch, whose derivative differs; then only vector == scalar
-        if not fma:
-            ref = backend_numpy.run(trace, bw_args, accumulate=start)
-            assert_close(ref, ours, f"{kernel}_backward", rtol=1e-9)
+        for suffix in ("_backward", "_manual"):
+            if kernel + suffix not in traces:
+                continue
+            trace, _ = traces[kernel + suffix]
+            if not trace.outputs:
+                continue
+            # gradients are singular at zero masses, as in the finite-difference test
+            fwd_args = make_inputs(kernel, batch, massless=0.0)
+            bw_args, start = _backward_args(kernel, trace, fwd_args, rng)
+            ours, _ = call(kernel + suffix, bw_args, accumulate=start)
+            # fused, a tie in max/where (equal bounds of two formulas) can round to
+            # the other branch, whose derivative differs; then only vector == scalar
+            if not fma:
+                ref = backend_numpy.run(trace, bw_args, accumulate=start)
+                assert_close(ref, ours, kernel + suffix, rtol=1e-9)

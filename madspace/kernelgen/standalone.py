@@ -10,11 +10,13 @@ from pathlib import Path
 import numpy as np
 
 from . import backend_c
+from .backend_numpy import concrete_shape, sizes_of
 
 _PRELUDE = """
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 using me_int_t = std::int32_t; // as madspace
 struct KgArg {
     void* data;
@@ -23,6 +25,7 @@ struct KgArg {
     std::size_t stride[3];
     std::size_t estride[3];
     std::size_t extent[3];
+    std::size_t size[3];
 };
 inline double where(bool c, double a, double b) { return c ? a : b; }
 inline me_int_t where(bool c, me_int_t a, me_int_t b) { return c ? a : b; }
@@ -52,6 +55,7 @@ class KgArg(ctypes.Structure):
         ("stride", ctypes.c_size_t * 3),
         ("estride", ctypes.c_size_t * 3),
         ("extent", ctypes.c_size_t * 3),
+        ("size", ctypes.c_size_t * 3),
     ]
 
 
@@ -133,8 +137,9 @@ class Library:
             if accumulate is not None and name in accumulate:
                 outs[name] = np.array(accumulate[name], dtype=_np_dtype(t), copy=True)
             else:
+                shape = concrete_shape(t.shape, sizes_of(trace, args))
                 outs[name] = np.zeros(
-                    t.shape if t.single else (batch,) + extra + t.shape,
+                    shape if t.single else (batch,) + extra + shape,
                     dtype=_np_dtype(t),
                 )
         arrays = [
@@ -161,6 +166,8 @@ class Library:
                 inner = strides[1 + n_extra :]
             for k, s in enumerate(inner):
                 kg.stride[k] = s
+            for k, n in enumerate(arr.shape[arr.ndim - len(t.shape) :]):
+                kg.size[k] = n
         return kg_args, outs, batch, arrays
 
 
@@ -190,6 +197,7 @@ int main() {
         for (auto& s : args[i].stride) s = read_u64();
         for (auto& s : args[i].estride) s = read_u64();
         for (auto& s : args[i].extent) s = read_u64();
+        for (auto& s : args[i].size) s = read_u64();
         std::uint64_t bytes = read_u64();
         data[i].resize((bytes + 7) / 8);
         // padded to 8 bytes, as written by VectorExecutable.call
@@ -283,8 +291,9 @@ class VectorExecutable:
             elif accumulate is not None and name in accumulate:
                 arr = np.asarray(accumulate[name], dtype=dtype)
             else:
+                shape = concrete_shape(t.shape, sizes_of(trace, args))
                 arr = np.zeros(
-                    t.shape if t.single else (batch,) + extra + t.shape, dtype=dtype
+                    shape if t.single else (batch,) + extra + shape, dtype=dtype
                 )
             arrays.append((arr, t))
         head = [self.index[fname], batch, len(arrays), int(vector)]
@@ -305,9 +314,10 @@ class VectorExecutable:
             estrides = (strides[:n_extra] + [0, 0, 0])[:3]
             extents = (list(extra[:n_extra]) + [0, 0, 0])[:3]
             strides = (strides[n_extra:] + [0, 0, 0])[:3]
+            sizes = (list(arr.shape[arr.ndim - len(t.shape) :]) + [0, 0, 0])[:3]
             blob.append(
                 np.array(
-                    head + strides + estrides + extents + [flat.nbytes],
+                    head + strides + estrides + extents + sizes + [flat.nbytes],
                     dtype=np.uint64,
                 )
             )
