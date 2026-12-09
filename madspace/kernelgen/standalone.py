@@ -21,6 +21,8 @@ struct KgArg {
     std::size_t bstride;
     std::size_t vstep;
     std::size_t stride[3];
+    std::size_t estride[3];
+    std::size_t extent[3];
 };
 inline double where(bool c, double a, double b) { return c ? a : b; }
 inline double max(double a, double b) { return a > b ? a : b; }
@@ -47,17 +49,36 @@ class KgArg(ctypes.Structure):
         ("bstride", ctypes.c_size_t),
         ("vstep", ctypes.c_size_t),
         ("stride", ctypes.c_size_t * 3),
+        ("estride", ctypes.c_size_t * 3),
+        ("extent", ctypes.c_size_t * 3),
     ]
+
+
+def _extra_dims(trace, args):
+    """Extra dimensions of the ellipsis arguments, from the first batched input."""
+    if not trace.ellipsis:
+        return ()
+    for name, t in trace.inputs:
+        if not t.single and name in args:
+            shape = np.shape(args[name])
+            return tuple(shape[1 : len(shape) - len(t.shape)])
+    raise ValueError("need a batched input")
 
 
 class Library:
     """traces: {function name: (trace, accumulate)}."""
 
-    def __init__(self, traces, flags=("-O3",), cache_dir=None, fma=False):
+    def __init__(self, traces, flags=("-O3",), cache_dir=None, fma=False, extra_dims=0):
         src = [_PRELUDE]
         for fname, (trace, accumulate) in traces.items():
+            # prefixed: kernels like log or sqrt would clash with libm
             body = backend_c.emit_function(
-                trace, backend_c.SCALAR, fname, accumulate, fma=fma
+                trace,
+                backend_c.SCALAR,
+                f"kg_{fname}",
+                accumulate,
+                fma=fma,
+                extra_dims=extra_dims if trace.ellipsis else 0,
             )
             src.append('extern "C" ' + body.replace("[[maybe_unused]] static ", ""))
         source = "\n".join(src)
@@ -84,7 +105,7 @@ class Library:
         self.lib = ctypes.CDLL(str(lib_path))
         self.traces = traces
         for fname in traces:
-            fn = getattr(self.lib, fname)
+            fn = getattr(self.lib, f"kg_{fname}")
             fn.restype = ctypes.c_size_t
             fn.argtypes = [ctypes.POINTER(KgArg), ctypes.c_size_t, ctypes.c_size_t]
 
@@ -94,19 +115,22 @@ class Library:
         of those arrays."""
         trace, _ = self.traces[fname]
         kg_args, outs, batch, keep = prepared or self.prepare(fname, args, accumulate)
-        getattr(self.lib, fname)(kg_args, 0, batch)
+        getattr(self.lib, f"kg_{fname}")(kg_args, 0, batch)
         return outs
 
     def prepare(self, fname, args, accumulate=None):
         trace, _ = self.traces[fname]
         types = dict(trace.inputs)
         batch = max(len(args[n]) for n, t in trace.inputs if not t.single and n in args)
+        extra = _extra_dims(trace, args)
         outs = {}
         for name, t in trace.outputs:
             if accumulate is not None and name in accumulate:
                 outs[name] = np.array(accumulate[name], dtype=np.float64, copy=True)
             else:
-                outs[name] = np.zeros(t.shape if t.single else (batch,) + t.shape)
+                outs[name] = np.zeros(
+                    t.shape if t.single else (batch,) + extra + t.shape
+                )
         arrays = [
             np.ascontiguousarray(args[n], dtype=np.float64) if n in args else None
             for n, _ in trace.inputs
@@ -124,7 +148,11 @@ class Library:
                 inner = strides
             else:
                 kg.bstride = strides[0] if arr.shape[0] > 1 else 0
-                inner = strides[1:]
+                n_extra = len(extra) if t.ellipsis else 0
+                for j in range(n_extra):
+                    kg.estride[j] = strides[1 + j]
+                    kg.extent[j] = extra[j]
+                inner = strides[1 + n_extra :]
             for k, s in enumerate(inner):
                 kg.stride[k] = s
         return kg_args, outs, batch, arrays
@@ -154,6 +182,8 @@ int main() {
         args[i].bstride = read_u64();
         args[i].vstep = read_u64();
         for (auto& s : args[i].stride) s = read_u64();
+        for (auto& s : args[i].estride) s = read_u64();
+        for (auto& s : args[i].extent) s = read_u64();
         data[i].resize(read_u64());
         if (std::fread(data[i].data(), 8, data[i].size(), stdin) != data[i].size()) {
             return 1;
@@ -187,7 +217,9 @@ class VectorExecutable:
 
     traces: {function name: (trace, accumulate)}."""
 
-    def __init__(self, traces, target, flags=("-O2",), cache_dir=None, fma=False):
+    def __init__(
+        self, traces, target, flags=("-O2",), cache_dir=None, fma=False, extra_dims=0
+    ):
         vec = {t.name: t for _, t in backend_c.VECTOR_TARGETS}[target]
         header = Path(__file__).resolve().parent.parent / "src" / "cpu"
         src = [_PRELUDE, "#include <cstdlib>", _ENTRY]
@@ -195,13 +227,21 @@ class VectorExecutable:
         src.append("using namespace madspace::cpu;")
         names = list(traces)
         for fname, (trace, accumulate) in traces.items():
+            extra = extra_dims if trace.ellipsis else 0
             src.append(
                 backend_c.emit_function(
-                    trace, backend_c.SCALAR, fname, accumulate, fma=fma
+                    trace,
+                    backend_c.SCALAR,
+                    fname,
+                    accumulate,
+                    fma=fma,
+                    extra_dims=extra,
                 )
             )
             src.append(
-                backend_c.emit_function(trace, vec, f"{fname}_vec", accumulate, fma=fma)
+                backend_c.emit_function(
+                    trace, vec, f"{fname}_vec", accumulate, fma=fma, extra_dims=extra
+                )
             )
         table = ", ".join(f"{{{n}_vec, {n}}}" for n in names)
         src.append(f"static const KgEntry kg_table[] = {{{table}}};")
@@ -226,6 +266,7 @@ class VectorExecutable:
         vector function processed. Without vector, all go to the scalar one."""
         trace, _ = self.traces[fname]
         batch = max(len(args[n]) for n, t in trace.inputs if not t.single and n in args)
+        extra = _extra_dims(trace, args)
         arrays = []
         for name, t in trace.inputs + trace.outputs:
             if name in args:
@@ -233,26 +274,31 @@ class VectorExecutable:
             elif accumulate is not None and name in accumulate:
                 arr = np.asarray(accumulate[name], dtype=np.float64)
             else:
-                arr = np.zeros(t.shape if t.single else (batch,) + t.shape)
+                arr = np.zeros(t.shape if t.single else (batch,) + extra + t.shape)
             arrays.append((arr, t))
         head = [self.index[fname], batch, len(arrays), int(vector)]
         blob = [np.array(head, dtype=np.uint64)]
         layouts = []
         for arr, t in arrays:
+            n_extra = len(extra) if t.ellipsis and not t.single else 0
             if t.single:
                 flat = np.ascontiguousarray(arr).ravel()
                 strides = [s // 8 for s in np.ascontiguousarray(arr).strides]
                 head = [0, 0]
             else:
                 # batch-minor: batch stride 1, as madspace tensors
-                flat = np.ascontiguousarray(np.moveaxis(arr, 0, -1)).ravel()
-                inner = list(arr.shape[1:])
-                strides = [
-                    batch * int(np.prod(inner[k + 1 :])) for k in range(len(inner))
-                ]
+                moved = np.ascontiguousarray(np.moveaxis(arr, 0, -1))
+                flat = moved.ravel()
+                strides = [s // 8 for s in moved.strides[:-1]]
                 head = [1, 1]
-            strides = (strides + [0, 0, 0])[:3]
-            blob.append(np.array(head + strides + [flat.size], dtype=np.uint64))
+            estrides = (strides[:n_extra] + [0, 0, 0])[:3]
+            extents = (list(extra[:n_extra]) + [0, 0, 0])[:3]
+            strides = (strides[n_extra:] + [0, 0, 0])[:3]
+            blob.append(
+                np.array(
+                    head + strides + estrides + extents + [flat.size], dtype=np.uint64
+                )
+            )
             blob.append(flat)
             layouts.append((arr.shape, t.single))
         data = b"".join(x.tobytes() for x in blob)

@@ -203,6 +203,7 @@ class _Emitter:
     def __init__(self, trace, target, accumulate, hoist=True, fma=False):
         self.trace, self.target, self.accumulate = trace, target, accumulate
         self.hoist, self.fma = hoist, fma
+        self.extra_dims = 0
         args = [(n, t, False) for n, t in trace.inputs]
         args += [(n, t, True) for n, t in trace.outputs]
         self.args = args
@@ -210,7 +211,11 @@ class _Emitter:
         self.arg_types = {n: t for n, t, _ in args}
 
     def offset(self, name, idx):
-        terms = [f"{i} * a{self.arg_index[name]}_s{k}" for k, i in enumerate(idx) if i]
+        a = self.arg_index[name]
+        terms = [f"{i} * a{a}_s{k}" for k, i in enumerate(idx) if i]
+        atype = self.arg_types[name]
+        if atype.ellipsis and not atype.single:
+            terms = [f"e{j} * a{a}_e{j}" for j in range(self.extra_dims)] + terms
         return " + ".join(terms) if terms else "0"
 
     def address(self, name, idx):
@@ -361,6 +366,19 @@ class _Emitter:
                 lines.append(
                     f"{ind}const std::size_t a{i}_s{k} = {src}[{i}].stride[{k}];"
                 )
+            if atype.ellipsis and not atype.single:
+                for j in range(self.extra_dims):
+                    lines.append(
+                        f"{ind}const std::size_t a{i}_e{j} = {src}[{i}].estride[{j}];"
+                    )
+        if self.extra_dims:
+            # the extra dimensions are the same for every batched argument
+            ref = next(self.arg_index[n] for n, a, _ in self.args if not a.single)
+            src = "args.args" if t.cuda else "args"
+            for j in range(self.extra_dims):
+                lines.append(
+                    f"{ind}const std::size_t n_e{j} = {src}[{ref}].extent[{j}];"
+                )
 
         self.fused = (
             self.find_fused(nodes, trace.out_nodes.values()) if self.fma else {}
@@ -400,26 +418,52 @@ class _Emitter:
             else:
                 stores.append(f"{addr} {'+=' if self.accumulate else '='} {value};")
 
+        # loops over the extra dimensions, outside the batch loop so that it
+        # runs over contiguous entries
+        depth = 1
+        extra_open = []
+        for j in range(self.extra_dims):
+            extra_open.append(
+                ind * depth + f"for (std::size_t e{j} = 0; e{j} < n_e{j}; ++e{j}) {{"
+            )
+            depth += 1
+        extra_close = [ind * (depth - 1 - j) + "}" for j in range(self.extra_dims)]
+        inner = ind * depth
+
         if t.cuda:
             lines.append(
                 f"{ind}std::size_t b = begin + blockIdx.x * blockDim.x + threadIdx.x;"
             )
             lines.append(f"{ind}if (b >= end) return;")
-            lines += [ind + s for s in body + stores]
+            lines += extra_open
+            lines += [inner + s for s in body + stores]
+            lines += extra_close
             lines.append("}")
             return "\n".join(lines)
         step = str(t.lanes) if t.lanes else f"{t.ftype}::lanes" if t.vector else "1"
         cond = f"b + {step} <= end" if t.vector else "b < end"
         lines.append(f"{ind}std::size_t b = begin;")
-        lines.append(f"{ind}for (; {cond}; b += {step}) {{")
-        lines += [ind * 2 + s for s in body + stores]
-        lines.append(f"{ind}}}")
+        lines += extra_open
+        if self.extra_dims:
+            lines.append(f"{inner}b = begin;")
+        lines.append(f"{inner}for (; {cond}; b += {step}) {{")
+        lines += [inner + ind + s for s in body + stores]
+        lines.append(f"{inner}}}")
+        lines += extra_close
         lines.append(f"{ind}return b;")
         lines.append("}")
         return "\n".join(lines)
 
 
-def emit_function(trace, target, fname, accumulate=False, hoist=True, fma=False):
+def emit_function(
+    trace, target, fname, accumulate=False, hoist=True, fma=False, extra_dims=0
+):
     """Without hoist, loop invariants are recomputed in every iteration. With fma,
-    a product used only in an addition or subtraction is fused with it."""
-    return _Emitter(trace, target, accumulate, hoist, fma).emit(fname)
+    a product used only in an addition or subtraction is fused with it. A kernel
+    with ellipsis arguments gets one function per number of extra dimensions,
+    with loops over them around the batch loop."""
+    if extra_dims and not trace.ellipsis:
+        raise ValueError(f"{trace.name}: extra dimensions without an ellipsis")
+    emitter = _Emitter(trace, target, accumulate, hoist, fma)
+    emitter.extra_dims = extra_dims
+    return emitter.emit(fname)

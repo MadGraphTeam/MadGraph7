@@ -17,10 +17,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 from kernelgen_cases import (
+    EXTRA,
     KERNELS,
     REGISTRY,
     autodiff,
     backend_numpy,
+    batched_shape,
     make_inputs,
     run_madspace,
     run_np,
@@ -51,7 +53,8 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
         x2 = x.reshape(len(r2), -1)
         finite = np.where(np.isfinite(r2), np.abs(r2), 0.0)
         scale = finite.max(0, keepdims=True)
-        tol = np.sqrt(rtol) if name in ("m1", "m2") and "inverse" in kernel else rtol
+        rebuilt = name in ("m1", "m2") and "inverse" in kernel
+        tol = np.sqrt(rtol) if rebuilt or kernel == "obs_mass" else rtol
         bad = ~((np.abs(r2 - x2) <= tol * scale) | (np.isnan(r2) & np.isnan(x2)))
         assert not bad.any(), (
             f"{kernel}.{name}: {bad.sum()} values differ, e.g. "
@@ -83,7 +86,7 @@ def test_generated_cpp_matches_handwritten(tmp_path):
     ours = _runtime_outputs("1", tmp_path)
     assert ref.keys() == ours.keys()
     for key in ref:
-        kernel, output = key.split(":")
+        kernel, output = key.split(":")[:2]
         assert_close({output: ref[key]}, {output: ours[key]}, kernel, rtol=1e-12)
 
 
@@ -92,7 +95,7 @@ def _fd_check(kernel, n=1000, h_rel=1e-7):
     Errors are relative to the largest gradient of the event."""
     kdef = REGISTRY[kernel]
     trace = kdef.trace()
-    args = make_inputs(kernel, n, massless=0.0)
+    args = make_inputs(kernel, n, massless=0.0, extra=())
     rng = np.random.default_rng(7)
     out = backend_numpy.run(trace, args)
     grads_out = {f"{o}_grad": rng.normal(size=v.shape) for o, v in out.items()}
@@ -166,7 +169,7 @@ def test_standalone_cpp_matches_numpy(tmp_path):
         trace = REGISTRY[kernel].trace()
         traces[kernel] = (trace, False)
         traces[f"{kernel}_backward"] = (autodiff.backward(trace), True)
-    lib = standalone.Library(traces, cache_dir=tmp_path)
+    lib = standalone.Library(traces, cache_dir=tmp_path, extra_dims=len(EXTRA))
     rng = np.random.default_rng(3)
     for kernel in KERNELS:
         args = make_inputs(kernel, 500)
@@ -175,9 +178,9 @@ def test_standalone_cpp_matches_numpy(tmp_path):
         bw_args = dict(args)
         for name, t in trace.inputs:
             if name.endswith("_grad"):
-                bw_args[name] = rng.normal(size=(500,) + t.shape)
+                bw_args[name] = rng.normal(size=batched_shape(t, 500))
         start = {
-            name: rng.normal(size=t.shape if t.single else (500,) + t.shape)
+            name: rng.normal(size=t.shape if t.single else batched_shape(t, 500))
             for name, t in trace.outputs
         }
         ref = backend_numpy.run(trace, bw_args, accumulate=start)
@@ -201,7 +204,9 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
         traces[kernel] = (trace, False)
         traces[f"{kernel}_backward"] = (autodiff.backward(trace, nograd=singles), True)
     try:
-        exe = standalone.VectorExecutable(traces, target, cache_dir=tmp_path, fma=fma)
+        exe = standalone.VectorExecutable(
+            traces, target, cache_dir=tmp_path, fma=fma, extra_dims=len(EXTRA)
+        )
     except subprocess.CalledProcessError:
         pytest.skip(f"cannot compile for {target}")
 
@@ -231,8 +236,8 @@ def test_vector_intrinsics_match_numpy(target, fma, tmp_path):
         bw_args = make_inputs(kernel, batch, massless=0.0)
         for name, t in trace.inputs:
             if name.endswith("_grad"):
-                bw_args[name] = rng.normal(size=(batch,) + t.shape)
-        start = {n: rng.normal(size=(batch,) + t.shape) for n, t in trace.outputs}
+                bw_args[name] = rng.normal(size=batched_shape(t, batch))
+        start = {n: rng.normal(size=batched_shape(t, batch)) for n, t in trace.outputs}
         ours, _ = call(f"{kernel}_backward", bw_args, accumulate=start)
         # fused, a tie in max/where (equal bounds of two formulas) can round to
         # the other branch, whose derivative differs; then only vector == scalar

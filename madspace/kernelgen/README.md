@@ -20,6 +20,11 @@ def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
 * The annotations give the signature: `F` a float per event, `F[4]` a
   four-vector per event, `FS` a single float (one value for the whole batch).
   It has to match the instruction in `instruction_set.yaml`.
+* `F[..., 4]` (`[float, ..., 4]` in the yaml) has extra dimensions between the
+  batch and the event dimensions, the same for every batched argument. The body
+  sees one entry; the generator writes a version for 0 to 3 extra dimensions
+  with loops around the batch loop, and the runtime merges the leading
+  dimensions that are contiguous in every argument into the batch first.
 * The function is *traced*: it runs once on proxy values and records every
   operation. Plain Python is the metaprogramming layer: helper functions are
   inlined, loops over Python ints unrolled, four-vectors are lists.
@@ -43,8 +48,9 @@ def two_body_decay_com(r_phi: F, r_cos_theta: F, m0: F, m1: F, m2: F
 | `kernels/` | the ported kernels |
 
 The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
-(pointer, batch stride, vector step, inner strides) and runs the generated
-scalar or vector function over the thread-pool jobs. The CUDA output is
+(pointer, batch stride, vector step, inner strides, strides and sizes of the
+extra dimensions) and runs the generated scalar or vector function over the
+thread-pool jobs. The CUDA output is
 written to `generated/gpu/kernelgen_kernels_cuda.txt` but not built yet.
 
 ## Tests and benchmarks

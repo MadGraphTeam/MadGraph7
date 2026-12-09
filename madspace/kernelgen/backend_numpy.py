@@ -32,6 +32,13 @@ def run(trace, args, accumulate=None):
             batch = len(arr)
     if batch is None:
         raise ValueError("need at least one batched argument")
+    # every value has the shape of one event entry: the batch and the extra
+    # dimensions of the ellipsis arguments, the same for all of them
+    event = (batch,)
+    for name, t in trace.inputs:
+        if t.ellipsis and not t.single and name in args:
+            arr = np.asarray(args[name])
+            event = arr.shape[: arr.ndim - len(t.shape)]
     dtype = np.result_type(*[np.asarray(a).dtype for a in args.values()])
     if not np.issubdtype(dtype, np.floating):
         dtype = np.float64
@@ -42,9 +49,9 @@ def run(trace, args, accumulate=None):
                 name, idx = n.attr
                 arr = np.asarray(args[name])
                 if types[name].single:
-                    vals[n.id] = np.broadcast_to(arr[idx], (batch,))
+                    vals[n.id] = np.broadcast_to(arr[idx], event)
                 else:
-                    vals[n.id] = arr[(slice(None),) + idx]
+                    vals[n.id] = arr[(Ellipsis,) + idx]
             elif n.op == "const":
                 vals[n.id] = n.attr if n.dtype == "b" else dtype.type(n.attr)
             elif n.op == "stop_grad":
@@ -57,18 +64,18 @@ def run(trace, args, accumulate=None):
             out[oname] = np.array(accumulate[oname], dtype=dtype, copy=True)
         else:
             np_dtype = dtype if otype.dtype == "f" else np.int64
-            out[oname] = np.zeros((batch,) + otype.shape, dtype=np_dtype)
+            out[oname] = np.zeros(event + otype.shape, dtype=np_dtype)
     otypes = dict(trace.outputs)
     for oname, otype in trace.outputs:
         if otype.single and not (accumulate is not None and oname in accumulate):
             out[oname] = np.zeros(otype.shape, dtype=out[oname].dtype)
     for (oname, idx), node in trace.out_nodes.items():
-        value = np.broadcast_to(vals[node.id], (batch,))
+        value = np.broadcast_to(vals[node.id], event)
         if otypes[oname].single:
             # a single output (gradient of a single input) sums over the batch
             out[oname][idx] += value.sum()
             continue
-        target = (slice(None),) + idx
+        target = (Ellipsis,) + idx
         if accumulate is not None and oname in accumulate:
             out[oname][target] += value
         else:

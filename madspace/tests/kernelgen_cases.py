@@ -45,10 +45,52 @@ def _single(value):
     return np.array(value, dtype=np.float64)
 
 
-def make_inputs(name, n, seed=1, massless=0.2):
+# extra dimensions of the ellipsis arguments in the tests
+EXTRA = (3,)
+
+
+def batched_shape(t, n, extra=EXTRA):
+    """Array shape of a batched argument type."""
+    return (n,) + (tuple(extra) if t.ellipsis else ()) + t.shape
+
+
+MATH = {"add", "sub", "div", "sqrt", "square", "log", "pow", "min", "max", "abs"}
+
+
+def _ellipsis_inputs(name, n, rng, massless, extra):
+    """Math and observable inputs with the extra dimensions."""
+    shape = (n,) + tuple(extra)
+    if name in MATH:
+        # some non-positive values for the clamps of sqrt, log and pow
+        x = rng.uniform(-0.5, 3.0, shape)
+        y = rng.uniform(0.5, 2.0, shape) * rng.choice([-1.0, 1.0], shape)
+        if name == "pow":
+            return dict(in1=x, in2=rng.uniform(-2.0, 2.0, shape))
+        if name == "abs":
+            return dict(input=x - 1.0)
+        if name in ("add", "sub", "div", "min", "max"):
+            return dict(in1=x, in2=y if name == "div" else x[::-1].copy())
+        return dict(in1=x)
+
+    def momentum():
+        p3 = rng.normal(size=shape + (3,)) * 100.0
+        m = rng.uniform(0.0, 50.0, shape)
+        m[rng.random(shape) < massless] = 0.0
+        e = np.sqrt(m**2 + (p3**2).sum(-1))
+        return np.concatenate([e[..., None], p3], -1)
+
+    if name.startswith("obs_delta_") or name == "obs_pair_mass":
+        return dict(p1=momentum(), p2=momentum())
+    return dict(p=momentum())
+
+
+def make_inputs(name, n, seed=1, massless=0.2, extra=EXTRA):
     """Physical inputs for one kernel: batched arrays (n, ...) and singles without
-    batch dimension. `massless` is the fraction of exactly massless particles."""
+    batch dimension. `massless` is the fraction of exactly massless particles,
+    `extra` the extra dimensions of ellipsis arguments."""
     rng = np.random.default_rng(seed)
+    if REGISTRY[name].trace().ellipsis:
+        return _ellipsis_inputs(name, n, rng, massless, extra)
     r = rng.random(n)
     if name.startswith("madnis_"):
         f, q = rng.normal(size=n), rng.uniform(0.1, 2.0, n)
@@ -275,7 +317,7 @@ def _t_channel_inputs(name, rng, n, r, massless):
     raise KeyError(name)
 
 
-def madspace_function(name):
+def madspace_function(name, extra=EXTRA):
     """A madspace Function that runs the one instruction `name`."""
     import madspace as ms
 
@@ -284,7 +326,8 @@ def madspace_function(name):
     def mtype(t):
         if t.single:
             return ms.Type(ms.DataType.float64, ms.BatchSize.one, list(t.shape))
-        return ms.Type(ms.DataType.float64, ms.batch_size, list(t.shape))
+        shape = batched_shape(t, 0, extra)[1:]
+        return ms.Type(ms.DataType.float64, ms.batch_size, list(shape))
 
     fb = ms.FunctionBuilder(
         ms.NamedTypes([(n, mtype(t)) for n, t in kdef.inputs]),
@@ -298,7 +341,9 @@ def madspace_function(name):
     return fb.function()
 
 
-def run_madspace(name, args, context=None):
+def run_madspace(name, args, context=None, layout=None):
+    """layout: a function from a numpy array to the torch tensor to pass,
+    default a C-contiguous copy."""
     import torch
 
     import madspace as ms
@@ -306,8 +351,15 @@ def run_madspace(name, args, context=None):
     kdef = REGISTRY[name]
     if context is None:
         context = ms.Context(ms.cpu_device(), 1)
-    runtime = ms.FunctionRuntime(madspace_function(name), context)
-    outs = runtime.call([torch.tensor(args[n]) for n, _ in kdef.inputs])
+    extra = ()
+    if kdef.trace().ellipsis:
+        name0, t0 = next((n, t) for n, t in kdef.inputs if not t.single)
+        extra = np.shape(args[name0])[1 : np.ndim(args[name0]) - len(t0.shape)]
+    runtime = ms.FunctionRuntime(madspace_function(name, extra), context)
+    layout = layout or torch.tensor
+    outs = runtime.call(
+        [torch.tensor(args[n]) if t.single else layout(args[n]) for n, t in kdef.inputs]
+    )
     return {
         n: torch.from_dlpack(o).numpy().copy() for (n, _), o in zip(kdef.outputs, outs)
     }

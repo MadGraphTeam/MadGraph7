@@ -16,26 +16,36 @@ SMALLEST_NORMAL = 2.2250738585072014e-308
 
 
 class ArgType:
-    """Argument annotation: dtype ("f" or "i"), per-event shape and whether the
-    argument is single (one value for the whole batch, no batch dimension).
+    """Argument annotation: dtype ("f" or "i"), per-event shape, whether the
+    argument is single (one value for the whole batch, no batch dimension) and
+    whether it has extra leading dimensions (an ellipsis, `...` in the yaml).
 
-    F is a float per event, F[4] a four-vector, FS a single float, I an int."""
+    F is a float per event, F[4] a four-vector, FS a single float, I an int.
+    F[..., 4] is a four-vector for every entry of the extra dimensions, F[...]
+    a float for each; the kernel body sees one entry, the generated code loops
+    over the extra dimensions."""
 
-    def __init__(self, dtype, shape=(), single=False):
+    def __init__(self, dtype, shape=(), single=False, ellipsis=False):
         self.dtype, self.shape, self.single = dtype, tuple(shape), single
+        self.ellipsis = ellipsis
 
     def __getitem__(self, shape):
         shape = shape if isinstance(shape, tuple) else (shape,)
-        return ArgType(self.dtype, self.shape + shape, self.single)
+        ellipsis = self.ellipsis
+        if shape and shape[0] is Ellipsis:
+            if self.shape or ellipsis:
+                raise TypeError("the ellipsis comes before every dimension")
+            shape, ellipsis = shape[1:], True
+        return ArgType(self.dtype, self.shape + shape, self.single, ellipsis)
+
+    def _key(self):
+        return (self.dtype, self.shape, self.single, self.ellipsis)
 
     def __eq__(self, other):
-        return isinstance(other, ArgType) and (
-            (self.dtype, self.shape, self.single)
-            == (other.dtype, other.shape, other.single)
-        )
+        return isinstance(other, ArgType) and self._key() == other._key()
 
     def __hash__(self):
-        return hash((self.dtype, self.shape, self.single))
+        return hash(self._key())
 
     @property
     def size(self):
@@ -43,7 +53,8 @@ class ArgType:
 
     def __repr__(self):
         name = {"f": "F", "i": "I"}[self.dtype] + ("S" if self.single else "")
-        return name + (str(list(self.shape)) if self.shape else "")
+        dims = (["..."] if self.ellipsis else []) + [str(d) for d in self.shape]
+        return name + (f"[{', '.join(dims)}]" if dims else "")
 
 
 F = ArgType("f")
@@ -161,6 +172,10 @@ def kernel(fn=None, *, name=None):
         if not isinstance(ret, dict):
             raise TypeError(f"{fn.__name__}: return annotation must be a dict")
         outputs = list(ret.items())
+        batched = [t for _, t in inputs + outputs if not t.single]
+        if any(t.ellipsis for t in batched) and not all(t.ellipsis for t in batched):
+            # they share the extra dimensions
+            raise TypeError(f"{fn.__name__}: an ellipsis on all batched arguments")
         kdef = KernelDef(fn, name or fn.__name__, inputs, outputs)
         if kdef.name in REGISTRY:
             raise ValueError(f"kernel {kdef.name} defined twice")
@@ -180,6 +195,11 @@ class Trace:
     @property
     def nodes(self):
         return self.graph.nodes
+
+    @property
+    def ellipsis(self):
+        """Whether the arguments have extra leading dimensions."""
+        return any(t.ellipsis for _, t in self.inputs + self.outputs)
 
 
 def make_proxy(name, arg_type, prefix=()):

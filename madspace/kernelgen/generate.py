@@ -11,9 +11,11 @@ def yaml_arg_type(arg):
         return None
     single = len(t) > 1 and t[1] == "single"
     dims = t[1 + single :]
+    ellipsis = bool(dims) and dims[0] == "..."
+    dims = dims[ellipsis:]
     if not all(isinstance(d, int) for d in dims):
         return None
-    return ArgType("f" if t[0] == "float" else "i", tuple(dims), single)
+    return ArgType("f" if t[0] == "float" else "i", tuple(dims), single, ellipsis)
 
 
 def check_signature(kdef, cmd):
@@ -64,14 +66,55 @@ def _ints(name, values, lines):
 FMA = True  # fuse products into additions, the same in scalar and vector code
 
 
-def _vector_functions(trace, fname, accumulate):
-    """One version with the intrinsics of each SIMD build."""
-    lines = []
-    for i, (define, target) in enumerate(backend_c.VECTOR_TARGETS):
-        lines.append(f"#{'if' if i == 0 else 'elif'} defined({define})")
-        lines.append(backend_c.emit_function(trace, target, fname, accumulate, fma=FMA))
-    lines.append("#endif")
-    return lines
+# a kernel with ellipsis arguments gets versions for up to this many extra
+# dimensions, as tensor_foreach_dynamic in src/cpu/tensor.hpp
+MAX_EXTRA_DIMS = 3
+
+
+def _variants(trace):
+    return range(MAX_EXTRA_DIMS + 1) if trace.ellipsis else range(1)
+
+
+def _functions(trace, fname, accumulate, lines):
+    """Scalar and vector versions for every number of extra dimensions, the
+    vector ones with the intrinsics of each SIMD build. Returns the initializers
+    of the two function tables."""
+    scalar, vector = [], []
+    for extra in _variants(trace):
+        suffix = f"_e{extra}" if extra else ""
+        lines.append(
+            backend_c.emit_function(
+                trace,
+                backend_c.SCALAR,
+                f"{fname}_scalar{suffix}",
+                accumulate,
+                fma=FMA,
+                extra_dims=extra,
+            )
+        )
+        for i, (define, target) in enumerate(backend_c.VECTOR_TARGETS):
+            lines.append(f"#{'if' if i == 0 else 'elif'} defined({define})")
+            lines.append(
+                backend_c.emit_function(
+                    trace,
+                    target,
+                    f"{fname}_simd{suffix}",
+                    accumulate,
+                    fma=FMA,
+                    extra_dims=extra,
+                )
+            )
+        lines.append("#endif")
+        scalar.append(f"{fname}_scalar{suffix}")
+        vector.append(f"KG_VECTOR({fname}_simd{suffix})")
+    return "{" + ", ".join(scalar) + "}", "{" + ", ".join(vector) + "}"
+
+
+def _ranks(name, types, lines):
+    """Per-event ranks of the arguments of an ellipsis kernel, else nullptr."""
+    if not any(t.ellipsis for t in types):
+        return "nullptr"
+    return _ints(name, [len(t.shape) for t in types], lines)
 
 
 def write_cpu(commands, path):
@@ -94,14 +137,12 @@ def write_cpu(commands, path):
         trace = kdef.trace()
         single = _bools(t.single for _, t in kdef.inputs)
         lines.append(f"static const bool {name}_single[] = {single};")
-        lines.append(
-            backend_c.emit_function(trace, backend_c.SCALAR, f"{name}_scalar", fma=FMA)
-        )
-        lines += _vector_functions(trace, f"{name}_simd", False)
+        scalar, vector = _functions(trace, name, False, lines)
+        types = [t for _, t in kdef.inputs + kdef.outputs]
+        ranks = _ranks(f"{name}_ranks", types, lines)
         lines.append(
             f"static const KgSpec {name}_spec{{{len(kdef.inputs)}, "
-            f"{len(kdef.outputs)}, {name}_single, {name}_scalar, "
-            f"KG_VECTOR({name}_simd)}};"
+            f"{len(kdef.outputs)}, {name}_single, {ranks}, {scalar}, {vector}}};"
         )
         if differentiable:
             in_stored, out_stored = backward_args(cmd)
@@ -111,18 +152,20 @@ def write_cpu(commands, path):
                 [kdef.outputs[i][0] for i in out_stored],
             )
             fn = f"{name}_backward"
-            lines.append(
-                backend_c.emit_function(
-                    bw, backend_c.SCALAR, f"{fn}_scalar", True, fma=FMA
-                )
-            )
-            lines += _vector_functions(bw, f"{fn}_simd", True)
+            scalar, vector = _functions(bw, fn, True, lines)
             ins = _ints(f"{fn}_in_stored", in_stored, lines)
             outs = _ints(f"{fn}_out_stored", out_stored, lines)
+            # arguments: stored inputs and outputs, output and input gradients
+            types = (
+                [kdef.inputs[i][1] for i in in_stored]
+                + [kdef.outputs[i][1] for i in out_stored]
+                + [t for _, t in kdef.outputs + kdef.inputs]
+            )
+            ranks = _ranks(f"{fn}_ranks", types, lines)
             lines.append(
                 f"static const KgBackwardSpec {fn}_spec{{{len(kdef.inputs)}, "
                 f"{len(kdef.outputs)}, {len(in_stored)}, {len(out_stored)}, {ins}, "
-                f"{outs}, {name}_single, {fn}_scalar, KG_VECTOR({fn}_simd)}};"
+                f"{outs}, {name}_single, {ranks}, {scalar}, {vector}}};"
             )
         lines.append("")
     lines += ["} // namespace madspace::cpu::kernelgen_kernels", "#undef KG_VECTOR", ""]
