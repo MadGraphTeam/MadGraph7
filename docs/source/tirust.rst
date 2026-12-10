@@ -133,7 +133,8 @@ not cover coefficients reused by Fortran caches.
 ``LOCAL_FINAL_VALIDATION_TODO.md`` in the benchmark workspace (see
 ``docs/tirust-benchmarks.md``) describes an optional paired full-amplitude
 timing with natural stability/rescue. It is not a merge condition.
-Its measurements and initialization remain separate from stock profiling.
+The benchmark report keeps this timing's measurements and initialization
+separate from stock profile timings.
 
 Poles-only diagnostics
 ----------------------
