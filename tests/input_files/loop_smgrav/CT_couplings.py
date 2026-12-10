@@ -388,7 +388,7 @@ R2_GGWWtb = Coupling(name = 'R2_GGWWtb',
                     order = {'QCD':2,'QED':2})
 
 R2_GGHHc = Coupling(name = 'R2_GGHHc',
-                    value = {0:'(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
+                    value = {0:'4.0*(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
                     order = {'QCD':2,'QED':2})
 
 # EDIT VH
@@ -486,7 +486,7 @@ UV_4Gb = Coupling(name = 'UV_4Gb',
                  value = '2.0*complex(0,1)*G_UVb*(G**2)',
                  order = {'QCD':4})
 
-UV_4Gt = Coupling(name = 'UV_4Ggt',
+UV_4Ggt = Coupling(name = 'UV_4Ggt',
                  value = '2.0*complex(0,1)*G_UVt*(G**2)',
                  order = {'QCD':4})
 
@@ -610,6 +610,14 @@ GC_R2_1095 = Coupling(name = 'GC_R2_1095',
                  value = '(yt/cmath.sqrt(2))*(R2MixedFactor*2.0)',
                  order = {'QED':1,'QCD':2})
 
+GC_R2_1016 = Coupling(name = 'GC_R2_1016',
+                 value = '(-I2x12)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
+GC_R2_1017 = Coupling(name = 'GC_R2_1017',
+                 value = '(-I2x13)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
 GC_R2_1018 = Coupling(name = 'GC_R2_1018',
                  value = '(-I2x22)*(R2MixedFactor*2.0)',
                  order = {'QED':1,'QCD':2})
@@ -688,6 +696,14 @@ GC_UV_1085 = Coupling(name = 'GC_UV_1085',
 
 GC_UV_1095 = Coupling(name = 'GC_UV_1095',
                  value = '(yt/cmath.sqrt(2))*(UV_yuk_t)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1016 = Coupling(name = 'GC_UV_1016',
+                 value = '(-I2x12)*(UV_yuk_c)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1017 = Coupling(name = 'GC_UV_1017',
+                 value = '(-I2x13)*(UV_yuk_t)',
                  order = {'QED':1,'QCD':2})
 
 GC_UV_1018 = Coupling(name = 'GC_UV_1018',
