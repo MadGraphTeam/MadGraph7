@@ -5,6 +5,7 @@
 #include "madspace/phasespace/cross_section.hpp"
 #include "madspace/phasespace/custom_function.hpp"
 #include "madspace/phasespace/discrete_flavor_levels.hpp"
+#include "madspace/phasespace/discrete_flavor_sequence.hpp"
 #include "madspace/phasespace/discrete_flow.hpp"
 #include "madspace/phasespace/discrete_sampler.hpp"
 #include "madspace/phasespace/flow.hpp"
@@ -74,8 +75,12 @@ public:
     /// The optional adaptive reparametrization of the continuous latent space.
     using AdaptiveMapping = std::variant<std::monostate, VegasMapping, Flow>;
     /// The optional adaptive sampler for a set of discrete choices.
-    using AdaptiveDiscrete = std::
-        variant<std::monostate, DiscreteSampler, DiscreteFlow, DiscreteFlavorLevels>;
+    using AdaptiveDiscrete = std::variant<
+        std::monostate,
+        DiscreteSampler,
+        DiscreteFlow,
+        DiscreteFlavorLevels,
+        DiscreteFlavorSequence>;
     /// The optional parton density: an LHAPDF grid or a user-supplied library.
     using PdfSource = std::variant<std::monostate, PdfGrid, CustomPdf>;
 
@@ -549,7 +554,9 @@ private:
  *
  * **Arguments**
  * - `latent`, `channel_index_in_group`, and with an adaptive flavour sampler
- *   `discrete_flavor_index` (plus `pdf_prior` if the integrand has one).
+ *   `discrete_flavor_index` (plus `pdf_prior` if the integrand has one, or
+ *   `flavor_momenta`, `flavor_x` and `flavor_initial_prior` for a
+ *   @ref DiscreteFlavorSequence).
  *
  * **Returns**
  * - `prob` – `float`, shape `(batch,)` – the sampling density.

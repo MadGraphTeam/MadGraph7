@@ -178,8 +178,23 @@ Integrand::Integrand(
                 if (flav_count > 1 &&
                     !std::holds_alternative<std::monostate>(discrete_flavor)) {
                     ret_types.push_back("discrete_flavor_index", batch_int);
+                    auto sequence =
+                        std::get_if<DiscreteFlavorSequence>(&discrete_flavor);
                     if (!std::holds_alternative<std::monostate>(pdf_grid) &&
-                        energy_scale) {
+                        energy_scale && sequence) {
+                        int legs = static_cast<int>(mapping.particle_count());
+                        ret_types.push_back(
+                            "flavor_momenta", batch_four_vec_array(legs)
+                        );
+                        ret_types.push_back("flavor_x", batch_float_array(2));
+                        ret_types.push_back(
+                            "flavor_initial_prior",
+                            batch_float_array(
+                                static_cast<int>(sequence->initial_count())
+                            )
+                        );
+                    } else if (!std::holds_alternative<std::monostate>(pdf_grid) &&
+                               energy_scale) {
                         ret_types.push_back("pdf_prior", batch_float_array(flav_count));
                     }
                 }
@@ -525,6 +540,32 @@ Integrand::Integrand(
         }
     }
 
+    if (auto sequence = std::get_if<DiscreteFlavorSequence>(&discrete_flavor)) {
+        if (pid_options.size() < 2 || !(_pdfs.at(0) || _pdfs.at(1)) || !energy_scale) {
+            throw std::invalid_argument(
+                "DiscreteFlavorSequence needs several flavours, parton densities and "
+                "an energy scale"
+            );
+        }
+        if (sequence->flavor_count() != pid_options.size() ||
+            sequence->leg_count() != mapping.particle_count()) {
+            throw std::invalid_argument(
+                "DiscreteFlavorSequence: the flavours and legs of the integrand"
+            );
+        }
+        // its prior has no per-permutation mask
+        for (auto& mask : _active_flavors_mask) {
+            if (std::any_of(mask.begin(), mask.end(), [](double m) {
+                    return m != 1.;
+                })) {
+                throw std::invalid_argument(
+                    "DiscreteFlavorSequence needs every flavour active in every "
+                    "permutation"
+                );
+            }
+        }
+    }
+
     _has_mirror = false;
     for (bool mirror : flavor_mirror) {
         _flavor_mirror_factors.push_back(mirror ? 2. : 1.);
@@ -606,7 +647,16 @@ std::tuple<std::vector<std::size_t>, std::vector<bool>> Integrand::latent_dims()
     if (flav_count > 1 && !std::holds_alternative<std::monostate>(_discrete_flavor)) {
         dims.push_back(1);
         is_float.push_back(false);
-        if ((_pdfs.at(0) || _pdfs.at(1)) && _energy_scale) {
+        auto sequence = std::get_if<DiscreteFlavorSequence>(&_discrete_flavor);
+        if ((_pdfs.at(0) || _pdfs.at(1)) && _energy_scale && sequence) {
+            for (std::size_t dim :
+                 {4 * _mapping.particle_count(),
+                  std::size_t{2},
+                  sequence->initial_count()}) {
+                dims.push_back(dim);
+                is_float.push_back(true);
+            }
+        } else if ((_pdfs.at(0) || _pdfs.at(1)) && _energy_scale) {
             dims.push_back(flav_count);
             is_float.push_back(true);
         }
@@ -678,7 +728,13 @@ NamedVector<Type> Integrand::compute_channel_part_ret_types() const {
         // pushed. Whether such a run should get a flavour prior from the
         // luminosity instead is a separate question; until it does, the three
         // conditions have to say the same thing.
-        if (has_multi_flavor && (_pdfs.at(0) || _pdfs.at(1))) {
+        auto sequence = std::get_if<DiscreteFlavorSequence>(&_discrete_flavor);
+        if (has_multi_flavor && (_pdfs.at(0) || _pdfs.at(1)) && sequence) {
+            ret.push_back(
+                "flavor_initial_prior",
+                acc_float_array(static_cast<int>(sequence->initial_count()))
+            );
+        } else if (has_multi_flavor && (_pdfs.at(0) || _pdfs.at(1))) {
             ret.push_back("pdf_prior", acc_float_array(flav_count));
         }
         for (std::size_t i = 0; i < 2; ++i) {
@@ -888,7 +944,8 @@ NamedVector<Value> Integrand::build_channel_part(
     }
 
     // Evaluate PDF prior for adaptive flavor sampling
-    Value pdf_prior;
+    Value pdf_prior, flavor_initial_prior;
+    auto sequence = std::get_if<DiscreteFlavorSequence>(&_discrete_flavor);
     auto scales = _energy_scale.value().build_function(fb, {momenta_acc});
     std::array<Value, 2> pdf_results;
     bool has_pdf_prior = false;
@@ -920,10 +977,21 @@ NamedVector<Value> Integrand::build_channel_part(
             if (_diff_xs.at(0).has_pdf(i)) {
                 auto pdf = beam_pdf(i);
                 pdf_results.at(i) = pdf;
-                pdf_priors.push_back(fb.select(pdf, _pdf_indices.at(i)));
+                if (sequence && has_multi_flavor) {
+                    // one column per initial state: the sampler adds the weights
+                    std::vector<me_int_t> columns;
+                    for (auto flavor : sequence->initial_flavors()) {
+                        columns.push_back(_pdf_indices.at(i).at(flavor));
+                    }
+                    pdf_priors.push_back(fb.select(pdf, columns));
+                } else {
+                    pdf_priors.push_back(fb.select(pdf, _pdf_indices.at(i)));
+                }
             }
         }
-        if (has_multi_flavor) {
+        if (sequence && has_multi_flavor) {
+            flavor_initial_prior = fb.abs(fb.product(pdf_priors));
+        } else if (has_multi_flavor) {
             pdf_prior = fb.abs(fb.product(pdf_priors));
             // the constant factors of the flavours' weights, so that the prior
             // follows their contributions at a given phase-space point but for
@@ -982,21 +1050,45 @@ NamedVector<Value> Integrand::build_channel_part(
                 },
                 [&](const auto& discrete_flavor) {
                     ValueVec discrete_condition;
+                    NamedVector<Value> discrete_result;
                     using TDiscrete = std::decay_t<decltype(discrete_flavor)>;
-                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
-                                  std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
-                        if (flow_conditions.size() == 1) {
-                            discrete_condition.push_back(flow_conditions.at(0));
-                        } else if (flow_conditions.size() > 1) {
-                            discrete_condition.push_back(fb.cat(flow_conditions));
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlavorSequence>) {
+                        discrete_condition = {
+                            momenta_acc,
+                            fb.stack({x_acc.at(0), x_acc.at(1)}),
+                            flavor_initial_prior
+                        };
+                        if (discrete_flavor.feature_mode() ==
+                            DiscreteFlavorSequence::latent) {
+                            discrete_condition.push_back(
+                                flow_conditions.size() == 1
+                                    ? flow_conditions.at(0)
+                                    : fb.cat(flow_conditions)
+                            );
                         }
+                        // training draws from the tempered mixture
+                        discrete_result = discrete_flavor.build_forward_sample(
+                            fb,
+                            {flavor_random_acc},
+                            discrete_condition,
+                            _madnis_training
+                        );
+                    } else {
+                        if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
+                                      std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
+                            if (flow_conditions.size() == 1) {
+                                discrete_condition.push_back(flow_conditions.at(0));
+                            } else if (flow_conditions.size() > 1) {
+                                discrete_condition.push_back(fb.cat(flow_conditions));
+                            }
+                        }
+                        if (has_pdf_prior) {
+                            discrete_condition.push_back(pdf_prior);
+                        }
+                        discrete_result = discrete_flavor.build_forward(
+                            fb, {flavor_random_acc}, discrete_condition
+                        );
                     }
-                    if (has_pdf_prior) {
-                        discrete_condition.push_back(pdf_prior);
-                    }
-                    auto discrete_result = discrete_flavor.build_forward(
-                        fb, {flavor_random_acc}, discrete_condition
-                    );
                     flavor_id = discrete_result.at(0);
                     if (_madnis_training) {
                         extra_weight_after_cuts = discrete_result["det"];
@@ -1156,6 +1248,8 @@ NamedVector<Value> Integrand::build_channel_part(
     out.push_back("ren_scale", scales.at(0));
     if (has_pdf_prior) {
         out.push_back("pdf_prior", pdf_prior);
+    } else if (flavor_initial_prior) {
+        out.push_back("flavor_initial_prior", flavor_initial_prior);
     }
     if (_lepton_luminosity) {
         // A dressed-lepton density does not factorize into two independent
@@ -1888,7 +1982,34 @@ NamedVector<Value> Integrand::build_common_part(
             outputs.push_back(
                 "discrete_flavor_index", scatter_or_drop(zeros, flavor_id)
             );
-            if (has_pdf_prior) {
+            auto sequence = std::get_if<DiscreteFlavorSequence>(&_discrete_flavor);
+            if (has_pdf_prior && sequence) {
+                // what the inverse recomputes the flavour density from; cut
+                // events get finite fill values
+                auto legs = static_cast<me_int_t>(_mapping.particle_count());
+                auto initials = static_cast<me_int_t>(sequence->initial_count());
+                outputs.push_back(
+                    "flavor_momenta",
+                    scatter_or_drop(
+                        fb.full({0., batch_size_val, legs, static_cast<me_int_t>(4)}),
+                        momenta_acc
+                    )
+                );
+                outputs.push_back(
+                    "flavor_x",
+                    scatter_or_drop(
+                        fb.full({0.5, batch_size_val, static_cast<me_int_t>(2)}),
+                        fb.stack({x1_acc, x2_acc})
+                    )
+                );
+                outputs.push_back(
+                    "flavor_initial_prior",
+                    scatter_or_drop(
+                        fb.full({1. / initials, batch_size_val, initials}),
+                        args.at("flavor_initial_prior")
+                    )
+                );
+            } else if (has_pdf_prior) {
                 auto flav_count = static_cast<me_int_t>(_pid_options.size());
                 outputs.push_back(
                     "pdf_prior",
@@ -2212,8 +2333,23 @@ IntegrandProbability::IntegrandProbability(const Integrand& integrand) :
             if (flavor_count > 1 &&
                 !std::holds_alternative<std::monostate>(integrand._discrete_flavor)) {
                 arg_types.push_back("discrete_flavor_index", batch_int);
+                auto sequence =
+                    std::get_if<DiscreteFlavorSequence>(&integrand._discrete_flavor);
                 if ((integrand._pdfs.at(0) || integrand._pdfs.at(1)) &&
-                    integrand._energy_scale) {
+                    integrand._energy_scale && sequence) {
+                    arg_types.push_back(
+                        "flavor_momenta",
+                        batch_four_vec_array(
+                            static_cast<int>(integrand._mapping.particle_count())
+                        )
+                    );
+                    arg_types.push_back("flavor_x", batch_float_array(2));
+                    arg_types.push_back(
+                        "flavor_initial_prior",
+                        batch_float_array(static_cast<int>(sequence->initial_count()))
+                    );
+                } else if ((integrand._pdfs.at(0) || integrand._pdfs.at(1)) &&
+                           integrand._energy_scale) {
                     arg_types.push_back("pdf_prior", batch_float_array(flavor_count));
                 }
             }
@@ -2288,6 +2424,27 @@ NamedVector<Value> IntegrandProbability::build_function_impl(
                     ++arg_index;
                     ValueVec discrete_condition;
                     using TDiscrete = std::decay_t<decltype(discrete_flavor)>;
+                    if constexpr (std::is_same_v<TDiscrete, DiscreteFlavorSequence>) {
+                        // the stored momenta, x and initial-state prior
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            discrete_condition.push_back(args.at(arg_index));
+                            ++arg_index;
+                        }
+                        if (discrete_flavor.feature_mode() ==
+                            DiscreteFlavorSequence::latent) {
+                            discrete_condition.push_back(
+                                flow_conditions.size() == 1
+                                    ? flow_conditions.at(0)
+                                    : fb.cat(flow_conditions)
+                            );
+                        }
+                        probs.push_back(
+                            discrete_flavor
+                                .build_inverse(fb, {flavor}, discrete_condition)
+                                .at("det")
+                        );
+                        return;
+                    }
                     if constexpr (std::is_same_v<TDiscrete, DiscreteFlow> ||
                                   std::is_same_v<TDiscrete, DiscreteFlavorLevels>) {
                         if (flow_conditions.size() == 1) {
