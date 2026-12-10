@@ -163,7 +163,7 @@ class TestPortedTutorials(_TutorialTestCase):
     """`nlo` and `madloop` emit exactly what the old lookup emitted.
 
     `lo` is deliberately absent: it was rewritten, not ported (see the plan in
-    docs/tutorial-mode-plan.md), so it has TestLoTutorial below instead.
+    dev/plans/tutorial-mode-plan.md), so it has TestLoTutorial below instead.
     """
 
     def _check(self, name, legacy_module):

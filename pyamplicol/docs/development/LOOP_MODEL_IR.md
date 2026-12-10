@@ -172,7 +172,7 @@ Native algebra and component tests establish actual adjoint ports,
 identity `Tr(Ta Tb Tc) - Tr(Tb Ta Tc) = i f_abc/2`. No private trace or colour
 algebra is implemented, and this does not establish general-Nc model validity.
 
-`tools/loop_reference/ct_tensor_oracle.py` independently compares the three
+A standalone oracle check (not shipped with pyAmpliCol) independently compares the three
 `loop_sm` gluon two-point R2 Lorentz structures with generated ALOHA routines:
 `p^2 g`, `p_mu p_nu`, and `g`. It checks every polarization basis pair and a
 complex polarization pair at real and complex off-shell momenta, removing the

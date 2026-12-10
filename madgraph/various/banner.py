@@ -6895,7 +6895,7 @@ class RunCardNLO(RunCard):
         FKS momenta come in made the result depend on the subtraction
         partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
         p p > z{0} j [QCD] when only fks_b changes
-        (docs/nlo_polarisation_boost_plan.md, B13).
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
 
         Raises InvalidRunCard when the frame contains a leg that an infrared
         limit moves by a finite amount (me_frame_unsafe_legs): a massless

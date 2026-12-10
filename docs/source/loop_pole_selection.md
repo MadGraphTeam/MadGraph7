@@ -110,7 +110,7 @@ settings.
 
 ## Validation
 
-The independent [COLLIER comparison](../vendor/ninjars/tests/poles/README.md)
+The independent [COLLIER comparison](https://github.com/MadGraphTeam/MadGraph7/blob/main/vendor/ninjars/tests/poles/README.md)
 covers 455 tensor components through rank four, including scaleless bubbles,
 complex masses, and UV-divergent tensor triangles and boxes. All UV-only and IR-only DP
 results and all higher-precision modes agree with COLLIER at the documented
@@ -133,7 +133,7 @@ by clearing UFO UV/R2 counterterm slots only in disposable generated validation
 copies. They leave the production numerator and reduction code intact. Tests
 also cycle the selector after loading learned filters. The loop-induced check
 compares each mode between backends; it does not assume additivity of squared
-outputs. The [retained receipt](../vendor/ninjars/tests/poles/madloop-validation.json)
+outputs. The [retained receipt](https://github.com/MadGraphTeam/MadGraph7/blob/main/vendor/ninjars/tests/poles/madloop-validation.json)
 records the precise run matrix, inputs and tolerances.
 
 The unchanged Python/Fortran layer passed 107 regression tests. Against the
@@ -146,7 +146,7 @@ survives the first card read and subsequent runtime changes. The unchanged
 Fortran/export layer was additionally qualified before this dependency update
 with nine export IO tests and a generated shared library containing both
 `u u~ > z` and `d d~ > z`: 40 amplitude evaluations passed with NinjaRS and
-COLLIER. The [upstream migration receipt](../vendor/ninjars/tests/poles/upstream-migration-validation.json)
+COLLIER. The [upstream migration receipt](https://github.com/MadGraphTeam/MadGraph7/blob/main/vendor/ninjars/tests/poles/upstream-migration-validation.json)
 records the published revisions and the new native qualification separately.
 The Python/Fortran regression modules can be run with:
 

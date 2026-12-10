@@ -20,39 +20,39 @@ Tests use `NNPDF40MC_lo_as_01180` as the nominal PDF, the mg7 default.
 **Generation side already records the reweighting inputs.** With
 `[generation] systematics = true` the launcher passes `partial_weights=True`
 to every `ms.Integrand`
-([madevent.py:1895](../madgraph/iolibs/template_files/mg7/madevent.py:1895)).
+([launch.py](../../madgraph/iolibs/template_files/mg7/launch.py)).
 The integrand then emits `x1`, `fact_scale1`, `x2`, `fact_scale2` and
 `partial_weight_product = pdf1*pdf2` next to `ren_scale` and `alpha_qcd`
-([integrand.cpp:920-945](../madspace/src/phasespace/integrand.cpp:920)).
+([integrand.cpp:920-945](../../madspace/src/phasespace/integrand.cpp:920)).
 `ChannelEventGenerator::write_events` stores them for the accepted
 (unweighted) events only
-([channel_generator.cpp:581-660](../madspace/src/driver/channel_generator.cpp:581)),
+([channel_generator.cpp:581-660](../../madspace/src/driver/channel_generator.cpp:581)),
 and `EventGenerator::read_and_combine` copies them into the combined buffer
-([event_generator.cpp:632-724](../madspace/src/driver/event_generator.cpp:632)).
-The record layout is in [io.hpp](../madspace/include/madspace/driver/io.hpp)
+([event_generator.cpp:632-724](../../madspace/src/driver/event_generator.cpp:632)).
+The record layout is in [io.hpp](../../madspace/include/madspace/driver/io.hpp)
 (`EventRecord::f_beam1 / f_beam2 / f_partial_weights`). These columns are
 currently written into the `compact_npy` and `lhe_npy` outputs and silently
 dropped for `lhe`. Nobody consumes them.
 
 **The weight is a product with a known structure.** The nominal event weight is
 `INV_GEV2_TO_PB * |M|^2(alpha_s(mu_R)) * f1(x1, mu_F1) * f2(x2, mu_F2) / (2 s x1^2 x2^2)`
-([kinematics.hpp:476](../madspace/src/kernels/kinematics.hpp:476)), where the
+([kinematics.hpp:476](../../madspace/src/kernels/kinematics.hpp:476)), where the
 matrix element takes `alpha_s` as an input and is a full sum over helicities
 and colours (the random colour/helicity/diagram inputs only pick the labels
-written to the event, [api.cpp:165](../madgraph/iolibs/template_files/mg7/api.cpp:165)).
+written to the event, [api.cpp:165](../../madgraph/iolibs/template_files/mg7/api.cpp:165)).
 Which beam PDG goes with `x1`/`x2` is fixed by the flavour index:
 `flavors[i]["options"][0][0:2]` in `SubProcesses/subprocesses.json`
 (all options of one flavour index share the initial state,
-[export_mg7.py:397](../madgraph/iolibs/export_mg7.py:397)). The recorded
+[export_mg7.py:397](../../madgraph/iolibs/export_mg7.py:397)). The recorded
 `x1`/`x2` are the values used in the PDF call, *before* the optional mirror
-z-flip of the written momenta ([integrand.cpp:544-560](../madspace/src/phasespace/integrand.cpp:544)).
+z-flip of the written momenta ([integrand.cpp:544-560](../../madspace/src/phasespace/integrand.cpp:544)).
 
 **PDF and alpha_s interpolation live in madspace and match LHAPDF.**
 `PdfGrid` parses an LHAPDF `.dat` member file, `AlphaSGrid` parses the
 `AlphaS_Qs/Vals` of the `.info`, both build Hermite-spline coefficient tensors
-([pdf.cpp](../madspace/src/phasespace/pdf.cpp)), evaluated by
+([pdf.cpp](../../madspace/src/phasespace/pdf.cpp)), evaluated by
 `kernel_interpolate_pdf` / `kernel_interpolate_alpha_s`
-([kernels/pdf.hpp](../madspace/src/kernels/pdf.hpp)). They reproduce LHAPDF
+([kernels/pdf.hpp](../../madspace/src/kernels/pdf.hpp)). They reproduce LHAPDF
 `xfxQ2` to about 1e-6 and `alphasQ` to about 1e-5 (see memory note
 "madspace PDF API"). The coefficient tensor for one member of
 `NNPDF23_lo_as_0130_qed` (100 x-nodes, 50 q-nodes, 14 flavours) is
@@ -60,24 +60,24 @@ z-flip of the written momenta ([integrand.cpp:544-560](../madspace/src/phasespac
 
 **Today's post-processing path.** `run_lhe_postprocessing` calls
 `systematics.py` on the LHE file with `--lo_nqcd=<single_qcd_order>`
-([madevent.py:2428-2476](../madgraph/iolibs/template_files/mg7/madevent.py:2428)).
+([launch.py](../../madgraph/iolibs/template_files/mg7/launch.py)).
 Because the mg7 LHE has no `<mgrwt>` block, `lhe_parser.reconstruct_lo_weight`
 rebuilds x_i from the written momenta and E_beam, takes the beam PDG from the
 written particles, and uses `SCALUP` for both scales
-([lhe_parser.py:2207](../madgraph/various/lhe_parser.py:2207)). It needs the
+([lhe_parser.py:2207](../../madgraph/various/lhe_parser.py:2207)). It needs the
 Python LHAPDF module, is single-threaded Python over every event, requires
 `output_format = "lhe"`, and gives up (exit code 0, crash log) whenever the
 QCD power of |M|^2 is not uniform (`single_qcd_order = -1`,
-[export_cpp.py:3521-3535](../madgraph/iolibs/export_cpp.py:3521)).
+[export_cpp.py:3521-3535](../../madgraph/iolibs/export_cpp.py:3521)).
 The acceptance test is `test_systematics_mg7`
-([test_cmd_madevent.py:1192](../tests/acceptance_tests/test_cmd_madevent.py:1192)).
+([test_cmd_madevent.py:1192](../../tests/acceptance_tests/test_cmd_madevent.py:1192)).
 
 **Histograms.** `ObservableHistograms` fills one histogram per observable per
 channel during integration, from a scalar weight
-([histograms.cpp](../madspace/src/phasespace/histograms.cpp),
-`op_histogram` in [cpu/runtime.cpp:803](../madspace/src/cpu/runtime.cpp:803)
+([histograms.cpp](../../madspace/src/phasespace/histograms.cpp),
+`op_histogram` in [cpu/runtime.cpp:803](../../madspace/src/cpu/runtime.cpp:803)
 and gpu/runtime.cu). `EventGenerator::histograms()` normalises and merges them
-into `info.json` (`"histograms"`, [event_generator.cpp:582](../madspace/src/driver/event_generator.cpp:582)).
+into `info.json` (`"histograms"`, [event_generator.cpp:582](../../madspace/src/driver/event_generator.cpp:582)).
 The `[histograms]` run-card section is empty by default.
 
 **Default PDF.** `NNPDF40MC_lo_as_01180` has `NumMembers: 1` and
@@ -128,7 +128,7 @@ R_pdf   = f^S_m(pdg1, x1, r_F * mu_F1) * f^S_m(pdg2, x2, r_F * mu_F2)
 * `n_QCD` is the alpha_s power of |M|^2 for the event's subprocess. When it
   is uniform over the diagrams of a subprocess the rescaling is exact at LO.
   This is the same formula `systematics.get_lo_wgt` applies
-  ([systematics.py:952](../madgraph/various/systematics.py:952)); it also uses
+  ([systematics.py:952](../../madgraph/various/systematics.py:952)); it also uses
   the *varied* set's alpha_s, so a cross-set variation (different
   alpha_s(M_Z)) rescales |M|^2 too. Members of one set share the `.info`
   alpha_s, so "errorset" variations do not need `n_QCD`.
@@ -139,7 +139,7 @@ R_pdf   = f^S_m(pdg1, x1, r_F * mu_F1) * f^S_m(pdg2, x2, r_F * mu_F2)
   the stored `ren_scale`/`fact_scale*` are the fixed values and get scaled.
 * Alternative dynamical-scale choices (`dyn` in systematics.py) recompute
   mu from the stored momenta with the four existing scale definitions
-  ([kernels/scale.hpp](../madspace/src/kernels/scale.hpp)); these are
+  ([kernels/scale.hpp](../../madspace/src/kernels/scale.hpp)); these are
   invariant under the mirror z-flip. Phase 3.
 
 **Non-uniform QCD power (mixed QCD/QED orders).** Phase 1 keeps today's
@@ -225,13 +225,13 @@ unweighted event.
      `weights[0]` is the nominal computed on the same events. The
      integration-time `"histograms"` block stays as it is (nominal, higher
      statistics); V3 checks the two nominals agree.
-5. Python bindings in [src/python/madspace.cpp](../madspace/src/python/madspace.cpp)
+5. Python bindings in [src/python/madspace.cpp](../../madspace/src/python/madspace.cpp)
    for the new classes and the extended `combine_to_*` signatures.
 
 **Python (MadGraph)**
 
-6. Run card, `RunCardMG7` ([banner.py:6374](../madgraph/various/banner.py:6374))
-   and [run_card.toml](../madgraph/iolibs/template_files/mg7/run_card.toml):
+6. Run card, `RunCardMG7` ([banner.py:6374](../../madgraph/various/banner.py:6374))
+   and [run_card.toml](../../madgraph/iolibs/template_files/mg7/run_card.toml):
    new `[systematics]` section
    ```toml
    [systematics]
@@ -244,20 +244,20 @@ unweighted event.
    write_inputs = false          # keep x1/x2/mu_F/pdf product columns (npy) and <mgrwt> (lhe)
    ```
    `[generation] systematics` becomes an alias of `[systematics] enable`
-   (the legacy `use_syst` mapping at [banner.py:7173](../madgraph/various/banner.py:7173)
+   (the legacy `use_syst` mapping at [banner.py:7173](../../madgraph/various/banner.py:7173)
    follows). `[postprocessing] systematics*` defaults to `false` and is kept
    only as the legacy LHAPDF path for A/B checks; it refuses to run when the
    native weights are already in the file.
-7. Launcher [madevent.py](../madgraph/iolibs/template_files/mg7/madevent.py):
+7. Launcher [launch.py](../../madgraph/iolibs/template_files/mg7/launch.py):
    `init_beam` resolves the PDF list (`ensure_pdf_set` downloads members as
    it does for the nominal set; "errorset" expands from `NumMembers`), forces
    `partial_weights` on when `enable`, builds `SubprocessSystArgs` next to
    `build_lhe_completer`, adds the `initrwgt` header in `build_lhe_meta`,
    passes the calculator in `generate_events`, and `get_result` reports the
    per-variation cross-sections and the bands. `save_gridpack` stores
-   `data/systematics.json`; [gridpack.py](../madgraph/iolibs/template_files/mg7/gridpack.py)
+   `data/systematics.json`; [gridpack.py](../../madgraph/iolibs/template_files/mg7/gridpack.py)
    reloads it.
-8. Exporter [export_mg7.py](../madgraph/iolibs/export_mg7.py):
+8. Exporter [export_mg7.py](../../madgraph/iolibs/export_mg7.py):
    `subprocesses.json` gains `"qcd_power"` per subprocess (uniform power of
    alpha_s in |M|^2, else -1), computed with the same
    `diagram.calculate_orders()` loop as `single_qcd_order`.
@@ -402,19 +402,19 @@ All four phases are implemented on branch
 `claude/madspace-scale-pdf-uncertainty-df5721` (not committed).
 
 * Phase 0. Exporter: `qcd_power` per subprocess in `subprocesses.json`
-  ([export_mg7.py](../madgraph/iolibs/export_mg7.py)). Run card: `[systematics]`
+  ([export_mg7.py](../../madgraph/iolibs/export_mg7.py)). Run card: `[systematics]`
   section (`enable, mur, muf, together, dynamical_scale, pdf, write_inputs`),
   `[generation] systematics` kept as a hidden alias, `[postprocessing]
   systematics` now defaults to `false` (legacy path, refused when native weights
   exist). PDF list resolution with downloads in the launcher.
-* Phase 1. [driver/systematics.hpp](../madspace/include/madspace/driver/systematics.hpp)
+* Phase 1. [driver/systematics.hpp](../../madspace/include/madspace/driver/systematics.hpp)
   (`SystematicsConfig`, `SubprocessSystArgs`, `SystematicsCalculator`),
   `rwgt_<id>` npy columns, LHE `<rwgt>` + `initrwgt` + optional `<mgrwt>`,
   `combine_to_*(…, systematics, histograms)`, summary in
   `info.json["systematics"]`, `events.weights.json` sidecar, cross-section
   table in the log, `data/systematics.json` in gridpacks (reloaded by
   `gridpack.py`, including the matrix elements of phase 4).
-* Phase 2. [driver/event_histograms.hpp](../madspace/include/madspace/driver/event_histograms.hpp):
+* Phase 2. [driver/event_histograms.hpp](../../madspace/include/madspace/driver/event_histograms.hpp):
   `ObservableValues` (observables without binning) evaluated per subprocess on a
   CPU context at combine time, binned with the nominal and every variation
   weight; `info.json["event_histograms"]` carries per observable the nominal

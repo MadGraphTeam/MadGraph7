@@ -1945,7 +1945,7 @@ class FDPropagatorComplexMassTest(unittest.TestCase):
     -q(4). The routines used to write the conjugate of q(4), which is the same
     for a real mass and is not analytic in a complex one, so FD and unitary
     disagreed in the complex-mass scheme (2e-5 for b b > h b b QCD=0 with the
-    width of the external h set to zero, see docs/auto-fd-gauge.md). Outside
+    width of the external h set to zero, see dev/notes/auto-fd-gauge.md). Outside
     the complex-mass scheme the routines are written as before."""
 
     @classmethod

@@ -83,7 +83,7 @@ The toolchain is the Rust of `rust-toolchain.toml`, a C/C++ compiler, `make`
 and `m4`, `gfortran` for the Fortran SDK, `git`, and network access for the
 locked Python and Cargo inputs. The checkout must be clean. On Linux x86-64
 the release build runs in the pinned manylinux 2.28 image, as the release
-workflow (`.github/workflows/release-artifacts.yml`) does: the source
+workflow (`manylinux-wheel` in `.github/workflows/pyamplicol.yml`) does: the source
 distribution first, then the wheel built from it (an audited `cp311-abi3`
 wheel below the PyPI file limit granted to the project). The image digest and
 the toolchain versions below are those of the workflow; take them from there
@@ -199,69 +199,41 @@ is not a substitute for the audited release artifact.
 
 ## Continuous integration
 
-`.github/workflows/tests.yml` runs on pull requests, on pushes to `main`, and by
-manual dispatch. A pull request runs every test of the suite except the
-`loop_nightly` tier:
+pyAmpliCol's CI lives in the MadGraph7 repository, in
+`.github/workflows/pyamplicol.yml` (every job runs inside `pyamplicol/`):
 
-- `python-compatibility` and `source-contracts` run explicit file lists with
-  pytest only, without Symbolica.
-- `release-runtime` builds the published-dependency runtime and runs the files
-  that need the C SDK, the installed wheel, or more than 12 GiB. It does not run
-  on pushes to `main`.
-- `loop-shard` (8 shards) and `loop-induced` run the loop tier,
-  `(loop_fast or loop_physics) and not loop_nightly`.
-- The second step of `loop-shard` is the **default tier**: every test without a
-  loop marker in `tests/unit` and `tests/integration`, one process per file,
-  except the files of `tools/ci/default_tier_excludes.txt`.
-- `tir` checks the five crates that declare the `tir` feature without it.
+- A push to `main` or a manual dispatch runs every job: the lightweight API on
+  Python 3.11-3.14, the source and release contracts, the installer and
+  Symbolica library key, `release-runtime` (the published-dependency runtime,
+  the native SDK, the Rust workspace tests and a light subset of the one-loop
+  tests), the prepared-model archive, the release source preflight, the
+  independent Fortran oracle, the sdist, and the manylinux and macOS wheels.
+- A non-draft pull request always runs the light jobs. The first job,
+  `changes`, decides whether it touches `pyamplicol/` or a file it depends on;
+  only then do `release-runtime` and the manylinux wheel run. A pull request
+  never builds the macOS wheels or collects the validated release artifacts.
+- `release.yml` calls the workflow with `full_matrix` for the release-artifact
+  jobs only; publishing goes through `.github/workflows/pyamplicol-publish.yml`.
 
-The loop jobs need the `SYMBOLICA_LICENSE` secret, which GitHub does not pass to
-pull requests from forks; there they skip, and `test-outcomes` fails.
+The CI loop tests run with the package's own Symbolica library key, without
+`SYMBOLICA_LICENSE`; `PYAMPLICOL_REQUIRE_SYMBOLICA_LICENSE=1` makes them fail
+rather than skip if the key were refused. The UFO reference models are the ones
+packaged in `src/pyamplicol/assets/models/ufo`.
 
-A change touching only Markdown (`.md`) or PDF (`.pdf`) files skips every test
-job (`python-compatibility`, `source-contracts`, `release-runtime`, the loop
-jobs, `tir` and `test-outcomes`) and passes directly via `docs-only`. The first
-job, `changes` (`tools/ci/change_set.py`), decides: a pull request is compared
-with its base, a push with the commit before it. Any other changed file, or any
-doubt, gives the full run. A manual run is a full run unless you give it
-`unchanged_since`: the full commit id of an earlier commit whose pull-request
-or manual run of this workflow was green and complete (its `test-outcomes` job
-passed). If the commit you run differs from it in `.md` or `.pdf` files only,
-all test jobs are skipped.
-
-`test-outcomes` closes the run (not on pushes). Each test job records the outcome
-of every test it ran, and this job collects the suite and fails unless each
-collected test was executed in some job or is named in
-`tools/ci/test_outcomes_allowed.txt` with its reason. A skipped test counts as not
-run. A test that fails is reported by its own job.
-
-When `test-outcomes` names a test of your pull request:
-
-- **A test without a loop marker in `tests/unit` or `tests/integration`** runs in
-  the default tier already, unless its file is in
-  `tools/ci/default_tier_excludes.txt`.
-- **A loop test** needs a marker: `loop_fast` or `loop_physics`, or
-  `loop_nightly` (which no job runs).
-- **A file that cannot run on a shard** (it needs the C SDK, more than 12 GiB, or
-  no license) goes into an explicit list of a job that can run it, and into
-  `tools/ci/default_tier_excludes.txt` with the reason.
-- **A test that cannot run in CI** (an opt-in acceptance run, a platform-only case)
-  goes into `tools/ci/test_outcomes_allowed.txt` with its reason; for a skip, the
-  exact reason the test records.
-
-The `loop_nightly` tier runs in no CI job. Run it by hand before a release, with
-the license and the reference models:
+CI runs only an explicit list of loop test files, without the `loop_nightly`
+tier. Run the whole loop suite by hand before a release, with the license and
+the reference models:
 
 ```sh
-PYTHONPATH=src .venv/bin/python -m pytest tests/unit tests/integration -m loop_nightly -q
+PYTHONPATH=src .venv/bin/python -m pytest tests/unit tests/integration -m "loop_fast or loop_physics or loop_nightly" -q
 ```
 
+`tools/ci/fetch_loop_reference_ufos.py OUTPUT --github-env FILE` downloads the
+reference models (UFOmodeldb's and MadGraph5_aMC 3.7.0's `loop_sm` and `sm`),
+pinned by commit and SHA-256, and writes the test variables that point at them.
+
 The jobs use the pinned `just` of `dependencies/release-lock.toml`, the version
-to use locally too ([Contributor installation](#contributor-installation)). The reference models of the
-tests (UFOmodeldb's and MadGraph5_aMC 3.7.0's `loop_sm` and `sm`) are downloaded,
-pinned by commit and SHA-256, by
-`tools/ci/fetch_loop_reference_ufos.py OUTPUT --github-env FILE`, which also writes
-the test variables that point at them.
+to use locally too ([Contributor installation](#contributor-installation)).
 
 ## One-loop test suite
 
@@ -272,8 +244,7 @@ Loop tests carry one cost marker: `loop_fast` (unit and saved-control checks),
 after staging the native runtime, with `SYMBOLICA_LICENSE` set; the recipe selects
 from `tests/unit`, and a few files of `tests/integration` carry loop markers too.
 Without the license loop tests skip rather than abort, or fail with
-`PYAMPLICOL_REQUIRE_SYMBOLICA_LICENSE=1` (the licensed CI jobs of
-`.github/workflows/tests.yml`, whose loop tier also fails on a skipped loop test).
+`PYAMPLICOL_REQUIRE_SYMBOLICA_LICENSE=1`, as in CI.
 `tests/conftest.py` resolves external inputs once: UFO models and MadGraph default
 to the reference checkout or loop workspace and are overridden by its documented
 `PYAMPLICOL_*` variables, saved controls come from `PYAMPLICOL_LOOP_SAVED_FIXTURES`

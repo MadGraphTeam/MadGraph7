@@ -326,7 +326,7 @@ class MadSpinOptions(banner.ConfigFile):
                        "w = sigma_ref*BR*W/c, 'unweighted' unweights on |W| with ONE "
                        "draw per production event and writes w = +- sigma_ref*BR*<|W|>/c "
                        "-- exactly two weight magnitudes, i.e. unweighted up to a sign. "
-                       "See doc/madspin_sequential_plan.md sections 13.17 and 13.18.")
+                       "See dev/notes/madspin_sequential_plan.md sections 13.17 and 13.18.")
         self.add_param('pure_interference', '',
                        comment="pure-interference mode: keep ONLY the interference between two "
                        "polarisations of a decaying particle in the production/decay density "
@@ -343,7 +343,7 @@ class MadSpinOptions(banner.ConfigFile):
                        "polarisations does not exist in a sample generated with a brace on that "
                        "leg). The sample then has zero total cross-section by construction, and "
                        "its event weights are SIGNED; see decay_output for their "
-                       "value and doc/madspin_sequential_plan.md section 13.")
+                       "value and dev/notes/madspin_sequential_plan.md section 13.")
         self.add_param('keep_weight_for_polarization_vector', [], typelist=str,
                        comment="density spin modes only. Polarisations (0, +, -, T; "
                        "L/R accepted as aliases of -/+) offered to each decaying "
@@ -5043,7 +5043,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         The two branches were measured over the number of decaying particles n
         on `p p > w+ j` (n=1), `p p > t t~` (2), `p p > t t~ z` (3) and
         `p p > t t~ t t~` (4), 50000 events each -- see
-        doc/madspin_sequential_plan.md section 12.
+        dev/notes/madspin_sequential_plan.md section 12.
 
         **PA/onshell -> ``sequential``, at every n.** It was the fastest of the
         three at all four multiplicities, by 1.2x at n=1 rising to 3.8x at n=4.
@@ -5213,7 +5213,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             # out distorted by its reciprocal. The joint test redraws the whole
             # set, group included, so the group stays part of what is being
             # unweighted. Lifting this needs a bound and a rate factor per
-            # group; see doc/madspin_decay_groups.md.
+            # group; see dev/notes/madspin_decay_groups.md.
             #
             # two_stage self-normalises the same way (it redraws the angle set
             # to acceptance), so it falls back too. Whether
@@ -5273,7 +5273,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         then scalars), ties broken by slot index so a run stays reproducible and
         independent of dict ordering. Only decides *which slot is filled next* --
         the tensor product itself must stay in slot order, see
-        doc/madspin_sequential_plan.md."""
+        dev/notes/madspin_sequential_plan.md."""
         pref = self._sequential_spin_order()
         def key(slot):
             spin = decaying_spins[slot]
@@ -6059,7 +6059,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # sum_bin(w)/N_file the interference contribution to that bin in pb --
         # i.e. the file normalises itself, max_weight leaves the normalisation
         # entirely, and every production event is used instead of the 3-9% an
-        # accept/reject kept. See doc/madspin_sequential_plan.md section 13.13.
+        # accept/reject kept. See dev/notes/madspin_sequential_plan.md section 13.13.
         #
         # ``decay_output = unweighted`` selects the other
         # representation of the same estimator (section 13.17): keep the
@@ -6126,7 +6126,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         nb_overflow_joint = 0  # joint accept/reject trials above ``maxwgt``.
                            # Same story as nb_pi_overflow, for the ordinary
                            # (unsigned) joint test, which had no counter at all.
-        # ---- the overweight safety net (doc/madspin_sequential_plan.md,
+        # ---- the overweight safety net (dev/notes/madspin_sequential_plan.md,
         # section 14) ----------------------------------------------------------
         # Every accept/reject below stops on a trial with probability
         # min(1, w/C); when w > C that probability clips at 1 and the excess is
@@ -6752,7 +6752,7 @@ class MadSpinInterface(extended_cmd.Cmd):
     # over-bound draws, on every one of the 14 events that produced one, sits
     # at ``sqrt(shat) - 2 m_t < 0.24`` summed widths -- a factor four inside
     # this margin -- while the region itself holds 0.31 % of the sample. See
-    # doc/madspin_sequential_plan.md section 15.
+    # dev/notes/madspin_sequential_plan.md section 15.
     _NWA_THRESHOLD_WIDTHS = 1.0
 
     def _near_nwa_threshold(self, production, evt_decayfile):
@@ -6831,7 +6831,7 @@ class MadSpinInterface(extended_cmd.Cmd):
     # production reshuffling jacobian is 1.07 (max 2.47), i.e. the threshold
     # mechanism above is not involved. The region is reachable inside
     # ``BW_cut = 15`` for 3.5 % of the production events and essentially never
-    # below ``BW_cut = 8`` -- see doc/madspin_sequential_plan.md section 17.
+    # below ``BW_cut = 8`` -- see dev/notes/madspin_sequential_plan.md section 17.
     #
     # The margin is 10 and not the 5.2 that population happens to fill: twice
     # the measured envelope, so the tag is not fitted to one sample, and still
@@ -6961,7 +6961,7 @@ class MadSpinInterface(extended_cmd.Cmd):
     def _report_overweight(self, stats_list, n_written):
         """The overweight safety net's end-of-run measurement.
 
-        Section 14 of ``doc/madspin_sequential_plan.md``: every accept/reject in
+        Section 14 of ``dev/notes/madspin_sequential_plan.md``: every accept/reject in
         MadSpin stops on a trial with probability ``min(1, w/C)``, so a trial
         with ``w > C`` is accepted with probability 1 and the excess
         ``w/C - 1`` used to be thrown away silently. It is now written onto the
@@ -9727,7 +9727,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         banner's braces: the mode only means something on a sample that
         contains *both* polarisations, i.e. an unpolarised production, which by
         definition carries no brace to inherit. See
-        doc/madspin_sequential_plan.md section 13.5.
+        dev/notes/madspin_sequential_plan.md section 13.5.
 
         Two disjoint sides name the interference block ``I`` of that particle;
         two *identical* sides name its diagonal block ``D_S`` (the normalised
@@ -10631,7 +10631,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         The tensor product is built in *slot* order, which is what the
         production density matrix's helicity index follows. The accept/reject
         ordering only decides which slot gets filled next -- it must never
-        permute the tensor. See doc/madspin_sequential_plan.md.
+        permute the tensor. See dev/notes/madspin_sequential_plan.md.
         """
         return decay_density_tensor(self._slot_identity, helicities,
                                     slot_densities) \
@@ -10863,7 +10863,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         of the production is reshuffled here (leaving the shared event
         untouched) and the density is evaluated at those momenta. Fixing rho
         before the loop is what makes the per-particle decomposition possible at
-        all -- see doc/madspin_sequential_plan.md section 10.
+        all -- see dev/notes/madspin_sequential_plan.md section 10.
 
         PA: rho is evaluated at the *onshell* momenta and is already fixed per
         production event (cached on it), so there is nothing to gain there. What
@@ -11002,7 +11002,7 @@ class MadSpinInterface(extended_cmd.Cmd):
     # of the physical one. Either way Z_k is a smooth function of that slot's
     # virtuality *alone*: the production event, the other slots' masses and the
     # angles already accepted all cancel out of it, which is what makes it
-    # tabulable. See doc/madspin_sequential_plan.md sections 10 and 11.
+    # tabulable. See dev/notes/madspin_sequential_plan.md sections 10 and 11.
     #
     # What sits inside the average is the spinmode's own per-angle weight:
     #
@@ -11164,7 +11164,7 @@ class MadSpinInterface(extended_cmd.Cmd):
     #    against 3.06). Even the partial bound J_corner . max_sample(rest) is
     #    worth 2%, and is a loss once the run-level factor is measured as a
     #    maximum rather than extrapolated. Section 15 of
-    #    doc/madspin_sequential_plan.md has the numbers;
+    #    dev/notes/madspin_sequential_plan.md has the numbers;
     #  * a production event carrying an onshell propagator (status 2), where
     #    reshuffle_production multiplies in a reshuffle_decay jacobian per
     #    sub-decay that is not part of this factorisation;
@@ -11208,7 +11208,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             reason = ('the spinmode is offshell (madspin/full), where the '
                       'per-event construction was MEASURED to be looser than '
                       'this bound, not merely unavailable -- see section 15 of '
-                      'doc/madspin_sequential_plan.md'
+                      'dev/notes/madspin_sequential_plan.md'
                       if offshell else self._MASS_BOUND_UNSUPPORTED)
             logger.info(
                 "MadSpin sequential: the mass stage keeps the probe's global "
@@ -11568,7 +11568,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         product reproduces the joint weight (which gets jac_dec_k from the same
         reshuffle_production call that gives it J). On a reject only *that* slot
         is redrawn; the slots already accepted are kept. See
-        doc/madspin_sequential_plan.md.
+        dev/notes/madspin_sequential_plan.md.
 
         Failure handling follows the scope of the failure. Under
         ``sequential_with_mass``, where slot k draws its own mass, a mass its
@@ -11607,7 +11607,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             # group fractions. _sequential_active refuses the whole scheme when
             # the decays are grouped; if that guard is ever lifted it must come
             # with a bound and a rate factor per group, not with this loop as it
-            # stands. See doc/madspin_decay_groups.md section 4.4.
+            # stands. See dev/notes/madspin_decay_groups.md section 4.4.
             raise Exception("MadSpin: the per-particle accept/reject cannot "
                             "honour '@' decay groups; this should have fallen "
                             "back to the joint one.")
@@ -11785,7 +11785,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         dead_trials = 0
 
         # ---- the overweight safety net (section 14 of
-        # doc/madspin_sequential_plan.md) --------------------------------------
+        # dev/notes/madspin_sequential_plan.md) --------------------------------------
         # Every stage below accepts with probability min(1, w/C) and therefore
         # clips at 1 when w > C. The chain records max(1, w/C) per stage and the
         # caller multiplies the product onto the event weight, which restores
@@ -11834,7 +11834,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 # jacobians, and offshell the production trace -- go here, so the
                 # per-angle loop no longer carries them (that bundling made slot
                 # 0's acceptance ~1/300 offshell, and cost PA one production
-                # reshuffling per slot trial). See doc/madspin_sequential_plan.md
+                # reshuffling per slot trial). See dev/notes/madspin_sequential_plan.md
                 # sections 10 and 11.
                 if offshell:
                     # Tr(rho_off)/|M_prod|^2_on -- the offshell production matrix
