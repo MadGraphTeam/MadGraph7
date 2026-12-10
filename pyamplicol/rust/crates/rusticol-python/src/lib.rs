@@ -1952,6 +1952,29 @@ fn _preflight_eager_kernel_pack(manifest_path: PathBuf, payload_root: PathBuf) -
     preflight_prepared_kernel_pack(&manifest_path, &payload_root).map_err(python_error)
 }
 
+/// One payload-container member compressed as a zstd frame (pacbin member flag 1).
+#[pyfunction]
+fn _pacbin_compress_member(py: Python<'_>, payload: &[u8]) -> PyResult<Py<PyBytes>> {
+    let stored = py
+        .detach(|| rusticol_core::pacbin::compress_member(payload))
+        .map_err(python_error)?;
+    Ok(PyBytes::new(py, &stored).unbind())
+}
+
+/// The member stored as one zstd frame, of `expected_size` bytes when given.
+#[pyfunction]
+#[pyo3(signature = (stored, expected_size=None))]
+fn _pacbin_decompress_member(
+    py: Python<'_>,
+    stored: &[u8],
+    expected_size: Option<u64>,
+) -> PyResult<Py<PyBytes>> {
+    let payload = py
+        .detach(|| rusticol_core::pacbin::decompress_member(stored, expected_size, "<member>"))
+        .map_err(python_error)?;
+    Ok(PyBytes::new(py, &payload).unbind())
+}
+
 #[pyfunction]
 fn _eager_direct_descriptor_v1(
     py: Python<'_>,
@@ -2666,6 +2689,8 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(_build_recurrence_bootstrap_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_eager_direct_descriptor_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(_pacbin_compress_member, module)?)?;
+    module.add_function(wrap_pyfunction!(_pacbin_decompress_member, module)?)?;
     module.add_function(wrap_pyfunction!(_load_eager_reduction_groups_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_load_eager_exact_sections_v1, module)?)?;
     module.add_function(wrap_pyfunction!(

@@ -33,6 +33,9 @@ _HEADER_MAGIC = b"PACBIN\x00\x00"
 _INDEX_MAGIC = b"PACIDX\x00\x00"
 _FOOTER_MAGIC = b"PACEND\x00\x00"
 _SUPPORTED_FLAGS = 0
+# member flag: the stored bytes are one zstd frame; length is the stored size,
+# the digest that of the decompressed member (payload containers)
+MEMBER_ZSTD = 1
 _INDEX_ALIGNMENT = 8
 _DEFAULT_CHUNK_SIZE = 1024 * 1024
 _MAX_U32 = (1 << 32) - 1
@@ -83,6 +86,8 @@ class PacbinMemberSource:
     logical_path: str
     kind: PacbinMemberKind
     source: str | os.PathLike[str] | BinaryIO
+    # stored as a zstd frame when that is smaller (MEMBER_ZSTD)
+    compress: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -106,6 +111,7 @@ class PacbinMember:
     offset: int
     length: int
     sha256: str
+    compressed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +187,8 @@ def write_pacbin(
             offset = _checked_u64_position(stream.tell(), "pacbin member offset")
             digest = hashlib.sha256()
             length = 0
+            # a compressed member is gathered whole, then written once
+            gathered: bytearray | None = bytearray() if source.compress else None
             with _open_member_source(source.source) as member_stream:
                 while True:
                     chunk = member_stream.read(chunk_size)
@@ -196,7 +204,17 @@ def write_pacbin(
                         raise PacbinError("pacbin member length exceeds u64")
                     length += len(chunk)
                     digest.update(chunk)
-                    _write_all(stream, chunk, "pacbin member payload")
+                    if gathered is None:
+                        _write_all(stream, chunk, "pacbin member payload")
+                    else:
+                        gathered += chunk
+            compressed = False
+            if gathered is not None:
+                stored = bytes(gathered)
+                packed = _native()._pacbin_compress_member(stored)
+                if len(packed) < len(stored):
+                    stored, length, compressed = packed, len(packed), True
+                _write_all(stream, stored, "pacbin member payload")
             indexed_members.append(
                 PacbinMember(
                     logical_path=source.logical_path,
@@ -204,6 +222,7 @@ def write_pacbin(
                     offset=offset,
                     length=length,
                     sha256=digest.hexdigest(),
+                    compressed=compressed,
                 )
             )
 
@@ -229,7 +248,7 @@ def write_pacbin(
             prefix = _INDEX_ENTRY_STRUCT.pack(
                 len(path_bytes),
                 int(member.kind),
-                _SUPPORTED_FLAGS,
+                MEMBER_ZSTD if member.compressed else 0,
                 member.offset,
                 member.length,
                 bytes.fromhex(member.sha256),
@@ -420,10 +439,36 @@ class PacbinReader:
             raise PacbinError("member read offset must be a non-negative integer")
         if not isinstance(length, int) or isinstance(length, bool) or length < 0:
             raise PacbinError("member read length must be a non-negative integer")
+        if member.compressed:
+            raise PacbinError(
+                f"compressed pacbin member {member.logical_path!r} is read whole"
+            )
         if offset > member.length or length > member.length - offset:
             raise PacbinError("member read exceeds indexed payload bounds")
         self._stream.seek(member.offset + offset)
         return _read_exact(self._stream, length, "member payload")
+
+    def read_payload(self, logical_path: str, *, size: int | None = None) -> bytes:
+        """One whole member, decompressed and checked against its digest.
+
+        ``size`` is the length the member must have, if known."""
+
+        self._ensure_open()
+        member = self.member(logical_path)
+        self._stream.seek(member.offset)
+        payload = _read_exact(self._stream, member.length, "member payload")
+        if member.compressed:
+            try:
+                payload = _native()._pacbin_decompress_member(payload, size)
+            except Exception as exc:
+                raise PacbinError(
+                    f"invalid compressed pacbin member {member.logical_path}: {exc}"
+                ) from exc
+        if size is not None and len(payload) != size:
+            raise PacbinError(f"pacbin member size mismatch: {member.logical_path}")
+        if hashlib.sha256(payload).hexdigest() != member.sha256:
+            raise PacbinError(f"pacbin member digest mismatch: {member.logical_path}")
+        return payload
 
     def open_member_stream(self, logical_path: str) -> PacbinMemberStream:
         """Return a bounded streaming view over one member.
@@ -435,13 +480,21 @@ class PacbinReader:
         """
 
         self._ensure_open()
-        return PacbinMemberStream(self, self.member(logical_path))
+        member = self.member(logical_path)
+        if member.compressed:
+            raise PacbinError(
+                f"compressed pacbin member {member.logical_path!r} is read whole"
+            )
+        return PacbinMemberStream(self, member)
 
     def verify_payloads(self) -> None:
         """Stream and verify every indexed member digest."""
 
         self._ensure_open()
         for member in self.index.members:
+            if member.compressed:
+                self.read_payload(member.logical_path)
+                continue
             digest = hashlib.sha256()
             remaining = member.length
             self._stream.seek(member.offset)
@@ -602,7 +655,7 @@ class PacbinReader:
             path_length, kind_value, entry_flags, offset, length, digest = (
                 _INDEX_ENTRY_STRUCT.unpack(prefix)
             )
-            if entry_flags != _SUPPORTED_FLAGS:
+            if entry_flags not in (0, MEMBER_ZSTD):
                 raise PacbinError(f"unknown pacbin member flags: {entry_flags}")
             try:
                 kind = PacbinMemberKind(kind_value)
@@ -653,6 +706,7 @@ class PacbinReader:
                     offset=offset,
                     length=length,
                     sha256=digest.hex(),
+                    compressed=entry_flags == MEMBER_ZSTD,
                 )
             )
 
@@ -709,6 +763,12 @@ class PacbinMemberStream:
         )
         self._position += len(payload)
         return payload
+
+
+def _native():
+    import importlib
+
+    return importlib.import_module("pyamplicol._rusticol")
 
 
 def _ordered_sources(

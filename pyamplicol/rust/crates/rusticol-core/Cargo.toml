@@ -63,6 +63,7 @@ thiserror.workspace = true
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3.18", features = ["env-filter"], optional = true }
 wide.workspace = true
+zstd.workspace = true
 
 [[bench]]
 name = "loop_v2_kernels"

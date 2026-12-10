@@ -292,6 +292,12 @@ Artifacts are trusted executable inputs: their JIT kernels become native code
 when loaded, and C++ and assembly artifacts contain native libraries.
 Generate them yourself or receive them through a channel you trust.
 
+With `generation.pack_payloads`, the payloads of an artifact are stored in one
+`payloads.pacbin`, each payload of 4 KiB or more zstd-compressed when that is
+smaller; each is decompressed and checked against its declared digest when read.
+A runtime without compressed members refuses such a container ("unknown pacbin
+member flags"); generate with `PYAMPLICOL_PAYLOAD_COMPRESSION=off` for one.
+
 Plan the memory of an evaluation job for the artifact's size: a loaded
 `evaluators.pacbin` is copied into read-only memory for the lifetime of the
 runtime, so it needs RAM or swap of about its size, and later changes to the

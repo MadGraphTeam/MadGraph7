@@ -541,7 +541,7 @@ def test_reader_rejects_unknown_index_contract(
     ("field_offset", "format_string", "value", "message"),
     (
         (4, "<H", 99, "member kind"),
-        (6, "<H", 1, "member flags"),
+        (6, "<H", 2, "member flags"),
     ),
 )
 def test_reader_rejects_unknown_member_contract(
@@ -701,3 +701,41 @@ def test_reader_rejects_digest_corruption_and_truncation() -> None:
     truncated = _container_bytes()[:-17]
     with pytest.raises(PacbinError, match=r"footer|truncated"):
         PacbinReader.open(io.BytesIO(truncated))
+
+
+def test_compressed_members_round_trip_and_are_read_whole() -> None:
+    pytest.importorskip("pyamplicol._rusticol")
+    raw = bytes(range(256)) * 400
+    container = io.BytesIO()
+    index = write_pacbin(
+        container,
+        (
+            PacbinMemberSource(
+                "a/big.bin",
+                PacbinMemberKind.DECLARED_PAYLOAD,
+                io.BytesIO(raw),
+                compress=True,
+            ),
+            PacbinMemberSource(
+                "b/noise.bin",
+                PacbinMemberKind.DECLARED_PAYLOAD,
+                io.BytesIO(hashlib.sha512(b"x").digest()),
+                compress=True,
+            ),
+        ),
+    )
+    big, noise = index.members
+    # incompressible bytes stay raw; both digests are those of the raw member
+    assert big.compressed and big.length < len(raw)
+    assert not noise.compressed and noise.length == 64
+    assert big.sha256 == hashlib.sha256(raw).hexdigest()
+    container.seek(0)
+    with PacbinReader.open(container) as reader:
+        assert reader.member("a/big.bin").compressed
+        assert reader.read_payload("a/big.bin", size=len(raw)) == raw
+        with pytest.raises(PacbinError, match="read whole"):
+            reader.read_member("a/big.bin", length=1)
+        with pytest.raises(PacbinError, match="read whole"):
+            reader.open_member_stream("a/big.bin")
+        with pytest.raises(PacbinError):
+            reader.read_payload("a/big.bin", size=len(raw) + 1)

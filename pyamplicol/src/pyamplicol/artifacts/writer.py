@@ -37,6 +37,15 @@ from .transaction import ArtifactTransaction, ArtifactWriteMode
 
 # packable payloads are appended here while staging, then moved into the container
 _PAYLOAD_SPOOL_NAME = ".payloads.spool"
+# packed payloads from this size on are stored zstd-compressed when smaller;
+# PYAMPLICOL_PAYLOAD_COMPRESSION=off keeps them raw (readable by older runtimes)
+_MIN_COMPRESSED_PAYLOAD = 4096
+_COMPRESSION_VARIABLE = "PYAMPLICOL_PAYLOAD_COMPRESSION"
+
+
+def _payload_compression() -> bool:
+    value = os.environ.get(_COMPRESSION_VARIABLE, "").strip().lower()
+    return value not in {"off", "0", "false", "no"}
 
 
 class ArtifactBuilder:
@@ -445,7 +454,7 @@ class ArtifactBuilder:
             with PacbinReader.open(
                 self._root() / PAYLOAD_CONTAINER_PATH, verify_payloads=False
             ) as reader:
-                return reader.read_member(path_value, length=record.size_bytes)
+                return reader.read_payload(path_value, size=record.size_bytes)
         return confined_path(self._root(), path_value).read_bytes()
 
     def seal_payload_container(self) -> PayloadRecord | None:
@@ -466,18 +475,22 @@ class ArtifactBuilder:
 
         spool = self._spool
         spool.flush()
+        compress = _payload_compression()
         sources = [
             PacbinMemberSource(
                 path,
                 PacbinMemberKind.DECLARED_PAYLOAD,
                 _SpoolSlice(spool.fileno(), offset, length),
+                compress=compress and length >= _MIN_COMPRESSED_PAYLOAD,
             )
             for path, (offset, length) in self._spooled.items()
         ]
         index = write_pacbin_atomic(self.staged_path(PAYLOAD_CONTAINER_PATH), sources)
         for member in index.members:
             record = self._payloads[member.logical_path]
-            if member.length != record.size_bytes or member.sha256 != record.sha256:
+            if (
+                not member.compressed and member.length != record.size_bytes
+            ) or member.sha256 != record.sha256:
                 raise ValueError(
                     f"packed payload {member.logical_path!r} changed while packing"
                 )

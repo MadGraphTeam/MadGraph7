@@ -683,12 +683,15 @@ impl EvaluatorPayloadSource {
                     &digest,
                 )
             }
+            // both outer containers authenticate the nested image as a whole
             Self::Packed {
                 container,
                 logical_path,
-            } => PacbinReader::from_bytes(container.member_bytes(logical_path)?.to_vec()),
+            } => PacbinReader::from_authenticated_bytes(
+                container.member_bytes(logical_path)?.to_vec(),
+            ),
             Self::PackedDeclared { container, payload } => {
-                PacbinReader::from_bytes(read_packed_payload(container, payload)?)
+                PacbinReader::from_authenticated_bytes(read_packed_payload(container, payload)?)
             }
         }
     }
@@ -1260,7 +1263,10 @@ impl VerifiedArtifact {
             ));
         }
         let bytes = self.read_declared(payload)?;
-        if format!("{:x}", Sha256::digest(&bytes)) != payload.sha256 {
+        // a packed read is already checked against the declared digest
+        if !self.is_packed(&payload.path)
+            && format!("{:x}", Sha256::digest(&bytes)) != payload.sha256
+        {
             return Err(RusticolError::integrity(format!(
                 "process-groups payload {:?} does not match its declared sha256",
                 payload.path
@@ -1325,13 +1331,13 @@ impl VerifiedArtifact {
         expected_sha256: &[u8; 32],
     ) -> RusticolResult<PacbinReader> {
         if self.is_packed(path) {
-            let bytes = self.read_payload(path)?;
-            if <[u8; 32]>::from(Sha256::digest(&bytes)) != *expected_sha256 {
+            // The packed read checks the bytes against the declared digest once.
+            if self.payload(path)?.sha256 != hex_digest(expected_sha256) {
                 return Err(RusticolError::integrity(format!(
                     "pacbin container {path:?} payload digest mismatch"
                 )));
             }
-            return PacbinReader::from_bytes(bytes);
+            return PacbinReader::from_authenticated_bytes(self.read_payload(path)?);
         }
         let file = self.open_payload_file(path)?;
         PacbinReader::open_file_with_sha256(file, &self.root.join(path), expected_sha256)
@@ -2096,7 +2102,7 @@ fn open_payload_container(
         if member.kind() != PacbinMemberKind::DeclaredPayload
             || packed.role == PayloadRole::PayloadContainer
             || packed.executable
-            || member.length() != packed.size_bytes
+            || (!member.is_compressed() && member.length() != packed.size_bytes)
             || hex_digest(member.sha256()) != packed.sha256
         {
             return Err(RusticolError::integrity(format!(
@@ -2110,7 +2116,7 @@ fn open_payload_container(
 
 fn read_packed_payload(container: &PacbinFileReader, payload: &Payload) -> RusticolResult<Vec<u8>> {
     validate_payload_declaration(payload)?;
-    let bytes = container.read_member(&payload.path)?;
+    let bytes = container.read_member_sized(&payload.path, Some(payload.size_bytes))?;
     if u64::try_from(bytes.len()).ok() != Some(payload.size_bytes) {
         return Err(RusticolError::integrity(format!(
             "packed payload {:?} disagrees with its declared size",

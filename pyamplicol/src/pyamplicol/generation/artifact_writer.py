@@ -6610,7 +6610,7 @@ def _validate_payload_container(manifest: ArtifactManifest) -> frozenset[str]:
             or member.kind is not PacbinMemberKind.DECLARED_PAYLOAD
             or record.role == _PAYLOAD_CONTAINER_ROLE
             or record.executable
-            or member.length != record.size_bytes
+            or (not member.compressed and member.length != record.size_bytes)
             or member.sha256 != record.sha256
         ):
             raise ValueError(
