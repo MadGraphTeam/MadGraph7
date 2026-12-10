@@ -1735,7 +1735,7 @@ class MadgraphSubprocess:
                 "DiscreteFlavorSequence")
         features = madnis_args["flavor_seq_features"]
         learn = madnis_args["flavor_seq_learn"]
-        return ms.DiscreteFlavorSequence(
+        sampler = ms.DiscreteFlavorSequence(
             **steps,
             prefix=f"{prefix}.discrete_flavor_sequence",
             floor_prior=madnis_args["flavor_seq_floor_prior"],
@@ -1755,6 +1755,11 @@ class MadgraphSubprocess:
             activation=self.activation(madnis_args["discrete_activation"]),
             precision=self.nn_precision(),
         )
+        logger.info(
+            "subprocess %s: sequential flavour sampler, %d flavours, %d steps, "
+            "%d tree nodes", self.subproc_id, sampler.flavor_count(),
+            sampler.step_count(), sampler.node_count())
+        return sampler
 
     def parton_density_output(self) -> bool:
         """Whether the events carry the parton densities of all partons, for a
