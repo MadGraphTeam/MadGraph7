@@ -3,7 +3,8 @@ name: TIRust install and backend 9
 # Builds the TIRust bridge with `install tirust` on Linux and macOS (the
 # installer's DP, QP and poles-only smoke test included), then exports, builds
 # and runs u u~ > z [virt=QCD] with MLReductionLib=9, compares it with CutTools,
-# and checks the f2py recipe of its matrix2py module (tools/tirust_ci_check.py). The Linux runners of the other workflows
+# and checks the f2py recipe of its matrix2py module (tools/tirust_ci_check.py).
+# On Linux it also runs the bridge's Rust unit tests. The Linux runners of the other workflows
 # never build the macOS branches of vendor/tirust/Makefile or tirust_install.py.
 
 on:
@@ -80,6 +81,38 @@ jobs:
         run: >
           python tools/tirust_ci_check.py --work "$RUNNER_TEMP/tirust-ci/internal"
           --tirust "$RUNNER_TEMP/HEPTools/tirust/lib" --dependencies internal
+      # The bridge's Rust unit tests (vendor/tirust/src/lib.rs), on Linux only:
+      # each feature set recompiles the bridge crate in the release profile,
+      # which would lengthen the longer macOS job by about as much again.
+      # The installer removes its build workspace after success, so stage the
+      # bridge again as it does: the pinned TIRust with the poles-only patch and
+      # kernels, patched in through .cargo/config.toml. The install's target
+      # directory supplies the compiled pinned dependencies. Without --lib, the
+      # (empty) doctests build the library as the install does, so Cargo reuses
+      # those dependencies; with --lib it would rebuild them as LTO bitcode.
+      - name: Bridge unit tests
+        if: runner.os == 'Linux'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/HEPTools/.tirust-build-cache
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/tirust-bridge-tests"
+          read -r url rev < <(python -c 'from madgraph.various.tirust_install import UPSTREAM_URL as u, UPSTREAM_REVISION as r; print(u, r)')
+          git init --quiet "$stage/tirust"
+          git -C "$stage/tirust" fetch --quiet --depth=1 "$url" "$rev"
+          git -C "$stage/tirust" checkout --quiet --detach FETCH_HEAD
+          cp -R vendor/tirust/pole-kernels "$stage/tirust/madloop-pole-kernels"
+          (cd "$stage/tirust" && patch -p1 --batch --forward --fuzz=0 \
+            -i "$GITHUB_WORKSPACE/vendor/tirust/patches/0001-direct-poles-only.patch")
+          cp -R vendor/tirust "$stage/bridge"
+          mkdir "$stage/bridge/.cargo"
+          { echo "[patch.\"$url\"]"
+            for crate in iregi-rust iregi-masters; do
+              echo "$crate = { path = \"$stage/tirust/crates/$crate\" }"
+            done; } > "$stage/bridge/.cargo/config.toml"
+          cd "$stage/bridge"
+          cargo test --release -- --test-threads 1
+          cargo test --release --features poles-only -- --test-threads 1
 
       - name: Logs
         if: always()
