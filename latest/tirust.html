@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="First steps" href="first_steps.html"><link rel="prev" title="Installation" href="installation.html">
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="MadLoop TIRust benchmark report" href="tirust_benchmarks.html"><link rel="prev" title="MadLoop NinjaRS benchmark report" href="ninjars_benchmarks.html">
         <link rel="canonical" href="https://docs.madgraph.org/latest/tirust.html">
         <link rel="prefetch" href="_static/logo-light.png" as="image">
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>TIRust for MadLoop - MadGraph7 0.4.0 documentation</title>
+        <title>TIRust in MadLoop - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -276,23 +276,36 @@
 })();
 </script><div class="sidebar-scroll"><div class="sidebar-tree">
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
-<ul class="current">
+<ul>
 <li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
-<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="first_steps.html">First steps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="run_card.html">Run card</a></li>
-<li class="toctree-l1"><a class="reference internal" href="custom_functions.html">Custom functions</a></li>
-<li class="toctree-l1"><a class="reference internal" href="diagram_filters.html">Diagram filters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="madevent_to_mg7.html">Coming from MadEvent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="gridpacks.html">Gridpacks</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cluster.html">Cluster mode</a></li>
+<li class="toctree-l1"><a class="reference internal" href="custom_functions.html">Custom functions</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="standalone.html">Standalone matrix elements</a><input aria-label="Toggle navigation of Standalone matrix elements" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="standalone_python.html">Standalone matrix elements from Python</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="event_stream.html">Streaming events from Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="madevent_to_mg7.html">Coming from MadEvent</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">NLO and MadLoop</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="real_channels.html">Real-emission integration channels at fixed-order NLO</a></li>
+<li class="toctree-l1"><a class="reference internal" href="loop_pole_selection.html">Selecting UV and IR poles in MadLoop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="madloop_return_codes.html">MadLoop return-code format 2</a></li>
+<li class="toctree-l1"><a class="reference internal" href="ninjars_benchmarks.html">MadLoop NinjaRS benchmark report</a></li>
+<li class="toctree-l1 current has-children current-page"><a class="current reference internal" href="#">TIRust in MadLoop</a><input aria-label="Toggle navigation of TIRust in MadLoop" checked="" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="tirust_benchmarks.html">MadLoop TIRust benchmark report</a></li>
+</ul>
+</li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">MadSpace</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="madspace/installation.html">Installation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/examples.html">Examples</a><input aria-label="Toggle navigation of Examples" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/examples.html">Examples</a><input aria-label="Toggle navigation of Examples" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/examples/simple-mappings.html">Constructing and calling a phase-space mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/examples/cuts.html">Defining fiducial cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/examples/diagram-mapping.html">Building a mapping for a Feynman diagram</a></li>
@@ -306,7 +319,7 @@
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="madspace/umami-api.html">UMAMI API</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
@@ -461,7 +474,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/stream.html">stream</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
@@ -641,14 +654,14 @@
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="pyamplicol/README.html">Fast tree-level and one-loop matrix elements</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/quick-start.html">Quick start: tree level</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/one-loop-quick-start.html">Quick start: one loop</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/models.html">Models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/process-grouping.html">Process grouping</a></li>
@@ -660,20 +673,20 @@
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/one-loop-stability.html">Numerical stability of one-loop values</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/command-line-interface.html">Command line</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/python-api.html">Python</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/configuration.html">Run card</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/reference/command-line.html">Command-line options</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/reference/correlation-conventions.html">Correlation and color conventions</a></li>
@@ -684,21 +697,21 @@
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="pyamplicol/user/troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/architecture-overview.html">How pyAmpliCol works</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/symbolica-and-licensing.html">Symbolica and licensing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/release-notes.html">Release notes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="pyamplicol/development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/PACKAGING_CONTRACT.html">Packaging And Release Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/PHYSICS_EXTRACTION_CONTRACT.html">Physics Extraction Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/development/MODEL_ASSET_PROVENANCE.html">Model Asset Provenance</a></li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="pyamplicol/development/model-assets/README.html">Packaged Model Assets</a><input aria-label="Toggle navigation of Packaged Model Assets" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="pyamplicol/development/model-assets/README.html">Packaged Model Assets</a><input aria-label="Toggle navigation of Packaged Model Assets" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="pyamplicol/development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
@@ -735,7 +748,7 @@
         </a>
         <div class="content-icon-container">
           <div class="view-this-page">
-  <a class="muted-link" href="_sources/tirust.rst.txt" title="View this page">
+  <a class="muted-link" href="_sources/tirust.md.txt" title="View this page">
     <svg><use href="#svg-eye"></use></svg>
     <span class="visually-hidden">View this page</span>
   </a>
@@ -753,183 +766,205 @@
           </label>
         </div>
         <article role="main" id="furo-main-content">
-          <section id="tirust-for-madloop">
-<h1>TIRust for MadLoop<a class="headerlink" href="#tirust-for-madloop" title="Link to this heading">¶</a></h1>
-<p>TIRust is the optional tensor-integral reduction backend numbered <code class="docutils literal notranslate"><span class="pre">9</span></code>.
-It uses oneloopmaster for scalar integrals and a Fortran interface for
-MadLoop’s numerator contraction. Installing it does not change MadLoop’s
-default reduction choices.</p>
-<section id="installation-and-selection">
-<h2>Installation and selection<a class="headerlink" href="#installation-and-selection" title="Link to this heading">¶</a></h2>
-<p>From the MadGraph7 prompt:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">install</span> <span class="n">tirust</span>
+          <section class="tex2jax_ignore mathjax_ignore" id="tirust-in-madloop">
+<h1>TIRust in MadLoop<a class="headerlink" href="#tirust-in-madloop" title="Link to this heading">¶</a></h1>
+<p>TIRust is the explicitly selected reduction backend <strong>9</strong>. Its Fortran adapter
+uses oneloopmaster scalar integrals and supports double precision, genuine
+quadruple-precision inputs, integral caching and separate UV/IR diagnostics.
+Installation preserves MadLoop’s automatic backend defaults.</p>
+<section id="install-and-select">
+<h2>Install and select<a class="headerlink" href="#install-and-select" title="Link to this heading">¶</a></h2>
+<p>Start <code class="docutils literal notranslate"><span class="pre">./bin/madgraph</span></code> from the MadGraph checkout and enter:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>install tirust --jobs=4
+import model loop_sm
+generate u u~ &gt; z [virt=QCD]
+output standalone tirust_z
 </pre></div>
 </div>
-<p>The installer builds pinned dependencies, applies the repository’s checked
-pole-evaluation patches to isolated copies, and tests the installed Fortran
-interface before publishing it. The supported build environment is GNU
-Fortran on Linux with binary128 support, Rust/Cargo 1.96 or later, C/C++
-compilers, GNU make, Git, patch, and the GMP/MPFR build dependencies. The pinned
-Nix development environment supplies these tools. macOS builds the same bridge
-as a <code class="docutils literal notranslate"><span class="pre">.dylib</span></code>; that build is not yet qualified. The installer checks the
-platform, GNU Fortran and the Rust version before it builds anything.</p>
-<p>For the supplied local checkouts, launch MadGraph from its repository root
-and use:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">install</span> <span class="n">tirust</span> <span class="o">--</span><span class="n">source</span><span class="o">=../</span><span class="n">references</span><span class="o">/</span><span class="n">TIRust</span> <span class="o">--</span><span class="n">oneloop</span><span class="o">-</span><span class="n">source</span><span class="o">=../</span><span class="n">references</span><span class="o">/</span><span class="n">oneloopmaster</span> <span class="o">--</span><span class="n">jobs</span><span class="o">=</span><span class="mi">4</span>
+<p>The qualified development environment uses GNU Fortran 15.2 on Linux and Rust
+1.97.1. macOS builds the same bridge as <code class="docutils literal notranslate"><span class="pre">libmadloop_tirust.dylib</span></code>; that build
+is not yet qualified. The installer requires Cargo/Rust 1.96 or later, GNU
+make, Git, patch and GNU Fortran supporting <code class="docutils literal notranslate"><span class="pre">REAL(16)</span></code>, and checks the
+platform, compiler and Rust version before it builds anything. It fetches pinned dependencies, stages its own
+source copies, builds the Fortran module and shared Rust library, and runs DP,
+QP and pole-only smoke tests before publishing the installation and saving its
+configuration. A failed build or configuration update preserves the previous
+installation. Failure logs remain in the staging directory named by the error.</p>
+<p>The Cargo target directory is <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code>, <code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_TARGET_DIR</span></code> or
+<code class="docutils literal notranslate"><span class="pre">build.target-dir</span></code> from a Cargo configuration if one is set, and otherwise
+<code class="docutils literal notranslate"><span class="pre">.tirust-build-cache</span></code> under the prefix. Cargo intermediates follow Cargo’s own
+build-dir setting (<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_BUILD_DIR</span></code>, or <code class="docutils literal notranslate"><span class="pre">build.build-dir</span></code> in a Cargo
+configuration), which the installer leaves unchanged; without one, they stay in
+the target directory. Cargo builds in <code class="docutils literal notranslate"><span class="pre">.tirust-workspace</span></code> under the prefix, a
+fixed path, so a build-dir keyed on the workspace path (<code class="docutils literal notranslate"><span class="pre">{workspace-path-hash}</span></code>)
+is reused by later installations into that prefix. That build-dir stays in
+Cargo’s cache when the prefix is deleted; the installer reports where it is.
+Where the filesystem supports file locks, a second installation into the same
+prefix is refused while one is building there; otherwise the installer warns,
+and installations into one prefix must not overlap. Earlier installers kept
+intermediates in <code class="docutils literal notranslate"><span class="pre">.tirust-build-cache/build</span></code>, which the next installation with
+the default target directory removes; with another target directory, delete its
+<code class="docutils literal notranslate"><span class="pre">build</span></code> subdirectory by hand.</p>
+<p>Optional installation forms are:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>install tirust --prefix=/path/to/HEPTools --jobs=4
+install tirust --update --source=/path/to/TIRust --oneloop-source=/path/to/oneloopmaster
+install tirust --update
 </pre></div>
 </div>
-<p>Sources are copied before building; the original checkouts are not modified.
-<code class="docutils literal notranslate"><span class="pre">--update</span></code> (or <code class="docutils literal notranslate"><span class="pre">--force</span></code>) rebuilds an installation. <code class="docutils literal notranslate"><span class="pre">--prefix</span></code> selects
-the HEPTools parent directory. A failed build or smoke test preserves the
-previous installation; the error identifies the retained build log.</p>
-<p>The Cargo target directory is <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code>, <code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_TARGET_DIR</span></code>
-or <code class="docutils literal notranslate"><span class="pre">build.target-dir</span></code> from a Cargo configuration if one is set, and otherwise
-<code class="docutils literal notranslate"><span class="pre">.tirust-build-cache</span></code> under the prefix. Cargo intermediates follow Cargo’s
-own build-dir setting (<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_BUILD_DIR</span></code>, or <code class="docutils literal notranslate"><span class="pre">build.build-dir</span></code> in a
-Cargo configuration), which the installer leaves unchanged; without one, they
-stay in the target directory. Cargo builds in <code class="docutils literal notranslate"><span class="pre">.tirust-workspace</span></code> under the
-prefix, a fixed path, so a build-dir keyed on the workspace path
-(<code class="docutils literal notranslate"><span class="pre">{workspace-path-hash}</span></code>) is reused by later installations into that prefix.
-That build-dir stays in Cargo’s cache when the prefix is deleted; the installer
-reports where it is. Where the filesystem supports file locks, a second
-installation into the same prefix is refused while one is building there;
-otherwise the installer warns, and installations into one prefix must not
-overlap. Earlier installers kept intermediates in
-<code class="docutils literal notranslate"><span class="pre">.tirust-build-cache/build</span></code>, which the next installation with the default
-target directory removes; with another target directory, delete its <code class="docutils literal notranslate"><span class="pre">build</span></code>
-subdirectory by hand.</p>
-<p>Select TIRust in a generated <code class="docutils literal notranslate"><span class="pre">Cards/MadLoopParams.dat</span></code>:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1">#MLReductionLib</span>
-<span class="mi">9</span><span class="o">|</span><span class="mi">6</span><span class="o">|</span><span class="mi">7</span><span class="o">|</span><span class="mi">1</span>
+<p><code class="docutils literal notranslate"><span class="pre">--update</span></code> rebuilds using the pins and patch shipped with the current MadGraph
+checkout; it does not follow an upstream development branch. <code class="docutils literal notranslate"><span class="pre">--force</span></code> is an
+alias. Local overrides are copied before patching; the TIRust files touched by
+the patch must match its reviewed inputs. Rebuilding an existing installation
+with source overrides requires <code class="docutils literal notranslate"><span class="pre">--update</span></code>. Installed metadata records source, lockfile, patch and
+native-artifact hashes. See <a class="reference external" href="https://github.com/MadGraphTeam/MadGraph7/blob/main/vendor/tirust/README.md">the bridge contract</a>
+for ABI and dependency details.</p>
+<p>In the exported process’s <code class="docutils literal notranslate"><span class="pre">Cards/MadLoopParams.dat</span></code>, replace the value after
+<code class="docutils literal notranslate"><span class="pre">#MLReductionLib</span></code> with:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>#MLReductionLib
+9
 </pre></div>
 </div>
-<p>This example starts with TIRust and allows the existing backends to rescue
-unstable points. <code class="docutils literal notranslate"><span class="pre">9</span></code> selects TIRust alone. CLI checks accept
-<code class="docutils literal notranslate"><span class="pre">--reduction=9</span></code>. Keep the actual backend/precision counters when comparing
-performance, since a rescued point may have used a different library.</p>
+<p>Alternatively, <code class="docutils literal notranslate"><span class="pre">9|8|6|7|1</span></code> tries TIRust first with the named available rescue
+backends. Backend numbers are CutTools 1, Ninja 6, COLLIER 7 and NinjaRS 8.
+Install libraries before exporting a process so its interface and link rules
+include them. Re-export an older process to add a newly installed backend.</p>
+<p>MadLoop return codes (format 2, <code class="docutils literal notranslate"><span class="pre">HTU</span></code>) report TIRust with units digit <code class="docutils literal notranslate"><span class="pre">U=3</span></code>,
+shared with IREGI, in both precisions; <code class="docutils literal notranslate"><span class="pre">T</span></code> records whether quadruple precision
+was used. A stable DP result is <code class="docutils literal notranslate"><span class="pre">213</span></code> and a QP rescue <code class="docutils literal notranslate"><span class="pre">323</span></code>. The dedicated
+<code class="docutils literal notranslate"><span class="pre">TIRust</span> <span class="pre">DP</span></code>/<code class="docutils literal notranslate"><span class="pre">TIRust</span> <span class="pre">QP</span></code> counters in MadEvent and aMC&#64;NLO statistics separate
+TIRust from IREGI, using <code class="docutils literal notranslate"><span class="pre">ML_GET_RET_CODE_LIBRARY()</span></code> (the <code class="docutils literal notranslate"><span class="pre">MLReductionLib</span></code>
+value behind the last return code). Results produced before the
+<code class="docutils literal notranslate"><span class="pre">madloop_ninjars</span></code> merge used format 1, where TIRust DP was <code class="docutils literal notranslate"><span class="pre">219</span></code>.</p>
 </section>
 <section id="controls">
 <h2>Controls<a class="headerlink" href="#controls" title="Link to this heading">¶</a></h2>
-<div class="table-wrapper colwidths-given docutils container">
+<p>Values appear on the line immediately following each <code class="docutils literal notranslate"><span class="pre">#Parameter</span></code> name.</p>
+<div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
-<colgroup>
-<col style="width: 32.0%" />
-<col style="width: 16.0%" />
-<col style="width: 52.0%" />
-</colgroup>
 <thead>
 <tr class="row-odd"><th class="head"><p>Parameter</p></th>
-<th class="head"><p>Default</p></th>
+<th class="head text-right"><p>Default</p></th>
 <th class="head"><p>Meaning</p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">LoopPoleMode</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">-1</span></code></p></td>
-<td><p>Legacy behaviour; for TIRust this retains UV and IR. Explicit modes
-<code class="docutils literal notranslate"><span class="pre">0</span></code>, <code class="docutils literal notranslate"><span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">2</span></code>, <code class="docutils literal notranslate"><span class="pre">3</span></code> select both, UV, IR, or neither.</p></td>
+<td class="text-right"><p><code class="docutils literal notranslate"><span class="pre">-1</span></code></p></td>
+<td><p>Legacy pole behavior; TIRust includes UV and IR. <code class="docutils literal notranslate"><span class="pre">0</span></code> explicitly includes both, <code class="docutils literal notranslate"><span class="pre">1</span></code> selects UV, <code class="docutils literal notranslate"><span class="pre">2</span></code> selects IR, and <code class="docutils literal notranslate"><span class="pre">3</span></code> omits poles. The finite term remains evaluated.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">TIRustComputeFinite</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">.TRUE.</span></code></p></td>
-<td><p>Compute the finite tensor coefficient. Disabling it is only for
-explicit tensor diagnostics, not a complete physical amplitude.</p></td>
+<td class="text-right"><p><code class="docutils literal notranslate"><span class="pre">.TRUE.</span></code></p></td>
+<td><p>Complete tensor evaluation. <code class="docutils literal notranslate"><span class="pre">.FALSE.</span></code> is reserved for the separate partial-result diagnostic.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">UseQPIntegrandForTIRust</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">.TRUE.</span></code></p></td>
-<td><p>Recompute the numerator in quadruple precision during QP rescue.</p></td>
+<td class="text-right"><p><code class="docutils literal notranslate"><span class="pre">.TRUE.</span></code></p></td>
+<td><p>Recompute the numerator in QP when the reduction uses QP. Turning this off retains a DP numerator even though reduction arithmetic is QP.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">TIRustGlobalCache</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">-1</span></code></p></td>
-<td><p>Enable all qualified topologies. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables reuse; a positive
-value limits reuse to that propagator count.</p></td>
+<td class="text-right"><p><code class="docutils literal notranslate"><span class="pre">-1</span></code></p></td>
+<td><p>Cache every supported topology. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables caching; a positive value limits the number of propagators cached.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">TIRustCacheMaxBytes</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">268435456</span></code></p></td>
-<td><p>Per-context numerical cache budget. A full cache stops insertion
-without changing the computed values.</p></td>
+<td class="text-right"><p><code class="docutils literal notranslate"><span class="pre">268435456</span></code></p></td>
+<td><p>Numerical-cache budget per worker. Once full, caches stop inserting entries; numerical results are unchanged. Plans and workspaces are outside this budget.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">LoopPoleMode</span></code> retains ordinary finite terms, including rational terms,
-and does not change counterterms or R2. All selected rescue backends must
-support an explicit UV/IR selection. For example, <code class="docutils literal notranslate"><span class="pre">9|8|7</span></code> can be used with
-<code class="docutils literal notranslate"><span class="pre">LoopPoleMode=1</span></code>. Selecting no poles while also disabling finite evaluation
-is an invalid request.</p>
+<p>UV-only, IR-only and no-pole modes require every selected rescue backend to
+support pole separation: use only 9, 8 and/or 7. These controls select residues
+of the bare loop integral; counterterms and R2 contributions keep their existing
+meaning. Explicit pole mode <code class="docutils literal notranslate"><span class="pre">0</span></code> includes both UV and IR poles; its profiling
+filter policy is described below.</p>
+<p>Numerical caches clear at MadLoop’s phase-space boundary and reuse integrals
+across helicities and split orders. Full and partial results and DP/QP stores
+remain separate. Independent stability checks never read the primary pass’s
+cached results: they share sub-integrals only with each other. Exact repeats of
+a tensor request within a point (one per helicity while MadLoop learns its
+filters) return the stored tensor.
+Numerical failures propagate to MadLoop’s existing rescue logic.</p>
 </section>
-<section id="profiling">
-<h2>Profiling<a class="headerlink" href="#profiling" title="Link to this heading">¶</a></h2>
-<p>After installing the comparison libraries, launch the actual <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">profile</span></code>
-command from the checkout root with GNU Fortran optimization set before any
-export or compilation:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">FFLAGS</span><span class="o">=</span><span class="s1">&#39;-w -fPIC -O3&#39;</span> <span class="n">OMP_NUM_THREADS</span><span class="o">=</span><span class="mi">1</span> <span class="n">OPENBLAS_NUM_THREADS</span><span class="o">=</span><span class="mi">1</span> <span class="n">python3</span> <span class="o">-</span><span class="n">B</span> <span class="nb">bin</span><span class="o">/</span><span class="n">madgraph</span>
+<section id="profile-a-backend">
+<h2>Profile a backend<a class="headerlink" href="#profile-a-backend" title="Link to this heading">¶</a></h2>
+<p>After installing the comparison backends, use MadGraph’s actual <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">profile</span></code>
+command. For an optimized GNU Fortran build, launch it from the checkout root
+with the flags in the environment <strong>before exporting or compiling</strong>:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">FFLAGS</span><span class="o">=</span><span class="s1">&#39;-w -fPIC -O3&#39;</span><span class="w"> </span><span class="nv">OMP_NUM_THREADS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">OPENBLAS_NUM_THREADS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python3<span class="w"> </span>-B<span class="w"> </span>bin/madgraph
 </pre></div>
 </div>
-<p>Generated <code class="docutils literal notranslate"><span class="pre">Source/make_opts</span></code> sets its default <code class="docutils literal notranslate"><span class="pre">FFLAGS</span></code> only when undefined.
-The environment therefore supplies <code class="docutils literal notranslate"><span class="pre">-O3</span></code> to generated MODEL, DHELAS, process
-routines and profiling drivers; makefile include and fixed-line-length flags
-are still appended. Preserve compiler commands and verify <code class="docutils literal notranslate"><span class="pre">-O3</span></code> for all four
-groups. The polynomial routine’s separate <code class="docutils literal notranslate"><span class="pre">-O3</span></code> rule is insufficient evidence
-of an optimized full build.</p>
-<p>Use fresh profiling outputs and the standard legacy filtered configuration:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="nb">set</span> <span class="n">nb_core</span> <span class="mi">1</span>
-<span class="kn">import</span> <span class="nn">model</span> <span class="n">loop_sm</span>
-<span class="n">check</span> <span class="n">profile</span> <span class="mi">10</span> <span class="n">u</span> <span class="n">u</span><span class="o">~</span> <span class="o">&gt;</span> <span class="n">z</span> <span class="n">g</span> <span class="n">g</span> <span class="n">g</span> <span class="p">[</span><span class="n">virt</span><span class="o">=</span><span class="n">QCD</span><span class="p">]</span> <span class="o">--</span><span class="n">reduction</span><span class="o">=</span><span class="mi">8</span> <span class="o">--</span><span class="n">loop_pole_mode</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">split_orders</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">energy</span><span class="o">=</span><span class="mi">1000</span> <span class="o">--</span><span class="n">tirust_qp_integrand</span><span class="o">=</span><span class="n">true</span> <span class="o">--</span><span class="n">tirust_cache</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">seed</span><span class="o">=</span><span class="mi">20261112</span>
-<span class="n">check</span> <span class="n">profile</span> <span class="mi">10</span> <span class="n">u</span> <span class="n">u</span><span class="o">~</span> <span class="o">&gt;</span> <span class="n">z</span> <span class="n">g</span> <span class="n">g</span> <span class="n">g</span> <span class="p">[</span><span class="n">virt</span><span class="o">=</span><span class="n">QCD</span><span class="p">]</span> <span class="o">--</span><span class="n">reduction</span><span class="o">=</span><span class="mi">9</span> <span class="o">--</span><span class="n">loop_pole_mode</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">split_orders</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">energy</span><span class="o">=</span><span class="mi">1000</span> <span class="o">--</span><span class="n">tirust_qp_integrand</span><span class="o">=</span><span class="n">true</span> <span class="o">--</span><span class="n">tirust_cache</span><span class="o">=-</span><span class="mi">1</span> <span class="o">--</span><span class="n">seed</span><span class="o">=</span><span class="mi">20261112</span>
+<p>Generated <code class="docutils literal notranslate"><span class="pre">Source/make_opts</span></code> assigns its default <code class="docutils literal notranslate"><span class="pre">FFLAGS</span></code> only when that variable
+is undefined. The environment therefore supplies <code class="docutils literal notranslate"><span class="pre">-O3</span></code> to generated MODEL,
+DHELAS, process routines and profiling drivers, while makefile include and
+fixed-line-length flags are still appended. Preserve the actual compiler
+commands and verify those four groups used <code class="docutils literal notranslate"><span class="pre">-O3</span></code>; the polynomial routine’s
+separate <code class="docutils literal notranslate"><span class="pre">-O3</span></code> rule alone does not establish an optimized full build.</p>
+<p>These examples generate fresh profiling outputs and use the standard learned
+filters with legacy <code class="docutils literal notranslate"><span class="pre">LoopPoleMode=-1</span></code>:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>set nb_core 1
+import model loop_sm
+check profile 10 u u~ &gt; z g g g [virt=QCD] --reduction=8 --loop_pole_mode=-1 --split_orders=-1 --energy=1000 --tirust_qp_integrand=true --tirust_cache=-1 --seed=20261112
+check profile 10 u u~ &gt; z g g g [virt=QCD] --reduction=9 --loop_pole_mode=-1 --split_orders=-1 --energy=1000 --tirust_qp_integrand=true --tirust_cache=-1 --seed=20261112
 </pre></div>
 </div>
-<p>A reduction list times only its first backend; the separate stability analysis
-can compare its members. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">nb_core</span> <span class="pre">1</span></code> keeps compilation serial. Setting
-<code class="docutils literal notranslate"><span class="pre">FFLAGS</span></code> does not invalidate old objects. Use a fresh output, or rebuild MODEL,
-DHELAS, every process object and the driver before using <code class="docutils literal notranslate"><span class="pre">-reuse</span></code>; otherwise
-an old unoptimized object can survive the flag change.</p>
-<p>The integer <code class="docutils literal notranslate"><span class="pre">10</span></code> selects the stability sample, not the timing count. Legacy
-<code class="docutils literal notranslate"><span class="pre">LoopPoleMode=-1</span></code> retains <code class="docutils literal notranslate"><span class="pre">HelicityFilterLevel=2</span></code> and learns the normal
-helicity and loop filters. Compare the <strong>full helicity-sum time</strong>: it includes
-the physical sum while skipping learned zero/equivalent configurations. The
-single-helicity time is separate. <code class="docutils literal notranslate"><span class="pre">FULL−SKIP</span></code> estimates reduction time from
-separate full and numerator-only runs, rather than timing a reducer call.
-Reused-export initialization may be unavailable rather than zero.</p>
+<p>Run one command per timed backend; a reduction list times only its first backend,
+while the separate stability analysis can compare the list. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">nb_core</span> <span class="pre">1</span></code>
+keeps compilation serial. Changing <code class="docutils literal notranslate"><span class="pre">FFLAGS</span></code> does not invalidate existing object
+files: use a fresh output as above, or rebuild MODEL, DHELAS, every process object
+and the driver before adding <code class="docutils literal notranslate"><span class="pre">-reuse</span></code>. Reusing an old output can otherwise keep
+unoptimized objects even when the current environment says <code class="docutils literal notranslate"><span class="pre">-O3</span></code>.</p>
+<p>Here <code class="docutils literal notranslate"><span class="pre">10</span></code> controls the separate stability sample, not the number of timing
+points. Legacy mode retains <code class="docutils literal notranslate"><span class="pre">HelicityFilterLevel=2</span></code> and learns the normal
+helicity and loop filters. Read the <strong>full helicity-sum time</strong>, which includes
+the physical sum with learned zero/equivalent configurations skipped; the
+single-helicity time is a separate quantity. <code class="docutils literal notranslate"><span class="pre">FULL−SKIP</span></code> estimates reduction
+time by subtracting a separate numerator-only run; it is not a directly timed
+reducer call. Reused-export initialization may be unavailable rather than zero.</p>
 <p><code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">profile</span></code> preserves COLLIER’s default UV/IR pole flags, both true. The
-separate <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">timing</span></code> wrapper disables those flags by default unless supplied.
-Retain the effective cards. Explicit <code class="docutils literal notranslate"><span class="pre">--loop_pole_mode=0</span></code> remains supported,
-but disables learned filters and evaluates every helicity and loop group. It
-has a different workload; its configured single helicity can contribute zero
-and is labeled unverified. This reproduction example implies no measured timing.</p>
-<p>Stock timing uses fixed-DP MadLoop mode. TIRust may internally retry DP-input
-tensors at 106-bit DD, 256 or 512 bits, so accepted 213 is a transport code, not
-proof of native-DP-only arithmetic. Genuine QP-input transport 323 remains
-separate from recomputing a QP numerator, which also requires the effective
-<code class="docutils literal notranslate"><span class="pre">UseQPIntegrandForTIRust</span></code> card. The stock driver does not emit optional route
-counters; its timed internal routes remain unknown. Bridge counters also do
-not cover coefficients reused by Fortran caches.</p>
-<p><code class="docutils literal notranslate"><span class="pre">LOCAL_FINAL_VALIDATION_TODO.md</span></code> in the benchmark workspace (see
-<code class="docutils literal notranslate"><span class="pre">docs/tirust-benchmarks.md</span></code>) gives the exact current paired full-amplitude
-acceptance workflow with natural stability/rescue.
-Its measurements and initialization remain separate from stock profiling.</p>
+separate <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">timing</span></code> wrapper disables those flags by default unless supplied;
+retain the effective cards rather than assuming the two wrappers agree.
+Explicit <code class="docutils literal notranslate"><span class="pre">--loop_pole_mode=0</span></code> remains supported for including both poles, but it
+disables learned filters and evaluates every helicity and loop group. Its
+workload differs from the legacy filtered profile; a configured single helicity
+can contribute zero and is labeled unverified. No timing result is implied by
+this reproduction example.</p>
+<p>The stock profiler uses fixed-DP MadLoop timing mode and a separate stability
+probe. TIRust can still retry individual DP-input tensors internally at
+106-bit DD, 256 or 512 bits. Accepted code <code class="docutils literal notranslate"><span class="pre">213</span></code> describes DP transport, not
+entirely native-DP arithmetic. Genuine QP-input rescue remains distinct and
+uses code <code class="docutils literal notranslate"><span class="pre">323</span></code>; a QP numerator also requires the effective
+<code class="docutils literal notranslate"><span class="pre">UseQPIntegrandForTIRust</span></code> setting. Optional bridge route counters do not observe
+Fortran coefficient-cache hits. The stock profile driver does not emit those
+counters, so its timed internal routes remain unknown. Per-point routes are
+classified by <code class="docutils literal notranslate"><span class="pre">tools/tirust_provenance.py</span></code>, and timed per-call cohorts by
+<code class="docutils literal notranslate"><span class="pre">tools/tirust_benchmark_cohorts.py</span> <span class="pre">--backend</span> <span class="pre">9</span></code>. MadLoop clears both caches at
+every phase-space point, so a point’s route deltas are complete.</p>
+<p>The optional local validation checklist (<code class="docutils literal notranslate"><span class="pre">LOCAL_FINAL_VALIDATION_TODO.md</span></code> in
+the <a class="reference internal" href="tirust_benchmarks.html"><span class="std std-doc">benchmark workspace</span></a>) describes paired warmed
+measurements with natural stability/rescue behavior. It is not a merge
+condition. The <a class="reference internal" href="tirust_benchmarks.html"><span class="std std-doc">benchmark report</span></a> keeps such
+measurements separate from stock profile timings.</p>
 </section>
-<section id="poles-only-diagnostics">
-<h2>Poles-only diagnostics<a class="headerlink" href="#poles-only-diagnostics" title="Link to this heading">¶</a></h2>
-<p>The poles-only executor uses oneloopmaster-generated pole kernels and
-truncated tensor arithmetic. It preserves UV/IR separation, including
-scaleless cancellations, and double-pole contributions to simple poles.
-It does not silently compute the full result and discard the finite part.</p>
+<section id="partial-pole-diagnostics">
+<h2>Partial pole diagnostics<a class="headerlink" href="#partial-pole-diagnostics" title="Link to this heading">¶</a></h2>
+<p>The partial evaluator skips finite scalar kernels and tensor arithmetic while
+retaining UV single, IR single and IR double poles, including scaleless
+residues. Supported requests have one through six propagators, ranks zero
+through six and no dotted propagators. Unsupported requests fail explicitly.</p>
+<p>Use the standalone pole diagnostic (<code class="docutils literal notranslate"><span class="pre">POLES.md</span></code> in the
+<a class="reference internal" href="tirust_benchmarks.html"><span class="std std-doc">benchmark workspace</span></a>) with
+<code class="docutils literal notranslate"><span class="pre">TIRustComputeFinite=.FALSE.</span></code>, backend 9 and at least one pole selected. It
+marks the finite coefficient as unevaluated (<code class="docutils literal notranslate"><span class="pre">NaN</span></code>). Ordinary amplitude and
+Monte Carlo entrypoints reject partial requests; their outputs require a
+complete finite coefficient. Skipping finite work does not imply a speedup
+for every topology.</p>
 <p>Generated subprocesses expose <code class="docutils literal notranslate"><span class="pre">&lt;prefix&gt;TIRUST_TENSOR_DIAGNOSTIC</span></code> and its
-<code class="docutils literal notranslate"><span class="pre">MP_TIRUST_TENSOR_DIAGNOSTIC</span></code> counterpart. With
-<code class="docutils literal notranslate"><span class="pre">TIRustComputeFinite=.FALSE.</span></code> they return the selected simple/double-pole
-tensor coefficients, set the unevaluated finite slot to NaN, and report
+<code class="docutils literal notranslate"><span class="pre">MP_TIRUST_TENSOR_DIAGNOSTIC</span></code> counterpart. With <code class="docutils literal notranslate"><span class="pre">TIRustComputeFinite=.FALSE.</span></code>
+they return the selected simple/double-pole tensor coefficients and report
 success through <code class="docutils literal notranslate"><span class="pre">STABLE</span></code>. They perform no numerator contraction or
-counterterm addition. Normal amplitude and Monte Carlo entrypoints reject
-this partial mode with a nonzero error exit.</p>
-<p>The initial interface domain is ordinary undotted integrals with one through
-six propagators and ranks zero through six. Unsupported requests are
-reported to the reduction dispatcher. The QP bridge preserves binary128
-input values and evaluates with 256-bit MPFR working precision; final
-numerator contraction remains in Fortran QP. Independent MadLoop checks
-remain responsible for deciding numerical stability.</p>
+counterterm addition.</p>
 </section>
-<section id="exports-and-reproducibility">
-<h2>Exports and reproducibility<a class="headerlink" href="#exports-and-reproducibility" title="Link to this heading">¶</a></h2>
+<section id="exports">
+<h2>Exports<a class="headerlink" href="#exports" title="Link to this heading">¶</a></h2>
 <p>Standalone and NLO exporters include the Fortran adapter and an isolated
 TIRust shared library. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">output_dependencies</span> <span class="pre">internal</span></code> copies the
 required artifacts into the generated output and uses relative runtime
@@ -938,12 +973,43 @@ library paths. Keep these artifacts together when moving an output.</p>
 hashes, ABI version, precision capabilities, compiler and runtime link flags.
 Its dependency pins intentionally remain separate from the existing NinjaRS
 installation. Upstream dependency licensing requirements still apply.</p>
-<p>The process matrix, raw evidence, Typst source, and report reproduction
-instructions are distributed as a release bundle, described in
-<code class="docutils literal notranslate"><span class="pre">docs/tirust-benchmarks.md</span></code>; <code class="docutils literal notranslate"><span class="pre">tools/tirust_benchmark_bundle.py</span> <span class="pre">restore</span></code>
-places them in the ignored workspace <code class="docutils literal notranslate"><span class="pre">docs/benchmarkfolder</span></code>. The prior
-NinjaRS study is described in <code class="docutils literal notranslate"><span class="pre">doc/ninjars-benchmarks.md</span></code>. A benchmark report
-marked incomplete is not a completed numerical or performance qualification.</p>
+</section>
+<section id="qualification-and-reproduction">
+<h2>Qualification and reproduction<a class="headerlink" href="#qualification-and-reproduction" title="Link to this heading">¶</a></h2>
+<p>The benchmark workspace is distributed as a release bundle; see the
+<a class="reference internal" href="tirust_benchmarks.html"><span class="std std-doc">benchmark report page</span></a> for the download, its checksum
+and <code class="docutils literal notranslate"><span class="pre">tools/tirust_benchmark_bundle.py</span> <span class="pre">restore</span></code>. Its <code class="docutils literal notranslate"><span class="pre">README.md</span></code> provides the
+pinned models, saved points, build commands and acceptance protocol. The
+report distinguishes completed numerical checks, failed or unqualified stress
+cases, and pending runtime measurements. <code class="docutils literal notranslate"><span class="pre">CURRENT_STATUS.md</span></code> names the current
+campaign; the campaign’s <code class="docutils literal notranslate"><span class="pre">summaries/</span></code> hold the 66-lane matrix, double-double
+gate, per-point provenance, stress and stability results. A precise paired
+timing can be run locally (see the campaign’s
+<code class="docutils literal notranslate"><span class="pre">timing-handoff-1/LOCAL_TIMING_TODO.md</span></code>); it is optional.</p>
+<p>A new TIRust pin is requalified with one driver,
+<code class="docutils literal notranslate"><span class="pre">tools/tirust_requalify.sh</span> <span class="pre">&lt;campaign&gt;</span></code>, in a checkout with the workspace
+restored. It runs these phases in order:</p>
+<ul class="simple">
+<li><p>installation;</p></li>
+<li><p>campaign registration;</p></li>
+<li><p>exports;</p></li>
+<li><p>the 66 numerical lanes;</p></li>
+<li><p>bridge-call capture and replay of the double-double gate (<code class="docutils literal notranslate"><span class="pre">tools/tirust_capture</span></code>);</p></li>
+<li><p>physical and complex-mass stress points (<code class="docutils literal notranslate"><span class="pre">tools/tirust_stress.py</span></code>);</p></li>
+<li><p>Appendix-C stability (<code class="docutils literal notranslate"><span class="pre">tools/tirust_stability.py</span></code>);</p></li>
+<li><p>per-point provenance with cache-off and small-budget equivalence (<code class="docutils literal notranslate"><span class="pre">tools/tirust_provenance.py</span></code>).</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">tools/tirust_pin/README.md</span></code> describes the pin bump itself.</p>
+<p>The common benchmark uses <code class="docutils literal notranslate"><span class="pre">MLStabThres=1e-6</span></code> for every reducer and both revisions;
+the production default remains <code class="docutils literal notranslate"><span class="pre">1e-3</span></code>. Independent numerical comparisons and QP
+adjudication supplement each backend’s own error estimate. TIRust QP transports
+Fortran binary128 inputs without a DP conversion, evaluates at 256-bit MPFR
+precision (a lane refused there on Gram conditioning is evaluated once more at
+512 bits from the same inputs) and contracts with QP numerator coefficients
+when enabled. Higher
+working precision alone is not a guarantee of accuracy at singular kinematics.</p>
+<div class="toctree-wrapper compound">
+</div>
 </section>
 </section>
 
@@ -952,23 +1018,23 @@ marked incomplete is not a completed numerical or performance qualification.</p>
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="first_steps.html">
+          <a class="next-page" href="tirust_benchmarks.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">First steps</div>
+                <div class="title">MadLoop TIRust benchmark report</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="installation.html">
+          <a class="prev-page" href="ninjars_benchmarks.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">Installation</div>
+                <div class="title">MadLoop NinjaRS benchmark report</div>
                 
               </div>
             </a>
@@ -1002,12 +1068,13 @@ marked incomplete is not a completed numerical or performance qualification.</p>
         <div class="toc-tree-container">
           <div class="toc-tree">
             <ul>
-<li><a class="reference internal" href="#">TIRust for MadLoop</a><ul>
-<li><a class="reference internal" href="#installation-and-selection">Installation and selection</a></li>
+<li><a class="reference internal" href="#">TIRust in MadLoop</a><ul>
+<li><a class="reference internal" href="#install-and-select">Install and select</a></li>
 <li><a class="reference internal" href="#controls">Controls</a></li>
-<li><a class="reference internal" href="#profiling">Profiling</a></li>
-<li><a class="reference internal" href="#poles-only-diagnostics">Poles-only diagnostics</a></li>
-<li><a class="reference internal" href="#exports-and-reproducibility">Exports and reproducibility</a></li>
+<li><a class="reference internal" href="#profile-a-backend">Profile a backend</a></li>
+<li><a class="reference internal" href="#partial-pole-diagnostics">Partial pole diagnostics</a></li>
+<li><a class="reference internal" href="#exports">Exports</a></li>
+<li><a class="reference internal" href="#qualification-and-reproduction">Qualification and reproduction</a></li>
 </ul>
 </li>
 </ul>
