@@ -27,7 +27,7 @@ CONFIG_NAME = 'tirust-config.json'
 WORKSPACE_NAME = '.tirust-workspace'
 ABI_VERSION = 1
 UPSTREAM_URL = "https://github.com/huashengshao/TIRust"
-UPSTREAM_REVISION = "1c130a81c4d1145ad5368664b580070eab9ebd7c"
+UPSTREAM_REVISION = "e4f03f1b015532e1ce763509f7be909dc26cdfd3"
 # Linux is qualified; macOS builds the same bridge as a Mach-O dylib.
 SUPPORTED_SYSTEMS = ('Linux', 'Darwin')
 SHARED_LIBRARY = ('libmadloop_tirust.dylib' if platform.system() == 'Darwin'
