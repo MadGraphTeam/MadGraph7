@@ -25,6 +25,23 @@ import time
 LC_ALL_FLOWS = 'lc_all_flows'
 # the artifacts of every process, all read at run time (and copied to gridpacks)
 ARTIFACTS = ('lc', 'full', LC_ALL_FLOWS)
+# the files of an artifact that rusticol does not read at run time, left out of
+# gridpacks (model/compiled-model.json and artifact.json are read)
+GENERATION_ONLY = ('API', 'config', 'recurrence/schedule-index.json',
+                   'model/parameters.json')
+
+
+def runtime_copy_ignore(artifact):
+    """The shutil.copytree ignore of the GENERATION_ONLY files of an artifact."""
+    import os
+    root = os.path.abspath(artifact)
+
+    def ignore(directory, names):
+        relative = os.path.relpath(os.path.abspath(directory), root)
+        return {name for name in names if os.path.normpath(
+            os.path.join(relative, name)).replace(os.sep, '/') in GENERATION_ONLY}
+
+    return ignore
 
 logger = logging.getLogger('madgraph.amplicol')
 
