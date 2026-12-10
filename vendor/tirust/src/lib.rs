@@ -574,8 +574,8 @@ fn refusal(n: i32, rank: i32, compute_finite: i32) -> Option<String> {
         .is_some_and(|&max| (0..=i32::from(max)).contains(&rank));
     if !qualified {
         return Some(format!(
-            "the TIRust bridge qualifies N <= 6 at rank <= 6 and N = 7 at rank <= 7, \
-             not N = {n} at rank {rank}"
+            "the TIRust bridge qualifies {}, not N = {n} at rank {rank}",
+            qualified_domain()
         ));
     }
     let (n, rank) = (n as usize, rank as u16);
@@ -594,6 +594,29 @@ fn refusal(n: i32, rank: i32, compute_finite: i32) -> Option<String> {
         }
     }
     None
+}
+/// `QUALIFIED_MAX_RANK` in words, e.g. "N <= 6 at rank <= 6 and N = 7 at rank <= 7".
+fn qualified_domain() -> String {
+    let mut runs: Vec<(usize, usize, u16)> = Vec::new();
+    for (n, &max) in QUALIFIED_MAX_RANK.iter().enumerate().skip(1) {
+        match runs.last_mut() {
+            Some(run) if run.2 == max => run.1 = n,
+            _ => runs.push((n, n, max)),
+        }
+    }
+    let parts: Vec<String> = runs
+        .iter()
+        .map(|&(lo, hi, max)| match (lo, hi) {
+            (1, hi) if hi > 1 => format!("N <= {hi} at rank <= {max}"),
+            (lo, hi) if lo == hi => format!("N = {lo} at rank <= {max}"),
+            (lo, hi) => format!("N = {lo}..{hi} at rank <= {max}"),
+        })
+        .collect();
+    match parts.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 /// TIRust's own answer for the qualified box, asked once: its direct engine
 /// reports the settings it implements without building a plan.
@@ -944,9 +967,12 @@ pub extern "C" fn ml_tirust_qualifies(n: i32, rank: i32, compute_finite: i32) ->
     }
 }
 /// The first bridge generation's query, kept at its N <= 6, rank <= 6 answer.
-/// Its Fortran wrapper, linked statically into MadLoop binaries, asks this
-/// symbol from DETECT_TIRUST but refuses N or rank above 6 itself, so a binary
-/// built before an update must keep seeing that domain here.
+/// That generation's Fortran module (libtirust.a, linked statically into
+/// MadLoop binaries) asks this symbol in TIRUST_SUPPORTS, which MadLoop calls
+/// from the evaluation guard in TIRUST_interface.inc and, in processes
+/// generated with seven-propagator support, from DETECT_TIRUST and the plan
+/// warm-up. Its valid_shapes refuses N or rank above 6, so a larger answer here
+/// would send such a binary loops that it then leaves out of the amplitude.
 #[unsafe(no_mangle)]
 pub extern "C" fn ml_tirust_supports(n: i32, rank: i32, compute_finite: i32) -> i32 {
     if n > LEGACY_MAX.0 || rank > LEGACY_MAX.1 {
@@ -1927,9 +1953,13 @@ mod tests {
             String::from_utf8_lossy(&text[..length.min(text.len())]).into_owned()
         };
         let c = handle();
+        assert_eq!(qualified_domain(), "N <= 6 at rank <= 6 and N = 7 at rank <= 7");
         for (n, rank) in [(7, 8), (8, 0), (6, 7)] {
             assert_eq!(unsafe { ml_tirust_register_plan(c, n, rank) }, UNSUPPORTED);
-            assert!(message().contains(&format!("not N = {n} at rank {rank}")), "{}", message());
+            assert_eq!(
+                message().trim_end_matches('\0'),
+                format!("the TIRust bridge qualifies {}, not N = {n} at rank {rank}", qualified_domain())
+            );
         }
         // An evaluation outside the table is refused before any input is read.
         let mut out = [C64 { re: 999.0, im: 999.0 }; 4 * 330];
