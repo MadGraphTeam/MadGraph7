@@ -139,10 +139,12 @@ class Evaluator:
 
 
 def flat_prior(case, prior):
-    """pi(f | x): the initial-state prior times the flavour weights."""
-    steps = DATA[case]["flavor_steps"]
+    """pi(f | x): the initial-state prior times the flavour weights; case is a
+    key of DATA or a dict of steps."""
+    data = DATA[case] if isinstance(case, str) else case
+    steps = data["flavor_steps"]
     initial = torch.tensor([path[0] for path in steps])
-    weights = torch.tensor(DATA[case]["flavor_weights"], dtype=torch.float64)
+    weights = torch.tensor(data["flavor_weights"], dtype=torch.float64)
     pi = prior[:, initial] * weights
     return pi / pi.sum(dim=1, keepdim=True)
 
@@ -150,7 +152,8 @@ def flat_prior(case, prior):
 def class_prior(case, prior):
     """pi_cls(f | x) = u_L pi(f | x) / pi(L | x), u uniform over possible L."""
     pi = flat_prior(case, prior)
-    lines = torch.tensor([path[1] for path in DATA[case]["flavor_steps"]])
+    data = DATA[case] if isinstance(case, str) else case
+    lines = torch.tensor([path[1] for path in data["flavor_steps"]])
     per_line = torch.zeros((len(prior), int(lines.max()) + 1), dtype=torch.float64)
     per_line.index_add_(1, lines, pi)
     possible = (per_line > 0).double()
@@ -435,6 +438,23 @@ def test_globals_round_trip():
     sampler.initialize_globals(context, 1)
 
 
+def test_pointer_nodes_share_their_states():
+    case = "4j"
+    context = new_context()
+    sampler = sequence(case, context)
+    function = Evaluator(sampler, context).function
+    name = next(n for n, _ in function.globals if n.endswith("node_states"))
+    rows = context.get_global(name).torch().shape[1]
+    pointer_nodes = {
+        tuple(path[:depth])
+        for path, kinds in zip(DATA[case]["flavor_steps"], DATA[case]["step_kinds"])
+        for depth, kind in enumerate(kinds)
+        if kind == 3
+    }
+    # one row per distinct state plus the zero row, not one per pointer node
+    assert 1 < rows < len(pointer_nodes) // 2
+
+
 # --- in an Integrand --------------------------------------------------------
 
 CM_ENERGY = 13000.0
@@ -562,7 +582,7 @@ def build_integrand(context, tmp_path, madnis_training, **options):
     cwnet.initialize_globals(context, 1)
     sampler = ms.DiscreteFlavorSequence(**STEPS, prefix="test.flavor", **options)
     sampler.initialize_globals(context, 1)
-    return ms.Integrand(
+    integrand = ms.Integrand(
         mapping,
         [diff_xs],
         adaptive_map=flow,
@@ -575,12 +595,13 @@ def build_integrand(context, tmp_path, madnis_training, **options):
         madnis_training=madnis_training,
         channel_indices=[0],
     )
+    return integrand, sampler
 
 
 @pytest.mark.parametrize("temper", [0.0, 0.3])
 def test_integrand_stores_the_inputs_of_the_inverse(tmp_path, temper):
     context = new_context()
-    integrand = build_integrand(context, tmp_path, True, train_temper=temper)
+    integrand, sampler = build_integrand(context, tmp_path, True, train_temper=temper)
     function = integrand.function()
     names = list(function.outputs.keys())
     assert "pdf_prior" not in names
@@ -623,19 +644,32 @@ def test_integrand_stores_the_inputs_of_the_inverse(tmp_path, temper):
     assert int(passed.sum()) > 0
     assert torch.isfinite(density).all()
     adaptive_prob = outputs["adaptive_prob"][passed]
+    flavors = outputs["discrete_flavor_index"][passed].long()
     if temper == 0.0:
         torch.testing.assert_close(adaptive_prob, density[passed], rtol=1e-10, atol=0.0)
     else:
-        # drawn from the tempered mixture: adaptive_prob is its density
-        assert (adaptive_prob > 0).all()
+        # drawn from the tempered mixture: adaptive_prob is its density,
+        # (1 - tau) q + tau pi_cls times the flow density
+        stored = [
+            outputs[name][passed].contiguous()
+            for name in ["flavor_momenta", "flavor_x", "flavor_initial_prior"]
+        ]
+        _, _, q = Evaluator(sampler, context)(
+            torch.full((len(flavors),), 0.5, dtype=torch.float64),
+            *stored,
+            flavors.to(torch.int32),
+        )
+        pi_cls, _ = class_prior(STEPS, stored[2])
+        pi_cls = pi_cls[torch.arange(len(flavors)), flavors]
+        expected = density[passed] * (1 - temper + temper * pi_cls / q)
+        torch.testing.assert_close(adaptive_prob, expected, rtol=1e-10, atol=0.0)
         assert not torch.allclose(adaptive_prob, density[passed])
-    flavors = outputs["discrete_flavor_index"][passed].long()
     assert len(torch.unique(flavors)) == len(PIDS)
 
 
 def test_integrand_generation_mode(tmp_path):
     context = new_context()
-    integrand = build_integrand(context, tmp_path, False)
+    integrand, _ = build_integrand(context, tmp_path, False)
     function = integrand.function()
     names = list(function.outputs.keys())
     outputs = dict(
