@@ -27,13 +27,13 @@ exist and no fully leptonic or fully hadronic event is produced. A line without
 a tag is common to every group.
 
 The grouping lives in `decay_all_events.get_all_ME`
-([MadSpin/decay.py:2869](../MadSpin/decay.py#L2869)): it sorts the branches into
+([MadSpin/decay.py:2869](../../MadSpin/decay.py#L2869)): it sorts the branches into
 `decay_text_correlated[tag]` and emits one `generate`/`add process` per group, so
 the correlation is expressed inside the decayed matrix element. Only
-`madspin_v1` instantiates that class ([interface_madspin.py:998](../MadSpin/interface_madspin.py#L998));
+`madspin_v1` instantiates that class ([interface_madspin.py:998](../../MadSpin/interface_madspin.py#L998));
 `onshell_v1`, `PA`, `onshell`, `madspin`/`full` and `none` all use
 `decay_all_events_onshell` / `decay_all_events_density`, whose
-`get_decay_command` ([decay.py:4470](../MadSpin/decay.py#L4470)) has no notion of
+`get_decay_command` ([decay.py:4470](../../MadSpin/decay.py#L4470)) has no notion of
 groups.
 
 ### 1.1 It fails silently — measured
@@ -57,7 +57,7 @@ OUT: Process: t*> w+ b
 
 The amplitude is the correct ungrouped one; nothing errors and (before this
 branch) nothing warned. The legacy path strips the tag explicitly for the same
-generation step ([decay.py:2957](../MadSpin/decay.py#L2957)); the density path
+generation step ([decay.py:2957](../../MadSpin/decay.py#L2957)); the density path
 does not.
 
 End-to-end on `p p > t t~`, 2000 events, the card above:
@@ -79,7 +79,7 @@ the silent part. The rest of this note is about the full feature.
 The density modes never build a decayed matrix element. They fill one decay pool
 per (particle, channel) and draw each particle's channel independently at run
 time in `_draw_one_decay`
-([interface_madspin.py:3328](../MadSpin/interface_madspin.py#L3328)):
+([interface_madspin.py:3328](../../MadSpin/interface_madspin.py#L3328)):
 
 * one decay line for the pdg -> that line;
 * `ids.count(pdg) == nb_decay` -> **positional**, the i-th particle takes the
@@ -152,7 +152,7 @@ Lifting that needs section 4.4.
 ### 4.2 Pool sizing (contained, but the refill needs care)
 
 Today `run_onshell` decides per pdg
-([interface_madspin.py:1875-1921](../MadSpin/interface_madspin.py#L1875))
+([interface_madspin.py:1875-1921](../../MadSpin/interface_madspin.py#L1875))
 between three shapes:
 
 | `gen_jobs[pdg]['kind']` | when | pool layout |
@@ -189,7 +189,7 @@ the sizing margins would want re-tuning.
 equalisation)
 
 The three formulas at
-[interface_madspin.py:1934-1942](../MadSpin/interface_madspin.py#L1934) are keyed
+[interface_madspin.py:1934-1942](../../MadSpin/interface_madspin.py#L1934) are keyed
 on line counts, which under groups no longer mean "channels available to a
 slot":
 
@@ -212,7 +212,7 @@ slot":
   supplies `n` lines per pdg with `n` parents.
 
 `drop_prob_per_pdg`
-([interface_madspin.py:1950-1965](../MadSpin/interface_madspin.py#L1950)) is the
+([interface_madspin.py:1950-1965](../../MadSpin/interface_madspin.py#L1950)) is the
 uncontained one. It equalises branching ratios across production events that do
 not all contain the same decaying species, by dropping events *per pdg* with
 probability `1 - BR_pdg / BR_max`. Under groups the branching ratio is a property
@@ -227,7 +227,7 @@ states are refused, with a reason (section 4.6).
 This is where the cost is.
 
 * **Per-slot bounds.** `get_sequential_maxwgt`
-  ([interface_madspin.py](../MadSpin/interface_madspin.py)) returns a flat `maxwgts` list indexed by position in the decay ordering, built
+  ([interface_madspin.py](../../MadSpin/interface_madspin.py)) returns a flat `maxwgts` list indexed by position in the decay ordering, built
   from one probe vector per production event. Under groups each slot's weight
   distribution depends on the group, so the bound vector becomes one per group:
   `|slots| x |groups|` numbers, and `_combine_maxwgt` needs `|groups|` separate
@@ -238,7 +238,7 @@ This is where the cost is.
   group (rather than per event) is a change to the scan loop, not a parameter.
 
 * **`Z_k(m)` tables.** `_z_slot_keys`
-  ([interface_madspin.py](../MadSpin/interface_madspin.py)) keys the offshell
+  ([interface_madspin.py](../../MadSpin/interface_madspin.py)) keys the offshell
   rate factor by `<pdg>_<occurrence>`, with the docstring's
   justification that "slots of one pdg are consecutive and in production order,
   which is also how `_draw_one_decay` picks a decay file". That justification is

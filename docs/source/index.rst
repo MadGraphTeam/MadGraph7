@@ -34,7 +34,6 @@ If you need a stable release, use the
    custom_functions
    standalone
    diagram_filters
-   tirust
    event_stream
 
 .. toctree::
@@ -46,6 +45,7 @@ If you need a stable release, use the
    loop_pole_selection
    madloop_return_codes
    ninjars_benchmarks
+   tirust
 
 .. toctree::
    :maxdepth: 1

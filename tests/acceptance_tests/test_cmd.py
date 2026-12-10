@@ -4961,8 +4961,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         couplings are *dependent* (SUSY-QCD, running-alphas): the squark-quark-
         gluino coupling GC_106/GC_110 ~ g_s changes per event. These are not
         addressable as fixed value[] pointers, so they are gathered event-by-
-        event into cDPF_* / flvCOUPs_dep (Step 3 of
-        docs/mg7_merged_flavor_mssm_design.md). This is the dependent-coupling
+        event into cDPF_* / flvCOUPs_dep. This is the dependent-coupling
         counterpart of test_madmatrix_mssm_single_leg (independent flavored
         couplings) and the consistency check matching test_madevent_mssm_gogo.
 
