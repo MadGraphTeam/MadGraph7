@@ -14,7 +14,7 @@ from unittest import mock
 
 from madgraph import MadGraph5Error
 from madgraph.interface.madgraph_interface import MadGraphCmd
-from madgraph.various import banner, rust_dependency_notices, tirust_install
+from madgraph.various import banner, cargo_build, rust_dependency_notices, tirust_install
 
 # setUp replaces the check for the publication tests; keep the real one.
 REAL_CHECK_TOOLCHAIN = tirust_install.check_toolchain
@@ -33,6 +33,10 @@ class TestTIRustInstaller(unittest.TestCase):
         toolchain_patch = mock.patch.object(tirust_install, 'check_toolchain')
         self.toolchain = toolchain_patch.start()
         self.addCleanup(toolchain_patch.stop)
+        # No Cargo configuration is visible unless a test provides one.
+        directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
+        self.cargo_directories = directories_patch.start()
+        self.addCleanup(directories_patch.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -149,6 +153,104 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=aaaaaaaaaaaaaaa
         self.assertIn(['git', 'fetch', '--depth=1', tirust_install.UPSTREAM_URL,
                        tirust_install.UPSTREAM_REVISION], commands)
         self.assertEqual(sum(command[0] == 'patch' for command in commands), 1)
+
+    def test_cargo_build_dir_is_left_to_the_environment(self):
+        # Shared build hosts may require Cargo intermediates in a site cache.
+        for build_dir in (None, str(self.root / 'site-build-cache')):
+            prefix = self.root / ('HEPTools-site' if build_dir else 'HEPTools-unset')
+            with self.subTest(build_dir=build_dir), mock.patch.dict(os.environ), \
+                    mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                    mock.patch.object(tirust_install, '_run', side_effect=self.fake_run) as run:
+                os.environ.pop('CARGO_BUILD_BUILD_DIR', None)
+                if build_dir:
+                    os.environ['CARGO_BUILD_BUILD_DIR'] = build_dir
+                tirust_install.install(self.root, prefix, self.arguments, jobs=2)
+                self.assertTrue(run.call_args_list)
+                for call in run.call_args_list:
+                    self.assertEqual(call.args[3].get('CARGO_BUILD_BUILD_DIR'), build_dir)
+
+    def test_builds_in_a_fixed_workspace_removed_after_success(self):
+        # A Cargo build-dir keyed on the workspace path is then reused.
+        workspace = self.prefix.resolve() / tirust_install.WORKSPACE_NAME
+        builds = []
+        # Old timestamps: at a fixed path, Cargo must still see every copy as new.
+        for path in list(self.bridge.rglob('*')) + list(self.source.rglob('*')):
+            os.utime(path, (1e9, 1e9))
+        def run(command, cwd, log, environment):
+            if command[0] == 'make':
+                builds.append((Path(cwd), (Path(cwd) / '.cargo/config.toml').read_text()))
+                copies = [p for p in workspace.rglob('*') if p.is_file()]
+                self.assertIn(workspace / 'sources/tirust/crates/iregi-rust/Cargo.toml', copies)
+                self.assertIn(workspace / 'bridge/pole-kernels/src/lib.rs', copies)
+                for path in copies:
+                    self.assertGreater(path.stat().st_mtime, 1e9 + 1, path)
+            self.fake_run(command, cwd, log, environment)
+        with mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                mock.patch.object(tirust_install, '_run', side_effect=run):
+            self.install([])
+            self.install(self.arguments + ['--update'])
+            self.assertFalse(workspace.exists())
+            # A local source inside the workspace would be emptied before it is copied.
+            inside = workspace / 'sources/tirust'
+            self.make_source(inside)
+            with self.assertRaisesRegex(MadGraph5Error, 'inside the build workspace'):
+                self.install(['--update', '--source', str(inside)])
+            self.assertTrue((inside / 'Cargo.toml').is_file())
+        self.assertEqual([cwd for cwd, _ in builds], [workspace / 'bridge'] * 2)
+        for _, patches in builds:
+            self.assertIn(json.dumps(str(workspace / 'sources/tirust/crates/iregi-rust')), patches)
+        self.assertEqual(list(self.prefix.glob('.tirust-build-*')), [])
+
+    def test_failed_build_keeps_workspace_and_concurrent_install_is_refused(self):
+        workspace = self.prefix.resolve() / tirust_install.WORKSPACE_NAME
+        def fail(command, *args):
+            if command[0] == 'make':
+                raise MadGraph5Error('compile failed')
+            self.fake_run(command, *args)
+        with mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                mock.patch.object(tirust_install, '_run', side_effect=fail):
+            with self.assertRaisesRegex(MadGraph5Error, 'compile failed'):
+                self.install()
+        self.assertTrue((workspace / 'bridge/Cargo.toml').is_file())
+        self.assertTrue((workspace / 'sources/tirust/Cargo.toml').is_file())
+        with cargo_build.build_workspace(self.prefix.resolve(), tirust_install.WORKSPACE_NAME), \
+                mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                mock.patch.object(tirust_install, '_run', side_effect=self.fake_run) as run:
+            with self.assertRaisesRegex(MadGraph5Error, 'Another installation'):
+                self.install()
+            self.assertFalse(run.called)
+
+    def test_target_dir_from_environment_or_cargo_configuration(self):
+        prefix = self.prefix.resolve()
+        bridge_target = prefix / tirust_install.WORKSPACE_NAME / 'bridge/target'
+        legacy = prefix / '.tirust-build-cache/build'
+        root = self.root.resolve()
+        site = cargo_build.CargoDirectories(root / 'site-target', root / 'site-build',
+                                            bridge_target.parent)
+        unconfigured = cargo_build.CargoDirectories(bridge_target, bridge_target,
+                                                    bridge_target.parent)
+        for environment, directories, expected, legacy_removed in (
+                ({}, None, prefix / '.tirust-build-cache', False),
+                ({}, unconfigured, prefix / '.tirust-build-cache', True),
+                ({}, site, site.target, False),
+                ({'CARGO_BUILD_TARGET_DIR': str(root / 'b')}, site, root / 'b', False),
+                ({'CARGO_TARGET_DIR': str(root / 'a')}, site, root / 'a', False)):
+            with self.subTest(environment=environment, directories=directories), \
+                    mock.patch.dict(os.environ), \
+                    mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                    mock.patch.object(tirust_install, '_run', side_effect=self.fake_run) as run:
+                for name in ('CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR'):
+                    os.environ.pop(name, None)
+                os.environ.update(environment)
+                (legacy / 'release/deps').mkdir(parents=True, exist_ok=True)
+                self.cargo_directories.return_value = directories
+                self.install(self.arguments + ['--update'])
+                self.assertEqual(self.cargo_directories.call_args.args[0],
+                                 prefix / tirust_install.WORKSPACE_NAME / 'bridge')
+                self.assertEqual({call.args[3]['CARGO_TARGET_DIR'] for call in run.call_args_list},
+                                 {str(expected)})
+                self.assertEqual(legacy.exists(), not legacy_removed)
+                self.cargo_directories.reset_mock()
 
     def test_local_overrides_never_change_reference_sources(self):
         oneloop = self.root / 'reference-oneloop'

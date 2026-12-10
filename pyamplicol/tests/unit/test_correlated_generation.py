@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from itertools import product
+from itertools import permutations, product
 from types import SimpleNamespace
 
 import pytest
 
 import pyamplicol.generation.correlated as correlated
 import pyamplicol.generation.service as service
+from pyamplicol._internal import versions as _floor
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api import ProcessAlias, ProcessRequest, ProcessSet
 from pyamplicol.api.errors import GenerationError
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
@@ -73,7 +75,10 @@ def test_output_accuracy_is_retained_but_underlying_generation_stays_full(accura
         process,
         plan,
         SimpleNamespace(
-            to_mapping=lambda: {"amplitude_stage": {"coherent_groups": groups}}
+            to_mapping=lambda: {
+                "physics": {"color_accuracy": accuracy},
+                "amplitude_stage": {"coherent_groups": groups},
+            }
         ),
         (),
     )
@@ -162,7 +167,8 @@ def test_automatic_catalogues_expand_for_each_generated_process() -> None:
             plan,
             SimpleNamespace(
                 to_mapping=lambda groups=groups: {
-                    "amplitude_stage": {"coherent_groups": groups}
+                    "physics": {"color_accuracy": "full"},
+                    "amplitude_stage": {"coherent_groups": groups},
                 }
             ),
             (),
@@ -187,7 +193,6 @@ def test_automatic_catalogues_expand_for_each_generated_process() -> None:
     "selection",
     [
         ProcessConfig(max_color_sectors=1),
-        ProcessConfig(reference_color_order=(1, 2, 3, 4)),
         ProcessConfig(selected_color_sector_ids=(0,)),
         ProcessConfig(selected_source_helicities={"1": -1}),
     ],
@@ -423,15 +428,15 @@ def test_sidecar_and_extension_are_ordinary_manifest_payloads(tmp_path) -> None:
             kind="pyamplicol-process",
             producer={
                 "distribution": "pyamplicol",
-                "version": "0.1.0",
+                "version": _floor.package_version(),
                 "versions": {
-                    "python_api": 1,
-                    "toml": 1,
-                    "compiled_model": 1,
-                    "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "python_api": _floor.PYTHON_API_VERSION,
+                    "toml": _floor.TOML_SCHEMA_VERSION,
+                    "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+                    "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "test",
-                    "c_abi": 1,
+                    "c_abi": _floor.C_ABI_VERSION,
                 },
                 "target": {"triple": "test-target", "cpu_features": []},
             },
@@ -462,7 +467,7 @@ def test_sidecar_and_extension_are_ordinary_manifest_payloads(tmp_path) -> None:
             ],
             runtime={
                 "engine": "rusticol",
-                "engine_version": "0.1.0",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": "physics/process.json",
                 "api_bundle_path": None,
                 "required_runtime_capabilities": ["symjit.application.complex-f64.v1"],
@@ -494,3 +499,75 @@ def test_default_writer_wrapper_passes_through_without_a_payload_hook(
     backend = service.create_generator_backend(None, None)
     assert backend._write_artifact("output", mode="error") is sentinel
     assert calls == [(("output",), {"mode": "error"})]
+
+
+def _public_sector(sector) -> tuple[object, ...]:
+    """What an LC artifact publishes of a sector: its kind and colour word."""
+
+    return (
+        sector.kind,
+        tuple(sector.word_labels or sector.trace_labels),
+        tuple(sector.closed_traces),
+    )
+
+
+@pytest.mark.parametrize(
+    ("process", "partitions"),
+    [
+        pytest.param("c d > u s", (), id="two-lines"),
+        pytest.param("d d~ > u u~ g", (), id="two-lines-gluon"),
+        pytest.param("u u~ > c c~ s s~", (), id="three-lines"),
+        pytest.param("u u~ > g g g", (), id="one-line"),
+        pytest.param("g g > g g", (), id="trace"),
+        pytest.param("t t~ > t t~ g g", (((5, 6),),), id="two-lines-and-a-trace"),
+        pytest.param(
+            "t t~ > g g g", (((3, 4),), ((3, 5),), ((4, 5),)), id="line-and-trace"
+        ),
+    ],
+)
+def test_the_lc_consumer_publishes_the_lc_plan_under_every_reference(
+    process: str, partitions
+) -> None:
+    """The correlated LC consumer keeps one sector per colour tensor of the
+    complete plan, spelled as the LC plan spells it, so it publishes the
+    ordinary LC plan's flows in its order, for every reference order (a
+    block permutation of open lines included) and without one; the
+    referenced tensor's LC sector heads the complete plan (it owns the
+    amplitude)."""
+
+    full = build_process_ir(process, color_accuracy="full")
+    lc = build_process_ir(process, color_accuracy="lc")
+    coloured = sorted(
+        {*full.fundamental_labels, *full.antifundamental_labels, *full.adjoint_labels}
+    )
+    for reference in (None, *permutations(coloured)):
+        complete = correlated._canonically_referenced_color_plan(
+            full,
+            reference,
+            color_accuracy="full",
+            fold_trace_reflections=False,
+            line_trace_partitions=partitions,
+        )
+        ordinary = build_color_plan(
+            lc,
+            color_accuracy="lc",
+            reference_color_order=reference,
+            fold_trace_reflections=False,
+            line_trace_partitions=partitions,
+        )
+        kept = correlated._lc_consumer_sectors(complete.sectors)
+        assert [_public_sector(s) for s in kept] == [
+            _public_sector(s) for s in ordinary.sectors
+        ], reference
+        assert correlated._is_lc_spelling(complete.sectors[0]), reference
+        if reference is not None:
+            plain = build_color_plan(
+                full,
+                color_accuracy="full",
+                fold_trace_reflections=False,
+                line_trace_partitions=partitions,
+            )
+            # Only a relabelling: the same sectors.
+            assert sorted(_public_sector(s) for s in complete.sectors) == sorted(
+                _public_sector(s) for s in plain.sectors
+            ), reference

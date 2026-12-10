@@ -790,6 +790,17 @@ class MG7CmdTest(unittest.TestCase):
                          {'min': 0., 'max': 2000., 'bin_count': 50})
         self.generic_do_set.assert_not_called()
 
+    def test_set_madevent_gridpack_raises_train_batches(self):
+        """set gridpack true (madevent name of save_gridpack) acts like
+        set save_gridpack true"""
+        obj = self.cut_selector()
+        obj.do_set('gridpack true')
+        self.assertTrue(obj.run_card['gridpack.save_gridpack'])
+        self.assertEqual(obj.run_card['madnis.train_batches'], 10000)
+        obj.do_set('gridpack false')
+        self.assertEqual(obj.run_card['madnis.train_batches'], 1000)
+        self.generic_do_set.assert_not_called()
+
     def test_set_madevent_cut_name_rejects_non_numbers(self):
         obj = self.cut_selector()
         before = dict(obj.run_card['cuts'])

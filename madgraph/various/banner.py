@@ -240,7 +240,7 @@ class Banner(dict):
                 break
             pid = int(pid)
             
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (ratio*float(xsec), ratio* float(xerr), ratio*float(xmax), pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -388,7 +388,7 @@ class Banner(dict):
                 ratio = 0
             xerr = error[pid] if error is not None else ratio*float(xerr)
             xmax = xmaxup if xmaxup is not None else ratio*float(xmax)
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (float(cross[pid]), xerr, xmax, pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -7581,7 +7581,7 @@ class RunCardMG7(RunCard):
             allowed=['auto', 'cpu'],
             execution=True,
             comment="where the lhe output is gzipped: auto uses a gpu device when madspace was built with nvCOMP, cpu always uses pigz/gzip")
-        self.add_toml_param('output', 'lhe_gzip_algorithm', 5, gridpack=True,
+        self.add_toml_param('output', 'lhe_gzip_algorithm', 2, gridpack=True,
             allowed=[0, 1, 2, 3, 4, 5],
             execution=True,
             comment="nvCOMP gzip algorithm for gpu compression of the lhe output: 0 fastest to 5 smallest output")
@@ -8046,12 +8046,15 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
         self.hide_toml_params('phasespace', [
             'subprocess_selection', 'mode', 't_channel', 'flat_mode',
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling'])
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -8141,11 +8144,12 @@ class RunCardMG7(RunCard):
             gridpack=True, comment="freeze_max_weight_after of the leading-colour unweighting")
         self.add_toml_param('amplicol', 'prior_partner_share', True,
             comment="divide each flavour's sampling prior by its number of phase-space channels")
-        self.add_toml_param('amplicol', 'lc_flavors', "two_lines_resample",
+        self.add_toml_param('amplicol', 'lc_flavors', "all",
             allowed=["all", "two_lines_resample", "two_lines"],
             comment="flavours at leading colour: all; those with at most two quark "
                     "lines, the full-colour pass switching events to the others "
-                    "(two_lines_resample); or those alone (two_lines)")
+                    "(two_lines_resample, experimental and slow); or those alone "
+                    "(two_lines)")
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
@@ -9761,9 +9765,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():

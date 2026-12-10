@@ -806,11 +806,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'pineappl_interface_dummy.f',
                      'pineappl_common.inc',
                      'reweight_pineappl.inc',
-                     'fastjetfortran_madfks_core.cc',
                      'fastjetfortran_madfks_full.cc',
-                     'fjcore.cc',
                      'fastjet_wrapper.f',
-                     'fjcore.hh',
                      'fks_Sij.f',
                      'fks_powers.inc',
                      'fks_singular.f',
@@ -1068,7 +1065,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         # keep the private DP terminal updaters only where the rendered proof
         # succeeds (optimized output), before the export is packed below.
         finalize_dp_terminal = getattr(self, 'finalize_dp_terminal_updates', None)
-        if finalize_dp_terminal:
+        if finalize_dp_terminal and getattr(self, '_dp_terminal_pending', None):
             finalize_dp_terminal()
 
         old_pos = os.getcwd()
@@ -6135,6 +6132,21 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
     Fortran (v4) format."""
 
     jamp_optim = True 
+
+    # The private DP terminal calls are kept without the rendered-source proof.
+    # The HELAS graph (get_terminal_wavefunctions) already selects loop
+    # wavefunctions read only by CREATE_LOOP_COEFS, i.e. on the diagonal, and
+    # this exporter (no subclass, see get_dp_terminal_wavefunctions) renders
+    # them from the repository templates, where nothing else reads the loop
+    # COMMON.  prepare_dp_terminal_batch must still recognize every producer
+    # call, and dp_terminal_selection_is_terminal checks, in the batches of
+    # each loop directory, that no updater reads a selected wavefunction and
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
+    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
+    # all the V directories it was quadratic in the process count.  With
+    # loop_optimized_tensor_ops False nothing is selected, so only the dense
+    # updaters are written and finalize_dp_terminal_updates does not run.
+    dp_terminal_rendered_proof = False
 
     def finalize(self, *args, **opts):
         ProcessExporterFortranFKS.finalize(self, *args, **opts)

@@ -2598,6 +2598,7 @@ This will take effect only in a NEW terminal
 
         if len(args) == 1 and args[0] in ['complex_mass_scheme',\
                                           'loop_optimized_output',\
+                                          'loop_optimized_tensor_ops',\
                                           'loop_color_flows',\
                                           'include_lepton_initiated_processes',\
                                           'low_mem_multicore_nlo_generation',\
@@ -2654,7 +2655,7 @@ This will take effect only in a NEW terminal
             if not args[1].isdigit():
                 raise self.InvalidCmd('%s values should be an integer' % args[0])
             
-        if args[0] in ['loop_optimized_output', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'auto_gauge']:
+        if args[0] in ['loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows', 'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion', 'auto_gauge']:
             try:
                 args[1] = banner_module.ConfigFile.format_variable(args[1], bool, args[0])
             except Exception:
@@ -3858,7 +3859,7 @@ class CompleteForCmd(cmd.CompleteCmd):
 
         if len(args) == 2:
             if args[1] in ['complex_mass_scheme',\
-                           'loop_optimized_output', 'loop_color_flows',\
+                           'loop_optimized_output', 'loop_optimized_tensor_ops', 'loop_color_flows',\
                            'include_lepton_initiated_processes',\
                            'low_mem_multicore_nlo_generation', 'nlo_mixed_expansion']:
                 return self.list_completion(text, ['False', 'True', 'default'])
@@ -4258,6 +4259,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                     'fortran_compiler',
                     'cpp_compiler',
                     'loop_optimized_output',
+                    'loop_optimized_tensor_ops',
                     'complex_mass_scheme',
                     'include_lepton_initiated_processes',
                     'gauge',
@@ -4352,6 +4354,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'auto_gauge': True,
                           'stdout_level':None,
                           'loop_optimized_output':True,
+                          'loop_optimized_tensor_ops': True,
                           'loop_color_flows':False,
                           'max_npoint_for_channel': 0, # 0 means automatically adapted
                           'default_unset_couplings': 99, # 99 means infinity
@@ -10434,7 +10437,19 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
             text = text.replace('DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS)', 
                          'DELPHES_LIBS = $(shell $(RC) --libs) -lEG $(SYSLIBS) -Wl,-rpath,%s/lib/' % rootsys)
             open(pjoin(MG5DIR, 'Delphes','Makefile'),'w').write(text)
-            
+
+        # ExRootSTDHEPReader uses Sun RPC (rpc/xdr.h, xdr_*), which recent glibc
+        # (EL9/lxplus, ...) no longer ships: it comes from libtirpc, whose headers
+        # are in /usr/include/tirpc. pkg-config is evaluated by make and expands
+        # to nothing where libtirpc is absent (macOS, glibc with rpc).
+        if name == 'ExRootAnalysis':
+            makefile = pjoin(MG5DIR, name, 'Makefile')
+            text = open(makefile).read()
+            text = text.replace('LIBS = $(ROOTLIBS)\n',
+                'CXXFLAGS += $(shell pkg-config --cflags libtirpc 2>/dev/null)\n'
+                'LIBS = $(ROOTLIBS) $(shell pkg-config --libs libtirpc 2>/dev/null)\n', 1)
+            open(makefile, 'w').write(text)
+
         # For SysCalc link to lhapdf
         if name == 'SysCalc':
             if self.options['lhapdf']:
@@ -13060,6 +13075,20 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             logger.warning("Turning off option 'loop_color_flows'"+\
                 " since it is not available for non-optimized loop output.")
             self.do_set('loop_color_flows False',log=False)
+
+    def set2_loop_optimized_tensor_ops(self, args, log=True):
+        """set loop_optimized_tensor_ops True|False (default True)
+
+        In optimized standalone MadLoop and MC@NLO output with a Born amplitude,
+        compute only the diagonal of eligible double-precision terminal loop
+        updates, which can speed up evaluation of the virtual matrix element.
+        Standalone output keeps them only after a check of the generated
+        sources at output time. MC@NLO output skips that check (its cost grows
+        with the number of processes) and only checks, in each loop directory,
+        that every selected update is terminal. Set it to False to keep the
+        dense updates everywhere.
+        """
+        return self.set_default('loop_optimized_tensor_ops', args, log=log)
 
     def help_set2_nlo_mixed_expansion(self):
         logger.info("nlo_mixed_expansion <value>",'$MG:color:GREEN') 

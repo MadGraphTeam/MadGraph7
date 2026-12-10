@@ -21,8 +21,17 @@
     nvcompBatchedGzipCompressGetRequiredAlignments
 #define gpucompBatchedGzipCompressGetMaxOutputChunkSize                                \
     nvcompBatchedGzipCompressGetMaxOutputChunkSize
-#define gpucompBatchedGzipCompressGetTempSizeAsync                                     \
-    nvcompBatchedGzipCompressGetTempSizeAsync
+// nvCOMP 6 renamed the temp size query and added a stream argument.
+#if NVCOMP_VER_MAJOR >= 6
+#define gpucompBatchedGzipCompressGetTempSize nvcompBatchedGzipCompressGetTempSize
+#else
+#define gpucompBatchedGzipCompressGetTempSize(                                         \
+    chunk_count, chunk_bytes, options, temp_bytes, total_bytes, stream                 \
+)                                                                                      \
+    nvcompBatchedGzipCompressGetTempSizeAsync(                                         \
+        chunk_count, chunk_bytes, options, temp_bytes, total_bytes                     \
+    )
+#endif
 #define gpucompBatchedGzipCompressAsync nvcompBatchedGzipCompressAsync
 #endif
 

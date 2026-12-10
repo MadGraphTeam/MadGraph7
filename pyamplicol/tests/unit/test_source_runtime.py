@@ -953,8 +953,8 @@ def test_native_digest_v2_projects_only_native_pyproject_inputs(
     assert versions._native_build_inputs_digest(source_root) == expected
 
     packaging_only = original.replace(
-        'description = "Generator using current recursion',
-        'description = "Packaging-only edit; generator using current recursion',
+        'description = "Fast tree-level',
+        'description = "Packaging-only edit; fast tree-level',
         1,
     ).replace("locked = true", "locked = false", 1)
     packaging_only = packaging_only.replace(

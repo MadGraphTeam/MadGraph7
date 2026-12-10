@@ -625,7 +625,9 @@ class testFKSHelasObjects(unittest.TestCase):
         from unittest import mock
         def matrix_element(ewsudakov):
             me = fks_helas.FKSHelasProcess()
-            me.born_me = {'base_amplitude': None}
+            # an ungrouped model: __eq__ also compares the flavour grouping
+            me.born_me = {'base_amplitude': None,
+                          'processes': [{'model': {'merged_particles': []}}]}
             me.virt_matrix_element = None
             me.real_processes = []
             me.ewsudakov = ewsudakov

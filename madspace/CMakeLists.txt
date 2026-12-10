@@ -439,13 +439,25 @@ if(COMPILE_CUDA)
     set_property(TARGET madspace_cuda PROPERTY CUDA_STANDARD 20)
     target_link_libraries(madspace_cuda PRIVATE madspace)
     target_link_libraries(madspace_cuda PRIVATE CUDA::cublas)
-    # Optional GPU gzip of the LHE output (src/gpu/gpucomp.cuh), nvCOMP 5 found via nvcomp_ROOT.
-    find_package(nvcomp 5 CONFIG QUIET)
+    # Optional GPU gzip of the LHE output (src/gpu/gpucomp.cuh), nvCOMP 5 or 6 found via
+    # nvcomp_ROOT. One call per major: nvCOMP's SameMajorVersion check rejects a range.
+    # Its config caches these dirs, stale once nvcomp_ROOT points at another install.
+    unset(nvcomp_INCLUDE_DIR CACHE)
+    unset(nvcomp_LIBRARY_DIR CACHE)
+    unset(nvcomp_BINARY_DIR CACHE)
+    foreach(nvcomp_major 6 5)
+        find_package(nvcomp ${nvcomp_major} CONFIG QUIET)
+        if(nvcomp_FOUND)
+            break()
+        endif()
+    endforeach()
     if(nvcomp_FOUND)
         message(STATUS "nvCOMP ${nvcomp_VERSION} found: GPU gzip of LHE output enabled")
         target_compile_definitions(madspace_cuda PRIVATE MADSPACE_GPUCOMP)
         target_link_libraries(madspace_cuda PRIVATE nvcomp::nvcomp)
         set_property(TARGET madspace_cuda PROPERTY INSTALL_RPATH_USE_LINK_PATH TRUE)
+        # USE_LINK_PATH skips dirs inside the project, like madspace/install of --nvcomp.
+        set_property(TARGET madspace_cuda APPEND PROPERTY INSTALL_RPATH "${nvcomp_LIBRARY_DIR}")
     endif()
     install(TARGETS madspace_cuda DESTINATION madspace/lib)
 endif()

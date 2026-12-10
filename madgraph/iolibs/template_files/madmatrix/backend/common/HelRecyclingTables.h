@@ -71,8 +71,8 @@ hr_fold_amp( const cxtype_amp_sv& amp,
     {
       case 0: target += amp; break;
       case 1: target -= amp; break;
-      case 2: target += cc[0] * amp; break;
-      default: target += cxtype( cc[0], cc[1] ) * amp; break;
+      case 2: target += static_cast<fptype_amp>( cc[0] ) * amp; break;
+      default: target += cxmake( static_cast<fptype_amp>( cc[0] ), static_cast<fptype_amp>( cc[1] ) ) * amp; break;
     }
   }
   return f + nfold;

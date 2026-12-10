@@ -410,7 +410,7 @@ namespace madmatrix
     // The parameters of the process, read in place (see ProcessParametersArg), under the
     // names EvaluateDiagrams.inc uses
     const ProcessParameters& params = deref( kparams );
-    const fptype* cIPD = params.IPD;
+    const fptype_denom* cIPD = params.IPD;
     const fptype* cIPC = params.IPC;
     const int* cIPF_partner1 = params.IPF_partner1;
     const int* cIPF_partner2 = params.IPF_partner2;

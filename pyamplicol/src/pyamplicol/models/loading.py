@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from .loop_import import RawLoopModel
     from .prepared import PreparedModelBundle
 
+from pyamplicol._internal.physics.reservation import reserving
+
 from .._internal.versions import (
     COMPILED_MODEL_SCHEMA_VERSION,
     SYMBOLICA_SERIALIZATION_ABI,
@@ -42,8 +44,27 @@ from .contracts import (
     ModelGauge,
     TreeKernelVariant,
 )
+from .specialization_guards import (
+    SpecializationGuard,
+    removed_coupling_records_from_payload,
+)
 
 COMPILED_MODEL_KIND = "pyamplicol-compiled-model"
+#: The schema of a compiled model that records specialisation guards: released
+#: readers accept only ``COMPILED_MODEL_SCHEMA_VERSION`` and so refuse it,
+#: instead of generating from it while ignoring its guards.
+GUARDED_COMPILED_MODEL_SCHEMA_VERSION = COMPILED_MODEL_SCHEMA_VERSION + 1
+#: Written by a compile that recorded what restriction simplification
+#: specialised (``CompiledModel.specialization_record``): the guards of the
+#: couplings it removed and the record of every coupling it removed
+#: (``CompiledModel.removed_couplings``); readers released before ignore the
+#: field.
+SPECIALIZATION_RECORD = "guards-and-removed-couplings"
+#: Records written before every removed coupling was recorded (the guards
+#: only): read as no record (``require_specialization_record``).
+_SUPERSEDED_SPECIALIZATION_RECORDS = frozenset(("complete",))
+#: The source kinds restriction simplification runs on.
+_SIMPLIFIED_SOURCE_KINDS = frozenset(("ufo", "json"))
 MODEL_COMPILER_VERSION = 17
 BUILTIN_SM_ALIASES = frozenset(("builtin_sm", "built-in-sm"))
 DEFAULT_MODEL_RESTRICTION = "default"
@@ -259,6 +280,20 @@ class CompiledModel:
     phase_timings: Mapping[str, float]
     conversion_seconds: float
     raw_loop_model: RawLoopModel | None = None
+    #: The model's specialisation guards (``specialization_guards``): every
+    #: artifact generated from it evaluates them at each runtime binding.
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: Whether the compile that wrote this model recorded the guards of its
+    #: restriction simplification (``SPECIALIZATION_RECORD``): a model of an
+    #: external source simplified without that record (written before the
+    #: guards existed) may hide a specialisation (``require_specialization_
+    #: record``).
+    specialization_record: bool = False
+    #: Every coupling restriction simplification removed, guarded or not
+    #: (``specialization_guards.removed_coupling_record``, sorted by name): a
+    #: transform that redefines parameters after the simplification (the
+    #: complex-mass scheme) evaluates them again and refuses one it revives.
+    removed_couplings: tuple[Mapping[str, Any], ...] = ()
     _serialized_path: Path | None = field(default=None, compare=False, repr=False)
     _prepared_bundle: PreparedModelBundle | None = field(
         default=None,
@@ -272,7 +307,11 @@ class CompiledModel:
 
     @property
     def schema_version(self) -> int:
-        return COMPILED_MODEL_SCHEMA_VERSION
+        return (
+            GUARDED_COMPILED_MODEL_SCHEMA_VERSION
+            if self.specialization_guards
+            else COMPILED_MODEL_SCHEMA_VERSION
+        )
 
     @property
     def model_compiler_version(self) -> int:
@@ -293,7 +332,7 @@ class CompiledModel:
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
             "kind": COMPILED_MODEL_KIND,
-            "schema_version": COMPILED_MODEL_SCHEMA_VERSION,
+            "schema_version": self.schema_version,
             "model_compiler_version": MODEL_COMPILER_VERSION,
             "source": dict(self.source),
             "producer": dict(self.producer),
@@ -308,6 +347,16 @@ class CompiledModel:
         }
         if self.raw_loop_model is not None:
             payload["raw_loop_model"] = self.raw_loop_model.to_dict()
+        if self.specialization_guards:
+            payload["specialization_guards"] = [
+                guard.to_dict() for guard in self.specialization_guards
+            ]
+        if self.specialization_record:
+            payload["specialization_record"] = SPECIALIZATION_RECORD
+        if self.removed_couplings:
+            payload["removed_couplings"] = [
+                dict(record) for record in self.removed_couplings
+            ]
         return payload
 
     def write(self, path: Path) -> Path:
@@ -337,8 +386,18 @@ class CompiledModel:
     ) -> CompiledModel:
         if payload.get("kind") != COMPILED_MODEL_KIND:
             raise ValueError("file is not a pyAmpliCol compiled model")
-        if int(payload.get("schema_version", -1)) != COMPILED_MODEL_SCHEMA_VERSION:
+        schema_version = int(payload.get("schema_version", -1))
+        raw_guards = payload.get("specialization_guards")
+        if schema_version == GUARDED_COMPILED_MODEL_SCHEMA_VERSION:
+            if not isinstance(raw_guards, list) or not raw_guards:
+                raise ValueError("guarded compiled model has no specialisation guards")
+        elif schema_version != COMPILED_MODEL_SCHEMA_VERSION or raw_guards is not None:
             raise ValueError("compiled model schema mismatch; regenerate the model")
+        record = payload.get("specialization_record")
+        if record in _SUPERSEDED_SPECIALIZATION_RECORDS:
+            record = None
+        elif record is not None and record != SPECIALIZATION_RECORD:
+            raise ValueError("compiled model has an unknown specialisation record")
         if int(payload.get("model_compiler_version", -1)) != MODEL_COMPILER_VERSION:
             raise ValueError("compiled model compiler mismatch; regenerate the model")
         producer = _mapping(payload.get("producer"), "producer")
@@ -378,6 +437,14 @@ class CompiledModel:
             phase_timings={},
             conversion_seconds=0.0,
             raw_loop_model=raw_loop_model,
+            specialization_guards=tuple(
+                SpecializationGuard.from_dict(_mapping(item, "specialisation guard"))
+                for item in raw_guards or ()
+            ),
+            specialization_record=record == SPECIALIZATION_RECORD,
+            removed_couplings=removed_coupling_records_from_payload(
+                payload.get("removed_couplings") or ()
+            ),
             _serialized_path=(
                 None if serialized_path is None else Path(serialized_path).resolve()
             ),
@@ -390,11 +457,18 @@ def compiler_fingerprint() -> dict[str, object]:
 
 def _compiler_code_identity() -> dict[str, object]:
     """``compiler_fingerprint`` without the package version: what a compile's
-    result depends on (the model-compiler sources, Symbolica and the
-    contracts). The version check of a source checkout (``package_version``
-    verifies the staged native runtime) is about a fifth of a second."""
+    result depends on: the code (``_internal.versions.code_identity``: every
+    first-party source and the native build, the one identity of the model,
+    counterterm-lowering and loop-preparation caches), Symbolica and the
+    contracts. ``model_compiler_sha256`` (the model-compiler modules) stays
+    as the provenance the prepared-pack freshness gate reads. The version
+    check of a source checkout (``package_version`` verifies the staged
+    native runtime) is about a fifth of a second."""
+
+    from pyamplicol._internal.versions import code_identity
 
     return {
+        **code_identity(),
         "ufo_model_loader": _distribution_version("ufo-model-loader", "missing"),
         "symbolica": _distribution_version("symbolica", "missing"),
         "compiled_model_schema_version": COMPILED_MODEL_SCHEMA_VERSION,
@@ -446,6 +520,7 @@ def _detect_model_source_payload(
     return "json", path, payload if isinstance(payload, dict) else None
 
 
+@reserving
 def compile_model_source(
     source: str | Path = "BUILTIN_SM",
     *,
@@ -508,15 +583,18 @@ def _compile_model_source(
                 validate_fingerprint=False,
             )
             compiled = replace(compiled, _prepared_bundle=bundle)
+            require_specialization_record(compiled)
             _raise_for_unsupported(compiled, require_supported=require_supported)
             return compiled
         if detected_payload is None:
             raise RuntimeError(
                 "compiled model detection did not retain its JSON payload"
             )
-        return CompiledModel.from_dict(
-            detected_payload,
-            serialized_path=Path(resolved),
+        return require_specialization_record(
+            CompiledModel.from_dict(
+                detected_payload,
+                serialized_path=Path(resolved),
+            )
         )
     source_digest, fingerprint, cache_path = _compilation_cache_identity(
         source_kind,
@@ -526,14 +604,19 @@ def _compile_model_source(
     )
     if use_cache and cache_path.is_file():
         compiled = load_compiled_model(cache_path)
-        _raise_for_unsupported(compiled, require_supported=require_supported)
-        return compiled
+        if _specialization_record_is_trusted(compiled):
+            _raise_for_unsupported(compiled, require_supported=require_supported)
+            return compiled
+        # A cache entry without the record is compiled again (and replaced).
 
     started = time.perf_counter()
     phase_timings: dict[str, float] = {}
     phase_started = time.perf_counter()
     raw_loop_model = None
     raw_loop_import_error = None
+    raw_loop_import_refusal = None
+    specialization_guards: tuple[SpecializationGuard, ...] = ()
+    removed_couplings: tuple[Mapping[str, Any], ...] = ()
     if source_kind == "built-in-sm":
         from .builtin.adapters import build_model_payload
 
@@ -556,6 +639,16 @@ def _compile_model_source(
                 _mapping(worker_payload["raw_loop_model"], "raw_loop_model")
             )
         raw_loop_import_error = worker_payload.get("raw_loop_import_error")
+        raw_loop_import_refusal = worker_payload.get("raw_loop_import_refusal")
+        specialization_guards = tuple(
+            SpecializationGuard.from_dict(_mapping(record, "specialisation guard"))
+            for record in _sequence_or_empty(
+                worker_payload.get("specialization_guards")
+            )
+        )
+        removed_couplings = removed_coupling_records_from_payload(
+            worker_payload.get("removed_couplings") or ()
+        )
     phase_timings["model_loading"] = time.perf_counter() - phase_started
     phase_started = time.perf_counter()
     issues, capabilities = preflight_model(model_payload)
@@ -630,6 +723,12 @@ def _compile_model_source(
             "error": str(raw_loop_import_error),
             "loop_runtime_supported": False,
         }
+        if raw_loop_import_refusal is not None:
+            # A listed loop refusal of the source's own declarations
+            # (``loops.v2.refusals``): a loop request reports it.
+            capabilities["loop_model_import"]["refusal"] = dict(
+                _mapping(raw_loop_import_refusal, "raw loop import refusal")
+            )
     conversion_seconds = time.perf_counter() - started
     phase_timings["total"] = conversion_seconds
     compiled = CompiledModel(
@@ -650,6 +749,10 @@ def _compile_model_source(
         phase_timings=phase_timings,
         conversion_seconds=conversion_seconds,
         raw_loop_model=raw_loop_model,
+        specialization_guards=specialization_guards,
+        specialization_record=source_kind in _SIMPLIFIED_SOURCE_KINDS
+        and options.simplify,
+        removed_couplings=removed_couplings,
     )
     if use_cache:
         compiled.write(cache_path)
@@ -713,6 +816,7 @@ def _load_cached_model_source(
                 validate_fingerprint=False,
             )
             compiled = replace(compiled, _prepared_bundle=bundle)
+            require_specialization_record(compiled)
             _raise_for_unsupported(compiled, require_supported=require_supported)
             return compiled
         if detected_payload is None:
@@ -723,6 +827,7 @@ def _load_cached_model_source(
             detected_payload,
             serialized_path=Path(resolved),
         )
+        require_specialization_record(compiled)
         _raise_for_unsupported(compiled, require_supported=require_supported)
         return compiled
 
@@ -735,8 +840,54 @@ def _load_cached_model_source(
     if not cache_path.is_file():
         return None
     compiled = load_compiled_model(cache_path)
+    if not _specialization_record_is_trusted(compiled):
+        return None
     _raise_for_unsupported(compiled, require_supported=require_supported)
     return compiled
+
+
+def _specialization_record_is_trusted(compiled: CompiledModel) -> bool:
+    """Whether generation may start from ``compiled``: its compile recorded
+    the guards of restriction simplification, or no restriction
+    simplification of an external source can have run (the built-in SM, the
+    packaged SM-HEFT source, whose every card the release audits, and
+    ``simplify=False``)."""
+
+    if compiled.specialization_record:
+        return True
+    source = _mapping(compiled.source, "compiled model source")
+    options = _mapping(source.get("options", {}), "source options")
+    return (
+        str(source.get("kind")) not in _SIMPLIFIED_SOURCE_KINDS
+        or options.get("simplify", True) is False
+    )
+
+
+def require_specialization_record(compiled: CompiledModel) -> CompiledModel:
+    """``compiled`` when generation may start from it; otherwise refuse.
+
+    A compiled or prepared model of a UFO or JSON source simplified by a
+    pyAmpliCol that did not record restriction simplification's guards may
+    have removed a coupling that is zero only at its card's parameter values,
+    without the record that refuses a binding which revives it; one that
+    recorded the guards but not every removed coupling
+    (``_SUPERSEDED_SPECIALIZATION_RECORDS``) lacks what a transform that
+    redefines parameters (the complex-mass scheme) evaluates again. A new
+    artifact generated from it could return the specialised value, so it is
+    refused; artifacts generated before still load and evaluate as
+    documented."""
+
+    if _specialization_record_is_trusted(compiled):
+        return compiled
+    raise ValueError(
+        f"compiled model {compiled.name!r} was written by a pyAmpliCol that did "
+        "not record what restriction simplification specialises (a coupling "
+        "removed because it is zero only at the card's parameter values, and "
+        "every coupling it removed), so a new artifact could not refuse the "
+        "bindings and parameter transforms that invalidate it; prepare "
+        "or compile the model again from its source with this version (or "
+        "compile it with simplify=False)"
+    )
 
 
 def declared_model_gauges(compiled: CompiledModel) -> tuple[int, ...] | None:
@@ -984,6 +1135,29 @@ def _sanitized_model_environment() -> Iterator[None]:
             os.environ.update(removed)
 
 
+@contextmanager
+def _module_declarations() -> Iterator[None]:
+    """Within the loader's model import, capture the raw source with the
+    declared real-mass logarithm reading read from the UFO package object
+    (``loop_import.with_module_declaration``: the loader's metadata keeps only
+    plain values)."""
+
+    import ufo_model_loader.model as loader_model
+
+    from .loop_import import with_module_declaration
+
+    original = loader_model.capture_raw_ufo_model
+
+    def capture(module: Any, *args: Any, **kwargs: Any) -> Any:
+        return with_module_declaration(module, original(module, *args, **kwargs))
+
+    loader_model.capture_raw_ufo_model = capture
+    try:
+        yield
+    finally:
+        loader_model.capture_raw_ufo_model = original
+
+
 def _load_external_model(
     source: Path,
     *,
@@ -997,21 +1171,30 @@ def _load_external_model(
         from ufo_model_loader.common import JSONLook
 
         from .._internal.symbolica_log import ufo_source_warnings
+        from .specialization_guards import load_ufo_model_with_guards
 
         restriction = _loader_restriction_name(source, options.restriction)
+        # A card ufo-model-loader would reject untyped (one SLHA entry
+        # assigned two values), refused typed before the import.
+        from .source_refusals import refuse_source_card
+
+        refuse_source_card(source, restriction)
         try:
             # The model's own compile-time warnings (an invalid escape in a
             # TeX name) are returned as data, never printed.
-            with ufo_source_warnings(source):
-                model, parameter_card = load_model(
-                    str(source),
-                    restriction,
-                    options.simplify,
-                    wrap_indices_in_lorentz_structures=False,
-                    # Loop counterterms belong to the exact source program. A
-                    # tree projection need not parse or evaluate their finite
-                    # coefficients.
-                    include_counterterm_finite_parts=not source.is_dir(),
+            with ufo_source_warnings(source), _module_declarations():
+                model, parameter_card, specialization_guards, removed_couplings = (
+                    load_ufo_model_with_guards(
+                        load_model,
+                        str(source),
+                        restriction,
+                        options.simplify,
+                        wrap_indices_in_lorentz_structures=False,
+                        # Loop counterterms belong to the exact source program.
+                        # A tree projection need not parse or evaluate their
+                        # finite coefficients.
+                        include_counterterm_finite_parts=not source.is_dir(),
+                    )
                 )
         except Exception as error:
             from .source_refusals import refuse_python2_ufo
@@ -1023,6 +1206,7 @@ def _load_external_model(
 
         raw_loop_model = None
         raw_loop_import_error = model.raw_ufo_error
+        raw_loop_import_refusal = None
         if model.raw_ufo is not None:
             try:
                 raw_loop_model = adapt_raw_ufo_model(model.raw_ufo)
@@ -1030,6 +1214,12 @@ def _load_external_model(
                 # Invalid loop declarations do not reject a usable tree view,
                 # but cannot silently acquire a complete loop source.
                 raw_loop_import_error = str(error)
+                key = getattr(error, "key", None)
+                if isinstance(key, str):
+                    raw_loop_import_refusal = {
+                        "key": key,
+                        "detail": str(getattr(error, "detail", error)),
+                    }
         propagator_sources = _classify_external_propagators(model)
         model.wrap_indices_in_lorentz_structures()
         model_payload = json.loads(model.to_json(JSONLook.COMPACT))
@@ -1058,6 +1248,15 @@ def _load_external_model(
             result["raw_loop_model"] = raw_loop_model.to_dict()
         if raw_loop_import_error is not None:
             result["raw_loop_import_error"] = raw_loop_import_error
+        if raw_loop_import_refusal is not None:
+            result["raw_loop_import_refusal"] = raw_loop_import_refusal
+        if specialization_guards:
+            # Written only when there is one, so other models are unchanged.
+            result["specialization_guards"] = [
+                guard.to_dict() for guard in specialization_guards
+            ]
+        if removed_couplings:
+            result["removed_couplings"] = list(removed_couplings)
         return result
 
 
@@ -1242,20 +1441,25 @@ def _source_digest(kind: str, source: str | Path) -> str:
         digest.update(source_digest().encode("ascii"))
         return digest.hexdigest()
     path = Path(source)
-    root = path.parent if path.is_file() else path
-    files = (
-        [path]
-        if path.is_file()
-        else sorted(
-            item
-            for item in path.rglob("*")
-            if item.is_file()
-            and item.suffix != ".pyc"
-            and "__pycache__" not in item.parts
+    if path.is_file():
+        files = [(path.name, path)]
+    else:
+        from .._internal.versions import logical_files
+
+        # Under their logical paths, directory links followed (a data
+        # directory a UFO reads through a link is keyed like an ordinary one).
+        files = sorted(
+            (
+                (relative, item)
+                for relative, item in logical_files(
+                    path, skip=frozenset({"__pycache__"})
+                )
+                if not relative.endswith(".pyc")
+            ),
+            # In the order of the path components, as before.
+            key=lambda found: tuple(found[0].split("/")),
         )
-    )
-    for item in files:
-        relative = item.name if path.is_file() else item.relative_to(root).as_posix()
+    for relative, item in files:
         digest.update(relative.encode("utf-8") + b"\0")
         digest.update(item.read_bytes())
         digest.update(b"\0")
@@ -1276,6 +1480,12 @@ def _compilation_cache_identity(
             {
                 "source_digest": source_digest,
                 "options": options.canonical_payload(),
+                # The bytes of the restriction the loader reads (a name is
+                # resolved to a file beside the model, which the source
+                # digest of a JSON model does not cover).
+                "restriction_input": _restriction_input(
+                    source_kind, source, options.restriction
+                ),
                 "producer": fingerprint,
             },
             separators=(",", ":"),
@@ -1288,6 +1498,53 @@ def _compilation_cache_identity(
         fingerprint,
         active_cache / f"{cache_key}.pyAmplicol-model.json",
     )
+
+
+def _restriction_file(source: Path, restriction: str) -> Path | None:
+    """The restriction file the loader reads to compile ``source`` with the
+    public ``restriction`` (``_loader_restriction_name``, then the lookup of
+    ``ufo_model_loader.commands.load_model``): ``restrict_<name>.dat`` in a
+    UFO directory, ``restrict_<name>.json`` beside a JSON model; for the
+    default, ``restrict_default.dat``, or ``restrict_default.json`` and then
+    the legacy ``<stem>_default.json``; ``None`` for no restriction (full,
+    none). A file that does not exist is returned as the first candidate."""
+
+    name = _loader_restriction_name(source, restriction)
+    if name is not None and name.lower() in {"full", "none"}:
+        return None
+    if source.is_dir():
+        return source / f"restrict_{name or 'default'}.dat"
+    if name is not None:
+        return source.parent / f"restrict_{name}.json"
+    candidates = (
+        source.parent / "restrict_default.json",
+        source.parent / f"{source.stem}_default.json",
+    )
+    return next((path for path in candidates if path.is_file()), candidates[0])
+
+
+def _restriction_input(
+    source_kind: str, source: str | Path, restriction: str
+) -> dict[str, object] | None:
+    """What the model cache keys of the restriction a compile reads: the
+    file's name and SHA-256 (``"absent"`` when it does not exist), ``None``
+    for a source no restriction applies to (the built-in SM) or no
+    restriction."""
+
+    if source_kind not in {"json", "ufo"}:
+        return None
+    path = _restriction_file(Path(source), restriction)
+    if path is None:
+        return None
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        digest = "absent"
+    return {"file": path.name, "sha256": digest}
+
+
+def _sequence_or_empty(value: object) -> tuple[object, ...]:
+    return tuple(value) if isinstance(value, list | tuple) else ()
 
 
 def _model_compiler_digest() -> str:
@@ -1670,9 +1927,9 @@ def lower_counterterm_vertices(
     has no option for. Terms whose coupling the model's restriction makes
     vanish are dropped (absent from ``couplings`` of the result).
 
-    The tree kernels are compiled in the ``"full"`` variant by default: a
-    CT = 1 current is not conserved, so the transverse Yang-Mills shortcut,
-    exact only for conserved inputs, does not apply to it (design §3.2).
+    The tree kernels are compiled in the ``"full"`` variant, the only one: the
+    complete Yang-Mills vertex, which a CT = 1 current (not conserved) needs
+    (design §3.2).
 
     ``multi_trace`` admits the colours whose currents carry closed traces
     (``ct_color_flow``): only loop-request blocks carry those, so a model
@@ -1933,6 +2190,15 @@ def lower_counterterm_vertices(
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    # The lowered model keeps its source model's restriction-simplification
+    # record (the guards, the record flag, the removed couplings): lowering
+    # adds counterterm vertices, couplings and parameters but simplifies no
+    # restriction, so the source's guards are exactly its own, and a lowered
+    # model written and compiled again is trusted as its source is
+    # (``require_specialization_record``). Dropped on purpose: the raw NLO
+    # sidecar (the lowered model is the tree model of a counterterm program,
+    # never a loop source of its own) and the serialised path and prepared
+    # bundle (they describe the source's files, not this content).
     lowered = CompiledModel(
         source={**compiled.source, "counterterm_lowering": digest},
         producer=compiled.producer,
@@ -1949,6 +2215,9 @@ def lower_counterterm_vertices(
             "counterterm_lowering": time.perf_counter() - started,
         },
         conversion_seconds=compiled.conversion_seconds,
+        specialization_guards=compiled.specialization_guards,
+        specialization_record=compiled.specialization_record,
+        removed_couplings=compiled.removed_couplings,
     )
     return CountertermLoweredModel(
         lowered,

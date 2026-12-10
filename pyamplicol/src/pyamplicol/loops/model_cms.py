@@ -53,7 +53,7 @@ from __future__ import annotations
 import ast
 import io
 import tokenize
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
@@ -96,7 +96,26 @@ REFUSAL_KEYS = (
     "cms-internal-mass",
     "cms-yukawa-input",
     "cms-external-width",
+    "cms-revived-coupling",
     "complex-fixed-parameter",
+    "cms-five-flavour-massive-b",
+    "cms-model-helper",
+)
+# Functions whose complex-mass continuation pyAmpliCol does not implement
+# (``cms-model-helper``), by the name the model's Function declares, with
+# why. A request that evaluates one is refused in the complex-mass scheme,
+# whatever name binds it (``model_domain.require_complex_mass_helpers_used``).
+CMS_UNSUPPORTED_HELPERS = MappingProxyType(
+    {
+        "B0F": (
+            "the finite part of the scalar two-point function B0 of UFOmodeldb's "
+            "four- and three-flavour electroweak models (loop_qcd_qed_sm_4FS, "
+            "loop_qcd_qed_sm_Gmu_4FS / _3FS): at complex masses MG5_aMC's "
+            "B0F follows the analytic continuation along a trajectory in the "
+            "mass plane, which pyAmpliCol does not implement, and a "
+            "closed-form stand-in is valid at real masses only"
+        ),
+    }
 )
 
 
@@ -109,6 +128,56 @@ class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
         if key not in REFUSAL_KEYS:
             raise ValueError(f"unknown complex-mass refusal {key!r}")
         super().__init__(key, message)
+
+
+def _massive_b_reason(model: str) -> str:
+    return (
+        f"the model {model!r} is a recorded copy of MG5_aMC's five-flavour "
+        "electroweak loop models, whose author states that their electroweak "
+        "counterterms are not valid with a massive b in the complex-mass "
+        "scheme (UFOmodeldb issue 2); a measurement agrees (u d~ > t b~ with "
+        "electroweak corrections at MB = 4.5 against Recola 2.3.0 in its "
+        "complex-mass scheme: the finite part off by 17 to 56 %, 5 % of the "
+        "Born, linear in the widths, MadLoop on the same model giving "
+        "pyAmpliCol's values; the QCD corrections agree to 8e-15)"
+    )
+
+
+def parameter_refusals(compiled: Any, fixed: Collection[str]) -> dict[str, str]:
+    """The keys of the typed run-time refusals of ``fixed``, the parameters a
+    request's preparation fixed (``LoopSlice.preparation_fixed_parameters``):
+    the bottom mass the preparation fixed to zero on a request in the
+    ``cms-five-flavour-massive-b`` domain (``model_domain``) is that key.
+    Empty for every other request."""
+
+    from .model_domain import bottom_mass_name, in_five_flavour_family
+
+    if scheme_metadata(compiled) is None:
+        return {}
+    raw = getattr(compiled, "raw_loop_model", None)
+    if not in_five_flavour_family(raw):
+        return {}
+    name = bottom_mass_name(raw)
+    return {name: "cms-five-flavour-massive-b"} if name in fixed else {}
+
+
+def parameter_refusal(key: str, name: str, value: Any, fixed: Any) -> Exception:
+    """The typed run-time refusal ``key`` (``parameter_refusals``) of the
+    value ``value`` of the parameter ``name``, which the preparation fixed to
+    ``fixed``; a ``ValueError`` too."""
+
+    if key != "cms-five-flavour-massive-b":
+        raise ValueError(f"unknown run-time parameter refusal {key!r}")
+    return ComplexMassSchemeUnsupported(
+        key,
+        f"parameter {name!r} = {value}: the complex-mass artifact evaluates the "
+        f"electroweak counterterms, and its preparation fixed the bottom mass "
+        f"{name!r} to {fixed}, as the only value served; "
+        + _massive_b_reason("of this artifact")
+        + ". Generate the request with the QCD corrections alone, in the real "
+        "on-shell scheme, or with a four- or three-flavour model once "
+        "pyAmpliCol accepts them",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,6 +364,17 @@ class _Card:
             if source.get("kind") == "expression"
             else None
         )
+        if pair is None and source.get("kind") == "expression":
+            # Any other numeric spelling (0x5, (10/2), 8_2.0) as the scalar
+            # front end lowers it; never an evaluation of the card itself.
+            from .scalar_frontend import external_number
+
+            number = external_number(source["expression"])
+            if number is not None:
+                pair = tuple(
+                    Decimal(part.numerator) / Decimal(part.denominator)
+                    for part in number
+                )
         if pair is not None:
             return pair
         if name not in self._internal:
@@ -379,7 +459,12 @@ def complex_mass_scheme(
     request's ``fixed_parameters`` (exact decimal strings or pairs), else
     ``raw``'s restriction card, else the source defaults. ``raw`` is left
     unchanged; the derived model records the transform under
-    ``metadata["complex_mass_scheme"]``."""
+    ``metadata["complex_mass_scheme"]``.
+
+    The transform reads nothing of the bottom mass: whether a request on
+    the derived model is in the ``cms-five-flavour-massive-b`` domain is
+    decided on every route from what that request evaluates
+    (``model_domain``)."""
 
     if reglog_convention not in {"ufo-standard", "source"}:
         raise ValueError("reglog_convention must be ufo-standard or source")
@@ -736,21 +821,55 @@ def _ordered(parameters: list[Any], heads: Mapping[str, Any]) -> list[Any]:
     return ordered
 
 
-def tree_model_payload(payload: Mapping[str, Any], scheme: ComplexMassScheme):
+def tree_model_payload(
+    payload: Mapping[str, Any],
+    scheme: ComplexMassScheme,
+    removed_couplings: Any = (),
+):
     """The compiled model's normalized tree payload (``CompiledModel.model``,
     the loader's restricted view) under ``scheme``: the same steps on the
     loader's records (``complex_mass_scheme``), the internal parameter and
-    coupling values evaluated again (``loading._canonical_loader_values``)."""
+    coupling values evaluated again (``loading._canonical_loader_values``).
+
+    ``removed_couplings`` are the couplings the model's restriction
+    simplification removed (``CompiledModel.removed_couplings``): zero at the
+    card's real-scheme values, they go through the same steps as the kept
+    couplings, and one the scheme is not proven to leave exactly zero for
+    every binding (``specialization_guards.revived_removed_couplings``: an
+    exact decision, the binary64 value serves the message only; CMSParam = 1
+    or a Yukawa input tied to its mass revives it) is refused
+    (``cms-revived-coupling``): the restricted payload no longer holds its
+    vertex, so the scheme would compute without it."""
 
     import json
+    import math
 
     from ufo_model_loader.common import JSONLook
-    from ufo_model_loader.model import Model, Parameter, ParameterNature, ParameterType
+    from ufo_model_loader.model import (
+        Coupling,
+        Model,
+        Parameter,
+        ParameterNature,
+        ParameterType,
+        SerializableCoupling,
+    )
     from ufo_model_loader.symbolica_processing import parse_python_expression_safe
 
     from pyamplicol.models.loading import _canonical_loader_values
 
     model = Model.from_json(json.dumps(dict(payload)))
+    # The removed couplings ride along with the kept ones (renamed and
+    # evaluated by the same code), unreferenced by any vertex, and are taken
+    # out before the payload is written. A placeholder value that is not a
+    # number marks one the evaluation did not reach (then refused).
+    probes = []
+    for record in removed_couplings:
+        probe = Coupling.from_serializable_coupling(
+            SerializableCoupling.from_dict(dict(record))
+        )
+        probe.value = complex(math.nan, 0.0)
+        probes.append(probe)
+    model.couplings.extend(probes)
     parameters = {parameter.name: parameter for parameter in model.parameters}
     if len(parameters) != len(model.parameters):
         raise ValueError("ambiguous tree model parameter names")
@@ -844,6 +963,18 @@ def tree_model_payload(payload: Mapping[str, Any], scheme: ComplexMassScheme):
         parameter.name: index for index, parameter in enumerate(model.parameters)
     }
     _canonical_loader_values(model)
+    if probes:
+        from pyamplicol.models.specialization_guards import (
+            revived_removed_couplings,
+        )
+
+        revived = revived_removed_couplings(model, probes)
+        probe_ids = {id(probe) for probe in probes}
+        model.couplings = [
+            coupling for coupling in model.couplings if id(coupling) not in probe_ids
+        ]
+        if revived:
+            raise _revived_refusal(scheme, revived)
     result = json.loads(model.to_json(JSONLook.COMPACT))
     result.pop("raw_ufo", None)
     result.pop("raw_ufo_error", None)
@@ -856,6 +987,42 @@ def tree_model_payload(payload: Mapping[str, Any], scheme: ComplexMassScheme):
         for key, value in old.items():
             new.setdefault(key, value)
     return result
+
+
+def _revived_refusal(scheme: ComplexMassScheme, revived: Any):
+    """The refusal (``cms-revived-coupling``) of a complex-mass transform
+    that revives couplings restriction simplification removed."""
+
+    changed = []
+    if scheme.cms_parameter is not None:
+        changed.append(f"{scheme.cms_parameter} = 1")
+    if scheme.yukawas:
+        changed.append(
+            "the Yukawa inputs follow the masses ("
+            + ", ".join(sorted(scheme.yukawas))
+            + ")"
+        )
+    if scheme.masses:
+        changed.append("complex pole masses for " + ", ".join(sorted(scheme.masses)))
+    if scheme.internal_widths:
+        changed.append(
+            "real parts of the internal widths "
+            + ", ".join(sorted(scheme.internal_widths))
+        )
+    return ComplexMassSchemeUnsupported(
+        "cms-revived-coupling",
+        "the model's restriction simplification removed couplings that are zero "
+        "at the restriction card's real-scheme values and are not proven exactly "
+        "zero, for every binding, under the complex-mass scheme ("
+        + "; ".join(changed)
+        + "): "
+        + ", ".join(coupling.describe() for coupling in revived)
+        + ". The simplified model no longer holds their vertices, so the scheme "
+        "would compute without them. Compile the model with simplify = false "
+        "([model] simplify, ModelSource(..., simplify=False)), or use a "
+        "restriction card under which these couplings vanish in the "
+        "complex-mass scheme too",
+    )
 
 
 def complex_mass_model(
@@ -881,12 +1048,16 @@ def complex_mass_model(
     if raw is None:
         raise ValueError("the complex-mass scheme needs the model's raw UFO records")
     scheme = complex_mass_scheme(
-        raw, fixed_parameters=fixed_parameters, reglog_convention=reglog_convention
+        raw,
+        fixed_parameters=fixed_parameters,
+        reglog_convention=reglog_convention,
     )
-    payload = tree_model_payload(compiled.model, scheme)
+    payload = tree_model_payload(
+        compiled.model, scheme, getattr(compiled, "removed_couplings", ())
+    )
     ir, _entry = _counterterm_ir(
         payload,
-        tree_kernel_variant="transverse",
+        tree_kernel_variant="full",
         u1_projected_vertices=frozenset(),
         cache_dir=cache_dir,
         gauge=compiled.ir.gauge,
@@ -989,6 +1160,21 @@ def apply_mass_scheme(
         return compiled
     if transformed:
         return compiled
+    guards = getattr(compiled, "specialization_guards", ())
+    if guards:
+        # Restriction simplification removed couplings that vanish at the
+        # real-scheme values; the complex-mass continuation changes what a
+        # mass parameter is (MT becomes a complex pole mass), so such a term
+        # need not vanish there, with no binding changed.
+        raise ComplexMassSchemeUnsupported(
+            "complex-mass-scheme",
+            "the model's restriction simplification removed couplings that vanish "
+            "only at its real-scheme parameter values ("
+            + "; ".join(guard.subject for guard in guards)
+            + "), which the complex-mass continuation does not preserve; compile "
+            "the model with simplify=False, or use a restriction under which those "
+            "couplings vanish structurally",
+        )
     if compiled.raw_loop_model is None:
         raise ComplexMassSchemeUnsupported(
             "complex-mass-scheme",

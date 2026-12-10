@@ -24,7 +24,10 @@ consumers and dropped with the call:
   (with the source-colour ones and a probe's zeroed widths), the
   compatibility profile and the colour declaration, everything it reads.
   The refusals that read a request's process, veto or compiled model
-  (``prepare_request_model``) run again for every request.
+  (``prepare_request_model``) run again for every request, except the
+  complex-mass model domain: decided once per request and kept with the
+  counterterm content it was decided on, which the request's slice takes
+  over (``PreparationMemo.domain``), so that a generation builds it once.
 
 **Across generations** (``PreparationStore``, on by default): the lowered
 scalar program of a raw model (its definitions and the lowered sources the
@@ -32,8 +35,9 @@ later stages read again) is kept in ``<model cache>/loop-preparations/``,
 one JSON file per key. The key is a SHA-256 over the raw model's content as
 the generation sees it (records and metadata: restriction card, loop
 declaration, loop preparation, mass scheme), the simplification, the cache
-schema and the code identity (package version, a digest of the first-party
-sources that form the program, Symbolica and ufo-model-loader). An entry is
+schema and the code identity (package version, runtime physics version, a
+digest of the first-party sources that form the program, the model
+compiler's source digest, Symbolica and ufo-model-loader). An entry is
 written atomically (a unique temporary file in its directory, fsync,
 replace), carries its key, schema, identity and the digest of its payload,
 all checked on load; anything else (missing, truncated, corrupt, foreign or
@@ -52,7 +56,6 @@ Never a model, process or name key: the keys are the inputs themselves.
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import functools
 import hashlib
@@ -77,13 +80,6 @@ CACHE_SUBDIRECTORY = "loop-preparations"
 CACHE_ENVIRONMENT = "PYAMPLICOL_LOOP_PREPARATION_CACHE"
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
-# The modules whose code forms and reads a stored program; the code identity
-# hashes them and the first-party modules they import (``_program_sources``).
-_PROGRAM_MODULES = (
-    "pyamplicol.loops.model_restrictions",
-    "pyamplicol.loops.scalar_frontend",
-    "pyamplicol.loops.preparation_cache",
-)
 
 
 def preparation_cache_setting(value: Any, name: str) -> bool:
@@ -154,6 +150,9 @@ class PreparationMemo:
         self._raws: dict[int, Any] = {}
         self._sources: dict[tuple[int, bool], Any] = {}
         self._requests: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+        self._facts: dict[int, Any] = {}
+        # (id(compiled), process) -> [(compiled, request, decision)]
+        self._domains: dict[tuple[int, str], list[tuple[Any, Any, Any]]] = {}
         self.counts: Counter[str] = Counter()
 
     def _raw_key(self, raw: Any) -> int:
@@ -281,59 +280,37 @@ class PreparationMemo:
             prepared = replace(prepared, compiled_model=compiled)
         return prepared, continuation
 
+    # -- the complex-mass model domain --------------------------------------
+
+    def model_facts(self, raw: Any) -> Any:
+        """The ``model_domain.ModelFacts`` of the raw model object ``raw``,
+        shared by the generation's decisions."""
+
+        from .model_domain import ModelFacts
+
+        key = self._raw_key(raw)
+        if key not in self._facts:
+            self._facts[key] = ModelFacts(raw)
+        return self._facts[key]
+
+    def domain(self, compiled: Any, request: Any, decide: Any) -> Any:
+        """``decide()`` (the complex-mass model domain of ``request``,
+        ``prepare_request_model``) once per ``compiled`` object and equal
+        request: the parameter it fixes to zero (or None) and the list of
+        the counterterm content it was decided on, which its taker empties.
+        A refused request raises and is not kept."""
+
+        entries = self._domains.setdefault((id(compiled), request.process), [])
+        for model, known, decision in entries:
+            if model is compiled and known == request:
+                self.counts["domain_hits"] += 1
+                return decision
+        decision = decide()
+        entries.append((compiled, request, decision))
+        return decision
+
 
 # ---------------------------------------------------------------- the store
-
-
-def _module_path(name: str) -> Path | None:
-    """The source file of first-party module ``name`` (a package's
-    ``__init__.py``), or None when it is not a first-party source file."""
-
-    root = Path(__file__).resolve().parents[1]
-    if name != "pyamplicol" and not name.startswith("pyamplicol."):
-        return None
-    relative = Path(*name.split(".")[1:])
-    for candidate in (root / relative / "__init__.py", root / f"{relative}.py"):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _program_sources(modules: tuple[str, ...]) -> tuple[Path, ...]:
-    """The source files of ``modules`` (those that form and read a stored
-    program) and of every first-party module they import directly,
-    wherever the import stands (deferred imports in functions included):
-    the code a stored program depends on. (The full import closure reaches
-    most of the package through its ``__init__`` re-exports and costs
-    about 3.5 s to scan.)"""
-
-    found: set[Path] = set()
-    for name in modules:
-        path = _module_path(name)
-        if path is None:
-            continue
-        found.add(path)
-        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-        imported: list[str] = []
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imported.extend(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                if node.level:
-                    base = package.split(".")
-                    base = base[: len(base) - node.level + 1]
-                    stem = ".".join(base + ([node.module] if node.module else []))
-                else:
-                    stem = node.module or ""
-                imported.append(stem)
-                # ``from package import module`` names a module too.
-                imported.extend(f"{stem}.{alias.name}" for alias in node.names)
-        found.update(
-            source
-            for source in map(_module_path, imported)
-            if source is not None and source.name != "__init__.py"
-        )
-    return tuple(sorted(found))
 
 
 def _symbolica_identity() -> dict[str, Any]:
@@ -360,23 +337,27 @@ def _symbolica_identity() -> dict[str, Any]:
 @functools.cache
 def code_identity() -> dict[str, Any]:
     """What a stored program depends on besides the raw model (formed once
-    per process): the cache schema, the package version, a SHA-256 of the
-    first-party sources that form it (``_program_sources``, paths relative
-    to the package), the Python version (``ast`` / ``tokenize`` read the
-    sources), Symbolica and ufo-model-loader."""
+    per process): the cache schema, the package version, the runtime physics
+    version (the format floor, ``RUNTIME_PHYSICS_SCHEMA_VERSION``: an entry
+    of another floor is another build's), the code
+    (``_internal.versions.code_identity``: every first-party source and the
+    native build, the one identity of the model, counterterm-lowering and
+    loop-preparation caches), the Python version (``ast`` / ``tokenize``
+    read the sources), Symbolica and ufo-model-loader. It is part of every
+    key and of every entry's header, checked on load."""
 
     import pyamplicol
+    from pyamplicol._internal.versions import (
+        RUNTIME_PHYSICS_SCHEMA_VERSION,
+    )
+    from pyamplicol._internal.versions import code_identity as code
     from pyamplicol.models.loading import _distribution_version
 
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
-    for path in _program_sources(_PROGRAM_MODULES):
-        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-        digest.update(path.read_bytes() + b"\0")
     return {
         "schema": SCHEMA_VERSION,
         "pyamplicol": pyamplicol.__version__,
-        "sources_sha256": digest.hexdigest(),
+        "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
+        **code(),
         "python": list(sys.version_info[:2]),
         "symbolica": _symbolica_identity(),
         "ufo_model_loader": _distribution_version("ufo-model-loader", "missing"),
@@ -574,8 +555,7 @@ def _program_from_entry(data: bytes, key: str, derived: Any) -> Any:
     scalar declarations (records and names) and the payload's shape.
     Raises on any mismatch."""
 
-    from symbolica import Expression
-
+    from .._internal.physics.reservation import load_expression
     from .model_expressions import LaurentExpression
     from .scalar_frontend import (
         ScalarExpression,
@@ -616,7 +596,7 @@ def _program_from_entry(data: bytes, key: str, derived: Any) -> Any:
     with tempfile.TemporaryDirectory(prefix="pyamplicol-loop-preparation-") as work:
         target = Path(work) / "payload"
         target.write_bytes(payload)
-        whole = Expression.load(str(target))
+        whole = load_expression(target)
     parts = list(whole)
     if whole.get_name() != head.get_name() or len(parts) != 2 * (
         len(rows) + len(sources)

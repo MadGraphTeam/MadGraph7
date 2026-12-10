@@ -134,15 +134,10 @@ ifeq ($(BACKEND),auto)
   else ifeq ($(wildcard /proc/cpuinfo),)
     override BACKEND = scalar
     ###$(warning Using BACKEND='$(BACKEND)' because host SIMD features cannot be read from /proc/cpuinfo)
-  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo)$(shell $(CXX) --version | grep ^clang),1)
-    override BACKEND = avx512y
+  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
+    override BACKEND = simd_512
   else ifeq ($(shell grep -m1 -c avx2 /proc/cpuinfo),1)
     override BACKEND = simd_256
-    ###ifneq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
-    ###  $(warning Using BACKEND='$(BACKEND)' because host does not support avx512vl)
-    ###else
-    ###  $(warning Using BACKEND='$(BACKEND)' because this is faster than avx512vl for clang)
-    ###endif
   else ifeq ($(shell grep -m1 -c sse4_2 /proc/cpuinfo),1)
     override BACKEND = simd_128
   else
@@ -639,7 +634,7 @@ else
   else ifeq ($(BACKEND),avx512y)
     override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=256 # AVX512 with 256 width (ymm registers) [DEFAULT for gcc]
   else ifeq ($(BACKEND),simd_512)
-    override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
+    override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers), auto-vectorised loops too
   endif
 endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
