@@ -4,7 +4,9 @@
 The ratio is the target matrix element (e.g. full colour) over the leading-colour
 reference summed over all colour flows, both at the helicity of the event. It
 reweights events of a leading-colour UMAMI provider generated from the same
-processes, with the channel, flavour and helicity indices of that provider.
+processes, with the channel, flavour and helicity indices of that provider. The
+denominator can be evaluated in a second leading-colour artifact with the
+all-flow-union layout, which evaluates all flows at one helicity at once.
 
 With ``switch_lines``, events generated only for the flavours with fewer quark
 lines can be switched to those with at least ``switch_lines`` lines: the
@@ -30,7 +32,8 @@ When both artifacts describe the same physics apart from colour (``lc_semantics`
 and every process pair, certified at write time in the provider's data), the
 library takes the leading colour of unswitched events from the target's
 selector-only companion, in the call that gives the full colour (parameter
-``lc_from_fc``, default on), instead of from the reference artifact.
+``lc_from_fc``, default on), instead of from the reference (or denominator)
+artifact.
 """
 
 from __future__ import annotations
@@ -1372,13 +1375,22 @@ def reweight_tables(
     target_path: str,
     catalogue: Mapping[str, Any] | None = None,
     artifacts_lc_equivalent: bool = False,
+    denominators: Sequence[Mapping[str, Any]] | None = None,
+    denominator_path: str | None = None,
 ) -> ReweightTables:
     """The tables of one reweight provider, see ``reweight_provider.h``; with a
     ``switch_catalogue``, also those of the flavour switch. Written by
     ``umami_reweight_data.write_reweight_data``. With ``artifacts_lc_equivalent``
     (equal ``lc_semantics`` of both artifacts), the provider is certified for the
     leading colour from the target's companion when every process pair agrees
-    and each routed row's reference factor is 1 (side 0 never applies it)."""
+    and each routed row's reference factor is 1 (side 0 never applies it). With
+    ``denominators``, the UMAMI metadata of a second leading-colour artifact (at
+    ``denominator_path``), the denominator of the ratio is evaluated there, see
+    ``write_reweight_provider``; certified rows skip it like the reference."""
+    if (denominators is None) != (denominator_path is None):
+        raise ValueError(
+            "the denominator artifact needs both its metadata and its path"
+        )
     target_processes: list[Mapping[str, Any]] = []
     target_ids: list[str | None] = []
     target_lookup = {}
@@ -1405,6 +1417,27 @@ def reweight_tables(
         if routes is None:
             routes = _route_index(target_routes or _target_routes(targets), incoming)
         return routes
+
+    # the denominator artifact: per-flavour processes, routed like non-union targets
+    denominator_processes: list[Mapping[str, Any]] = []
+    denominator_ids: list[str | None] = []
+    denominator_lookup: dict = {}
+    denominator_known: dict[int, int] = {}
+    denominator_routes = None
+    if denominators is not None and _has_union_targets(denominators):
+        raise ValueError("the denominator artifact cannot have flavour unions")
+    for document in denominators or ():
+        for process in document["runtime_processes"]:
+            denominator_lookup.setdefault(
+                tuple(process["pdgs"]), (process, document["provider"]["artifact_id"])
+            )
+
+    def denominator_route_index():
+        nonlocal denominator_routes
+        if denominator_routes is None:
+            denominator_routes = _route_index(_target_routes(denominators), incoming)
+        return denominator_routes
+
     reference_processes = reference["runtime_processes"]
     reference_rows = [_process_data(process) for process in reference_processes]
 
@@ -1453,6 +1486,49 @@ def reweight_tables(
         return routed[key]
 
     exported_count = len(reference["helicities"])
+    denominator_exports: dict[tuple, tuple[int, ...]] = {}
+
+    def denominator_entry(c, f, entry, process, assignment, export):
+        """(process index, permutation or None: the reference's, helicity map,
+        factor) of a flavour in the denominator artifact."""
+        match = denominator_lookup.get(tuple(process["pdgs"]))
+        if assignment is None and match is not None:
+            # the reference's own process: its permutation, helicities by id
+            denominator, artifact_id = match
+            legs, factor = None, 1.0
+            key = (id(denominator), id(process), export)
+        else:
+            pdgs = reference["pdg_ids"][entry["matrix_elements"][0]["pdg_ids"]]
+            denominator, artifact_id, legs, factor = _route(
+                denominator_route_index(), pdgs, incoming
+            )[:4]
+            legs = _ints(legs)
+            key = (id(denominator), legs, export)
+        helicity = denominator_exports.get(key)
+        if helicity is None:
+            values = [-1] * exported_count
+            if legs is None:
+                table = helicity_positions(denominator)
+                for runtime_index, exported in enumerate(export):
+                    identifier = process["helicity_ids"][runtime_index]
+                    values[exported] = table.get(identifier, -1)
+            else:
+                table = routed_helicities(denominator, legs)
+                for exported in export:
+                    values[exported] = table[exported]
+            if any(values[exported] < 0 for exported in export):
+                # the same leading colour: a missing helicity would zero the ratio
+                raise ValueError(
+                    f"the denominator artifact misses a helicity of flavour {f} of "
+                    f"channel {c} ({process['id']!r})"
+                )
+            helicity = denominator_exports[key] = tuple(values)
+        if id(denominator) not in denominator_known:
+            denominator_known[id(denominator)] = len(denominator_processes)
+            denominator_processes.append(denominator)
+            denominator_ids.append(artifact_id)
+        return denominator_known[id(denominator)], legs, helicity, float(factor)
+
     # helicity maps by export (and target): flavours share few distinct ones
     inverse_exports: dict[tuple, tuple[int, ...]] = {}
     target_exports: dict[tuple, tuple[int, ...]] = {}
@@ -1534,6 +1610,11 @@ def reweight_tables(
                     target_exports[key] = tuple(target_helicity)
                 target_helicity = target_exports[key]
             index = target_index(target, target_id)
+            denominator = (None, None, None, 1.0)
+            if denominators is not None:
+                denominator = denominator_entry(
+                    c, f, entry, process, assignment, export
+                )
             switch_arrangement = 0
             if arranged:
                 # the arrangement of the non-partons in the entry's rows
@@ -1551,7 +1632,7 @@ def reweight_tables(
                 -1 if assignment is None else _integer(assignment),
                 _text(runtime.get("assignment_key")),
                 target_permutation, target_signs, target_factor, target_assignment,
-                _text(target_key), switch_arrangement, target_rho,
+                _text(target_key), switch_arrangement, target_rho, *denominator,
             ))
         channels.append(flavours)
 
@@ -1590,9 +1671,12 @@ def reweight_tables(
     if len(set(target_ids)) > 1:
         raise ValueError("the target processes come from different artifacts")
     target_rows = [_process_data(process) for process in target_processes]
+    if len(set(denominator_ids)) > 1:
+        raise ValueError("the denominator processes come from different artifacts")
+    denominator_rows = [_process_data(process) for process in denominator_processes]
     supports_alpha_s = all(
         p["alpha_s_parameter"] is not None
-        for p in [*reference_processes, *target_processes]
+        for p in [*reference_processes, *target_processes, *denominator_processes]
     )
     provider = ProviderScalars(
         _text(reference["provider"]["id"]),
@@ -1606,8 +1690,12 @@ def reweight_tables(
         artifacts_lc_equivalent
         and reference_factors_cancel
         and _rows_lc_equivalent(reference_processes, target_processes, channels),
+        str(denominator_path) if denominators is not None else None,
+        _text(denominator_ids[0] if denominator_ids else None),
     )
-    return ReweightTables(provider, reference_rows, target_rows, channels, switch)
+    return ReweightTables(
+        provider, reference_rows, target_rows, channels, switch, denominator_rows
+    )
 
 
 def write_switch_sidecar(
@@ -1649,6 +1737,7 @@ def write_reweight_provider(
     output: str | os.PathLike[str],
     switch_lines: int | None = None,
     initial_legs: Sequence[Sequence[int]] | None = None,
+    denominator_artifact: str | os.PathLike[str] | None = None,
 ) -> list[str]:
     """Write the sources of the reweight providers to ``output``.
 
@@ -1664,6 +1753,15 @@ def write_reweight_provider(
     ``flavor_switch_<id>.json`` lists the switch targets (ordered pdg ids, the
     library's flavour index) and the colour flows they add after the
     metadata's. ``initial_legs`` are the pdg ids allowed for each incoming leg.
+
+    ``denominator_artifact`` is a leading-colour artifact of the same processes in
+    which the denominator of the ratio, the leading colour summed over all colour
+    flows at the helicity of the event, is evaluated instead of the reference
+    artifact (whose channels, flavours and helicities the inputs still refer to,
+    and which the flavour switch still uses). Generated with
+    ``lc_flow_layout = "all-flow-union"``, it evaluates all the flows at one
+    helicity at once, where the topology-replay layout of a reference artifact
+    made for the generation evaluates them one by one.
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -1671,6 +1769,14 @@ def write_reweight_provider(
     targets = load_umami_metadata(Path(target_artifact))
     if any(d["provider"]["color_accuracy"] != "lc" for d in references):
         raise ValueError("the reference artifact must have leading-colour accuracy")
+    denominators = denominator_path = None
+    if denominator_artifact is not None:
+        denominators = load_umami_metadata(Path(denominator_artifact))
+        if any(d["provider"]["color_accuracy"] != "lc" for d in denominators):
+            raise ValueError("the denominator artifact must have leading-colour accuracy")
+        denominator_path = os.path.relpath(
+            Path(denominator_artifact).resolve(), output.resolve()
+        )
     reference_path = os.path.relpath(Path(reference_artifact).resolve(), output.resolve())
     target_path = os.path.relpath(Path(target_artifact).resolve(), output.resolve())
     templates = importlib.resources.files("pyamplicol.assets.api_templates") / "umami"
@@ -1714,7 +1820,8 @@ def write_reweight_provider(
                 len(reference["color_flows"]),
             )
         write_reweight_data(output, reweight_tables(
-            reference, targets, reference_path, target_path, catalogue, equivalent
+            reference, targets, reference_path, target_path, catalogue, equivalent,
+            denominators, denominator_path,
         ))
         ids.append(identifier)
     (output / "providers.mk").write_text(

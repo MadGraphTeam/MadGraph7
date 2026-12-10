@@ -77,11 +77,15 @@ SWITCH_LINES = 3
 
 
 def _config(
-    accuracy: str, unions: bool, crossing: bool = False, selector_only: bool = False
+    accuracy: str,
+    unions: bool,
+    crossing: bool = False,
+    selector_only: bool = False,
+    lc_flow_layout: str = "topology-replay",
 ) -> RunConfig:
     return RunConfig(
         action="generate",
-        color=ColorConfig(accuracy=accuracy),
+        color=ColorConfig(accuracy=accuracy, lc_flow_layout=lc_flow_layout),
         process=ProcessConfig(
             flavor_scheme=4,
             flavor_blind_strict=True,
@@ -138,6 +142,8 @@ def built(tmp_path_factory):
         "full-union": root / "full-union",
         "full-union-selector": root / "full-union-selector",
         "full-crossing-selector": root / "full-crossing-selector",
+        # the denominator artifact of MG7 (per flavour, all flows at once)
+        "all-flows": root / "lc-all-flows",
     }
     with packaged_prepared_model_path(BUILTIN_SM_JIT_O2) as prepared_model:
         for kind, path in artifacts.items():
@@ -154,6 +160,9 @@ def built(tmp_path_factory):
                     ),
                     crossing=kind in ("crossing", "full-crossing-selector"),
                     selector_only=kind.endswith("-selector"),
+                    lc_flow_layout=(
+                        "all-flow-union" if kind == "all-flows" else "topology-replay"
+                    ),
                 )
             ).generate(
                 ProcessSet.from_expressions(EXPRESSIONS, names=NAMES),
@@ -172,6 +181,9 @@ def built(tmp_path_factory):
         "union-full-selector": ("union", "full-union-selector"),
         # crossed full-colour targets (sigma, rho on the target rows)
         "crossing-full-crossing": ("crossing", "full-crossing-selector"),
+        # the denominator in the all-flows artifact, as MG7 writes them
+        "union-denominator": ("union", "full"),
+        "crossing-full-crossing-denominator": ("crossing", "full-crossing-selector"),
     }
     for kind in ("union", "flavour", "crossing"):
         build = root / f"build-{kind}"
@@ -183,7 +195,13 @@ def built(tmp_path_factory):
     for kind, (reference, target) in providers.items():
         output = root / f"reweight-{kind}"
         ids = write_reweight_provider(
-            artifacts[reference], artifacts[target], output, switch_lines=SWITCH_LINES
+            artifacts[reference],
+            artifacts[target],
+            output,
+            switch_lines=SWITCH_LINES,
+            denominator_artifact=(
+                artifacts["all-flows"] if kind.endswith("-denominator") else None
+            ),
         )
         _make(output, config_executable)
         result["reweight"][kind] = {
@@ -616,6 +634,8 @@ _REFERENCE = {
     "crossing-full": "crossing",
     "union-full-selector": "union",
     "crossing-full-crossing": "crossing",
+    "union-denominator": "union",
+    "crossing-full-crossing-denominator": "crossing",
 }
 
 
@@ -629,6 +649,8 @@ _REFERENCE = {
         ("crossing-full", "flavour"),
         ("union-full-selector", "flavour"),
         ("crossing-full-crossing", "flavour"),
+        ("union-denominator", "flavour"),
+        ("crossing-full-crossing-denominator", "flavour"),
     ],
 )
 def test_union_ratios_and_switch_weights_equal_per_flavour_artifacts(

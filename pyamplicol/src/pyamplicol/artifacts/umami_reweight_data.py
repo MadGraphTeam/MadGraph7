@@ -9,7 +9,9 @@ is an element offset into the int32 pool ``I32P``, a str a byte offset into
 ``STRS``; ``0xFFFFFFFF`` is NULL for both. The record layouts are the
 ``RWD_*`` structs of ``reweight_data.h``. The sections ``FTHS`` and ``STSG`` (the
 helicity signs of crossed flavour targets and the signs of crossed switch targets)
-are written only when a target is crossed, so other files keep their bytes.
+are written only when a target is crossed, so other files keep their bytes. The
+sections ``DPRV``, ``DPRC`` and ``FDEN`` (the denominator artifact, its processes
+and each flavour's route to them) are written only with a denominator artifact.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import sys
 import zlib
 from array import array
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -37,6 +39,9 @@ class ProviderScalars:
     supports_alpha_s: bool
     # the target's leading colour certified equal to the reference's (LC from FC)
     lc_from_fc_certified: bool = False
+    # the leading-colour artifact of the denominator (None: the reference)
+    denominator_artifact: str | None = None
+    denominator_artifact_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,12 @@ class FlavourRow:
     switch_arrangement: int
     # crossed target: rho per target runtime slot (target_signs is its sigma)
     target_helicity_signs: tuple[int, ...] | None = None
+    # denominator artifact process (None: none), runtime[j] = input[permutation[j]]
+    # (None: the reference permutation) times denominator_factor
+    denominator_process: int | None = None
+    denominator_permutation: tuple[int, ...] | None = None
+    denominator_helicity: tuple[int, ...] | None = None
+    denominator_factor: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -145,6 +156,8 @@ class ReweightTables:
     target_processes: list[ProcessRow]
     channels: list[list[FlavourRow]]
     switch: SwitchRows | None
+    # the processes of the denominator artifact (empty: none)
+    denominator_processes: list[ProcessRow] = field(default_factory=list)
 
 
 MAGIC = b"PYACRWD\0"
@@ -178,10 +191,14 @@ _RECORDS = {
     b"SHEL": struct.Struct("<i"),
     b"FTHS": struct.Struct("<I"),
     b"STSG": struct.Struct("<II"),
+    b"DPRV": struct.Struct("<IIII"),
+    b"DPRC": struct.Struct("<IIIiI"),
+    b"FDEN": struct.Struct("<IIII"),
 }
 _ORDER = tuple(_RECORDS)
-# present only when a target is crossed
-_OPTIONAL = frozenset({b"FTHS", b"STSG"})
+# present only when a target is crossed, or with a denominator artifact
+_DENOMINATOR = frozenset({b"DPRV", b"DPRC", b"FDEN"})
+_OPTIONAL = frozenset({b"FTHS", b"STSG"}) | _DENOMINATOR
 
 
 def _producer() -> str:
@@ -333,18 +350,23 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
         pools.text(_producer()),
     )
     sections[b"PROV"] = _RECORDS[b"PROV"].pack(*provider)
-    sections[b"PROC"] = records(
-        b"PROC",
-        (
+    def process_records(processes) -> bytes:
+        return records(
+            b"PROC",
             (
-                pools.text(q.key),
-                pools.ref(q.pdgs),
-                pools.text(q.alpha_s_name),
-                q.alpha_s_power,
-                q.helicity_count,
-            )
-            for q in (*tables.reference_processes, *tables.target_processes)
-        ),
+                (
+                    pools.text(q.key),
+                    pools.ref(q.pdgs),
+                    pools.text(q.alpha_s_name),
+                    q.alpha_s_power,
+                    q.helicity_count,
+                )
+                for q in processes
+            ),
+        )
+
+    sections[b"PROC"] = process_records(
+        (*tables.reference_processes, *tables.target_processes)
     )
     channels, flavours, first = [], [], 0
     for rows in tables.channels:
@@ -377,6 +399,30 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
     if any(f.target_helicity_signs is not None for f in flavours):
         sections[b"FTHS"] = _little(
             array("I", (pools.ref(f.target_helicity_signs) for f in flavours))
+        )
+    if tables.denominator_processes:
+        if p.denominator_artifact is None:
+            raise ValueError("reweight data: denominator without an artifact")
+        if any(f.denominator_process is None for f in flavours):
+            raise ValueError("reweight data: a flavour has no denominator process")
+        sections[b"DPRV"] = _RECORDS[b"DPRV"].pack(
+            len(tables.denominator_processes),
+            pools.text(p.denominator_artifact),
+            pools.text(p.denominator_artifact_id),
+            0,
+        )
+        sections[b"DPRC"] = process_records(tables.denominator_processes)
+        sections[b"FDEN"] = records(
+            b"FDEN",
+            (
+                (
+                    f.denominator_process,
+                    pools.ref(f.denominator_permutation),
+                    pools.ref(f.denominator_helicity),
+                    pools.double(f.denominator_factor),
+                )
+                for f in flavours
+            ),
         )
     if switch is None:
         for tag in (b"SEVL", b"SCAL", b"SORD", b"STGT", b"SFLW", b"SFID", b"SHEL"):
@@ -587,6 +633,8 @@ class _Reader:
             self.sections[tag] = (offset, count)
         if set(self.sections) | _OPTIONAL != set(_RECORDS):
             raise ValueError("reweight data: sections are missing")
+        if len(_DENOMINATOR & set(self.sections)) not in (0, len(_DENOMINATOR)):
+            raise ValueError("reweight data: denominator sections are incomplete")
 
     def count(self, tag: bytes) -> int:
         return self.sections[tag][1]
@@ -676,13 +724,34 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
     )
     if r.count(b"PROC") != n_ref + n_tgt:
         raise ValueError("reweight data: process count mismatch")
-    processes = [
-        ProcessRow(
-            text(key, True), ints(pdgs, n, nullable=False), text(name), power, hel
-        )
-        for key, pdgs, name, power, hel in r.rows(b"PROC")
-    ]
+
+    def process_rows(tag: bytes) -> list[ProcessRow]:
+        return [
+            ProcessRow(
+                text(key, True), ints(pdgs, n, nullable=False), text(name), power, hel
+            )
+            for key, pdgs, name, power, hel in r.rows(tag)
+        ]
+
+    processes = process_rows(b"PROC")
     flavours = r.rows(b"FLAV")
+    denominator_processes: list[ProcessRow] = []
+    fden = None
+    if b"DPRV" in r.sections:
+        if r.count(b"DPRV") != 1:
+            raise ValueError("reweight data: needs one denominator record")
+        ((n_den, s_den, s_den_id, _),) = r.rows(b"DPRV")
+        if n_den < 1 or r.count(b"DPRC") != n_den:
+            raise ValueError("reweight data: denominator process count mismatch")
+        provider = replace(
+            provider,
+            denominator_artifact=text(s_den, True),
+            denominator_artifact_id=text(s_den_id),
+        )
+        denominator_processes = process_rows(b"DPRC")
+        fden = r.rows(b"FDEN")
+        if len(fden) != len(flavours):
+            raise ValueError("reweight data: denominator flavour count mismatch")
     # crossed targets' helicity signs, per flavour row (optional)
     fths = r.column(b"FTHS", "I") if b"FTHS" in r.sections else None
     if fths is not None and len(fths) != len(flavours):
@@ -715,6 +784,23 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
                 raise ValueError("reweight data: flavour process out of range")
             if (rass >= 0 and key == NULL) or (tass >= 0 and tkey == NULL):
                 raise ValueError("reweight data: assignment without its process id")
+            denominator: tuple = (None, None, None, 1.0)
+            if fden is not None:
+                dp, dperm, dhel, dfactor = fden[position]
+                if dp >= len(denominator_processes):
+                    raise ValueError("reweight data: denominator process out of range")
+                denominator = (
+                    dp,
+                    ints(dperm, n, 0, n),
+                    ints(
+                        dhel,
+                        exported,
+                        -1,
+                        denominator_processes[dp].helicity_count,
+                        False,
+                    ),
+                    double(dfactor),
+                )
             rows.append(
                 FlavourRow(
                     rp,
@@ -734,6 +820,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
                     text(tkey),
                     arrangement,
                     None if fths is None else ints(fths[position], n, -1, 2),
+                    *denominator,
                 )
             )
             # a crossed target (sigma) has its rho and an uncrossed one none
@@ -877,6 +964,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
         processes[n_ref:],
         channels,
         switch,
+        denominator_processes,
     )
 
 

@@ -490,8 +490,6 @@ class UFOModelConverterCPP(object):
           * a coupling whose table cannot hold its keys (several keys
             needing one slot, see FLV_Coupling.get_shared_partner_slot). The
             Fortran output refuses it too.
-
-        See docs/mg7_merged_flavor_mssm_design.md.
         """
         for coupl in params:
             for key in coupl.flavors:
@@ -502,8 +500,7 @@ class UFOModelConverterCPP(object):
                     "merged-flavor C++ output (mg7/standalone) does not yet "
                     "support this process: flavor coupling %s connects %d "
                     "merged-flavor legs; only one or two are supported. Use "
-                    "'output madevent' or 'output standalone_fortran' for this process. "
-                    "See docs/mg7_merged_flavor_mssm_design.md for details."
+                    "'output madevent' or 'output standalone_fortran' for this process."
                     % (coupl.name, nb_merged))
             coupl.assert_table_representable()
 

@@ -3,7 +3,7 @@ Neural importance sampling with MadNIS
 
 The integrator in the previous example samples uniformly and reweights, which is why its
 Monte Carlo error only shrinks as the square root of the sample count. `MadNIS
-<https://docs.madnis.ai>`_ is a separate package that trains a normalizing flow to sample
+<https://madnis.madgraph.org/stable/>`_ is a separate package that trains a normalizing flow to sample
 close to the integrand itself, cutting that error down for the same number of evaluations.
 This example wraps the :doc:`previous integrator's <integrator>` mapping and cross section as
 a MadNIS integrand.

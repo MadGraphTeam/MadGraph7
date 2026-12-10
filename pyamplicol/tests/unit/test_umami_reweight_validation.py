@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import operator
@@ -25,6 +26,10 @@ from pyamplicol.artifacts.umami_reweight import (
     switch_catalogue,
     write_reweight_provider,
     write_switch_sidecar,
+)
+from pyamplicol.artifacts.umami_reweight_data import (
+    decode_reweight_data,
+    encode_reweight_data,
 )
 
 
@@ -76,6 +81,57 @@ def test_valid_metadata_gives_tables():
     tables = reweight_tables(_document(), [_document()], "lc", "full")
     (row,) = tables.channels[0]
     assert row.permutation == (0, 1, 2, 3) and row.target_permutation is None
+    # without a denominator artifact the denominator is the reference
+    assert row.denominator_process is None and not tables.denominator_processes
+    assert tables.provider.denominator_artifact is None
+
+
+def test_denominator_artifact_gives_tables():
+    denominator = _document()
+    denominator["provider"]["artifact_id"] = "u"
+    denominator["runtime_processes"][0]["helicity_ids"] = ["h1", "h0"]
+    tables = reweight_tables(
+        _document(), [_document()], "lc", "full",
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    (row,) = tables.channels[0]
+    # the reference's own process: its permutation, the helicity matched by id
+    assert row.denominator_process == 0 and row.denominator_permutation is None
+    assert row.denominator_helicity == (1,) and row.denominator_factor == 1.0
+    assert [p.key for p in tables.denominator_processes] == ["proc"]
+    assert tables.provider.denominator_artifact == "lc_all_flows"
+    assert tables.provider.denominator_artifact_id == "u"
+    decoded = decode_reweight_data(encode_reweight_data(tables))
+    assert decoded.channels == tables.channels
+    assert decoded.denominator_processes == tables.denominator_processes
+    assert decoded.provider == tables.provider
+
+
+def test_denominator_needs_every_helicity():
+    denominator = _document()
+    denominator["runtime_processes"][0]["helicity_ids"] = ["other"]
+    with pytest.raises(ValueError, match="misses a helicity"):
+        reweight_tables(
+            _document(), [_document()], "lc", "full",
+            denominators=[denominator], denominator_path="lc_all_flows",
+        )
+
+
+def test_denominator_needs_its_path():
+    with pytest.raises(ValueError, match="both"):
+        reweight_tables(_document(), [_document()], "lc", "full", denominators=[])
+
+
+def test_denominator_cannot_have_unions():
+    denominator = _document()
+    denominator["channels"][0]["processes"][0]["members"] = [
+        {"pdgs": [21] * 4, "runtime": {"process_index": 0, "assignment": 0}}
+    ]
+    with pytest.raises(ValueError, match="flavour unions"):
+        reweight_tables(
+            _document(), [_document()], "lc", "full",
+            denominators=[denominator], denominator_path="lc_all_flows",
+        )
 
 
 @pytest.mark.parametrize(
@@ -203,6 +259,23 @@ def test_lc_from_fc_certification_needs_equivalent_processes(target, certified):
         _covered(_document(), color="selected"), [_covered(_document())], "lc", "full",
         artifacts_lc_equivalent=True,
     ).provider.lc_from_fc_certified
+
+
+def test_lc_from_fc_certification_coexists_with_a_denominator_artifact():
+    denominator = _covered(_document())
+    denominator["provider"]["artifact_id"] = "u"
+    tables = reweight_tables(
+        _covered(_document()), [_covered(_document())], "lc", "full",
+        artifacts_lc_equivalent=True,
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    assert tables.provider.lc_from_fc_certified
+    assert tables.provider.denominator_artifact == "lc_all_flows"
+    assert tables.channels[0][0].denominator_process == 0
+    decoded = decode_reweight_data(encode_reweight_data(tables))
+    assert decoded.provider == tables.provider
+    assert decoded.channels == tables.channels
+    assert decoded.denominator_processes == tables.denominator_processes
 
 
 def test_lc_from_fc_certification_needs_the_reference_helicities():
@@ -493,6 +566,27 @@ def test_crossed_reference_rows_carry_their_signs():
         bad, _ = _crossed_reference(signs)
         with pytest.raises(ValueError, match=r"momentum signs|integer"):
             reweight_tables(bad, [target], "lc", "full")
+
+
+def test_crossed_reference_rows_route_their_denominator():
+    # a union member's denominator is its flavour's process, routed without signs
+    reference, target = _crossed_reference([1, -1, -1, 1])
+    denominator = copy.deepcopy(target)
+    denominator["provider"]["artifact_id"] = "u"
+    denominator["channels"][0]["processes"][0]["members"][0]["runtime"]["factor"] = 2.0
+    tables = reweight_tables(
+        reference, [target], "lc", "full",
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    (row,) = tables.channels[0]
+    assert row.denominator_process == 0 and row.denominator_factor == 2.0
+    assert row.denominator_permutation == row.target_permutation is not None
+    assert row.denominator_helicity == (0,)
+    assert [p.key for p in tables.denominator_processes] == ["u_g_to_u_g"]
+    decoded = decode_reweight_data(encode_reweight_data(tables))
+    assert decoded.channels == tables.channels
+    assert decoded.denominator_processes == tables.denominator_processes
+    assert decoded.provider == tables.provider
 
 
 def test_canonical_legs_keep_crossed_slots():

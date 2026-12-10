@@ -40,6 +40,12 @@ typedef struct {
     /* Crossed target: helicity signs rho of its runtime slots (NULL: all +1), checked
      * against the core at load; target_helicity already has them applied. */
     const int32_t *target_helicity_signs;
+    /* Denominator process, runtime[j] = input[denominator_permutation[j]] times
+     * denominator_factor, and helicity map: the reference's without a denominator artifact. */
+    size_t denominator_process;
+    const uint32_t *denominator_permutation;
+    const int32_t *denominator_helicity;
+    double denominator_factor;
 } ReweightFlavour;
 
 typedef struct {
@@ -147,5 +153,10 @@ typedef struct {
     /* The target artifact's leading colour certified equal to the reference's at
      * generation: unswitched rows may take it from the target's companion. */
     bool lc_from_fc_certified;
+    /* Optional leading-colour artifact the denominator is evaluated in (NULL: the
+     * reference one), e.g. one with the all-flow-union layout. */
+    const char *denominator_artifact, *denominator_artifact_id;
+    size_t denominator_process_count;
+    const ReweightProcess *denominator_processes;
 } ReweightProvider;
 #endif
