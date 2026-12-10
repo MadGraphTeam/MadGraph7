@@ -8180,6 +8180,44 @@ class RunCardMG7(RunCard):
         self.add_toml_param('madnis', 'flavor_logit_bound', 2.5,
             comment="with flavor_levels, bound c of the learned logits, c tanh(x / c); "
                     "0: unbounded")
+        # the sequential flavour sampler (DiscreteFlavorSequence), [amplicol] only
+        self.add_toml_param('madnis', 'flavor_sampler', "levels",
+            allowed=["levels", "sequence"],
+            comment="flavour sampler: levels (flavor_levels decides between levels and "
+                    "one discrete flow) or sequence (experimental, [amplicol] only: "
+                    "initial state, quark lines, pattern and slots in turn)")
+        self.add_toml_param('madnis', 'flavor_seq_floor_prior', 0.03,
+            comment="with flavor_sampler = sequence, mixture weight of the flavour prior")
+        self.add_toml_param('madnis', 'flavor_seq_floor_class', 0.02,
+            comment="with flavor_sampler = sequence, mixture weight of the prior with "
+                    "uniform quark-line classes")
+        self.add_toml_param('madnis', 'flavor_seq_train_temper', 0.3,
+            comment="with flavor_sampler = sequence, share of the training samples "
+                    "drawn from the prior with uniform quark-line classes")
+        self.add_toml_param('madnis', 'flavor_seq_feature_dim', 32,
+            comment="with flavor_sampler = sequence, width of the leg embedding")
+        self.add_toml_param('madnis', 'flavor_seq_hidden_dim', 64,
+            comment="with flavor_sampler = sequence, hidden width of its networks")
+        self.add_toml_param('madnis', 'flavor_seq_layers', 2,
+            comment="with flavor_sampler = sequence, layers of its networks")
+        self.add_toml_param('madnis', 'flavor_seq_bound_initial', 2.5,
+            comment="with flavor_sampler = sequence, logit bound of the initial state")
+        self.add_toml_param('madnis', 'flavor_seq_bound_pattern', 3.0,
+            comment="with flavor_sampler = sequence, logit bound of the line count "
+                    "and pattern")
+        self.add_toml_param('madnis', 'flavor_seq_bound_pointer', 3.0,
+            comment="with flavor_sampler = sequence, logit bound of the slots with "
+                    "at most two quark lines")
+        self.add_toml_param('madnis', 'flavor_seq_bound_pointer_3l', 2.0,
+            comment="with flavor_sampler = sequence, logit bound of the slots with "
+                    "three or more quark lines")
+        self.add_toml_param('madnis', 'flavor_seq_features', "momenta",
+            allowed=["momenta", "latent", "none"],
+            comment="with flavor_sampler = sequence, conditioning: invariants of the "
+                    "momenta, the flow latent, or the momentum fractions only")
+        self.add_toml_param('madnis', 'flavor_seq_learn', "all",
+            allowed=["all", "no_pointers", "initial_only"],
+            comment="with flavor_sampler = sequence, the steps that are learned")
         self.add_toml_param('madnis', 'cwnet_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the channel weight network")
         self.add_toml_param('madnis', 'cwnet_layers', 3,

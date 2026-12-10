@@ -163,5 +163,31 @@ class TestFlavorSequence(unittest.TestCase):
                         self.assertEqual(slots, sorted(slots))
 
 
+class TestFlavorSamplerRunCard(unittest.TestCase):
+
+    def test_default_keeps_the_levels_sampler(self):
+        from madgraph.various.banner import RunCardMG7
+        madnis = RunCardMG7()["madnis"]
+        self.assertEqual(madnis["flavor_sampler"], "levels")
+        self.assertTrue(madnis["flavor_levels"])
+        self.assertEqual(madnis["flavor_seq_floor_prior"], 0.03)
+        self.assertEqual(madnis["flavor_seq_features"], "momenta")
+
+    def test_round_trip_and_validation(self):
+        import io
+        from madgraph.various.banner import RunCardMG7
+        card = RunCardMG7()
+        card.set("madnis.flavor_sampler", "sequence", user=True)
+        card.set("madnis.flavor_seq_train_temper", 0.1, user=True)
+        out = io.StringIO()
+        card.write(out)
+        self.assertIn('flavor_sampler = "sequence"', out.getvalue())
+        back = RunCardMG7(out.getvalue())
+        self.assertEqual(back["madnis"]["flavor_sampler"], "sequence")
+        self.assertEqual(back["madnis"]["flavor_seq_train_temper"], 0.1)
+        with self.assertRaises(Exception):
+            card.set("madnis.flavor_sampler", "flow", user=True, raiseerror=True)
+
+
 if __name__ == "__main__":
     unittest.main()

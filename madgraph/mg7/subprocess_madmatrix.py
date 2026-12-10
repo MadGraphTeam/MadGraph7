@@ -75,7 +75,8 @@ class Channel:
     phasespace_mapping: ms.PhaseSpaceMapping
     adaptive_mapping: ms.Flow | ms.VegasMapping
     discrete_sym: ms.DiscreteSampler | ms.DiscreteFlow | None
-    discrete_flavor: ms.DiscreteSampler | ms.DiscreteFlow | None
+    discrete_flavor: (ms.DiscreteSampler | ms.DiscreteFlow | ms.DiscreteFlavorLevels
+                      | ms.DiscreteFlavorSequence | None)
     channel_weight_indices: list[int] | None
     name: str
     active_flavors: list[int]
@@ -1428,7 +1429,15 @@ class MadgraphSubprocess:
                 cond_dim += perm_count
 
             discrete_flavor = channel.discrete_flavor
-            if (discrete_flavor is not None and madnis_args["flavor_levels"]
+            sequence = None
+            if (discrete_flavor is not None
+                    and madnis_args["flavor_sampler"] == "sequence"
+                    and not self.process.leptonic):
+                sequence = self.flavor_sequence(madnis_args, cond_dim, prefix)
+            if sequence is not None:
+                discrete_flavor = sequence
+                discrete_flavor.initialize_globals(self.process.contexts[0], seed)
+            elif (discrete_flavor is not None and madnis_args["flavor_levels"]
                     and not self.process.leptonic):
                 initials, contents, weights = self.flavor_levels()
                 discrete_flavor = ms.DiscreteFlavorLevels(
@@ -1705,6 +1714,47 @@ class MadgraphSubprocess:
             factor = flav.get("prior_factor", flav.get("factor", len(flav["options"])))
             weights.append(factor * (2. if flav["mirror"] else 1.))
         return flavor_initials, flavor_contents, weights
+
+    def flavor_sequence_steps(self) -> dict | None:
+        """The step paths of the flavours for ms.DiscreteFlavorSequence, None
+        if the subprocess has no sequential flavour sampler."""
+        return None
+
+    def flavor_sequence(self, madnis_args: dict, cond_dim: int, prefix: str):
+        """The sequential flavour sampler of madnis.flavor_sampler = sequence,
+        None (sampling as flavor_sampler = levels) if the subprocess has none."""
+        steps = self.flavor_sequence_steps()
+        if steps is None:
+            logger.info(
+                "madnis.flavor_sampler = sequence is not available for subprocess "
+                "%s, using the levels sampler", self.subproc_id)
+            return None
+        if not hasattr(ms, "DiscreteFlavorSequence"):
+            raise RuntimeError(
+                "madnis.flavor_sampler = sequence needs a madspace build with "
+                "DiscreteFlavorSequence")
+        features = madnis_args["flavor_seq_features"]
+        learn = madnis_args["flavor_seq_learn"]
+        return ms.DiscreteFlavorSequence(
+            **steps,
+            prefix=f"{prefix}.discrete_flavor_sequence",
+            floor_prior=madnis_args["flavor_seq_floor_prior"],
+            floor_class=madnis_args["flavor_seq_floor_class"],
+            train_temper=madnis_args["flavor_seq_train_temper"],
+            bound_initial=madnis_args["flavor_seq_bound_initial"],
+            bound_pattern=madnis_args["flavor_seq_bound_pattern"],
+            bound_pointer=madnis_args["flavor_seq_bound_pointer"],
+            bound_pointer_3l=madnis_args["flavor_seq_bound_pointer_3l"],
+            feature_dim=madnis_args["flavor_seq_feature_dim"],
+            hidden_dim=madnis_args["flavor_seq_hidden_dim"],
+            layers=madnis_args["flavor_seq_layers"],
+            features=getattr(ms.DiscreteFlavorSequence.FeatureMode, features),
+            condition_dim=cond_dim if features == "latent" else 0,
+            learn_patterns=learn != "initial_only",
+            learn_pointers=learn == "all",
+            activation=self.activation(madnis_args["discrete_activation"]),
+            precision=self.nn_precision(),
+        )
 
     def parton_density_output(self) -> bool:
         """Whether the events carry the parton densities of all partons, for a

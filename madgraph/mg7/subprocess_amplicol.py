@@ -33,6 +33,7 @@ from madgraph.mg7.amplicol_clustering import (
     madspace_lines,
     planar_diagrams,
 )
+from madgraph.mg7 import flavor_sequence
 from madgraph.mg7.common import (
     lhe_helicities, logger, mlm_clustering_history, mlm_diagram_weight, ms
 )
@@ -731,6 +732,23 @@ class AmplicolSubprocess(MadgraphSubprocess):
                     [flavor["prior_factor"] for flavor in self.meta["flavors"]]
                 )
         return integrands
+
+    def flavor_sequence_steps(self) -> dict | None:
+        """The step paths of the flavours for ms.DiscreteFlavorSequence
+        (madgraph.mg7.flavor_sequence), None for legs it does not describe."""
+        if self.switch is not None:
+            raise RuntimeError(
+                "madnis.flavor_sampler = sequence does not support lc_flavors = "
+                "two_lines_resample, which switches the flavour after sampling")
+        if not hasattr(self, "_flavor_sequence_steps"):
+            try:
+                self._flavor_sequence_steps = flavor_sequence.subprocess_steps(
+                    self.meta, self.resolved_flavors())
+            except flavor_sequence.UnsupportedFlavorSequence as error:
+                logger.info("no flavour sequence for subprocess %s: %s",
+                            self.subproc_id, error)
+                self._flavor_sequence_steps = None
+        return self._flavor_sequence_steps
 
     def build_flat_phasespace(self) -> PhaseSpace:
         return self.build_multichannel_phasespace()
