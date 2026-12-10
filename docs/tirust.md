@@ -224,3 +224,30 @@ precision (a lane refused there on Gram conditioning is evaluated once more at
 512 bits from the same inputs) and contracts with QP numerator coefficients
 when enabled. Higher
 working precision alone is not a guarantee of accuracy at singular kinematics.
+
+## Known issues
+
+- **Nearly collinear high-energy legs**
+  ([huashengshao/TIRust#66](https://github.com/huashengshao/TIRust/issues/66)).
+  Take a rank-2 or rank-3 triangle with two lightlike legs of energy W at a
+  small angle, so the third leg's |Q²| is small against W². Its binary64
+  evaluation then loses about u (W/Q)², where u is the unit roundoff. The Gram
+  gate does not see this loss, because the loss depends on the frame and the
+  gate's measures are Lorentz invariant. MadLoop's stability check doesn't see
+  it either: the check pass uses the same frame, so it repeats the same error.
+
+  Example, measured at TIRust pin `1c130a81` with `MLStabThres=1e-6`:
+  `e+ e- > mu+ mu- a a [virt=QED]` with a photon pair of small invariant mass Q.
+  At Q = 0.5 GeV, TIRust's DP result is accepted (`213`) while 2.1e-4 off,
+  above the threshold. MadLoop's accuracy estimate is 20 to 500 times too small
+  at these points: at Q = 3 GeV the result is 1.4e-7 off, which the threshold
+  allows, but the estimate is still too small. At the default
+  `MLStabThres=1e-3`, Q = 0.2 GeV is accepted 2.3e-2 off. In the same check,
+  the gluon pair in `u u~ > z g g` and the forward jet in `g g > h g` showed no
+  such underestimate.
+
+  Workaround: set `NRotations_DP` to `1` in `MadLoopParams.dat`. The rotated
+  recheck then flags these points and rescues them in QP. It costs about 1.7 to
+  1.9 times TIRust's time per point (paired shared-host measurement; statuses
+  unchanged on the frozen campaign points). A later TIRust pin is expected to
+  remove the issue.
