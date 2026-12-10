@@ -301,8 +301,24 @@ void kernelgen_backward(
     for (int i = 0; i < spec.n_out_stored; ++i) {
         tensors[arg_index++] = &locals[instruction.output_indices[spec.out_stored[i]]];
     }
+    // the runtime has no gradients for integer outputs, which the generated
+    // code does not read: pass zeros of the right shape
+    std::array<Tensor, kg_max_args> placeholders;
     for (int i = 0; i < spec.n_out; ++i) {
-        tensors[arg_index++] = &local_grads[instruction.output_indices[i]];
+        auto& grad = local_grads[instruction.output_indices[i]];
+        if (!grad) {
+            auto& output_shape = instruction.output_shapes[i];
+            Sizes shape(output_shape.size() + 1);
+            shape[0] = batch_size;
+            std::copy(output_shape.begin(), output_shape.end(), shape.begin() + 1);
+            placeholders[i] = Tensor(
+                instruction.output_dtypes[i], shape, device, AllocHint::temporary
+            );
+            placeholders[i].zero(device);
+            tensors[arg_index++] = &placeholders[i];
+        } else {
+            tensors[arg_index++] = &grad;
+        }
     }
     int first_grad = arg_index;
     bool single_job = false;

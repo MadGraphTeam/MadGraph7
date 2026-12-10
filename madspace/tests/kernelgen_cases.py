@@ -15,6 +15,7 @@ if _SRC not in sys.path:
 
 from kernelgen import autodiff, backend_numpy, dsl, kernels  # noqa: E402,F401
 from kernelgen.dsl import REGISTRY  # noqa: E402
+from kernelgen.ir import FLOATS  # noqa: E402
 
 KERNELS = sorted(REGISTRY)
 
@@ -892,7 +893,13 @@ def run_madspace_backward(name, args, output_grads, context=None):
     )
     saved = [None if g is None else torch.from_dlpack(g) for g in local_grads]
     input_grads, _ = runtime.call_backward(
-        [torch.tensor(output_grads[n]) for n, _ in kdef.outputs], saved, eval_grad
+        # integer outputs get no gradient, as in the torch interface
+        [
+            torch.tensor(output_grads[n]) if t.dtype in FLOATS else None
+            for n, t in kdef.outputs
+        ],
+        saved,
+        eval_grad,
     )
     return {
         n: torch.from_dlpack(g).numpy().copy()
