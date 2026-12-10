@@ -82,6 +82,7 @@ def main():
     runtime_backward_mixin(commands, "cpu", out_dir, generated)
     runtime_mixin(commands, "gpu", out_dir)
     runtime_backward_mixin(commands, "gpu", out_dir)
+    runtime_no_backward(commands, "gpu", out_dir)
     kernel_checks(commands, out_dir)
 
 
@@ -417,6 +418,16 @@ def runtime_mixin(commands, device, out_dir, generated=()):
             f.write(f"{head}    {func}(instr, locals, device);\n    break;\n")
 
 
+def runtime_no_backward(commands, device, out_dir):
+    """Case labels of the instructions without a backward kernel on `device`:
+    those with only a generated one, which exists for the CPU only."""
+    with open(out_dir / device / "runtime_no_backward.inc", "w") as f:
+        write_autogen(f)
+        for cmd in commands.values():
+            if cmd.get("differentiable", False) == "generated":
+                f.write(f"case {cmd['opcode']}:\n")
+
+
 def runtime_backward_mixin(commands, device, out_dir, generated=()):
     with open(out_dir / device / "runtime_backward_mixin.inc", "w") as f:
         write_autogen(f)
@@ -438,12 +449,9 @@ def runtime_backward_mixin(commands, device, out_dir, generated=()):
                         f"kernelgen_backward(kernelgen_kernels::{name}_backward_spec, "
                         "instr, locals, local_grads, device)"
                     )
-                else:
-                    call = (
-                        'throw std::runtime_error("' + name + ": the backward pass "
-                        'is only generated for the CPU")'
-                    )
-                f.write(f"case {opcode}:\n    {call};\n    break;\n")
+                    f.write(f"case {opcode}:\n    {call};\n    break;\n")
+                # elsewhere the instruction stops the gradient, see
+                # runtime_no_backward.inc
                 continue
             if cmd.get("custom_op", False):
                 func = custom_op_func("backward_op_", cmd)
