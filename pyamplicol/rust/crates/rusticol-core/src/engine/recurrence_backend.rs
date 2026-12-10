@@ -36,9 +36,9 @@ use crate::recurrence::direct_backend::{
     DirectUnionSourceDispatchHandle,
 };
 use crate::recurrence::on_the_fly::{
-    OnTheFlyBoundUnionSourceProgram, OnTheFlyExecutorKeyV1, OnTheFlyPreparedExecutorResolver,
-    OnTheFlyProcessSeedV1, OnTheFlySelectedQueryTraceV1, OnTheFlyStructuralTraceV1,
-    OnTheFlyUnionSourceBindingView, ResolvedOnTheFlyExecutor,
+    OnTheFlyBoundLaneSourceProgram, OnTheFlyBoundUnionSourceProgram, OnTheFlyExecutorKeyV1,
+    OnTheFlyPreparedExecutorResolver, OnTheFlyProcessSeedV1, OnTheFlySelectedQueryTraceV1,
+    OnTheFlyStructuralTraceV1, OnTheFlyUnionSourceBindingView, ResolvedOnTheFlyExecutor,
     authenticated_prepared_executor_binding,
 };
 use crate::recurrence::template::ValidatedRecurrenceTemplateInput;
@@ -297,6 +297,10 @@ impl NativeRecurrenceDirectExecutorBackend {
 }
 
 impl NativeRecurrencePreparedExecutorPool {
+    pub(super) fn backend_name(&self) -> &str {
+        &self.summary.backend
+    }
+
     pub(super) fn validate_model_identities(
         &self,
         compiled_model_digest: &str,
@@ -1325,6 +1329,16 @@ impl OnTheFlySourceDomainBinding {
             })?
             .bind_union_program(view)
     }
+
+    fn bind_union_lane_source_program(
+        &self,
+        views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+        self.source
+            .as_ref()
+            .map(|source| source.bind_union_lane_program(views))
+            .transpose()
+    }
 }
 
 impl OnTheFlyPreparedExecutorResolver for NativeOnTheFlyPreparedExecutorResolver {
@@ -1358,6 +1372,13 @@ impl OnTheFlyPreparedExecutorResolver for NativeOnTheFlyPreparedExecutorResolver
         view: OnTheFlyUnionSourceBindingView<'_>,
     ) -> RusticolResult<Box<dyn OnTheFlyBoundUnionSourceProgram>> {
         self.sources.bind_union_source_program(view)
+    }
+
+    fn bind_union_lane_source_program(
+        &self,
+        views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+        self.sources.bind_union_lane_source_program(views)
     }
 
     fn union_source_packed_singleton_capable(&self) -> bool {

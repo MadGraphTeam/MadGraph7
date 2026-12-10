@@ -16,9 +16,10 @@
 
 pyamplicol generates the colour-ordered matrix elements of a process definition
 in SubProcesses/A<n>_<name>: a leading-colour artifact (lc), a full-colour one
-(full), the sources of the UMAMI library returning their ratio (reweight), and
-the leading-colour artifact of the denominator of that ratio, with the layout
-that evaluates all colour flows at one helicity at once (lc_all_flows).
+(full), the sources of the UMAMI library returning their ratio (reweight), and,
+unless the selector-only full-colour artifact gives the leading colour of the
+denominator of that ratio itself, a leading-colour artifact with the layout that
+evaluates all colour flows at one helicity at once (lc_all_flows).
 Its makefile builds the libraries into lib/. Every UMAMI channel of every
 provider becomes one entry of subprocesses.json: the colour orderings sampled
 by one colour-ordered phase-space channel, each weighted by its density over
@@ -44,6 +45,10 @@ logger = logging.getLogger('madgraph.export_amplicol')
 pjoin = os.path.join
 
 MODEL_FILE = 'amplicol_model.pyamplicol-model'
+# JIT optimisation level of the evaluators of the compiled model
+MODEL_JIT_OPTIMIZATION = 2
+# directory of the compiled models shared by all outputs, 'off' to disable it
+MODEL_CACHE_ENV = 'MG7_AMPLICOL_MODEL_CACHE'
 # the pyamplicol that generated the output, checked before compiling
 PYAMPLICOL_RECORD = 'amplicol_pyamplicol.json'
 
@@ -259,8 +264,10 @@ def max_matched_jets(proc_defs, model):
 
 def model_job(model, cache_path, pyamplicol=None):
     """The UFO model of the output with its restriction, compiled for
-    pyamplicol once per output and again when the model, its restriction or
-    pyamplicol change: the cache is keyed by a sidecar json file."""
+    pyamplicol once per model, restriction, pyamplicol and compile settings:
+    shared by the outputs through the cache of model_cache_dir and copied into
+    the output, whose sidecar json file records the key."""
+    import platform
     path = model.get('modelpath')
     reference = model.get('name')
     # the suffix after the UFO directory name, which may itself contain '-'
@@ -274,13 +281,68 @@ def model_job(model, cache_path, pyamplicol=None):
     sources = {'model': os.path.realpath(path), 'restriction': restriction,
                'restriction_card': file_hash(pjoin(path, 'restrict_default.dat')
                                              if restriction == 'default' else restriction),
+               'model_files': ufo_hash(path),
+               'jit_optimization_level': MODEL_JIT_OPTIMIZATION,
+               'platform': '%s-%s' % (sys.platform, platform.machine()),
                'pyamplicol': pyamplicol}
     key = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
     key_file = os.path.splitext(cache_path)[0] + '.json'
-    if not (os.path.exists(cache_path) and cached_model_key(key_file) == key):
+    shared = model_cache_dir()
+    if not (os.path.exists(cache_path) and cached_model_key(key_file) == key) and \
+            not (shared and shared_model(shared, key)):
         logger.info('Compiling the model %s for AmpliCol' % reference)
     return {'path': path, 'restriction': restriction, 'cache': cache_path,
-            'key': key, 'key_file': key_file, 'sources': sources}
+            'key': key, 'key_file': key_file, 'sources': sources,
+            'shared_cache': shared,
+            'jit_optimization_level': MODEL_JIT_OPTIMIZATION}
+
+
+def model_cache_dir():
+    """The directory of the compiled models shared by the outputs:
+    $MG7_AMPLICOL_MODEL_CACHE, None if that is 'off', by default mg7_models in
+    the cache of pyamplicol ($PYAMPLICOL_CACHE_DIR or the user cache directory)."""
+    configured = os.environ.get(MODEL_CACHE_ENV)
+    if configured:
+        if configured.strip().lower() in ('off', 'none', 'no', 'false', '0'):
+            return None
+        return os.path.abspath(os.path.expanduser(configured))
+    root = os.environ.get('PYAMPLICOL_CACHE_DIR')
+    if root:
+        root = os.path.expanduser(root)
+    else:
+        try:
+            from platformdirs import user_cache_path
+            root = str(user_cache_path('pyamplicol'))
+        except ImportError:
+            root = os.path.join(os.path.expanduser('~'), '.cache', 'pyamplicol')
+    return os.path.abspath(pjoin(root, 'mg7_models'))
+
+
+def shared_model(cache_dir, key):
+    """The compiled model of ``key`` in the shared cache, None unless its
+    sidecar json file records that key and the size of the model file."""
+    path = pjoin(cache_dir, key + '.pyamplicol-model')
+    try:
+        with open(pjoin(cache_dir, key + '.json')) as stream:
+            record = json.load(stream)
+        if record.get('key') == key and os.path.getsize(path) == record.get('size'):
+            return path
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def ufo_hash(path):
+    """The sha256 of the python files of a UFO model."""
+    digest = hashlib.sha256()
+    try:
+        names = sorted(name for name in os.listdir(path) if name.endswith('.py'))
+    except OSError:
+        return None
+    for name in names:
+        with open(pjoin(path, name), 'rb') as stream:
+            digest.update(name.encode() + b'\0' + stream.read() + b'\0')
+    return digest.hexdigest()
 
 
 def file_hash(path):
@@ -380,6 +442,34 @@ def switch_lines(procdef, model):
     initial = [leg_pdgs(leg, model) for leg in procdef.get('legs') if not leg.get('state')]
     partons = all(pdg == 21 or 0 < abs(pdg) <= 6 for pdgs in initial for pdg in pdgs)
     return SWITCH_LINES if len(initial) == 2 and partons else None
+
+
+class SwitchTargets(object):
+    """The targets of a flavour-switch sidecar (hundreds of MB at 7j), read only
+    when iterated: whether it has any is read from the first bytes of the file,
+    which json.dumps writes as {"switch_lines": ..., "targets": [...], ...}."""
+
+    def __init__(self, path):
+        self.path = path
+        self.loaded = None
+
+    def __bool__(self):
+        if self.loaded is not None:
+            return bool(self.loaded)
+        with open(self.path) as stream:
+            head = stream.read(256)
+        match = re.match(r'\{"switch_lines": [^,]*, "targets": \[(.)', head)
+        if match is None:
+            return bool(list(self))
+        return match.group(1) != ']'
+
+    __nonzero__ = __bool__
+
+    def __iter__(self):
+        if self.loaded is None:
+            with open(self.path) as stream:
+                self.loaded = json.load(stream)['targets']
+        return iter(self.loaded)
 
 
 def subprocess_entries(metadata, model, rel_dir, me_path, ratio_path, qcd_power,
@@ -522,9 +612,24 @@ def export_amplicol_processes(*args, **kwargs):
 
 
 def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
-                               interactive=None, jobs=None):
+                               interactive=None, jobs=None, flavor_unions=True,
+                               flavor_union_crossing=False,
+                               selector_only_full_colour=False):
     """The body of export_amplicol_processes. ``interactive`` and ``jobs`` are
-    those of the pyamplicol installation, see bootstrap.ensure_pyamplicol."""
+    those of the pyamplicol installation, see bootstrap.ensure_pyamplicol;
+    ``flavor_unions`` generates the LC and full-colour artifacts with flavour-union
+    templates (option amplicol_flavor_unions); ``flavor_union_crossing`` also joins
+    crossed flavours in the LC artifact, and in the full-colour one when it is
+    selector-only (option amplicol_flavor_union_crossing, which needs the unions);
+    ``selector_only_full_colour`` generates the full-colour artifact with only its
+    one-helicity-per-point programs (option amplicol_selector_only_full_colour).
+    The keyword defaults of the crossing and selector-only options are off; the MG
+    defaults are in MadGraphCmd.options_madgraph, which ProcessExporterMG7 passes."""
+    if flavor_union_crossing and not flavor_unions:
+        # debug: the crossing default makes this the usual unions-off case
+        logger.debug('amplicol_flavor_union_crossing has no effect without '
+                    'amplicol_flavor_unions')
+        flavor_union_crossing = False
     pyamplicol = check_pyamplicol(interactive, jobs)
     subproc_dir = pjoin(dir_path, 'SubProcesses')
     write_rusticol_config(subproc_dir, pyamplicol)
@@ -544,10 +649,16 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
                               sorted(leg_pdgs(leg, model))
                               for leg in procdef.get('legs') if not leg.get('state')]})
     from madgraph.iolibs import amplicol_generation
+    job = {'model': model_job(model, pjoin(subproc_dir, MODEL_FILE), pyamplicol),
+           'processes': processes,
+           'flavor_unions': bool(flavor_unions)}
+    # only when set, so that jobs without crossing keep their keys
+    if flavor_union_crossing:
+        job['flavor_union_crossing'] = True
+    if selector_only_full_colour:
+        job['selector_only_full_colour'] = True
     try:
-        providers = amplicol_generation.generate({
-            'model': model_job(model, pjoin(subproc_dir, MODEL_FILE), pyamplicol),
-            'processes': processes})
+        providers = amplicol_generation.generate(job)
     except Exception as error:
         logger.error('pyamplicol failed to generate the [amplicol] matrix elements')
         raise madgraph.InvalidCmd('pyamplicol failed to generate the [amplicol] '
@@ -574,8 +685,8 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
             switch_file = 'flavor_switch_%s.json' % provider_id
             switch = None
             if os.path.isfile(pjoin(path, 'reweight', switch_file)):
-                with open(pjoin(path, 'reweight', switch_file)) as stream:
-                    switch = (pjoin(rel_dir, 'reweight', switch_file), json.load(stream))
+                switch = (pjoin(rel_dir, 'reweight', switch_file),
+                          {'targets': SwitchTargets(pjoin(path, 'reweight', switch_file))})
             entries.extend(subprocess_entries(metadata, model, rel_dir, me_path,
                                               ratio_path, qcd_power, initial_legs,
                                               switch))

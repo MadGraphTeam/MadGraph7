@@ -155,9 +155,10 @@ The inputs the library accepts:
 The matrix element sums the helicities the artifact contains, or gives the
 one `UMAMI_IN_HELICITY_INDEX` selects. An artifact generated for selected
 helicities is therefore not an unpolarized provider: read
-`runtime_processes[].coverage` and `helicity_ids` in the metadata. The value
-already contains the average over initial-state spins and colors and the
-symmetry factor of identical final-state particles; do not apply them again.
+`runtime_processes[].coverage` and `runtime_processes[].helicity_ids` (the
+available helicities) in the metadata. The value already contains the
+average over initial-state spins and colors and the symmetry factor of
+identical final-state particles; do not apply them again.
 
 At leading color (LC) each channel is one additive color contribution. At
 next-to-leading color (NLC) and full color the color is contracted: a channel
@@ -213,16 +214,78 @@ The metadata of a provider holds:
 | Field | Content |
 |---|---|
 | `provider` | the particle count, incoming count, masses, color accuracy and strong-coupling parameter, if any |
-| `channels[].processes` | the channel and flavor selectors, with physical PDG codes and the integration factors of their `matrix_elements`; each entry also gives its `runtime` (the representative evaluated) and its `members` (the physical contributions it covers, with their momentum permutations) |
+| `channels[].processes` | the channel and flavor selectors, with physical PDG codes and the integration factors of their `matrix_elements`; each entry also gives its `runtime` (the representative evaluated, which evaluates input leg `permutation[j]` as its leg `j`) and its `members` (the physical contributions it covers, with their momentum permutations) |
 | `channels[].phasespace_channels` | the colour-ordered phase-space channels of a channel, each a cyclic `phasespace_order` of the legs and the s-channel `resonances` (`pdg`, decay `legs`) it maps out. The first one is the channel's own, which samples it; the others only enter the weights. A selector lists its own and its partners' phase-space channels in `multichannels`, its own first; the partners differ in where its colour singlets attach to the colour lines (after the antiquark ends, in every order and distribution, as in AmpliCol), in the non-cyclic order of three or more lines, and in which compatible (nested or disjoint) set of colour-singlet resonances of the process they follow, with a non-resonant one always included. The candidates are every resonance whose mass and width are not zero in the model: drop those that cannot go on shell with the parameter-card values, without merging the channels that then agree. A contribution is exported once per partner, as a selector of that partner's channel with its final-state legs relabelled so that the channel is the canonical one of its pattern; the physical `members` are listed by the first copy only. Weight each copy by its own density over the densities of all its `multichannels`: the copies then add up to the contribution. |
 | `channels[].colored_resonances` | the coloured resonances (`pdg`, decay `legs`, `color`) of its selectors, which the phase-space channels do not follow; reject the parameters if one of them can go on shell |
 | `pdg_ids`, `color_orders`, `color_flows`, `helicities` | shared tables, indexed from 0; color flows are absent for contracted color |
+| `helicity_groups`, `helicity_mappings` | the helicity groups (lists of `helicities` indices) and helicity mappings of the `processes` entries, whose `helicities` and `helicity_mappings` are indices into them. A mapping has one list per field, an entry per helicity: `helicity` (a `helicities` index), `representative` (an index into the top-level `helicity_ids`), `coefficient` and `structural_zero`. Schema 4 and 5 documents have a list of `{helicity, representative_id, coefficient, structural_zero}` records instead |
+| `helicity_ids` (top level, schema 6) | the representative helicity ids of the helicity mappings only, each once; not the list of available helicities, which is `runtime_processes[].helicity_ids` |
+| `helicity_exports` | the exported helicity of each runtime helicity, one list per distinct export; a `runtime` record's `helicity_export` is an index into it (schema 6), in schema 4 and 5 documents the list itself |
 | `grouping`, `runtime_processes` | the assumptions of the grouping and the coverage of each runtime process |
+
+A crossed flavour-union member (`process.flavor_union_crossing`) also carries
+`momentum_signs` in its `runtime`: its runtime leg `j` gets
+`momentum_signs[j]` times that momentum (all four components), -1 where the
+two legs lie on different sides of the `>`. Its `helicity_export` and helicity
+tables already give the member's own helicities, and its colour tags are
+those of the member. Documents are written with `schema_version` 6. Older
+artifacts have 4, or 5 when they carry such records, and a reader refuses
+`momentum_signs` under 4. Reweight providers take such an artifact as their
+leading-colour reference (the flavour switch too) and as their target: a
+crossed target row reads `momentum_signs` times its momenta, and its helicity
+signs, read back from `helicity_export`, map the event helicities to the
+target's. The data file then has the optional sections `FTHS` and `STSG` with
+these signs.
+
+With a `denominator_artifact` (a leading-colour artifact without flavour unions,
+such as one with `lc_flow_layout = "all-flow-union"`), the denominator of the
+ratio is evaluated there: each flavour row is routed to its process like an
+uncrossed target, and the data file has the optional sections `DPRV`, `DPRC`
+and `FDEN`. The flavour switch still evaluates the reference.
+
+When the two artifacts have the same leading colour (`lc_semantics` and every
+process pair, certified at write time as PROV flag 4) and the target is
+selector-only full colour, the library takes the denominator of unswitched
+events from the target's companion pass instead, in the call that gives the
+full colour (parameter `lc_from_fc`, environment `UMAMI_REWEIGHT_LC_FROM_FC`,
+default on). Those events then skip the reference or denominator artifact.
+MG7 generates a denominator artifact only for providers that are not certified.
 
 Incoming PDG codes keep their orientation for the parton densities. Aliases
 name the same computation and are not extra contributions. The copies of a
 contribution must be weighted as above, since their naive sum would count it
 once per partner.
+
+### Per-event provider data
+
+One call may mix events of every channel and flavour index. For an event with
+channel index `c` and flavour index `f` the provider evaluates the one
+contribution `channels[c].processes[f].runtime`, so the colour flow and the
+union member are functions of `(c, f)`, not inputs of their own. It returns
+`factor` times that runtime's value; internally it batches the events of one
+runtime process, and the assignments of one flavour-union template in one
+call.
+
+| `runtime` field | Meaning |
+| --- | --- |
+| `process_index`, `process_id` | The `runtime_processes` row and stored process that run: the template for a union entry, possibly a structurally equal representative otherwise. |
+| `color_id` | The LC flow of that process that runs, `null` for contracted colour. For a union entry always a template flow (the replay or identical-orbit representative); the member's own flow id is `members[].color_id`. |
+| `color_axis` | Union entries: the index of `color_id` on the runtime's colour axis, the per-point flow selector. |
+| `color_index` | Index into `color_flows`: the physical contribution's LHE colour tags, returned as `UMAMI_OUT_COLOR_INDEX`. |
+| `permutation` | Runtime leg `j` reads input leg `permutation[j]`; it composes the channel's relabelling, the member relation, any kept replay and any relabelling of identical outgoing particles onto the orbit representative whose runtime the member shares. |
+| `momentum_signs` | Crossed union members only: runtime leg `j` takes `momentum_signs[j]` times that momentum. |
+| `factor` | `1.0` on union entries (the runtime applies the member factor to the assignment), the group factor of a flavour-blind member, otherwise `1.0`. |
+| `assignment`, `assignment_key` | Union entries: the assignment id on the template runtime and its process id (the member's, or the template's own). |
+| `helicity_export` | Runtime helicity index to exported helicity (`helicities`, input leg order, signed by `rho` for a crossed member), through `helicity_exports` in schema 6. |
+
+A union member's pattern signs and pattern selection, its factor and its
+charge conjugation are not in the metadata: read them from
+`process-groups.json` or from the member entries of a
+[recurrence export](../reference/recurrence-export.md#reached-through-umami),
+which keys them by `assignment_key`. Only the signs and the factor of that
+entry apply; the program is the runtime's `(process_id, color_id)`. The flavour weights in
+`matrix_elements[].factor` (in MadGraph7 the flavour factor of a subprocess)
+are applied by the integrator, MadSpace, not by the provider.
 
 ## Automatic symmetry grouping
 

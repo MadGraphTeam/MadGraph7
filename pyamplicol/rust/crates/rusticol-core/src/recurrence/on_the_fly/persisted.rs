@@ -216,11 +216,49 @@ struct PersistedHelicityFamilyV1 {
     unique_current_component_count: u32,
 }
 
+/// Source program of a bound family: one helicity's, or every live helicity's
+/// with the variant chosen per point (whole-plan family).
+enum BoundFamilySources {
+    Selected(Box<dyn OnTheFlyBoundUnionSourceProgram>),
+    PerLane(Box<dyn OnTheFlyBoundLaneSourceProgram>),
+}
+
+/// Whole-plan eligibility of the bound layout (S3 triviality assertion).
+enum WholePlanEligibilityV1 {
+    Unknown,
+    /// Reference helicity of the shared rows; live helicities with empty rows.
+    Eligible {
+        reference_helicity_id: u32,
+        zero_helicities: Box<[bool]>,
+    },
+    Ineligible(&'static str),
+}
+
+/// Cumulative bind/workspace counters of one executor (RUSTICOL_BATCH_STATS).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PersistedBindCountersV1 {
+    pub(crate) cold_whole_plan: u64,
+    pub(crate) cold_per_helicity: u64,
+    pub(crate) warm_hits: u64,
+    pub(crate) resizes: u64,
+    pub(crate) parameter_refreshes: u64,
+}
+
+/// A whole-plan workspace serves a call only up to this multiple of its capacity class.
+const WHOLE_PLAN_WORKSPACE_OVERSIZE: u32 = 4;
+/// Retained non-active whole-plan workspaces (typically packed singleton, small, large).
+const WHOLE_PLAN_WORKSPACE_ALTERNATES: usize = 2;
+
 struct BoundPersistedHelicityFamilyV1 {
     family: PersistedHelicityFamilyV1,
+    /// Whole-plan family: every live helicity on one row table.
+    whole_plan: bool,
     workspace: PersistedHelicityWorkspaceV1,
+    /// Whole-plan only: retained other workspaces (packed singleton, smaller or
+    /// larger tiles) with their applied parameter versions, least recent first.
+    alternates: Vec<(PersistedHelicityWorkspaceV1, u64)>,
     resolved_groups: Box<[Option<ResolvedOnTheFlyExecutor>]>,
-    union_source_program: Box<dyn OnTheFlyBoundUnionSourceProgram>,
+    sources: BoundFamilySources,
     packed_singleton_capable: bool,
     interaction_program: DirectInteractionProgram,
     singleton_fanout_program: DirectSingletonContributionFanoutProgram,
@@ -444,6 +482,19 @@ impl PersistedHelicityWorkspaceV1 {
             active_point_count: 0,
             point_stride,
         })
+    }
+
+    fn byte_len(&self) -> u64 {
+        [
+            self.current_re.len(),
+            self.current_im.len(),
+            self.amplitude_re.len(),
+            self.amplitude_im.len(),
+            self.momenta.len(),
+        ]
+        .iter()
+        .map(|len| *len as u64 * 8)
+        .sum()
     }
 
     fn refresh_parameters(&mut self, parameters: &[(f64, f64)]) -> RusticolResult<()> {
@@ -992,6 +1043,73 @@ fn build_family(
     })
 }
 
+/// The S3 triviality assertion over the live resolved helicities: every
+/// non-empty row list is identical (T1), one exists (T2) and every slot uses
+/// one source row and embedding count (T3). `Ok(Err(reason))`: ineligible.
+#[allow(clippy::type_complexity)]
+fn whole_plan_eligibility(
+    plan: &DirectRecurrencePlan,
+    dispatch: &DirectHelicityDispatch,
+    live: &[bool],
+) -> RusticolResult<Result<(u32, Box<[bool]>), &'static str>> {
+    let count = plan.resolved_helicities().len();
+    if live.len() != count {
+        return Err(integrity(
+            "persisted whole-plan live mask does not cover the resolved helicities",
+        ));
+    }
+    let mut reference: Option<(u32, &[u32])> = None;
+    let mut zero = vec![false; count];
+    for (helicity, live) in live.iter().enumerate() {
+        if !live {
+            continue;
+        }
+        let helicity = u32::try_from(helicity)
+            .map_err(|_| integrity("persisted resolved helicity exceeds u32"))?;
+        let groups = dispatch.group_ids_for_helicity(helicity)?;
+        if groups.is_empty() {
+            zero[helicity as usize] = true;
+            continue;
+        }
+        match reference {
+            None => reference = Some((helicity, groups)),
+            Some((_, first)) if first != groups => return Ok(Err("T1")),
+            Some(_) => {}
+        }
+    }
+    let Some((reference_helicity_id, _)) = reference else {
+        return Ok(Err("T2"));
+    };
+    let variants = plan.source_dispatch_variants();
+    let shape = |selections: &[DirectResolvedSourceSelection]| {
+        selections
+            .iter()
+            .map(|selection| {
+                variants
+                    .get(selection.dispatch_variant_id as usize)
+                    .map(|variant| {
+                        (
+                            selection.source_slot,
+                            variant.source_row_id,
+                            variant.embedding_count,
+                        )
+                    })
+                    .ok_or_else(|| integrity("persisted source selection has no dispatch variant"))
+            })
+            .collect::<RusticolResult<Vec<_>>>()
+    };
+    let reference_shape = shape(&selected_source_rows(plan, reference_helicity_id)?)?;
+    for (helicity, live) in live.iter().enumerate() {
+        if *live
+            && !zero[helicity]
+            && shape(&selected_source_rows(plan, helicity as u32)?)? != reference_shape
+        {
+            return Ok(Err("T3"));
+        }
+    }
+    Ok(Ok((reference_helicity_id, zero.into_boxed_slice())))
+}
+
 fn bind_groups<R: OnTheFlyPreparedExecutorResolver>(
     resolver: &R,
     family: &PersistedHelicityFamilyV1,
@@ -1151,21 +1269,33 @@ fn record_profiled_group(
 }
 
 fn execute_union_source(
-    program: &dyn OnTheFlyBoundUnionSourceProgram,
+    sources: &BoundFamilySources,
     arena: DirectArenaView,
     momenta: DirectMomentumView,
     parameters: DirectParameterView,
+    lane_helicity: Option<&[u32]>,
     point_count: u32,
 ) -> RusticolResult<()> {
     // `raw_views` authenticated the descriptor bundle immediately before this
     // call. The source program authenticated every plan-owned table and bound
     // all catalog lookups during `prepare`.
-    unsafe { program.execute(arena, momenta, parameters, point_count) }
+    match (sources, lane_helicity) {
+        (BoundFamilySources::Selected(program), None) => unsafe {
+            program.execute(arena, momenta, parameters, point_count)
+        },
+        (BoundFamilySources::PerLane(program), Some(lanes)) => unsafe {
+            program.execute_lanes(arena, momenta, parameters, lanes, point_count)
+        },
+        _ => Err(integrity(
+            "persisted family source program differs from its execution route",
+        )),
+    }
 }
 
 fn execute_bound_family<Report, RecordGroup>(
     layout: &PersistedPlanLayoutV1,
     cached: &mut BoundPersistedHelicityFamilyV1,
+    lane_helicity: Option<&[u32]>,
     point_count: u32,
     mut report: Report,
     mut record_group: RecordGroup,
@@ -1180,10 +1310,11 @@ where
     // does. Revalidating their pointer ranges inside each group is redundant.
     let (arena, momenta, parameters, factors) = cached.workspace.raw_views(layout)?;
     execute_union_source(
-        cached.union_source_program.as_ref(),
+        &cached.sources,
         arena,
         momenta,
         parameters,
+        lane_helicity,
         point_count,
     )?;
     let source_row_count = u32::try_from(cached.family.source_selections.len())
@@ -1319,6 +1450,10 @@ pub(crate) struct PersistedHelicityFamilyExecutorV1<R: OnTheFlyPreparedExecutorR
     factor_overrides: Vec<(usize, f64, f64)>,
     parameter_version: u64,
     active_cache_hit: bool,
+    /// False forces per-helicity families (RUSTICOL_COMPANION_HELICITY_BATCH=0).
+    whole_plan_enabled: bool,
+    whole_plan: WholePlanEligibilityV1,
+    bind_counters: PersistedBindCountersV1,
 }
 
 #[allow(dead_code)] // Inspection/control methods are used by feature-specific runtime adapters.
@@ -1332,7 +1467,74 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             factor_overrides: Vec::new(),
             parameter_version: 0,
             active_cache_hit: false,
+            whole_plan_enabled: true,
+            whole_plan: WholePlanEligibilityV1::Unknown,
+            bind_counters: PersistedBindCountersV1 {
+                cold_whole_plan: 0,
+                cold_per_helicity: 0,
+                warm_hits: 0,
+                resizes: 0,
+                parameter_refreshes: 0,
+            },
         }
+    }
+
+    /// Enable or disable whole-plan families (per runtime load).
+    pub(crate) fn set_whole_plan_enabled(&mut self, enabled: bool) {
+        self.whole_plan_enabled = enabled;
+    }
+
+    pub(crate) const fn whole_plan_enabled(&self) -> bool {
+        self.whole_plan_enabled
+    }
+
+    pub(crate) const fn bind_counters(&self) -> PersistedBindCountersV1 {
+        self.bind_counters
+    }
+
+    /// Why the layout runs per-helicity families, once decided.
+    pub(crate) fn whole_plan_ineligible_reason(&self) -> Option<&'static str> {
+        if !self.whole_plan_enabled {
+            return Some("override");
+        }
+        match self.whole_plan {
+            WholePlanEligibilityV1::Ineligible(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// Live resolved helicities with empty rows (zero lanes), when eligible.
+    pub(crate) fn whole_plan_zero_helicities(&self) -> Option<&[bool]> {
+        match &self.whole_plan {
+            WholePlanEligibilityV1::Eligible {
+                zero_helicities, ..
+            } if self.whole_plan_enabled => Some(zero_helicities),
+            _ => None,
+        }
+    }
+
+    /// Active workspace's descriptor identity (current arena address, stride) and retained count.
+    #[cfg(test)]
+    fn active_workspace_identity(&self) -> Option<(usize, u32, usize)> {
+        self.family.as_ref().map(|family| {
+            (
+                family.workspace.current_re.as_ptr().addr(),
+                family.workspace.point_stride,
+                1 + family.alternates.len(),
+            )
+        })
+    }
+
+    /// Bytes of the retained workspaces (current, amplitude and momentum arenas).
+    pub(crate) fn workspace_bytes(&self) -> u64 {
+        self.family.as_ref().map_or(0, |family| {
+            family.workspace.byte_len()
+                + family
+                    .alternates
+                    .iter()
+                    .map(|(workspace, _)| workspace.byte_len())
+                    .sum::<u64>()
+        })
     }
 
     /// Replaces exact factors of the plan (`(factor ID, real, imaginary)`),
@@ -1388,6 +1590,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         self.family = None;
         self.layout = None;
         self.active_cache_hit = false;
+        self.whole_plan = WholePlanEligibilityV1::Unknown;
         Ok(())
     }
 
@@ -1408,6 +1611,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             active_resolved_helicity_id: self
                 .family
                 .as_ref()
+                .filter(|family| !family.whole_plan)
                 .map(|family| family.family.resolved_helicity_id),
         }
     }
@@ -1630,11 +1834,9 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             ));
         }
 
-        if self
-            .family
-            .as_ref()
-            .is_some_and(|family| family.family.resolved_helicity_id == resolved_helicity_id)
-        {
+        if self.family.as_ref().is_some_and(|family| {
+            !family.whole_plan && family.family.resolved_helicity_id == resolved_helicity_id
+        }) {
             let needs_resize = self.family.as_ref().is_some_and(|family| {
                 logical_point_capacity > family.workspace.logical_point_capacity
             });
@@ -1655,7 +1857,9 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
                     .expect("retained persisted family disappeared after invalidation");
                 family.workspace = replacement;
                 family.applied_parameter_version = u64::MAX;
+                self.bind_counters.resizes += 1;
             }
+            self.bind_counters.warm_hits += 1;
             self.active_cache_hit = true;
             return Ok(true);
         }
@@ -1689,9 +1893,11 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
                 })?;
         let bound = BoundPersistedHelicityFamilyV1 {
             family,
+            whole_plan: false,
             workspace,
+            alternates: Vec::new(),
             resolved_groups,
-            union_source_program,
+            sources: BoundFamilySources::Selected(union_source_program),
             packed_singleton_capable,
             interaction_program,
             singleton_fanout_program,
@@ -1702,12 +1908,226 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         self.invalidate_exposed_row_tables()?;
         self.family = Some(bound);
         self.active_cache_hit = false;
+        self.bind_counters.cold_per_helicity += 1;
         Ok(false)
+    }
+
+    /// Decide whole-plan eligibility once per layout; `live[h]`: resolved
+    /// helicity `h` is reachable from a runnable physics helicity.
+    pub(crate) fn ensure_whole_plan_eligibility(
+        &mut self,
+        plan: &DirectRecurrencePlan,
+        dispatch: &DirectHelicityDispatch,
+        lorentz_component_count: u16,
+        live: &[bool],
+    ) -> RusticolResult<Option<&[bool]>> {
+        if !self.whole_plan_enabled {
+            return Ok(None);
+        }
+        self.ensure_layout(plan, dispatch, lorentz_component_count)?;
+        if matches!(self.whole_plan, WholePlanEligibilityV1::Unknown) {
+            self.whole_plan = match whole_plan_eligibility(plan, dispatch, live)? {
+                Ok((reference_helicity_id, zero_helicities)) => WholePlanEligibilityV1::Eligible {
+                    reference_helicity_id,
+                    zero_helicities,
+                },
+                Err(reason) => WholePlanEligibilityV1::Ineligible(reason),
+            };
+        }
+        Ok(self.whole_plan_zero_helicities())
+    }
+
+    /// Prepare the whole-plan family for a tile of `point_count` lanes:
+    /// `None` when ineligible (use [`Self::prepare`]), `Some(true)` when warm.
+    /// The tiled workspace grows to powers of two up to `maximum_capacity`; a
+    /// packed singleton workspace serves one-point tiles beside it.
+    pub(crate) fn prepare_whole_plan(
+        &mut self,
+        plan: &DirectRecurrencePlan,
+        dispatch: &DirectHelicityDispatch,
+        lorentz_component_count: u16,
+        live: &[bool],
+        point_count: u32,
+        maximum_capacity: u32,
+    ) -> RusticolResult<Option<bool>> {
+        if point_count == 0 || point_count > maximum_capacity.max(1) {
+            return Err(invalid(
+                "persisted whole-plan tile is outside its point capacity",
+            ));
+        }
+        if self
+            .ensure_whole_plan_eligibility(plan, dispatch, lorentz_component_count, live)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let WholePlanEligibilityV1::Eligible {
+            reference_helicity_id,
+            zero_helicities,
+        } = &self.whole_plan
+        else {
+            return Ok(None);
+        };
+        let reference_helicity_id = *reference_helicity_id;
+        let class = point_count
+            .checked_next_power_of_two()
+            .unwrap_or(point_count)
+            .min(maximum_capacity)
+            .max(point_count);
+        // Classes below the aligned stride share one workspace (same stride, so the
+        // SymJIT descriptor identity no longer flips between W2/W4/W8).
+        let target_capacity = if point_count == 1 {
+            1
+        } else {
+            class
+                .max(checked_aligned_point_stride(point_count)?)
+                .min(maximum_capacity)
+                .max(point_count)
+        };
+        let oversized_limit = class
+            .saturating_mul(WHOLE_PLAN_WORKSPACE_OVERSIZE)
+            .max(target_capacity);
+        if self.family.as_ref().is_some_and(|family| family.whole_plan) {
+            self.arrange_whole_plan_workspace(point_count, target_capacity, oversized_limit)?;
+            self.bind_counters.warm_hits += 1;
+            self.active_cache_hit = true;
+            return Ok(Some(true));
+        }
+
+        let layout = self
+            .layout
+            .as_ref()
+            .expect("persisted layout was just established");
+        let mut selections = Vec::with_capacity(zero_helicities.len());
+        for (helicity, zero) in zero_helicities.iter().enumerate() {
+            let runnable = live.get(helicity).copied().unwrap_or(false) && !zero;
+            selections.push(if runnable {
+                Some(selected_source_rows(plan, helicity as u32)?)
+            } else {
+                None
+            });
+        }
+        let momentum_form_count = u32::try_from(layout.momentum_forms.len())
+            .map_err(|_| integrity("persisted momentum-form count exceeds u32"))?;
+        let views = selections
+            .iter()
+            .map(|selected| {
+                selected
+                    .as_ref()
+                    .map(|selected| OnTheFlyUnionSourceBindingView {
+                        sources: &layout.sources,
+                        variants: &layout.source_dispatch_variants,
+                        embeddings: &layout.source_embeddings,
+                        selections: selected,
+                        exact_factors: &layout.exact_factors,
+                        current_component_count: layout.current_component_count,
+                        momentum_form_count,
+                        parameter_count: layout.parameter_count,
+                    })
+            })
+            .collect::<Vec<_>>();
+        let Some(lane_program) = self.resolver.bind_union_lane_source_program(&views)? else {
+            self.whole_plan = WholePlanEligibilityV1::Ineligible("T4");
+            return Ok(None);
+        };
+        let family = build_family(plan, dispatch, reference_helicity_id)?;
+        let resolved_groups = bind_groups(&self.resolver, &family)?;
+        let packed_singleton_capable = self.resolver.union_source_packed_singleton_capable()
+            && resolved_groups
+                .iter()
+                .flatten()
+                .all(|resolved| resolved.packed_singleton_capable);
+        let workspace =
+            PersistedHelicityWorkspaceV1::new(layout, target_capacity, packed_singleton_capable)?;
+        let (interaction_program, singleton_fanout_program) =
+            bind_programs(plan, layout, &family, &resolved_groups)?;
+        let bound = BoundPersistedHelicityFamilyV1 {
+            family,
+            whole_plan: true,
+            workspace,
+            alternates: Vec::new(),
+            resolved_groups,
+            sources: BoundFamilySources::PerLane(lane_program),
+            packed_singleton_capable,
+            interaction_program,
+            singleton_fanout_program,
+            applied_parameter_version: u64::MAX,
+            descriptor_exposed: false,
+            last_execution_report: None,
+        };
+        self.invalidate_exposed_row_tables()?;
+        self.family = Some(bound);
+        self.active_cache_hit = false;
+        self.bind_counters.cold_whole_plan += 1;
+        Ok(Some(false))
+    }
+
+    /// Make the whole-plan family's active workspace fit `point_count`: one
+    /// point runs packed when capable, more points on a tiled workspace of at
+    /// most `oversized_limit` lanes (retained workspaces are swapped in first).
+    fn arrange_whole_plan_workspace(
+        &mut self,
+        point_count: u32,
+        target_capacity: u32,
+        oversized_limit: u32,
+    ) -> RusticolResult<()> {
+        let layout = self
+            .layout
+            .as_ref()
+            .ok_or_else(|| integrity("persisted whole-plan family lost its layout"))?;
+        let family = self
+            .family
+            .as_mut()
+            .ok_or_else(|| integrity("persisted whole-plan family disappeared"))?;
+        let packed_singleton = point_count == 1 && family.packed_singleton_capable;
+        // A tile far larger than the call strides its points over many pages (G5).
+        let fits = |workspace: &PersistedHelicityWorkspaceV1| {
+            workspace.logical_point_capacity >= point_count
+                && !(packed_singleton && workspace.point_stride != 1)
+                && (point_count == 1 || workspace.logical_point_capacity <= oversized_limit)
+        };
+        if fits(&family.workspace) {
+            return Ok(());
+        }
+        if let Some(index) = family
+            .alternates
+            .iter()
+            .position(|(workspace, _)| fits(workspace))
+        {
+            let (workspace, version) = family.alternates.remove(index);
+            let previous = std::mem::replace(&mut family.workspace, workspace);
+            let previous_version =
+                std::mem::replace(&mut family.applied_parameter_version, version);
+            family.alternates.push((previous, previous_version));
+            return Ok(());
+        }
+        let replacement = PersistedHelicityWorkspaceV1::new(
+            layout,
+            target_capacity,
+            family.packed_singleton_capable,
+        )?;
+        // Only a dropped workspace can leave stale tables; retained ones stay alive.
+        if family.alternates.len() >= WHOLE_PLAN_WORKSPACE_ALTERNATES {
+            self.invalidate_exposed_row_tables()?;
+        }
+        let family = self
+            .family
+            .as_mut()
+            .expect("whole-plan family disappeared after invalidation");
+        let previous = std::mem::replace(&mut family.workspace, replacement);
+        let previous_version = std::mem::replace(&mut family.applied_parameter_version, u64::MAX);
+        family.alternates.push((previous, previous_version));
+        if family.alternates.len() > WHOLE_PLAN_WORKSPACE_ALTERNATES {
+            family.alternates.remove(0);
+        }
+        self.bind_counters.resizes += 1;
+        Ok(())
     }
 
     fn execute_active<Report, RecordGroup>(
         &mut self,
         external_momenta: &[f64],
+        lane_helicity: Option<&[u32]>,
         point_count: u32,
         report: Report,
         record_group: RecordGroup,
@@ -1723,18 +2143,31 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             .family
             .as_mut()
             .ok_or_else(|| integrity("active persisted helicity family is absent"))?;
+        if family.whole_plan != lane_helicity.is_some() {
+            return Err(integrity(
+                "persisted family execution route differs from its bound family",
+            ));
+        }
         if family.applied_parameter_version != self.parameter_version {
             family.workspace.refresh_parameters(&self.parameter_state)?;
             family
                 .workspace
                 .apply_factor_overrides(&self.factor_overrides)?;
             family.applied_parameter_version = self.parameter_version;
+            self.bind_counters.parameter_refreshes += 1;
         }
         family
             .workspace
             .refresh_inputs(layout, external_momenta, point_count)?;
         family.descriptor_exposed = true;
-        let report = execute_bound_family(layout, family, point_count, report, record_group)?;
+        let report = execute_bound_family(
+            layout,
+            family,
+            lane_helicity,
+            point_count,
+            report,
+            record_group,
+        )?;
         self.active_cache_hit = true;
         Ok(report)
     }
@@ -1751,9 +2184,51 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         external_momenta: &[f64],
         point_count: u32,
     ) -> RusticolResult<PersistedHelicityAmplitudeTileV1<'_>> {
-        self.execute_active(external_momenta, point_count, (), |_, _, _| Ok(()))?;
+        self.execute_active(external_momenta, None, point_count, (), |_, _, _| Ok(()))?;
         self.mark_execution_report(PersistedHelicityFamilyExecutionReportV1::default());
         self.active_tile(point_count)
+    }
+
+    /// Whole-plan tile: point `p` runs resolved helicity `lane_helicity[p]`.
+    pub(crate) fn execute_tile_lanes_unprofiled(
+        &mut self,
+        external_momenta: &[f64],
+        lane_helicity: &[u32],
+        point_count: u32,
+    ) -> RusticolResult<PersistedHelicityAmplitudeTileV1<'_>> {
+        self.execute_active(
+            external_momenta,
+            Some(lane_helicity),
+            point_count,
+            (),
+            |_, _, _| Ok(()),
+        )?;
+        self.mark_execution_report(PersistedHelicityFamilyExecutionReportV1::default());
+        self.active_tile(point_count)
+    }
+
+    pub(crate) fn execute_tile_lanes_profiled(
+        &mut self,
+        external_momenta: &[f64],
+        lane_helicity: &[u32],
+        point_count: u32,
+    ) -> RusticolResult<(
+        PersistedHelicityAmplitudeTileV1<'_>,
+        PersistedHelicityFamilyExecutionReportV1,
+    )> {
+        let report = self.execute_active(
+            external_momenta,
+            Some(lane_helicity),
+            point_count,
+            PersistedHelicityFamilyExecutionReportV1 {
+                cache_hit: self.active_cache_hit,
+                ..PersistedHelicityFamilyExecutionReportV1::default()
+            },
+            record_profiled_group,
+        )?;
+        self.mark_execution_report(report);
+        let tile = self.active_tile(point_count)?;
+        Ok((tile, report))
     }
 
     pub(crate) fn execute_tile_profiled(
@@ -1766,6 +2241,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
     )> {
         let report = self.execute_active(
             external_momenta,
+            None,
             point_count,
             PersistedHelicityFamilyExecutionReportV1 {
                 cache_hit: self.active_cache_hit,
@@ -1790,9 +2266,14 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             .family
             .as_ref()
             .ok_or_else(|| integrity("persisted helicity active family is absent"))?;
+        let resolved_helicity_id = if family.whole_plan {
+            DIRECT_NONE_U32
+        } else {
+            family.family.resolved_helicity_id
+        };
         family
             .workspace
-            .tile(layout, family.family.resolved_helicity_id, point_count)
+            .tile(layout, resolved_helicity_id, point_count)
     }
 
     fn validate_output_shape(
@@ -1846,7 +2327,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         output_im: &mut [f64],
     ) -> RusticolResult<()> {
         self.validate_output_shape(point_count, output_re, output_im)?;
-        self.execute_active(external_momenta, point_count, (), |_, _, _| Ok(()))?;
+        self.execute_active(external_momenta, None, point_count, (), |_, _, _| Ok(()))?;
         self.mark_execution_report(PersistedHelicityFamilyExecutionReportV1::default());
         self.copy_active_outputs(point_count, output_re, output_im)
     }
@@ -1863,8 +2344,13 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             cache_hit: self.active_cache_hit,
             ..PersistedHelicityFamilyExecutionReportV1::default()
         };
-        report =
-            self.execute_active(external_momenta, point_count, report, record_profiled_group)?;
+        report = self.execute_active(
+            external_momenta,
+            None,
+            point_count,
+            report,
+            record_profiled_group,
+        )?;
         self.mark_execution_report(report);
         self.copy_active_outputs(point_count, output_re, output_im)?;
         Ok(report)
@@ -2062,6 +2548,50 @@ mod tests {
     struct ProbeResolver {
         invalidations: Cell<u32>,
         source_bindings: Cell<u32>,
+        lane_capable: bool,
+        lane_bindings: Cell<u32>,
+    }
+
+    fn probe_resolver(lane_capable: bool) -> ProbeResolver {
+        ProbeResolver {
+            invalidations: Cell::new(0),
+            source_bindings: Cell::new(0),
+            lane_capable,
+            lane_bindings: Cell::new(0),
+        }
+    }
+
+    /// Lane twin of the probe source: value `variant + 1` of each lane's helicity.
+    struct ProbeBoundLaneSourceProgram {
+        values: Vec<Option<f64>>,
+    }
+
+    impl OnTheFlyBoundLaneSourceProgram for ProbeBoundLaneSourceProgram {
+        unsafe fn execute_lanes(
+            &self,
+            arena: DirectArenaView,
+            _momenta: DirectMomentumView,
+            _parameters: DirectParameterView,
+            lane_helicity: &[u32],
+            point_count: u32,
+        ) -> RusticolResult<()> {
+            let current_re = unsafe {
+                std::slice::from_raw_parts_mut(arena.current_re, arena.current_scalar_len as usize)
+            };
+            let current_im = unsafe {
+                std::slice::from_raw_parts_mut(arena.current_im, arena.current_scalar_len as usize)
+            };
+            for component in 0..2usize {
+                for (point, helicity) in lane_helicity[..point_count as usize].iter().enumerate() {
+                    let value = self.values[*helicity as usize]
+                        .ok_or_else(|| integrity("probe lane helicity is unbound"))?;
+                    let index = component * arena.point_stride as usize + point;
+                    current_re[index] = value;
+                    current_im[index] = 0.0;
+                }
+            }
+            Ok(())
+        }
     }
 
     impl OnTheFlyPreparedExecutorResolver for ProbeResolver {
@@ -2110,6 +2640,24 @@ mod tests {
             Ok(Box::new(ProbeBoundUnionSourceProgram {
                 value: selection.dispatch_variant_id as f64 + 1.0,
             }))
+        }
+
+        fn bind_union_lane_source_program(
+            &self,
+            views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+        ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+            if !self.lane_capable {
+                return Ok(None);
+            }
+            self.lane_bindings.set(self.lane_bindings.get() + 1);
+            Ok(Some(Box::new(ProbeBoundLaneSourceProgram {
+                values: views
+                    .iter()
+                    .map(|view| {
+                        view.map(|view| view.selections[0].dispatch_variant_id as f64 + 1.0)
+                    })
+                    .collect(),
+            })))
         }
 
         fn union_source_packed_singleton_capable(&self) -> bool {
@@ -2295,6 +2843,48 @@ mod tests {
         .unwrap()
     }
 
+    /// Both helicities list every group (trivial dispatch); `drop_finalization`
+    /// removes group 1 from helicity 1 (non-trivial, T1).
+    fn all_flow_dispatch_listing(
+        plan: &DirectRecurrencePlan,
+        drop_finalization: bool,
+    ) -> DirectHelicityDispatch {
+        let mut parts = all_flow_dispatch(plan).into_parts();
+        let (support_domains, support_words, group_ids) = if drop_finalization {
+            (
+                vec![
+                    DirectHelicitySupportDomainDescriptor {
+                        word_start: 0,
+                        word_count: 1,
+                    },
+                    DirectHelicitySupportDomainDescriptor {
+                        word_start: 1,
+                        word_count: 1,
+                    },
+                ],
+                vec![0b11, 0b01],
+                vec![0, 1, 2, 0, 2],
+            )
+        } else {
+            (
+                vec![DirectHelicitySupportDomainDescriptor {
+                    word_start: 0,
+                    word_count: 1,
+                }],
+                vec![0b11],
+                vec![0, 1, 2, 0, 1, 2],
+            )
+        };
+        parts.support_domains = support_domains;
+        parts.support_words = support_words;
+        if drop_finalization {
+            parts.row_groups[1].support_domain_id = 1;
+        }
+        parts.dispatches[1].group_id_count = (group_ids.len() - 3) as u32;
+        parts.dispatch_group_ids = group_ids;
+        DirectHelicityDispatch::new(parts).unwrap()
+    }
+
     fn all_flow_plan_with_reused_component_base() -> DirectRecurrencePlan {
         let mut parts = all_flow_plan().into_parts();
         parts.current_arena_components = 2;
@@ -2411,10 +3001,7 @@ mod tests {
     fn unprofiled_execution_defers_diagnostic_counts_until_inspection() {
         let plan = all_flow_plan();
         let dispatch = all_flow_dispatch(&plan);
-        let resolver = ProbeResolver {
-            invalidations: Cell::new(0),
-            source_bindings: Cell::new(0),
-        };
+        let resolver = probe_resolver(false);
         let mut executor = PersistedHelicityFamilyExecutorV1::new(resolver);
         executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
         assert!(!executor.prepare(&plan, &dispatch, 0, 4, 1).unwrap());
@@ -2457,10 +3044,7 @@ mod tests {
         let plan = all_flow_plan();
         let dispatch = all_flow_dispatch(&plan);
         dispatch.validate_for_plan(&plan).unwrap();
-        let resolver = ProbeResolver {
-            invalidations: Cell::new(0),
-            source_bindings: Cell::new(0),
-        };
+        let resolver = probe_resolver(false);
         let mut executor = PersistedHelicityFamilyExecutorV1::new(resolver);
 
         executor.set_parameter_planes(&[3.0], &[-2.0]).unwrap();
@@ -2566,5 +3150,379 @@ mod tests {
             PersistedHelicityFamilyCacheCensusV1::default()
         );
         assert!(executor.active_family_inspection_census().is_none());
+    }
+
+    #[test]
+    fn whole_plan_eligibility_follows_the_live_dispatch() {
+        let plan = all_flow_plan();
+        // Helicity 1 has empty rows: a zero lane, not an ineligible plan.
+        let dispatch = all_flow_dispatch(&plan);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        assert_eq!(
+            executor
+                .ensure_whole_plan_eligibility(&plan, &dispatch, 4, &[true, true])
+                .unwrap(),
+            Some(&[false, true][..])
+        );
+        // Different non-empty lists (T1) fall back to per-helicity families.
+        let nontrivial = all_flow_dispatch_listing(&plan, true);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        assert!(
+            executor
+                .prepare_whole_plan(&plan, &nontrivial, 4, &[true, true], 2, 8)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(executor.whole_plan_ineligible_reason(), Some("T1"));
+        // Unreachable helicities do not count: helicity 1 is not live.
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        assert!(
+            executor
+                .ensure_whole_plan_eligibility(&plan, &nontrivial, 4, &[true, false])
+                .unwrap()
+                .is_some()
+        );
+        // No live non-empty list (T2), a resolver without lane programs (T4), override.
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        assert!(
+            executor
+                .ensure_whole_plan_eligibility(&plan, &dispatch, 4, &[false, true])
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(executor.whole_plan_ineligible_reason(), Some("T2"));
+        let trivial = all_flow_dispatch_listing(&plan, false);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(false));
+        assert!(
+            executor
+                .prepare_whole_plan(&plan, &trivial, 4, &[true, true], 1, 8)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(executor.whole_plan_ineligible_reason(), Some("T4"));
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_whole_plan_enabled(false);
+        assert!(
+            executor
+                .prepare_whole_plan(&plan, &trivial, 4, &[true, true], 1, 8)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(executor.whole_plan_ineligible_reason(), Some("override"));
+    }
+
+    #[test]
+    fn whole_plan_rows_equal_every_build_family() {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let reference = build_family(&plan, &dispatch, 0).unwrap();
+        for helicity in 1..2 {
+            let family = build_family(&plan, &dispatch, helicity).unwrap();
+            assert_eq!(family.groups.len(), reference.groups.len());
+            for (left, right) in family.groups.iter().zip(&reference.groups) {
+                assert_eq!(left.stage, right.stage);
+                assert_eq!(left.role, right.role);
+                assert_eq!(left.direct_executor_id, right.direct_executor_id);
+                assert_eq!(left.rows, right.rows);
+            }
+            assert_eq!(family.unique_current_count, reference.unique_current_count);
+            assert_eq!(
+                family.unique_current_component_count,
+                reference.unique_current_component_count
+            );
+        }
+    }
+
+    fn point_input(point_count: usize) -> Vec<f64> {
+        (0..point_count * 4)
+            .map(|value| value as f64 + 0.5)
+            .collect()
+    }
+
+    #[test]
+    fn whole_plan_lanes_equal_per_helicity_families_bitwise() {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let lanes = [0u32, 1, 1, 0, 1];
+        let input = point_input(lanes.len());
+        let mut whole = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        whole.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        assert_eq!(
+            whole
+                .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], 5, 8)
+                .unwrap(),
+            Some(false)
+        );
+        let tile = whole
+            .execute_tile_lanes_unprofiled(&input, &lanes, 5)
+            .unwrap();
+        let batched = (
+            tile.destination_re(0).unwrap().to_vec(),
+            tile.destination_im(0).unwrap().to_vec(),
+        );
+        assert_eq!(whole.cache_census().active_resolved_helicity_id, None);
+        for helicity in 0..2u32 {
+            // Per-helicity family over the whole batch and as singletons.
+            let mut per = PersistedHelicityFamilyExecutorV1::new(probe_resolver(false));
+            per.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+            per.prepare(&plan, &dispatch, helicity, 4, 5).unwrap();
+            let tile = per.execute_tile_unprofiled(&input, 5).unwrap();
+            let all = tile.destination_re(0).unwrap().to_vec();
+            for (point, lane) in lanes.iter().enumerate() {
+                if *lane != helicity {
+                    continue;
+                }
+                assert_eq!(batched.0[point].to_bits(), all[point].to_bits());
+                let single = &input[point * 4..point * 4 + 4];
+                let tile = per.execute_tile_unprofiled(single, 1).unwrap();
+                assert_eq!(
+                    batched.0[point].to_bits(),
+                    tile.destination_re(0).unwrap()[0].to_bits()
+                );
+                assert_eq!(
+                    batched.1[point].to_bits(),
+                    tile.destination_im(0).unwrap()[0].to_bits()
+                );
+            }
+        }
+        // Uniform lanes are the same family and values.
+        for helicity in 0..2u32 {
+            let uniform = [helicity; 3];
+            assert_eq!(
+                whole
+                    .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], 3, 8)
+                    .unwrap(),
+                Some(true)
+            );
+            let tile = whole
+                .execute_tile_lanes_unprofiled(&input[..12], &uniform, 3)
+                .unwrap();
+            assert_eq!(
+                tile.destination_re(0).unwrap(),
+                &[f64::from(helicity) + 1.0; 3]
+            );
+        }
+    }
+
+    /// Small calls after a large one run on a small retained workspace (no page-wide
+    /// stride); alternating sizes swap workspaces without new allocations.
+    #[test]
+    fn whole_plan_small_calls_leave_an_oversized_workspace() {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        let input = point_input(64);
+        let lanes = (0..64).map(|point| point % 2).collect::<Vec<u32>>();
+        let run = |executor: &mut PersistedHelicityFamilyExecutorV1<_>, points: usize| {
+            executor
+                .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], points as u32, 64)
+                .unwrap()
+                .unwrap();
+            let tile = executor
+                .execute_tile_lanes_unprofiled(
+                    &input[..points * 4],
+                    &lanes[..points],
+                    points as u32,
+                )
+                .unwrap();
+            for (point, lane) in lanes[..points].iter().enumerate() {
+                assert_eq!(
+                    tile.destination_re(0).unwrap()[point],
+                    f64::from(*lane) + 1.0
+                );
+            }
+            tile.point_stride()
+        };
+        let big = run(&mut executor, 64);
+        let small = run(&mut executor, 4);
+        assert!(big >= 64 && small < 64, "strides {big} / {small}");
+        assert_eq!(executor.bind_counters().resizes, 1);
+        // 16 points still fit the 64-point tile (within 4x of their class).
+        assert_eq!(run(&mut executor, 16), big);
+        assert_eq!(run(&mut executor, 4), small);
+        assert_eq!(run(&mut executor, 64), big);
+        let counters = executor.bind_counters();
+        assert_eq!((counters.cold_whole_plan, counters.resizes), (1, 1));
+    }
+
+    fn fresh_probe_executor() -> PersistedHelicityFamilyExecutorV1<ProbeResolver> {
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        executor
+    }
+
+    type WholePlanCallTrace = (usize, u32, Vec<u64>, Vec<u64>);
+
+    fn run_whole_plan_call(
+        executor: &mut PersistedHelicityFamilyExecutorV1<ProbeResolver>,
+        point_count: usize,
+        maximum_capacity: u32,
+    ) -> WholePlanCallTrace {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let input = point_input(point_count);
+        let lanes = (0..point_count)
+            .map(|point| ((point * 7 + point_count) % 2) as u32)
+            .collect::<Vec<_>>();
+        executor
+            .prepare_whole_plan(
+                &plan,
+                &dispatch,
+                4,
+                &[true, true],
+                point_count as u32,
+                maximum_capacity,
+            )
+            .unwrap()
+            .unwrap();
+        let (address, stride, _) = executor.active_workspace_identity().unwrap();
+        let tile = executor
+            .execute_tile_lanes_unprofiled(&input, &lanes, point_count as u32)
+            .unwrap();
+        let bits = |values: &[f64]| values.iter().map(|value| value.to_bits()).collect();
+        (
+            address,
+            stride,
+            bits(&tile.destination_re(0).unwrap()[..point_count]),
+            bits(&tile.destination_im(0).unwrap()[..point_count]),
+        )
+    }
+
+    /// A call's workspace identity and values do not depend on the calls before it:
+    /// after warm-up every tiled call runs on one workspace, with no invalidation.
+    #[test]
+    fn whole_plan_call_sequence_does_not_change_workspace_or_values() {
+        let sequences: [&[usize]; 4] = [
+            &[1, 2, 5, 2, 1, 3, 4],
+            &[3, 2, 5, 3, 1],
+            &[8, 1, 2, 7, 1, 6],
+            &[2, 1, 2, 1, 8, 4],
+        ];
+        let alone =
+            |point_count: usize| run_whole_plan_call(&mut fresh_probe_executor(), point_count, 8);
+        for sequence in sequences {
+            let mut executor = fresh_probe_executor();
+            let mut tiled = None;
+            let mut warm = None;
+            for pass in 0..3 {
+                for &point_count in sequence {
+                    let (address, stride, re, im) =
+                        run_whole_plan_call(&mut executor, point_count, 8);
+                    let reference = alone(point_count);
+                    assert_eq!(
+                        (stride, &re, &im),
+                        (reference.1, &reference.2, &reference.3)
+                    );
+                    if point_count > 1 {
+                        assert_eq!(stride, 8, "every tiled call keeps the aligned stride");
+                        assert_eq!(*tiled.get_or_insert(address), address, "{sequence:?}");
+                    } else {
+                        assert_eq!(stride, 1);
+                    }
+                }
+                let (_, _, retained) = executor.active_workspace_identity().unwrap();
+                assert!(
+                    retained <= 2,
+                    "packed + one tiled workspace, got {retained}"
+                );
+                let state = (
+                    executor.bind_counters().resizes,
+                    executor.resolver().invalidations.get(),
+                );
+                assert_eq!(state.1, 0, "no workspace was dropped: {sequence:?}");
+                if pass > 0 {
+                    assert_eq!(Some(state), warm, "steady state is reached after one pass");
+                }
+                warm = Some(state);
+            }
+        }
+    }
+
+    /// Workspace creation invalidates exposed row tables only when it drops an
+    /// alternate (an address a later workspace may reuse).
+    #[test]
+    fn whole_plan_resize_invalidates_only_when_a_workspace_is_dropped() {
+        let mut executor = fresh_probe_executor();
+        for (point_count, retained, invalidations) in [
+            (1usize, 1usize, 0u32),
+            (2, 2, 0),
+            (16, 3, 0),
+            (64, 3, 1),
+            (1, 3, 2),
+            (16, 3, 2),
+        ] {
+            let (_, _, re, im) = run_whole_plan_call(&mut executor, point_count, 64);
+            let (_, _, alone_re, alone_im) =
+                run_whole_plan_call(&mut fresh_probe_executor(), point_count, 64);
+            assert_eq!((re, im), (alone_re, alone_im));
+            assert_eq!(executor.active_workspace_identity().unwrap().2, retained);
+            assert_eq!(
+                executor.resolver().invalidations.get(),
+                invalidations,
+                "after a {point_count}-point call"
+            );
+        }
+        assert_eq!(executor.bind_counters().resizes, 4);
+    }
+
+    #[test]
+    fn whole_plan_binds_once_across_helicities() {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        let input = point_input(8);
+        let mut strides = Vec::new();
+        for (point_count, lanes) in [
+            (1usize, &[1u32][..]),
+            (4, &[0, 1, 0, 1][..]),
+            (1, &[0][..]),
+            (3, &[1, 1, 0][..]),
+            (8, &[0, 0, 1, 1, 0, 1, 0, 1][..]),
+            (1, &[1][..]),
+        ] {
+            executor
+                .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], point_count as u32, 8)
+                .unwrap()
+                .unwrap();
+            let tile = executor
+                .execute_tile_lanes_unprofiled(&input[..point_count * 4], lanes, point_count as u32)
+                .unwrap();
+            for (point, lane) in lanes.iter().enumerate() {
+                assert_eq!(
+                    tile.destination_re(0).unwrap()[point],
+                    f64::from(*lane) + 1.0
+                );
+            }
+            strides.push(tile.point_stride());
+        }
+        // One cold bind; one-point tiles stay packed after larger ones.
+        let counters = executor.bind_counters();
+        assert_eq!(counters.cold_whole_plan, 1);
+        assert_eq!(counters.cold_per_helicity, 0);
+        assert_eq!(counters.warm_hits, 5);
+        assert_eq!(executor.resolver().lane_bindings.get(), 1);
+        assert_eq!(executor.resolver().source_bindings.get(), 0);
+        assert_eq!(strides[0], 1);
+        assert_eq!(strides[2], 1);
+        assert_eq!(strides[5], 1);
+        assert!(strides[1] >= 4 && strides[4] >= 8);
+        // Sub-stride classes share the aligned tile: 1 (packed), then 8 only.
+        assert_eq!(counters.resizes, 1);
+        assert!(executor.workspace_bytes() > 0);
+        // A per-helicity prepare replaces the whole-plan family (cold), and back.
+        assert!(!executor.prepare(&plan, &dispatch, 0, 4, 1).unwrap());
+        assert_eq!(executor.cache_census().active_resolved_helicity_id, Some(0));
+        assert_eq!(
+            executor
+                .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], 1, 8)
+                .unwrap(),
+            Some(false)
+        );
+        assert!(
+            executor.execute_tile_unprofiled(&input[..4], 1).is_err(),
+            "a whole-plan family refuses the per-helicity route"
+        );
     }
 }

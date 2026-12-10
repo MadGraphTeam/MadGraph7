@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import cached_property
 from itertools import pairwise
 
 from ..color.plan import GenericColorPlan, LCColorSector
@@ -158,6 +159,81 @@ def _singlet_contact_partial_groups(basis_keys: Iterable[str]) -> frozenset[int]
     return None
 
 
+def _is_fundamental_colored_fermion(model: Model, particle_id: int) -> bool:
+    representation = _known_color_representation(model, particle_id)
+    return (
+        representation is not None
+        and abs(representation) == 3
+        and _known_fermion_statistics(model, particle_id) is True
+    )
+
+
+def _is_fundamental_line_auxiliary(model: Model, particle_id: int) -> bool:
+    try:
+        auxiliary_kind = model.auxiliary_kind(particle_id)
+    except (KeyError, NotImplementedError, TypeError, ValueError):
+        return False
+    return auxiliary_kind == U1_SUBTRACTION_AUXILIARY_KIND
+
+
+def _fundamental_line_auxiliary_ids(model: Model) -> frozenset[int]:
+    """Identify proven unphysical singlet currents attached to fundamental lines."""
+
+    auxiliary_ids: set[int] = set()
+    for vertex in model.vertices:
+        for index, particle_id in enumerate(vertex.particles):
+            if not _is_fundamental_line_auxiliary(model, particle_id):
+                continue
+            other_particles = vertex.particles[:index] + vertex.particles[index + 1 :]
+            if all(
+                _is_fundamental_colored_fermion(model, other_particle)
+                for other_particle in other_particles
+            ):
+                auxiliary_ids.add(particle_id)
+    return frozenset(auxiliary_ids)
+
+
+def _singlet_contact_auxiliary_ids(
+    model: Model,
+) -> tuple[frozenset[int], frozenset[int]]:
+    """Colour-singlet contact auxiliaries of four-point vertices, and those
+    of larger contacts, which share a model vertex with another one."""
+
+    auxiliary_ids: set[int] = set()
+    for vertex in model.vertices:
+        for particle_id in vertex.particles:
+            try:
+                auxiliary_kind = model.auxiliary_kind(particle_id)
+            except (KeyError, NotImplementedError, TypeError, ValueError):
+                continue
+            if (
+                auxiliary_kind is not None
+                and auxiliary_kind.startswith(_CONTACT_AUXILIARY_PREFIX)
+                and _known_color_representation(model, particle_id) == 1
+            ):
+                auxiliary_ids.add(particle_id)
+    nested = {
+        particle_id
+        for vertex in model.vertices
+        if sum(particle in auxiliary_ids for particle in vertex.particles) > 1
+        for particle_id in vertex.particles
+        if particle_id in auxiliary_ids
+    }
+    return frozenset(auxiliary_ids - nested), frozenset(nested)
+
+
+def color_model_auxiliaries(
+    model: Model,
+) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
+    """The fundamental-line, singlet-contact and nested singlet-contact
+    auxiliary ids a ``ColorEngine`` uses: they read the model alone."""
+
+    return (
+        _fundamental_line_auxiliary_ids(model),
+        *_singlet_contact_auxiliary_ids(model),
+    )
+
+
 class ColorEngine:
     """Local colour-flow engine used by the process-generic recursion."""
 
@@ -170,8 +246,11 @@ class ColorEngine:
         cache_shared_lc_orderings: bool = False,
         loop_blocks: bool = False,
         singlet_cycles: bool = False,
+        model_auxiliaries: tuple[frozenset[int], frozenset[int], frozenset[int]]
+        | None = None,
     ) -> None:
         """``loop_blocks`` selects loop-request block currents.
+        ``model_auxiliaries``: ``color_model_auxiliaries(model)``, when shared.
 
         Loop blocks are sector-independent U(N) colour-flow currents: their
         words are every valid string concatenation over the leg subset
@@ -239,13 +318,15 @@ class ColorEngine:
             for label, representation in self._color_rep_by_label.items()
             if representation == -3
         )
-        self._fundamental_line_auxiliary_ids = (
-            self._find_fundamental_line_auxiliary_ids()
-        )
         (
+            self._fundamental_line_auxiliary_ids,
             self._singlet_contact_auxiliary_ids,
             self._nested_singlet_contact_auxiliary_ids,
-        ) = self._find_singlet_contact_auxiliary_ids()
+        ) = (
+            color_model_auxiliaries(model)
+            if model_auxiliaries is None
+            else model_auxiliaries
+        )
         self._distinguished_line_by_sector: dict[int, int | None] = {}
         self._fundamental_fermion_pair_count = (
             self._external_fundamental_fermion_pair_count()
@@ -259,62 +340,8 @@ class ColorEngine:
         self._shared_lc_proposed_labels_cache: (
             dict[tuple[tuple[int, ...], bool], tuple[int, ...] | None] | None
         ) = {} if cache_shared_lc_orderings else None
-        color_plan_matches_model = self._color_plan_matches_model_roles()
-        all_external_massless_adjoint_vectors = (
-            self._all_external_massless_adjoint_vectors()
-        )
-        try:
-            shared_single_trace_color_basis = (
-                self.model.shared_single_trace_color_basis_is_proven(color_plan.process)
-            )
-        except (KeyError, NotImplementedError, TypeError, ValueError):
-            shared_single_trace_color_basis = False
-        self._shared_single_trace = bool(
-            color_plan.color_accuracy in {"nlc", "full"}
-            and bool(color_plan.sectors)
-            and color_plan_matches_model
-            and all_external_massless_adjoint_vectors
-            and shared_single_trace_color_basis
-            and all(sector.kind == "single-trace" for sector in color_plan.sectors)
-        )
-        self._shared_single_trace_words = tuple(
-            word for sector in color_plan.sectors for word in (sector.color_words or ())
-        )
-        self._shared_single_trace_word_set = frozenset(self._shared_single_trace_words)
-        self._shared_single_trace_segments = frozenset(
-            tuple(word[start:stop])
-            for word in self._shared_single_trace_words
-            for start in range(len(word))
-            for stop in range(start + 1, len(word) + 1)
-        )
-        closure_sector_ids_by_word: dict[tuple[int, ...], set[int]] = {}
-        for sector in color_plan.sectors:
-            for word in sector.admissible_traversal_words:
-                closure_sector_ids_by_word.setdefault(tuple(word), set()).add(
-                    int(sector.id)
-                )
-        self._shared_single_trace_closure_sector_ids_by_word = {
-            word: tuple(sorted(sector_ids))
-            for word, sector_ids in closure_sector_ids_by_word.items()
-        }
-        self._shared_lc_orderings = (
-            (
-                color_plan.color_accuracy == "lc"
-                or (
-                    color_plan.color_accuracy in {"nlc", "full"}
-                    and self._fundamental_fermion_pair_count == 1
-                )
-            )
-            and bool(color_plan.sectors)
-            and bool(self._shared_lc_coloured_labels)
-            and color_plan_matches_model
-            # Closed gluon traces beside open lines, and lines that a colour
-            # singlet closes into a cycle, are built per sector.
-            and not any(
-                sector.kind == "lines-and-traces" for sector in color_plan.sectors
-            )
-            and not self._singlet_cycles
-        )
+        # ``_shared_single_trace`` and ``_shared_lc_orderings`` are evaluated
+        # on first use (``_init_loop_blocks`` sets both).
         if self._loop_blocks:
             self._init_loop_blocks(shared_lc_all_ordering_symmetry)
         self._shared_lc_all_ordering_symmetry = bool(
@@ -324,14 +351,105 @@ class ColorEngine:
         )
         all_adjoint_process_symmetry = bool(
             self._shared_lc_all_ordering_symmetry
-            and all_external_massless_adjoint_vectors
+            and self._external_massless_adjoint_vectors
         )
         self._shared_lc_fixed_sink_label = (
             max(self._shared_lc_coloured_labels)
             if all_adjoint_process_symmetry and self._shared_lc_coloured_labels
             else None
         )
-        self._shared_lc_words_by_sector = tuple(
+
+    @cached_property
+    def _color_plan_matches_model(self) -> bool:
+        return self._color_plan_matches_model_roles()
+
+    @cached_property
+    def _external_massless_adjoint_vectors(self) -> bool:
+        return self._all_external_massless_adjoint_vectors()
+
+    @cached_property
+    def _shared_single_trace(self) -> bool:
+        color_plan = self.color_plan
+        if not (
+            color_plan.color_accuracy in {"nlc", "full"}
+            and bool(color_plan.sectors)
+            and all(sector.kind == "single-trace" for sector in color_plan.sectors)
+            and self._color_plan_matches_model
+            and self._external_massless_adjoint_vectors
+        ):
+            return False
+        try:
+            return bool(
+                self.model.shared_single_trace_color_basis_is_proven(color_plan.process)
+            )
+        except (KeyError, NotImplementedError, TypeError, ValueError):
+            return False
+
+    @cached_property
+    def _shared_lc_orderings(self) -> bool:
+        color_plan = self.color_plan
+        return (
+            (
+                color_plan.color_accuracy == "lc"
+                or (
+                    color_plan.color_accuracy in {"nlc", "full"}
+                    and self._fundamental_fermion_pair_count == 1
+                )
+            )
+            and bool(color_plan.sectors)
+            and bool(self._shared_lc_coloured_labels)
+            # Closed gluon traces beside open lines, and lines that a colour
+            # singlet closes into a cycle, are built per sector.
+            and not any(
+                sector.kind == "lines-and-traces" for sector in color_plan.sectors
+            )
+            and not self._singlet_cycles
+            and self._color_plan_matches_model
+        )
+
+    # The word tables below read only the plan and the flags above; they
+    # are built on first use (the closure-order sweep reads none of them).
+    @cached_property
+    def _shared_single_trace_words(self) -> tuple[tuple[int, ...], ...]:
+        return tuple(
+            word
+            for sector in self.color_plan.sectors
+            for word in (sector.color_words or ())
+        )
+
+    @cached_property
+    def _shared_single_trace_word_set(self) -> frozenset[tuple[int, ...]]:
+        return frozenset(self._shared_single_trace_words)
+
+    @cached_property
+    def _shared_single_trace_segments(self) -> frozenset[tuple[int, ...]]:
+        return frozenset(
+            tuple(word[start:stop])
+            for word in self._shared_single_trace_words
+            for start in range(len(word))
+            for stop in range(start + 1, len(word) + 1)
+        )
+
+    @cached_property
+    def _shared_single_trace_closure_sector_ids_by_word(
+        self,
+    ) -> dict[tuple[int, ...], tuple[int, ...]]:
+        closure_sector_ids_by_word: dict[tuple[int, ...], set[int]] = {}
+        for sector in self.color_plan.sectors:
+            for word in sector.admissible_traversal_words:
+                closure_sector_ids_by_word.setdefault(tuple(word), set()).add(
+                    int(sector.id)
+                )
+        return {
+            word: tuple(sorted(sector_ids))
+            for word, sector_ids in closure_sector_ids_by_word.items()
+        }
+
+    @cached_property
+    def _shared_lc_words_by_sector(
+        self,
+    ) -> tuple[tuple[LCColorSector, tuple[tuple[int, ...], ...]], ...]:
+        return tuple(
             (
                 sector,
                 tuple(
@@ -342,57 +460,75 @@ class ColorEngine:
                     for word in _sector_intermediate_order_words(
                         sector,
                         include_compatible_traversals=self._shared_lc_orderings,
-                        process=color_plan.process,
+                        process=self.color_plan.process,
                     )
                 ),
             )
-            for sector in color_plan.sectors
+            for sector in self.color_plan.sectors
         )
-        self._shared_lc_sector_ids_by_word: dict[tuple[int, ...], tuple[int, ...]] = {}
-        self._shared_lc_sector_ids_by_segment: dict[
-            tuple[int, ...], tuple[int, ...]
-        ] = {}
-        if self._shared_lc_orderings and not self._loop_blocks:
-            sector_ids_by_word: dict[tuple[int, ...], list[int]] = {}
-            sector_ids_by_segment: dict[tuple[int, ...], set[int]] = {}
-            segments: set[tuple[int, ...]] = set()
-            for sector in color_plan.sectors:
-                for word in _sector_intermediate_order_words(
-                    sector,
-                    process=color_plan.process,
-                ):
-                    normalized_word = _lc_word_with_sink_last(
-                        word,
-                        self._shared_lc_fixed_sink_label,
-                    )
-                    sector_ids_by_word.setdefault(normalized_word, []).append(
-                        int(sector.id)
-                    )
-                for word in _sector_intermediate_order_words(
-                    sector,
-                    process=color_plan.process,
-                ):
-                    normalized_word = _lc_word_with_sink_last(
-                        word,
-                        self._shared_lc_fixed_sink_label,
-                    )
-                    for start in range(len(normalized_word)):
-                        for stop in range(start + 1, len(normalized_word) + 1):
-                            segment = tuple(normalized_word[start:stop])
-                            segments.add(segment)
-                            sector_ids_by_segment.setdefault(segment, set()).add(
-                                int(sector.id)
-                            )
-            self._shared_lc_sector_ids_by_word = {
-                word: tuple(ids) for word, ids in sector_ids_by_word.items()
-            }
-            self._shared_lc_sector_ids_by_segment = {
+
+    @cached_property
+    def _shared_lc_word_tables(
+        self,
+    ) -> tuple[
+        dict[tuple[int, ...], tuple[int, ...]],
+        dict[tuple[int, ...], tuple[int, ...]],
+        frozenset[tuple[int, ...]],
+    ]:
+        if not (self._shared_lc_orderings and not self._loop_blocks):
+            return {}, {}, frozenset()
+        sector_ids_by_word: dict[tuple[int, ...], list[int]] = {}
+        sector_ids_by_segment: dict[tuple[int, ...], set[int]] = {}
+        segments: set[tuple[int, ...]] = set()
+        for sector in self.color_plan.sectors:
+            for word in _sector_intermediate_order_words(
+                sector,
+                process=self.color_plan.process,
+            ):
+                normalized_word = _lc_word_with_sink_last(
+                    word,
+                    self._shared_lc_fixed_sink_label,
+                )
+                sector_ids_by_word.setdefault(normalized_word, []).append(
+                    int(sector.id)
+                )
+            for word in _sector_intermediate_order_words(
+                sector,
+                process=self.color_plan.process,
+            ):
+                normalized_word = _lc_word_with_sink_last(
+                    word,
+                    self._shared_lc_fixed_sink_label,
+                )
+                for start in range(len(normalized_word)):
+                    for stop in range(start + 1, len(normalized_word) + 1):
+                        segment = tuple(normalized_word[start:stop])
+                        segments.add(segment)
+                        sector_ids_by_segment.setdefault(segment, set()).add(
+                            int(sector.id)
+                        )
+        return (
+            {word: tuple(ids) for word, ids in sector_ids_by_word.items()},
+            {
                 segment: tuple(sorted(ids))
                 for segment, ids in sector_ids_by_segment.items()
-            }
-            self._shared_lc_segments = frozenset(segments)
-        else:
-            self._shared_lc_segments = frozenset()
+            },
+            frozenset(segments),
+        )
+
+    @property
+    def _shared_lc_sector_ids_by_word(self) -> dict[tuple[int, ...], tuple[int, ...]]:
+        return self._shared_lc_word_tables[0]
+
+    @property
+    def _shared_lc_sector_ids_by_segment(
+        self,
+    ) -> dict[tuple[int, ...], tuple[int, ...]]:
+        return self._shared_lc_word_tables[1]
+
+    @property
+    def _shared_lc_segments(self) -> frozenset[tuple[int, ...]]:
+        return self._shared_lc_word_tables[2]
 
     def _init_loop_blocks(self, shared_lc_all_ordering_symmetry: bool) -> None:
         if shared_lc_all_ordering_symmetry:
@@ -661,65 +797,7 @@ class ColorEngine:
         return True
 
     def _is_fundamental_colored_fermion(self, particle_id: int) -> bool:
-        representation = _known_color_representation(self.model, particle_id)
-        return (
-            representation is not None
-            and abs(representation) == 3
-            and _known_fermion_statistics(self.model, particle_id) is True
-        )
-
-    def _is_fundamental_line_auxiliary(self, particle_id: int) -> bool:
-        try:
-            auxiliary_kind = self.model.auxiliary_kind(particle_id)
-        except (KeyError, NotImplementedError, TypeError, ValueError):
-            return False
-        return auxiliary_kind == U1_SUBTRACTION_AUXILIARY_KIND
-
-    def _find_fundamental_line_auxiliary_ids(self) -> frozenset[int]:
-        """Identify proven unphysical singlet currents attached to fundamental lines."""
-
-        auxiliary_ids: set[int] = set()
-        for vertex in self.model.vertices:
-            for index, particle_id in enumerate(vertex.particles):
-                if not self._is_fundamental_line_auxiliary(particle_id):
-                    continue
-                other_particles = (
-                    vertex.particles[:index] + vertex.particles[index + 1 :]
-                )
-                if all(
-                    self._is_fundamental_colored_fermion(other_particle)
-                    for other_particle in other_particles
-                ):
-                    auxiliary_ids.add(particle_id)
-        return frozenset(auxiliary_ids)
-
-    def _find_singlet_contact_auxiliary_ids(
-        self,
-    ) -> tuple[frozenset[int], frozenset[int]]:
-        """Colour-singlet contact auxiliaries of four-point vertices, and those
-        of larger contacts, which share a model vertex with another one."""
-
-        auxiliary_ids: set[int] = set()
-        for vertex in self.model.vertices:
-            for particle_id in vertex.particles:
-                try:
-                    auxiliary_kind = self.model.auxiliary_kind(particle_id)
-                except (KeyError, NotImplementedError, TypeError, ValueError):
-                    continue
-                if (
-                    auxiliary_kind is not None
-                    and auxiliary_kind.startswith(_CONTACT_AUXILIARY_PREFIX)
-                    and _known_color_representation(self.model, particle_id) == 1
-                ):
-                    auxiliary_ids.add(particle_id)
-        nested = {
-            particle_id
-            for vertex in self.model.vertices
-            if sum(particle in auxiliary_ids for particle in vertex.particles) > 1
-            for particle_id in vertex.particles
-            if particle_id in auxiliary_ids
-        }
-        return frozenset(auxiliary_ids - nested), frozenset(nested)
+        return _is_fundamental_colored_fermion(self.model, particle_id)
 
     def _external_fundamental_fermion_pair_count(self) -> int:
         fundamental_count = 0
@@ -1747,6 +1825,16 @@ class ColorEngine:
                 return True
         self._vertex_has_colour_cache[key] = False
         return False
+
+    def vertex_allowed_key(self) -> tuple[object, ...]:
+        """Every input of ``vertex_allowed`` besides the model and the vertex:
+        engines of one model with equal keys admit the same vertices."""
+
+        return (
+            self._loop_blocks,
+            self._fundamental_fermion_pair_count >= 2,
+            self._fundamental_line_auxiliary_ids,
+        )
 
     def vertex_allowed(self, vertex: Vertex) -> bool:
         contains_fundamental_auxiliary = any(

@@ -272,6 +272,12 @@ Python's text ([Evaluating matrix elements](runtime-and-selectors.md)): status
 an exception in C++, `ierr` in Fortran, `RusticolErrorKind::ModelParameter`
 in Rust.
 
+Momenta must be physical: every native entry point refuses a point with an
+energy that is not finite and positive, before writing any output (a massless
+quark fed a negated momentum would be the crossed state, not zero). The
+higher-precision entry points read the sign of each decimal energy at its own
+precision.
+
 ## Spin and color correlations
 
 An artifact generated with correlations serves them natively in binary64,

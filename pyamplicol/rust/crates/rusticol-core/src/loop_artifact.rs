@@ -995,6 +995,7 @@ mod stored_member_tests {
                 factor_denominator: if numerator == 1 { 1 } else { 2 },
                 conjugated,
                 external_particles: vec![],
+                flavour_union_patterns: None,
                 basis: basis.map(str::to_owned),
             };
         assert!(

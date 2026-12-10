@@ -23,11 +23,12 @@ use serde_json::json;
 /// The versioned, self-contained result of [`NativeRuntime::export_recurrence`].
 #[derive(Clone, Debug, Serialize)]
 pub struct RecurrenceExport {
+    /// The layout only; what a reader must implement is `required_features`.
     pub schema_version: u32,
     pub rusticol_version: String,
     pub artifact_id: String,
-    /// This schema describes the tiled f64 path, including its explicit FMAs.
-    pub execution_semantics: String,
+    /// Sorted features the programs use; a reader refuses any it does not know.
+    pub required_features: Vec<String>,
     pub parameters: Vec<RecurrenceExportParameter>,
     pub programs: Vec<RecurrenceExportProgram>,
     pub kernels: Vec<RecurrenceExportKernel>,
@@ -106,6 +107,18 @@ pub struct RecurrenceExportReduction {
     /// Union execution skips replay entirely, rather than multiplying by one.
     pub apply_amplitude_scale: bool,
     pub weight: f64,
+    /// Pattern-resolved templates (schema 3): square the signed sum of these
+    /// scaled amplitudes instead of `amplitude` alone, which is the first term.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_terms: Option<Vec<RecurrenceExportPatternTerm>>,
+}
+
+/// One amplitude of a pattern-resolved reduction; its sign is the program's
+/// `pattern_signs[pattern]`.
+#[derive(Clone, Debug, Serialize)]
+pub struct RecurrenceExportPatternTerm {
+    pub amplitude: u32,
+    pub pattern: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -146,12 +159,26 @@ pub struct RecurrenceExportProgram {
     /// Do not precompute their ratio: its rounding can differ.
     pub group_factor: NativeRationalFactor,
     pub alpha_s: Option<RecurrenceExportAlphaS>,
+    /// Pattern-resolved templates (schema 3): the selected flavour-union
+    /// member's sign per template pattern, +1, -1 or 0 (unselected).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern_signs: Option<Vec<i32>>,
 }
 
-/// The arithmetic contract of every exported program. The golden vectors of
-/// `recurrence_export_golden.rs` pin its bits: a change to the exported
-/// arithmetic must bump this string and regenerate them.
-pub(crate) const EXECUTION_SEMANTICS: &str = "rusticol-batched-f64-v1";
+/// The export layout (`required_features`, optional pattern fields).
+pub(crate) const SCHEMA_VERSION: u32 = 3;
+
+/// Base arithmetic contract of every export: the tiled f64 path with its explicit FMAs.
+pub(crate) const BATCHED_F64_FEATURE: &str = "batched-f64.v1";
+/// A Weyl source whose stored helicity disagrees with chirality * sgn(E) (a
+/// crossed slot) is that crossed state; without this feature it would be zero.
+pub(crate) const WEYL_ENERGY_SIGN_HELICITY_FEATURE: &str = "weyl-energy-sign-helicity.v1";
+/// `pattern_signs` and `pattern_terms` of flavour-union templates and members.
+pub(crate) const PATTERN_RESOLVED_UNIONS_FEATURE: &str = "pattern-resolved-unions.v1";
+/// Crossed flavour-union members exported through their template.
+pub(crate) const CROSSED_MEMBERS_FEATURE: &str = "crossed-members.v1";
+/// Prefix of the feature of a named vertex or propagator, before its full template name.
+pub(crate) const INTRINSIC_FEATURE_PREFIX: &str = "intrinsic:";
 
 struct ExportContext {
     artifact: VerifiedArtifact,
@@ -243,6 +270,13 @@ impl NativeRuntime {
         let (re, im) = lane.scheduler.factors_mut();
         let factors = split_values(re, im);
         let plan = lane.scheduler.plan();
+        // Pattern-resolved templates sum signed pattern amplitudes before squaring.
+        let pattern_signs = lane
+            .pattern_signs()
+            .map(|signs| signs.iter().map(|sign| *sign as i32).collect::<Vec<_>>());
+        let destination_patterns = pattern_signs
+            .is_some()
+            .then(|| plan.destination_patterns().destination_patterns.as_slice());
         let executors = export_executors(&context.executors.descriptors, &scales)?;
         let alpha_s_parameter =
             resolve_alpha_s_parameter(context.alpha_s_parameter.as_deref(), &parameters);
@@ -296,6 +330,7 @@ impl NativeRuntime {
                 runs: Vec::new(),
                 group_factor,
                 alpha_s: alpha_s.clone(),
+                pattern_signs: pattern_signs.clone(),
             };
             match &lane.selectors {
                 RecurrenceNativeSelectors::TopologyReplay {
@@ -331,11 +366,35 @@ impl NativeRuntime {
                         let mut reduction = Vec::new();
                         let (re, im) = selector.amplitude_scale();
                         let amplitude_scale = ExportComplex { re, im };
-                        for destination in
-                            plan.amplitude_destinations().iter().filter(|destination| {
+                        let destinations = plan
+                            .amplitude_destinations()
+                            .iter()
+                            .filter(|destination| {
                                 destination.target_sector_id == selector.representative_flow_id()
                             })
-                        {
+                            .collect::<Vec<_>>();
+                        // Pattern-resolved: consecutive destinations of one helicity form a
+                        // group, as in the runtime's pattern sum; otherwise one per group.
+                        let mut groups = Vec::new();
+                        for (index, destination) in destinations.iter().enumerate() {
+                            let joins = destination_patterns.is_some()
+                                && index > 0
+                                && destinations[index - 1].target_helicity_id_or_sentinel
+                                    == destination.target_helicity_id_or_sentinel;
+                            if joins {
+                                let group: &mut Vec<_> = groups.last_mut().expect("open group");
+                                group.push(*destination);
+                            } else {
+                                groups.push(vec![*destination]);
+                            }
+                        }
+                        for group in groups {
+                            let destination = group[0];
+                            let pattern_terms = destination_patterns
+                                .map(|patterns| {
+                                    export_pattern_terms(&group, patterns, selector.pattern_map())
+                                })
+                                .transpose()?;
                             let direct_id = destination.target_helicity_id_or_sentinel as usize;
                             let mapped =
                                 *selector.helicity_map().get(direct_id).ok_or_else(|| {
@@ -370,6 +429,7 @@ impl NativeRuntime {
                                     amplitude_scale,
                                     apply_amplitude_scale: true,
                                     weight,
+                                    pattern_terms: pattern_terms.clone(),
                                 });
                             }
                         }
@@ -383,6 +443,11 @@ impl NativeRuntime {
                     helicity_selectors_by_physics,
                     destination_by_public_flow,
                 } => {
+                    if pattern_signs.is_some() {
+                        return Err(RusticolError::compatibility(
+                            "recurrence export of pattern-resolved templates requires topology replay",
+                        ));
+                    }
                     program.momentum_forms = export_momentum_forms(plan, None)?;
                     let mut source_rows = Vec::new();
                     if runtime_physics.color_is_computed(colour_index) {
@@ -433,6 +498,7 @@ impl NativeRuntime {
                                     amplitude_scale: ExportComplex::ONE,
                                     apply_amplitude_scale: false,
                                     weight,
+                                    pattern_terms: None,
                                 }],
                             });
                         }
@@ -472,10 +538,10 @@ impl NativeRuntime {
             }
         }
         let export = RecurrenceExport {
-            schema_version: 2,
+            schema_version: SCHEMA_VERSION,
             rusticol_version: crate::package_version().to_owned(),
             artifact_id: self.artifact_id.clone(),
-            execution_semantics: EXECUTION_SEMANTICS.to_owned(),
+            required_features: required_features(&programs, false),
             parameters,
             programs,
             kernels: kernels.into_values().collect(),
@@ -504,6 +570,213 @@ impl NativeRuntime {
         serde_json::to_string(&self.export_recurrence(colours)?).map_err(|error| {
             RusticolError::serialization(format!("could not serialize recurrence export: {error}"))
         })
+    }
+
+    /// Export the crossed flavour-union member `member` of this loaded template:
+    /// the template's programs at `q[r] = sigma_r * p_member[pi_r]`, with the
+    /// member's identity, legs, crossing, rho-relabelled helicity labels (template
+    /// order), own flow ids, pattern signs and factor. Crossed members cannot be
+    /// loaded on their own; `colours` are the member's flow ids.
+    pub fn export_recurrence_crossed_member(
+        &mut self,
+        member: &str,
+        colours: Option<&[String]>,
+    ) -> RusticolResult<RecurrenceExport> {
+        if self.process_group.is_some() || self.input_crossing_map.is_some() {
+            return Err(RusticolError::compatibility(format!(
+                "a crossed flavour-union member is exported from its template loaded \
+                 by its own id, not from {:?}",
+                self.process_key
+            )));
+        }
+        let assignments = self.flavour_union_assignments().ok_or_else(|| {
+            RusticolError::compatibility(format!(
+                "{:?} is not a pattern-resolved flavour-union template",
+                self.process_key
+            ))
+        })?;
+        let index = assignments
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, assignment)| {
+                assignment.relabelled.is_none() && assignment.process_id == member
+            })
+            .map(|(index, _)| index)
+            .ok_or_else(|| {
+                RusticolError::selector(format!(
+                    "{member:?} is not a flavour-union member of template {:?}",
+                    self.process_key
+                ))
+            })?;
+        let assignment = assignments[index].clone();
+        if assignment.crossing == 0 {
+            return Err(RusticolError::compatibility(format!(
+                "flavour-union member {member:?} is not crossed: export it by loading it"
+            )));
+        }
+        let crossing = self
+            .flavour_union_crossing(index)
+            .cloned()
+            .ok_or_else(|| RusticolError::internal("assignment crossing left the table"))?;
+        let physics = self.physics_v1.get()?.clone();
+        let count = physics.external_particles.len();
+        let names = assignment
+            .expression
+            .split_whitespace()
+            .filter(|token| *token != ">")
+            .collect::<Vec<_>>();
+        if assignment.permutation.len() != count
+            || assignment.pdgs.len() != count
+            || names.len() != count
+            || crossing.momentum_signs.len() != count
+            || crossing.helicity_signs.len() != count
+        {
+            return Err(RusticolError::integrity(format!(
+                "crossed member {member:?} does not have one leg per template slot"
+            )));
+        }
+        let initial_count = physics
+            .external_particles
+            .iter()
+            .take_while(|particle| particle.role == crate::ParticleRole::Initial)
+            .count();
+        // Template flow id -> member flow id: word labels through pi, as member loads.
+        let mut flow_ids = Vec::with_capacity(physics.color_components.len());
+        for colour in &physics.color_components {
+            let PhysicsColorComponentV1::LcFlow(flow) = colour else {
+                return Err(RusticolError::compatibility(
+                    "recurrence export requires LC colour flows",
+                ));
+            };
+            let relabel = |word: &[usize]| {
+                word.iter()
+                    .map(|label| {
+                        label
+                            .checked_sub(1)
+                            .and_then(|slot| assignment.permutation.get(slot))
+                            .map(|leg| leg + 1)
+                            .ok_or_else(|| {
+                                RusticolError::artifact(
+                                    "LC color-flow label is not a template slot",
+                                )
+                            })
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()
+            };
+            // A lines-and-traces flow keeps its open line and re-anchors each trace.
+            let member_id = match split_line_trace_color_id(&flow.id)? {
+                Some((open, traces)) => line_trace_color_id(
+                    &relabel(&open)?,
+                    &canonical_closed_traces(
+                        traces
+                            .iter()
+                            .map(|trace| relabel(trace))
+                            .collect::<RusticolResult<Vec<_>>>()?,
+                    ),
+                ),
+                None => canonical_color_id(&relabel(&flow.word)?),
+            };
+            flow_ids.push((flow.id.clone(), member_id));
+        }
+        let template_colours = colours
+            .map(|requested| {
+                requested
+                    .iter()
+                    .map(|id| {
+                        flow_ids
+                            .iter()
+                            .find(|(_, own)| own == id)
+                            .map(|(template, _)| template.clone())
+                            .ok_or_else(|| {
+                                let available = flow_ids
+                                    .iter()
+                                    .map(|(_, own)| own.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                RusticolError::selector(format!(
+                                    "unknown recurrence export colour {id:?} for process \
+                                     {member:?} ({}); colour-flow IDs are per process, this \
+                                     process has: {available}",
+                                    assignment.expression
+                                ))
+                            })
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()
+            })
+            .transpose()?;
+        let mut export = self.export_recurrence(template_colours.as_deref())?;
+        let caller_legs = (0..count)
+            .map(|leg| RecurrenceExportLeg {
+                pdg: assignment.pdgs[leg],
+                name: names[leg].to_owned(),
+                role: if leg < initial_count {
+                    crate::ParticleRole::Initial
+                } else {
+                    crate::ParticleRole::Final
+                },
+            })
+            .collect::<Vec<_>>();
+        let crossing_entries = assignment
+            .permutation
+            .iter()
+            .enumerate()
+            .map(|(slot, leg)| RecurrenceExportCrossing {
+                program_leg: slot,
+                caller_leg: *leg,
+                sign: f64::from(crossing.momentum_signs[slot]),
+            })
+            .collect::<Vec<_>>();
+        // lambda_member[pi_r] = rho_r * lambda_template[r], in template helicity order.
+        let helicity_outputs = physics
+            .helicities
+            .iter()
+            .map(|helicity| {
+                let mut values = vec![0; count];
+                for (slot, leg) in assignment.permutation.iter().enumerate() {
+                    values[*leg] = i32::from(crossing.helicity_signs[slot]) * helicity.values[slot];
+                }
+                RecurrenceExportHelicity {
+                    id: canonical_helicity_id(&values),
+                    helicities: values,
+                }
+            })
+            .collect::<Vec<_>>();
+        let pattern_signs = assignment
+            .signs
+            .iter()
+            .map(|sign| *sign as i32)
+            .collect::<Vec<_>>();
+        for program in &mut export.programs {
+            program.colour_id = flow_ids
+                .iter()
+                .find(|(template, _)| *template == program.colour_id)
+                .map(|(_, own)| own.clone())
+                .ok_or_else(|| RusticolError::integrity("exported colour left the template"))?;
+            program.process_key = assignment.process_id.clone();
+            program.process = assignment.expression.clone();
+            program.caller_legs = caller_legs.clone();
+            program.crossing = Some(crossing_entries.clone());
+            program.helicity_outputs = helicity_outputs.clone();
+            program.group_factor = assignment.factor;
+            program.pattern_signs = Some(pattern_signs.clone());
+        }
+        export.required_features = required_features(&export.programs, true);
+        Ok(export)
+    }
+
+    pub fn export_recurrence_crossed_member_json(
+        &mut self,
+        member: &str,
+        colours: Option<&[String]>,
+    ) -> RusticolResult<String> {
+        serde_json::to_string(&self.export_recurrence_crossed_member(member, colours)?).map_err(
+            |error| {
+                RusticolError::serialization(format!(
+                    "could not serialize recurrence export: {error}"
+                ))
+            },
+        )
     }
 
     fn recurrence_export_context(&self) -> RusticolResult<ExportContext> {
@@ -573,7 +846,7 @@ impl NativeRuntime {
             &artifact,
             &evaluator_root,
             &manifest,
-            &manifest.plan,
+            super::recurrence_load::primary_plan_summary(&manifest)?,
         )?;
         let domains = super::recurrence_load::build_direct_source_domains(
             &loaded.plan,
@@ -605,6 +878,103 @@ impl NativeRuntime {
             alpha_s_parameter,
         })
     }
+}
+
+/// Every feature a reader needs for `programs`, sorted: the f64 arithmetic, the
+/// Weyl energy sign, pattern-resolved unions, crossed members and each intrinsic.
+pub(super) fn required_features(
+    programs: &[RecurrenceExportProgram],
+    crossed_members: bool,
+) -> Vec<String> {
+    let mut features = BTreeSet::from([BATCHED_F64_FEATURE.to_owned()]);
+    if weyl_energy_sign_disagrees(programs) {
+        features.insert(WEYL_ENERGY_SIGN_HELICITY_FEATURE.to_owned());
+    }
+    if programs
+        .iter()
+        .any(|program| program.pattern_signs.is_some())
+    {
+        features.insert(PATTERN_RESOLVED_UNIONS_FEATURE.to_owned());
+    }
+    if crossed_members {
+        features.insert(CROSSED_MEMBERS_FEATURE.to_owned());
+    }
+    for instruction in programs.iter().flat_map(|program| &program.body) {
+        let (DirectExportInstruction::Vertex {
+            vertex: template, ..
+        }
+        | DirectExportInstruction::Propagator {
+            propagator: template,
+            ..
+        }) = instruction
+        else {
+            continue;
+        };
+        features.insert(format!("{INTRINSIC_FEATURE_PREFIX}{template}"));
+    }
+    features.into_iter().collect()
+}
+
+/// Whether some Weyl source, at physical caller momenta (E > 0) taken through
+/// the program's crossing, sees an energy sign that disagrees with its stored
+/// helicity (helicity != chirality * sgn(E)).
+fn weyl_energy_sign_disagrees(programs: &[RecurrenceExportProgram]) -> bool {
+    let disagrees = |program: &RecurrenceExportProgram, source: &DirectExportSource| {
+        if source.family != "weyl" {
+            return false;
+        }
+        let Some([term]) = program
+            .momentum_forms
+            .get(source.momentum_form as usize)
+            .map(Vec::as_slice)
+        else {
+            return true;
+        };
+        let crossing_sign = program
+            .crossing
+            .as_ref()
+            .and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|entry| entry.program_leg == term.leg as usize)
+            })
+            .map_or(1.0, |entry| entry.sign);
+        let sign = term.coefficient * crossing_sign;
+        !(sign == 1.0 || sign == -1.0) || source.helicity != source.chirality * sign as i32
+    };
+    programs.iter().any(|program| {
+        program
+            .runs
+            .iter()
+            .flat_map(|run| &run.sources)
+            .any(|source| disagrees(program, source))
+    })
+}
+
+/// Terms of one pattern-resolved group in destination order, with each
+/// destination's pattern relabelled for the replayed flow.
+fn export_pattern_terms(
+    group: &[&crate::recurrence::DirectAmplitudeDestinationDescriptor],
+    destination_patterns: &[u32],
+    pattern_map: Option<&[u32]>,
+) -> RusticolResult<Vec<RecurrenceExportPatternTerm>> {
+    group
+        .iter()
+        .map(|destination| {
+            let pattern = destination_patterns
+                .get(destination.id as usize)
+                .copied()
+                .and_then(|pattern| match pattern_map {
+                    Some(map) => map.get(pattern as usize).copied(),
+                    None => Some(pattern),
+                })
+                .ok_or_else(|| RusticolError::integrity("export destination has no pattern"))?;
+            Ok(RecurrenceExportPatternTerm {
+                amplitude: destination.id,
+                pattern,
+            })
+        })
+        .collect()
 }
 
 fn split_values(re: &[f64], im: &[f64]) -> Vec<ExportComplex> {
@@ -1249,6 +1619,7 @@ mod tests {
                 amplitude_scale: ExportComplex::ONE,
                 apply_amplitude_scale: false,
                 weight,
+                pattern_terms: None,
             }],
         };
         finite::require_finite("finite runs", &[run(0.5), run(-0.0)]).unwrap();

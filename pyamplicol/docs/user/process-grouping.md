@@ -185,6 +185,23 @@ within the representative's coupling orders. The relabeling must map each
 such vertex onto one with the same structure and coupling; a conjugated
 relation also needs every such vertex to couple fermions vector-like.
 
+A conjugated relation keeps momenta and helicities, so it needs charge
+conjugation (C), not CP: C must map the allowed vertices onto themselves. For
+compiled models every allowed vertex, including one of self-conjugate
+particles such as `[d~ d g]`, is transformed explicitly: particles become
+antiparticles, a fermion pair's chain is transposed (`Gamma` and `Sigma`
+change sign, projectors and `Identity` do not), each color `f` changes sign,
+and each self-conjugate field carries a fixed C parity (vectors and ghosts -1,
+scalars +1). The image must be an allowed vertex with the same Lorentz, color
+and coupling sum. A complex off-diagonal vector coupling (`d~ s Z'` with
+`g_ds != g_sd`) breaks it, and so does a `Z'` coupled both to the vector
+current and to the derivative of the scalar density. Structures the transform
+does not cover (Levi-Civita `Epsilon`, four-fermion or spin-3/2 and spin-2
+vertices, Majorana fermions) are refused, so the check may warn about a model
+that is C symmetric with other parities. For the built-in SM, a conjugate pair
+of vertices needs identical couplings, and self-conjugate vertices pass by
+kind (its vector-like gauge, gluon and scalar couplings).
+
 A member that fails gets a `warning`, stored in `process-groups.json` and
 logged once with the count and up to three examples. For
 `pyamplicol generate 'p p > z j' OUT --model built-in-sm --flavor-blind`:
@@ -354,7 +371,9 @@ basis becomes the less verified one (`identity`, then `numerical`, then
 | `- dbar_g_to_dbar_g | d~ g > d~ g | generated      |      1 | C |             |
 ```
 
-`C` marks a conjugated relation; an empty permutation is the identity. A map
+`C` marks a conjugated relation; an empty permutation is the identity. The
+factor, `C`, crossing (`X` and the signs `s`) and permutation columns appear
+only when some member needs them. A map
 of more than 80 subprocesses is shown as one grid of members per group;
 `--process REPRESENTATIVE` lists one group row by row, and `--process MEMBER
 --full-physics` adds a `Process Group` table for that member. `--json` gives
@@ -451,7 +470,7 @@ subprocesses above, generated with `--analyze-process-groups numerical`
 
 | Field | Meaning |
 |---|---|
-| `kind`, `schema_version` | `pyamplicol-process-groups`, 1 |
+| `kind`, `schema_version` | `pyamplicol-process-groups`, 1, or 2 when a member is crossed ([Flavor-union members](#flavor-union-members)) |
 | `analyses` | one entry per distinct numerical-analysis setting applied |
 | `groups` | sorted by representative ID |
 | `representative` | ID and expression of the group's generated representative |
@@ -463,12 +482,60 @@ subprocesses above, generated with `--analyze-process-groups numerical`
 | `basis` | `identity`, `flavor-blind` (assumed), `numerical` (tested) or `exact-loop-flavor` (one loop, exact) |
 | `generated` | whether the member has its own runtime process |
 | `warning` | present only on a flavor-blind relation that may not be a model symmetry |
+| `flavour_union_patterns`, `flavour_union_pattern_signs` | flavour-union members only: the template pairing patterns summed before squaring, and their signs |
+| `flavour_union_pattern_pairs` | on a flavour-union group: the (fundamental, antifundamental) template slots of each pattern |
+| `crossing_momentum_signs`, `crossing_helicity_signs` | crossed flavour-union members only (schema 2): the signs `s[r]` and `h[r]` per representative leg |
 
 Every subprocess of the artifact appears exactly once, and a representative is
 always generated. An append keeps the stored groups and adds the new
 subprocesses. The file is checked against its size and SHA-256 in
 `artifact.json` before a member is served; a file changed by hand is refused
 (restore it, or regenerate the artifact).
+
+### Flavor-union members
+
+A flavour-union member is *crossed* when its permutation moves a leg across
+the `>`: the template then takes `q[r] = s[r] * p[permutation[r]]`, and the
+member's helicity on leg `permutation[r]` is `h[r]` times the template's on
+leg `r`. `s[r]` is -1 exactly where representative leg `r` and member leg
+`permutation[r]` lie on different sides, so every reader derives it from the
+permutation and both `initial_count`s and refuses a mismatch. `h[r]` is +1
+wherever `s[r]` is. A crossed member is never conjugated, and only
+flavour-union members may cross; every other permutation stays within each
+side. `schema_version` is 2 only when the map has a crossed member, so maps
+without one are unchanged; a reader accepts versions 1 and 2 and refuses
+crossing signs under version 1. A crossed member has no process of its own: it
+cannot be loaded by ID or expression (`Runtime.load(..., process=...)`, the
+standalone check's `--process`, the `inspect` process selector) and is
+evaluated only through its template's flavour-union assignments.
+
+Generation emits crossed members with `process.flavor_union_crossing = true`
+(`--flavor-union-crossing`, on top of `flavor_unions`; leading color, or full
+color with `generation.selector_only_full_colour` or
+`generation.pattern_resolved_companion`, where crossed members run on the
+template's pattern-resolved companion; the UMAMI bundle and reweight providers
+evaluate crossed members both as leading-color reference, flavour switch
+included, and as full-color target). Processes whose legs are all massless
+quarks and gluons are then joined by their all-outgoing content, so
+`p p > j j` and `p p > j j j` need 3 programs and `p p > j j j j` and
+`p p > j j j j j` 4 (the all-gluon process included). Each union's template is
+the requested single-flavour process that leaves the fewest side-aware
+signatures crossed, then the most members uncrossed (a crossed member is never
+conjugated, so `q q` and `q~ q~` crossed separately cost twice:
+`p p > j j j j` takes `d d > d d d d~`, not `d d~ > d d d~ d~`). A member is
+routed uncrossed where it can be, directly or else conjugated, and crossed
+otherwise. Its permutation pairs legs on the same side first and then across,
+so a member that needs no crossing keeps the route it has without the flag. A
+crossed member's quark legs then take the arrangement with the smallest
+flavour partition of the template slots, so members that differ only by
+flavour names and leg order share patterns and flavour-switch evaluations. `h`
+comes from matching the source states of the template and of the member with
+the template's flavours: -1 on crossed quarks, +1 on gluons. If a member
+cannot be crossed (its source states do not match, its crossed quark is not
+chiral, or it or the template has an s-channel resonance within the generated
+coupling orders), that content keeps the unions it has without the flag. When
+strict mode refuses a conjugation, those members are crossed instead and the
+union is not split.
 
 ## Limits
 

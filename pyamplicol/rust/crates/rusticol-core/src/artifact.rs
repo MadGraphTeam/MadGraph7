@@ -318,10 +318,36 @@ pub struct ProcessGroupRelation {
     pub conjugated: bool,
     /// Member particle names in the public external order.
     pub external_particles: Vec<String>,
+    /// Flavour-union member: template pairing rules summed with these signs before squaring.
+    pub flavour_union_patterns: Option<FlavourUnionPatterns>,
     /// How the relation was established (`process-groups.json` `basis`:
     /// `flavor-blind`, `numerical`, `exact-loop-flavor`, ...); `None` when
     /// the map does not record it.
     pub basis: Option<String>,
+}
+
+/// One routed flavour-union member of a template, in process-groups.json order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FlavourUnionMemberRecord {
+    pub process_id: String,
+    pub expression: String,
+    /// PDGs in the member's own leg order.
+    pub pdgs: Vec<i32>,
+    /// Template slot to member leg.
+    pub permutation: Vec<usize>,
+    pub factor_numerator: u64,
+    pub factor_denominator: u64,
+    pub conjugated: bool,
+    pub patterns: FlavourUnionPatterns,
+    /// Crossed member (schema 2): momentum signs sigma and helicity signs rho per template slot.
+    pub crossing: Option<(Vec<i8>, Vec<i8>)>,
+}
+
+/// Selected pairing rules of a pattern-resolved template and their signs.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FlavourUnionPatterns {
+    pub patterns: Vec<u32>,
+    pub signs: Vec<i32>,
 }
 
 impl ProcessGroupRelation {
@@ -1241,6 +1267,28 @@ impl VerifiedArtifact {
             )));
         }
         ProcessGroups::from_json(&bytes, &self.manifest).map(Some)
+    }
+
+    /// Pairing-rule endpoint pairs `[fundamental, antifundamental]` per pattern of the
+    /// flavour-union template `template_id`, in its slot order (absent before phase 6).
+    pub fn flavour_union_pattern_pairs(
+        &self,
+        template_id: &str,
+    ) -> RusticolResult<Option<Vec<Vec<[u32; 2]>>>> {
+        Ok(self
+            .process_groups()?
+            .and_then(|groups| groups.pattern_pairs.get(template_id).cloned()))
+    }
+
+    /// Flavour-union members routed through the stored process `template_id`.
+    pub fn flavour_union_members(
+        &self,
+        template_id: &str,
+    ) -> RusticolResult<Vec<FlavourUnionMemberRecord>> {
+        Ok(self
+            .process_groups()?
+            .map(|groups| groups.flavour_union_members(template_id))
+            .unwrap_or_default())
     }
 
     pub fn payload(&self, path: &str) -> RusticolResult<&Payload> {
@@ -2558,6 +2606,8 @@ fn normalize_process_expression(expression: &str) -> String {
 
 const PROCESS_GROUPS_KIND: &str = "pyamplicol-process-groups";
 const PROCESS_GROUPS_SCHEMA_VERSION: u64 = 1;
+/// Written only when a flavour-union member is crossed (carries crossing signs).
+const PROCESS_GROUPS_CROSSING_SCHEMA_VERSION: u64 = 2;
 
 // Unknown keys (`analyses`, `warning`, ...) are ignored on purpose.
 #[derive(Deserialize)]
@@ -2571,6 +2621,8 @@ struct ProcessGroupsDocument {
 struct ProcessGroupRecord {
     representative: ProcessGroupRepresentativeRecord,
     members: Vec<ProcessGroupMemberRecord>,
+    #[serde(default)]
+    flavour_union_pattern_pairs: Option<Vec<Vec<[u32; 2]>>>,
 }
 
 #[derive(Deserialize)]
@@ -2589,6 +2641,13 @@ struct ProcessGroupMemberRecord {
     conjugated: bool,
     generated: bool,
     #[serde(default)]
+    flavour_union_patterns: Option<Vec<u32>>,
+    #[serde(default)]
+    flavour_union_pattern_signs: Option<Vec<i32>>,
+    #[serde(default)]
+    crossing_momentum_signs: Option<Vec<i32>>,
+    #[serde(default)]
+    crossing_helicity_signs: Option<Vec<i32>>,
     basis: Option<String>,
 }
 
@@ -2602,6 +2661,8 @@ struct ProcessGroupFactorRecord {
 #[derive(Clone, Debug)]
 pub(crate) struct ProcessGroups {
     members: Vec<ProcessGroupMember>,
+    /// Template id to its pattern endpoint pairs.
+    pattern_pairs: BTreeMap<String, Vec<Vec<[u32; 2]>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -2618,6 +2679,9 @@ struct ProcessGroupMember {
     factor_numerator: u64,
     factor_denominator: u64,
     conjugated: bool,
+    flavour_union_patterns: Option<FlavourUnionPatterns>,
+    /// Crossed flavour-union member: (sigma, rho) per representative slot.
+    crossing: Option<(Vec<i8>, Vec<i8>)>,
     basis: Option<String>,
 }
 
@@ -2629,7 +2693,10 @@ impl ProcessGroups {
             ))
         })?;
         if document.kind != PROCESS_GROUPS_KIND
-            || document.schema_version != PROCESS_GROUPS_SCHEMA_VERSION
+            || !matches!(
+                document.schema_version,
+                PROCESS_GROUPS_SCHEMA_VERSION | PROCESS_GROUPS_CROSSING_SCHEMA_VERSION
+            )
         {
             return Err(RusticolError::compatibility(format!(
                 "unsupported process-groups payload kind {:?} schema {}",
@@ -2646,6 +2713,7 @@ impl ProcessGroups {
             .collect::<BTreeSet<_>>();
         let mut member_ids = BTreeSet::new();
         let mut members = Vec::new();
+        let mut pattern_pairs = BTreeMap::new();
         for group in document.groups {
             let representative_id = group.representative.process_id;
             let process = manifest
@@ -2677,6 +2745,24 @@ impl ProcessGroups {
                     "process group {representative_id:?} must list its representative first with the identity relation"
                 )));
             }
+            if let Some(pairs) = group.flavour_union_pattern_pairs {
+                let union = group
+                    .members
+                    .iter()
+                    .any(|member| member.flavour_union_patterns.is_some());
+                let valid = pairs.iter().all(|pattern| {
+                    let slots = pattern.iter().flatten().collect::<BTreeSet<_>>();
+                    !pattern.is_empty()
+                        && slots.len() == 2 * pattern.len()
+                        && slots.iter().all(|slot| (**slot as usize) < count)
+                });
+                if !union || pairs.is_empty() || !valid {
+                    return Err(RusticolError::artifact(format!(
+                        "process group {representative_id:?} has invalid flavour-union pattern pairs"
+                    )));
+                }
+                pattern_pairs.insert(representative_id.clone(), pairs);
+            }
             for member in group.members {
                 let id = member.process_id;
                 validate_public_id(&id, "process-group member id")?;
@@ -2685,7 +2771,34 @@ impl ProcessGroups {
                         "process-group member {id:?} is listed more than once"
                     )));
                 }
+                let flavour_union_patterns = match (
+                    member.flavour_union_patterns,
+                    member.flavour_union_pattern_signs,
+                ) {
+                    (None, None) => None,
+                    (Some(patterns), Some(signs))
+                        if !member.generated
+                            && !patterns.is_empty()
+                            && patterns.len() == signs.len()
+                            && signs.iter().all(|sign| matches!(sign, -1 | 1))
+                            && patterns.iter().collect::<BTreeSet<_>>().len() == patterns.len() =>
+                    {
+                        Some(FlavourUnionPatterns { patterns, signs })
+                    }
+                    _ => {
+                        return Err(RusticolError::artifact(format!(
+                            "process-group member {id:?} has invalid flavour-union patterns"
+                        )));
+                    }
+                };
                 if member.generated {
+                    if member.crossing_momentum_signs.is_some()
+                        || member.crossing_helicity_signs.is_some()
+                    {
+                        return Err(RusticolError::artifact(format!(
+                            "generated process-group member {id:?} cannot be crossed"
+                        )));
+                    }
                     if !manifest.processes.iter().any(|process| process.id == id) {
                         return Err(RusticolError::artifact(format!(
                             "generated process-group member {id:?} is not a stored process"
@@ -2719,7 +2832,19 @@ impl ProcessGroups {
                     count,
                     &format!("process-group member {id:?}"),
                 )?;
-                if !permutation_preserves_process_sides(&member.permutation, initial_count) {
+                let crossing = member_crossing(
+                    &id,
+                    document.schema_version,
+                    &member.permutation,
+                    initial_count,
+                    member.conjugated,
+                    flavour_union_patterns.is_some(),
+                    member.crossing_momentum_signs,
+                    member.crossing_helicity_signs,
+                )?;
+                if crossing.is_none()
+                    && !permutation_preserves_process_sides(&member.permutation, initial_count)
+                {
                     return Err(RusticolError::artifact(format!(
                         "process-group member {id:?} permutation moves a particle across the '>' boundary"
                     )));
@@ -2750,11 +2875,36 @@ impl ProcessGroups {
                     factor_numerator,
                     factor_denominator,
                     conjugated: member.conjugated,
+                    flavour_union_patterns,
+                    crossing,
                     basis: member.basis,
                 });
             }
         }
-        Ok(Self { members })
+        Ok(Self {
+            members,
+            pattern_pairs,
+        })
+    }
+
+    fn flavour_union_members(&self, template_id: &str) -> Vec<FlavourUnionMemberRecord> {
+        self.members
+            .iter()
+            .filter(|member| member.representative_id == template_id)
+            .filter_map(|member| {
+                Some(FlavourUnionMemberRecord {
+                    process_id: member.id.clone(),
+                    expression: member.expression.clone(),
+                    pdgs: member.pdgs.clone(),
+                    permutation: member.permutation.clone(),
+                    factor_numerator: member.factor_numerator,
+                    factor_denominator: member.factor_denominator,
+                    conjugated: member.conjugated,
+                    patterns: member.flavour_union_patterns.clone()?,
+                    crossing: member.crossing.clone(),
+                })
+            })
+            .collect()
     }
 
     /// Match a member by stable ID, exact expression, or side permutation of
@@ -2824,6 +2974,13 @@ impl ProcessGroupMember {
         manifest: &ArtifactManifest,
         public: Option<(&[usize], &str)>,
     ) -> RusticolResult<ArtifactSelection> {
+        if self.crossing.is_some() {
+            return Err(RusticolError::compatibility(format!(
+                "process-group member {:?} is a crossed flavour-union member: evaluate it \
+                 through the assignments of its template {:?}",
+                self.id, self.representative_id
+            )));
+        }
         let process = manifest
             .processes
             .iter()
@@ -2859,6 +3016,7 @@ impl ProcessGroupMember {
                 factor_denominator: self.factor_denominator,
                 conjugated: self.conjugated,
                 external_particles: particles,
+                flavour_union_patterns: self.flavour_union_patterns.clone(),
                 basis: self.basis.clone(),
             }),
             stored_leg_colours: None,
@@ -3923,6 +4081,82 @@ fn validate_permutation(values: &[usize], size: usize, owner: &str) -> RusticolR
     Ok(())
 }
 
+/// The crossing signs of a process-group member, admitted only under schema 2 for
+/// an unconjugated flavour-union member whose sigma matches its permutation and
+/// sides, with rho = +1 wherever sigma = +1; `None` for an uncrossed member.
+#[allow(clippy::too_many_arguments)]
+fn member_crossing(
+    id: &str,
+    schema_version: u64,
+    permutation: &[usize],
+    initial_count: usize,
+    conjugated: bool,
+    flavour_union: bool,
+    momentum_signs: Option<Vec<i32>>,
+    helicity_signs: Option<Vec<i32>>,
+) -> RusticolResult<Option<(Vec<i8>, Vec<i8>)>> {
+    let invalid = |reason: &str| {
+        Err(RusticolError::artifact(format!(
+            "process-group member {id:?} {reason}"
+        )))
+    };
+    let (momentum_signs, helicity_signs) = match (momentum_signs, helicity_signs) {
+        (None, None) => return Ok(None),
+        (Some(momentum), Some(helicity)) => (momentum, helicity),
+        _ => return invalid("needs both crossing sign vectors or neither"),
+    };
+    if schema_version != PROCESS_GROUPS_CROSSING_SCHEMA_VERSION {
+        return invalid("carries crossing signs under process-groups schema 1");
+    }
+    if !flavour_union {
+        return invalid("is crossed but not a flavour-union member");
+    }
+    if conjugated {
+        return invalid("cannot be both crossed and conjugated");
+    }
+    let count = permutation.len();
+    if momentum_signs.len() != count
+        || helicity_signs.len() != count
+        || momentum_signs
+            .iter()
+            .chain(&helicity_signs)
+            .any(|sign| !matches!(sign, -1 | 1))
+    {
+        return invalid("needs one crossing sign of +1 or -1 per leg");
+    }
+    let derived = permutation
+        .iter()
+        .enumerate()
+        .map(|(slot, leg)| {
+            if (slot < initial_count) == (*leg < initial_count) {
+                1
+            } else {
+                -1
+            }
+        })
+        .collect::<Vec<i32>>();
+    if momentum_signs != derived {
+        return invalid("has crossing momentum signs that disagree with its permutation and sides");
+    }
+    if !momentum_signs.contains(&-1) {
+        return invalid("carries crossing signs but is not crossed");
+    }
+    if momentum_signs
+        .iter()
+        .zip(&helicity_signs)
+        .any(|(sigma, rho)| *sigma == 1 && *rho != 1)
+    {
+        return invalid("flips a helicity on an uncrossed slot");
+    }
+    let narrow = |signs: Vec<i32>| {
+        signs
+            .into_iter()
+            .map(|sign| if sign < 0 { -1 } else { 1 })
+            .collect()
+    };
+    Ok(Some((narrow(momentum_signs), narrow(helicity_signs))))
+}
+
 fn permutation_preserves_process_sides(values: &[usize], initial_count: usize) -> bool {
     values
         .iter()
@@ -3973,6 +4207,10 @@ fn validate_runtime_capabilities(
         RuntimeCapability::RecurrenceLcColorV1,
         RuntimeCapability::RecurrenceContractedColorV1,
         RuntimeCapability::RecurrenceHelicitySelectorCompanionV2,
+        RuntimeCapability::RecurrenceSelectorOnlyFcV1,
+        RuntimeCapability::RecurrencePatternResolvedCompanionV1,
+        RuntimeCapability::RecurrenceCompanionCrossingV1,
+        RuntimeCapability::RecurrenceCompanionLcKernelV1,
         RuntimeCapability::SymmetricGroupFftColorContractionV1,
         RuntimeCapability::OnTheFlyRuntimeComplexF64V1,
         RuntimeCapability::OnTheFlyContractedColorV1,

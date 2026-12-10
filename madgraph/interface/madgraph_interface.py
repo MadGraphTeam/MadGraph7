@@ -2602,7 +2602,10 @@ This will take effect only in a NEW terminal
                                           'loop_color_flows',\
                                           'include_lepton_initiated_processes',\
                                           'low_mem_multicore_nlo_generation',\
-                                          'merge_same_topologies']:
+                                          'merge_same_topologies',\
+                                          'amplicol_flavor_unions',\
+                                          'amplicol_flavor_union_crossing',\
+                                          'amplicol_selector_only_full_colour']:
             args.append('True')
 
         if len(args) > 2 and '=' == args[1]:
@@ -4273,7 +4276,10 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                     'nlo_mixed_expansion',
                     'color_basis',
                     'merge_same_topologies',
-                    'merge_quartic_vertices'
+                    'merge_quartic_vertices',
+                    'amplicol_flavor_unions',
+                    'amplicol_flavor_union_crossing',
+                    'amplicol_selector_only_full_colour'
                     ]
     _valid_color_basis = ['auto', 'trace', 'ddm']
     _valid_nlo_modes = ['all','real','virt','sqrvirt','tree','noborn','LOonly', 'only',
@@ -4365,7 +4371,10 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'apply_flavor_grouping': True,
                           'color_basis': 'auto',
                           'merge_same_topologies': True,
-                          'merge_quartic_vertices': False
+                          'merge_quartic_vertices': False,
+                          'amplicol_flavor_unions': True,
+                          'amplicol_flavor_union_crossing': True,
+                          'amplicol_selector_only_full_colour': True
                         }
 
     options_madevent = {'automatic_html_opening':True,
@@ -13952,6 +13961,46 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         Default: True
         """
         self.options['merge_same_topologies'] = banner_module.ConfigFile.format_variable(args[0], bool, 'merge_same_topologies')
+
+    def set2_amplicol_flavor_unions(self, args, log=True):
+        """Set whether the leading- and full-colour [amplicol] artifacts evaluate
+        the flavours of a quark-flavour union through one template (pyamplicol
+        process.flavor_unions). Default: True; set it to False for one program
+        per flavour class (statistically equivalent events; for unmerged VEGAS
+        runs with the same seed, the same events up to rounding).
+        """
+        args = ['amplicol_flavor_unions'] + args
+        self.check_set(args)
+        self.options['amplicol_flavor_unions'] = banner_module.ConfigFile.format_variable(
+            args[1], bool, 'amplicol_flavor_unions')
+
+    def set2_amplicol_flavor_union_crossing(self, args, log=True):
+        """Set whether the flavour unions of the leading-colour [amplicol] artifact
+        also join flavours that agree once all legs are outgoing, e.g. q g > q g with
+        g g > q q~ (pyamplicol process.flavor_union_crossing). This gives fewer
+        leading-colour programs. The full-colour artifact crosses too whenever
+        amplicol_selector_only_full_colour is on (the default), and keeps its
+        side-aware unions otherwise. Without amplicol_flavor_unions it has no effect. Default: True.
+        """
+        args = ['amplicol_flavor_union_crossing'] + args
+        self.check_set(args)
+        self.options['amplicol_flavor_union_crossing'] = \
+            banner_module.ConfigFile.format_variable(
+                args[1], bool, 'amplicol_flavor_union_crossing')
+
+    def set2_amplicol_selector_only_full_colour(self, args, log=True):
+        """Set whether the full-colour [amplicol] artifact keeps only the programs
+        that evaluate one helicity per point, which is all the event generation
+        needs (pyamplicol generation.selector_only_full_colour). This shortens the
+        full-colour generation; the matrix elements agree with those of the
+        helicity-summed artifact to rounding. With amplicol_flavor_union_crossing
+        its unions also join crossed flavours. Default: True.
+        """
+        args = ['amplicol_selector_only_full_colour'] + args
+        self.check_set(args)
+        self.options['amplicol_selector_only_full_colour'] = \
+            banner_module.ConfigFile.format_variable(
+                args[1], bool, 'amplicol_selector_only_full_colour')
 
 
 

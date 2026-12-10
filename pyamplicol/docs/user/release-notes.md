@@ -41,13 +41,20 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in one point and is not published:
+The `main` branch differs from 1.0.4 in these points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
   no longer states `accuracy = "lc"`; the line is there, commented out. A
   one-loop card made from the template is full color, the one-loop default; a
   tree card made from it is leading color, as before.
+- **The recurrence export, schema 3.** Every file of `export-recurrence` has
+  `schema_version` 3, which now describes the layout only, and a new
+  `required_features` list of what an evaluator must implement; refuse a file
+  that lists a feature you do not know. `execution_semantics` is removed:
+  `rusticol-batched-f64-v1` is now the feature `batched-f64.v1`, and each
+  named vertex and propagator is listed as an `intrinsic:` feature
+  ([Required features](../reference/recurrence-export.md#required-features)).
 
 ## 1.0.4
 

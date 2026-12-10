@@ -614,6 +614,25 @@ impl Runtime {
         .map_err(python_error)
     }
 
+    /// Export a crossed flavour-union member of this loaded template.
+    #[pyo3(signature=(member, color_flows=None))]
+    fn export_recurrence_crossed_member_json(
+        &mut self,
+        py: Python<'_>,
+        member: String,
+        color_flows: Option<Vec<String>>,
+    ) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        let runtime = SameThreadNativeRuntimeBorrow::new(&mut self.runtime);
+        py.detach(move || {
+            runtime.run(|runtime| {
+                runtime.export_recurrence_crossed_member_json(&member, color_flows.as_deref())
+            })
+        })
+        .and_then(|result| result)
+        .map_err(python_error)
+    }
+
     fn metadata_json(&self) -> PyResult<String> {
         let _unlock = pyamplicol::unlock();
         self.runtime.metadata_json().map_err(python_error)
@@ -802,6 +821,150 @@ impl Runtime {
         let result = PyList::new(py, values)?.into_any().unbind();
         self.emit_warnings(py)?;
         Ok(result)
+    }
+
+    /// Cached restricted replay programs (test hook).
+    fn _restricted_program_cache_len(&self) -> usize {
+        self.runtime.restricted_program_cache_len()
+    }
+
+    fn _restricted_program_builds(&self) -> usize {
+        self.runtime.restricted_program_builds()
+    }
+
+    /// Flavour-union assignments of a pattern-resolved template as JSON.
+    fn flavour_union_assignments_json(&self) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        self.runtime
+            .flavour_union_assignments_json()
+            .map_err(python_error)
+    }
+
+    /// Pattern endpoint pairs `[[f, a], ...]` per pattern of a template, or None.
+    fn flavour_union_pattern_pairs(&self) -> Option<Vec<Vec<[u32; 2]>>> {
+        self.runtime
+            .flavour_union_pattern_pairs()
+            .map(<[Vec<[u32; 2]>]>::to_vec)
+    }
+
+    /// Id of `assignment` relabelled by a template slot symmetry (see the core docs).
+    fn relabel_assignment(&mut self, assignment: u32, permutation: Vec<usize>) -> PyResult<u32> {
+        let _unlock = pyamplicol::unlock();
+        self.runtime
+            .relabel_assignment(assignment, &permutation)
+            .map_err(python_error)
+    }
+
+    /// Flat values of `evaluate_assignments_f64_into` (momenta in template slot order).
+    #[pyo3(signature=(momenta, request_offsets, assignment_ids, *, helicity_by_point=None, color_flow_by_point=None, mode="total"))]
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_assignments(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        request_offsets: Vec<usize>,
+        assignment_ids: Vec<u32>,
+        helicity_by_point: Option<Vec<u32>>,
+        color_flow_by_point: Option<Vec<u32>>,
+        mode: &str,
+    ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let mode = match mode {
+            "total" => rusticol_core::AssignmentOutputMode::Total,
+            "helicity" => rusticol_core::AssignmentOutputMode::PerHelicity,
+            "helicity-flow" => rusticol_core::AssignmentOutputMode::PerHelicityFlow,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown assignment output mode {other:?}; use total, helicity or helicity-flow"
+                )));
+            }
+        };
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let physics = self.runtime.process_physics().map_err(python_error)?;
+        let width = match mode {
+            rusticol_core::AssignmentOutputMode::Total => 1,
+            rusticol_core::AssignmentOutputMode::PerHelicity => physics.helicities.len(),
+            rusticol_core::AssignmentOutputMode::PerHelicityFlow => {
+                physics.helicities.len() * physics.color_components.len()
+            }
+        };
+        let mut values = vec![0.0; assignment_ids.len() * width];
+        self.runtime
+            .evaluate_assignments_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &request_offsets,
+                &assignment_ids,
+                helicity_by_point.as_deref(),
+                color_flow_by_point.as_deref(),
+                mode,
+                &mut values,
+            )
+            .map_err(python_error)?;
+        Ok(PyList::new(py, values)?.into_any().unbind())
+    }
+
+    /// Companion LC extraction: 0 none, 1 owner sum, 2 colour kernel.
+    fn companion_lc_kind(&self) -> u32 {
+        self.runtime.companion_lc_kind() as u32
+    }
+
+    /// (full colour, leading colour) per point from one companion pass.
+    fn evaluate_with_lc(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        helicity_by_point: Vec<u32>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        let _unlock = pyamplicol::unlock();
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let mut values = vec![0.0; point_count];
+        let mut lc_values = vec![0.0; point_count];
+        self.runtime
+            .evaluate_selected_with_lc_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &helicity_by_point,
+                &mut values,
+                &mut lc_values,
+            )
+            .map_err(python_error)?;
+        let fc = PyList::new(py, values)?.into_any().unbind();
+        let lc = PyList::new(py, lc_values)?.into_any().unbind();
+        self.emit_warnings(py)?;
+        Ok((fc, lc))
+    }
+
+    /// (full colour, leading colour) per requested row (mode total) from one companion pass.
+    fn evaluate_assignments_with_lc(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        request_offsets: Vec<usize>,
+        assignment_ids: Vec<u32>,
+        helicity_by_point: Vec<u32>,
+    ) -> PyResult<(Py<PyAny>, Py<PyAny>)> {
+        let _unlock = pyamplicol::unlock();
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let mut values = vec![0.0; assignment_ids.len()];
+        let mut lc_values = vec![0.0; assignment_ids.len()];
+        self.runtime
+            .evaluate_assignments_with_lc_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &request_offsets,
+                &assignment_ids,
+                &helicity_by_point,
+                &mut values,
+                &mut lc_values,
+            )
+            .map_err(python_error)?;
+        let fc = PyList::new(py, values)?.into_any().unbind();
+        let lc = PyList::new(py, lc_values)?.into_any().unbind();
+        Ok((fc, lc))
     }
 
     /// Amplitude and squared coupling-order axes as compact JSON.
@@ -2455,6 +2618,10 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
     _loop_reduction::register(&loop_module)?;
     module.add_submodule(&loop_module)?;
     module.add("RusticolError", module.py().get_type::<RusticolError>())?;
+    module.add(
+        "MAX_RELABELLED_ASSIGNMENTS",
+        rusticol_core::MAX_RELABELLED_ASSIGNMENTS,
+    )?;
     module.add("ArtifactError", module.py().get_type::<ArtifactError>())?;
     module.add(
         "CompatibilityError",

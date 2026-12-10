@@ -22,110 +22,8 @@
         {
           "color_flows": 0,
           "color_order": 0,
-          "helicities": [
-            [
-              0
-            ],
-            [
-              1
-            ],
-            [
-              2
-            ],
-            [
-              3,
-              4,
-              5
-            ],
-            [
-              6,
-              7,
-              8
-            ],
-            [
-              9
-            ],
-            [
-              10
-            ],
-            [
-              11
-            ]
-          ],
-          "helicity_mappings": [
-            {
-              "coefficient": 0.0,
-              "helicity": 0,
-              "representative_id": "h:-1,-1,-1",
-              "structural_zero": true
-            },
-            {
-              "coefficient": 0.0,
-              "helicity": 1,
-              "representative_id": "h:-1,-1,+0",
-              "structural_zero": true
-            },
-            {
-              "coefficient": 0.0,
-              "helicity": 2,
-              "representative_id": "h:-1,-1,+1",
-              "structural_zero": true
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 3,
-              "representative_id": "h:-1,+1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 4,
-              "representative_id": "h:-1,+1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 5,
-              "representative_id": "h:-1,+1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 6,
-              "representative_id": "h:+1,-1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 7,
-              "representative_id": "h:+1,-1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 1.0,
-              "helicity": 8,
-              "representative_id": "h:+1,-1,-1",
-              "structural_zero": false
-            },
-            {
-              "coefficient": 0.0,
-              "helicity": 9,
-              "representative_id": "h:+1,+1,-1",
-              "structural_zero": true
-            },
-            {
-              "coefficient": 0.0,
-              "helicity": 10,
-              "representative_id": "h:+1,+1,+0",
-              "structural_zero": true
-            },
-            {
-              "coefficient": 0.0,
-              "helicity": 11,
-              "representative_id": "h:+1,+1,+1",
-              "structural_zero": true
-            }
-          ],
+          "helicities": 0,
+          "helicity_mappings": 0,
           "matrix_elements": [
             {
               "factor": 1.0,
@@ -147,20 +45,7 @@
                 "color_id": "flow:2,1",
                 "color_index": 0,
                 "factor": 1.0,
-                "helicity_export": [
-                  0,
-                  1,
-                  2,
-                  3,
-                  4,
-                  5,
-                  6,
-                  7,
-                  8,
-                  9,
-                  10,
-                  11
-                ],
+                "helicity_export": 0,
                 "permutation": [
                   0,
                   1,
@@ -178,20 +63,7 @@
             "color_id": "flow:2,1",
             "color_index": 0,
             "factor": 1.0,
-            "helicity_export": [
-              0,
-              1,
-              2,
-              3,
-              4,
-              5,
-              6,
-              7,
-              8,
-              9,
-              10,
-              11
-            ],
+            "helicity_export": 0,
             "permutation": [
               0,
               1,
@@ -297,6 +169,124 @@
       1
     ]
   ],
+  "helicity_exports": [
+    [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ]
+  ],
+  "helicity_groups": [
+    [
+      [
+        0
+      ],
+      [
+        1
+      ],
+      [
+        2
+      ],
+      [
+        3,
+        4,
+        5
+      ],
+      [
+        6,
+        7,
+        8
+      ],
+      [
+        9
+      ],
+      [
+        10
+      ],
+      [
+        11
+      ]
+    ]
+  ],
+  "helicity_ids": [
+    "h:-1,-1,-1",
+    "h:-1,-1,+0",
+    "h:-1,-1,+1",
+    "h:-1,+1,-1",
+    "h:+1,-1,-1",
+    "h:+1,+1,-1",
+    "h:+1,+1,+0",
+    "h:+1,+1,+1"
+  ],
+  "helicity_mappings": [
+    {
+      "coefficient": [
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "helicity": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "representative": [
+        0,
+        1,
+        2,
+        3,
+        3,
+        3,
+        4,
+        4,
+        4,
+        5,
+        6,
+        7
+      ],
+      "structural_zero": [
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true
+      ]
+    }
+  ],
   "kind": "pyamplicol-umami-metadata",
   "pdg_ids": [
     [
@@ -307,7 +297,7 @@
   ],
   "provider": {
     "alpha_s_parameter": null,
-    "artifact_id": "36cc013e0c3b89248c0e4ec8c318f6467f19f6735a87e68bf76c7980c1e8f631",
+    "artifact_id": "c9c05d1b2e5d5b7426b2838f39aacc2db6a6691b97e293fc8c61c4ab61e3eba4",
     "color_accuracy": "lc",
     "color_count": 1,
     "helicity_count": 12,
@@ -459,6 +449,6 @@
       ]
     }
   ],
-  "schema_version": 3,
+  "schema_version": 6,
   "xml_header": "<generator name=\"pyAmpliCol\">UMAMI artifact provider</generator>"
 }

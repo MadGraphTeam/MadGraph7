@@ -46,6 +46,24 @@ pub(crate) trait OnTheFlyBoundUnionSourceProgram {
     ) -> RusticolResult<()>;
 }
 
+/// Cold-bound source program over every live resolved helicity: each point
+/// takes the source variant of its own lane helicity (helicity as data).
+pub(crate) trait OnTheFlyBoundLaneSourceProgram {
+    /// Execute with `lane_helicity[p]` the resolved helicity of point `p`.
+    ///
+    /// # Safety
+    ///
+    /// As [`OnTheFlyBoundUnionSourceProgram::execute`].
+    unsafe fn execute_lanes(
+        &self,
+        arena: DirectArenaView,
+        momenta: DirectMomentumView,
+        parameters: DirectParameterView,
+        lane_helicity: &[u32],
+        point_count: u32,
+    ) -> RusticolResult<()>;
+}
+
 /// Resolved prepared executor borrowed from a lane-owned pool/binding.
 #[derive(Clone, Copy)]
 pub(crate) struct ResolvedOnTheFlyExecutor {
@@ -98,6 +116,15 @@ pub(crate) trait OnTheFlyPreparedExecutorResolver {
         Err(integrity(
             "prepared executor resolver cannot cold-bind all-flow-union sources",
         ))
+    }
+
+    /// Cold-bind one lane source program, `views[h]` per resolved helicity
+    /// (`None`: never executed). `Ok(None)`: unsupported, use per-helicity families.
+    fn bind_union_lane_source_program(
+        &self,
+        _views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+        Ok(None)
     }
 
     fn union_source_packed_singleton_capable(&self) -> bool {

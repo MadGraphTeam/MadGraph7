@@ -41,7 +41,7 @@ from pyamplicol import Runtime
 runtime = Runtime.load("artifacts/uu_gg")
 export = runtime.export_recurrence()
 print(export["schema_version"], [p["colour_id"] for p in export["programs"]])
-# 2 ['flow:2,3,4,1', 'flow:2,4,3,1']
+# 3 ['flow:2,3,4,1', 'flow:2,4,3,1']
 ```
 
 `runtime.export_recurrence(color_flows=..., reference_momenta=...)` selects
@@ -58,7 +58,7 @@ color flow, and the compiled kernels the programs call:
 
 ```text
 export
-├── schema_version, execution_semantics, rusticol_version, artifact_id
+├── schema_version, required_features, rusticol_version, artifact_id
 ├── parameters[]          {name, value}
 ├── programs[]            one per process and color flow
 │   ├── process_key, process, colour_id, legs, caller_legs, crossing
@@ -69,11 +69,12 @@ export
 │   ├── kernel_bindings[]
 │   ├── runs[]            {sources[], reduction[]}
 │   ├── group_factor, alpha_s
+│   ├── pattern_signs     only for a flavor-union program
 │   └── reference_values  only when requested
 └── kernels[]             {sha256, application_base64}
 ```
 
-An evaluator reads the header and decodes the kernels once, then for each
+An evaluator checks the header and decodes the kernels once, then for each
 program computes the momentum forms, executes the body once per run, adds
 each run's reduction into the helicity outputs, and applies the group factor.
 
@@ -83,8 +84,8 @@ The top-level object has these fields.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | integer | `2` for the layout on this page; check it before reading further |
-| `execution_semantics` | string | `"rusticol-batched-f64-v1"`: the arithmetic contract of [Arithmetic order](#arithmetic-order); check it too |
+| `schema_version` | integer | `3` for the layout on this page; check it before reading further |
+| `required_features` | array of strings | every feature the file uses, sorted, see [Required features](#required-features); check it too |
 | `rusticol_version` | string | the version of Rusticol, the Rust runtime of pyAmpliCol, that wrote the file |
 | `artifact_id` | string | the identity of the exported artifact |
 | `parameters` | array of `{name, value}` | the model parameters at which every value of the file was resolved; `value` is complex |
@@ -111,6 +112,42 @@ vertex or propagator that has no named Rusticol formula. A file whose
 programs need none, as in the [worked example](#worked-example), has an empty
 `kernels` array.
 
+### Required features
+
+`schema_version` describes the layout only. What an evaluator must implement
+is listed in `required_features`, a sorted list without duplicates.
+
+**Reader rule:** refuse the file if it lists a feature you do not know, and
+evaluate it otherwise. A feature that is not listed is not used by the file.
+
+| Feature | Listed when | What it requires |
+|---|---|---|
+| `batched-f64.v1` | always | the sources, instructions, reductions and group factor of this page, with the arithmetic of [Arithmetic order](#arithmetic-order) |
+| `weyl-energy-sign-helicity.v1` | some Weyl source, at physical caller momenta (every energy positive) taken through the program's `crossing` and momentum form, sees an energy sign that disagrees with its stored helicity; only a crossed flavor-union member does that | a `weyl` source derives its helicity from its chirality and energy sign, see [Sources](#sources) |
+| `pattern-resolved-unions.v1` | a program has `pattern_signs` (its reductions then have `pattern_terms`) | the signed pattern sums of [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs) |
+| `crossed-members.v1` | the file holds a crossed flavor-union member | [Crossed flavor-union members](#crossed-flavor-union-members) |
+| `intrinsic:NAME` | once for each distinct `vertex` or `propagator` name of any body | the Rusticol formula `NAME`, for example `intrinsic:rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1` |
+
+An `intrinsic:` entry carries the full versioned name that the instructions
+use, so an evaluator can look it up directly. Only names an instruction
+selects per instruction count: the source families, the instruction kinds
+and the reduction are fixed by `batched-f64.v1`, and a kernel is carried in
+the file itself (`kernels`), so neither has an entry.
+
+Each feature is versioned: a change of what it requires, such as the
+operation order of a formula, changes its name. An evaluator that implements
+`weyl-energy-sign-helicity.v1` evaluates a file without it unchanged, since
+such a file has no source on which the rule matters. The command writes the
+union of the features of its processes. It is itself a reader of the
+runtime's per-process exports: it refuses one that lists a feature other than
+an `intrinsic:` entry (which it copies verbatim) that it does not know.
+
+**From schema 2.** Schema 3 removes `execution_semantics` and adds
+`required_features`; every file, with or without flavor unions, has schema 3.
+`rusticol-batched-f64-v1` is `batched-f64.v1`, and `rusticol-batched-f64-v2`
+is `batched-f64.v1` with `weyl-energy-sign-helicity.v1`. The named formulas a
+schema-2 file used are now listed as `intrinsic:` entries.
+
 ## Programs and storage
 
 Each element of `programs` is one color flow of one process.
@@ -136,6 +173,7 @@ Each element of `programs` is one color flow of one process.
 | `runs` | array of `{sources, reduction}` | one execution of the body each |
 | `group_factor` | `{numerator, denominator}` | an exact rational factor of a process-group member, applied at the end |
 | `alpha_s` | object or null | the strong coupling, see [Couplings and model parameters](#couplings-and-model-parameters) |
+| `pattern_signs` | array of integers, optional | the sign of each pattern of a flavor-union template, see [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs) |
 | `reference_values` | object, optional | values of the runtime at given points, see [Optional reference values](#optional-reference-values) |
 
 A leg is `{pdg, name, role}`: its PDG code, its particle name and `"initial"`
@@ -150,7 +188,10 @@ entry: its own `process_key`, `process`, `colour_id`, the two
 program. Take every other field from that program, and keep the entry's own
 crossing, group factor and helicity outputs. A representative is included
 even when `--process` selects only a member. The Python call returns full
-programs.
+programs. A flavor-union member's entry also keeps its own `pattern_signs`,
+which replace the template's when the referenced program runs. A crossed
+flavor-union member is always such an entry: it cannot be loaded as a runtime
+of its own.
 
 **Crossing.** Each element of `crossing` is
 `{program_leg, caller_leg, sign}`: the momentum of program leg $$\ell$$ is
@@ -211,7 +252,11 @@ The wavefunction is the versioned Rusticol formula of its family: a scalar is
 (`particle`) or antiquark (`antiparticle`); a Dirac source the four-component
 spinor of mass `mass.re`; a vector source the polarization vector of a
 massless or massive vector boson; a spin-2 source its polarization tensor.
-The formulas are in Rusticol's
+With `weyl-energy-sign-helicity.v1`, a Weyl source has the helicity
+chirality·sgn(E) of the energy its momentum form yields, and its stored
+`helicity` is informational; without the feature no Weyl source of the file
+disagrees with that rule (formerly such a state was zero, and only a crossed
+member's slots reach it). The formulas are in Rusticol's
 [wavefunction source](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/wavefunctions.rs)
 and their adapter in the
 [source executor](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs).
@@ -289,9 +334,76 @@ Each element of a run's `reduction` adds one squared amplitude to one output.
 | `amplitude_scale` | complex | a phase or multiplicity of a replayed amplitude |
 | `apply_amplitude_scale` | boolean | multiply by `amplitude_scale` first, even when it is $$(1, 0)$$ |
 | `weight` | binary64 | the term's weight: the coefficients of the color flow and of the helicity configuration, the averages over initial spins and colors, the symmetry factor and, for built-in models, the coupling constants |
+| `pattern_terms` | array of `{amplitude, pattern}`, optional | for a flavor-union program, the signed amplitudes to sum before squaring, see [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs) |
 
 The terms keep the runtime's order. Outputs without terms keep their initial
 zero: structural zeros stay on the helicity axis.
+
+## Flavor-union programs
+
+With flavor unions (see [Process grouping](../user/process-grouping.md)), one
+template program serves several flavor classes.
+
+### Pattern-resolved flavor-union programs
+
+Each amplitude of a template belongs to a pairing pattern, and a class (a union
+member) sums its patterns' amplitudes with signs before squaring. Such a
+program has `pattern_signs`, one integer per template pattern: `+1`, `-1`, or
+`0` for a pattern the member does not use. The template itself has every sign
+`+1`. Each of its reductions has `pattern_terms`, an ordered list of
+`{amplitude, pattern}` entries. Each `pattern` is already mapped through the
+flow's replay (pattern numbering is the template's, per artifact), so index
+`pattern_signs` with it directly. The file then lists
+`pattern-resolved-unions.v1`.
+
+**Zero signs are skipped.** For such a reduction:
+
+1. Drop the terms whose sign is `0`. The first term is the first term with a
+   nonzero sign, which need not be the first listed.
+2. If no term remains, the reduction adds nothing.
+3. Apply the replay amplitude scale to each remaining amplitude as above.
+   For the first remaining term compute `sign*real` and `sign*imaginary`; add
+   each later term as `fma(sign, real, sum)` and `fma(sign, imaginary, sum)`.
+4. Square the sum as in step 5 of
+   [Evaluating a program](#evaluating-a-program), multiply by the weight and
+   add it to the helicity output.
+
+Never square `amplitude` alone for a reduction with `pattern_terms`: it only
+repeats the first listed term's amplitude, whose sign may be `0`. Programs
+that are not pattern-resolved have neither field.
+
+### Crossed flavor-union members
+
+With `process.flavor_union_crossing`, a union member may sit on other sides of
+the `>` than its template (a crossed member, with crossing signs in
+`process-groups.json` schema 2). It is the template's program evaluated at
+$$q_r = \sigma_r\, p_{\pi_r}$$, where $$\pi$$ maps template slot $$r$$ to
+member leg $$\pi_r$$ and $$\sigma_r = -1$$ where the two lie on different
+sides. The command exports it as a member entry referencing the template
+program of the same flow, and the file lists `crossed-members.v1`:
+
+- `crossing` lists every template slot as `{program_leg: r, caller_leg: pi_r,
+  sign: sigma_r}`; apply it as for any member. Crossed slots then have
+  negative energies, which is why the file also lists
+  `weyl-energy-sign-helicity.v1`.
+- `caller_legs` are the member's legs with their own roles.
+- `helicity_outputs[k]` is template helicity `k` with values
+  $$h^{\mathrm{member}}_{\pi_r} = \rho_r\, h^{\mathrm{template}}_r$$
+  ($$\rho_r = -1$$ on a crossed slot that flips its helicity label); IDs are
+  the member's own labels.
+- `colour_id` is the member's flow ID, the template flow's word mapped
+  through $$\pi$$ (for a lines-and-traces flow, the open-line word and each
+  closed trace, re-anchored at its smallest label); `representative_colour_id` and `program_reference` name the
+  template flow that runs.
+- `pattern_signs` are the member's signs in the template's pattern
+  numbering; `group_factor` is the member's factor.
+
+These are the fields of any member entry. In Python,
+`Runtime.load(artifact, process=template).export_recurrence(crossed_member=member_id)`
+returns the member's full programs (the reference values then come from the
+template's `evaluate_assignments`); in Rust,
+`NativeRuntime::export_recurrence_crossed_member(member, colours)`, with the
+member's flow IDs as `colours`.
 
 ## Couplings and model parameters
 
@@ -332,9 +444,10 @@ needs a new export.
 For one program and one phase-space point $$p_j$$ (caller leg $$j$$), an
 evaluator performs these steps.
 
-1. Check `schema_version` and `execution_semantics`. For an entry with
+1. Check `schema_version` and `required_features`. For an entry with
    `program_reference`, take the referenced program and replace its
-   `crossing`, `group_factor` and `helicity_outputs` by the entry's own.
+   `crossing`, `group_factor`, `helicity_outputs` and, when present,
+   `pattern_signs` by the entry's own.
 2. Cross the momenta. With a crossing element
    $$(\ell \to j, s)$$, the momentum of program leg $$\ell$$ is
    $$q_\ell = s\, p_j$$; without crossing, $$q_\ell = p_\ell$$.
@@ -359,7 +472,9 @@ evaluator performs these steps.
    $$
 
    with $$w$$ the `weight` and $$\mathrm{fma}(x, y, z) = xy + z$$ rounded
-   once.
+   once. A term with `pattern_terms` squares the signed sum of
+   [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs)
+   instead of $$a_m$$.
 6. After all runs, if the `group_factor` $$n/d$$ has $$n \neq d$$, set
    $$R_h \leftarrow (R_h\, n)/d$$, converting $$n$$ and $$d$$ to binary64
    first; never multiply by a precomputed ratio.
@@ -415,7 +530,8 @@ $$f = (f_r, f_i)$$:
 
 The result is then set or added according to `mode`. Each named vertex,
 propagator and wavefunction has a fixed operation order, given by its
-source; a change of that order changes `execution_semantics`.
+source; a change of that order changes the feature that requires it (the
+version of `batched-f64` or of the `intrinsic:` name).
 
 The arithmetic consists of binary64 additions, subtractions,
 multiplications, divisions, square roots, sign changes and the reduction's
@@ -438,6 +554,10 @@ formulas:
 | sources | `weyl` (massless quarks), `vector` with zero mass (gluons) |
 | vertices | `rusticol.recurrence-intrinsic.weyl-vector-to-weyl-b.v1`, `rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1` |
 | propagators | `rusticol.recurrence-intrinsic.weyl-propagator-a.v1`, `rusticol.recurrence-intrinsic.vector-propagator-feynman.v1` |
+
+Its `required_features` are `batched-f64.v1` and the four `intrinsic:`
+entries of these formulas, such as
+`intrinsic:rusticol.recurrence-intrinsic.weyl-propagator-a.v1`.
 
 The vertex couplings are $$1/\sqrt{2}$$ and $$i/\sqrt{2}$$, and every
 reduction weight is $$\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093$$
@@ -503,12 +623,57 @@ point is evaluated twice internally to take that path, and one copy is kept.
 An ordinary evaluation of one point can differ in the last bits. The field is
 absent from an export without reference points.
 
+## Reached through UMAMI
+
+The generated UMAMI provider evaluates the same programs. Its metadata
+(`API/umami/metadata.json`, see
+[UMAMI and MadSpace](../user/umami-api.md#per-event-provider-data)) links to an
+export through shared IDs:
+
+- `(runtime.process_id, runtime.color_id)` is the `(process_key, colour_id)`
+  of the full program that runs: for a union entry the template's own
+  program, never a member entry.
+- `runtime.assignment_key` is the `process_key` of the member entry whose
+  `pattern_signs` and `group_factor` apply (the template itself for a key
+  equal to `runtime.process_id`). Signs and factor do not vary over a
+  member's flows.
+- `runtime.color_id` is always one of the template's flow IDs (the replay or
+  identical-orbit representative the provider runs). The member's own flow ID
+  is `members[].color_id` in the metadata and `colour_id` on the member entry.
+  Do not look the program up by the member's flow: the metadata may give a
+  physical member the runtime of a replay representative, or of another
+  member in the same orbit of identical outgoing particles, and that runtime
+  runs a different template flow.
+
+From a member entry, only `pattern_signs` and `group_factor` apply through
+UMAMI. The program is always `(runtime.process_id, runtime.color_id)`, never
+the member entry's `program_reference`. `crossing`, `caller_legs` and the
+helicity ID strings do not apply either: `runtime.permutation` (and
+`runtime.momentum_signs` for a crossed member) already contains the member
+relation, the channel's relabelling, any kept replay and any identical-orbit
+relabelling, so applying `crossing` as well would relabel twice. Helicity
+index `k` is shared: the runtime's helicity `k` is the program's output `k`,
+and `runtime.helicity_export[k]` gives its label in the channel's leg order.
+
+The metadata keeps a replay for a union member only when it exchanges slots
+of equal member flavor and side. Such a permutation maps the member's
+selected patterns, and their signs, onto themselves, so the signs apply as
+stored; the metadata writer, given the template's pattern table, refuses a
+kept replay that does not. A flavor-blind (non-union) member has no
+`assignment_key`: its `runtime.factor` already includes its group factor, and
+its runtime may be a structurally equal representative, so take the program
+from `(runtime.process_id, runtime.color_id)` and do not apply the member
+entry's `group_factor` again.
+
 ## Golden vectors
 
 The
 [golden-vector file](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json)
-pins the arithmetic of the current `execution_semantics` instruction by
-instruction. It gives shared initial arenas and momentum forms at five
+pins the arithmetic of `batched-f64.v1`, of
+`weyl-energy-sign-helicity.v1` (its `arithmetic_features`) and of every
+intrinsic, instruction by instruction; a file without the Weyl feature never reaches the eight Weyl
+source cases in which the two rules differ. It gives shared initial arenas
+and momentum forms at five
 points, then cases with their inputs and the expected bits of every arena
 slot they change. The cases cover every vertex and propagator, every source family and orientation (massless and
 massive, positive and negative energy, the axis and rest branches, an
@@ -551,7 +716,9 @@ is kept in step with the code is described in
 - [Execution modes and backends](../user/generation-modes-and-evaluators.md):
   the recurrence mode and the JIT backend.
 - [Process grouping](../user/process-grouping.md): aliases, flavor-blind
-  members and their group factors.
+  members, flavor unions and their group factors.
+- [UMAMI and MadSpace](../user/umami-api.md): the provider metadata that
+  links to the exported programs.
 - [Color](../user/color.md): leading color and color flows.
 - [Recurrence export: tests and golden vectors](../development/recurrence-export-tests.md):
   for maintainers of the export.

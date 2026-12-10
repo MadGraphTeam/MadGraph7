@@ -44,6 +44,11 @@ pjoin = os.path.join
 _EVENTS = int(os.environ.get('MG7_AMPLICOL_EVENTS', 10000))
 _NSIGMA = float(os.environ.get('MG7_AMPLICOL_NSIGMA', 4))
 _PDF = 'NNPDF23_lo_as_0130_qed'
+# runtime capabilities of selector-only processes, of union-template companions
+# and of crossed members on a companion
+_SELECTOR = 'rusticol.recurrence-selector-only-fc.v1'
+_UNIONS = 'rusticol.recurrence-pattern-resolved-companion.v1'
+_CROSSING = 'rusticol.recurrence-companion-crossing.v1'
 
 
 def _set_merging(card, key, value):
@@ -91,12 +96,14 @@ def _edit_run_card(path, gridpack=False, output_format=None, merging=None,
     card = re.sub(r'(?m)^make_plots = true', 'make_plots = false', card)
     card = re.sub(r'(\[systematics\]\nenable = )true', r'\1false', card)
     card = re.sub(r'(\[madnis\]\n(?:#.*\n)*enable = )"auto"', r'\1false', card)
-    head, section = card.split('\n[amplicol]\n')
+    # the card shows [amplicol] only for an output with [amplicol] processes
+    head, marker, section = card.partition('\n[amplicol]\n')
+    assert marker or not amplicol, path
     for key, value in amplicol.items():
         section, count = re.subn(r'(?m)^%s = .*$' % key,
                                  '%s = "%s"' % (key, value), section, count=1)
         assert count == 1, key
-    card = head + '\n[amplicol]\n' + section
+    card = head + marker + section
     open(path, 'w').write(card)
     if gridpack:
         # run_mode regular for the cross section of the run
@@ -161,13 +168,16 @@ class MG7AmplicolTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.path, ignore_errors=True)
 
-    def run_mg7(self, name, processes, gridpack=False, merging=None, **amplicol):
+    def run_mg7(self, name, processes, gridpack=False, merging=None, options=(),
+                **amplicol):
         """Output and run the processes, returns the cross section, its error
-        and the run directory."""
+        and the run directory; options are MG options set before the output."""
         run_dir = pjoin(self.path, name)
         mg = MGCmd.MasterCmd()
         mg.no_notification()
         mg.exec_cmd('set automatic_html_opening False --no_save')
+        for option in options:
+            mg.exec_cmd('set %s --no_save' % option)
         for index, process in enumerate(processes):
             mg.exec_cmd('%s %s' % ('generate' if index == 0 else 'add process',
                                    process))
@@ -211,11 +221,85 @@ class MG7AmplicolTest(unittest.TestCase):
                                color_accuracy='lc')
         self.assert_compatible(madmatrix, leading[:2], 8. / 9.)
 
+    def lc_groups(self, run_dir):
+        """The process groups of the leading-colour artifact: schema version,
+        number of groups and whether a member is crossed."""
+        return self.groups(run_dir, 'lc')[:3]
+
+    def groups(self, run_dir, accuracy):
+        """lc_groups of either artifact, plus the representative process ids of
+        its crossed groups."""
+        artifact, = glob.glob(pjoin(run_dir, 'SubProcesses', 'A*', accuracy))
+        with open(pjoin(artifact, 'process-groups.json')) as stream:
+            groups = json.load(stream)
+        crossed = {group['representative']['process_id'] for group in groups['groups']
+                   if any('crossing_momentum_signs' in member
+                          for member in group['members'])}
+        return groups['schema_version'], len(groups['groups']), bool(crossed), crossed
+
+    def crossing_capable(self, run_dir):
+        """The full-colour process ids that require the companion-crossing
+        capability."""
+        artifact, = glob.glob(pjoin(run_dir, 'SubProcesses', 'A*', 'full'))
+        with open(pjoin(artifact, 'artifact.json')) as stream:
+            return {process['id'] for process in json.load(stream)['processes']
+                    if _CROSSING in process['required_runtime_capabilities']}
+
+    def capabilities(self, run_dir):
+        """The required runtime capabilities of each process of the full-colour
+        and the leading-colour artifact."""
+        capabilities = {}
+        for accuracy in ('full', 'lc'):
+            artifact, = glob.glob(pjoin(run_dir, 'SubProcesses', 'A*', accuracy))
+            with open(pjoin(artifact, 'artifact.json')) as stream:
+                capabilities[accuracy] = [process['required_runtime_capabilities']
+                                          for process in json.load(stream)['processes']]
+        return capabilities
+
     def test_pp_jjj(self):
-        """Quark lines and the expansion of the multiparticle labels."""
+        """Quark lines and the expansion of the multiparticle labels, with the
+        default crossed flavour unions in the leading-colour artifact (3 programs
+        instead of 7) and the default selector-only full-colour artifact, whose
+        union templates are selector-only through their companion and cross too
+        (3 programs instead of 7)."""
         madmatrix = self.run_mg7('mm', ['p p > j j j'])[:2]
-        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'])[:2]
-        self.assert_compatible(amplicol, madmatrix)
+        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'])
+        self.assert_compatible(amplicol[:2], madmatrix)
+        self.assertEqual(self.lc_groups(amplicol[2]), (2, 3, True))
+        schema, count, _, crossed = self.groups(amplicol[2], 'full')
+        self.assertEqual((schema, count, len(crossed)), (2, 3, 2))
+        self.assertEqual(self.crossing_capable(amplicol[2]), crossed)
+        capabilities = self.capabilities(amplicol[2])
+        self.assertEqual(len(capabilities['full']), 3)
+        self.assertTrue(all(_SELECTOR in caps for caps in capabilities['full']))
+        self.assertEqual(sum(_UNIONS in caps for caps in capabilities['full']), 2)
+        self.assertFalse(any(_SELECTOR in caps for caps in capabilities['lc']))
+        self.assertFalse(any(_CROSSING in caps for caps in capabilities['lc']))
+
+    def test_pp_jjj_uncrossed(self):
+        """Uncrossed flavour unions (the same-seed reference of the docs): 7
+        leading-colour programs, and the same cross section."""
+        madmatrix = self.run_mg7('mm', ['p p > j j j'])[:2]
+        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'],
+                                options=['amplicol_flavor_union_crossing False'])
+        self.assert_compatible(amplicol[:2], madmatrix)
+        self.assertEqual(self.lc_groups(amplicol[2]), (1, 7, False))
+
+    def test_pp_jjj_helicity_summed(self):
+        """A full-colour artifact that keeps its helicity-summed programs
+        ('amplicol_selector_only_full_colour False'), and the same cross
+        section."""
+        madmatrix = self.run_mg7('mm', ['p p > j j j'])[:2]
+        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'],
+                                options=['amplicol_selector_only_full_colour False'])
+        self.assert_compatible(amplicol[:2], madmatrix)
+        capabilities = self.capabilities(amplicol[2])
+        self.assertEqual(len(capabilities['full']), 7)
+        self.assertFalse(any(_SELECTOR in caps for caps in capabilities['full']))
+        self.assertFalse(any(_UNIONS in caps for caps in capabilities['full']))
+        # full-colour crossing needs the selector-only companion: not engaged
+        self.assertEqual(self.groups(amplicol[2], 'full')[:3], (1, 7, False))
+        self.assertEqual(self.crossing_capable(amplicol[2]), set())
 
     def test_gg_ttxg(self):
         """Massive quarks in the colour-ordered phase space."""
@@ -260,11 +344,12 @@ class MG7AmplicolTest(unittest.TestCase):
         self.assert_compatible(amplicol, madmatrix, relative=0.03)
 
     def test_pp_jjj_ckkwl(self):
-        """The ktdurham merging cut and the ckkwl scale."""
+        """The ktdurham merging cut and the ckkwl scale, with the default
+        crossed flavour unions."""
         madmatrix = self.run_mg7('mm', ['p p > j j j'], merging='ckkwl')[:2]
-        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'],
-                                merging='ckkwl')[:2]
-        self.assert_compatible(amplicol, madmatrix, relative=0.03)
+        amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'], merging='ckkwl')
+        self.assert_compatible(amplicol[:2], madmatrix, relative=0.03)
+        self.assertTrue(self.lc_groups(amplicol[2])[2])
 
     def test_mixed(self):
         """[amplicol] and madmatrix processes in one output."""

@@ -587,6 +587,57 @@ leading-colour matrix element, summed over the colour orderings, at the helicity
 event. These subprocesses run on CPUs only, and MG7 does not turn MLM merging on by itself
 for an output that has them.
 
+The AmpliCol programs of an output evaluate the flavours that differ only in massless
+quark flavours through one flavour-union template (the MG option
+``amplicol_flavor_unions``, on by default). ``set amplicol_flavor_unions False`` before
+``output`` generates one program per flavour class instead. The matrix elements of the
+two agree to about 1e-13. For an unmerged run with VEGAS and the same seed (with
+``amplicol_flavor_union_crossing`` turned off), both give the same events up to
+rounding. With MLM merging or MadNIS, these rounding differences change the sequence of
+events, so the events are only statistically equivalent.
+
+With the unions, the MG option ``amplicol_flavor_union_crossing`` (on by default) also
+joins, in the leading-colour artifact, the flavours whose legs agree once all of them are
+outgoing, for example ``q g > q g`` with ``g g > q q~``. ``p p > j j j`` then needs 3
+leading-colour programs instead of 7, ``p p > j j j j`` 4 instead of 10 and six jets 5
+instead of 14, which shortens the leading-colour generation and lowers the memory use of a
+run. With ``amplicol_selector_only_full_colour`` (on by default) the full-colour artifact
+joins them too (see below); without it, the full-colour artifact keeps its side-aware
+unions and sets the total generation time of an output. With the full-colour artifact
+uncrossed, the event generation is also no slower: the CPU time per weighted event is
+5-8% lower at four and six jets and within noise to 4% lower at five, with and without
+MLM merging (per point, the leading-colour matrix element takes 6-18%
+less, and the ratio step, full colour over leading colour with the flavour switch, about
+6-17% less). The matrix elements agree with those of the uncrossed unions to rounding, but
+a crossed flavour samples its helicities and colour flows in another order, so the events
+are statistically equivalent, but not the same, also for an unmerged run with the same
+seed. ``set amplicol_flavor_union_crossing False`` before ``output`` turns it off; without
+``amplicol_flavor_unions`` it has no effect.
+
+The MG option ``amplicol_selector_only_full_colour`` (on by default) generates the
+full-colour artifact without its helicity-summed programs (pyamplicol
+``generation.selector_only_full_colour``). The full-colour pass evaluates one helicity per
+event, so it needs only the programs that do that, and the full-colour generation is
+shorter: its summed process time is 64% lower at ``p p > j j j j j`` (7 s instead of
+19 s) and 83% lower at six jets (34 s instead of 201 s, with a peak memory of 0.7 GiB
+instead of 4.1 GiB). The leading-colour artifact is unchanged. The event generation is
+no slower: the CPU time per weighted event is the same within noise at four and five jets
+and 1-5% lower at six, the full-colour part of the ratio step takes 12-44% less per point
+(with and without MLM merging), and the peak memory of a run is 2-27% lower. The matrix
+elements agree with those of the helicity-summed artifact to about 1e-12 relative. In the
+tests at ``p p > j j j`` and ``p p > j j j j``, an unmerged VEGAS run with the same seed
+gave the same events, but an event close to the unweighting threshold can change in rare
+cases. ``set amplicol_selector_only_full_colour False`` before ``output`` keeps the
+helicity-summed programs.
+
+With ``amplicol_selector_only_full_colour`` on, the full-colour artifact also follows
+``amplicol_flavor_union_crossing`` (on by default) and joins the crossed flavours, as the
+leading-colour one does: ``p p > j j j`` needs 3 full-colour programs instead of 7, four
+jets 4 instead of 10, five jets 4 instead of 11 and six jets 5 instead of 14. The ratios agree with those of the uncrossed full-colour artifact to about
+4e-12 relative (median 0, in replays of 3400 events at four jets and 1100-1300 at five
+jets, with and without MLM merging), with the same switched flavours, helicities and
+colour flows.
+
 ``color_accuracy`` (``"full"``)
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the
     leading-colour events and skips the second pass.

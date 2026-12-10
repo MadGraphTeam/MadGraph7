@@ -4,9 +4,10 @@
 
 use super::direct_plan::{
     DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
-    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation, DirectExecutorRole,
-    DirectFinalizationRow, DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor,
-    DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
+    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation,
+    DirectDestinationPatterns, DirectExecutorRole, DirectFinalizationRow,
+    DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor, DirectMomentumTerm,
+    DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
     DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection,
     DirectRowGroupDescriptor, DirectSelectorDomainDescriptor,
     DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,
@@ -34,7 +35,14 @@ const HEADER_FLAG_ZERO_FLOW_DESTINATIONS: u32 = 1;
 /// line-trace section follows the three-line traversal certificates; a reader
 /// that predates the section refuses the flag.
 const HEADER_FLAG_LINE_TRACE_SECTORS: u32 = 2;
-const KNOWN_HEADER_FLAGS: u32 = HEADER_FLAG_ZERO_FLOW_DESTINATIONS | HEADER_FLAG_LINE_TRACE_SECTORS;
+// Header flag: a pattern-resolved destination table trails the payload.
+const HEADER_FLAG_DESTINATION_PATTERNS: u32 = 4;
+// With it: replay pattern maps follow the destination table.
+const HEADER_FLAG_REPLAY_PATTERN_MAPS: u32 = 8;
+const KNOWN_HEADER_FLAGS: u32 = HEADER_FLAG_ZERO_FLOW_DESTINATIONS
+    | HEADER_FLAG_LINE_TRACE_SECTORS
+    | HEADER_FLAG_DESTINATION_PATTERNS
+    | HEADER_FLAG_REPLAY_PATTERN_MAPS;
 
 fn has_zero_flow_destinations(plan: &DirectRecurrencePlan) -> bool {
     plan.amplitude_destinations()
@@ -299,12 +307,19 @@ pub(crate) fn encode_recurrence_direct_plan_v2_to_writer<W: Write>(
     let mut writer = Writer::new(destination);
     writer.raw(MAGIC)?;
     writer.u32(VERSION)?;
+    let patterns = plan.destination_patterns();
     let mut header_flags = 0;
     if has_zero_flow_destinations(plan) {
         header_flags |= HEADER_FLAG_ZERO_FLOW_DESTINATIONS;
     }
     if !plan.line_trace_sectors().is_empty() {
         header_flags |= HEADER_FLAG_LINE_TRACE_SECTORS;
+    }
+    if patterns.is_pattern_resolved() {
+        header_flags |= HEADER_FLAG_DESTINATION_PATTERNS;
+        if !patterns.replay_pattern_maps.is_empty() {
+            header_flags |= HEADER_FLAG_REPLAY_PATTERN_MAPS;
+        }
     }
     writer.u32(header_flags)?;
     writer.u32(plan.strategy().as_u32())?;
@@ -695,6 +710,13 @@ pub(crate) fn encode_recurrence_direct_plan_v2_to_writer<W: Write>(
             }
         }
     }
+    if patterns.is_pattern_resolved() {
+        writer.u32(patterns.pattern_count)?;
+        writer.u32_slice("destination patterns", &patterns.destination_patterns)?;
+        if !patterns.replay_pattern_maps.is_empty() {
+            writer.u32_slice("replay pattern maps", &patterns.replay_pattern_maps)?;
+        }
+    }
     Ok(writer.bytes_written)
 }
 
@@ -718,7 +740,10 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
         ));
     }
     let header_flags = reader.u32("header flags")?;
-    if header_flags & !KNOWN_HEADER_FLAGS != 0 {
+    if header_flags & !KNOWN_HEADER_FLAGS != 0
+        || (header_flags & HEADER_FLAG_REPLAY_PATTERN_MAPS != 0
+            && header_flags & HEADER_FLAG_DESTINATION_PATTERNS == 0)
+    {
         return Err(invalid("unsupported nonzero header flags"));
     }
     let strategy = RecurrenceStrategy::try_from(reader.u32("strategy")?)
@@ -1182,6 +1207,29 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
             });
         }
     }
+    let destination_patterns = if header_flags & HEADER_FLAG_DESTINATION_PATTERNS != 0 {
+        let pattern_count = reader.u32("destination pattern count")?;
+        if pattern_count == 0 {
+            return Err(invalid("flagged destination-pattern table is empty"));
+        }
+        let destination_patterns = reader.u32_vec("destination patterns")?;
+        let replay_pattern_maps = if header_flags & HEADER_FLAG_REPLAY_PATTERN_MAPS != 0 {
+            let maps = reader.u32_vec("replay pattern maps")?;
+            if maps.is_empty() {
+                return Err(invalid("flagged replay pattern maps are empty"));
+            }
+            maps
+        } else {
+            Vec::new()
+        };
+        DirectDestinationPatterns {
+            pattern_count,
+            destination_patterns,
+            replay_pattern_maps,
+        }
+    } else {
+        DirectDestinationPatterns::default()
+    };
     reader.finish()?;
     let closure_proofs =
         ClosureProofMetadataV2::new_with_three_line_certificates_candidate_domain_and_expected_digest(
@@ -1237,6 +1285,7 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
         exact_factors,
         closure_proofs,
         amplitude_orders,
+        destination_patterns,
         line_trace_sectors,
     })?;
     if plan.runtime_layout_digest() != expected_runtime_layout_digest {

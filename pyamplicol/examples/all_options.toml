@@ -84,6 +84,20 @@ flavor_blind = false
 # that are symmetries of the allowed model vertices and generate the members
 # that would draw a warning. Implies flavor_blind. Default false.
 flavor_blind_strict = false
+# process.flavor_unions: With flavor_blind_strict, join flavour classes that
+# differ only in massless quark flavours into flavour unions evaluated by one
+# pattern-resolved program (in development). Requires LC or full colour, the
+# recurrence execution mode and, for LC, topology replay. Default false
+# (MadGraph7 turns it on for its [amplicol] outputs).
+flavor_unions = false
+# process.flavor_union_crossing: With flavor_unions, key the unions of quark
+# and gluon processes by their all-outgoing content, so one template serves
+# every crossing (members evaluated at sign-flipped momenta; process-groups
+# schema 2). In development: requires leading colour, or full colour with
+# generation.selector_only_full_colour or generation.pattern_resolved_companion
+# (crossed members on the pattern-resolved companion). Default false (not
+# written to serialized configs at its default).
+flavor_union_crossing = false
 # process.consider_charge_conjugation: Also relate processes by charge
 # conjugation for flavor_blind and numerical grouping. Default true.
 consider_charge_conjugation = true
@@ -229,6 +243,10 @@ mode = "error"
 workers = "auto"
 # generation.emit_api_bundle: Emit Python/Rust/C/C++/Fortran/UMAMI API bundle. Default true.
 emit_api_bundle = true
+# generation.selector_only_full_colour: NLC/full recurrence keeps only the helicity-selector companion (no main schedule); evaluate one helicity per point. Default false.
+selector_only_full_colour = false
+# generation.pattern_resolved_companion: Full-colour flavour-union templates also get a pattern-resolved helicity-selector companion. Default false.
+pattern_resolved_companion = false
 # generation.pack_payloads: Store per-process payloads and recurrence schedules in one payloads.pacbin. Default false.
 pack_payloads = false
 # generation.particle_veto: Model particle names (a name vetoes its
