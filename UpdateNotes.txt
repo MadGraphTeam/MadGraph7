@@ -20,7 +20,11 @@ ANNOUNCEMENT:
        gauge: the missing R2 was a silent finite error (-0.050 x the tree vertex), the
        missing UV an uncancelled pole. The same in the test model loop_smgrav, whose
        g g H H R2 of the charm loop (R2_GGHHc) also lacked the factor 4 of its b and t
-       partners. pyAmpliCol re-synced with upstream main.
+       partners. In the test model LoopSMEWTest: the QCD UV counterterms of c~ d G+, t~ d G+
+       and c~ c H, the b~ u G- UV counterterm on the chirality of the b Yukawa, the top mass
+       counterterm in the EW UV of t~ d G+ and t~ s G+, no top mass counterterm in the u and
+       c Yukawa parts of u~ b G+ and c~ b G+, and a coupling name used twice (R2_GCC2Cms).
+       pyAmpliCol re-synced with upstream main.
    TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
        particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
        instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j

@@ -1819,7 +1819,7 @@ V_R2AGmGp = CTVertex(name = 'V_R2AGmGp',
                                  (0,0,10):C.R2_AGmGptd,(0,0,11):C.R2_AGmGpts,(0,0,12):C.R2_AGmGptb},
                     type = 'R2')
 
-V_R2ZGmGp = CTVertex(name = 'V_R2AGmGp',
+V_R2ZGmGp = CTVertex(name = 'V_R2ZGmGp',
                     particles = [ P.Z, P.G__minus__, P.G__plus__ ],
                     color = [ '1' ],
                     lorentz = [ L.VSS1 ],
@@ -4660,6 +4660,14 @@ V_UVHtt = CTVertex(name = 'V_UVHtt',
               couplings = {(0,0,0):C.UV_Htt},
               type = 'UVtree')
 
+V_UVHcc = CTVertex(name = 'V_UVHcc',
+              particles = [ P.c__tilde__, P.c, P.H ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS5 ],
+              loop_particles = [[[P.G,P.c]]],
+              couplings = {(0,0,0):C.UV_Hcc},
+              type = 'UVtree')
+
 V_UVHbb = CTVertex(name = 'V_UVHbb',
               particles = [ P.b__tilde__, P.b, P.H ],
               color = [ 'Identity(1,2)' ],
@@ -4712,6 +4720,22 @@ V_UV_txtG0 = CTVertex(name = 'V_UV_txtG0',
                      couplings = {(0,0,0):C.GC_UV_1095},
                      type = 'UVtree')
 
+V_UV_cxdGp = CTVertex(name = 'V_UV_cxdGp',
+                     particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+                     color = [ 'Identity(1,2)' ],
+                     lorentz = [ L.FFS3 ],
+                     loop_particles = [[[P.G,P.c,P.d]]],
+                     couplings = {(0,0,0):C.GC_UV_1016},
+                     type = 'UVtree')
+
+V_UV_txdGp = CTVertex(name = 'V_UV_txdGp',
+                     particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+                     color = [ 'Identity(1,2)' ],
+                     lorentz = [ L.FFS3 ],
+                     loop_particles = [[[P.G,P.t,P.d]]],
+                     couplings = {(0,0,0):C.GC_UV_1017},
+                     type = 'UVtree')
+
 V_UV_cxsGp = CTVertex(name = 'V_UV_cxsGp',
                      particles = [ P.c__tilde__, P.s, P.G__plus__ ],
                      color = [ 'Identity(1,2)' ],
@@ -4747,7 +4771,7 @@ V_UV_cxbGp = CTVertex(name = 'V_UV_cxbGp',
 V_UV_bxuGm = CTVertex(name = 'V_UV_bxuGm',
                      particles = [ P.b__tilde__, P.u, P.G__minus__ ],
                      color = [ 'Identity(1,2)' ],
-                     lorentz = [ L.FFS1 ],
+                     lorentz = [ L.FFS3 ],
                      loop_particles = [[[P.G,P.u,P.b]]],
                      couplings = {(0,0,0):C.GC_UV_1028},
                      type = 'UVtree')
