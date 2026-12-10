@@ -27,6 +27,8 @@ BUILD_TARGET := $(call make_path,$(BUILD_DIR))
 # provider id (default: libumami[_<id>].so in BUILD_DIR).
 UMAMI_LIBRARY_DIR ?= $(BUILD_DIR)
 LIBRARY_TARGET := $(call make_path,$(UMAMI_LIBRARY_DIR))
+# local symbols are stripped at link time; STRIP_FLAGS= keeps them
+STRIP_FLAGS ?= -Wl,-x
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -pedantic
 SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library)
@@ -38,10 +40,10 @@ SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs)
 SDK_LIBRARY_TARGET := $(call make_path,$(SDK_LIBRARY))
 HOST_SYSTEM := $(shell uname -s)
 ifeq ($(HOST_SYSTEM),Darwin)
-SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(shell basename "$@") -Wl,-exported_symbols_list,umami.exports.macos
+SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(shell basename "$@") -Wl,-exported_symbols_list,umami.exports.macos $(STRIP_FLAGS)
 DRIVER_FLAGS = -Wl,-rpath,@loader_path
 else ifeq ($(HOST_SYSTEM),Linux)
-SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(shell basename "$@") -Wl,--version-script=umami.exports
+SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(shell basename "$@") -Wl,--version-script=umami.exports $(STRIP_FLAGS)
 DRIVER_FLAGS = -Wl,-rpath,'$$ORIGIN'
 else
 $(error UMAMI shared-library examples support Linux and macOS)

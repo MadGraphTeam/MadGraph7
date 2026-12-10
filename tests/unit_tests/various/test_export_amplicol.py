@@ -670,6 +670,12 @@ class TestMakefile(unittest.TestCase):
                 self.make('clean')
                 self.assertEqual(self.libraries(), [])
 
+    def test_local_symbols_are_stripped_at_link_time(self):
+        self.write(['p0'])
+        links = [line for line in self.make().splitlines() if ' -o ' in line]
+        self.assertEqual(len(links), 2)
+        self.assertTrue(all(' -Wl,-x ' in line for line in links))
+
     def test_a_changed_source_rebuilds_only_its_library(self):
         self.write(['p0'])
         self.make()

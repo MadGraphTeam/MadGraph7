@@ -11,6 +11,8 @@ BUILD_DIR ?= build
 # provider id (default: libreweight_<id>.so in BUILD_DIR).
 UMAMI_LIBRARY_DIR ?= $(BUILD_DIR)
 UMAMI_LIBRARY_NAME ?= libreweight_%.so
+# local symbols are stripped at link time; STRIP_FLAGS= keeps them
+STRIP_FLAGS ?= -Wl,-x
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -pedantic
 SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library)
@@ -18,9 +20,9 @@ SDK_CFLAGS := $(shell "$(RUSTICOL_CONFIG_PATH)" --cflags)
 SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs)
 HOST_SYSTEM := $(shell uname -s)
 ifeq ($(HOST_SYSTEM),Darwin)
-SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(notdir $@) -Wl,-exported_symbols_list,umami.exports.macos
+SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(notdir $@) -Wl,-exported_symbols_list,umami.exports.macos $(STRIP_FLAGS)
 else ifeq ($(HOST_SYSTEM),Linux)
-SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(notdir $@) -Wl,--version-script=umami.exports
+SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(notdir $@) -Wl,--version-script=umami.exports $(STRIP_FLAGS)
 else
 $(error UMAMI shared libraries support Linux and macOS)
 endif
