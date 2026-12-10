@@ -557,6 +557,33 @@ def subprocess_entries(metadata, model, rel_dir, me_path, ratio_path, qcd_power,
     return entries
 
 
+def share_color_flows(entries):
+    """The subprocesses.json entries with each [amplicol] colour table written
+    once: an entry with the table (the same object) of an earlier one refers to
+    that entry by its index, "color_flows_of", see resolve_color_flows."""
+    holders = {}
+    shared = []
+    for index, entry in enumerate(entries):
+        flows = entry.get('color_flows')
+        if entry.get('backend') == 'amplicol' and flows:
+            if id(flows) in holders:
+                entry = {key: value for key, value in entry.items() if key != 'color_flows'}
+                entry['color_flows_of'] = holders[id(flows)]
+            else:
+                holders[id(flows)] = index
+        shared.append(entry)
+    return shared
+
+
+def resolve_color_flows(entries):
+    """The subprocesses.json entries as read, with the colour tables written once
+    by share_color_flows put back in every entry (shared, not copied)."""
+    for entry in entries:
+        if 'color_flows_of' in entry:
+            entry['color_flows'] = entries[entry.pop('color_flows_of')]['color_flows']
+    return entries
+
+
 def clustering_model(model):
     """The particles and 3-point vertices of the model without its flavour
     grouping, for the MLM clustering of [amplicol] events

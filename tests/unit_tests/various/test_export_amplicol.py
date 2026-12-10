@@ -588,6 +588,40 @@ class TestGridpackArtifacts(unittest.TestCase):
             self.assertIn(os.path.basename(artifact), amplicol_generation.ARTIFACTS)
 
 
+class TestSharedColorFlows(unittest.TestCase):
+    """subprocesses.json writes each [amplicol] colour table once and stays a
+    top-level array of complete entries otherwise (madtrex parses it)."""
+
+    def entries(self):
+        table, other = [[[501, 0], [0, 501]]], [[[0, 0], [0, 0]]]
+        madmatrix = {'backend': 'madmatrix', 'color_flows': other}
+        amplicol = [{'backend': 'amplicol', 'umami_channel': i, 'color_flows': table}
+                    for i in range(3)]
+        # a madmatrix table shared by two entries is left as it is
+        return [madmatrix, *amplicol, dict(madmatrix),
+                {'backend': 'amplicol', 'color_flows': [[[502, 0], [0, 502]]]}]
+
+    def test_each_table_is_written_once(self):
+        entries = self.entries()
+        shared = export_amplicol.share_color_flows(entries)
+        self.assertEqual(len(shared), len(entries))
+        self.assertEqual(['color_flows' in entry for entry in shared],
+                         [True, True, False, False, True, True])
+        self.assertEqual([entry.get('color_flows_of') for entry in shared],
+                         [None, None, 1, 1, None, None])
+        # the entries of the output are not changed
+        self.assertTrue(all('color_flows' in entry for entry in entries))
+        text = json.dumps(shared, separators=(',', ':'))
+        self.assertTrue(text.startswith('[{'))
+        self.assertEqual(export_amplicol.resolve_color_flows(json.loads(text)),
+                         json.loads(json.dumps(entries)))
+
+    def test_entries_without_shared_tables_are_read_as_they_are(self):
+        entries = json.loads(json.dumps(self.entries()))
+        self.assertEqual(export_amplicol.resolve_color_flows(json.loads(json.dumps(entries))),
+                         entries)
+
+
 @unittest.skipIf(shutil.which('make') is None, 'make not available')
 class TestMakefile(unittest.TestCase):
     """The makefile of a process directory builds its libraries with the

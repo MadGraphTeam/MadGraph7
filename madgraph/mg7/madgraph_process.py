@@ -19,6 +19,7 @@ from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
 from madgraph.models.model_reader import Alphas_Runner
 from madgraph.iolibs import amplicol_generation
+from madgraph.iolibs.export_amplicol import resolve_color_flows
 from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
@@ -347,7 +348,7 @@ class MadgraphProcess:
         self.param_card_path = os.path.join("Cards", "param_card.dat")
         self.param_card = ParamCard(self.param_card_path)
         with open(os.path.join("SubProcesses", "subprocesses.json")) as f:
-            self.subprocess_data = json.load(f)
+            self.subprocess_data = resolve_color_flows(json.load(f))
         merge_subprocesses = self.run_card["phasespace"]["merge_subprocesses"]
         if merge_subprocesses and self.run_card.is_ckkwl_merged():
             # the merging cut is built per subprocess from its leg flavours
