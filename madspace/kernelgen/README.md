@@ -1,9 +1,13 @@
 # kernelgen
 
 Kernels written in a subset of Python, compiled to C++ without templates.
-Experimental: a phase 0/1 prototype, used for 30 kernels behind the
-`MADSPACE_KERNELGEN=1` environment variable (CPU only). Without it the
-hand-written kernels in `src/kernels/` run as before.
+Experimental: every per-event kernel is ported (167 of the 217 instructions;
+not the runtime operations, BLAS matrix products, sorting and the clustering
+of merging scales). The generated forward kernels run behind the
+`MADSPACE_KERNELGEN=1` environment variable (CPU only); without it the
+hand-written kernels in `src/kernels/` run as before. Kernels marked
+`differentiable: generated` in the yaml always use the generated backward on
+the CPU and stop the gradient on GPUs.
 
 ## Writing a kernel
 
