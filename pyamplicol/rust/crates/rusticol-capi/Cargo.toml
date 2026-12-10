@@ -16,7 +16,8 @@ crate-type = ["staticlib", "rlib"]
 
 [features]
 # TIRust, a default feature forwarded to the loop SDK (m-lit PLAN §2.c.2
-# item 3; USER 2026-11-06 ~13:35); `--no-default-features` builds without it.
+# item 3; USER 2026-11-06 ~13:35). `--no-default-features` also drops `loop`
+# (the tree archive); `--no-default-features --features loop` drops only TIRust.
 default = ["tir"]
 tir = ["loop", "rusticol-loop-sdk/tir"]
 # The loop SDK, Symbolica and pyAmpliCol's Symbolica key. Without it the
