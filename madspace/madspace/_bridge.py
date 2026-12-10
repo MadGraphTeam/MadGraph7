@@ -52,20 +52,6 @@ def input_dtypes(function: me.Function) -> list[np.dtype]:
     return [numpy_dtype(value.type.dtype) for value in function.inputs]
 
 
-# instructions that draw from the runtime's random number generator
-_RANDOM_INSTRUCTIONS = {"random", "random_int", "unweight"}
-
-
-def check_gradients(function: me.Function):
-    """The backward pass evaluates the function again, which would draw new
-    random numbers: refuse such functions."""
-    if any(c.instruction.name in _RANDOM_INSTRUCTIONS for c in function.instructions):
-        raise NotImplementedError(
-            "gradients of functions that draw random numbers are only available "
-            "through madspace.torch, which keeps the state of the forward pass"
-        )
-
-
 def differentiable_inputs(function: me.Function) -> list[bool]:
     return [dtype.kind == "f" for dtype in input_dtypes(function)]
 
@@ -75,19 +61,88 @@ def forward(runtime: me.FunctionRuntime, args: list) -> list:
     return runtime.call(list(args))
 
 
-def backward(
-    runtime: me.FunctionRuntime,
-    function: me.Function,
-    args: list,
-    output_grads: list,
-) -> list:
-    """Input grads for the given output grads, as madspace tensors, None where
-    an input has none. The forward pass runs again, so that no state is kept
-    between the calls."""
-    check_gradients(function)
-    requires_grad = differentiable_inputs(function)
-    _, saved, eval_grad = runtime.call_with_grad(list(args), requires_grad)
-    input_grads, _ = runtime.call_backward(list(output_grads), saved, eval_grad)
-    return [
-        grad if wanted else None for grad, wanted in zip(input_grads, requires_grad)
-    ]
+class GradState:
+    """The state the backward pass needs, passed from the forward pass through
+    the framework as extra arrays (residuals), like the torch interface keeps it
+    on its autograd context: no second forward pass, so functions drawing random
+    numbers get the gradients of the events they returned.
+
+    Every local of the function with a static type is a residual array; those
+    the forward pass did not keep are zeros. Which locals are kept, and the
+    instructions whose gradients are evaluated, depend only on the function,
+    so they are recorded on the first call and checked on later ones."""
+
+    def __init__(self, function: me.Function):
+        self.function = function
+        self.requires_grad = differentiable_inputs(function)
+        self.locals = []  # (local index, batched, shape, dtype)
+        for index, value in enumerate(function.locals):
+            t = value.type
+            if t.batch_size not in (me.batch_size, me.BatchSize.one):
+                continue
+            try:
+                dtype = numpy_dtype(t.dtype)
+            except TypeError:
+                continue
+            self.locals.append((index, t.batch_size == me.batch_size, t.shape, dtype))
+        self._kept = None
+        self._eval_grad = None
+
+    def specs(self, shapes: list[tuple[int, ...]]):
+        """Shape and dtype of every residual, for inputs of the given shapes.
+        Residuals are transposed: madspace stores tensors batch-minor, so the
+        copies into and out of the framework need no transposition."""
+        batch = batch_size(self.function, shapes)
+        return [
+            ((batch if batched else 1, *shape)[::-1], dtype)
+            for _, batched, shape, dtype in self.locals
+        ]
+
+    def forward(self, runtime: me.FunctionRuntime, args: list, shapes: list):
+        """Outputs (madspace tensors) and residuals (numpy arrays, see specs)
+        for arguments of the given shapes."""
+        outputs, saved, eval_grad = runtime.call_with_grad(
+            list(args), self.requires_grad
+        )
+        static = {index for index, *_ in self.locals}
+        kept = [i for i, local in enumerate(saved) if local is not None]
+        if any(i not in static for i in kept):
+            raise NotImplementedError(
+                "gradients of functions whose batch size changes inside are only "
+                "available through madspace.torch"
+            )
+        if self._kept is None:
+            self._kept, self._eval_grad = kept, list(eval_grad)
+        elif kept != self._kept or list(eval_grad) != self._eval_grad:
+            raise RuntimeError("the state kept for the backward pass changed")
+        batch = batch_size(self.function, shapes)
+        residuals = []
+        for index, batched, shape, dtype in self.locals:
+            local = saved[index]
+            if local is None:
+                residuals.append(
+                    np.zeros((batch if batched else 1, *shape)[::-1], dtype)
+                )
+            else:
+                residuals.append(np.ascontiguousarray(np.from_dlpack(local).T))
+        return outputs, residuals
+
+    def backward(
+        self, runtime: me.FunctionRuntime, residuals: list, output_grads: list
+    ) -> list:
+        """Input grads for the given output grads, as madspace tensors, None
+        where an input has none. Residuals: CPU arrays as returned by forward."""
+        if self._kept is None:
+            raise RuntimeError("backward pass before a forward pass")
+        saved = [None] * len(self.function.locals)
+        kept = set(self._kept)
+        for (index, *_), residual in zip(self.locals, residuals):
+            if index in kept:
+                saved[index] = np.asarray(residual).T
+        input_grads, _ = runtime.call_backward(
+            list(output_grads), saved, self._eval_grad
+        )
+        return [
+            grad if wanted else None
+            for grad, wanted in zip(input_grads, self.requires_grad)
+        ]

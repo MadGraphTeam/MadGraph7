@@ -202,9 +202,9 @@ differentiable: with ``jax.grad`` (also under ``jax.jit``), and with ``tf.Gradie
         loss = tf.reduce_sum(tf.math.log(det))
     grad = tape.gradient(loss, r_tf)
 
-Both interfaces take gradients with respect to the inputs of the function and evaluate the
-function again in the backward pass, so functions that draw random numbers internally have no
-gradients there. Trainable parameters held by MadSpace itself, such as
+Both interfaces take gradients with respect to the inputs of the function. Like the PyTorch
+interface, they pass the state of the forward pass on to the backward pass, so functions that
+draw random numbers internally get the gradients of the events they returned. Trainable parameters held by MadSpace itself, such as
 the weights of a :py:class:`Flow <madspace.Flow>`, get gradients only through
 :py:class:`FunctionModule <madspace.torch.FunctionModule>`. The JAX interface runs the
 function through ``jax.pure_callback``, which copies arrays on an accelerator to the host;

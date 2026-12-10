@@ -4,8 +4,9 @@ tf.GradientTape and usable inside tf.function.
 Inputs go to madspace through DLPack. Results come back through NumPy:
 madspace stores tensors batch-minor, which the DLPack import of TensorFlow
 does not accept, so this interface runs on the CPU only for now. Gradients are
-taken with respect to the inputs; the backward pass evaluates the function
-again, so functions that draw random numbers have no gradients here.
+taken with respect to the inputs; the state the backward pass needs is passed
+to it as extra tensors, so functions drawing random numbers get the gradients
+of the events they returned.
 Trainable globals of the function (e.g. network weights) get no gradients
 here, use madspace.torch.FunctionModule for those."""
 
@@ -56,6 +57,7 @@ class TensorFlowFunction:
             tf.as_dtype(dtype) for dtype in _bridge.input_dtypes(function)
         ]
         self._differentiable = _bridge.differentiable_inputs(function)
+        self._grad_state = _bridge.GradState(function)
 
     def __call__(self, *args):
         if len(args) != len(self._in_dtypes):
@@ -72,57 +74,62 @@ class TensorFlowFunction:
     def _apply(self, *args):
         @tf.custom_gradient
         def apply(*args):
-            outputs = self._forward(args)
+            outputs, residuals = self._forward(args)
 
             def grad(*output_grads):
-                return self._backward(args, output_grads)
+                return self._backward(args, residuals, output_grads)
 
             return outputs, grad
 
         return apply(*args)
 
     def _forward(self, args):
-        specs = (
-            _bridge.output_specs(self.function, [tuple(arg.shape) for arg in args])
-            if all(arg.shape.is_fully_defined() for arg in args)
-            else None
-        )
+        """Outputs and the residuals of the backward pass."""
+        static = all(arg.shape.is_fully_defined() for arg in args)
+        n_out = len(self.function.outputs)
 
         def host(*host_args):
-            outputs = _bridge.forward(
-                self.runtime, [_DLPackTensor(arg) for arg in host_args]
+            shapes = [tuple(arg.shape) for arg in host_args]
+            outputs, residuals = self._grad_state.forward(
+                self.runtime, [_DLPackTensor(arg) for arg in host_args], shapes
             )
-            return [_to_tf(out) for out in outputs]
+            return [_to_tf(out) for out in outputs] + [
+                tf.convert_to_tensor(res) for res in residuals
+            ]
 
-        out_dtypes = [
+        dtypes = [
             tf.as_dtype(_bridge.numpy_dtype(value.type.dtype))
             for value in self.function.outputs
-        ]
-        outputs = tf.py_function(host, list(args), out_dtypes)
-        if specs is not None:
-            for out, (shape, _) in zip(outputs, specs):
-                out.set_shape(shape)
-        return outputs
+        ] + [tf.as_dtype(dtype) for *_, dtype in self._grad_state.locals]
+        results = tf.py_function(host, list(args), dtypes)
+        if static:
+            shapes = [tuple(arg.shape) for arg in args]
+            specs = _bridge.output_specs(self.function, shapes)
+            specs += self._grad_state.specs(shapes)
+            for result, (shape, _) in zip(results, specs):
+                result.set_shape(shape)
+        return results[:n_out], results[n_out:]
 
-    def _backward(self, args, output_grads):
-        _bridge.check_gradients(self.function)
+    def _backward(self, args, residuals, output_grads):
         float_args = [arg for arg, wanted in zip(args, self._differentiable) if wanted]
-        n = len(args)
+        n_grads = len(output_grads)
         # unconnected outputs come as None: madspace takes zeros there
         output_grads = [
             tf.zeros_like(out) if grad is None else grad
             for out, grad in zip(self._forward_shapes(args), output_grads)
         ]
 
+        n_res = len(residuals)
+
         def host(*host_args):
-            grads = _bridge.backward(
+            grads = self._grad_state.backward(
                 self.runtime,
-                self.function,
-                [_DLPackTensor(a) for a in host_args[:n]],
-                [_DLPackTensor(g) for g in host_args[n:]],
+                [r.numpy() for r in host_args[n_grads : n_grads + n_res]],
+                [_DLPackTensor(g) for g in host_args[:n_grads]],
             )
             result = []
-            for arg, grad, wanted in zip(host_args, grads, self._differentiable):
+            host_inputs = host_args[n_grads + n_res :]
+            for arg, grad, wanted in zip(host_inputs, grads, self._differentiable):
                 if not wanted:
                     continue
                 if grad is None:
@@ -133,7 +140,9 @@ class TensorFlowFunction:
 
         float_grads = iter(
             tf.py_function(
-                host, [*args, *output_grads], [arg.dtype for arg in float_args]
+                host,
+                [*output_grads, *residuals, *args],
+                [arg.dtype for arg in float_args],
             )
         )
         grads = []

@@ -3,8 +3,9 @@ usable under jax.jit.
 
 The function runs on the host through jax.pure_callback: arrays on an
 accelerator are copied to the CPU and back. Gradients are taken with respect
-to the inputs; the backward pass evaluates the function again, so functions
-that draw random numbers have no gradients here. Trainable
+to the inputs; the state the backward pass needs is passed to it as residual
+arrays, so functions drawing random numbers get the gradients of the events
+they returned. Trainable
 globals of the function (e.g. network weights) get no gradients here, use
 madspace.torch.FunctionModule for those."""
 
@@ -37,6 +38,7 @@ class JaxFunction:
                 'jax.config.update("jax_enable_x64", True)'
             )
         self._differentiable = _bridge.differentiable_inputs(function)
+        self._grad_state = _bridge.GradState(function)
         self._apply = jax.custom_vjp(self._forward)
         self._apply.defvjp(self._forward_with_residuals, self._backward)
 
@@ -65,24 +67,43 @@ class JaxFunction:
         )
 
     def _forward_with_residuals(self, *args):
-        return self._forward(*args), args
+        shapes = [arg.shape for arg in args]
+        specs = _bridge.output_specs(self.function, shapes)
+        residual_specs = self._grad_state.specs(shapes)
+        n_out = len(specs)
 
-    def _backward(self, args, output_grads):
-        _bridge.check_gradients(self.function)
+        def host(*host_args):
+            outputs, residuals = self._grad_state.forward(
+                self.runtime, host_args, shapes
+            )
+            return (*(np.from_dlpack(out) for out in outputs), *residuals)
+
+        results = jax.pure_callback(
+            host,
+            tuple(
+                jax.ShapeDtypeStruct(shape, dtype)
+                for shape, dtype in specs + residual_specs
+            ),
+            *args,
+        )
+        return tuple(results[:n_out]), (args, tuple(results[n_out:]))
+
+    def _backward(self, saved, output_grads):
+        args, residuals = saved
         float_args = [arg for arg, wanted in zip(args, self._differentiable) if wanted]
         # cotangents of integer outputs are float0: madspace takes zeros there
         output_grads = [
             jnp.zeros(grad.shape, np.int32) if grad.dtype == jax.dtypes.float0 else grad
             for grad in output_grads
         ]
+        n_grads = len(output_grads)
 
         def host(*host_args):
-            n = len(args)
-            grads = _bridge.backward(
-                self.runtime, self.function, host_args[:n], host_args[n:]
+            grads = self._grad_state.backward(
+                self.runtime, host_args[n_grads:], host_args[:n_grads]
             )
             result = []
-            for arg, grad, wanted in zip(host_args, grads, self._differentiable):
+            for arg, grad, wanted in zip(args, grads, self._differentiable):
                 if not wanted:
                     continue
                 if grad is None:
@@ -95,8 +116,8 @@ class JaxFunction:
             jax.pure_callback(
                 host,
                 tuple(jax.ShapeDtypeStruct(a.shape, a.dtype) for a in float_args),
-                *args,
                 *output_grads,
+                *residuals,
             )
         )
         # integer inputs have float0 cotangents

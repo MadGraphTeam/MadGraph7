@@ -123,19 +123,67 @@ def test_unused_outputs(mapping, reference):
     assert np.isfinite(np.asarray(grad)).all()
 
 
-def test_random_has_no_gradient():
-    """The backward pass evaluates the function again, which would draw new
-    random numbers: the bridges refuse to differentiate such functions."""
-    jax = pytest.importorskip("jax")
-    jax.config.update("jax_enable_x64", True)
-    from madspace.jax import JaxFunction
-
+def _random_function():
+    """y = x * r with r uniform random: the gradient is the r drawn in the
+    forward pass, y / x, only if the backward pass does not draw again."""
     fb = ms.FunctionBuilder(
         ms.NamedTypes([("x", ms.batch_float)]), ms.NamedTypes([("y", ms.batch_float)])
     )
     x = fb.input(0)
-    fb.output(0, fb.add(x, fb.squeeze(fb.random(fb.batch_size([x]), 1))))
-    function = JaxFunction(fb.function())
-    assert function(np.zeros(4)).shape == (4,)
-    with pytest.raises(NotImplementedError, match="random numbers"):
-        jax.grad(lambda r: function(r).sum())(np.zeros(4))
+    fb.output(0, fb.mul(x, fb.squeeze(fb.random(fb.batch_size([x]), 1))))
+    return fb.function()
+
+
+def test_random_jax():
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+
+    from madspace.jax import JaxFunction
+
+    func = JaxFunction(_random_function())
+    x = jnp.linspace(1.0, 2.0, 16)
+    for value_and_grad in (
+        jax.value_and_grad(lambda x: func(x).sum()),
+        jax.jit(jax.value_and_grad(lambda x: func(x).sum())),
+    ):
+        y, vjp = jax.vjp(func, x)
+        np.testing.assert_allclose(vjp(jnp.ones_like(x))[0], y / x, rtol=1e-14)
+        total, grad = value_and_grad(x)
+        np.testing.assert_allclose(total, (grad * x).sum(), rtol=1e-14)
+
+
+def _tensorflow_random_check():
+    import tensorflow as tf
+
+    from madspace.tensorflow import TensorFlowFunction
+
+    func = TensorFlowFunction(_random_function())
+
+    def value_and_grad(x):
+        with tf.GradientTape() as tape:
+            tape.watch(x)
+            y = func(x)
+        return y, tape.gradient(y, x)
+
+    x = tf.linspace(tf.constant(1.0, tf.float64), 2.0, 16)
+    for run in (value_and_grad, tf.function(value_and_grad)):
+        y, grad = run(x)
+        np.testing.assert_allclose(grad.numpy(), (y / x).numpy(), rtol=1e-14)
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("tensorflow") is None, reason="tensorflow not installed"
+)
+def test_random_tensorflow():
+    # in a fresh process, see test_tensorflow
+    script = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "from test_bridges import _tensorflow_random_check\n"
+        "_tensorflow_random_check()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr[-3000:]
