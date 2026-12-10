@@ -62,6 +62,7 @@ struct KgBackwardSpec {
     KgFunc vector[kg_max_extra_dims + 1];
 };
 
+// MAX_ARGS in kernelgen/generate.py checks the generated kernels against it
 constexpr int kg_max_args = 32;
 
 // MADSPACE_KERNELGEN=1 switches the ported kernels to the generated code

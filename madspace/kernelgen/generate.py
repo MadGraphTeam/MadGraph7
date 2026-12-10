@@ -67,6 +67,12 @@ def with_int_grads(bw, kdef, n_stored):
         (f"{n}_grad", grads_in.get(f"{n}_grad", t)) for n, t in kdef.outputs
     ]
     outputs = [(f"{n}_grad", grads_out.get(f"{n}_grad", t)) for n, t in kdef.inputs]
+    # gradients of single inputs are addressed per event: the runtime passes a
+    # batch-sized buffer, or one row with batch stride 0 and runs one job
+    outputs = [
+        (n, ArgType(t.dtype, t.shape, False, t.ellipsis) if t.single else t)
+        for n, t in outputs
+    ]
     if inputs == bw.inputs and outputs == bw.outputs:
         return bw
     result = Trace(bw.name, inputs, outputs, bw.graph, bw.out_nodes, bw.float_dtype)
@@ -151,8 +157,14 @@ def _functions(trace, fname, accumulate, lines, vector_target, fma):
     return "{" + ", ".join(scalar) + "}", "{" + ", ".join(vector) + "}"
 
 
+# kg_max_args in src/cpu/kernelgen.hpp
+MAX_ARGS = 32
+
+
 def _ranks(name, types, lines):
     """Per-event ranks of the arguments of an ellipsis kernel, else nullptr."""
+    if len(types) > MAX_ARGS:
+        raise ValueError(f"{name}: {len(types)} arguments, at most {MAX_ARGS}")
     if not any(t.ellipsis for t in types):
         return "nullptr"
     return _ints(name, [len(t.shape) for t in types], lines)

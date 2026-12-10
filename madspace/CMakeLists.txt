@@ -250,8 +250,15 @@ if(kernelgen_vector_math STREQUAL "auto")
 endif()
 set(KERNELGEN_ARGS --kernelgen-cpu ${KERNELGEN_LEVELS}
     --kernelgen-vector-math ${kernelgen_vector_math})
-# FMA is part of the ARM64 baseline: also in the scalar level there
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+# FMA is part of the ARM64 baseline: also in the scalar level there, unless a
+# macOS universal build compiles the same code for x86_64 as well
+set(kernelgen_targets_arm_only ON)
+foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+    if(NOT arch MATCHES "^arm64")
+        set(kernelgen_targets_arm_only OFF)
+    endif()
+endforeach()
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$" AND kernelgen_targets_arm_only)
     list(APPEND KERNELGEN_ARGS --kernelgen-scalar-fma)
 endif()
 foreach(level IN LISTS KERNELGEN_LEVELS)
