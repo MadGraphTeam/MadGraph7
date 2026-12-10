@@ -66,9 +66,12 @@ runs:
     # cache root, in a fresh temporary directory: a second, cold build.
     - name: Build and install pyamplicol (only on cache miss)
       if: steps.cache-pyamplicol.outputs.cache-hit != 'true'
-      # install.py sets PYAMPLICOL_BUILD_JOBS itself (every core unless -j):
-      # one Cargo job on the 16 GB Linux runners (see the prepared-models
-      # action), install.py's default elsewhere (-j 0).
+      # install.py sets PYAMPLICOL_BUILD_JOBS itself (every core unless -j).
+      # One Cargo job on the 16 GB Linux runners: the parallel build compiles
+      # rusticol-python and rusticol-loop-python at the same time and peaked
+      # at 15.1 GiB (runners were lost about 68 minutes in); serial needs
+      # 6.6 GiB and takes 1.9 times as long. install.py's default elsewhere
+      # (-j 0).
       run: |
         if [ "$RUNNER_OS" = Linux ]; then
           echo "Runner resources before the build:"
