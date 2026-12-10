@@ -453,12 +453,16 @@ def test_the_family_is_recognised_in_sources_and_derived_models(model, tmp_path)
 
 
 COPIES = {
-    # (model, copy) -> the fixture of its UFO directory (None: shipped).
+    # (model, copy) -> the fixture of its UFO directory (None: shipped). The
+    # issue-1 patched copy is the shipped one without its CKM21 fix
+    # (loop-qcd-qed-sm-ckm21-goldstone-axial-v1).
     ("loop_qcd_qed_sm", "shipped"): None,
+    ("loop_qcd_qed_sm", "UFOmodeldb 6ca4b120 + issue-1 patch"): "loop_qcd_qed_sm_ufo",
     ("loop_qcd_qed_sm", "UFOmodeldb 60ee58bb"): "loop_qcd_qed_sm_ufodb_60ee58bb_ufo",
     ("loop_qcd_qed_sm", "UFOmodeldb 6ca4b120"): "loop_qcd_qed_sm_ufodb_unpatched_ufo",
     ("loop_qcd_qed_sm", "MG5_aMC download"): "loop_qcd_qed_sm_ufodb_unpatched_ufo",
     ("loop_qcd_qed_sm_Gmu", "shipped"): None,
+    ("loop_qcd_qed_sm_Gmu", "UFOmodeldb 6ca4b120 + issue-1 patch"): "loop_gmu_ufo",
     ("loop_qcd_qed_sm_Gmu", "UFOmodeldb 60ee58bb"): "loop_gmu_ufodb_60ee58bb_ufo",
     ("loop_qcd_qed_sm_Gmu", "UFOmodeldb 6ca4b120"): "loop_gmu_ufodb_unpatched_ufo",
     ("loop_qcd_qed_sm_Gmu", "MG5_aMC download"): "loop_gmu_ufodb_unpatched_ufo",
@@ -500,10 +504,10 @@ def _with_scheme_record(raw, record):
 
 
 @pytest.mark.parametrize("model, copy", sorted(COPIES))
-def test_the_eight_genuine_copies_are_recognised_by_their_declarations(
+def test_the_ten_genuine_copies_are_recognised_by_their_declarations(
     request, tmp_path, model, copy
 ):
-    """Each of the eight recorded copies is recognised, as its source and as
+    """Each of the ten recorded copies is recognised, as its source and as
     every complex-mass model derived from it, by fixed structural rules on
     the declarations (``model_domain.TransformShape``): the fingerprint of
     the derived model at physical and zero widths is the source's, and it

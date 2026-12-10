@@ -3,26 +3,32 @@
 
 A UFO loop model states its counterterms but not their scheme. MG5_aMC's
 loop_sm ships no ``pyamplicol_loop`` declaration, so a request on it needed
-``[loop.model]`` and ``[loop.model.scheme]`` in its run card. pyAmpliCol
-ships that declaration for the exact source it was written for: a profile
-applies to a raw NLO source whose declarations (every UFO record collection,
-after the structural source repairs) have one of its recorded digests
-(``source_declarations_digest``), never to a model by name or path. The
-shipped copy of loop_sm (``assets/models/ufo/loop_sm``), the MG5_aMC 3.7.0
-directory itself and every restriction of either have the same digest: a
-restriction lives in the source's metadata, not in its declarations. The
-same holds for H.-S. Shao's QCD+QED loop models loop_qcd_qed_sm and
-loop_qcd_qed_sm_Gmu (the shipped copies: UFOmodeldb's with the model patch of
-UFOmodeldb issue 1 / mg5amcnlo#475; the G_mu model's Python-3 conversion
-changes no declaration, its patch's charge-counterterm appends are folded into
-their constructors), whose digests are those after the Goldstone-flag source
-repair. Their profiles also accept UFOmodeldb's models (60ee58bb, which took
-the patch's b-flavour R2 split, and 6ca4b120) and MG5_aMC's online-database
-downloads: the patch (R2_G0tt_{d,s,b} split by loop
-content, exactly unitary CKM, the G_mu charge counterterm's b-mass term) and
-UFOmodeldb's R2_ZZHH fix (1f13c48f / 6ca4b120) change values and loop labels,
-not the scheme. A modified copy (e.g. a massive-muon variant) has other
-declarations and therefore no profile.
+``[loop.model]`` and ``[loop.model.scheme]`` in its run card. pyAmpliCol ships
+that declaration for the exact source it was written for: a profile applies to
+a raw NLO source whose declarations (every UFO record collection, after the
+structural source repairs) have one of its recorded digests
+(``source_declarations_digest``), never to a model by name or path. A
+restriction lives in the source's metadata, not in its declarations, so every
+restriction of a source has its digest. The shipped copy of loop_sm
+(``assets/models/ufo/loop_sm``) is MG5_aMC 3.7.0's directory with the seven
+R2_GGGpGm couplings divided by 4 (their Vector_/Axial_ parameters are twice
+the q q' G+ vertex couplings; transformation
+loop-sm-r2-gggpgm-normalisation-v1 in the model PROVENANCE.toml); its profile
+accepts both, the fixed copy first. The same holds for H.-S. Shao's QCD+QED
+loop models loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu (the shipped copies:
+UFOmodeldb's with the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 and
+CKM21 for CKM11 in the charm-down axial Goldstone parameters AxialGpUx2D1 and
+AxialGmDx1U2, transformation loop-qcd-qed-sm-ckm21-goldstone-axial-v1; the
+G_mu model's Python-3 conversion changes no declaration, its patch's
+charge-counterterm appends are folded into their constructors), whose digests
+are those after the Goldstone-flag source repair. Their profiles also accept
+the copies the published patch gives (without the CKM21 fix), UFOmodeldb's
+models (60ee58bb, which took the patch's b-flavour R2 split, and 6ca4b120)
+and MG5_aMC's online-database downloads: the CKM21 fix, the patch
+(R2_G0tt_{d,s,b} split by loop content, exactly unitary CKM, the G_mu charge
+counterterm's b-mass term) and UFOmodeldb's R2_ZZHH fix (1f13c48f / 6ca4b120)
+change values and loop labels, not the scheme. A modified copy (e.g. a
+massive-muon variant) has other declarations and therefore no profile.
 
 An explicit ``[loop.model]`` or a declaration in the model's own metadata
 always wins (``models.loop_declaration.resolve_loop_model_declaration``). Like every
@@ -96,16 +102,23 @@ LOOP_QCD_QED_SM_GMU_SCHEME = _qcd_qed_scheme("_Gmu")
 SHIPPED_LOOP_PROFILES = (
     ShippedLoopProfile(
         "MG5_aMC 3.7.0 models/loop_sm",
-        ("e2512823936595ee4848974146d20b1290de6ecd7cf48c5d03bb47e1466b1a77",),
+        # The shipped copy (the R2_GGGpGm normalisation fix) first, then
+        # MG5_aMC 3.7.0's directory as distributed.
+        (
+            "0a52c79c35570eba4286e991b5e35e7a3f10b99d972ac13cda53b31f8a75d5de",
+            "e2512823936595ee4848974146d20b1290de6ecd7cf48c5d03bb47e1466b1a77",
+        ),
         LoopModelDeclaration(LOOP_SM_SCHEME, ("QCD",), True, True),
     ),
-    # The shipped copy (UFOmodeldb 6ca4b120 with the issue-1 model patch)
-    # first, then UFOmodeldb 60ee58bb (the patch's b-flavour R2 split only),
-    # UFOmodeldb 6ca4b120 unpatched and MG5_aMC's online-database download
-    # (R2_ZZHH before UFOmodeldb's fix).
+    # The shipped copy (UFOmodeldb 6ca4b120 with the issue-1 model patch and
+    # the CKM21 fix) first, then the same without the CKM21 fix (the copy the
+    # published patch gives), UFOmodeldb 60ee58bb (the patch's b-flavour R2
+    # split only), UFOmodeldb 6ca4b120 unpatched and MG5_aMC's online-database
+    # download (R2_ZZHH before UFOmodeldb's fix).
     ShippedLoopProfile(
         "UFOmodeldb loop_qcd_qed_sm (alpha(MZ) scheme)",
         (
+            "b9c7879a17e90993158043b9770408c7ca0f846dd57ce69858ba3d6db8fe6a40",
             "0dc17624150975c9f751b744bb8cc096538489e84bbd75f5fb65fb20c36ab86b",
             "1555635eeb5b219264839f6fa1cb59e87c9c712878bb7a16587cef71da92f0b3",
             "580c029a2ae2ce1bfc58722897edfc9da0b809c5038d382404918b412d17b1e4",
@@ -116,6 +129,7 @@ SHIPPED_LOOP_PROFILES = (
     ShippedLoopProfile(
         "UFOmodeldb loop_qcd_qed_sm_Gmu (G_mu scheme)",
         (
+            "f38150006edff809049863e38e6e8f9c43072979229471fc171bad5b3f398112",
             "97f39eeb340606a6810879079826900ddbb5f99c15c142e1ecd98f27bde354b7",
             "14ddd9435ffefdb8247ef93a4400fc39a646328e0e1cc26a618a4da58c3b3667",
             "b580d14a07e550b3ab9ba0800b486eccd35117defe4c948c052c2d9c08029f48",
@@ -217,21 +231,24 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 #
 # The recorded certificates are those of H.-S. Shao's loop_qcd_qed_sm and
 # loop_qcd_qed_sm_Gmu in the copies of their shipped profiles (the shipped
-# copies, UFOmodeldb 60ee58bb and 6ca4b120, MG5_aMC's downloads), whose
-# counterterm closed forms were checked to need the principal logarithm at
-# every real-mass point (UFOmodeldb issue 2). A repaired upstream text has
-# another certificate and no reading.
+# copies, the same without the CKM21 fix, UFOmodeldb 60ee58bb and 6ca4b120,
+# MG5_aMC's downloads), whose counterterm closed forms were checked to need
+# the principal logarithm at every real-mass point (UFOmodeldb issue 2; the
+# CKM21 fix changes two Yukawa-CKM parameters, no closed form). A repaired
+# upstream text has another certificate and no reading.
 REAL_MASS_LOGARITHMS_KEY = "pyamplicol_real_mass_logarithms"
 REAL_MASS_LOGARITHM_READINGS = ("principal", "source")
 REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
     {
-        # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb, UFOmodeldb
-        # 6ca4b120, MG5_aMC's download.
+        # loop_qcd_qed_sm: the shipped copy, the same without the CKM21 fix,
+        # UFOmodeldb 60ee58bb, UFOmodeldb 6ca4b120, MG5_aMC's download.
+        "3ac9535fc7010d02cfee381b9ab40114a3a3ab891c2fc10a591f1b9112f3113b",
         "862461f6e87d6c66136f992a8badfe8e8404cca729bae149df99284a4caee04f",
         "7ad4ad88f5d344ed34de47ddb61f3aee51beadf4c6ee189e013367f5a3318bf9",
         "b745b9fb71260bbb1b86870a553463c8ba21ae2a259065a9bc9a4a5b9088524c",
         "8eda14be4aeeaeb7aa50b5bf723be0564f5346d05b9cb1db0cbd64d0570af265",
-        # loop_qcd_qed_sm_Gmu: the same four.
+        # loop_qcd_qed_sm_Gmu: the same five.
+        "9606c208ad21e76d0bff075ff87d2a6bafdc46f0a91f47ec256c4defa5c4cefa",
         "c426649a38b370874c9ecf5be253ea59c92dcfcbca9dd12a15b98b5d49b77c4c",
         "0e69054507ee63732f9c0c9a5eccb3f310d3279dec934d89b530cf04c0237091",
         "f71a4334b2b6302c863c21d6d4e0548e595413bdeee253c7eadd10863e922e14",

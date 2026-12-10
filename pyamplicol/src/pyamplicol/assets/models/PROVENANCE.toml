@@ -79,7 +79,7 @@ upstream_distribution = "MadGraph5_aMC@NLO 3.7.0"
 canonical_ufo_path = "pyamplicol/assets/models/ufo/loop_sm"
 license_ids = [ "MadGraph5-aMCatNLO",]
 release_eligible = true
-note = "Every UFO module and restriction card of MG5_aMC 3.7.0 models/loop_sm byte for byte; MG5_aMC's caches (py3_model*.pkl, __pycache__) and its hidden internal test cards (.restrict_parallel_test*.dat) are not shipped"
+note = "Every UFO module and restriction card of MG5_aMC 3.7.0 models/loop_sm byte for byte but CT_couplings.py (loop-sm-r2-gggpgm-normalisation-v1: the seven R2_GGGpGm couplings x 1/4); MG5_aMC's caches (py3_model*.pkl, __pycache__) and its hidden internal test cards (.restrict_parallel_test*.dat) are not shipped"
 
 [[models]]
 id = "loop_qcd_qed_sm"
@@ -90,7 +90,7 @@ upstream_distribution = "UFOmodeldb (https://github.com/mg5amcnlo/UFOmodeldb) co
 canonical_ufo_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm"
 license_ids = [ "MadGraph5-aMCatNLO",]
 release_eligible = true
-note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; ufomodeldb-issue-1-patch-v1: CT_couplings.py, CT_vertices.py, parameters.py; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM); every other UFO module and restriction card of the download byte for byte; not shipped: MG5_aMC caches (*.pkl, __pycache__), editor backups (*~), AppleDouble files (._*), hidden internal test cards (.restrict_*) and the SMWidth Fortran width tool"
+note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; ufomodeldb-issue-1-patch-v1: CT_couplings.py, CT_vertices.py, parameters.py; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11); every other UFO module and restriction card of the download byte for byte; not shipped: MG5_aMC caches (*.pkl, __pycache__), editor backups (*~), AppleDouble files (._*), hidden internal test cards (.restrict_*) and the SMWidth Fortran width tool"
 
 [[models]]
 id = "loop_qcd_qed_sm_Gmu"
@@ -101,7 +101,7 @@ upstream_distribution = "UFOmodeldb (https://github.com/mg5amcnlo/UFOmodeldb) co
 canonical_ufo_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu"
 license_ids = [ "MadGraph5-aMCatNLO",]
 release_eligible = true
-note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; CT_couplings.py, CT_vertices.py, parameters.py, CT_parameters.py (its appends folded into the constructors), restrict_with_b_mass.dat; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM, the b-mass charge counterterm and the restriction card). The download is Python 2: its modules take the mechanical Python-3 conversion ufo-python3-conversion-v1 (every declaration unchanged), its restriction cards are byte for byte; not shipped as for loop_qcd_qed_sm"
+note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; CT_couplings.py, CT_vertices.py, parameters.py, CT_parameters.py (its appends folded into the constructors), restrict_with_b_mass.dat; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM, the b-mass charge counterterm and the restriction card); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11). The download is Python 2: its modules take the mechanical Python-3 conversion ufo-python3-conversion-v1 (every declaration unchanged), its restriction cards are byte for byte; not shipped as for loop_qcd_qed_sm"
 
 [[transformations]]
 id = "verbatim-git-blob-v1"
@@ -161,6 +161,14 @@ description = "ufomodeldb-issue-1-patch-python3-v1, then tools/developer/fold_uf
 [[transformations]]
 id = "ufo-texname-escape-v1"
 description = "The record's base_transformation_id, then every string literal holding an invalid escape sequence (TeX names such as '\\lambda_{HV}', which Python >= 3.12 reports as a SyntaxWarning at compile time) rewritten with the same value: a raw string when it holds no valid escape, otherwise only its invalid backslashes doubled; each old and new literal evaluated equal"
+
+[[transformations]]
+id = "loop-qcd-qed-sm-ckm21-goldstone-axial-v1"
+description = "The record's base_transformation_id, then ufo-texname-escape-v1, then the CKM element of the two axial Goldstone parameters of the charm-down pair corrected from CKM11 to CKM21, as their vector partners and the eight other quark pairs have it: AxialGpUx2D1 '((-1.)/2.)*complexconjugate(CKM11)*(yc+ydo)' -> '((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)' (as VectorGpUx2D1) and AxialGmDx1U2 '(-1./2.)*CKM11*(yc+ydo)' -> '(-1./2.)*CKM21*(yc+ydo)' (as VectorGmDx1U2); they enter only the R2 couplings R2_cxdGpA, R2_dxcGmA and R2_GGGmGpcd; no value changes where yc + ydo = 0, as on every restriction card of the model"
+
+[[transformations]]
+id = "loop-sm-r2-gggpgm-normalisation-v1"
+description = "The MG5_aMC 3.7.0 file with the seven Goldstone R2 couplings R2_GGGpGm_{ub,cd,cs,cb,td,ts,tb} multiplied by 1/4 ('complex(0,1)*' -> 'complex(0,1)*(1.0/4.0)*'): their Vector_/Axial_ parameters are twice the vector and axial couplings of the q q' G+ vertex, so the coupling was four times the G G G0 G0 normalisation (and loop_qcd_qed_sm's R2_GGGmGp)"
 
 [[transformations]]
 id = "ufo-python3-conversion-v1"
@@ -1177,8 +1185,8 @@ upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_sm/CT_couplings.py"
-package_sha256 = "ec0ab5fab1d693e246284c1d82d9ef5219b274dedb909bdd3f6187cbc1ed7b02"
-package_size = 28489
+package_sha256 = "6f4309860f30d66b57ea1151842c5411faae49fe56dfedb4f55679271e252b0f"
+package_size = 28559
 source_repository = "https://launchpad.net/mg5amcnlo"
 source_revision = "MG5_aMC_v3.7.0"
 source_path = "MG5_aMC_v3_7_0/models/loop_sm/CT_couplings.py"
@@ -1186,9 +1194,9 @@ source_blob_oid = "831dcad1ea5a9fe1f7f78284d6957ad991bada41"
 source_git_mode = "100644"
 source_sha256 = "ec0ab5fab1d693e246284c1d82d9ef5219b274dedb909bdd3f6187cbc1ed7b02"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "verbatim-distribution-file-v1"
+transformation_id = "loop-sm-r2-gggpgm-normalisation-v1"
 upstream_distribution_path = "models/loop_sm/CT_couplings.py"
-upstream_exact_blob_match = true
+upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_sm/CT_parameters.py"
@@ -1673,7 +1681,7 @@ upstream_exact_blob_match = true
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/parameters.py"
-package_sha256 = "c60b976d5557dfb22781414a10d2b3cce2a8cfb15d35b04a2d7fbd93f31eadf5"
+package_sha256 = "f1162db6525a02e027e5f381cab15b72dcc9ba5114d164149cb20958fe471707"
 package_size = 44454
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm.tgz sha256:b6a60603d510e7ab091f2eb202076503bf0d163c599836235be45477b3664e70"
@@ -1682,7 +1690,7 @@ source_blob_oid = "dc55833801dc22e4a604f5e8100c2435fa2af9ee"
 source_git_mode = "100644"
 source_sha256 = "df33fa4fb8bc8f3ea1028686cd9bf5194dc4370053d3dee43fa1fd1ae09c01ec"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "ufo-texname-escape-v1"
+transformation_id = "loop-qcd-qed-sm-ckm21-goldstone-axial-v1"
 base_transformation_id = "ufomodeldb-issue-1-patch-v1"
 upstream_distribution_path = "loop_qcd_qed_sm/parameters.py"
 upstream_exact_blob_match = false
@@ -1975,7 +1983,7 @@ upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu/parameters.py"
-package_sha256 = "de452463d0ff4e0fc99d449434a58c6b33cb6adc68ef91431245cb471d0cc765"
+package_sha256 = "de9fa4652be43990fe45f2330c32faea2821339107345d81ea278ce4186620b5"
 package_size = 46238
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm_Gmu.tgz sha256:9f3668e79a8e461f6f9738a18e9b63665c7f970cdade124461867581dd3c9811"
@@ -1984,7 +1992,7 @@ source_blob_oid = "7426eb423e4a5d50e01369082bbc7d5455a2828c"
 source_git_mode = "100644"
 source_sha256 = "02e551e6243ceef645178b67582a8799b4de9854abc9feba920528fe581f2cb2"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "ufo-texname-escape-v1"
+transformation_id = "loop-qcd-qed-sm-ckm21-goldstone-axial-v1"
 base_transformation_id = "ufomodeldb-issue-1-patch-python3-v1"
 upstream_distribution_path = "loop_qcd_qed_sm_Gmu/parameters.py"
 upstream_exact_blob_match = false

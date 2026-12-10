@@ -14,10 +14,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ASSET_ROOT = PROJECT_ROOT / "src" / "pyamplicol" / "assets" / "models"
 MANIFEST_LINE = re.compile(r"([0-9a-f]{64})  ([^\r\n]+)")
 HOST_PATH_MARKERS = (b"/Users/", b"/home/", b"file://")
+# Transformations stated relative to a record's base_transformation_id.
+RELATIVE_TRANSFORMATIONS = frozenset(
+    {"ufo-texname-escape-v1", "loop-qcd-qed-sm-ckm21-goldstone-axial-v1"}
+)
 
 EXPECTED_UFO_FILES = {
-    # MG5_aMC 3.7.0 models/loop_sm byte for byte (user ruling 2026-10-28
-    # ~15:25 (4)): every module and restriction card, no MG5_aMC cache.
+    # MG5_aMC 3.7.0 models/loop_sm (user ruling 2026-10-28 ~15:25 (4)): every
+    # module and restriction card, no MG5_aMC cache; byte for byte but
+    # CT_couplings.py (loop-sm-r2-gggpgm-normalisation-v1).
     "loop_sm": {
         "CT_couplings.py",
         "CT_parameters.py",
@@ -270,7 +275,10 @@ def test_provenance_covers_every_source_asset_and_license() -> None:
     # The UFOmodeldb issue-1 model patch (user rule 2026-10-30 ~12:45) changes
     # three loop_qcd_qed_sm modules and one loop_qcd_qed_sm_Gmu card; the
     # TeX-name escape repair (ufo-texname-escape-v1) one more module.
-    assert sum(entry["upstream_exact_blob_match"] for entry in records) == 77
+    # loop_sm's CT_couplings.py takes the R2_GGGpGm normalisation fix. (The
+    # CKM21 fix of the two QCD+QED parameters.py changes no count: both were
+    # already modified.)
+    assert sum(entry["upstream_exact_blob_match"] for entry in records) == 76
 
     record_paths = set()
     for entry in records:
@@ -283,9 +291,12 @@ def test_provenance_covers_every_source_asset_and_license() -> None:
         assert re.fullmatch(r"[0-9a-f]{64}", entry["source_sha256"])
         assert re.fullmatch(r"[0-9a-f]{40}", entry["source_blob_oid"])
         assert entry["transformation_id"] in transformations
+        # The transformations applied on top of the record's
+        # base_transformation_id (loop-qcd-qed-sm-ckm21-goldstone-axial-v1:
+        # ufo-texname-escape-v1, then the CKM21 fix).
         base = entry.get("base_transformation_id")
         assert (base is not None) == (
-            entry["transformation_id"] == "ufo-texname-escape-v1"
+            entry["transformation_id"] in RELATIVE_TRANSFORMATIONS
         )
         assert base is None or base in transformations
         assert set(entry["license_ids"]).issubset(licenses)

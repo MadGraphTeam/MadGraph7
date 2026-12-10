@@ -41,13 +41,36 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in one point and is not published:
+The `main` branch differs from 1.0.4 in three points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
   no longer states `accuracy = "lc"`; the line is there, commented out. A
   one-loop card made from the template is full color, the one-loop default; a
   tree card made from it is leading color, as before.
+- **The $$g g G^+ G^-$$ coupling of loop_sm.** The shipped `loop_sm` has the
+  seven $$R_2$$ couplings `R2_GGGpGm_*` divided by 4: MG5_aMC 3.7.0's file
+  makes them four times too large
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  No value changes on loop_sm's default route: its QCD corrections are
+  compiled in unitary gauge, where the vertex cannot occur, and external
+  Goldstones are not admitted. The correction matters to Feynman-gauge uses
+  of the model. MG5_aMC 3.7.0's own `models/loop_sm` keeps the shipped
+  declaration, with its uncorrected coupling.
+- **Two charm-down Goldstone parameters of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** In the shipped models the axial charm-down
+  Goldstone parameters `AxialGpUx2D1` and `AxialGmDx1U2` take the CKM element
+  $$V_{cd}$$ (`CKM21`), as their vector partners do; UFOmodeldb's files have
+  $$V_{ud}$$ (`CKM11`)
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  They enter only the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
+  $$g g G^- G^+$$ vertices, with the factor $$y_c + y_d$$. No value changes
+  on any shipped restriction card: all of them have massless charm and down
+  quarks. Values change with a massive charm or down quark, as on the
+  unrestricted model (`restriction = "none"`). The copies of UFOmodeldb and
+  of the MG5_aMC model database keep the shipped declaration, with their
+  uncorrected couplings. The tree-level $$c\,d\,G^\pm$$ couplings were
+  always right.
 
 ## 1.0.4
 

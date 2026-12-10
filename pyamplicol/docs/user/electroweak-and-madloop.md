@@ -20,7 +20,13 @@ Electroweak (`QED`) and joint (`QCD`, `QED`) corrections run on them with no
 recipes for MadLoop runs and the limits of the models; the MadLoop syntax in
 general is on [One-loop matrix elements](one-loop.md#madloop-process-syntax).
 What the patch changes is recorded in
-[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md).
+[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with one
+more correction of the shipped copies: the two axial charm-down Goldstone
+parameters (`AxialGpUx2D1`, `AxialGmDx1U2`) take the CKM element $$V_{cd}$$,
+not $$V_{ud}$$. They enter only the $$R_2$$ counterterms of the
+$$c\,d\,G^\pm$$ and $$g g G^- G^+$$ vertices; the tree-level couplings were
+always right. It changes no value on any of the models' restriction cards,
+which all have massless charm and down quarks.
 
 ## A first request
 
@@ -74,7 +80,11 @@ gigabytes of memory.
   Python 2 code, which MadGraph converts when it imports it and pyAmpliCol
   refuses as it is (`ufo-python2`): use the shipped model or MadGraph's
   imported copy. An unpatched $$G_\mu$$ copy keeps the defects the patch fixes
-  (with a massive b, or on the `ckm` restriction). A modified copy (a massive
+  (with a massive b, or on the `ckm` restriction). Every copy other than the
+  shipped one keeps $$V_{ud}$$ in the two axial charm-down Goldstone
+  parameters (the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
+  $$g g G^- G^+$$ vertices), which matters only with a massive charm or down
+  quark. A modified copy (a massive
   muon, edited parameters) needs its own `[loop.model]`.
 - **Gauge.** The Born, the loops and the counterterms of an electroweak
   request are in 't Hooft-Feynman gauge, with explicit Goldstone bosons and

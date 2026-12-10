@@ -6,8 +6,10 @@ a loop model by their N_c dependence (design §6.7). A UFO states those
 couplings at N_c = 3 only, so the dependence is model input: a
 ``LoopColorDeclaration`` (``models.loop_color_declaration``). pyAmpliCol
 ships that input for the loop models it was written for, here as data files
-(``loop_sm.json``: MG5_aMC 3.7.0 ``models/loop_sm``), so that LC and NLC work
-on such a model without a hand-written declaration.
+(``loop_sm.json``: MG5_aMC 3.7.0 ``models/loop_sm`` and the shipped copy,
+whose seven R2_GGGpGm couplings are divided by 4 and so have their own
+V_R2_GGGpGm entry), so that LC and NLC work on such a model without a
+hand-written declaration.
 
 A shipped data set is keyed per vertex by a **structural digest** of the
 vertex as the source writes it (``vertex_digest``): its counterterm type,

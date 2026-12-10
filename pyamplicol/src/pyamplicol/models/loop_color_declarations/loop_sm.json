@@ -1,6 +1,6 @@
 {
  "schema": "pyamplicol-loop-colour-data/1",
- "source": "MG5_aMC 3.7.0 models/loop_sm (all restrictions)",
+ "source": "MG5_aMC 3.7.0 models/loop_sm and the shipped copy (all restrictions)",
  "scheme": {
   "dimensional_regularization": "HV",
   "external_states": "physical-four-dimensional",
@@ -779,6 +779,22 @@
   },
   {
    "digest": "a94190bd56ad689d8301f87b3f20bf84790f8870ba6f84f920b100f4accc8b79",
+   "label": "V_R2_GGGpGm [G G G+ G-]",
+   "kind": "R2",
+   "reference": "R2 with electroweak legs and QCD loops, Garzelli, Malamos, Pittau arXiv:0910.3130: a gluon on a quark line ~ C_F, a closed quark loop with gluons ~ T_F",
+   "continuation": "identities",
+   "factors": {
+    "0,0,0": "TF",
+    "0,0,1": "TF",
+    "0,0,2": "TF",
+    "0,0,3": "TF",
+    "0,0,4": "TF",
+    "0,0,5": "TF",
+    "0,0,6": "TF"
+   }
+  },
+  {
+   "digest": "5cb7f75ada1d2e41e50abec65f6439706af6bf1a743940cb4e0c1adb90d32b5d",
    "label": "V_R2_GGGpGm [G G G+ G-]",
    "kind": "R2",
    "reference": "R2 with electroweak legs and QCD loops, Garzelli, Malamos, Pittau arXiv:0910.3130: a gluon on a quark line ~ C_F, a closed quark loop with gluons ~ T_F",

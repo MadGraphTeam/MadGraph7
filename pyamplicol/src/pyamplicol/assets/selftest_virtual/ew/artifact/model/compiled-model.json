@@ -117061,7 +117061,7 @@
         ]
       },
       {
-        "expression": "(model_loop_qcd_qed_sm::{}::yc+model_loop_qcd_qed_sm::{}::ydo)*-1/2*conj(model_loop_qcd_qed_sm::{}::CKM11)",
+        "expression": "(model_loop_qcd_qed_sm::{}::yc+model_loop_qcd_qed_sm::{}::ydo)*-1/2*conj(model_loop_qcd_qed_sm::{}::CKM21)",
         "lhablock": null,
         "lhacode": [],
         "name": "AxialGpUx2D1",
@@ -117295,7 +117295,7 @@
         ]
       },
       {
-        "expression": "(model_loop_qcd_qed_sm::{}::yc+model_loop_qcd_qed_sm::{}::ydo)*-1/2*model_loop_qcd_qed_sm::{}::CKM11",
+        "expression": "(model_loop_qcd_qed_sm::{}::yc+model_loop_qcd_qed_sm::{}::ydo)*-1/2*model_loop_qcd_qed_sm::{}::CKM21",
         "lhablock": null,
         "lhacode": [],
         "name": "AxialGmDx1U2",
@@ -139755,7 +139755,7 @@
         ]
       },
       {
-        "expression": "(UFO::{}::yc+UFO::{}::ydo)*-1/2*conj(UFO::{}::CKM11)",
+        "expression": "(UFO::{}::yc+UFO::{}::ydo)*-1/2*conj(UFO::{}::CKM21)",
         "lhablock": null,
         "lhacode": null,
         "name": "AxialGpUx2D1",
@@ -139971,7 +139971,7 @@
         ]
       },
       {
-        "expression": "(UFO::{}::yc+UFO::{}::ydo)*-1/2*UFO::{}::CKM11",
+        "expression": "(UFO::{}::yc+UFO::{}::ydo)*-1/2*UFO::{}::CKM21",
         "lhablock": null,
         "lhacode": null,
         "name": "AxialGmDx1U2",
@@ -143843,7 +143843,7 @@
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "native_build_inputs_sha256": "068b295a3c22c6d97656451c316a9ef894d16613da02cebfecb8be9a3070cb48",
     "pyamplicol": "1.0.4",
-    "sources_sha256": "614def828752151e6c1409ffab6197853e3be92789683f1d079a08050cce9018",
+    "sources_sha256": "27daa75b9fa502f46da70504fd62faadfdb1d70f54e076f0560e1aec26f8e82c",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
@@ -279917,11 +279917,11 @@
             "texname": "AxialGpUx2D1",
             "type": "complex",
             "value": {
-              "expression": "((-1.)/2.)*complexconjugate(CKM11)*(yc+ydo)",
+              "expression": "((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'((-1.)/2.)*complexconjugate(CKM11)*(yc+ydo)'",
+              "argument": "'((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)'",
               "exact": true,
               "file": "parameters.py",
               "kind": "source-literal",
@@ -280349,11 +280349,11 @@
             "texname": "AxialGmDx1U2",
             "type": "complex",
             "value": {
-              "expression": "(-1./2.)*CKM11*(yc+ydo)",
+              "expression": "(-1./2.)*CKM21*(yc+ydo)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'(-1./2.)*CKM11*(yc+ydo)'",
+              "argument": "'(-1./2.)*CKM21*(yc+ydo)'",
               "exact": true,
               "file": "parameters.py",
               "kind": "source-literal",
@@ -295518,7 +295518,7 @@
   ],
   "schema_version": 9,
   "source": {
-    "digest": "1f0170f70a187f2931f0d52c27f46375bf1649cbaf44b1fa26ccef0be9c470c1",
+    "digest": "8f2448ee9698d0e152da4fe0a704ea3a06a6fa206d96f408f7c5a30a8e6f087c",
     "kind": "ufo",
     "options": {
       "restriction": {

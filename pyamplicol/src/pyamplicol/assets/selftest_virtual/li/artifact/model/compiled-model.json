@@ -123764,7 +123764,7 @@
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "native_build_inputs_sha256": "068b295a3c22c6d97656451c316a9ef894d16613da02cebfecb8be9a3070cb48",
     "pyamplicol": "1.0.4",
-    "sources_sha256": "614def828752151e6c1409ffab6197853e3be92789683f1d079a08050cce9018",
+    "sources_sha256": "c559dc368303739ec4452f1e07192fe0ece29131253075a39a33420cb8f32f14",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
@@ -142955,11 +142955,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -142987,11 +142987,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143019,11 +143019,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143051,11 +143051,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143083,11 +143083,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143115,11 +143115,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143147,11 +143147,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -159376,7 +159376,7 @@
   ],
   "schema_version": 9,
   "source": {
-    "digest": "868e58e58cd653fc5a81147b55c21437979c33b972099a3799470fc9acb86e27",
+    "digest": "696c321bf72badbd03ac5fd723bb6efbc96271f6d14103bafbdc94b24f74100a",
     "kind": "ufo",
     "options": {
       "restriction": {

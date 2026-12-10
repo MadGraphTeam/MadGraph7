@@ -51,19 +51,23 @@ RESTRICTIONS = (
 REFUSAL = "colour-declaration-coverage"
 
 
-@pytest.fixture(scope="module")
-def raw_models(loop_sm_ufo, tmp_path_factory):
-    """loop_sm's raw source per shipped restriction (compiled once each)."""
+@pytest.fixture(scope="module", params=["mg5", "shipped"])
+def raw_models(request, loop_sm_ufo, tmp_path_factory):
+    """loop_sm's raw source per shipped restriction (compiled once each), for
+    MG5_aMC's directory and the shipped copy (whose R2_GGGpGm vertex has its
+    own digest and entry)."""
 
+    from pyamplicol._internal.packaged_models import packaged_ufo_model
     from pyamplicol.models.loading import compile_model_source
 
+    source = loop_sm_ufo if request.param == "mg5" else packaged_ufo_model("loop_sm")
     cache = tmp_path_factory.mktemp("nc-declaration-models")
     found = {}
 
     def raw(restriction: str = "default"):
         if restriction not in found:
             found[restriction] = compile_model_source(
-                loop_sm_ufo, restriction=restriction, cache_dir=cache
+                source, restriction=restriction, cache_dir=cache
             ).raw_loop_model
         return found[restriction]
 
