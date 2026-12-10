@@ -2,7 +2,8 @@
 """Formal 1/N_c expansion of tree colour sums (strict colour, graded output).
 
 pyAmpliCol's tree ``lc``/``nlc`` are the *inherited* colour-matrix
-approximation (``docs/correlator-conventions.md``, "Colour accuracy"): the
+approximation (``docs/reference/correlation-conventions.md``, "Color
+accuracy"): the
 colour matrix is truncated with symbolic N_c, while the amplitude
 coefficients stay at N_c = 3, including the numeric 1/3 of every
 U(1)-subtraction (Fierz) piece. ``strict-lc``/``strict-nlc`` instead expand
@@ -41,6 +42,7 @@ from typing import Literal
 
 from .contraction_factors import (
     _coloured_word,
+    _line_trace_terms,
     _open_line_nc_power_terms,
     _rotate_to_reference_start,
     _two_line_gi_ui,
@@ -111,7 +113,8 @@ def nc_expansion_for(accuracy: str, *, graded: bool = False) -> NcExpansion | No
 def reference_degree(
     color_plan: GenericColorPlan, *, emissions: int = 0, splittings: int = 0
 ) -> int:
-    """P = n_g + n_qqbar + r - s of ``docs/correlator-conventions.md``.
+    """P = n_g + n_qqbar + r - s of ``docs/reference/correlation-conventions.md``
+    ("Color accuracy", where r and s are written m and sigma).
 
     ``emissions`` is the number r of operations of a colour connection and
     ``splittings`` the number s of them that split a gluon into a quark pair
@@ -165,6 +168,8 @@ def _metric_laurent(
     left: LCColorSector,
     right: LCColorSector,
 ) -> Laurent:
+    if left.kind == "lines-and-traces" or right.kind == "lines-and-traces":
+        return _nonzero(_line_trace_terms(left, right))
     open_line_count = color_plan.process.color_endpoints.pair_count
     iper = _coloured_word(left)
     jper = _coloured_word(right)

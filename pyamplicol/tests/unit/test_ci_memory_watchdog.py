@@ -1044,7 +1044,11 @@ def test_tests_workflow_guards_every_heavy_validation_phase() -> None:
     workflow = text.split("\n  release-runtime:\n", 1)[1].split("\n  # ----", 1)[0]
 
     assert text.startswith("name: pyAmpliCol\n")
-    assert 'python-version: ["3.11", "3.12", "3.13", "3.14"]' in text
+    # main runs every supported Python; a pull request the oldest one.
+    assert (
+        "python-version: ${{ fromJSON(github.event_name == 'pull_request'"
+        """ && '["3.11"]' || '["3.11", "3.12", "3.13", "3.14"]') }}"""
+    ) in text
     assert "ulimit -v" not in workflow
     assert "psutil" not in workflow
     guarded = "tools/ci/memory_watchdog.py --limit-gib 30 --"
@@ -1064,3 +1068,38 @@ def test_tests_workflow_guards_every_heavy_validation_phase() -> None:
         "just rust-test",
     ):
         assert heavy_command in workflow
+
+
+def _job_condition(text: str, job: str) -> str:
+    block = text.split(f"\n  {job}:\n", 1)[1]
+    block = block.split("\n\n  ", 1)[0]
+    (line,) = [
+        line for line in block.splitlines() if line.startswith("    if: ")
+    ]
+    return line.removeprefix("    if: ")
+
+
+@pytest.mark.skipif(
+    not _MADGRAPH_WORKFLOW.is_file(), reason="outside the MadGraph7 repository"
+)
+def test_tests_workflow_routes_the_full_suite_to_main() -> None:
+    """A pull request runs the light jobs, the heavy ones only when it touches
+    pyamplicol, and never the macOS wheels; main and dispatch run everything."""
+
+    text = _MADGRAPH_WORKFLOW.read_text(encoding="utf-8")
+    full = "github.event_name == 'push' || github.event_name == 'workflow_dispatch'"
+    touched = "needs.changes.outputs.pyamplicol == 'true'"
+    for job in ("python-compatibility", "source-contracts", "installer"):
+        condition = _job_condition(text, job)
+        assert condition.startswith("${{ " + full + " || "), job
+        assert touched not in condition, job
+    condition = _job_condition(text, "release-runtime")
+    assert condition.startswith("${{ " + full + " || "), condition
+    assert touched in condition
+    assert "github.event_name != 'push'" not in condition
+    for job in ("prepared-models", "independent-physics-oracle"):
+        condition = _job_condition(text, job)
+        assert condition.startswith("${{ " + full + " || inputs.full_matrix"), job
+    assert touched in _job_condition(text, "manylinux-wheel")
+    for job in ("macos-wheels", "validated-artifacts"):
+        assert _job_condition(text, job) == "${{ github.event_name != 'pull_request' }}"

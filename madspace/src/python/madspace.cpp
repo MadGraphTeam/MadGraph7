@@ -401,6 +401,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             &MatrixElementApi::particle_count,
             pydoc::doc("MatrixElementApi::particle_count")
         )
+        .def("squared_order_count", &MatrixElementApi::squared_order_count)
         .def(
             "diagram_count",
             &MatrixElementApi::diagram_count,
@@ -577,6 +578,8 @@ PYBIND11_MODULE(_madspace_py, m) {
     py::dict umami_input_keys, umami_output_keys;
     for (auto [name, key] : std::initializer_list<std::pair<const char*, int>>{
              {"momenta", UMAMI_IN_MOMENTA},
+             {"g_strong", UMAMI_IN_G_STRONG},
+             {"g_ew", UMAMI_IN_G_EW},
              {"alpha_s", UMAMI_IN_ALPHA_S},
              {"flavor_index", UMAMI_IN_FLAVOR_INDEX},
              {"random_color", UMAMI_IN_RANDOM_COLOR},
@@ -1109,14 +1112,19 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def(
             py::init([](const std::vector<std::size_t>& color_order,
                         std::optional<double> chain_invariant_power,
-                        bool cut_aware_branch) {
+                        bool cut_aware_branch,
+                        std::optional<double> mass_invariant_power) {
                 return ColorOrderedMapping::Options{
-                    color_order, chain_invariant_power, cut_aware_branch
+                    color_order,
+                    chain_invariant_power,
+                    cut_aware_branch,
+                    mass_invariant_power
                 };
             }),
             py::arg("color_order"),
             py::arg("chain_invariant_power") = std::nullopt,
-            py::arg("cut_aware_branch") = true
+            py::arg("cut_aware_branch") = true,
+            py::arg("mass_invariant_power") = std::nullopt
         )
         .def_readwrite(
             "color_order",
@@ -1132,6 +1140,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "cut_aware_branch",
             &ColorOrderedMapping::Options::cut_aware_branch,
             pydoc::doc("ColorOrderedMapping::Options::cut_aware_branch")
+        )
+        .def_readwrite(
+            "mass_invariant_power",
+            &ColorOrderedMapping::Options::mass_invariant_power,
+            pydoc::doc("ColorOrderedMapping::Options::mass_invariant_power")
         );
     color_ordered_mapping
         .def(
@@ -1823,6 +1836,8 @@ PYBIND11_MODULE(_madspace_py, m) {
         "MatrixElementInput",
         {
             {"momenta_in", MatrixElement::momenta_in},
+            {"g_strong_in", MatrixElement::g_strong_in},
+            {"g_ew_in", MatrixElement::g_ew_in},
             {"alpha_s_in", MatrixElement::alpha_s_in},
             {"flavor_in", MatrixElement::flavor_in},
             {"random_color_in", MatrixElement::random_color_in},
@@ -1845,6 +1860,7 @@ PYBIND11_MODULE(_madspace_py, m) {
         matrix_element,
         "MatrixElementOutput",
         {
+            {"squared_orders_out", MatrixElement::squared_orders_out},
             {"matrix_element_out", MatrixElement::matrix_element_out},
             {"diagram_amp2_out", MatrixElement::diagram_amp2_out},
             {"color_index_out", MatrixElement::color_index_out},
@@ -1871,7 +1887,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 bool,
                 const std::vector<me_int_t>&,
                 std::size_t,
-                me_int_t>(),
+                me_int_t,
+                std::size_t>(),
             py::arg("matrix_element_index"),
             py::arg("particle_count"),
             // C++ defaults are {momenta_in} / {matrix_element_out}; required in Python
@@ -1883,6 +1900,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("me_frame") = std::vector<me_int_t>{},
             py::arg("incoming_count") = 2,
             py::arg("channel") = -1,
+            py::arg("squared_order_count") = 0,
             pydoc::doc("MatrixElement::MatrixElement")
         )
         .def(
@@ -2352,6 +2370,14 @@ PYBIND11_MODULE(_madspace_py, m) {
             {"madevent", ClusteringHistory::madevent},
         }
     );
+    add_enum<ClusteringDiagramWeight>(
+        mlm,
+        "ClusteringDiagramWeight",
+        {
+            {"amplitude", ClusteringDiagramWeight::amplitude},
+            {"propagator", ClusteringDiagramWeight::propagator},
+        }
+    );
     add_enum<PartonLineScheme>(
         mlm,
         "PartonLineScheme",
@@ -2380,7 +2406,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                bool,
                ClusteringMeasure,
                ClusteringHistory,
-               bool>(),
+               bool,
+               ClusteringDiagramWeight>(),
            py::arg("topologies"),
            py::arg("permutations"),
            py::arg("diagram_indices"),
@@ -2399,7 +2426,8 @@ PYBIND11_MODULE(_madspace_py, m) {
            py::arg("pdf_reweighting") = true,
            py::arg("clustering_measure") = ClusteringMeasure::fxfx,
            py::arg("clustering_history") = ClusteringHistory::all_diagrams,
-           py::arg("clustering_mean_pdf_ladder") = true
+           py::arg("clustering_mean_pdf_ladder") = true,
+           py::arg("diagram_weight") = ClusteringDiagramWeight::amplitude
     )
         .def(
             py::init<
@@ -2419,7 +2447,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 AlphasScheme,
                 bool,
                 ClusteringMeasure,
-                bool>(),
+                bool,
+                ClusteringHistory>(),
             py::arg("classes"),
             py::arg("flavor_classes"),
             py::arg("external_masses"),
@@ -2436,7 +2465,8 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("alphas_scheme") = AlphasScheme::per_vertex,
             py::arg("pdf_reweighting") = true,
             py::arg("clustering_measure") = ClusteringMeasure::fxfx,
-            py::arg("clustering_mean_pdf_ladder") = true
+            py::arg("clustering_mean_pdf_ladder") = true,
+            py::arg("clustering_history") = ClusteringHistory::all_diagrams
         )
         .def_property_readonly("class_start_states", &MLMClustering::class_start_states)
         .def_property_readonly("flavor_classes", &MLMClustering::flavor_classes)
@@ -2449,6 +2479,11 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("pdf_absolute_pdgs", &MLMClustering::pdf_absolute_pdgs)
         .def_property_readonly("clustering_measure", &MLMClustering::clustering_measure)
         .def_property_readonly("clustering_history", &MLMClustering::clustering_history)
+        .def_property_readonly("diagram_weight", &MLMClustering::diagram_weight)
+        .def_property_readonly("picks_diagram", &MLMClustering::picks_diagram)
+        .def_property_readonly("pick_tables", &MLMClustering::pick_tables)
+        .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
+        .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )
@@ -2479,9 +2514,10 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def(
             "add_data",
             [](VegasGridOptimizer& opt, py::object values, py::object counts) {
+                // the outputs of VegasHistogram, shape (1, dims, bins)
                 opt.add_data(
-                    dlpack_to_tensor(values, batch_float, 0),
-                    dlpack_to_tensor(counts, batch_float_array(opt.input_dim()), 1)
+                    dlpack_to_tensor(values, std::nullopt, 0),
+                    dlpack_to_tensor(counts, std::nullopt, 1)
                 );
             },
             py::arg("values"),
@@ -2507,11 +2543,10 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def(
             "add_data",
             [](DiscreteOptimizer& opt, std::vector<py::object> values_and_counts) {
+                // the outputs of DiscreteHistogram, shape (1, options)
                 TensorVec input_tensors;
-                for (std::size_t i = 1; auto& input : values_and_counts) {
-                    input_tensors.push_back(
-                        dlpack_to_tensor(input, i % 2 == 0 ? batch_int : batch_float, i)
-                    );
+                for (std::size_t i = 0; auto& input : values_and_counts) {
+                    input_tensors.push_back(dlpack_to_tensor(input, std::nullopt, i));
                     ++i;
                 }
                 opt.add_data(input_tensors);
@@ -3324,6 +3359,15 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("file_name"),
             py::arg("min_interval_sec") = 10.0,
             pydoc::doc("StatusFile::StatusFile")
+        )
+        .def(
+            "write",
+            [](StatusFile& status_file, const std::string& content, bool force_write) {
+                status_file.write(nlohmann::json::parse(content), force_write);
+            },
+            py::arg("content"),
+            py::arg("force_write") = false,
+            pydoc::doc("StatusFile::write")
         );
 
     py::classh<MultiMadnisTraining::TrainingArgs>(
@@ -3383,6 +3427,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "vegas_damping",
             &GeneratorConfig::vegas_damping,
             pydoc::doc("GeneratorConfig::vegas_damping")
+        )
+        .def_readwrite(
+            "adaptive_discrete",
+            &GeneratorConfig::adaptive_discrete,
+            pydoc::doc("GeneratorConfig::adaptive_discrete")
         )
         .def_readwrite(
             "max_overweight_truncation",
@@ -3816,6 +3865,12 @@ PYBIND11_MODULE(_madspace_py, m) {
             "has_cluster_scales",
             &LHEEvent::has_cluster_scales,
             pydoc::doc("LHEEvent::has_cluster_scales")
+        )
+        .def_readwrite("mu_r", &LHEEvent::mu_r, pydoc::doc("LHEEvent::mu_r"))
+        .def_readwrite("mu_f1", &LHEEvent::mu_f1, pydoc::doc("LHEEvent::mu_f1"))
+        .def_readwrite("mu_f2", &LHEEvent::mu_f2, pydoc::doc("LHEEvent::mu_f2"))
+        .def_readwrite(
+            "has_scales", &LHEEvent::has_scales, pydoc::doc("LHEEvent::has_scales")
         )
         .def(
             "format",

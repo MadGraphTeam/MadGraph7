@@ -195,10 +195,25 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   transform of the model (``complex_mass_model``), which refuses a model
   outside its assumptions (``complex-mass-scheme``), a width-carrying
   particle of internal mass (``cms-internal-mass``), a fixed Yukawa input
-  (``cms-yukawa-input``) and an external particle of a complex pole mass
-  (``cms-external-width``, EW-25). Fixed parameters are real in both schemes
+  (``cms-yukawa-input``), an external particle of a complex pole mass
+  (``cms-external-width``, EW-25) and a coupling restriction
+  simplification removed that the transform revives
+  (``cms-revived-coupling``). Fixed parameters are real in both schemes
   (``complex-fixed-parameter``). Each is decided by the model's records and
   the card: widths, parameter natures and SLHA blocks, the external legs.
+  The scheme's model domain (``loops.model_domain``): a request that
+  evaluates a helper without a complex-mass continuation
+  (``cms-model-helper``), and, on the five-flavour electroweak models, an
+  evaluation whose admitted pairs take their electroweak counterterms at a
+  nonzero bottom mass (``cms-five-flavour-massive-b``, at the dry run,
+  generation, load and run time) are refused.
+* ``counterterm-parameter-branch``: the counterterm lowering takes each UFO
+  ``cond`` and ``reglog`` of adjustable parameters on its nonzero side and
+  records the condition (``ct_assumptions``); a card, a binding or a point at
+  which such a condition vanishes (or is singular, or cannot be decided) is
+  refused, naming the expression and the values: at generation, and in every
+  runtime of a stored process by the native core's guards of the parameter
+  program (``rusticol_core::loop_v2::trees::guards``).
 """
 
 from __future__ import annotations
@@ -442,6 +457,25 @@ LOOP_ADMISSION_REFUSALS = (
         "none",
     ),
     LoopAdmissionRefusal(
+        "cms-revived-coupling",
+        "under the complex-mass scheme, a model whose restriction "
+        "simplification (simplify = true) removed a coupling that is zero at "
+        "the restriction card's real-scheme values and that is not proven "
+        "exactly zero, for every binding, after the transform (CMSParam = 1, "
+        "the Yukawa inputs tied to the masses, complex pole masses): nonzero "
+        "there, zero only at the values of runtime parameters, or zero in "
+        "binary64 without an exact proof",
+        "the simplified model no longer holds the coupling's vertex, so the "
+        "scheme would compute without it; the removed couplings are recorded "
+        "at compile and decided again exactly under the transform "
+        "(model_cms.tree_model_payload, "
+        "specialization_guards.provably_zero_after_transform)",
+        "compile the model with simplify = false, or a restriction card under "
+        "which the couplings vanish in the complex-mass scheme too",
+        "none (a guard of the transform)",
+        "none",
+    ),
+    LoopAdmissionRefusal(
         "complex-fixed-parameter",
         "a fixed parameter with a nonzero imaginary part ([loop.preparation] "
         "fixed_parameters)",
@@ -451,6 +485,52 @@ LOOP_ADMISSION_REFUSALS = (
         '"complex-mass"',
         "none (a guard)",
         "none",
+    ),
+    LoopAdmissionRefusal(
+        "cms-five-flavour-massive-b",
+        "under the complex-mass scheme, on the five-flavour electroweak models "
+        "loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu (their recorded copies, "
+        "recognised by their executed declarations in the source and in any "
+        "complex-mass model derived from it: model_domain), a request whose own "
+        "counterterm content (the counterterm rules its counterterm program "
+        "evaluates and its external field counterterms) binds an electroweak "
+        "counterterm parameter (one the models' electroweak counterterms bind "
+        "and no strong one does) at a nonzero bottom mass (fixed, else the "
+        "model's value): refused at the dry run and at generation; nothing is "
+        "decided at the load of an artifact. An adjustable massless b is fixed "
+        "to zero, and the runtimes refuse another value. A request that binds "
+        "none (u d~ > t b~ selecting QCD^2 == 2, QED^2 == 4) is served",
+        "the models' author states that their electroweak counterterms are not "
+        "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
+        "2); measured against Recola 2.3.0 in its complex-mass scheme, "
+        "u d~ > t b~ at MB = 4.5 has its electroweak finite part off by 17 to "
+        "56 % (5 % of the Born) at the physical widths, linearly in the widths, "
+        "and MadLoop on the same model equals pyAmpliCol; its QCD corrections "
+        "equal Recola's to 8e-15",
+        "a massless b (the default restriction card, or the bottom mass fixed to "
+        "zero), the QCD corrections alone, the real on-shell scheme with these "
+        "models (validated with a massive b), or a four- or three-flavour model "
+        "(UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / _3FS, loop_qcd_qed_sm_4FS) once "
+        "pyAmpliCol accepts them",
+        "after the tag: accepting the 4FS / 3FS models (B0F by the trajectory method)",
+        "the four- and three-flavour models",
+    ),
+    LoopAdmissionRefusal(
+        "cms-model-helper",
+        "under the complex-mass scheme, a request that evaluates (by the "
+        "lowering's own dependencies of what it evaluates) a function whose "
+        "complex-mass continuation pyAmpliCol does not implement: the function "
+        "the model declares as B0F (model_cms.CMS_UNSUPPORTED_HELPERS), the "
+        "finite part of B0 of UFOmodeldb's four- and three-flavour models, "
+        "whatever name binds it; an unused one, or another function bound "
+        "under that name, is not refused",
+        "the helper's closed form is valid at real masses only; at complex "
+        "masses it needs a continuation along a path (MG5_aMC's B0F follows "
+        "its trajectory), which a closed-form stand-in does not reproduce",
+        'the real on-shell scheme (mass_scheme = "real-on-shell") with the '
+        "widths fixed to zero",
+        "after the tag: B0F by the trajectory method",
+        "a native B0F helper",
     ),
     LoopAdmissionRefusal(
         "lorentz-slot-arity",
@@ -640,6 +720,40 @@ LOOP_ADMISSION_REFUSALS = (
         "WP3.2 EWI-7 ([U2])",
         "none (the [U2] rule)",
     ),
+    LoopAdmissionRefusal(
+        "counterterm-parameter-branch",
+        "an expression in adjustable model parameters at zero (on the card in "
+        "use, as a runtime binding or at a point's scale) where the lowered "
+        "counterterms took it nonzero: the condition of a UFO cond or reglog in "
+        "a counterterm coefficient (ct_assumptions; e.g. the quark masses of "
+        "loop_sm without restriction simplification)",
+        # Word for word the native core's (``rusticol_core::loop_v2::trees::
+        # guards::{RULE, REMEDY}``), whose refusals the runtimes raise.
+        "the counterterm lowering resolves each cond and reglog once, on the "
+        "nonzero side of the adjustable parameters it depends on; the model's "
+        "counterterms differ between a zero and a nonzero value (the massless "
+        "counterterm is not the massless limit of the massive one), so the "
+        "lowered counterterms hold only while that expression stays nonzero",
+        "fix the parameter at generation (loop.preparation.fixed_parameters, "
+        'e.g. MB = "0"; the lowering then takes the zero side), give the '
+        "parameters values at which the expression is nonzero, or keep "
+        "model.simplify = true so that the restriction card fixes them",
+        "fix/unsimplified-guard-assumptions",
+        "none: a counterterm that changes form at a parameter value is not "
+        "one expression across it",
+    ),
+    LoopAdmissionRefusal(
+        "directed-histories-on-pruned-slice",
+        "directed colour histories declared on an LC/NLC slice already pruned "
+        "for the inclusive virtual alone (a caller of LoopSlice.generate with "
+        "its default pruning, then ObservableSlice.of)",
+        "the inclusive prune may drop skeletons a directed history's seed "
+        "tables keep live, so its value would be wrong",
+        "ObservableSlice.generate (it prunes with the histories' own seed "
+        "tables), or LoopSlice.generate(prune=False) before ObservableSlice.of",
+        "MQ-NC (a guard)",
+        "none (an internal call order; the public route never reaches it)",
+    ),
 )
 
 # Configuration-level refusals (m-sm MS-MODEL): settings of the run card
@@ -709,6 +823,24 @@ LOOP_CONFIGURATION_REFUSALS = (
         "none",
     ),
     LoopAdmissionRefusal(
+        "lc-electroweak-corrections",
+        "a leading- or next-to-leading-colour one-loop request with QED or "
+        "mixed QCD+QED corrections (process.loop_coupling_orders other than "
+        "the model's strong order, the order of the gluon's vertices, "
+        "whatever its name), or any LC or NLC one-loop request on a model "
+        "declaring such corrections (loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu) "
+        "that carries no formal-N_c colour declaration",
+        "leading and next-to-leading colour of QED and QCD+QED corrections are "
+        "not implemented yet: they grade every counterterm by its N_c "
+        "dependence, and the electroweak counterterms of these models (sums of "
+        "an N_c-free part and a closed-quark-loop part proportional to N_c) "
+        "have no formal-N_c declaration in pyAmpliCol",
+        'full colour (color.accuracy = "full", the one-loop default), which '
+        "serves these corrections",
+        "MQ-NC (a guard)",
+        "leading colour of QED and QCD+QED corrections (planned)",
+    ),
+    LoopAdmissionRefusal(
         "scale-parameter",
         "a model whose renormalisation-scale parameter is not identified: no "
         "adjustable external parameter at (LOOP, 1) and not exactly one in "
@@ -726,6 +858,36 @@ LOOP_CONFIGURATION_REFUSALS = (
         "a veto removes internal lines and loops; an external leg cannot be removed",
         "veto internal particles only",
         "m-sm MS-MODEL",
+        "none",
+    ),
+    LoopAdmissionRefusal(
+        "real-mass-logarithms-declaration",
+        "a loop model whose metadata declares pyamplicol_real_mass_logarithms "
+        'with a value other than "principal" or "source" (None included)',
+        "the declaration says how the scalar library reads MG5_aMC's "
+        "sheet-shifted logarithm helpers at real masses "
+        "(loops.shipped_profiles); a present key that is neither reading is "
+        "never read as the default",
+        'declare exactly "principal" or "source", or remove the key '
+        "(the model is then read as written, or by the recorded source "
+        "digests)",
+        "m-final MF-RELEASE",
+        "none",
+    ),
+    LoopAdmissionRefusal(
+        "model-helper",
+        "a loop model that binds a helper function (function_library.py) "
+        "whose body is not certified as its exact source (e.g. built at import "
+        "by string concatenation) or uses syntax the scalar front end does not "
+        "lower (lambda, comprehensions, generator expressions, ...)",
+        "the counterterms are evaluated from the helpers' exact source "
+        "expressions, lowered to the scalar library "
+        "(loops.scalar_frontend.ScalarFunctionLibrary); a body it cannot "
+        "certify or lower has no value",
+        "a helper body written as one literal Python expression of numbers, "
+        "parameters, arithmetic, conditional expressions and the cmath / math "
+        "functions; or a model without the helper",
+        "m-final MF-RELEASE",
         "none",
     ),
     LoopAdmissionRefusal(
@@ -881,8 +1043,9 @@ LOOP_INTERNAL_REFUSALS = (
         "loop-induced-probe",
         "a loop-induced process whose generation-time finiteness, Ward or "
         "Goldstone probe (run with generation.loop_induced_probes = true; "
-        "binary64, double-double where binary64 fails or is refused) "
-        "exceeds ten times its own estimate (induced.ProbeFailure)",
+        "binary64, double-double where binary64 does not pass) fails R < K S, "
+        "its residue against K times its row's scale (induced.ProbeFailure; "
+        "an inconclusive probe is recorded and does not refuse)",
         "a loop-induced amplitude is finite and gauge invariant: its poles "
         "and its Ward residues vanish within rounding (m-lit Q12)",
         "report the request (a missing family, counterterm or R2 vertex); "
@@ -936,6 +1099,7 @@ class LoopRequestUnsupported(GenerationError):
     def __init__(self, key: str, message: str) -> None:
         super().__init__(refusal_text(key, message))
         self.key = key
+        self.detail = message
 
 
 class LoopRequestUnsupportedValue(LoopRequestUnsupported, ValueError):

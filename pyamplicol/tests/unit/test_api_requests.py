@@ -10,6 +10,7 @@ import pytest
 
 import pyamplicol.api.models as api_models
 import pyamplicol.models.loading as model_loading
+from pyamplicol._internal.physics import reservation
 from pyamplicol._internal.versions import COMPILED_MODEL_SCHEMA_VERSION
 from pyamplicol.api import (
     ColorFlow,
@@ -100,6 +101,8 @@ def test_model_source_compile_forwards_named_restriction(
 
     monkeypatch.setattr(model_loading, "compile_model_source", compile_source)
     monkeypatch.setattr(api_models, "_compiled_model_from_payload", wrap_compiled_model)
+    # compile() first reserves Symbolica's symbols: not here, where it may be absent.
+    monkeypatch.setattr(reservation, "reserve", lambda: None)
 
     result = source.compile(use_cache=False)
 

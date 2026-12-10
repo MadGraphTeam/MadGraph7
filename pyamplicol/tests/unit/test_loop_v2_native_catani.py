@@ -151,13 +151,22 @@ def test_stored_process_forms_catani_from_its_record(slices, loop_native, name):
         assert not dipoles.record_applies(record, {mass: "1" if zero else "0"})
     mass, zero = conditions[0]
     point, scale = PROCESSES[name][2]()
-    moved = executor.evaluate(
-        [point],
-        [scale],
-        parameters={**PARAMETERS, mass: "1" if zero else "0"},
-        precision=Precision.double(),
-    )[0]
-    assert moved.ir_poles is None
+    from pyamplicol.loops.native import load_loop_native
+
+    try:
+        moved = executor.evaluate(
+            [point],
+            [scale],
+            parameters={**PARAMETERS, mass: "1" if zero else "0"},
+            precision=Precision.double(),
+        )[0]
+    except load_loop_native().CountertermBranchError as error:
+        # The counterterms were lowered at that mass nonzero: the branch
+        # guard refuses the point before anything is formed (``ct_assumptions``,
+        # ``counterterm-parameter-branch``).
+        assert str(error).startswith("counterterm-parameter-branch: ")
+    else:
+        assert moved.ir_poles is None
 
 
 @pytest.mark.loop_physics
@@ -181,10 +190,7 @@ def test_native_correlations_conserve_colour(slices):
     average = slice_.normalisation.average
     for i in coloured:
         total = sum(
-            values[i, j]
-            for values in correlations.values()
-            for j in coloured
-            if j != i
+            values[i, j] for values in correlations.values() for j in coloured if j != i
         )
         expected = -float(_casimir(representation[i])) * born * average
         assert abs(total - expected) <= 1e-12 * abs(expected)

@@ -24,13 +24,15 @@ locally for testing):
 
 It performs the following actions:
   1. Check that VERSION agrees with --version, that madspace still derives
-     its version from it, and that pyamplicol's versions are synced to it. (UpdateNotes.txt still tracks the legacy MG5_aMC@NLO
+     its version from it, and that pyamplicol is pinned to <version>.1, the
+     pyamplicol release published with it. (UpdateNotes.txt still tracks the legacy MG5_aMC@NLO
      3.7.x series and is not part of this check.)
   2. git-archive the current HEAD into a clean MG7_v<version> directory
      (preserves the madgraph/VERSION symlink; ignores untracked/gitignored
      working-tree files).
   3. Prune bin/ to the release-facing scripts only.
-  4. Materialize the default config/run-card files.
+  4. Materialize the default config/run-card files, and point the mg7
+     run_card's documentation link at this version's docs.
   5. Vendor offline copies of collier/ninja/SMWidth/the HEPToolsInstaller
      bundle into vendor/ (unless --skip-vendor; any failure aborts the release).
   6. Write input/authors.md (first-contribution date per author, used by the
@@ -47,6 +49,7 @@ import glob
 import os
 import os.path as path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -130,7 +133,7 @@ def parse_info_file(filepath):
 def check_versions(version):
     """Fail loudly if VERSION disagrees with the version being released, if
     madspace/pyproject.toml has stopped deriving its version from VERSION, or
-    if pyamplicol's literal (Cargo) versions are out of sync with VERSION."""
+    if pyamplicol is not pinned to <version>.1 (Cargo crates at <version>)."""
     errors = []
 
     mg_version = parse_info_file(pjoin(ROOT, 'VERSION')).get('version')
@@ -146,10 +149,12 @@ def check_versions(version):
 
     sync = subprocess.run(
         [sys.executable, pjoin(ROOT, 'pyamplicol', 'tools', 'release', 'sync_version.py'),
-         '--check', '--version', version],
+         '--check', '--version', f'{version}.1'],
         capture_output=True, text=True)
     if sync.returncode:
-        errors.append(sync.stderr.strip() + "; run pyamplicol/tools/release/sync_version.py")
+        errors.append(
+            sync.stderr.strip() + "; run pyamplicol/tools/release/sync_version.py "
+            f"--version {version}.1")
 
     if errors:
         for e in errors:
@@ -197,6 +202,22 @@ def materialize_config(filepath):
             shutil.copy(src, pjoin(input_dir, card))
     shutil.copy(pjoin(input_dir, 'proc_card_default.dat'),
                 pjoin(filepath, 'proc_card.dat'))
+
+
+def pin_docs_link(filepath, version):
+    """Point the mg7 run_card's docs link at docs/v<version>/; prereleases
+    publish no docs of their own, so they keep latest/."""
+    if '-' in version:
+        return
+    card = pjoin(filepath, 'madgraph', 'iolibs', 'template_files', 'mg7',
+                 'run_card.toml')
+    with open(card) as f:
+        text = f.read()
+    old = 'https://docs.madgraph.org/latest/'
+    if old not in text:
+        sys.exit(f"ERROR: {card} has no '{old}' documentation link to pin")
+    with open(card, 'w') as f:
+        f.write(text.replace(old, f'https://docs.madgraph.org/v{version}/'))
 
 
 def vendor_offline_tools(filepath):
@@ -257,8 +278,16 @@ def make_tarball(workdir, filepath, output_dir, version):
 
     os.makedirs(output_dir, exist_ok=True)
     tarname = pjoin(output_dir, f"MG7_v{version}.tar.gz")
-    subprocess.run(['tar', 'czf', tarname, '-C', workdir, path.basename(filepath)],
-                    check=True)
+    # Do not ship macOS metadata (xattrs such as com.apple.provenance, ACLs,
+    # AppleDouble ._ files, generated or already on disk): GNU tar on linux
+    # warns about every such entry.
+    tar_env = dict(os.environ, COPYFILE_DISABLE='1')
+    tar_options = ['--no-xattrs', '--no-acls', '--exclude=._*']
+    if b'bsdtar' in subprocess.check_output(['tar', '--version']):
+        tar_options += ['--no-mac-metadata', '--no-fflags']
+    subprocess.run(['tar'] + tar_options +
+                   ['-czf', tarname, '-C', workdir, path.basename(filepath)],
+                   check=True, env=tar_env)
     return tarname
 
 
@@ -290,6 +319,7 @@ def main():
     filepath = archive_source(args.version, workdir)
     prune_bin(filepath)
     materialize_config(filepath)
+    pin_docs_link(filepath, args.version)
     if not args.skip_vendor:
         vendor_offline_tools(filepath)
     write_authors(filepath)

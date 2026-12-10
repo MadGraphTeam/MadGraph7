@@ -139,6 +139,21 @@ def parse(output):
     return values
 
 
+MODEL_OBJECT_STUB = """      MODULE MODEL_OBJECT
+      TYPE COUPPTR
+        SEQUENCE
+        DOUBLE COMPLEX, POINTER :: P
+      END TYPE COUPPTR
+      TYPE FLV_COUPLING
+        SEQUENCE
+        INTEGER :: PARTNER(0)
+        INTEGER :: PARTNER2(0)
+        TYPE(COUPPTR) :: VAL(0)
+      END TYPE FLV_COUPLING
+      END MODULE MODEL_OBJECT
+"""
+
+
 class TestFDPolarisedProjectionLanguages(unittest.TestCase):
 
     def setUp(self):
@@ -159,10 +174,18 @@ class TestFDPolarisedProjectionLanguages(unittest.TestCase):
         shutil.copy(pjoin(TEMPLATES, 'aloha_functions_fd.f'), self.tmpdir)
         with open(pjoin(self.tmpdir, 'driver.f'), 'w') as fsock:
             fsock.write(FORTRAN_DRIVER)
+        # aloha_functions_fd.f uses MODEL_OBJECT, which an output writes in
+        # Source/MODEL/flavor_couplings.f: the same, for a model without
+        # flavour couplings
+        with open(pjoin(self.tmpdir, 'model_object.f'), 'w') as fsock:
+            fsock.write(MODEL_OBJECT_STUB)
         for command in (['gfortran', '-c', '-w', '-ffixed-line-length-132',
+                         'model_object.f'],
+                        ['gfortran', '-c', '-w', '-ffixed-line-length-132',
                          'aloha_functions_fd.f'],
                         ['gfortran', '-w', '-ffixed-line-length-132', '-o',
-                         'fdriver', 'driver.f', 'aloha_functions_fd.o']):
+                         'fdriver', 'driver.f', 'aloha_functions_fd.o',
+                         'model_object.o']):
             result = subprocess.run(command, capture_output=True, text=True,
                                     cwd=self.tmpdir)
             self.assertEqual(result.returncode, 0, result.stderr)

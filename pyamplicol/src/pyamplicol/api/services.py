@@ -1,23 +1,30 @@
 # SPDX-License-Identifier: 0BSD
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
+import math
 import os
 import time
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pyamplicol as _pyamplicol
 from pyamplicol import _collector
+from pyamplicol._internal.physics.reservation import reserving
+from pyamplicol._internal.process_limits import translates_resource_exhaustion
 from pyamplicol.config import (
     Action,
     BenchmarkConfig,
     ConfigResolution,
+    ConfigurationError,
     GenerationConfig,
     PoleSelection,
     R2Strategy,
@@ -25,6 +32,7 @@ from pyamplicol.config import (
     RunConfig,
 )
 from pyamplicol.config.models import ON_FAILURE, reduction_request
+from pyamplicol.config.models import lane_rescue as lane_rescue_value
 from pyamplicol.config.models import reduction_target as reduction_target_value
 from pyamplicol.config.models import reduction_unchecked as reduction_unchecked_value
 from pyamplicol.reporting import ProgressSink
@@ -80,6 +88,8 @@ _benchmark_factory: BenchmarkFactory | None = None
 
 if TYPE_CHECKING:
     from pyamplicol.benchmarking import VirtualProfileResult
+    from pyamplicol.config.runtime_options import RuntimeOptionsSource
+    from pyamplicol.generation.phase_space_cuts import PhaseSpaceCuts
     from pyamplicol.loops.v2.checks import CheckReport
     from pyamplicol.runtime.correlations import CorrelatorCatalogue, CorrelatorEvaluator
 
@@ -103,20 +113,24 @@ def install_backend_factories(
 
 def _discover(attribute: str, modules: Sequence[str]) -> Any:
     failures: list[str] = []
+    failed_import: ImportError | None = None
     for module_name in modules:
         try:
             module = importlib.import_module(module_name)
         except ImportError as exc:
             failures.append(f"{module_name}: {exc}")
+            failed_import = exc
             continue
         factory = getattr(module, attribute, None)
         if factory is not None:
             return factory
         failures.append(f"{module_name}: missing {attribute}")
     detail = "; ".join(failures)
+    # Chained to the last failed import: its cause (a library that could not
+    # be mapped, say) stays visible to callers and to the error translation.
     raise DependencyError(
         f"no pyAmpliCol backend provides {attribute}; backend discovery tried {detail}"
-    )
+    ) from failed_import
 
 
 def _get_generator_factory() -> GeneratorFactory:
@@ -197,25 +211,233 @@ def _get_benchmark_factory() -> BenchmarkFactory:
     )
 
 
+def _with_model_source(
+    config: GenerationConfig | RunConfig | ConfigResolution | None,
+    model: ModelSource | _pyamplicol.CompiledModel | None,
+) -> GenerationConfig | RunConfig | ConfigResolution | None:
+    """``config`` whose ``[model]`` section names ``model``, the source a
+    generation call was given: the artifact records the model it was
+    generated from (``check``, ``append`` and a regeneration read that
+    record), not the configuration's default. A configuration that already
+    names that source, a compiled model object and a configuration without a
+    ``[model]`` section are returned as they are."""
+
+    if not isinstance(model, ModelSource):
+        return config
+
+    def named(run: RunConfig) -> RunConfig:
+        try:
+            if ModelSource.from_config(run.model) == model:
+                return run
+        except (ModelError, ValueError, OSError):
+            pass
+        if model.kind == "built-in-sm":
+            source, restriction = "built-in-sm", None
+        elif model.kind == "built-in-sm-heft":
+            source, restriction = "built-in-sm-heft", model.restriction
+        else:
+            source = os.fspath(cast(Path, model.path))
+            restriction = model.restriction
+        return replace(
+            run,
+            model=replace(
+                run.model,
+                source=source,
+                restriction=None if restriction is None else os.fspath(restriction),
+                simplify=model.simplify,
+            ),
+        )
+
+    if isinstance(config, ConfigResolution):
+        return replace(
+            config, requested=named(config.requested), effective=named(config.effective)
+        )
+    if isinstance(config, RunConfig):
+        return named(config)
+    return config
+
+
 def _process_set(
     processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
+    *,
+    reserved: Mapping[str, str] | None = None,
+    blocked: Iterable[str] = (),
+    identity: Callable[[str], str] | None = None,
 ) -> ProcessSet:
-    if isinstance(processes, ProcessSet):
-        return processes
-    if isinstance(processes, ProcessRequest):
-        return ProcessSet((processes,))
-    if isinstance(processes, str):
-        return ProcessSet((ProcessRequest.parse(processes),))
-    requests = tuple(
-        entry if isinstance(entry, ProcessRequest) else ProcessRequest.parse(entry)
-        for entry in processes
+    """The request set of a call; automatic names are unique among its
+    expressions and against ``reserved`` (``name -> process identity`` of
+    the processes already in an artifact appended to, ``identity`` giving an
+    expression's) and ``blocked`` (the artifact's process aliases)."""
+
+    from dataclasses import replace
+
+    from pyamplicol.api.requests import (
+        _with_unique_default_names,
+        parse_process_requests,
     )
-    return ProcessSet(requests)
+
+    blocked = tuple(blocked)
+    if isinstance(processes, ProcessRequest):
+        processes = ProcessSet((processes,))
+    if isinstance(processes, ProcessSet):
+        if not reserved and not blocked:
+            return processes
+        # The automatic names of the set against the appended artifact's; an
+        # alias follows its renamed target.
+        requests = _with_unique_default_names(
+            processes.requests,
+            tuple(request.automatic_name for request in processes.requests),
+            reserved,
+            (*blocked, *(alias.name for alias in processes.aliases)),
+            identity,
+        )
+        renamed = {
+            old.name: new.name
+            for old, new in zip(processes.requests, requests, strict=True)
+            if old.name != new.name
+        }
+        if not renamed:
+            return processes
+        return ProcessSet(
+            requests,
+            tuple(
+                replace(alias, process_name=renamed[alias.process_name])
+                if alias.process_name in renamed
+                else alias
+                for alias in processes.aliases
+            ),
+        )
+    if isinstance(processes, str):
+        processes = (processes,)
+    return ProcessSet(
+        parse_process_requests(
+            processes, reserved=reserved, blocked=blocked, identity=identity
+        )
+    )
+
+
+def _process_identity(pdgs: Sequence[object], initial_count: int) -> str:
+    """A process by its particles: the incoming and the outgoing PDG codes,
+    in order (the arrow is part of it)."""
+
+    codes = [str(int(cast(int, pdg))) for pdg in pdgs]
+    return " ".join(codes[:initial_count]) + " > " + " ".join(codes[initial_count:])
+
+
+def _appended_process_names(destination: Path) -> dict[str, str]:
+    """``public id -> process identity`` (``_process_identity``) of the
+    artifact an append extends: its stored processes and the process-group
+    members it serves through them (empty when there is none or it cannot
+    be read: the writer then reports it)."""
+
+    from pyamplicol.artifacts.manifest import load_manifest
+    from pyamplicol.artifacts.process_groups import read_process_groups
+
+    try:
+        manifest = load_manifest(destination)
+        groups = read_process_groups(destination)
+    except Exception:  # the writer reports an unreadable artifact
+        return {}
+    names = {
+        str(record["id"]): _process_identity(
+            cast(Sequence[object], record.get("external_pdgs", ())),
+            len(str(record.get("expression", "")).partition(">")[0].split()),
+        )
+        for record in manifest.processes
+    }
+    for representative, group in (groups.groups if groups else {}).items():
+        for member in group.members:
+            if not member.generated and member.process_id != representative:
+                names.setdefault(
+                    member.process_id,
+                    _process_identity(member.pdgs, member.initial_count),
+                )
+    return names
+
+
+def _appended_process_identity(destination: Path) -> Callable[[str], str]:
+    """The identity of the process an expression names, by the particles
+    of the appended artifact's own model (any accepted spelling: letter
+    case, the model's names), as ``_appended_process_names`` gives the
+    artifact's; an expression it cannot resolve (a multiparticle label) is
+    its own text, which no identity equals."""
+
+    from pyamplicol.models.loading import load_compiled_model
+    from pyamplicol.processes.model import ModelParticleCatalog
+
+    try:
+        model = load_compiled_model(destination / "model" / "compiled-model.json")
+        catalog = ModelParticleCatalog(
+            model.ir.name, model.ir.particles, model.ir.parameters
+        )
+    except Exception:  # the writer reports an unreadable artifact
+        catalog = None
+
+    def identity(expression: str) -> str:
+        initial, arrow, final = expression.partition(">")
+        if catalog is None or not arrow or ">" in final:
+            return expression
+        try:
+            pdgs = [
+                catalog.resolve(token).pdg_code
+                for token in (*initial.split(), *final.split())
+            ]
+        except Exception:  # not one concrete process
+            return expression
+        return _process_identity(pdgs, len(initial.split()))
+
+    return identity
+
+
+def _appended_alias_names(destination: Path) -> tuple[str, ...]:
+    """The process alias IDs of the artifact an append extends (public
+    process IDs no appended process may take)."""
+
+    from pyamplicol.artifacts.manifest import load_manifest
+
+    try:
+        manifest = load_manifest(destination)
+    except Exception:  # the writer reports an unreadable artifact
+        return ()
+    names: list[str] = []
+    for record in manifest.processes:
+        aliases = record.get("aliases", ())
+        if isinstance(aliases, Iterable) and not isinstance(aliases, str | bytes):
+            names.extend(
+                str(alias["id"]) for alias in aliases if isinstance(alias, Mapping)
+            )
+    return tuple(names)
 
 
 def _validate_progress(progress: ProgressSink | None) -> None:
     if progress is not None and not isinstance(progress, ProgressSink):
         raise TypeError("progress must implement ProgressSink.emit(event)")
+
+
+def _checks_record(checks: object) -> dict[str, object] | None:
+    """Stability checks as plain data (``Runtime.inspect()["runtime_options"]``,
+    the SDKs' ``options_json`` form): each rotation by its exact matrix,
+    rows of rational texts."""
+
+    if not isinstance(checks, VirtualStabilityChecks):
+        return None
+    return {
+        "rotations": [
+            [[str(entry) for entry in row] for row in rotation.matrix]
+            for rotation in cast(tuple[Any, ...], checks.rotations)
+        ],
+        "reduction_direction": checks.reduction_direction,
+        "rescaled": checks.rescaled,
+        "cross_backend": checks.cross_backend,
+    }
+
+
+def _validate_threads(value: object) -> int:
+    """A thread count (``Runtime.load(threads=)``): a positive integer."""
+
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("threads must be a positive integer")
+    return value
 
 
 def _validate_precision(precision: int) -> int:
@@ -342,6 +564,24 @@ class Generator:
             self._backend = _get_generator_factory()(self._config, self._progress)
         return self._backend
 
+    @contextlib.contextmanager
+    def _call_settings(self) -> Iterator[Callable[[], None]]:
+        """The settings one call adds to this generator's configuration (an
+        expression's MG5_aMC settings, the model given to ``generate``) hold
+        for that call only: the caller calls the yielded function once they
+        are applied; if they changed the configuration, the configuration
+        and its backend are afterwards the ones the generator had before.
+        A call that adds none keeps what it resolved (its resources and
+        backend), as before."""
+
+        kept = (self._config, self._backend)
+        applied: list[object] = []
+        try:
+            yield lambda: applied.append(self._config)
+        finally:
+            if (applied[0] if applied else self._config) is not kept[0]:
+                self._config, self._backend = kept
+
     def _translate(
         self,
         processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
@@ -377,18 +617,41 @@ class Generator:
         """Resolve concrete processes and coverage without writing an artifact.
         A process string may use MG5_aMC syntax (``"u u~ > d d~ [QCD]"``,
         ``processes.mg5_syntax``): its settings merge into the generator's
-        configuration."""
+        configuration. The known, benign dependency log events of the model
+        preparation it runs are captured as in :meth:`generate`
+        (``_internal.symbolica_log``), so that nothing but the caller's
+        output reaches standard output (``generate --dry-run --json``), and
+        reported once each on the ``pyamplicol.generation`` logger (standard
+        error at the CLI's default level)."""
 
-        processes = self._translate(processes)
-        process_set = _process_set(processes)
-        self._resolve_generation_resources()
-        result = self._implementation().plan(process_set, model=model)
+        import logging
+
+        from pyamplicol._internal.symbolica_log import capture
+
+        with self._call_settings() as applied:
+            processes = self._translate(processes)
+            applied()
+            process_set = _process_set(processes)
+            self._resolve_generation_resources()
+            with capture("plan") as captured:
+                result = self._implementation().plan(process_set, model=model)
+        if captured.where == "plan":
+            # This call owned the capture (an enclosing one reports its own).
+            for warning in captured.warnings():
+                logging.getLogger("pyamplicol.generation").warning(
+                    "dry run: %s x %d (known, benign; %s): %s",
+                    warning.source,  # type: ignore[attr-defined]
+                    warning.count,  # type: ignore[attr-defined]
+                    warning.kind,  # type: ignore[attr-defined]
+                    warning.message,  # type: ignore[attr-defined]
+                )
         if not isinstance(result, GenerationPlan):
             raise GenerationError(
                 "generator backend returned an invalid GenerationPlan"
             )
         return result
 
+    @translates_resource_exhaustion
     def generate(
         self,
         processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
@@ -402,7 +665,7 @@ class Generator:
         A process string may use MG5_aMC syntax, as in :meth:`plan`. The
         known, benign dependency log events of the generation are returned
         in the result's ``warnings`` instead of being printed
-        (``_internal.symbolica_log``, m-lit ux-besteffort)."""
+        (``_internal.symbolica_log``)."""
 
         from dataclasses import replace
 
@@ -438,12 +701,42 @@ class Generator:
     ) -> GenerationResult:
         if mode not in ("error", "append", "replace"):
             raise ValueError("generation mode must be 'error', 'append', or 'replace'")
+        started = time.perf_counter()
+        with self._call_settings() as applied:
+            processes = self._translate(processes)
+            recorded = _with_model_source(self._config, model)
+            if recorded is not self._config:
+                self._config, self._backend = recorded, None
+            applied()
+            return self._generate_translated(
+                processes,
+                output,
+                model=model,
+                mode=mode,
+                correlators=correlators,
+                started=started,
+            )
+
+    def _generate_translated(
+        self,
+        processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
+        output: os.PathLike[str] | str,
+        *,
+        model: ModelSource | _pyamplicol.CompiledModel | None,
+        mode: Literal["error", "append", "replace"],
+        correlators: _pyamplicol.CorrelatorConfig | None,
+        started: float,
+    ) -> GenerationResult:
         from pyamplicol.generation.progress import record_phase
 
-        started = time.perf_counter()
-        processes = self._translate(processes)
-        process_set = _process_set(processes)
         destination = Path(os.fspath(output)).expanduser().resolve(strict=False)
+        appending = mode == "append" and destination.is_dir()
+        process_set = _process_set(
+            processes,
+            reserved=_appended_process_names(destination) if appending else None,
+            blocked=_appended_alias_names(destination) if appending else (),
+            identity=_appended_process_identity(destination) if appending else None,
+        )
         if destination.exists() and not destination.is_dir():
             raise GenerationError(
                 f"artifact destination is not a directory: {destination}"
@@ -509,6 +802,12 @@ class Generator:
 class Runtime:
     """Typed Python facade for one process in a generated Rusticol artifact."""
 
+    # The call options of the runtime options (``Runtime.load(options=)``);
+    # none by default.
+    _call_defaults: Mapping[str, object] = MappingProxyType({})
+    # The load-time rescue policy (``Runtime.load(stability=)``), if any.
+    _load_policy: VirtualRescuePolicy | None = None
+
     def __init__(self, backend: RuntimeBackend) -> None:
         # Python 3.11 runtime Protocol checks invoke properties. Match the
         # static lookup used by newer Python versions, preserving lazy physics.
@@ -528,8 +827,13 @@ class Runtime:
         ):
             raise TypeError("Runtime backend does not implement RuntimeBackend")
         self._backend = backend
+        # The call options a runtime-options TOML gave at load
+        # (``Runtime.load(options=)``: poles, on_failure, stability_checks),
+        # used by every call that names none.
+        self._call_defaults = MappingProxyType({})
 
     @classmethod
+    @translates_resource_exhaustion
     def load(
         cls,
         artifact: os.PathLike[str] | str,
@@ -546,6 +850,9 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
+        threads: int | None = None,
+        options: RuntimeOptionsSource | None = None,
     ) -> Runtime:
         """Load one process by stable ID, alias ID, or exact expression.
 
@@ -564,47 +871,105 @@ class Runtime:
         load-time arithmetic or precision (the levels own the carriers).
         ``reduction`` (``"auto"``, ``"ninjars"`` or ``"tirust"``; v2 virtual
         runtimes) overrides the artifact's generation default of the
-        reduction backend for every call that names none (m-lit Q17);
+        reduction backend for every call that names none;
         ``reduction_target`` (a finite positive number; default 1e-5) is the
         target accuracy of every call that sets none: the relative accuracy
-        of each point's result that TIRust's method-choice acceptance follows
-        (m-lit F3); ``reduction_unchecked`` (a bool; default False) is the
+        of each point's result that TIRust's method-choice acceptance
+        follows; ``reduction_unchecked`` (a bool; default False) is the
         unchecked setting of every call that sets none: True reduces without
         the reduction backends' own acceptance and refusal checks (TIRust's
         gates and method choice as method selection without the acceptance
         pass, plain PV at gate 0 as its last resort; NinjaRS with zero
-        stability thresholds; m-lit lit-unchecked).
+        stability thresholds); ``lane_rescue`` (a bool;
+        default True) is the lane rescue of every call that sets none: True
+        reduces a reduction lane the backend refuses again in a higher
+        carrier (docs/user/one-loop-stability.md, "Lane rescue"), False
+        leaves it to fail its point; ``threads`` (a positive
+        integer; v2 virtual runtimes) is the number of native threads of the
+        load and of every evaluation (default: rayon's rule,
+        ``RAYON_NUM_THREADS`` else every core).
+
+        ``options`` is a runtime-options TOML (a path, a TOML text or a parsed
+        mapping; its ``[evaluation]`` table, a full run card accepted:
+        docs/user/configuration.md, "Runtime options"): its load-time
+        settings apply where the matching keyword is not given, its
+        ``poles``, ``on_failure`` and ``[evaluation.stability_checks]`` to
+        every call that names none (the checks to a call that names no
+        ``stability`` policy either; refused with a load-time ``stability``).
+        Precedence: keyword > options > default.
         """
 
+        calls: dict[str, object] = {}
+        if options is not None:
+            from pyamplicol.config.runtime_options import (
+                CALL_OPTIONS,
+                read_runtime_options,
+            )
+
+            given = read_runtime_options(options)
+            # A keyword given wins over the TOML's value (``given``: Any).
+            if arithmetic is None:
+                arithmetic = given.get("arithmetic")
+            if precision is None:
+                precision = given.get("precision")
+            if reduction is None:
+                reduction = given.get("reduction")
+            if reduction_target is None:
+                reduction_target = given.get("reduction_target")
+            if reduction_unchecked is None:
+                reduction_unchecked = given.get("reduction_unchecked")
+            if lane_rescue is None:
+                lane_rescue = given.get("lane_rescue")
+            if kinematics_improvement is None:
+                kinematics_improvement = given.get("kinematics_improvement")
+            if kinematics_improvement_binary64 is None:
+                kinematics_improvement_binary64 = given.get(
+                    "kinematics_improvement_binary64"
+                )
+            if threads is None:
+                threads = given.get("threads")
+            calls = {name: given[name] for name in CALL_OPTIONS if name in given}
+            card = cast(VirtualStabilityChecks | None, calls.get("stability_checks"))
+            if stability is not None and card is not None and card.enabled:
+                # (A floor weight alone is no check: the policy's levels that
+                # set none take it per call, ``rescue.resolve``.)
+                raise ConfigurationError(
+                    "the runtime options' stability_checks and a load-time "
+                    "stability policy are exclusive"
+                )
         path = Path(os.fspath(artifact)).expanduser().resolve(strict=False)
         parameters = dict(model_parameters) if model_parameters is not None else None
-        options: dict[str, object] = {}
+        loads: dict[str, object] = {}
         if arithmetic is not None:
-            options["arithmetic"] = arithmetic
+            loads["arithmetic"] = arithmetic
         if precision is not None:
-            options["precision"] = _validate_precision(precision)
+            loads["precision"] = _validate_precision(precision)
         if r2_strategy is not None:
-            options["r2_strategy"] = r2_strategy
+            loads["r2_strategy"] = r2_strategy
         if stability is not None:
             if not isinstance(stability, VirtualRescuePolicy):
                 raise TypeError("stability requires a VirtualRescuePolicy")
-            options["stability"] = stability
+            loads["stability"] = stability
         if reduction is not None:
-            options["reduction"] = reduction_request(reduction)
+            loads["reduction"] = reduction_request(reduction)
         if reduction_target is not None:
-            options["reduction_target"] = reduction_target_value(reduction_target)
+            loads["reduction_target"] = reduction_target_value(reduction_target)
         if reduction_unchecked is not None:
-            options["reduction_unchecked"] = reduction_unchecked_value(
+            loads["reduction_unchecked"] = reduction_unchecked_value(
                 reduction_unchecked
             )
-        options.update(
+        if lane_rescue is not None:
+            loads["lane_rescue"] = lane_rescue_value(lane_rescue)
+        if threads is not None:
+            loads["threads"] = _validate_threads(threads)
+        loads.update(
             _kinematics_options(kinematics_improvement, kinematics_improvement_binary64)
         )
         loader = _get_runtime_loader()
-        if options and not _accepts_keyword_arguments(loader, *options):
+        if loads and not _accepts_keyword_arguments(loader, *loads):
             raise CompatibilityError(
                 "runtime loader does not support load-time "
-                + ", ".join(options)
+                + ", ".join(loads)
                 + "; install a loader supporting these options"
             )
         backend = cast(Callable[..., RuntimeBackend], loader)(
@@ -612,9 +977,30 @@ class Runtime:
             process=process,
             model_parameters=parameters,
             mute_warnings=mute_warnings,
-            **options,
+            **loads,
         )
-        return backend if isinstance(backend, cls) else cls(backend)
+        runtime = backend if isinstance(backend, cls) else cls(backend)
+        if calls and not runtime._virtual:
+            # As the tree C API's rusticol_runtime_set_options: a virtual
+            # runtime's option named is refused, at load.
+            raise CompatibilityError(
+                ", ".join(calls) + " are options of virtual runtimes; a tree "
+                "runtime takes kinematics_improvement and "
+                "kinematics_improvement_binary64"
+            )
+        # The call options that differ from a call's own default.
+        runtime._call_defaults = MappingProxyType(
+            {
+                name: value
+                for name, value in calls.items()
+                if not (name == "poles" and value == "all")
+                and not (name == "stability_checks" and value is None)
+            }
+        )
+        # The load-time rescue policy (``_v2_options``: empty per-call checks
+        # keep selecting a plain call under it).
+        runtime._load_policy = stability
+        return runtime
 
     @property
     def physics(self) -> ProcessPhysics:
@@ -681,7 +1067,7 @@ class Runtime:
         Existing injected tree backends may omit this additive capability.
         The loop execution lane always requires virtual result semantics:
         "virtual" (the Born-virtual interference) or "loop-induced"
-        (|A_loop|^2 of a process without a Born, m-lit Q36), both returning
+        (|A_loop|^2 of a process without a Born), both returning
         ``VirtualEvaluation`` results.
         """
         mode = getattr(self._backend, "execution_mode", None)
@@ -698,6 +1084,27 @@ class Runtime:
                 "runtime backend has inconsistent contribution metadata"
             )
         return cast(Literal["tree", "virtual", "loop-induced"], kind)
+
+    def _call_precision(self, precision: int | None, arithmetic: str | None) -> int:
+        """The decimal digits of one call: ``precision`` when given (never
+        overridden), else the runtime's default; on a virtual runtime an
+        explicit ``arithmetic="arbitrary"`` without digits that the load did
+        not set (its load-time arithmetic is not arbitrary precision) takes
+        the default arbitrary-precision digits (500, ``loops.v2.reduction.
+        default_arbitrary_digits``, USER 2026-11-18), as ``Runtime.load(...,
+        arithmetic="arbitrary")`` does. A tree runtime keeps its default."""
+
+        if precision is not None:
+            return _validate_precision(precision)
+        if (
+            self._virtual
+            and arithmetic == "arbitrary"
+            and getattr(self._backend, "default_arithmetic", None) != "arbitrary"
+        ):
+            from pyamplicol.loops.v2.reduction import default_arbitrary_digits
+
+            return default_arbitrary_digits()
+        return _validate_precision(getattr(self._backend, "default_precision", 16))
 
     @property
     def _virtual(self) -> bool:
@@ -722,7 +1129,22 @@ class Runtime:
         result = operation()
         if not isinstance(result, Mapping):
             raise EvaluationError("runtime backend returned invalid runtime inspection")
-        return dict(result)
+        found = dict(result)
+        if isinstance(found.get("runtime_options"), Mapping):
+            # The call options of the runtime options (``Runtime.load(
+            # options=)``): what a call that names none uses.
+            calls = self._call_defaults
+            found["runtime_options"] = {
+                **found["runtime_options"],
+                "poles": str(
+                    getattr(calls.get("poles"), "value", None)
+                    or calls.get("poles")
+                    or "all"
+                ),
+                "on_failure": calls.get("on_failure") or "best-effort",
+                "stability_checks": _checks_record(calls.get("stability_checks")),
+            }
+        return found
 
     def export_recurrence(
         self,
@@ -820,6 +1242,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
     ) -> tuple[complex | Decimal, ...] | VirtualEvaluation:
         """Return tree values or a typed Born-loop interference result.
 
@@ -841,16 +1264,21 @@ class Runtime:
         conservation and on-shell externals in its carrier
         (``kinematics_improvement``, default MadLoop's ``"z-shift"``;
         ``kinematics_improvement_binary64`` for binary64 evaluations, default
-        off; docs/user/configuration.md, "Kinematics improvement of the
-        input points") and records it (virtuals per lane, trees in the
+        off; docs/user/one-loop-stability.md, "Kinematics improvement")
+        and records it (virtuals per lane, trees in the
         warnings channel, ``take_warnings``). ``stability`` (a
         ``VirtualRescuePolicy``) runs the built-in stability rescue of a v2
         virtual runtime for this call, replacing a load-time default policy;
         with neither policy there are no hidden precision retries
-        (docs/user/python-api.md, "Stability rescue").
-        ``on_failure="return"`` retains numerical failures as ``None`` at their
-        original point positions, with typed diagnostics; the default raises.
-        Invalid inputs and unsupported capabilities still raise.
+        (docs/user/one-loop-stability.md, "Rescue policy").
+        ``on_failure`` (virtual runtimes) acts on the points no configured
+        alternative accepts: ``"best-effort"`` (the default) returns each with
+        the unchecked reduction's value, its refusal and an uncertainty,
+        status ``"best-effort"``; ``"return"`` keeps them as ``None`` at their
+        original point positions, with typed diagnostics; ``"raise"`` raises
+        ``EvaluationError`` at the first one (a tree runtime accepts only
+        ``"raise"``). Invalid inputs and unsupported capabilities still
+        raise.
 
         Virtual runtimes of the v2 engine also accept ``poles`` (a
         :class:`PoleSelection`: ``"all"``, the default; ``"none"``, which
@@ -864,7 +1292,7 @@ class Runtime:
         takes TIRust for a loop-induced and NinjaRS for a Born-interfered
         process, falling back to NinjaRS with the reason recorded where TIRust
         cannot serve the call; on TIRust a point it refuses or fails is
-        evaluated again on NinjaRS (the per-point fallback, m-lit F3); an
+        evaluated again on NinjaRS (the per-point fallback); an
         explicit backend has no fallback, and one that cannot serve the call
         is refused. ``reduction_target`` (default: the runtime's, else 1e-5)
         is the call's target accuracy, the relative accuracy of each point's
@@ -879,7 +1307,11 @@ class Runtime:
         checks stay their own settings. The requested and effective backends,
         the reason, the fallback, the target and the unchecked setting are
         in every lane diagnostic (``VirtualLaneDiagnostic.reduction``; a point
-        the fallback served records its own).
+        the fallback served records its own). ``lane_rescue`` (default: the
+        runtime's, else True) is the call's lane rescue: a reduction lane the
+        backend refuses is reduced again in a higher carrier, in the checked
+        and the unchecked mode (``VirtualLaneDiagnostic.lane_rescue`` records
+        it); False leaves it to fail its point.
         """
 
         helicity_ids = _selector_ids(
@@ -908,11 +1340,7 @@ class Runtime:
             raise ValueError(
                 "color_flows and color_flow_by_point are mutually exclusive"
             )
-        precision = _validate_precision(
-            getattr(self._backend, "default_precision", 16)
-            if precision is None
-            else precision
-        )
+        precision = self._call_precision(precision, arithmetic)
         contribution = self.contribution_kind
         options = self._evaluation_options(
             arithmetic, mu_r2, r2_strategy, stability, on_failure
@@ -924,6 +1352,9 @@ class Runtime:
                 reduction,
                 reduction_target,
                 reduction_unchecked,
+                lane_rescue,
+                rescue=stability is not None,
+                rescuable=True,
             )
         )
         options.update(
@@ -990,6 +1421,8 @@ class Runtime:
     ) -> dict[str, object]:
         """Forward explicit options without changing old backend call signatures."""
         options: dict[str, object] = {}
+        if on_failure is None:
+            on_failure = cast(Any, self._call_defaults.get("on_failure"))
         if on_failure is not None:
             # None: the virtual runtime's default ("best-effort", m-lit
             # ux-besteffort); a tree runtime has no per-point failure policy.
@@ -1031,10 +1464,47 @@ class Runtime:
         reduction: ReductionBackend | str | None = None,
         reduction_target: float | None = None,
         reduction_unchecked: bool | None = None,
+        lane_rescue: bool | None = None,
+        *,
+        rescue: bool = False,
+        rescuable: bool = False,
     ) -> dict[str, object]:
         """Pole-selection, stability-check, reduction-backend, target
-        accuracy and unchecked-reduction options, forwarded only when set."""
+        accuracy, unchecked-reduction and lane-rescue options, forwarded only
+        when set. A pole selection or stability checks the call does not
+        name are the runtime options' (``Runtime.load(options=)``), the
+        checks only for a call naming no stability policy (``rescue``). The
+        floor weight is one setting with one precedence, resolved here and
+        in ``rescue.resolve`` per call: a rescue level's own weight, else the
+        call's checks', else the runtime options', else the process's default
+        (``stability.default_floor_weight``); a layer that names no weight
+        keeps the one below it."""
         options: dict[str, object] = {}
+        if poles is None:
+            poles = cast(Any, self._call_defaults.get("poles"))
+        if checks is not None and not isinstance(checks, VirtualStabilityChecks):
+            raise TypeError("stability_checks requires VirtualStabilityChecks")
+        card = cast(Any, self._call_defaults.get("stability_checks"))
+        weight = None if card is None else card.floor_weight
+        if checks is None and not rescue:
+            checks = card
+        elif checks is None and weight is not None:
+            # A rescue call: the policy owns the checks, the runtime options
+            # still give its levels their weight (``rescue.rescue_policy``).
+            checks = VirtualStabilityChecks(floor_weight=weight)
+        elif checks is not None and checks.floor_weight is None and weight is not None:
+            if checks.enabled:
+                checks = replace(checks, floor_weight=weight)
+            elif not rescue:
+                # Empty checks (no check, no weight) keep their meaning, a
+                # plain call that runs no rescue policy (as before the
+                # weight existed): the runtime options' weight goes along
+                # separately, for the estimates the call still forms (its
+                # best-effort pass), after the policy is decided.
+                if rescuable and self._load_policy is not None:
+                    options["inherited_floor_weight"] = weight
+                else:
+                    checks = replace(checks, floor_weight=weight)
         if poles is not None:
             options["poles"] = pole_selection(poles)
         if checks is not None:
@@ -1049,10 +1519,12 @@ class Runtime:
             options["reduction_unchecked"] = reduction_unchecked_value(
                 reduction_unchecked
             )
+        if lane_rescue is not None:
+            options["lane_rescue"] = lane_rescue_value(lane_rescue)
         if options and not self._virtual:
             raise CompatibilityError(
-                "poles, stability_checks, reduction_target, reduction_unchecked "
-                "and reduction are virtual options"
+                "poles, stability_checks, reduction_target, reduction_unchecked, "
+                "lane_rescue and reduction are virtual options"
             )
         return options
 
@@ -1167,6 +1639,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
     ) -> tuple[complex | Decimal, ...] | VirtualEvaluation:
         return self.evaluate(
             momenta,
@@ -1185,6 +1658,7 @@ class Runtime:
             reduction_unchecked=reduction_unchecked,
             kinematics_improvement=kinematics_improvement,
             kinematics_improvement_binary64=kinematics_improvement_binary64,
+            lane_rescue=lane_rescue,
         )
 
     @_collector.paused
@@ -1207,6 +1681,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
         color_resolution: Literal["contracted", "amplitude-basis"] | None = None,
     ) -> ResolvedEvaluation | ResolvedVirtualEvaluation:
         """Return physical values resolved by helicity and color component.
@@ -1229,11 +1704,7 @@ class Runtime:
         helicity's value); other runtimes refuse it.
         """
 
-        precision = _validate_precision(
-            getattr(self._backend, "default_precision", 16)
-            if precision is None
-            else precision
-        )
+        precision = self._call_precision(precision, arithmetic)
         contribution = self.contribution_kind
         options = self._evaluation_options(
             arithmetic, mu_r2, r2_strategy, stability, on_failure
@@ -1245,6 +1716,8 @@ class Runtime:
                 reduction,
                 reduction_target,
                 reduction_unchecked,
+                lane_rescue,
+                rescue=stability is not None,
             )
         )
         options.update(
@@ -1303,6 +1776,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
         color_resolution: Literal["contracted", "amplitude-basis"] | None = None,
     ) -> ResolvedEvaluation | ResolvedVirtualEvaluation:
         return self.evaluate_resolved(
@@ -1323,6 +1797,7 @@ class Runtime:
             kinematics_improvement=kinematics_improvement,
             kinematics_improvement_binary64=kinematics_improvement_binary64,
             color_resolution=color_resolution,
+            lane_rescue=lane_rescue,
         )
 
     @_collector.paused
@@ -1386,11 +1861,7 @@ class Runtime:
             raise CompatibilityError(
                 "runtime backend does not support squared coupling-order partials"
             )
-        precision = _validate_precision(
-            getattr(self._backend, "default_precision", 16)
-            if precision is None
-            else precision
-        )
+        precision = self._call_precision(precision, None)
         result = operation(
             momenta,
             helicities=_selector_ids(
@@ -1605,6 +2076,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
     ) -> tuple[_pyamplicol.CorrelatedValue, ...] | VirtualEvaluation:
         """Evaluate a generation-time colour ID with the current spin vectors.
 
@@ -1634,6 +2106,8 @@ class Runtime:
                 reduction,
                 reduction_target,
                 reduction_unchecked,
+                lane_rescue,
+                rescue=stability is not None,
             )
         )
         options.update(
@@ -1650,11 +2124,7 @@ class Runtime:
                 helicities=_selector_ids(
                     helicities, expected_type=HelicityConfiguration, name="helicity"
                 ),
-                precision=_validate_precision(
-                    getattr(self._backend, "default_precision", 16)
-                    if precision is None
-                    else precision
-                ),
+                precision=self._call_precision(precision, arithmetic),
                 **options,
             )
             if not isinstance(value, VirtualEvaluation) or not value.correlated:
@@ -1753,6 +2223,7 @@ class Runtime:
         reduction_unchecked: bool | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        lane_rescue: bool | None = None,
     ) -> (
         dict[str, tuple[_pyamplicol.CorrelatedValue, ...]]
         | dict[str, VirtualEvaluation]
@@ -1784,6 +2255,8 @@ class Runtime:
                 reduction,
                 reduction_target,
                 reduction_unchecked,
+                lane_rescue,
+                rescue=stability is not None,
             )
         )
         options.update(
@@ -1800,11 +2273,7 @@ class Runtime:
                 helicities=_selector_ids(
                     helicities, expected_type=HelicityConfiguration, name="helicity"
                 ),
-                precision=_validate_precision(
-                    getattr(self._backend, "default_precision", 16)
-                    if precision is None
-                    else precision
-                ),
+                precision=self._call_precision(precision, arithmetic),
                 **options,
             )
             if (
@@ -1928,7 +2397,7 @@ class Runtime:
     def take_warnings(self) -> tuple[str, ...]:
         """Consume a tree runtime's pending warnings: the native runtime's
         not yet emitted ones and the kinematics improvement's record of the
-        most recent improved call (m-lit lit-psimprove: a summary line, e.g.
+        most recent improved call (a summary line, e.g.
         ``"kinematics-improvement: arbitrary at precision 32 (z-shift):
         z-shift 4"``, and every typed warning, which is also issued as a
         Python warning), the lines the C ABI's
@@ -1995,8 +2464,15 @@ class BenchmarkRunner:
         per-stage split of the timed calls (trees, dressing, scatter,
         reduction, rest) from the native executor's own stage report."""
 
-        from pyamplicol.benchmarking import is_virtual_target, profile_virtual
+        from pyamplicol.benchmarking import (
+            is_virtual_target,
+            profile_virtual,
+            require_artifact_parameters,
+        )
 
+        # Model parameters are not applied by a profile: refused, never
+        # silently ignored (the CLI's check, here for every caller).
+        require_artifact_parameters(self._config)
         if is_virtual_target(target):
             return profile_virtual(
                 target,
@@ -2036,6 +2512,7 @@ def generate(
 load = Runtime.load
 
 
+@reserving
 def check(
     target: os.PathLike[str] | str | RunConfig | ConfigResolution,
     *,
@@ -2047,10 +2524,15 @@ def check(
     progress: ProgressSink | None = None,
     sqrt_s: float | None = None,
     arbitrary_digits: int | None = None,
+    tolerance: float | None = None,
+    cuts: PhaseSpaceCuts | None = None,
+    kinematics_improvement: str | None = None,
+    kinematics_improvement_binary64: bool | None = None,
+    reduction_target: float | None = None,
 ) -> CheckReport:
     """:func:`_check`, the known, benign dependency log events it triggers
     returned in the report's ``warnings`` instead of being printed
-    (``_internal.symbolica_log``, m-lit ux-besteffort)."""
+    (``_internal.symbolica_log``)."""
 
     from dataclasses import replace
 
@@ -2067,6 +2549,11 @@ def check(
             progress=progress,
             sqrt_s=sqrt_s,
             arbitrary_digits=arbitrary_digits,
+            tolerance=tolerance,
+            cuts=cuts,
+            kinematics_improvement=kinematics_improvement,
+            kinematics_improvement_binary64=kinematics_improvement_binary64,
+            reduction_target=reduction_target,
         )
     found = captured.warnings()
     return replace(report, warnings=report.warnings + found) if found else report
@@ -2083,6 +2570,11 @@ def _check(
     progress: ProgressSink | None = None,
     sqrt_s: float | None = None,
     arbitrary_digits: int | None = None,
+    tolerance: float | None = None,
+    cuts: PhaseSpaceCuts | None = None,
+    kinematics_improvement: str | None = None,
+    kinematics_improvement_binary64: bool | None = None,
+    reduction_target: float | None = None,
 ) -> CheckReport:
     """The pole and Ward checks of a one-loop request (``pyamplicol check``):
     ``target`` is a run card (its generation request), a resolved run
@@ -2098,13 +2590,18 @@ def _check(
     ``generation.validation.seed``): Born-interfered poles against Catani's
     operator and Ward identities, loop-induced finiteness and Ward probes,
     Goldstone-equivalence probes where they apply (``loops.v2.checks``).
-    ``precision`` "auto" runs binary64 first, double-double only where
-    binary64 fails, is refused or is out of scope, and arbitrary precision
-    only for a row double-double leaves undecided (its residual above the
-    criterion while within ten times its own estimate), at the digit count
-    derived from the shortfall or ``arbitrary_digits`` (None takes
-    ``check.arbitrary_digits``; it needs "auto"); a row still undecided
-    there fails the check ("undecided", exit code 1). ``model`` replaces the
+    Every row passes iff its residue R < K S, S the row's own scale
+    (``loops.v2.checks.threshold``; a tolerance, not a certificate), K =
+    ``tolerance`` (None takes ``check.tolerance``; both None: the run's
+    requested relative accuracy, ``reduction_target`` or
+    ``evaluation.reduction_target``, else the native policy's default
+    target); a row whose R or S cannot be computed is inconclusive (exit
+    code 4, never a pass). ``precision`` "auto" runs binary64 first,
+    double-double only for a row binary64 does not pass, and arbitrary
+    precision only for a row double-double does not pass, at
+    ``arbitrary_digits`` digits (None takes ``check.arbitrary_digits``;
+    both None: twice double-double's; it needs "auto"); the verdict is the
+    first passing carrier's, else the last one's. ``model`` replaces the
     configuration's model source (a ``ModelSource``, or a source as
     ``model.source`` takes it, with the configuration's restriction; None
     takes the configuration's ``check.model``, if set): e.g. an artifact
@@ -2112,10 +2609,18 @@ def _check(
     directory's name. ``sqrt_s`` sets the centre-of-mass energy of a
     scattering's points (None takes ``check.sqrt_s``; both None: the
     generation's validation convention, sqrt(s) = max(1000, final threshold
-    + 100) for massless beams).
+    + 100) for massless beams). ``cuts`` (``generation.phase_space_cuts.
+    PhaseSpaceCuts``) rejects the points outside them: each of its values
+    replaces its own one of ``evaluation.phase_space`` (an artifact's: the
+    recorded ones), None keeps that one and 0 switches that cut off.
+    ``kinematics_improvement``, ``kinematics_improvement_binary64`` and
+    ``reduction_target`` are ``Runtime.evaluate``'s (None takes
+    ``evaluation``'s; the target drives TIRust's acceptance and NinjaRS's
+    cancellation rescue, not the check's own pass criteria).
     ``source`` is the run card a configuration ``target`` was read from
     (the report names it). Returns a ``CheckReport`` whose ``exit_code`` is 0 iff every
-    process passed."""
+    process passed (1: a failure; 4: an inconclusive process, none failed;
+    3: nothing checked)."""
 
     import time
 
@@ -2162,9 +2667,10 @@ def _check(
     else:
         if not run.process.entries:
             raise GenerationError("check requires the process entries of a request")
-        requests = tuple(
-            ProcessRequest.parse(entry.expression, name=entry.name)
-            for entry in run.process.entries
+        from pyamplicol.api.requests import parse_process_requests
+
+        requests = parse_process_requests(
+            (entry.expression, entry.name) for entry in run.process.entries
         )
     count = run.check.points if points is None else int(points)
     if count < 1:
@@ -2195,7 +2701,15 @@ def _check(
                 "check.arbitrary_digits sets the arbitrary-precision rung of the "
                 f"auto ladder; precision {str(carrier)!r} runs its carrier alone"
             )
+    if tolerance is None:
+        tolerance = run.check.tolerance
+    elif isinstance(tolerance, bool) or not (
+        isinstance(tolerance, (int, float)) and 0 < tolerance < math.inf
+    ):
+        raise ValueError("check tolerance must be a finite positive number")
     energy = run.check.sqrt_s if sqrt_s is None else float(sqrt_s)
+    recorded = run.evaluation.phase_space.cuts
+    cuts = recorded if cuts is None else cuts.over(recorded)
     if model is None:
         model = run.check.model
     if model is None:
@@ -2240,6 +2754,11 @@ def _check(
                     stored=stored,
                     sqrt_s=energy,
                     arbitrary_digits=digits,
+                    tolerance=tolerance,
+                    cuts=cuts,
+                    kinematics_improvement=kinematics_improvement,
+                    kinematics_improvement_binary64=kinematics_improvement_binary64,
+                    reduction_target=reduction_target,
                 )
         except CheckInterrupted as error:
             checked = list(error.partial)
@@ -2259,7 +2778,27 @@ def _check(
         "complex-mass scheme",
         round(time.perf_counter() - started, 3),
         interrupted=interrupted,
+        tolerance=_check_tolerance(tolerance, reduction_target, run),
     )
+
+
+def _check_tolerance(tolerance: Any, reduction_target: Any, run: Any) -> float:
+    """The K a check judged with (``loops.v2.checks.tolerance``): the given
+    tolerance, else the requested relative accuracy, else the default
+    target."""
+
+    if tolerance is not None:
+        return float(tolerance)
+    target = (
+        reduction_target
+        if reduction_target is not None
+        else run.evaluation.reduction_target
+    )
+    if target is not None:
+        return float(target)
+    from pyamplicol.loops.v2.reduction import default_target
+
+    return default_target()
 
 
 class _CheckProgress:
@@ -2385,6 +2924,23 @@ def benchmark(
     return BenchmarkRunner(config=config, progress=progress).run(target, points=points)
 
 
+def reserve_symbols() -> None:
+    """Reserve pyAmpliCol's aligned Symbolica symbol blocks in this process
+    now (the scalar predicates and the first block of each canonical symbol
+    pool), as its first generation, check, model compile or stored-state
+    load otherwise does. Once per process: about 2.4 s and 340 MB, which any
+    loop generation, check or UFO compile spends anyway; later calls return
+    at once. Call it first in a process that also loads stored Symbolica
+    states or expressions with Symbolica directly: one loaded before the
+    reservation can hold those names at other ids, and the reservation then
+    raises ``SymbolTableError``. A binary64 runtime, tree generation and
+    planning never need it."""
+
+    from pyamplicol._internal.physics.reservation import reserve
+
+    reserve()
+
+
 __all__ = [
     "BenchmarkRunner",
     "Generator",
@@ -2394,4 +2950,5 @@ __all__ = [
     "generate",
     "install_backend_factories",
     "load",
+    "reserve_symbols",
 ]

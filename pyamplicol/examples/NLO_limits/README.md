@@ -110,7 +110,7 @@ remainder is integrable with the unresolved phase-space measure.
 
 The formulae follow [Catani--Seymour, equations 5.3--5.6](https://arxiv.org/pdf/hep-ph/9605323)
 and [Catani--Grazzini, equations 7, 12 and 87--89](https://arxiv.org/pdf/hep-ph/9908523).
-See also [the correlation conventions](../../docs/correlator-conventions.md).
+See also [the correlation conventions](../../docs/reference/correlation-conventions.md).
 
 ## Arithmetic and plotted quantity
 

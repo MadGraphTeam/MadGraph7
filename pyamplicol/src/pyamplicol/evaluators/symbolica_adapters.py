@@ -18,6 +18,8 @@ from typing import Any
 
 import numpy as np
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.types import NativeEvaluationError
 from .._internal.versions import (
     SYMBOLICA_ASM_RUNTIME_CAPABILITY,
@@ -120,7 +122,7 @@ class _JITSymbolicaEvaluatorAdapter:
         manifest: dict[str, Any],
         artifact_dir: Path,
     ) -> _JITSymbolicaEvaluatorAdapter:
-        from symbolica import Evaluator
+        from .._internal.physics.reservation import load_state
 
         instance = cls.__new__(cls)
         instance.input_len = int(manifest["input_len"])
@@ -138,7 +140,7 @@ class _JITSymbolicaEvaluatorAdapter:
             str(manifest["evaluator_state_path"]),
             artifact_dir,
         )
-        instance._source_evaluator = Evaluator.load(
+        instance._source_evaluator = load_state(
             instance.evaluator_state_path.read_bytes()
         )
         instance._progress_callback = None
@@ -279,6 +281,8 @@ class _JITSymbolicaEvaluatorAdapter:
         try:
             exported = instructions()
             program_repr = _symbolica_instruction_program_repr(exported)
+        except SymbolTableError:
+            raise
         except Exception as error:
             raise NativeEvaluationError(
                 "Symbolica could not export structured evaluator instructions "
@@ -294,6 +298,8 @@ class _JITSymbolicaEvaluatorAdapter:
             verify_native_module(rusticol)
         except NativePlatformError:
             raise  # names the glibc this platform lacks: reinstalling cannot help
+        except SymbolTableError:
+            raise
         except Exception as error:
             raise NativeEvaluationError(
                 "the Rusticol extension required to compile a direct-arena "
@@ -317,6 +323,8 @@ class _JITSymbolicaEvaluatorAdapter:
                 optimization_level,
                 bool(self.settings.get("jit_compress", False)),
             )
+        except SymbolTableError:
+            raise
         except Exception as error:
             raise NativeEvaluationError(
                 "SymJIT could not compile the structured evaluator instructions "
@@ -360,6 +368,8 @@ class _JITSymbolicaEvaluatorAdapter:
             )
         try:
             application = exporter(complex=True)
+        except SymbolTableError:
+            raise
         except Exception as error:
             raise NativeEvaluationError(
                 "Symbolica could not export a self-contained SymJIT f64 application; "

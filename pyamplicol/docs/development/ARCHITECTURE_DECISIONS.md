@@ -1,7 +1,7 @@
 ---
-title: "Architecture Decisions"
+title: "Architecture decisions"
 nav_order: 3
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Architecture Decisions
@@ -58,45 +58,51 @@ Goldstones, and auxiliary/non-propagating records. The complete legacy alias
 table belongs only to the built-in compatibility model.
 
 Schema-v3 artifacts are transactionally written executable inputs. Their
-manifest verifies payload paths, digests, producer/runtime ABI, target, and
-required capabilities. These checks detect accidental mutation; trust in the
+manifest verifies payload paths, digests, producer/runtime ABI, the runtime
+physics version, target, and required capabilities. An artifact of another build
+is refused and regenerated, never converted. These checks detect accidental mutation; trust in the
 artifact producer remains an external user decision.
 
 The optimized total and resolved evaluation are two views of one runtime plan.
-Resolved LC output retains physical color flows; NLC/full currently expose one
-contracted SU(3) color component per helicity.
+Resolved LC output retains physical color flows; NLC/full expose one contracted
+SU(3) color component per helicity, and a strict or graded artifact one per
+helicity and power of `N_c`.
 
 ## Runtime And APIs
 
 Rusticol core is Python-independent. Boundary crates expose one PyO3 extension
-and C ABI v1. The wheel owns a header-only C++17 wrapper, Fortran 2008 module
-source, static C ABI archive, and target link metadata.
+and C ABI v1. The wheel owns the C headers, header-only C++17 wrappers, Fortran
+module sources (2008 for trees, 2018 for one loop), the Rust wrapper source, the
+static C ABI archive, and target link metadata.
 
-Generation emits one root API bundle with Python, dependency-free Rust 2021,
-C++17, and Fortran 2008 drivers. All drivers support concrete-process
+Tree generation emits one root API bundle with Python, C11, C++17, Fortran 2008,
+and dependency-free Rust 2021 drivers. All drivers support concrete-process
 selection, JSON and direct model-parameter updates, resolved evaluation, and
-explicit total comparison. Python supports precision-controlled evaluation;
-native APIs expose f64 only.
+explicit total comparison; the native ones are f64 only, and Python supports
+precision-controlled evaluation. One-loop artifacts carry no driver bundle: the
+SDK's virtual interface evaluates them in binary64, double-double, and arbitrary
+precision.
 
 Runtime parameter batches are atomic. Mutable handles are not concurrently
 reentrant; independent handles may run concurrently.
 
 ## Symbolica Boundary
 
-Symbolica is imported lazily for model compilation, generation, and Python
-precision paths that require it. Effective license state comes from
+Symbolica is a required dependency: importing the package imports it and registers
+pyAmpliCol's package key. Model compilation, generation, and the Python precision
+paths compute with it. Effective license state comes from
 `symbolica.is_licensed()`.
 
 The default JIT artifact embeds a direct SymJIT f64 application. Rusticol loads
 that capability without importing Symbolica or requiring a Symbolica license.
-ASM/C++ artifacts and Python precision paths advertise their retained Symbolica
-runtime requirement explicitly.
+Compatible ASM/C++ artifacts run their native libraries the same way at f64. Python
+precision paths advertise their retained Symbolica runtime requirement explicitly.
 
 ## Build And Release
 
 The PEP 517 backend and pinned Maturin build the Python extension and static SDK
-from one locked Rust workspace. `dependencies/release-lock.toml` describes exact
-published release inputs; contributor state is source-checkout-only and cannot
+from one locked Rust workspace. `dependencies/release-lock.toml` describes the
+exact release inputs; contributor state is source-checkout-only and cannot
 enter release package files.
 
 Release validation uses standard package metadata, wheel `RECORD`, model and
@@ -112,9 +118,8 @@ pinned checkout by developer tooling, is never imported by the installed
 package, and is excluded from release package files. It provides a separately
 implemented legacy parity authority and performance baseline. Because it shares
 validation lineage and known defects with the current implementation, agreement
-does not establish independent physics correctness. Future full-colour,
-arbitrary-precision comparisons with MadGraph are required; agreement among
-APIs that share Rusticol validates the ABI only.
+does not establish independent physics correctness; the comparisons with MadGraph
+and with the one-loop providers do that. Agreement among APIs that share Rusticol validates the ABI only.
 
 ## Supported Platforms
 

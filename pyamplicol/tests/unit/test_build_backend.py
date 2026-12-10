@@ -457,6 +457,7 @@ def test_candidate_bootstrap_wheel_strips_stale_generated_assets(
     package = overlay / "src/pyamplicol"
     build_info_path = package / "_build_info.json"
     build_info_path.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
     build_info_path.write_text(
         json.dumps(
             {
@@ -570,6 +571,7 @@ def test_ordinary_wheel_build_rejects_prepared_model_digest_drift(
     monkeypatch.delenv("PYAMPLICOL_PREPARED_MODEL_BOOTSTRAP", raising=False)
     overlay = tmp_path / "overlay"
     overlay.mkdir()
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
     target = tmp_path / "target"
     target.mkdir()
 
@@ -697,10 +699,11 @@ def test_candidate_overlay_is_versioned_without_mutating_source(
     temporary_directory = tmp_path / "overlay-temporary"
     temporary_directory.mkdir()
     cargo_target_directory = tmp_path / "shared-cargo-target"
-    base_version = backend.canonical_package_version(ROOT)
+    base_version = backend._cargo_workspace_version(ROOT)
     native_digest = backend._native_build_inputs_digest(ROOT)
     candidate_fingerprint = native_digest[:12]
     candidate_version = f"{base_version}-dev.0+candidate.{candidate_fingerprint}"
+    python_candidate = f"{backend.canonical_package_version(ROOT)}.dev0+candidate.{candidate_fingerprint}"
     with backend._overlay(
         "candidate",
         temporary_directory=temporary_directory,
@@ -715,6 +718,7 @@ def test_candidate_overlay_is_versioned_without_mutating_source(
         )
         candidate_version_line = f'version = "{candidate_version}"'
         assert candidate_version_line in cargo
+        assert backend.python_package_version(overlay) == python_candidate
         # Every crate inheriting the workspace version, the key crate
         # ``pyamplicol`` included (maturin builds with ``--locked``).
         inheriting = backend._workspace_version_crates(overlay)
@@ -756,7 +760,7 @@ def test_candidate_overlay_is_versioned_without_mutating_source(
         assert build_info["selftest_fixture_bootstrap"] is False
         assert build_info["candidate_fingerprint"] == candidate_fingerprint
         assert build_info["native_build_inputs_sha256"] == native_digest
-        assert build_info["version"] == candidate_version.replace("-dev.", ".dev")
+        assert build_info["version"] == python_candidate
         assert build_info["source_checkout"] == str(ROOT.resolve())
         assert build_info["source_revision"] == "a" * 40
         target = "aarch64-apple-darwin"
@@ -1633,6 +1637,7 @@ def test_retained_pep517_hooks_use_gate_overlay_and_clean_environment(
     monkeypatch.setenv("PYAMPLICOL_BUILD_MODE", "release")
     overlay = tmp_path / "overlay"
     overlay.mkdir()
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
     target = tmp_path / "cargo-target"
     gates: list[str] = []
     sdk_stages: list[Path] = []
@@ -1868,6 +1873,50 @@ def test_python_extension_rebuilds_and_refreshes_embedded_sdk() -> None:
 
     assert "PYAMPLICOL_NATIVE_BUILD_INPUTS_SHA256" in build_script
     assert "remove_dir_all(&sdk_output)" in build_script
+    # SDK files outside the native inputs (headers, archive form) change
+    # neither environment variable: every staged directory and file reruns it.
+    assert build_script.count('println!("cargo:rerun-if-changed={}"') == 2, build_script
+
+
+def test_sdk_staging_rewrites_only_changed_files(tmp_path: Path) -> None:
+    """The extension's build script reruns on newer staged files; an unchanged
+    restaging keeps every modification time, a changed one moves only what
+    changed, and nothing stale is left behind."""
+
+    def fresh(files: dict[str, bytes]) -> Path:
+        path = tmp_path / "_sdk.next"
+        for name, data in files.items():
+            (path / name).parent.mkdir(parents=True, exist_ok=True)
+            (path / name).write_bytes(data)
+        return path
+
+    staging = tmp_path / "_sdk"
+    first = {"include/a.h": b"a", "include/b.h": b"b", "lib/x.a": b"x"}
+    sdk._update_staging(fresh(first), staging)
+    old = 1_000_000_000_000_000_000
+    for path in staging.rglob("*"):
+        os.utime(path, ns=(old, old))
+
+    sdk._update_staging(fresh(first), staging)
+    assert not (tmp_path / "_sdk.next").exists()
+    assert {p.relative_to(staging).as_posix() for p in staging.rglob("*")} == {
+        "include",
+        "include/a.h",
+        "include/b.h",
+        "lib",
+        "lib/x.a",
+    }
+    assert all(p.stat().st_mtime_ns == old for p in staging.rglob("*"))
+
+    sdk._update_staging(
+        fresh({"include/a.h": b"a", "include/b.h": b"B", "lib/x.a.xz": b"y"}),
+        staging,
+    )
+    assert (staging / "include/b.h").read_bytes() == b"B"
+    assert (staging / "include/b.h").stat().st_mtime_ns > old
+    assert (staging / "include/a.h").stat().st_mtime_ns == old
+    assert not (staging / "lib/x.a").exists()
+    assert (staging / "lib/x.a.xz").read_bytes() == b"y"
 
 
 def test_candidate_lock_follows_every_crate_inheriting_the_workspace_version() -> None:
@@ -2158,6 +2207,7 @@ def test_pep517_backend_rejects_recursive_delegation(
     monkeypatch.setenv("PYAMPLICOL_BUILD_MODE", "release")
     overlay = tmp_path / "overlay"
     overlay.mkdir()
+    shutil.copy2(ROOT / "pyproject.toml", overlay / "pyproject.toml")
 
     @contextlib.contextmanager
     def fake_overlay(

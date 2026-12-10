@@ -1,9 +1,9 @@
 TIRust (Rust crates iregi-rust and iregi-masters) linked into pyAmpliCol's native libraries
 
 Source: https://github.com/huashengshao/TIRust (formerly huashengshao/iregi-rust),
-revision 2b9ba961f640a6f0ee3b7f376cd23c5b869f41c1 (pinned in
-rust/loop-reduction/Cargo.toml and Cargo.lock; the cargo feature tir, on by
-default, links it).
+revision c9c4d1266defc0320383c293efe2ee6066e354c2 (main after
+PR #83, on main after PRs #76 and #77; pinned in rust/loop-reduction/Cargo.toml and Cargo.lock; the cargo
+feature tir, on by default, links it).
 
 License: the BSD Zero Clause License (0BSD). The LICENSE file of the pinned
 revision is reproduced verbatim below; it covers the project's own code,

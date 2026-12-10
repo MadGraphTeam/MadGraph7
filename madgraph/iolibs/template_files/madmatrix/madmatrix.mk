@@ -14,7 +14,8 @@ endif
 
 # Set the default FPTYPE (floating point type) choice
 ifeq ($(FPTYPE),)
-  override FPTYPE = m
+  # default denom64, consistent with precision='denom64' in run_card.toml
+  override FPTYPE = v
 endif
 
 # Set the default HELINL (inline helicities?) choice
@@ -69,10 +70,13 @@ endif
 
 #=== Configure MADMATRIX_BUILDDIR
 
-# Build directory: build.<BACKEND> by default (USEBUILDDIR=1), or current directory if USEBUILDDIR=0
+# Build directory: build.<BACKEND>_<FPTYPE> by default (USEBUILDDIR=1), or current directory if USEBUILDDIR=0
 # NB: using '=' (not ':=') ensures BACKEND is evaluated lazily after the potential 'auto' resolution
+# NB: FPTYPE is part of the name, as it is of the library names: several FPTYPEs of one
+# backend coexist (an mg7 run with [run] precision_check builds its FPTYPE and FPTYPE=d),
+# and a change of FPTYPE needs no 'make clean'
 ifeq ($(USEBUILDDIR),1)
-  override MADMATRIX_BUILDDIR = build.$(BACKEND)
+  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)
 else
   override MADMATRIX_BUILDDIR = .
 endif
@@ -130,15 +134,10 @@ ifeq ($(BACKEND),auto)
   else ifeq ($(wildcard /proc/cpuinfo),)
     override BACKEND = scalar
     ###$(warning Using BACKEND='$(BACKEND)' because host SIMD features cannot be read from /proc/cpuinfo)
-  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo)$(shell $(CXX) --version | grep ^clang),1)
-    override BACKEND = avx512y
+  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
+    override BACKEND = simd_512
   else ifeq ($(shell grep -m1 -c avx2 /proc/cpuinfo),1)
     override BACKEND = simd_256
-    ###ifneq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
-    ###  $(warning Using BACKEND='$(BACKEND)' because host does not support avx512vl)
-    ###else
-    ###  $(warning Using BACKEND='$(BACKEND)' because this is faster than avx512vl for clang)
-    ###endif
   else ifeq ($(shell grep -m1 -c sse4_2 /proc/cpuinfo),1)
     override BACKEND = simd_128
   else
@@ -160,7 +159,12 @@ endif
 
 CXXFLAGS = $(OPTFLAGS) -std=c++20 -Wall -Wshadow -Wextra
 ifeq ($(shell $(CXX) --version | grep ^nvc++),)
-  CXXFLAGS += -ffast-math # see issue #117
+  ifeq ($(NLO_REAL_STRICT),1)
+    # Native FKS components need the strict arithmetic checked by their oracle.
+    CXXFLAGS += -fno-fast-math
+  else
+    CXXFLAGS += -ffast-math # see issue #117
+  endif
 endif
 ###CXXFLAGS+= -Ofast # performance is not different from --fast-math
 ###CXXFLAGS+= -g # FOR DEBUGGING ONLY
@@ -630,7 +634,7 @@ else
   else ifeq ($(BACKEND),avx512y)
     override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=256 # AVX512 with 256 width (ymm registers) [DEFAULT for gcc]
   else ifeq ($(BACKEND),simd_512)
-    override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
+    override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers), auto-vectorised loops too
   endif
 endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
@@ -753,12 +757,12 @@ endif
 
 # Build lockfile "full" tag (defines full specification of object-file builds that cannot be intermixed)
 # NB: the backend name is used as-is ('simd_128', 'scalar', 'cuda', 'hip'...)
-override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)
+override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)_cpp$(CPPBLAS)$(if $(filter 1,$(NLO_REAL_STRICT)),_strict1,)
 
 # Export TAG (so that there is no need to check/define it again in src/Makefile)
 export TAG
 
-# Build directory for object files: build.<BACKEND> by default, or current directory if USEBUILDDIR=0
+# Build directory for object files: build.<BACKEND>_<FPTYPE> by default, or current directory if USEBUILDDIR=0
 override BUILDDIR = $(MADMATRIX_BUILDDIR)
 
 ###override INCDIR = ../../include
@@ -909,11 +913,11 @@ endif
 # incompatible backends (different BACKEND, FPTYPE, etc.) in the same directory.
 # Use USEBUILDDIR=1 to build for multiple backends simultaneously without cleaning.
 ifeq ($(GPUCC),)
-$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
+$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
 	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(CXXFLAGS) $(PCHFLAGS) -c $< -o $@
 else
-$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
+$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
 	$(GPUCC) $(CPPFLAGS) $(INCFLAGS) $(GPUFLAGS) -c -x $(GPULANGUAGE) $< -o $@
 endif
@@ -943,7 +947,7 @@ endif
 ifeq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
 $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: ;
 else
-$(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: $(SRC)/*.h $(SRC)/*.cc $(BUILDDIR)/.build.$(TAG)
+$(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/*.cc $(BUILDDIR)/.build.$(TAG)
 	$(MAKE) -C $(SRC) BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
 endif
 

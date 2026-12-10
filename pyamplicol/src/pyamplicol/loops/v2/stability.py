@@ -55,7 +55,38 @@ contributions (sum_f |bare_f| plus the absolute local components): the
 factor 2 covers a difference of two evaluations with comparable rounding,
 which understates either one's error by up to about 2, and the floor covers
 roundings no check samples (couplings, kernel constants, the final sums, and
-the master integrals unless the rescaled check runs).
+the master integrals unless the rescaled check runs). A loop-induced output
+<A|M|A> is a bilinear form of amplitudes whose terms may cancel: its S is
+the product of the two sides' term floors (the size of what cancelled,
+``induced.scale``), and its floor (``from_checks``' ``floor``) is the same
+roundings' effect on the form, eps1 (|A| S' + S |A'|) + eps2 (eps2 S S')
+with eps1 = BILINEAR_FLOOR_UNITS u and eps2 = FLOOR_UNITS u
+(``induced.floor``, ``induced_observables.PointOutputs.floor``), linear in
+the cancellation where the product is quadratic in it. Its first-order
+term models the first-order error of each amplitude that no check samples
+as |delta a| <= BILINEAR_FLOOR_UNITS u S_row: a model, not a proven bound.
+It covers what no check samples, including, for an estimate of rotations
+alone, the master integrals' own rounding (a rotation leaves every
+rotation-invariant quantity unchanged; that rounding enters A linearly,
+through the masters' error amplification). Its unit count is measured on
+binary64 loop-induced points of both backends against double-double
+(``tools/loop_v2_floor_units.py``, the derivation fixture in the tests):
+the smallest power of 4 under which every point that FLOOR_UNITS u S
+covered stays within the calibration tests' x10 margin and fewer than 1 in
+10^4 of them exceed E (on rows whose worst points are dominated by the
+checks, whose budgets under-measure the error, no unit count avoids every
+such point). The second-order term keeps a vanishing value "zero within
+the estimate". The fallback guard decides with FLOOR_UNITS u S, the floor
+it was calibrated with (``subset(..., floor=False)``).
+
+In arbitrary precision the sizes of an estimate (budgets, E, S, the unit
+roundoff) are exponent-safe ``loops.v2.wide.Wide`` magnitudes: at the default
+500 digits they lie far below binary64's range (u ~ 5e-500), so as floats
+every estimate read 0.0 and an integrated zero (|A|^2 ~ 1e-1039) "met" its
+target through 0 / 0. Every ratio (``relative``, ``coefficients``, the
+checks, E / S) is formed exactly and rounded to binary64 last: a ratio below
+its range is 0.0, one above it inf, both right against a target. Binary64
+and double-double keep their floats, bitwise.
 
 Calibration against Float(256) (DESIGN §10.4, O15: 2000 binary64 and 400
 double-double points each of gg -> ggg and uu~ -> e-e+dd~g) gives the rate at
@@ -100,8 +131,20 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
 
+from .wide import Wide, is_wide, magnitude, ratio
+
 SAFETY = 2
 FLOOR_UNITS = 16
+# The first-order term of a loop-induced output's floor, eps1 (|A| S' + S
+# |A'|) with eps1 = BILINEAR_FLOOR_UNITS u (``induced.floor_kernel``): the
+# unsampled error of an amplitude against its term floor S. A measured
+# count, not a proven bound: the smallest power of 4 under which, on the
+# binary64 loop-induced points of tests/fixtures/loop/v2/floor_units_li.json
+# (both backends against double-double), every point the previous floor
+# FLOOR_UNITS u S covered stays within the calibration tests' x10 margin
+# (ESTIMATE_MARGIN) and fewer than 1 in 10^4 of them exceed E. Its
+# second-order term keeps FLOOR_UNITS.
+BILINEAR_FLOOR_UNITS = 2**14
 ROTATION = "rotation-{}"
 REDUCTION = "reduction-direction"
 RESCALED = "reduction-rescaled"
@@ -405,6 +448,52 @@ def _determinant(m) -> Fraction:
     )
 
 
+def default_floor_weight(largest_loop: int) -> float:
+    """The default weight w of a loop-induced estimate's first-order floor
+    term (``StabilityChecks.floor_weight`` unset) for a process whose
+    highest-point loop has ``largest_loop`` legs, in whole floor units
+    (w x BILINEAR_FLOOR_UNITS): 2^14 (w = 1, the calibrated coverage) up to
+    pentagons, 2^8 (w = 2^-6) for hexagons, 4 (w = 2^-12) for heptagons and
+    above; six powers of two per loop leg above the pentagon, not
+    extrapolated beyond the data (the owner's rule: the reductions differ
+    with the highest-point loop, whole units, not tuned). The data
+    (binary64 against double-double; a new miss is a true error above E
+    that FLOOR_UNITS u S covered): boxes and pentagons have new misses below
+    2^14 units (at 2^14: 3 and 1 of 74,000 and 19,195 points, within 3.1 E;
+    their one-digit weights, 15 and 200 units at the median, would leave
+    2,352 and 783), hexagons none from 32 units (2,662 points, a small
+    sample), heptagons none at 4 units (693 points, projected from the
+    campaign's stored estimates). 4 units is the owner's one-digit choice
+    on g g > z z g g g (NinjaRS: true digits 9.62 / 10.71 / 11.95, the
+    weight making the floor ten times the true error 1.97e-4 = 2^-12.3 at
+    the median; the estimate is then 8.56 digits at the median, and even
+    w = 0 leaves 2 x checks, 212 times the true error). Native twin:
+    ``v2_stability::default_floor_weight``."""
+
+    units = 2**14 if largest_loop <= 5 else 2**8 if largest_loop == 6 else 2**2
+    return units / BILINEAR_FLOOR_UNITS
+
+
+def resolved_floor_weight(checks: Any, largest_loop: int) -> float:
+    """The floor weight an estimate of ``checks`` uses for a process whose
+    highest-point loop has ``largest_loop`` legs: the one the checks set,
+    else ``default_floor_weight``."""
+
+    weight = checks.floor_weight
+    return default_floor_weight(largest_loop) if weight is None else weight
+
+
+def checked_floor_weight(value: object) -> float:
+    """``value`` as a floor weight (``StabilityChecks.floor_weight``): a
+    finite non-negative number, as a float (-0 is 0)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("floor_weight must be a number")
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("floor_weight must be a finite non-negative number")
+    return float(value) + 0.0
+
+
 @dataclass(frozen=True, slots=True)
 class StabilityChecks:
     """Which checks an evaluation runs: rotations (any number) and/or one
@@ -417,8 +506,16 @@ class StabilityChecks:
     reduction_direction: bool = False
     rescaled: bool = False
     cross_backend: bool = False
+    # The weight of a loop-induced estimate's first-order floor term (1: the
+    # calibrated coverage, 0: the checks and the second-order term alone;
+    # None: the process's default, ``default_floor_weight``).
+    floor_weight: float | None = None
 
     def __post_init__(self) -> None:
+        if self.floor_weight is not None:
+            object.__setattr__(
+                self, "floor_weight", checked_floor_weight(self.floor_weight)
+            )
         rotations = tuple(self.rotations)
         if any(not isinstance(r, Rotation) for r in rotations):
             raise TypeError("rotation checks take Rotation records")
@@ -475,6 +572,8 @@ def __getattr__(name: str) -> Any:
         from pyamplicol.loops.v2.reduction import default_target
 
         return default_target()
+    if name == "DEFAULT_RESCUE":
+        return default_rescue()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -484,18 +583,60 @@ def __getattr__(name: str) -> Any:
 # 1e-5 with the one rotation ``euler_angles(0.1, 0.2, 0.3)``). Deviations:
 # every level adds the rescaled reduction check (rotations keep every master
 # invariant and cannot see a master integral's own rounding, module
-# docstring); the last level is 57 digits (O15's truth carrier) instead of
-# 1000 bits; the target applies to pyAmpliCol's estimate E. The levels'
-# default target, ``RESCUE_TARGET``, is the call's default target accuracy
-# (m-lit F3 (a): one definition, the native policy's
+# docstring); the target applies to pyAmpliCol's estimate E; the
+# arbitrary-precision part is two levels:
+#
+# * the last level has the default arbitrary-precision digits (USER
+#   2026-11-18: 500, the native policy's one definition
+#   ``reduction_policy::DEFAULT_ARBITRARY_DIGITS``, read on first use by
+#   ``loops.v2.reduction.default_arbitrary_digits``): it serves the points
+#   57 digits gets wrong (HC05 points 29 and 60 of TIRust #40, a nearly
+#   vanishing box Gram: right at 150 / 100 digits, NinjaRS #15);
+# * an intermediate level at ``RESCUE_INTERMEDIATE_DIGITS`` (57, the
+#   previous last level, O15's truth carrier) serves every other point that
+#   reaches arbitrary precision at a fraction of the cost (measured
+#   2026-11-18, one core, NinjaRS): one evaluation at 500 digits costs 1.7x
+#   one at 57 on u u~ > d d~, 2.4x on HC05 g g > x0 g g, 4.8x on g g > g g g
+#   and 10x on g g > h h; 25 of the 27 HC05 points (of 200) that leave
+#   double-double are served at 57, so the ladder with it takes 770 s on
+#   those 200 points, without it 1489 s (57 alone, today's: 619 s).
+#
+# The levels' default target, ``RESCUE_TARGET``, is the call's default
+# target accuracy (m-lit F3 (a): one definition, the native policy's
 # ``reduction_policy::DEFAULT_TARGET``, 1e-5, read on first use by
-# ``loops.v2.reduction.default_target``; module ``__getattr__`` below).
+# ``loops.v2.reduction.default_target``). ``DEFAULT_RESCUE`` (module
+# ``__getattr__`` above) is ``default_rescue()``, formed on use: importing
+# this module loads no native extension. It is read-only: assigning
+# ``DEFAULT_RESCUE`` (here or in ``api.virtual_results``) changes nothing;
+# pass a ``VirtualRescuePolicy`` with the levels wanted instead.
 RESCUE_ROTATION = "euler:0.1,0.2,0.3"
-DEFAULT_RESCUE: tuple[tuple[str, int | None], ...] = (
-    ("double", None),
-    ("double-double", None),
-    ("arbitrary", 57),
-)
+RESCUE_INTERMEDIATE_DIGITS = 57
+DEFAULT_RESCUE: tuple[tuple[str, int | None], ...]
+
+
+def default_rescue() -> tuple[tuple[str, int | None], ...]:
+    """The default ladder's (arithmetic, digits) levels: binary64,
+    double-double, ``RESCUE_INTERMEDIATE_DIGITS`` and the default
+    arbitrary-precision digits (``loops.v2.reduction.
+    default_arbitrary_digits``)."""
+
+    from pyamplicol.loops.v2.reduction import default_arbitrary_digits
+
+    return (
+        ("double", None),
+        ("double-double", None),
+        ("arbitrary", RESCUE_INTERMEDIATE_DIGITS),
+        ("arbitrary", default_arbitrary_digits()),
+    )
+
+
+def relative_text(value: float, spec: str = ".2e") -> str:
+    """A relative uncertainty or stability estimate as shown to a human: the
+    number formatted by ``spec``, or ``">1"`` above 1, where its size says no
+    more than that no digit is known (USER 2026-11-18: a display rule only;
+    returned values, JSON and samples keep the number)."""
+
+    return ">1" if value > 1 else format(value, spec)
 
 
 def relative(reference: Mapping[Any, Any], absolute: Mapping[Any, Any]) -> float:
@@ -510,8 +651,17 @@ def relative(reference: Mapping[Any, Any], absolute: Mapping[Any, Any]) -> float
 
     worst = 0.0
     for sector, laurent in reference.items():
-        scale = max(abs(float(x)) for x in laurent.coefficients)
         errors = absolute[sector].coefficients
+        if is_wide(errors):
+            # Arbitrary precision (``loops.v2.wide``): sizes and their ratio
+            # exponent-safe, rounded to binary64 last.
+            scale = max(magnitude(x, True) for x in laurent.coefficients)
+            if scale:
+                worst = max(
+                    worst, float(max(magnitude(x, True) for x in errors) / scale)
+                )
+            continue
+        scale = max(abs(float(x)) for x in laurent.coefficients)
         if scale:
             worst = max(worst, max(abs(float(x)) for x in errors) / scale)
     return worst
@@ -526,9 +676,16 @@ def per_coefficient(
     width = len(next(iter(reference.values())).coefficients)
     worst = [0.0] * width
     for sector, laurent in reference.items():
+        errors = absolute[sector].coefficients
+        wide = is_wide(errors)
         for k, (value, error) in enumerate(
-            zip(laurent.coefficients, absolute[sector].coefficients, strict=True)
+            zip(laurent.coefficients, errors, strict=True)
         ):
+            if wide:
+                value, error = magnitude(value, True), magnitude(error, True)
+                if error:
+                    worst[k] = max(worst[k], ratio(error, value))
+                continue
             value, error = abs(float(value)), abs(float(error))
             if error:
                 worst[k] = max(worst[k], error / value if value else math.inf)
@@ -574,9 +731,11 @@ class StabilityEstimate:
     (finite, then the poles when computed), ``absolute`` E itself per sector
     and Laurent coefficient. ``checks`` holds each check's own budget against
     the Laurent vector, without safety factor and floor. ``budgets``
-    (absolute, per check and sector) and ``scale`` (the absolute sums S) let
-    ``subset`` re-combine fewer checks; ``families`` holds |Omega - Omega'|
-    per reduction lane when the reduction check ran. ``not_run`` names each
+    (absolute, per check and sector), ``scale`` (the absolute sums S) and
+    ``floor`` (a loop-induced output's floor, in place of FLOOR_UNITS u S)
+    let ``subset`` re-combine fewer checks;
+    ``families`` holds |Omega - Omega'| per reduction lane when the
+    reduction check ran. ``not_run`` names each
     requested check that did not run at the point with its reason (the
     cross-backend check where the other backend fails the point).
 
@@ -595,6 +754,10 @@ class StabilityEstimate:
     roundoff: float = field(repr=False)
     families: Mapping[Any, Any] | None = field(default=None, repr=False)
     not_run: Mapping[str, str] = field(default_factory=dict)
+    floor: Mapping[Any, Budget] | None = field(default=None, repr=False)
+    # The first-order weight ``floor`` was formed with (None: no
+    # loop-induced floor).
+    floor_weight: float | None = None
 
     @property
     def finite(self) -> float:
@@ -611,12 +774,16 @@ class StabilityEstimate:
         roundoff: float,
         families: Mapping[Any, Any] | None = None,
         not_run: Mapping[str, str] | None = None,
+        floor: Mapping[Any, Any] | None = None,
+        floor_weight: float | None = None,
     ) -> StabilityEstimate:
         """Combine the absolute budgets of named checks (``ROTATION``,
         ``REDUCTION`` and ``ADDITIVE`` names) for the reference Laurent values
         per sector; ``scale`` are the absolute sums S and ``roundoff`` the
         carrier's unit roundoff; ``not_run`` the requested checks that did
-        not run, with their reasons."""
+        not run, with their reasons; ``floor`` the absolute floor per sector
+        and Laurent coefficient of a loop-induced output, used in place of
+        FLOOR_UNITS u S (module docstring)."""
 
         if not budgets:
             raise ValueError("a stability estimate needs at least one check")
@@ -642,7 +809,12 @@ class StabilityEstimate:
 
             combined[sector] = Budget(
                 tuple(
-                    SAFETY * sampled(k) + FLOOR_UNITS * roundoff * _at(scale[sector], k)
+                    SAFETY * sampled(k)
+                    + (
+                        FLOOR_UNITS * roundoff * _at(scale[sector], k)
+                        if floor is None
+                        else _at(floor[sector], k)
+                    )
                     for k in range(width)
                 )
             )
@@ -657,10 +829,15 @@ class StabilityEstimate:
             roundoff,
             families,
             dict(not_run or {}),
+            None if floor is None else dict(floor),
+            None if floor is None else floor_weight,
         )
 
-    def subset(self, names: Iterable[str]) -> StabilityEstimate:
-        """The estimate an evaluation with only the checks ``names`` returns."""
+    def subset(self, names: Iterable[str], *, floor: bool = True) -> StabilityEstimate:
+        """The estimate an evaluation with only the checks ``names`` returns;
+        with ``floor=False`` combined with FLOOR_UNITS u S in place of a
+        loop-induced floor (the fallback guard's decision, module
+        docstring)."""
 
         names = tuple(names)
         missing = [name for name in names if name not in self.budgets]
@@ -673,6 +850,8 @@ class StabilityEstimate:
             roundoff=self.roundoff,
             families=self.families if set(names) & set(FRAMES) else None,
             not_run=self.not_run,
+            floor=self.floor if floor else None,
+            floor_weight=self.floor_weight,
         )
 
 
@@ -727,6 +906,14 @@ def cross_check(reference: Any, budgets: dict) -> dict[str, str]:
     return {}
 
 
+def _deviations(reference: Any) -> Any:
+    """``reference.family_deviations``, without forming pending ones
+    (``_PointEvaluation.deviations_copy``)."""
+
+    copy = getattr(reference, "deviations_copy", None)
+    return reference.family_deviations if copy is None else copy()
+
+
 def native_estimate(
     reference: Any, rotated: Sequence[Any], checks: StabilityChecks, roundoff: float
 ) -> StabilityEstimate | None:
@@ -758,21 +945,30 @@ def native_estimate(
         LOCAL_COMPONENTS if all(name in components for name in LOCAL_COMPONENTS) else ()
     )
     keys: dict[Any, int] = {}
+    # Per native lane key its (number, sector position): one label per lane
+    # and call (``_PointEvaluation.native_lane_rows``).
+    seen: dict[Any, tuple[int, int]] = {}
 
-    def lanes(families: Mapping[Any, Any]) -> list:
+    def lanes(evaluation: Any, name: str) -> list:
+        # Per lane (its number, its sector's, its coefficients' (re, im)),
+        # from the executor's pairs while the lanes are pending
+        # (``_PointEvaluation.native_lane_rows``).
+        rows = getattr(evaluation, "native_lane_rows", None)
+        if rows is not None:
+            return rows(name, keys, index, seen)
         return [
             (
                 keys.setdefault(lane, len(keys)),
                 index[lane[2]],
                 [(x.real, x.imag) for x in laurent.coefficients],
             )
-            for lane, laurent in families.items()
+            for lane, laurent in getattr(evaluation, name).items()
         ]
 
     def point(evaluation: Any) -> tuple:
         found = evaluation.result.components
         return (
-            lanes(evaluation.families),
+            lanes(evaluation, "families"),
             [
                 [
                     [float(x) for x in found[name][sector].coefficients]
@@ -786,7 +982,7 @@ def native_estimate(
     retest = (
         None
         if checks.reduction is None
-        else (checks.reduction, lanes(reference.retest_families))
+        else (checks.reduction, lanes(reference, "retest_families"))
     )
     cross = reason = None
     if checks.cross_backend:
@@ -805,7 +1001,7 @@ def native_estimate(
         cross,
         reason,
     )
-    relative_, coefficients, relatives, absolute, budgets, scale, not_run = found
+    relative_, coefficients, relatives, absolute, budgets, scale, not_run, floor = found
 
     def budget(rows: Sequence[Sequence[float]]) -> dict:
         return {
@@ -822,8 +1018,9 @@ def native_estimate(
         values,
         budget(scale),
         roundoff,
-        reference.family_deviations,
+        _deviations(reference),
         dict(not_run),
+        None if floor is None else budget(floor),
     )
 
 
@@ -906,6 +1103,7 @@ def _native_induced_estimate(
             reason = why
         else:
             cross = point(run)
+    weight = resolved_floor_weight(checks, reference.largest_loop)
     found = load_loop_native().stability_loop_induced(
         shape,
         roundoff,
@@ -915,8 +1113,9 @@ def _native_induced_estimate(
         checks.reduction,
         cross,
         reason,
+        floor_weight=weight,
     )
-    relative_, coefficients, relatives, absolute, budgets, scale, not_run = found
+    relative_, coefficients, relatives, absolute, budgets, scale, not_run, floor = found
     names = [sector for sector, _pairs in sectors]
 
     def budget(rows_: Sequence[Sequence[float]]) -> dict:
@@ -933,17 +1132,22 @@ def _native_induced_estimate(
         values,
         budget(scale),
         roundoff,
-        reference.family_deviations,
+        _deviations(reference),
         dict(not_run),
+        None if floor is None else budget(floor),
+        None if floor is None else weight,
     )
 
 
-def _at(budget: Any, k: int) -> float:
-    return abs(float(budget.coefficients[k]))
+def _at(budget: Any, k: int) -> Any:
+    found = budget.coefficients[k]
+    # A ``Wide`` magnitude (arbitrary precision) stays exponent-safe.
+    return abs(found) if isinstance(found, Wide) else abs(float(found))
 
 
 __all__ = [
     "ADDITIVE",
+    "BILINEAR_FLOOR_UNITS",
     "CROSS",
     "DEFAULT_RESCUE",
     "FLOOR_UNITS",
@@ -952,6 +1156,7 @@ __all__ = [
     "RECOMMENDED_CHECKS",
     "REDUCTION",
     "RESCALED",
+    "RESCUE_INTERMEDIATE_DIGITS",
     "RESCUE_ROTATION",
     "ROTATION",
     "SAFETY",
@@ -962,10 +1167,14 @@ __all__ = [
     "StabilityChecks",
     "StabilityEstimate",
     "cross_check",
+    "default_floor_weight",
+    "default_rescue",
     "default_rotation",
     "deviation",
     "differences",
     "native_estimate",
     "per_coefficient",
     "relative",
+    "relative_text",
+    "resolved_floor_weight",
 ]

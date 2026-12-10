@@ -56,7 +56,7 @@ def make_mg7_dir(root):
     os.makedirs(os.path.join(root, 'SubProcesses'))
     os.makedirs(os.path.join(root, 'Cards'))
     with open(os.path.join(root, 'Cards', 'run_card.toml'), 'w') as stream:
-        stream.write('[run]\nrun_name = "run"\n')
+        stream.write('[output]\nrun_name = "run"\n')
     return root
 
 
@@ -568,7 +568,7 @@ class MG7CmdTest(unittest.TestCase):
         and return the format the run ends up with."""
         path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
         with open(path, 'w') as stream:
-            stream.write('[run]\nrun_name = "run"\n'
+            stream.write('[output]\nrun_name = "run"\n'
                          'output_format = "%s"\n' % initial)
         cwd = os.getcwd()
         os.chdir(self.me_dir)
@@ -577,7 +577,7 @@ class MG7CmdTest(unittest.TestCase):
         finally:
             os.chdir(cwd)
         from madgraph.various.banner import RunCardMG7
-        return RunCardMG7(path, consistency=False)['run']['output_format']
+        return RunCardMG7(path, consistency=False)['output']['output_format']
 
     def test_post_processing_forces_the_lhe_output(self):
         """the npy formats carry no event record a shower could read"""
@@ -601,7 +601,7 @@ class MG7CmdTest(unittest.TestCase):
         from madgraph.various.banner import RunCardMG7
         process = self.launch.MadgraphProcess.__new__(self.launch.MadgraphProcess)
         process.run_card = RunCardMG7()
-        process.run_card['run']['write_hwu'] = write_hwu
+        process.run_card['histograms.write_hwu'] = write_hwu
         process.run_path = self.me_dir
         process.systematics = None
         return process
@@ -614,7 +614,7 @@ class MG7CmdTest(unittest.TestCase):
         self.assertIs(self.launch.MadgraphProcess.__new__(
             self.launch.MadgraphProcess).__class__, self.launch.MadgraphProcess)
         from madgraph.various.banner import RunCardMG7
-        self.assertIs(RunCardMG7()['run']['write_hwu'], False)
+        self.assertIs(RunCardMG7()['histograms.write_hwu'], False)
         process = self.hwu_writer(False)
         process.write_hwu(self.FakeHistograms())
         self.assertFalse(os.path.exists(self.hwu_path()))
@@ -638,7 +638,7 @@ class MG7CmdTest(unittest.TestCase):
         from madgraph.various.banner import RunCardMG7
         process = self.launch.MadgraphProcess.__new__(self.launch.MadgraphProcess)
         process.run_card = RunCardMG7()
-        process.run_card['run']['make_plots'] = make_plots
+        process.run_card['histograms.make_plots'] = make_plots
         process.run_path = self.me_dir
         process.systematics = None
         return process
@@ -649,7 +649,7 @@ class MG7CmdTest(unittest.TestCase):
 
     def test_plots_are_on_by_default(self):
         from madgraph.various.banner import RunCardMG7
-        self.assertIs(RunCardMG7()['run']['make_plots'], True)
+        self.assertIs(RunCardMG7()['histograms.make_plots'], True)
 
     def test_plots_can_be_switched_off(self):
         process = self.plot_maker(False)
@@ -703,6 +703,42 @@ class MG7CmdTest(unittest.TestCase):
         obj.modified_card = set()
         return obj
 
+    def test_mlm_sample_showers_with_pythia8_by_default(self):
+        """An MLM merged sample double counts without the matched shower:
+        the launch question selects Pythia8 for it when Pythia8 is there.
+        Pythia8 also comes first among the showers."""
+        from madgraph.various.banner import RunCardMG7
+        path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
+        cwd = os.getcwd()
+        os.chdir(self.me_dir)
+        try:
+            selector_class, _ = self.launch.build_selector_cmd()
+        finally:
+            os.chdir(cwd)
+
+        def selector(card, modules):
+            card.write(path)
+            obj = selector_class.__new__(selector_class)
+            obj.me_dir = self.me_dir
+            obj.available_module = set(modules)
+            obj.switch = {}
+            return obj
+
+        def default_shower(card, modules):
+            obj = selector(card, modules)
+            obj.set_default_shower()
+            return obj.switch['shower']
+
+        card = RunCardMG7()
+        self.assertEqual(default_shower(card, {'PY8'}), 'OFF')
+        card.set('scale.dynamical_scale_choice', 'mlm')
+        card.set('merging.xqcut', 30.)
+        self.assertEqual(default_shower(card, {'PY8'}), 'Pythia8')
+        self.assertEqual(default_shower(card, {'PY6'}), 'OFF')
+        self.assertEqual(default_shower(card, set()), 'Not Avail.')
+        self.assertEqual(selector(card, {'PY6', 'PY8'}).get_allowed_shower(),
+                         ['Pythia8', 'Pythia6', 'OFF'])
+
     def test_set_histograms_off_removes_them_all(self):
         obj = self.histogram_selector()
         self.assertTrue(obj.run_card['histograms'])
@@ -754,6 +790,17 @@ class MG7CmdTest(unittest.TestCase):
                          {'min': 0., 'max': 2000., 'bin_count': 50})
         self.generic_do_set.assert_not_called()
 
+    def test_set_madevent_gridpack_raises_train_batches(self):
+        """set gridpack true (madevent name of save_gridpack) acts like
+        set save_gridpack true"""
+        obj = self.cut_selector()
+        obj.do_set('gridpack true')
+        self.assertTrue(obj.run_card['gridpack.save_gridpack'])
+        self.assertEqual(obj.run_card['madnis.train_batches'], 10000)
+        obj.do_set('gridpack false')
+        self.assertEqual(obj.run_card['madnis.train_batches'], 1000)
+        self.generic_do_set.assert_not_called()
+
     def test_set_madevent_cut_name_rejects_non_numbers(self):
         obj = self.cut_selector()
         before = dict(obj.run_card['cuts'])
@@ -768,10 +815,10 @@ class MG7CmdTest(unittest.TestCase):
         the integer codes."""
         obj = self.cut_selector()
         obj.do_set('dynamical_scale_choice 1')
-        self.assertEqual(obj.run_card['beam']['dynamical_scale_choice'],
+        self.assertEqual(obj.run_card['scale']['dynamical_scale_choice'],
                          'transverse_energy')
         obj.do_set('dynamical_scale_choice 0')     # no equivalent: kept
-        self.assertEqual(obj.run_card['beam']['dynamical_scale_choice'],
+        self.assertEqual(obj.run_card['scale']['dynamical_scale_choice'],
                          'transverse_energy')
         obj.do_set('sde_strategy 2')
         self.assertEqual(obj.run_card['phasespace']['sde_strategy'], 'denominators')
@@ -785,19 +832,22 @@ class MG7CmdTest(unittest.TestCase):
     def test_set_mlm_shortcut_and_jet_radius(self):
         """set mlm madevent turns on MLM merging with madevent's clustering
         options, set mlm mg7 goes back to mg7's; set d is madevent's name
-        for beam.jet_radius"""
+        for merging.jet_radius"""
         obj = self.cut_selector()
         obj.do_set('mlm madevent')
         beam = obj.run_card['beam']
-        self.assertEqual(beam['dynamical_scale_choice'], 'mlm')
+        self.assertEqual(obj.run_card['scale.dynamical_scale_choice'], 'mlm')
         self.assertEqual(beam['scale_scheme'], 'madevent')
         self.assertEqual(beam['clustering_history'], 'madevent')
-        self.assertEqual(obj.run_card['phasespace']['xqcut'], 30.0)
+        self.assertEqual(beam['clustering_diagram_weight'], 'auto')
+        self.assertEqual(obj.run_card['merging']['xqcut'], 30.0)
         obj.do_set('mlm mg7')
         self.assertEqual(beam['scale_scheme'], 'clustering_mean')
         self.assertEqual(beam['clustering_measure'], 'fxfx')
+        self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'propagator')
         obj.do_set('d 0.7')
-        self.assertEqual(beam['jet_radius'], 0.7)
+        self.assertEqual(obj.run_card['merging.jet_radius'], 0.7)
         self.assertIn('run', obj.modified_card)
         self.generic_do_set.assert_not_called()
 
@@ -1016,7 +1066,8 @@ class MG7CmdTest(unittest.TestCase):
             process = self.launch.MadgraphProcess.__new__(
                 self.launch.MadgraphProcess)
             process.run_card = {
-                "run": {"run_name": "run"},
+                "run": {},
+                "output": {"run_name": "run"},
                 "gridpack": {"output_dir": "", "temp_output_dir": ""},
             }
             process.init_event_dir()
@@ -1212,6 +1263,57 @@ class TestPostProcessingIsQuiet(unittest.TestCase):
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
+class MG7StatusFileTest(unittest.TestCase):
+    """info.json is finished by the StatusFile destructor. It must run while
+    the run directory exists, and must never abort the process when the
+    directory is gone (an 'output' of the same session removed it)."""
+
+    def test_write_into_a_removed_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, 'run_02')
+            os.mkdir(run)
+            code = (
+                "import gc, json, os, shutil, sys\n"
+                "from madgraph.mg7.bootstrap import ensure_madspace\n"
+                "ensure_madspace(interactive=False)\n"
+                "import madspace as ms\n"
+                "run = sys.argv[1]\n"
+                "status = ms.StatusFile(os.path.join(run, 'info.json'))\n"
+                "status.write(json.dumps({'status': 'running'}), True)\n"
+                "assert os.path.exists(os.path.join(run, 'info.json'))\n"
+                "shutil.rmtree(run)\n"
+                "status.write(json.dumps({'step': 2}), True)\n"
+                "del status\n"
+                "gc.collect()\n"
+                "print('survived')\n")
+            result = subprocess.run(
+                [sys.executable, '-c', code, run], capture_output=True,
+                text=True, cwd=os.path.dirname(os.path.dirname(madgraph.__file__)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('survived', result.stdout)
+
+    def test_a_failed_run_releases_its_status_file(self):
+        from madgraph.mg7 import driver
+        process = mock.Mock(status_file='STATUS', event_generator='GEN',
+                            auto_temp_path=False)
+        process.survey.side_effect = RuntimeError('survey failed')
+        with mock.patch.object(driver, 'compute_auto_widths'), \
+                mock.patch.object(driver, 'MadgraphProcess', lambda: process):
+            with self.assertRaisesRegex(RuntimeError, 'survey failed'):
+                driver.run_single()
+        self.assertIsNone(process.status_file)
+        self.assertIsNone(process.event_generator)
+
+    def test_release_drops_the_status_file(self):
+        from madgraph.mg7 import driver
+        process = types.SimpleNamespace(status_file='STATUS', event_generator='GEN',
+                                        phasespaces=[], auto_temp_path=False)
+        driver._release_channel_generators(process)
+        self.assertIsNone(process.status_file)
+
+
+@unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
+                     'madspace is not installed')
 class MG7ReweightingTest(unittest.TestCase):
     """Reweighting runs once per generation, after the systematics, by the
     backend prepare_reweighting() chose."""
@@ -1337,12 +1439,10 @@ class MG7ReweightingTest(unittest.TestCase):
                 '-f --reweight=%s --reweight-backend=classic' % card)
         self.assertEqual(seen, [({'reweight': 'ON'}, 'classic')])
 
-    def run_card(self, output_format='lhe', time_of_flight=-1.0, legacy=False,
-                 native=True):
-        return {'run': {'output_format': output_format},
-                'postprocessing': {'time_of_flight': time_of_flight,
-                                   'systematics': legacy},
-                'systematics': {'enable': native}}
+    def run_card(self, output_format='lhe', time_of_flight=-1.0):
+        return {'run': {},
+                'output': {'output_format': output_format,
+                           'time_of_flight': time_of_flight}}
 
     def test_madtrex_lhe_run_is_generated_as_npy(self):
         """An "lhe" run MadtRex reweights is generated as npy, unless an
@@ -1355,13 +1455,9 @@ class MG7ReweightingTest(unittest.TestCase):
         self.assertFalse(via_binary(process, classic))
         self.assertFalse(via_binary(process, None))
         for card in (self.run_card('lhe_npy'), self.run_card('compact_npy'),
-                     self.run_card(time_of_flight=1.0),
-                     self.run_card(legacy=True, native=False)):
+                     self.run_card(time_of_flight=1.0)):
             process.run_card = card
             self.assertFalse(via_binary(process, madtrex), card)
-        # the legacy systematics.py only runs without madspace's systematics
-        process.run_card = self.run_card(legacy=True, native=True)
-        self.assertTrue(via_binary(process, madtrex))
         process.run_card, process.gridpack_run_mode = self.run_card(), 'minimal'
         self.assertFalse(via_binary(process, madtrex))
 
@@ -1377,9 +1473,9 @@ class MG7ReweightingTest(unittest.TestCase):
         with mock.patch.object(driver, 'madtrex_unavailable', return_value=''):
             self.assertTrue(via_binary(process, None))
             self.assertFalse(via_binary(process, rb.Decision('classic', 'param')))
-            card['run']['output_format'] = 'lhe_npy'
+            card['output']['output_format'] = 'lhe_npy'
             self.assertFalse(via_binary(process, None))
-            card['run']['output_format'] = 'lhe'
+            card['output']['output_format'] = 'lhe'
             process.gridpack_run_mode = 'minimal'
             self.assertFalse(via_binary(process, None))
             process.gridpack_run_mode = 'regular'
@@ -1465,7 +1561,7 @@ class MG7ReweightingTest(unittest.TestCase):
 
         class Process(object):
             events_path = os.path.join(run_path, 'events.npy')
-            run_card = {'run': {'output_format': 'lhe_npy'}}
+            run_card = {'output': {'output_format': 'lhe_npy'}}
         Process.run_path = run_path
         seen = {}
 
@@ -1504,7 +1600,7 @@ class MG7ReweightingTest(unittest.TestCase):
 
         class Process(object):
             events_path = events
-            run_card = {'run': {'output_format': 'lhe'}}
+            run_card = {'output': {'output_format': 'lhe'}}
         Process.run_path = run_path
 
         def fake_madtrex(card, events_path, card_kind, process_directory,
@@ -1539,7 +1635,7 @@ class MG7ReweightingTest(unittest.TestCase):
 
         class Process(object):
             run_path = os.path.join('Events', 'run_01')
-            run_card = {'run': {'output_format': 'compact_npy'}}
+            run_card = {'output': {'output_format': 'compact_npy'}}
         with self.assertRaisesRegex(ValueError, 'compact_npy'):
             self.launch.run_reweighting(Process(), card,
                                         decision=rb.Decision('madtrex', 'param'))
@@ -1608,7 +1704,7 @@ class MG7ReweightingTest(unittest.TestCase):
             card['run']['validation'] = value
             self.assertEqual(card['run']['validation'], expected, value)
         card['run']['validation'] = 'd'
-        with self.assertLogs(level='WARNING'):
+        with self.assertLogs('madevent', level='WARNING'):
             card['run']['validation'] = 'all46'
         self.assertEqual(card['run']['validation'], 'd')
 
@@ -1617,8 +1713,7 @@ class MG7ReweightingTest(unittest.TestCase):
         os.makedirs(os.path.join('Events', 'run_01'))
         from madgraph.mg7 import driver
         run_path = os.path.abspath(os.path.join('Events', 'run_01'))
-        process = mock.Mock(run_card={'run': {'validation': 'd',
-                                              'output_format': 'lhe'}},
+        process = mock.Mock(run_card={'run': {'validation': 'd'}, 'output': {'output_format': 'lhe'}},
                             run_path=run_path)
         with mock.patch.object(driver, 'madtrex_unavailable',
                                return_value='MadtRex is not installed'), \
@@ -1662,8 +1757,7 @@ class MG7ReweightingTest(unittest.TestCase):
         from madgraph.mg7 import driver
         madtrex = mock.Mock()
         madtrex.run_precision_validation.return_value = {'digits': {}}
-        process = mock.Mock(run_card={'run': {'validation': 'all64',
-                                              'output_format': 'lhe_npy'}},
+        process = mock.Mock(run_card={'run': {'validation': 'all64'}, 'output': {'output_format': 'lhe_npy'}},
                             events_path='Events/run_01/events.npy')
         with mock.patch.dict(sys.modules, {
                 'madgraph.iolibs.template_files.mg7.madtrex': madtrex}), \
@@ -1713,10 +1807,10 @@ class MG7ReweightingTest(unittest.TestCase):
         self.assertIsNone(md._subsample_events('events.lhe.gz', 10, 'sample'))
 
     def test_validation_events_is_passed_on(self):
+        """The FPTYPE:N value of [run] validation checks N events."""
         from madgraph.mg7 import driver
         madtrex = mock.Mock()
-        process = mock.Mock(run_card={'run': {'validation': 'd', 'validation_events': 500,
-                                              'output_format': 'lhe'}},
+        process = mock.Mock(run_card={'run': {'validation': 'd:500'}, 'output': {'output_format': 'lhe'}},
                             events_path='Events/run_01/events.lhe.gz')
         with mock.patch.dict(sys.modules, {
                 'madgraph.iolibs.template_files.mg7.madtrex': madtrex}), \
@@ -1730,8 +1824,7 @@ class MG7ReweightingTest(unittest.TestCase):
         """compact_npy events have no flavor/helicity for MadtRex: skipped
         with a warning, not an error."""
         from madgraph.mg7 import driver
-        process = mock.Mock(run_card={'run': {'validation': 'd',
-                                              'output_format': 'compact_npy'}})
+        process = mock.Mock(run_card={'run': {'validation': 'd'}, 'output': {'output_format': 'compact_npy'}})
         with self.assertLogs('madevent', 'WARNING') as logs:
             self.assertIsNone(driver.run_precision_validation(process))
         self.assertIn('compact_npy', '\n'.join(logs.output))
@@ -1742,8 +1835,7 @@ class MG7ReweightingTest(unittest.TestCase):
         from madgraph.mg7 import driver
         madtrex = mock.Mock()
         madtrex.run_precision_validation.side_effect = RuntimeError('no such FPTYPE')
-        process = mock.Mock(run_card={'run': {'validation': 'd',
-                                              'output_format': 'lhe_npy'}},
+        process = mock.Mock(run_card={'run': {'validation': 'd'}, 'output': {'output_format': 'lhe_npy'}},
                             events_path='Events/run_01/events.npy',
                             run_path=os.path.abspath(os.path.join('Events', 'run_01')))
         with mock.patch.dict(sys.modules, {
@@ -1769,7 +1861,7 @@ class MG7ReweightingTest(unittest.TestCase):
         for run, events in (('lhe', 'events.lhe.gz'), ('lhe_npy', 'events.npy'),
                             ('compact_npy', 'events.npy')):
             existing = self.launch.ExistingRun(run)
-            self.assertEqual(existing.run_card['run']['output_format'], run)
+            self.assertEqual(existing.run_card['output']['output_format'], run)
             self.assertEqual(os.path.basename(existing.events_path), events)
         self.assertEqual(self.launch.list_runs(), ['compact_npy', 'lhe', 'lhe_npy'])
         with self.assertRaisesRegex(ValueError, 'no event file'):
@@ -1792,7 +1884,7 @@ class MG7ReweightingTest(unittest.TestCase):
 
         def fake_run(process, card_path, decision):
             seen.append(('run', os.path.basename(process.run_path),
-                         process.run_card['run']['output_format'], decision))
+                         process.run_card['output']['output_format'], decision))
         with mock.patch.object(cli, 'prepare_reweighting', fake_prepare), \
                 mock.patch.object(cli, 'run_reweighting', fake_run):
             cmd.do_reweight('run_01 --reweight=%s --reweight-backend=madtrex' % card)
@@ -2032,7 +2124,7 @@ class MG7MeFrameTest(unittest.TestCase):
         subprocesses of one output (g g > each of them)"""
         from madgraph.mg7 import launch as mg7_launch
         process = object.__new__(mg7_launch.MadgraphProcess)
-        process.run_card = {'run': {'me_frame': me_frame}}
+        process.run_card = {'beam': {'me_frame': me_frame}}
         process.is_decay = is_decay
         incoming = [23] if is_decay else [21, 21]
         if outgoing is None:
@@ -2128,7 +2220,8 @@ class TestForceLHEOutput(unittest.TestCase):
         template = os.path.join(madgraph.MG5DIR, 'madgraph', 'iolibs',
                                 'template_files', 'mg7', 'run_card.toml')
         self.assertTrue(os.path.isfile(template), template)
-        RunCardMG7().write(self.card, template=template)
+        card = RunCardMG7()
+        card.write(self.card, template=template)
 
     def tearDown(self):
         os.chdir(self.cwd)
@@ -2139,7 +2232,7 @@ class TestForceLHEOutput(unittest.TestCase):
     def output_format(self):
         import tomllib
         with open(self.card, 'rb') as f:
-            return tomllib.load(f)['run']['output_format']
+            return tomllib.load(f)['output']['output_format']
 
     def edit(self, old, new):
         with open(self.card) as f:
@@ -2164,20 +2257,6 @@ class TestForceLHEOutput(unittest.TestCase):
 
     def test_time_of_flight_forces_lhe(self):
         self.edit('time_of_flight = -1.0', 'time_of_flight = 0.5')
-        self.launch.force_lhe_output_if_needed({})
-        self.assertEqual(self.output_format(), 'lhe')
-
-    def test_legacy_systematics_forces_lhe_only_without_native(self):
-        self.edit('\nsystematics = false', '\nsystematics = true')
-        self.launch.force_lhe_output_if_needed({})
-        # madspace computes the weights itself: systematics.py never runs
-        self.assertEqual(self.output_format(), 'lhe_npy')
-        with open(self.card) as f:
-            text = f.read()
-        start = text.index('[systematics]')
-        end = text.index('enable = true', start)
-        with open(self.card, 'w') as f:
-            f.write(text[:end] + 'enable = false' + text[end + 13:])
         self.launch.force_lhe_output_if_needed({})
         self.assertEqual(self.output_format(), 'lhe')
 
@@ -2263,7 +2342,7 @@ class TestNpyToLHE(unittest.TestCase):
         meta = ms.LHEMeta(
             beam1_pdg_id=-11, beam2_pdg_id=11, beam1_energy=500.,
             beam2_energy=500., beam1_pdf_id=-1, beam2_pdf_id=-1,
-            weight_mode=3, processes=[ms.LHEProcess(0.5, 0.01, 0.5, 1)],
+            weight_mode=4, processes=[ms.LHEProcess(0.5, 0.01, 0.5, 1)],
             headers=[ms.LHEHeader(name="MG7Seed", content="7"),
                      ms.LHEHeader(name="initrwgt",
                                   content='<weight id="1">a</weight>')])
@@ -2328,8 +2407,8 @@ class TestHistogramSwitches(unittest.TestCase):
     def test_defaults(self):
         from madgraph.various.banner import RunCardMG7
         card = RunCardMG7()
-        self.assertIs(card['run']['weighted_histograms'], False)
-        self.assertIs(card['run']['postprocessing_histograms'], True)
+        self.assertIs(card['histograms.weighted_histograms'], False)
+        self.assertIs(card['histograms.postprocessing_histograms'], True)
 
     def test_mean_ignores_under_and_overflow(self):
         """Both histogram kinds carry the under/overflow bins first and last;
@@ -2345,7 +2424,7 @@ class TestHistogramSwitches(unittest.TestCase):
         from madgraph.various.banner import RunCardMG7
         process = launch.MadgraphProcess.__new__(launch.MadgraphProcess)
         process.run_card = RunCardMG7()
-        process.run_card['run']['postprocessing_histograms'] = False
+        process.run_card['histograms.postprocessing_histograms'] = False
         process.hist_data = [launch.HistItem(None, 0., 1., 10, 'weight', True)]
         self.assertIsNone(process.build_event_histograms())
         self.assertIsNone(process.event_histograms)
@@ -2443,10 +2522,10 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.launch = mg7_launch
         self.ms = ms
 
-    def run_card(self, **phasespace):
+    def run_card(self, **merging):
         card = bannermod.RunCardMG7()
-        for key, value in phasespace.items():
-            card.set('phasespace.' + key, value)
+        for key, value in merging.items():
+            card.set('merging.' + key, value)
         return card
 
     def process(self, card, leptonic=False):
@@ -2545,24 +2624,44 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
 
     def test_ckkwl_scale_has_no_alpha_s_or_pdf_ladder(self):
         card = bannermod.RunCardMG7()
-        card.set('beam.dynamical_scale_choice', 'mlm')
+        card.set('scale.dynamical_scale_choice', 'mlm')
         self.assertTrue(self.launch.mlm_pdf_ladder(card, True))
-        card.set('beam.dynamical_scale_choice', 'ckkwl')
+        card.set('scale.dynamical_scale_choice', 'ckkwl')
         self.assertFalse(self.launch.mlm_pdf_ladder(card, True))
 
     def test_ckkwl_scale_clusters_over_all_diagrams(self):
         card = bannermod.RunCardMG7()
         card.set('beam.clustering_history', 'diagram')
-        card.set('beam.dynamical_scale_choice', 'mlm')
+        card.set('scale.dynamical_scale_choice', 'mlm')
         self.assertEqual(self.launch.mlm_clustering_history(card), 'diagram')
-        card.set('beam.dynamical_scale_choice', 'ckkwl')
+        card.set('scale.dynamical_scale_choice', 'ckkwl')
         self.assertEqual(self.launch.mlm_clustering_history(card), 'all_diagrams')
+
+    def test_the_history_diagram_weight(self):
+        """The propagators by default (set mlm mg7), for every matrix element;
+        auto (set mlm madevent): |A_i|^2 where the matrix element has
+        single-diagram weights (madmatrix), the propagators otherwise
+        ([amplicol]), which cannot be asked for |A_i|^2."""
+        card = bannermod.RunCardMG7()
+        weight = self.launch.mlm_diagram_weight
+        self.assertEqual(card['beam']['clustering_diagram_weight'], 'propagator')
+        self.assertEqual(weight(card), 'propagator')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'auto')
+        self.assertEqual(weight(card), 'amplitude')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'amplitude')
+        self.assertEqual(weight(card), 'amplitude')
+        with self.assertRaises(RuntimeError):
+            weight(card, amplitudes=False)
+        # a card without the key gets the card default
+        self.assertEqual(weight({'beam': {}}), 'propagator')
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
 class MG7DecayProductsTest(unittest.TestCase):
-    """Which particles phasespace.cut_decays = false leaves uncut: those an
+    """Which particles cuts.cut_decays = false leaves uncut: those an
     on-shell (decay-chain) propagator decays into, as MadEvent's check_decay."""
 
     def setUp(self):
@@ -2632,8 +2731,8 @@ class MG7AutoPtjMjjCutNamesTest(unittest.TestCase):
 
     def make_process(self, cuts, xqcut=20.0, auto=True):
         return types.SimpleNamespace(is_decay=False, run_card={
-            'beam': {'dynamical_scale_choice': 'mlm'},
-            'phasespace': {'xqcut': xqcut, 'auto_ptj_mjj': auto},
+            'scale': {'dynamical_scale_choice': 'mlm'},
+            'merging': {'xqcut': xqcut, 'auto_ptj_mjj': auto},
             'multiparticles': {'jet': [21, 1, 2, -1, -2],
                                'lepton': [11, 13, -11, -13]},
             'cuts': dict(cuts),
@@ -2679,7 +2778,7 @@ class MG7AutoPtjMjjCutNamesTest(unittest.TestCase):
         for kwargs in ({'xqcut': 0.0}, {}):
             process = self.make_process({'jet-pt': {'min': 10.0}}, **kwargs)
             if not kwargs:
-                process.run_card['beam']['dynamical_scale_choice'] = \
+                process.run_card['scale']['dynamical_scale_choice'] = \
                     'transverse_mass'
             cuts = {'jet-pt': {'min': 10.0}, 'jet-delta_r': {'min': 0.4}}
             self.launch.MadgraphProcess.apply_auto_ptj_mjj(process, cuts)

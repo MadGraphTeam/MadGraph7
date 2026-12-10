@@ -16,8 +16,15 @@ if TYPE_CHECKING:
         GenerationError,
         ModelError,
         NativePlatformError,
+        NoTreeDiagramError,
+        ProcessIdCollisionError,
+        ProcessSelectionError,
         PyAmpliColError,
         ReductionUnavailable,
+        RequestFilterError,
+        ResourceExhaustedError,
+        SymbolTableError,
+        SymbolTableForkError,
     )
     from .models import (
         CompiledModel,
@@ -79,6 +86,7 @@ if TYPE_CHECKING:
         generate,
         install_backend_factories,
         load,
+        reserve_symbols,
     )
     from .virtual_results import (
         LaurentCoefficients,
@@ -146,22 +154,29 @@ __all__ = [
     "ModelSourceKind",
     "Momenta",
     "NativePlatformError",
+    "NoTreeDiagramError",
     "NumericalAccuracyWarning",
     "PhysicsReduction",
     "PoleSelection",
     "ProcessAlias",
+    "ProcessIdCollisionError",
     "ProcessPhysics",
     "ProcessRequest",
+    "ProcessSelectionError",
     "ProcessSet",
     "PyAmpliColError",
     "ReductionGroup",
     "ReductionUnavailable",
+    "RequestFilterError",
     "ResolvedEvaluation",
     "ResolvedVirtualEvaluation",
+    "ResourceExhaustedError",
     "ResultWarning",
     "Runtime",
     "RuntimeBackend",
     "RuntimeLoader",
+    "SymbolTableError",
+    "SymbolTableForkError",
     "TreeGradedEvaluation",
     "TreeOrderEvaluation",
     "VirtualArithmeticSpec",
@@ -188,6 +203,7 @@ __all__ = [
     "group_processes",
     "install_backend_factories",
     "load",
+    "reserve_symbols",
 ]
 
 _ERROR_EXPORTS = (
@@ -199,8 +215,15 @@ _ERROR_EXPORTS = (
     "GenerationError",
     "ModelError",
     "NativePlatformError",
+    "NoTreeDiagramError",
+    "ProcessIdCollisionError",
+    "ProcessSelectionError",
     "PyAmpliColError",
     "ReductionUnavailable",
+    "RequestFilterError",
+    "ResourceExhaustedError",
+    "SymbolTableError",
+    "SymbolTableForkError",
 )
 _PROTOCOL_EXPORTS = (
     "BenchmarkBackend",
@@ -261,6 +284,7 @@ _SERVICE_EXPORTS = (
     "generate",
     "install_backend_factories",
     "load",
+    "reserve_symbols",
 )
 _VIRTUAL_RESULT_EXPORTS = (
     "LaurentCoefficients",

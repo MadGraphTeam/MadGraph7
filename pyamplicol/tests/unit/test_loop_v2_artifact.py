@@ -501,6 +501,78 @@ def test_configuration_refuses_the_engine_and_selects_the_runtime_options(tmp_pa
         resolve_config(card)
 
 
+# ``SliceRequest``'s positional parameters, in their order (as released):
+# callers pass them positionally, so a new field is keyword-only.
+SLICE_REQUEST_POSITIONAL = (
+    "process",
+    "born_orders",
+    "loop_orders",
+    "corrections",
+    "fixed_parameters",
+    "particle_veto",
+    "allow_anomalous_veto",
+    "accuracy",
+    "colour_declaration",
+    "scale_parameter",
+    "alpha_s_parameter",
+    "compress_colour",
+    "colour_contraction",
+    "compatibility",
+    "counterterms",
+    "selection",
+    "external_photons",
+    "alpha0_conversion",
+    "alpha0_inverse",
+    "contribution",
+    "reduction",
+    "squared_orders",
+)
+
+
+@pytest.mark.loop_fast
+def test_slice_request_signature():
+    """Every released positional parameter of ``SliceRequest`` keeps its
+    position (a new field is keyword-only): a call that passes the photon
+    tags positionally, as callers before ``colour_selectors`` did, keeps
+    them."""
+
+    import inspect
+
+    from pyamplicol.loops.v2.assemble import SliceRequest
+
+    parameters = inspect.signature(SliceRequest).parameters.values()
+    positional = tuple(
+        item.name
+        for item in parameters
+        if item.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    )
+    assert positional == SLICE_REQUEST_POSITIONAL
+    assert {
+        item.name for item in parameters if item.kind is inspect.Parameter.KEYWORD_ONLY
+    } == {"colour_selectors"}
+    request = SliceRequest(
+        "u u~ > a g",
+        {"QCD": 1, "QED": 1},
+        {"QCD": 3, "QED": 1},
+        ("QCD", "QED"),
+        {},
+        (),
+        False,
+        "full",
+        None,
+        None,
+        None,
+        True,
+        "auto",
+        None,
+        "recursion",
+        None,
+        "none",
+    )
+    assert request.external_photons == "none"
+    assert request.colour_selectors is None
+
+
 @pytest.mark.loop_fast
 def test_slice_request_records_round_trip():
     """Every ``SliceRequest`` field is recorded and restored (a field added
@@ -542,6 +614,7 @@ def test_slice_request_records_round_trip():
         alpha0_inverse="ainv0",
         reduction="tirust",
         squared_orders=("QCD^2<=6", "QED^2<=2"),
+        colour_selectors={"max_color_sectors": 2, "reference_color_order": [1, 2]},
     )
     default = SliceRequest("g g > g g", {"QCD": 2}, {"QCD": 4})
     # A loop-induced request is full colour without a selection (m-lit Q8):
@@ -572,6 +645,7 @@ def test_slice_request_records_round_trip():
         "contribution",
         "reduction",
         "squared_orders",
+        "colour_selectors",
     } & set(single)
     assert request_from_record(single) == default
     with pytest.raises(ArtifactError, match=r"unknown.*future_option"):
@@ -839,6 +913,140 @@ def test_public_generation_publishes_plan_v4(full_colour):
     assert "native_fallbacks" not in record["filters"]
     physics = runtime.physics
     assert [p.pdg_id for p in physics.external_particles] == [2, -2, 1, -1, 21]
+
+
+@pytest.mark.loop_physics
+def test_the_admitted_program_is_shared_and_the_warm_entry_changes_no_value(
+    quark_controls, loop_native
+):
+    """``Runtime.load`` hands the program its admission loaded to the
+    executors (``V2AdmittedPlan``: no second load of the plan member, refused
+    for other kernel forms), and the warm entry (``V2VirtualRuntime.prepare``,
+    ``V2Executor.warm``) builds a carrier's lazy state without changing any
+    value: every carrier and backend, bit-identical to a runtime that did not
+    prepare."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.cli.flat_points import draw_flat_points
+
+    flat = draw_flat_points(
+        quark_controls, process="uudd", points=2, seed=3, sqrt_s=None
+    )
+    points, scales = flat.as_inputs(exact=False), flat.mu_r2()
+    backends = [
+        name
+        for name in ("ninjars", "tirust")
+        if name in json.loads(loop_native.reduction_backends())
+    ]
+    carriers = ({}, {"arithmetic": "double-double"}, {"precision": 20})
+
+    def values(prepare: bool) -> list[str]:
+        runtime = Runtime.load(quark_controls, process="uudd")
+        backend = runtime._backend
+        admitted = backend._native_process.admitted
+        assert admitted is not None and admitted.get().families > 0
+        if prepare:
+            for carrier in carriers:
+                backend.prepare(reduction="auto", **carrier)
+        out = []
+        for reduction in backends:
+            for carrier in carriers:
+                result = runtime.evaluate(
+                    points, mu_r2=scales, reduction=reduction, **carrier
+                )
+                out.append(repr((result.values, result.born_values)))
+        return out
+
+    assert values(True) == values(False)
+    _described, admitted, _companion = loop_native.admit_v2_artifact_program(
+        str(quark_controls), "uudd"
+    )
+    with pytest.raises(ValueError, match="admitted plan"):
+        loop_native.V2Executor(admitted, forms="fused")
+    with pytest.raises(ValueError, match="reduction must be"):
+        Runtime.load(quark_controls, process="uudd")._backend.prepare(reduction="x")
+
+
+@pytest.mark.loop_physics
+def test_the_admitted_program_is_released_by_clear_and_the_companion_not_kept(
+    quark_controls, loop_native
+):
+    """The admitted plan program is held for the process's executors only:
+    the first evaluation takes it, ``clear`` releases it (the next executor
+    loads the plan member, values unchanged), and the certified-scaleless
+    companion's program is not kept from the admission."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.cli.flat_points import draw_flat_points
+
+    flat = draw_flat_points(
+        quark_controls, process="uudd", points=2, seed=5, sqrt_s=None
+    )
+    points, scales = flat.as_inputs(exact=False), flat.mu_r2()
+    runtime = Runtime.load(quark_controls, process="uudd")
+    backend = runtime._backend
+    admitted = backend._native_process.admitted
+    assert admitted is not None and not admitted.taken
+    assert not hasattr(backend, "_programs")
+    first = repr(runtime.evaluate(points, mu_r2=scales).values)
+    assert admitted.taken
+    runtime.clear()
+    assert admitted.get() is None
+    assert repr(runtime.evaluate(points, mu_r2=scales).values) == first
+
+
+@pytest.mark.loop_physics
+def test_prepare_auto_warms_only_the_backends_the_native_module_serves(
+    quark_controls, loop_native, monkeypatch
+):
+    """``prepare(reduction="auto")`` warms the backends the artifact admits
+    AND the native module serves in the carrier (a native without TIRust
+    warms NinjaRS only); an explicit backend the module does not serve is
+    ``ReductionUnavailable``."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.api.errors import ReductionUnavailable
+
+    backend = Runtime.load(quark_controls, process="uudd")._backend
+    warmed: list[str] = []
+    monkeypatch.setattr(
+        backend._executor,
+        "prepare",
+        lambda setting, reduction, **options: warmed.append(reduction),
+    )
+
+    class NinjaOnly:
+        def __getattr__(self, name):
+            return getattr(loop_native, name)
+
+        def reduction_backends(self):
+            return json.dumps({"ninjars": ["double", "double-double", "arbitrary"]})
+
+    backend._native = NinjaOnly()
+    backend.prepare(reduction="auto")
+    assert warmed == ["ninjars"]
+    with pytest.raises(ReductionUnavailable):
+        backend.prepare(reduction="tirust")
+    assert warmed == ["ninjars"]
+
+
+@pytest.mark.loop_physics
+def test_a_plan_loads_to_the_same_program_on_any_thread_count(
+    quark_controls, loop_native
+):
+    """The loader derives the families in parallel inside a thread pool and
+    merges them in family order: the loaded program (its tables' digest,
+    every id and shared list) is the sequential load's at every count."""
+
+    from pyamplicol.loops.v2.artifact import load_native_process
+
+    runtime = quark_controls / "processes" / "uudd" / "loop-runtime.pacbin"
+    plan = load_native_process(runtime).plan.bytes()
+    digests = {
+        threads: loop_native.v2_plan_read(plan, threads) for threads in (1, 2, 3, 8)
+    }
+    assert len(set(digests.values())) == 1, digests
+    assert digests[1] == loop_native.v2_plan_read(plan)
 
 
 @pytest.mark.loop_physics
@@ -1491,25 +1699,32 @@ def test_inspect_summarizes_v2_loop_artifacts(full_colour):
 def test_legacy_loop_artifacts_are_refused_with_the_reason(saved_loop_fixture):
     """An artifact of the removed legacy engine (``rusticol.loop-runtime.v3``)
     is refused, typed, by the manifest reader, ``Runtime.load`` and
-    ``inspect``: v2 is the only one-loop engine."""
+    ``inspect``: it was written by an earlier release (1.0.1), which the
+    writer check of both readers refuses first, with the regenerate sentence
+    (the format floor); the artifact writer's capability check names the
+    removed engine."""
 
     from pyamplicol import Runtime
     from pyamplicol.api.errors import CompatibilityError
     from pyamplicol.artifacts import inspect_artifact, load_manifest
 
     legacy = saved_loop_fixture("sdk-mixed-source")
-    reason = (
-        r"legacy-engine virtual processes \(rusticol\.loop-runtime\.v3\): the "
-        r"legacy one-loop engine was removed; v2 .* is the only one-loop "
-        r"engine; regenerate the artifact"
+    written = (
+        r"this artifact was written by pyAmpliCol 1\.0\.1 .*: regenerate the "
+        r"artifact with pyAmpliCol"
     )
     for load in (
         lambda: load_manifest(legacy, verify_payloads=False),
         lambda: Runtime.load(legacy),
         lambda: inspect_artifact(legacy),
     ):
-        with pytest.raises(CompatibilityError, match=reason):
+        with pytest.raises(CompatibilityError, match=written):
             load()
+    reason = (
+        r"legacy-engine virtual processes \(rusticol\.loop-runtime\.v3\): the "
+        r"legacy one-loop engine was removed; v2 .* is the only one-loop "
+        r"engine; regenerate the artifact"
+    )
     # The artifact writer's own capability check (behind the manifest reader).
     from pyamplicol.generation.artifact_writer import _required_runtime_capabilities
 

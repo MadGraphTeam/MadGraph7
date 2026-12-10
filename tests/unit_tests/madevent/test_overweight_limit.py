@@ -295,7 +295,7 @@ class TestEnforceOverweightLimit(unittest.TestCase):
         r.read_results(os.path.join(self.pdir, 'G2', 'results.dat'))
         g2 = [j for j in self.jobs if j['directory'].startswith('G2')]
         empty = sum(j['nevents'] for j in g2 if j['directory'].endswith('_0'))
-        self.assertAlmostEqual(r.axsec, 1. - .5 * empty / r.nevents, 4) # results.dat: 5 digits
+        self.assertAlmostEqual(r.axsec, 1. - .5 * empty / r.nevents, 14)
 
     def test_not_event_generation(self):
         # refine for a precision: no channel bookkeeping, nothing to do

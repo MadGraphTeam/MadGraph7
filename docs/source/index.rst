@@ -6,10 +6,10 @@ include vectorization and GPU support for matrix element evaluation and phase-sp
 sampling, machine-learning-accelerated phase-space integration and sampling through
 MadNIS, and more accurate handling of spin correlations in MadSpin.
 
-Alpha release
+Beta release
 -------------
 
-This is an **alpha release**, meant for testing and feedback, **not for production**.
+This is a **beta release**, meant for testing and feedback, **not for production**.
 The MadGraph7 workflow currently covers leading-order event generation. The LO workflow
 from MG5_aMC@NLO is still reachable through the ``output madevent`` mode. The NLO
 workflow is also available (with only minor updates). The AmpliCol backend is available
@@ -54,10 +54,11 @@ If you need a stable release, use the
    :hidden:
 
    pyamplicol/README
-   pyamplicol/user/installation
-   pyamplicol/user/gentle-walkthrough
-   pyamplicol/user/configuration
-   pyamplicol/user/python-api
-   pyamplicol/user/profiling-and-benchmarking
-   pyamplicol/user/architecture-overview
+   pyamplicol/user/getting-started
+   pyamplicol/user/guides
+   pyamplicol/user/one-loop
+   pyamplicol/user/interfaces
+   pyamplicol/reference/index
+   pyamplicol/user/troubleshooting
+   pyamplicol/user/about
    pyamplicol/development/README

@@ -374,6 +374,33 @@ namespace madmatrix
     return params.csymOk;
   }
 
+  // The good helicities of the flavors of one page (two in mixed precision), as
+  // bits over the positions in params.goodHel: the rows of goodHelFlavor
+  // (ProcessParameters.h) of every flavor its lanes carry. UMAMI sorts a call so
+  // that a page holds one flavor; OR-ing over the lanes keeps a page of several
+  // complete all the same. The helicity loops of sigmaKin and hr_page skip the
+  // other rows: they vanish for the flavor of the page, and computing them was the
+  // cost of a merged matrix element over a dedicated one (6 of the 15 rows of
+  // q q~ > w+ q q~ for d d~ > w+ s c~).
+  struct PageHelMask
+  {
+    unsigned long long bits[ProcessParameters::nGoodHelWords];
+    bool has( const int ighel ) const { return ( ( bits[ighel / 64] >> ( ighel % 64 ) ) & 1ULL ) != 0; }
+  };
+
+  inline PageHelMask
+  page_hel_mask( const ProcessParameters& params, const unsigned int* iflavorVec, const int ievt00, const int nlanes )
+  {
+    PageHelMask mask;
+    for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ ) mask.bits[w] = 0;
+    for( int ie = 0; ie < ( iflavorVec != nullptr ? nlanes : nmaxflavor ); ie++ )
+    {
+      const unsigned int iflavor = iflavorVec != nullptr ? iflavorVec[ievt00 + ie] % (unsigned int)nmaxflavor : (unsigned int)ie;
+      for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ ) mask.bits[w] |= params.goodHelFlavor[iflavor][w];
+    }
+    return mask;
+  }
+
   const short* getHelicities()
   {
     return &cHel[0][0];
@@ -633,7 +660,7 @@ namespace madmatrix
     // The parameters of the process, under the names EvaluateDiagrams.inc uses. The
     // independent parameters are copied: a local array cannot alias the buffers written
     // below, so that they are not read again after every store.
-    fptype cIPD[ProcessParameters::nIPD];
+    fptype_denom cIPD[ProcessParameters::nIPD];
     for( int i = 0; i < ProcessParameters::nIPD; i++ ) cIPD[i] = params.IPD[i];
     const fptype* cIPC = params.IPC;
     const int* cIPF_partner1 = params.IPF_partner1;
@@ -875,7 +902,7 @@ namespace madmatrix
     using F_ACCESS = HostAccessIflavorVec;
     mgDebug( 0, __FUNCTION__ );
     // The parameters of the process, under the names the recycled calls use (as in calculate_jamps)
-    fptype cIPD[ProcessParameters::nIPD];
+    fptype_denom cIPD[ProcessParameters::nIPD];
     for( int i = 0; i < ProcessParameters::nIPD; i++ ) cIPD[i] = params.IPD[i];
     const fptype* cIPC = params.IPC;
     const int* cIPF_partner1 = params.IPF_partner1;
@@ -1050,6 +1077,7 @@ namespace madmatrix
            const fptype_sv& csymExtra,
            [[maybe_unused]] const fptype_sv* csymExtra2,
            const bool storeChannelWeights,
+           const PageHelMask& helMask,       // the rows of the flavor of the page (page_hel_mask)
            const int ievt00 )
   {
     using E_ACCESS = HostAccessMatrixElements;
@@ -1106,6 +1134,7 @@ namespace madmatrix
       {
         cxtype_sv* jamp_sv = ghelJamp_sv + (size_t)ighel * nParity * ncolor;
         for( int i = 0; i < nParity * ncolor; i++ ) jamp_sv[i] = cxzero_sv<cxtype_sv>();
+        if( !helMask.has( ighel ) ) continue; // a row of another flavor: zero jamps
         hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, ampAll_sv, jampAll_sv, numAll_sv, jamp_sv,
                          storeChannelWeights, allNumerators, allDenominators, jamp2_sv, ievt00 );
       }
@@ -1116,6 +1145,12 @@ namespace madmatrix
 #endif
     for( int ighel = 0; ighel < cNGoodHel; ighel++ )
     {
+      if( !helMask.has( ighel ) )
+      {
+        // a row of another flavor: the running sum stays
+        MEs_ighel[ighel] = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
+        continue;
+      }
       const fptype_sv me1before = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
       cxtype_amp_sv jamp_sv[nParity * njampso] = {};
       hr_row_or_plain( params, cGoodHel[ighel], allmomenta, allcouplings, iflavorVec, ampAll_sv, jampAll_sv, numAll_sv, jamp_sv,
@@ -1216,7 +1251,8 @@ namespace madmatrix
                        fptype_amp* allNumerators,        // output: multichannel numerators[nevt], running_sum_over_helicities
                        fptype_amp* allDenominators,      // output: multichannel denominators[nevt], running_sum_over_helicities
                        bool* isGoodHel,                  // output: isGoodHel[ncomb] - host array
-                       const int nevt )                  // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                       const int nevt,                   // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
+                       bool* isGoodHelFlavor )           // output: isGoodHelFlavor[nmaxflavor*ncomb] (if not nullptr), the good helicities of each flavor
   {
     // Allocate arrays at build time to contain at least 16 events (or at least neppV events if neppV>16, e.g. in future VPUs)
     constexpr int maxtry0 = goodHelScanEvents; // 16, but at least neppV
@@ -1233,6 +1269,11 @@ namespace madmatrix
     // flavors (extra helicities simply contribute 0 for a given flavor at run
     // time, exactly as in the scalar standalone_cpp per-flavor good-hel filter).
     for( int ihel = 0; ihel < ncomb; ihel++ ) isGoodHel[ihel] = false;
+    // and the list of each flavor on its own (ProcessParameters::goodHelFlavor),
+    // the union over the crossings of that flavor: sigmaKin skips the rows of the
+    // union a page's flavor does not have, as Fortran's GOODHEL(NCOMB,NFLAV)
+    if( isGoodHelFlavor != nullptr )
+      for( int i = 0; i < nmaxflavor * ncomb; i++ ) isGoodHelFlavor[i] = false;
 #ifdef MADMATRIX_HR_CHECK
     // --hel_recycling: record which amplitudes are alive at these parameters (hr_check_stale)
     HrCheck check;
@@ -1311,7 +1352,23 @@ namespace madmatrix
       // dedup. A row that far below the largest cannot bias the helicity sum
       // whichever way it is paired, while a genuine parity violation shows up
       // at the relative level. One verdict for every crossing.
+      // FP32 amplitudes (FPTYPE=f and the default v) round at ~1e-7 per
+      // operation: an FP64 tolerance there switches the dedup off (all ncomb
+      // rows evaluated, the mirrored half outside the hel-recycling table: v
+      // ran 1.7x slower than d on g g > t t~ g g). Measured on the scan
+      // points (simd_128, FP32), the mirror rows of C-symmetric processes
+      // differ by up to 7e-7 of the largest |M|^2 and 1.3e-5 of the pair
+      // (g g > t t~ g g (g), u u~ > t t~ g g), a genuine parity violation by
+      // O(1) on both (0.7 for u u~ > e+ e-, u u~ > z g g). A pair is flagged
+      // only above both FP32 tolerances (1e-5): the cut against the largest
+      // |M|^2 stays ~15x above the roundoff (as the verdict latches, one
+      // harder point of the run must not switch the dedup off).
       {
+#if defined MADMATRIX_FPTYPE_FLOAT
+        const fptype csymRel = (fptype)1e-5, csymAbs = (fptype)1e-5;
+#else
+        const fptype csymRel = (fptype)1e-6, csymAbs = (fptype)1e-12;
+#endif
         fptype mmax = (fptype)0.;
         for( int h = 0; h < ncomb; h++ )
           for( int ie = 0; ie < neppV; ++ie )
@@ -1331,7 +1388,7 @@ namespace madmatrix
               if( d < (fptype)0. ) d = -d;
               const fptype aa = a < (fptype)0. ? -a : a;
               const fptype bb = b < (fptype)0. ? -b : b;
-              if( d > (fptype)1e-6 * ( aa + bb ) && d > (fptype)1e-12 * mmax )
+              if( d > csymRel * ( aa + bb ) && d > csymAbs * mmax )
                 cCsymBad = true;
             }
           }
@@ -1343,15 +1400,22 @@ namespace madmatrix
     // of the sum over helicities at one of the events -- not exactly 0 with a
     // massive leg (see limhel) -- OR-ed over the ids: one list for every crossing
     const double relhel = hel_massive ? 0. : limhel;
+    bool* isGoodHelThisFlavor = isGoodHelFlavor != nullptr ? isGoodHelFlavor + ( iflav % nmaxflavor ) * ncomb : nullptr;
     for( int ievt = 0; ievt < maxtry; ++ievt )
     {
       fptype sumhel = 0;
       for( int ihel = 0; ihel < ncomb; ihel++ ) sumhel += std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] );
       for( int ihel = 0; ihel < ncomb; ihel++ )
-        if( std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] ) > sumhel * relhel / ncomb ) isGoodHel[ihel] = true;
+        if( std::abs( helMEs[(size_t)ihel * maxtry0 + ievt] ) > sumhel * relhel / ncomb )
+        {
+          isGoodHel[ihel] = true;
+          if( isGoodHelThisFlavor != nullptr ) isGoodHelThisFlavor[ihel] = true;
+        }
     }
     } // end loop over flavor combinations (per-flavor good-helicity union)
     close_good_hel( isGoodHel, cHel );
+    if( isGoodHelFlavor != nullptr )
+      for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ ) close_good_hel( isGoodHelFlavor + iflavor * ncomb, cHel );
 #ifdef MADMATRIX_HR_CHECK
     hrCheck = nullptr;
     // stale if it is at one of the scans of an instance (until reset_good_helicities, umami.cc)
@@ -1364,7 +1428,8 @@ namespace madmatrix
 
   int                                          // output: nGoodHel (the number of good helicity combinations out of ncomb)
   sigmaKin_setGoodHel( ProcessParameters& params, // output: the good helicities of the process
-                       const bool* isGoodHel )   // input: isGoodHel[ncomb] - host array
+                       const bool* isGoodHel,    // input: isGoodHel[ncomb] - host array
+                       const bool* isGoodHelFlavor ) // input: isGoodHelFlavor[nmaxflavor*ncomb] (nullptr: isGoodHel for every flavor)
   {
     int nGoodHel = 0;
     int goodHel[ncomb] = { 0 }; // all zeros https://en.cppreference.com/w/c/language/array_initialization#Notes
@@ -1404,6 +1469,28 @@ namespace madmatrix
         for( int h = n; h < ncomb; h++ ) params.goodHel[h] = 0;
         params.nGoodHel = n;
         nGoodHel = n;
+      }
+    }
+    // The rows of each flavor, as bits over the positions in params.goodHel. A
+    // C-parity representative stands for its mirror too: it is kept for a flavor
+    // that has either (they have the same |M|^2 when the dedup holds).
+    // Only without split amplitude orders (nampso == 1): there a row whose |M|^2
+    // vanishes for a flavor has vanishing jamps, and skipping it changes nothing.
+    // With them, the scan sees the |M|^2 of the chosen squared orders (an
+    // interference such as QED^2==2), which can vanish for a flavor while the jamps
+    // of the row do not: they still weigh the colour choice (jamp2) and the squared
+    // orders captured for every order (allSquaredOrderMEs). Every flavor keeps the
+    // union there, as on GPU, which chooses the same colours.
+    for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
+    {
+      unsigned long long* mask = params.goodHelFlavor[iflavor];
+      for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ ) mask[w] = 0;
+      const bool* flavorGood = isGoodHelFlavor != nullptr && nampso == 1 ? isGoodHelFlavor + iflavor * ncomb : nullptr;
+      for( int ighel = 0; ighel < params.nGoodHel; ighel++ )
+      {
+        const int ihel = params.goodHel[ighel];
+        const bool good = flavorGood == nullptr || flavorGood[ihel] || ( params.csymOk && flavorGood[cFlip[ihel]] );
+        if( good ) mask[ighel / 64] |= 1ULL << ( ighel % 64 );
       }
     }
 #ifdef MG_HR_PROBE
@@ -1573,9 +1660,42 @@ namespace madmatrix
             bool mulChannelWeight,             // if true, multiply channel weight to ME output
             const int nevt,                    // input: #events (for cuda: nevt == ndim == gpublocks*gputhreads)
             const bool sampleSignedHelicity,   // input: choose the helicity on |T_i| and return sign(T_i)*sum|T| (split orders only)
-            const int* allihel )               // input: helicity index [0,ncomb) of each event[nevt]; nullptr to sum over the good helicities
+            const int* allihel,
+            fptype* allSquaredOrderMEs,
+            const std::size_t squaredOrderStride )               // input: helicity index [0,ncomb) of each event[nevt]; nullptr to sum over the good helicities
   {
     mgDebugInitialise();
+
+    if( allSquaredOrderMEs != nullptr && allihel == nullptr && params.csymOk )
+    {
+      ProcessParameters fullParams = params;
+      bool learned[ncomb] = {};
+      for( int i = 0; i < params.nGoodHel; ++i )
+      {
+        const int h = params.goodHel[i];
+        learned[h] = true;
+        learned[cFlip[h]] = true;
+      }
+      fullParams.nGoodHel = 0;
+      for( int h = 0; h < ncomb; ++h )
+        if( learned[h] ) fullParams.goodHel[fullParams.nGoodHel++] = h;
+      fullParams.nGoodHelRows = fullParams.nGoodHel;
+      fullParams.csymOk = false;
+      // goodHelFlavor indexes positions in goodHel, which this list renumbers: every
+      // flavor gets every row (the union, as sigmaKin_setGoodHel sets with nampso > 1,
+      // the only case that captures the squared orders)
+      for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
+        for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ )
+          fullParams.goodHelFlavor[iflavor][w] = 0;
+      for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
+        for( int ighel = 0; ighel < fullParams.nGoodHel; ighel++ )
+          fullParams.goodHelFlavor[iflavor][ighel / 64] |= 1ULL << ( ighel % 64 );
+      sigmaKin( fullParams, allmomenta, allcouplings, iflavorVec, allrndhel, allrndcol,
+                allChannelIds, allrnddiagram, allMEs, allselhel, allselcol,
+                allNumerators, allDenominators, allDiagramIdsOut, mulChannelWeight,
+                nevt, sampleSignedHelicity, allihel, allSquaredOrderMEs, squaredOrderStride );
+      return;
+    }
 
     // SANITY CHECKS for madmatrix code generation
     {
@@ -1624,7 +1744,7 @@ namespace madmatrix
     const int nGoodLoop = cNGoodHel;
 #ifdef _OPENMP
     // OMP multithreading #575 (NB: tested only with gcc11 so far)
-#define _OMPLIST0 cHel, allcouplings, allMEs, allmomenta, allrndcol, allrndhel, allselcol, allselhel, allihel, params, cNGoodHel, cGoodHel, nhelEval, nGoodLoop, npagV2, sampleSignedHelicity
+#define _OMPLIST0 cHel, allcouplings, allMEs, allmomenta, allrndcol, allrndhel, allselcol, allselhel, allihel, params, cNGoodHel, cGoodHel, nhelEval, nGoodLoop, npagV2, sampleSignedHelicity, allSquaredOrderMEs, squaredOrderStride
 #define _OMPLIST1 , allDenominators, allNumerators, allChannelIds, allDiagramIdsOut, allrnddiagram, iflavorVec, madmatrix::icolamp, madmatrix::channel2iconfig
 #pragma omp parallel for default( none ) shared( _OMPLIST0 _OMPLIST1 )
 #undef _OMPLIST0
@@ -1647,6 +1767,8 @@ namespace madmatrix
       fptype_sv csymExtra{};
       for( int ie = 0; ie < neppV; ie++ )
         reinterpret_cast<fptype*>( &csymExtra )[ie] = ( allihel == nullptr && csym_lane_on( params, iflavorVec[ievt00 + ie] ) ) ? (fptype)1. : (fptype)0.;
+      // the good helicities of the flavor of this page (page_hel_mask)
+      const PageHelMask helMask = page_hel_mask( params, iflavorVec, ievt00, neppV );
 
 #ifdef MADMATRIX_HEL_RECYCLING
       // --hel_recycling: the recycled block for every helicity row of this page at
@@ -1654,11 +1776,11 @@ namespace madmatrix
       // unless its tables are too big for this SIMD width (hrUseRecycling), or
       // each event has a helicity of its own (allihel: the recycled rows are made
       // for the good helicities, not per SIMD lane)
-      if( hrUseRecycling && allihel == nullptr && !params.hrStale )
+      if( hrUseRecycling && allihel == nullptr && !params.hrStale && allSquaredOrderMEs == nullptr )
       {
         hr_page( params, allmomenta, allcouplings, iflavorVec, allMEs, allNumerators, allDenominators, jamp2_sv, MEs_ighel,
                  nullptr, csymExtra, nullptr,
-                 allChannelIds != nullptr || allrnddiagram != nullptr, ievt00 );
+                 allChannelIds != nullptr || allrnddiagram != nullptr, helMask, ievt00 );
       }
       else
 #endif
@@ -1681,6 +1803,7 @@ namespace madmatrix
           const int ihel = ( allihel != nullptr ? -1 : cGoodHel[ighel] ); // unused with allihel
           cxtype_sv* jamp_sv = ghelJamp_sv.data() + (size_t)ighel * nParity * ncolor;
           for( int i = 0; i < nParity * ncolor; i++ ) jamp_sv[i] = cxzero_sv<cxtype_sv>(); // calculate_jamps accumulates into jamp_sv
+          if( allihel == nullptr && !helMask.has( ighel ) ) continue; // a row of another flavor: zero jamps
           // **NB! in "mixed" precision, using SIMD, calculate_jamps computes MEs for TWO neppV pages with a single channelId! #924
           bool storeChannelWeights = allChannelIds != nullptr || allrnddiagram != nullptr;
           calculate_jamps( params, ( allihel != nullptr ? nullptr : cHel[ihel] ), allihel, allmomenta, allcouplings, iflavorVec, jamp_sv, storeChannelWeights, allNumerators, allDenominators, jamp2_sv, ievt00 );
@@ -1703,6 +1826,12 @@ namespace madmatrix
         for( int ighel = 0; ighel < nhelEval; ighel++ )
         {
           const int ihel = ( allihel != nullptr ? -1 : cGoodHel[ighel] ); // unused with allihel
+          if( allihel == nullptr && !helMask.has( ighel ) )
+          {
+            // a row of another flavor: the running sum stays
+            MEs_ighel[ighel] = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
+            continue;
+          }
           // Snapshot the running |M|^2 sum before this helicity's contribution is
           // added, so the C-parity step below can add the very same contribution again
           const fptype_sv me1before = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
@@ -1710,7 +1839,7 @@ namespace madmatrix
           // **NB! in "mixed" precision, using SIMD, calculate_jamps computes MEs for TWO neppV pages with a single channelId! #924
           bool storeChannelWeights = allChannelIds != nullptr || allrnddiagram != nullptr;
           calculate_jamps( params, ( allihel != nullptr ? nullptr : cHel[ihel] ), allihel, allmomenta, allcouplings, iflavorVec, jamp_sv, storeChannelWeights, allNumerators, allDenominators, jamp2_sv, ievt00 );
-          color_sum_cpu( allMEs, jamp_sv, ievt00 );
+          color_sum_cpu( allMEs, jamp_sv, ievt00, allSquaredOrderMEs, squaredOrderStride );
           MEs_ighel[ighel] = E_ACCESS::kernelAccess( E_ACCESS::ieventAccessRecord( allMEs, ievt00 ) );
           // C-parity weight 2 where the lane's sum was de-duplicated: the mirror
           // row this representative stands for has an identical |M|^2. MEs_ighel
@@ -1752,21 +1881,23 @@ namespace madmatrix
           }
         }
         const bool okcdf = nGoodLoop > 0 && valid_flavor_id( iflavorVec[ievt] ) && selectable_total( MEs_ighel[nGoodLoop - 1] );
+        // The hit, or the last helicity with a weight when rndhel is not below 1
+        // (a double just below 1 rounds to 1 in a float fptype, #542), as in select_helicity_signed
+        int ighelSel = -1;
         for( int ighel = 0; okcdf && ighel < nGoodLoop; ighel++ )
         {
-          const bool okhel = allrndhel[ievt] < ( MEs_ighel[ighel] / MEs_ighel[nGoodLoop - 1] );
-          if( okhel )
-          {
-            // Unnormalised CDF bin [clo,chi) of the selected ighel, and the total
-            // ctot the stored variate is normalised by (okhel tested rnd < hi/tot)
-            fptype clo = (fptype)0;
-            const fptype ctot = MEs_ighel[nGoodLoop - 1];
-            const fptype chi = MEs_ighel[ighel];
-            if( ighel > 0 ) clo = MEs_ighel[ighel - 1];
-            const int ihelF = selected_helicity( params, ighel, iflavorVec[ievt], allrndhel[ievt] * ctot, clo, chi ); // NB Fortran [1,ncomb], madmatrix [0,ncomb-1]
-            allselhel[ievt] = ihelF;
-            break;
-          }
+          if( MEs_ighel[ighel] == ( ighel > 0 ? MEs_ighel[ighel - 1] : (fptype)0 ) ) continue; // no weight
+          ighelSel = ighel;
+          if( allrndhel[ievt] < ( MEs_ighel[ighel] / MEs_ighel[nGoodLoop - 1] ) ) break;
+        }
+        if( ighelSel >= 0 )
+        {
+          // Unnormalised CDF bin [clo,chi) of the selected ighel, and the total
+          // ctot the stored variate is normalised by
+          const fptype ctot = MEs_ighel[nGoodLoop - 1];
+          const fptype chi = MEs_ighel[ighelSel];
+          const fptype clo = ighelSel > 0 ? MEs_ighel[ighelSel - 1] : (fptype)0;
+          allselhel[ievt] = selected_helicity( params, ighelSel, iflavorVec[ievt], allrndhel[ievt] * ctot, clo, chi ); // NB Fortran [1,ncomb], madmatrix [0,ncomb-1]
         }
       }
       const int vecsize = neppV;
@@ -1800,16 +1931,17 @@ namespace madmatrix
           // iconfig (#919), as the GPU does; -ffast-math could pass rnd < 0/0 instead
           channelIdVec[ieppV] = madmatrix::nchannels;
           const bool okcdf = valid_flavor_id( iflavorVec[ievt] ) && selectable_total( normalization );
+          // channelIdVec ends as the hit, or as the last channel with a weight when
+          // rnddiagram is not below 1 (a double just below 1 rounds to 1 in a float fptype, #542)
           for( unsigned int ichan = 0; okcdf && ichan < madmatrix::nchannels; ichan++ )
           {
             if( madmatrix::channel2iconfig[ichan] == -1 ) continue;
-            numerator_sum += allNumerators[ievt / neppV * neppV * ndiagrams +
-                                           ichan * neppV + ieppV % neppV];
-            if( allrnddiagram[ievt] < numerator_sum / normalization )
-            {
-              channelIdVec[ieppV] = ichan + 1;
-              break;
-            }
+            const fptype numerator = allNumerators[ievt / neppV * neppV * ndiagrams +
+                                                   ichan * neppV + ieppV % neppV];
+            if( !( numerator > 0 ) ) continue;
+            numerator_sum += numerator;
+            channelIdVec[ieppV] = ichan + 1;
+            if( allrnddiagram[ievt] < numerator_sum / normalization ) break;
           }
           if( allDiagramIdsOut ) allDiagramIdsOut[ievt] = channelIdVec[ieppV];
         }
@@ -1852,13 +1984,13 @@ namespace madmatrix
           const int ievt = ievt00 + ieppV;
           allselcol[ievt] = 0; // no color unless one is chosen below (vanishing or NaN jamp2 sum)
           const bool okcdf = valid_flavor_id( iflavorVec[ievt] ) && selectable_total( targetamp[ncolor_flow - 1] );
+          // allselcol ends as the hit, or as the last flow with a weight when rndcol is
+          // not below 1 (a double just below 1 rounds to 1 in a float fptype, #542)
           for( int icolC = 0; okcdf && icolC < ncolor_flow; icolC++ )
           {
-            if( allrndcol[ievt] < ( targetamp[icolC] / targetamp[ncolor_flow - 1] ) )
-            {
-              allselcol[ievt] = icolC + 1; // NB Fortran [1,ncolor], madmatrix [0,ncolor-1]
-              break;
-            }
+            if( !( targetamp[icolC] > ( icolC > 0 ? targetamp[icolC - 1] : 0 ) ) ) continue; // no weight
+            allselcol[ievt] = icolC + 1; // NB Fortran [1,ncolor], madmatrix [0,ncolor-1]
+            if( allrndcol[ievt] < ( targetamp[icolC] / targetamp[ncolor_flow - 1] ) ) break;
           }
         }
       }
@@ -1881,8 +2013,12 @@ namespace madmatrix
       const int ievt0 = ipagV * neppV;
       fptype* MEs = E_ACCESS::ieventAccessRecord( allMEs, ievt0 );
       fptype_sv& MEs_sv = E_ACCESS::kernelAccess( MEs );
+      auto normalize = [&]( fptype* output )
+      {
+        fptype* values = E_ACCESS::ieventAccessRecord( output, ievt0 );
+        fptype_sv& output_sv = E_ACCESS::kernelAccess( values );
       if constexpr( !use_crossing ) // the flavor the page was evaluated with (JampsPreamble.h)
-        MEs_sv = MEs_sv * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
+        output_sv = output_sv * static_cast<fptype>( broken_symmetry_factor( iflavorVec[ievt0] % nmaxflavor ) ) / static_cast<fptype>( helcolDenominators[0] );
       else
       {
         // Per-event crossing-aware denominator: the crossing may differ per
@@ -1896,13 +2032,22 @@ namespace madmatrix
           const unsigned int fid = iflavorVec[ievt0 + ieppV];
           const int dcr = (int)( fid / nmaxflavor );
           const int dfl = (int)( fid % nmaxflavor );
-          fptype& me = reinterpret_cast<fptype*>( &MEs_sv )[ieppV];
+          fptype& me = reinterpret_cast<fptype*>( &output_sv )[ieppV];
           if( dcr == 0 )
             me *= (fptype)broken_symmetry_factor( dfl ) / helcolDenominators[0];
           else if( spincol_cross( dcr ) == 0 )
             me = (fptype)0.; // no such crossing-table row -> ME 0
           else
             me *= (fptype)1. / ( (fptype)spincol_cross( dcr ) * (fptype)ident_cross( dcr, dfl ) );
+        }
+      }
+      };
+      normalize( allMEs );
+      if( allSquaredOrderMEs )
+      {
+        for( int iso = 0; iso < ProcessData::nsqampso; ++iso )
+        {
+          normalize( allSquaredOrderMEs + iso * squaredOrderStride );
         }
       }
       if( storeChannelWeights ) // fix segfault #892 (not 'channelIds[0] != 0')

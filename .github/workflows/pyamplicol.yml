@@ -2,6 +2,19 @@ name: pyAmpliCol
 
 # Ported from the standalone pyamplicol repository (tests.yml and
 # release-artifacts.yml). Every job runs inside pyamplicol/.
+#
+# What runs when:
+#  - push to main, workflow_dispatch: the full suite, every job below
+#    (Python 3.11-3.14, release-runtime with the Rust workspace tests, the
+#    Fortran oracle, the sdist and the manylinux and macOS wheels).
+#  - non-draft pull request: the light jobs always (Python 3.11 lightweight
+#    API and CI tools, source contracts, installer, prepared models, release
+#    preflight, Fortran oracle, sdist); release-runtime and the manylinux
+#    wheel only when the PR touches pyamplicol or a file it depends on (the
+#    `changes` job); never the macOS wheels nor the validated-artifact
+#    collection, which needs them. main's push run is the safety net.
+#  - release.yml (workflow_call with full_matrix, event `release`): only the
+#    release-artifact jobs; the gate already required main's green full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -26,6 +39,11 @@ permissions:
   actions: write
   contents: read
 
+# A pull request's newer push cancels its running build. On main a running
+# full suite (about 2-4 h) is never cancelled: the next merge's run waits as
+# pending, and a still newer merge replaces that pending run (GitHub keeps
+# one pending run per group). release.yml's gate re-dispatches a tagged
+# commit whose run was replaced (require_green_ci, redispatch_ref).
 concurrency:
   group: pyamplicol-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,8 +57,9 @@ env:
   SYMBOLICA_HIDE_BANNER: "1"
 
 jobs:
-  # Skips the heavy jobs unless pyamplicol changed; a job, not `paths:`, so every
-  # commit still gets a (green) run for release.yml's CI gate.
+  # On a pull request: does it touch pyamplicol or a file it depends on? If
+  # not, the heavy jobs are skipped. A job, not `paths:`, so every commit still
+  # gets a (green) run. Any other event: "true" (the full suite runs on main).
   changes:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -57,28 +76,25 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          # Release builds only build artifacts; main's run already tested them.
-          FULL_MATRIX: ${{ inputs.full_matrix && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [[ "$FULL_MATRIX" == true ]]; then
-            echo "pyamplicol=false" | tee -a "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # Only a pull request is filtered; the job conditions below decide
+          # what a release call (event `release`) runs.
           case "$EVENT" in
-            push) base="$PUSH_BEFORE" ;;
             pull_request) base="$PR_BASE" ;;
             *) base="" ;;
           esac
           # The file list is read into a variable first: piped into `grep -q`,
           # a long list (pull requests) made git exit on SIGPIPE once grep had
           # matched, and pipefail then turned the match into "false".
+          # The paths: pyamplicol itself, its workflows and actions, umami.h
+          # (symlinked into pyamplicol), the MadGraph bootstrap that installs
+          # it, and VERSION (pyamplicol's version is <MadGraph VERSION>.<N>).
           if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             changed=true
           elif files=$(git diff --name-only "$base" HEAD) && grep -qE \
-              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
+              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol|restore-pyamplicol-pip-cache)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
               <<< "$files"; then
             changed=true
           else
@@ -103,12 +119,14 @@ jobs:
   python-compatibility:
     name: Python ${{ matrix.python-version }} lightweight API
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # A pull request checks the oldest supported Python only (3.11, which
+        # also runs the CI-tool tests); main checks all four.
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -116,8 +134,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyamplicol/pyproject.toml
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: ${{ matrix.python-version }}
       - name: Install lightweight test dependency
         run: python -m pip install "pytest>=8.3,<9"
       - name: Check lightweight typed configuration API
@@ -127,6 +148,7 @@ jobs:
           python -m pytest
           tests/unit/test_config_models.py
           tests/unit/test_config_resolution.py
+          tests/unit/test_declaration_fingerprint.py
           -q
       - name: Check the CI tools
         if: matrix.python-version == '3.11'
@@ -153,7 +175,7 @@ jobs:
   source-contracts:
     name: Python 3.11 source and release contracts
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -162,13 +184,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: pyamplicol/pyproject.toml
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - name: Install source-contract test dependency
         run: python -m pip install "pytest>=8.3,<9"
       - name: Prepared models
         uses: ./.github/actions/pyamplicol_prepared_models
-      - name: Check the version follows the MadGraph VERSION file
+      - name: Check the version is <MadGraph VERSION>.<N>
         run: python tools/release/sync_version.py --check
       - name: Check public source, repository, and release contracts
         env:
@@ -180,6 +205,7 @@ jobs:
           tests/unit/test_deployment_harness.py
           tests/unit/test_public_import_laziness.py
           tests/unit/test_repository_policy.py
+          tests/unit/test_ninjars_single_source.py
           tests/unit/test_sdk_config.py
           tests/unit/test_otf_cache.py
           tests/release
@@ -206,7 +232,7 @@ jobs:
   installer:
     name: MadGraph installer and Symbolica library key
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -216,6 +242,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
         with:
           python-version: "3.11"
       - name: Build pyamplicol with install.py (checks the library key)
@@ -270,7 +301,9 @@ jobs:
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
     needs: [changes, python-compatibility, source-contracts]
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true' && github.event_name != 'push')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    # Main and dispatch runs always; a pull request only when it touches
+    # pyamplicol (about 2 h, half of it the runtime build and the Rust tests).
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -283,19 +316,19 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            pyamplicol/pyproject.toml
-            pyamplicol/dependencies/release-lock.toml
-            pyamplicol/dependencies/contributor-lock.toml
-            pyamplicol/dependencies/python-runtime-lock.toml
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           # rust-toolchain.toml lists them: installed here, rustup has nothing to
           # add on the first cargo call, where it hit a cargo-fmt conflict.
           components: clippy, rustfmt
+      # Restore only: warm_cache.yml's pyamplicol_cache job saves this entry on main.
       - name: Cache Cargo downloads
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: |
             ~/.cargo/registry/index
@@ -313,7 +346,16 @@ jobs:
           command -v make
       - name: Prepared models
         uses: ./.github/actions/pyamplicol_prepared_models
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and stage the published-dependency runtime (30 GiB RSS limit)
+        # One Cargo job on the 16 GB runner (see pyamplicol-eager-portability.yml):
+        # this build peaked at 14 GiB and lost its runner once. Only this step:
+        # with the prepared-model regeneration serialised too, the job would
+        # approach GitHub's 360-minute limit.
+        env:
+          PYAMPLICOL_BUILD_JOBS: "1"
         run: >-
           python tools/ci/memory_watchdog.py --limit-gib 30 --
           python dependencies/install_dependencies.py
@@ -381,9 +423,13 @@ jobs:
             tests/unit/test_generation_execution_schema.py \
             tests/unit/test_generation_stage_contract.py \
             tests/unit/test_model_loading.py \
+            tests/unit/test_model_builtin.py \
             tests/unit/test_sdk_config.py \
             tests/unit/test_selftest_fixture.py \
             tests/unit/test_symbolica_exact.py \
+            tests/unit/test_auxiliary_thread_start.py \
+            tests/unit/test_resource_exhaustion.py \
+            tests/unit/test_symbolica_log_capture.py \
             -q
       - name: Run eager prepared-model and runtime unit checks (30 GiB RSS limit)
         run: >-
@@ -415,6 +461,8 @@ jobs:
             tests/integration/test_correlators.py \
             tests/integration/test_correlator_colour_accuracy.py \
             tests/integration/test_otf_cache.py \
+            tests/integration/test_kernel_code_sharing.py \
+            tests/integration/test_reused_code_pages.py \
             tests/integration/test_adjoint_fft_runtime.py \
             tests/integration/test_generalized_adjoint_fft_runtime.py \
             tests/integration/test_recurrence_generation_runtime.py::test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings \
@@ -438,8 +486,14 @@ jobs:
       # in source-contracts: they are loop tests, which skip without a
       # Symbolica that accepts the package key, and source-contracts installs
       # no Symbolica.
-      # The last seven files are the fastest of the restored one-loop engine
-      # tests (about 70 s together).
+      # Two groups are listed for their speed (measured locally, one pytest
+      # process per group): the stability-display, wide-magnitude and
+      # tracked-precision files of the lane-rescue / runtime-options import
+      # (about 20 s), and the last seven files, the fastest of the restored
+      # one-loop engine tests (about 30 s). test_loop_v2_process_history.py
+      # is not listed: its child process uses Symbolica directly, which is
+      # refused without a personal licence once pytest holds the restricted
+      # thread.
       - name: Run the light one-loop tests without SYMBOLICA_LICENSE (30 GiB RSS limit)
         env:
           PYAMPLICOL_REQUIRE_SYMBOLICA_LICENSE: "1"
@@ -492,6 +546,9 @@ jobs:
             tests/unit/test_loop_scalar_bindings.py \
             tests/unit/test_loop_scalar_frontend.py \
             tests/unit/test_loop_paired_model.py \
+            tests/unit/test_relative_text.py \
+            tests/unit/test_loop_v2_wide.py \
+            tests/unit/test_loop_v2_tracked_precision.py \
             tests/unit/test_unlicensed_generation.py::test_every_native_entry_point_holds_the_library_key \
             tests/unit/test_symbolica_thread_license.py \
             tests/unit/test_loop_packed_payloads.py \
@@ -559,13 +616,18 @@ jobs:
 
   prepared-models:
     name: Release prepared-model archive
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
         with:
           python-version: "3.11"
       - name: Prepared models
@@ -602,7 +664,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - uses: actions/download-artifact@v5
         with:
           name: pyamplicol-prepared-models
@@ -645,11 +711,16 @@ jobs:
 
   independent-physics-oracle:
     name: Independent Fortran physics oracle
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
         with:
           python-version: "3.11"
       - name: Install the independent oracle toolchain
@@ -690,7 +761,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@1.99.1
       - uses: actions/download-artifact@v5
         with:
@@ -726,8 +801,10 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # main, dispatch and release only: 1.5-3.5 h on each of the two macOS
+  # runners (five macOS slots shared by the whole organization).
   macos-wheels:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: macOS release wheel and native deployment (${{ matrix.target }})
     needs: retained-sdist
     strategy:
@@ -759,7 +836,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - uses: dtolnay/rust-toolchain@1.99.1
       - name: Install build and deployment tools
         run: python -m pip install "build>=1.2,<2" "maturin==1.15.0" "twine>=6,<7"
@@ -800,6 +881,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.14"
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.14"
       - name: Test installed abi3 wheel on CPython 3.14
         run: >-
           python tools/ci/memory_watchdog.py --limit-gib 30 --
@@ -828,10 +914,13 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # About 45 min (up to 2 h when the build cache is cold): on a pull request
+  # only when it touches pyamplicol, the only Linux test of a wheel built from
+  # the sdist (it catches a file missing from the sdist before the merge).
   manylinux-wheel:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     name: manylinux release wheel and native deployment
-    needs: retained-sdist
+    needs: [changes, retained-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -839,12 +928,20 @@ jobs:
         with:
           name: pyamplicol-retained-sdist
           path: pyamplicol/.artifacts/retained
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and deploy-test in manylinux_2_28 x86_64
+        # The wheel is built from the retained sdist only (--skip-checkout-wheel),
+        # as the macOS wheels are. A second wheel from this checkout cannot be
+        # built here: its prepared models are not committed (only the sdist has
+        # them), and umami.h is a symlink into madspace/, outside the mount.
         run: |
           docker run --rm \
             -v "$PWD:/io" \
             -w /io \
             -e PYAMPLICOL_BUILD_MODE=release \
+            -e PYAMPLICOL_BUILD_JOBS=1 \
             quay.io/pypa/manylinux_2_28_x86_64@sha256:b04887b645dde99b9e955aeae3ff4da414992d0bd88259f046295b56361c5614 \
             /bin/bash -euxo pipefail -c '
               git config --global --add safe.directory "*"
@@ -864,6 +961,7 @@ jobs:
               "$PY311" tools/ci/memory_watchdog.py --limit-gib 30 -- \
                 "$PY311" tools/release/build_release_artifacts.py \
                 --retained-sdist .artifacts/retained/pyamplicol-*.tar.gz \
+                --skip-checkout-wheel \
                 --output-dir .artifacts/platform
               "$PY311" tools/ci/memory_watchdog.py --limit-gib 30 -- \
                 "$PY311" tools/release/test_deployment.py \
@@ -897,8 +995,9 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # Needs every platform's wheel (--require-all-targets), so not on a PR.
   validated-artifacts:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: Collect validated release artifacts
     needs: [retained-sdist, macos-wheels, manylinux-wheel]
     runs-on: ubuntu-24.04
@@ -911,7 +1010,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
-          cache: pip
+      - name: Restore the pyamplicol pip cache (built by warm_cache.yml)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
       - name: Install artifact validation tools
         run: python -m pip install "twine>=6,<7"
       - name: Audit and collect package files

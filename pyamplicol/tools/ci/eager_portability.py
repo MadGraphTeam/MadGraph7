@@ -343,6 +343,58 @@ def _evaluate_artifact(artifact: Path, momenta: Sequence[Sequence[float]]) -> co
     return complex(values[0])
 
 
+def reused_code_pages_check(
+    artifact: Path,
+    momenta: Sequence[Sequence[float]],
+    *,
+    process: str = DEFAULT_PROCESS_ID,
+    cycles: int = 20,
+    kernels: int = 400,
+) -> dict[str, int]:
+    """Compiled code on pages that earlier code freed computes what it should.
+
+    SymJIT frees the pages of dropped machine code and the allocator reuses
+    them for the next kernel; on aarch64 the instruction cache must then be
+    flushed (SymJIT >= 2.28.5), or the core may run the previous kernel's
+    instructions (stale values, SIGILL).
+
+    1. ``kernels`` rounds of the native self-test
+       (``_symjit_reused_code_pages_selftest``): with SymJIT's own translator
+       and outside pyAmpliCol's process-wide kernel cache, compile a kernel
+       (four shapes in turn, a different constant each round), execute it,
+       compare its value bit for bit with the exact one, drop it. It fails
+       on a wrong value, and also unless some kernels ran at an address that
+       an earlier, executed and dropped kernel had used: a green proves that
+       code on vacated pages ran its own instructions on this machine. On
+       x86-64 (coherent caches) it passes with or without the flush; it
+       cannot prove the absence of a race with another thread's code.
+    2. ``cycles`` load-evaluate-drop cycles of ``artifact``, every value
+       equal bit for bit to the first cycle's: the runtime paths that compile
+       and drop code at each load (plane kernels are kept for the process's
+       life by the kernel cache, so this does not by itself reuse their
+       pages)."""
+
+    import gc
+
+    from pyamplicol import Runtime, _rusticol
+
+    rounds, reused = _rusticol._symjit_reused_code_pages_selftest(kernels)
+    first: list[complex] | None = None
+    for cycle in range(cycles):
+        runtime = Runtime.load(artifact, process=process)
+        values_now = [complex(v) for v in runtime.evaluate((momenta,), precision=16)]
+        del runtime
+        gc.collect()
+        if first is None:
+            first = values_now
+        elif values_now != first:
+            raise PortabilityError(
+                f"reused code pages: load cycle {cycle} gave {values_now!r}, "
+                f"the first gave {first!r}"
+            )
+    return {"kernels": rounds, "reused": reused, "load_cycles": cycles}
+
+
 def _close(actual: complex, expected: complex, *, rtol: float, atol: float) -> bool:
     return abs(actual - expected) <= atol + rtol * abs(expected)
 
@@ -1127,6 +1179,9 @@ def consume_transfer(
             )
             with _temporary_environment(environment):
                 actual = _evaluate_artifact(artifact, momenta)
+                # Freed and reused code pages on this architecture (aarch64
+                # needs an instruction-cache flush for them).
+                reused_code_pages_check(artifact, momenta)
             if marker.exists() and marker.stat().st_size:
                 invocations = marker.read_text(encoding="utf-8", errors="replace")
                 raise PortabilityError(

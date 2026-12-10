@@ -30,6 +30,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.types import NativeEvaluationError
 from .._internal.versions import NATIVE_COMPILED_DIRECT_APPLICATION_ABI
 from .symbolica_helpers import _symbolica_instruction_program, saved_evaluator
@@ -212,6 +214,8 @@ def render_native_direct_cpp(
     try:
         raw_program = _symbolica_instruction_program(get_instructions())
         evaluator_state = saved_evaluator(evaluator)
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise NativeEvaluationError(
             "Symbolica could not expose its optimized evaluator instruction stream"

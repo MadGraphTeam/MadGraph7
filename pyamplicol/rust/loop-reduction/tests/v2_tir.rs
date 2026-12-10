@@ -190,10 +190,10 @@ fn count(statistics: &rusticol_core::loop_execution::v2::BackendStatistics, name
 }
 
 fn ninjars(arithmetic: &str, engine: &str) -> V2Backends {
-    V2Backends::NinjaRs(V2ReductionBackend {
-        reducer: V2Reducer::new(arithmetic, None, engine, true).unwrap(),
-        masters: PoleSelection::BOTH,
-    })
+    V2Backends::NinjaRs(V2ReductionBackend::new(
+        V2Reducer::new(arithmetic, None, engine, true).unwrap(),
+        PoleSelection::BOTH,
+    ))
 }
 
 type Lanes = Vec<Vec<LaneOutcome<f64>>>;
@@ -238,10 +238,10 @@ fn reference(groups: &[FamilyLanes<f64>], poles: Poles) -> Lanes {
 fn reference_arbitrary(groups: &[FamilyLanes<f64>], poles: Poles, digits: u32) -> Lanes {
     use symbolica::domains::float::Float;
     let _unlock = pyamplicol::unlock();
-    let mut backend = V2Backends::NinjaRs(V2ReductionBackend {
-        reducer: V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
-        masters: PoleSelection::BOTH,
-    });
+    let mut backend = V2Backends::NinjaRs(V2ReductionBackend::new(
+        V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
+        PoleSelection::BOTH,
+    ));
     let bits = Float::decimal_digits_to_bits(f64::from(digits)).unwrap();
     let lift = |v: &[C]| -> Vec<Complex<Float>> {
         v.iter()
@@ -947,25 +947,25 @@ fn extended_worst(
     let _unlock = pyamplicol::unlock();
     let truth_bits = Float::decimal_digits_to_bits(f64::from(digits)).unwrap();
     let exact = lifted(groups, truth_bits.max(bits));
-    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend {
-        reducer: V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
-        masters: PoleSelection::BOTH,
-    });
+    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend::new(
+        V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
+        PoleSelection::BOTH,
+    ));
     V2Backend::<Float>::begin(&mut ninja);
     let (truth, _) = V2Backend::<Float>::reduce(&mut ninja, &exact, poles, None).unwrap();
     let mut backend = if !ninjars {
         tir()
     } else if bits == 106 {
-        V2Backends::NinjaRs(V2ReductionBackend {
-            reducer: V2Reducer::new("double-double", None, "generic", true).unwrap(),
-            masters: PoleSelection::BOTH,
-        })
+        V2Backends::NinjaRs(V2ReductionBackend::new(
+            V2Reducer::new("double-double", None, "generic", true).unwrap(),
+            PoleSelection::BOTH,
+        ))
     } else {
         let digits = (f64::from(bits) * std::f64::consts::LOG10_2).floor() as u32;
-        V2Backends::NinjaRs(V2ReductionBackend {
-            reducer: V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
-            masters: PoleSelection::BOTH,
-        })
+        V2Backends::NinjaRs(V2ReductionBackend::new(
+            V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
+            PoleSelection::BOTH,
+        ))
     };
     let found: Vec<Vec<Vec<Complex<Float>>>> = if bits == 106 {
         let dd: Vec<FamilyLanes<DoubleFloat>> = lifted(groups, 106)
@@ -1235,8 +1235,6 @@ fn method_choice_rows_are_checked() {
                 (Ok(x), Ok(y)) => {
                     served += 1;
                     let z = truth[g][lane].as_ref().unwrap();
-                    let n = ninja[g][lane].as_ref().unwrap();
-                    let n_check = ninja_check[g][lane].as_ref().unwrap();
                     let scale = z.iter().map(size).fold(0., f64::max);
                     let spread = |p: &[C], q: &[C]| {
                         p.iter()
@@ -1245,13 +1243,22 @@ fn method_choice_rows_are_checked() {
                             .fold(0., f64::max)
                     };
                     let truth_error = spread(x, z) / scale;
-                    eprintln!(
-                        "family {g} lane {lane}: vs 80 digits {truth_error:e}, TIR estimate {:e}, \
-                         NinjaRS {:e} (estimate {:e})",
-                        spread(x, y) / scale,
-                        spread(n, z) / scale,
-                        spread(n, n_check) / scale
-                    );
+                    // NinjaRS's lane is recorded when it serves it (its
+                    // checked cancellation rescue may refuse it, typed).
+                    match (&ninja[g][lane], &ninja_check[g][lane]) {
+                        (Ok(n), Ok(n_check)) => eprintln!(
+                            "family {g} lane {lane}: vs 80 digits {truth_error:e}, TIR estimate \
+                             {:e}, NinjaRS {:e} (estimate {:e})",
+                            spread(x, y) / scale,
+                            spread(n, z) / scale,
+                            spread(n, n_check) / scale
+                        ),
+                        (Err(reason), _) | (_, Err(reason)) => eprintln!(
+                            "family {g} lane {lane}: vs 80 digits {truth_error:e}, TIR estimate \
+                             {:e}, NinjaRS refused: {reason}",
+                            spread(x, y) / scale
+                        ),
+                    }
                     assert!(
                         truth_error < 1e-12,
                         "family {g} lane {lane}: {truth_error:e}"
@@ -1432,10 +1439,10 @@ fn consistent_truth(groups: &[FamilyLanes<f64>], digits: u32) -> Lanes {
     let _unlock = pyamplicol::unlock();
     let bits = Float::decimal_digits_to_bits(f64::from(digits)).unwrap();
     let exact = lifted(groups, bits);
-    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend {
-        reducer: V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
-        masters: PoleSelection::BOTH,
-    });
+    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend::new(
+        V2Reducer::new("arbitrary", Some(digits), "generic", true).unwrap(),
+        PoleSelection::BOTH,
+    ));
     V2Backend::<Float>::begin(&mut ninja);
     let (truth, _) = V2Backend::<Float>::reduce(&mut ninja, &exact, Poles::All, None).unwrap();
     truth
@@ -2188,7 +2195,9 @@ where
 /// NinjaRS's defaults with `stability_threshold` and `relative_tolerance` 0
 /// (the routing `infrared_eps` kept). On T1's generic families and the
 /// near-forward boxes down to tiny angles, every lane the checked reducer
-/// serves keeps its value bitwise (a threshold only refuses), a lane it
+/// serves with accuracy evidence keeps its value bitwise (a threshold only
+/// refuses; a lane it serves uncertified under the vanishing rule has its
+/// re-reduced value), a lane it
 /// refuses is served finite or fails with a residual class (`NonFinite`,
 /// `MasterFailed`, or `Unstable` for an exact zero or NaN); the same reducer
 /// set back to checked is the checked default again, bitwise (its amplitudes
@@ -2199,12 +2208,22 @@ fn ninjars_zero_thresholds_keep_the_served_lanes_and_refuse_only_residuals() {
     use ninjars::fast::FastOptions;
     use rusticol_loop_reduction::runtime::fast_options;
     let defaults = FastOptions::default();
-    assert_eq!(fast_options(false), defaults);
+    // The checked default: NinjaRS's defaults with its cancellation rescue on
+    // (off in NinjaRS for callers without a test of their own).
+    assert_eq!(
+        fast_options(false),
+        FastOptions {
+            cancellation_rescue: true,
+            ..defaults
+        }
+    );
     assert_eq!(
         fast_options(true),
         FastOptions {
             stability_threshold: 0.0,
             relative_tolerance: 0.0,
+            // No cancellation trigger and no rescue in the unchecked mode.
+            cancellation_rescue: false,
             ..defaults
         }
     );
@@ -2224,6 +2243,12 @@ fn ninjars_zero_thresholds_keep_the_served_lanes_and_refuse_only_residuals() {
     let V2Backends::NinjaRs(inner) = &mut backend else {
         unreachable!("a NinjaRS backend")
     };
+    // The lanes the checked reduction served without accuracy evidence
+    // (the reducer's vanishing rule: a lane the rescue refused, served at
+    // its re-reduced value consistent with zero within that re-reduction's
+    // bound, uncertified): their value is not the unchecked one.
+    let uncertified: Vec<(usize, usize)> =
+        inner.uncertified.iter().map(|&(g, r, _)| (g, r)).collect();
     inner.reducer.set_unchecked(true);
     assert!(backend.unchecked());
     let (found, _) = reduce(&mut backend, &groups, Poles::All, None);
@@ -2231,6 +2256,10 @@ fn ninjars_zero_thresholds_keep_the_served_lanes_and_refuse_only_residuals() {
     for (g, group) in checked.iter().enumerate() {
         for (lane, value) in group.iter().enumerate() {
             match (value, &found[g][lane]) {
+                (Ok(a), Ok(b)) if uncertified.contains(&(g, lane)) => {
+                    eprintln!("family {g} lane {lane}: served uncertified {a:?}, unchecked {b:?}");
+                    assert!(a.iter().all(|z| z.re.is_finite() && z.im.is_finite()));
+                }
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "family {g} lane {lane}"),
                 (Err(reason), Ok(b)) => {
                     refused += 1;
@@ -2336,10 +2365,10 @@ fn an_arbitrary_rescaled_check_is_at_the_working_precision() {
     let (_, single) = run(std::slice::from_ref(&alone), ReductionCheck::RESCALED);
     assert_eq!(single[0][0], rescaled[0][1]);
     // NinjaRS's generic engine at the same precision: the same frame map.
-    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend {
-        reducer: V2Reducer::new("arbitrary", Some(57), "generic", true).unwrap(),
-        masters: PoleSelection::BOTH,
-    });
+    let mut ninja = V2Backends::NinjaRs(V2ReductionBackend::new(
+        V2Reducer::new("arbitrary", Some(57), "generic", true).unwrap(),
+        PoleSelection::BOTH,
+    ));
     V2Backend::<Float>::begin(&mut ninja);
     let (direct, checked) = V2Backend::<Float>::reduce(
         &mut ninja,
