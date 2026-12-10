@@ -9,7 +9,7 @@ description: "Build a pyAmpliCol artifact into a UMAMI matrix-element library fo
 
 Every tree-level artifact (the generated process directory) contains the
 sources of a shared library that implements the
-[Unified MAtrix eleMent Interface (UMAMI)](http://docs.madgraph.org/latest/madspace/umami-api.html).
+[Unified MAtrix eleMent Interface (UMAMI)](https://docs.madgraph.org/latest/madspace/umami-api.html).
 MadSpace loads it to integrate the process, and any C or C++ program can link
 it. The library evaluates through the same native runtime as the
 [C, C++, Fortran and Rust](native-apis.md) interfaces and needs neither Python
@@ -237,6 +237,12 @@ signs, read back from `helicity_export`, map the event helicities to the
 target's. The data file then has the optional sections `FTHS` and `STSG` with
 these signs.
 
+With a `denominator_artifact` (a leading-colour artifact without flavour unions,
+such as one with `lc_flow_layout = "all-flow-union"`), the denominator of the
+ratio is evaluated there: each flavour row is routed to its process like an
+uncrossed target, and the data file has the optional sections `DPRV`, `DPRC`
+and `FDEN`. The flavour switch still evaluates the reference.
+
 Incoming PDG codes keep their orientation for the parton densities. Aliases
 name the same computation and are not extra contributions. The copies of a
 contribution must be weighted as above, since their naive sum would count it
@@ -386,4 +392,4 @@ in the
 - [Process grouping](process-grouping.md): flavor classes and their warnings.
 - [Process artifacts and portability](artifacts-and-portability.md): moving
   artifacts between machines.
-- The [UMAMI specification](http://docs.madgraph.org/latest/madspace/umami-api.html).
+- The [UMAMI specification](https://docs.madgraph.org/latest/madspace/umami-api.html).

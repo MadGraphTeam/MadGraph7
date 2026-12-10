@@ -6895,7 +6895,7 @@ class RunCardNLO(RunCard):
         FKS momenta come in made the result depend on the subtraction
         partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
         p p > z{0} j [QCD] when only fks_b changes
-        (docs/nlo_polarisation_boost_plan.md, B13).
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
 
         Raises InvalidRunCard when the frame contains a leg that an infrared
         limit moves by a finite amount (me_frame_unsafe_legs): a massless
@@ -8046,12 +8046,15 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
         self.hide_toml_params('phasespace', [
             'subprocess_selection', 'mode', 't_channel', 'flat_mode',
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling'])
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -9762,9 +9765,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():

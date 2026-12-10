@@ -101,7 +101,7 @@ Gaps found (status 2026-10-19; all changes uncommitted in this worktree):
 * Scenarios as in the paper: no running (`mue_ref_fixed = 2000`), fixed `172.5`, dynamical
   (`fixed_extra_scale = False`, `mue_over_ref = 1`); `dynamical_scale_choice = 3` (H_T/2) for mu_R and
   mu_F, NNPDF4.0 NLO at both orders, m_t = 172.5.
-* Analysis `docs/eft_running_nlo/analysis_HwU_ttbar_eft.f` (5 GeV bins of m_tt); tail statistics from
+* Analysis `dev/notes/eft_running_nlo/analysis_HwU_ttbar_eft.f` (5 GeV bins of m_tt); tail statistics from
   sliced runs (`mxx_min_pdg`, m_tt > 620, 820, 1100, 1500 GeV). 23 bins from 345 to 2500 GeV (the paper has 7).
 * Result: NLO interference flat in the EFT scale (c_tq^(8): 2.04/2.07/2.05 pb for no running, m_t, H_T/2
   against 1.78/2.07/2.01 at LO; c_Qu^(1): 0.252/0.253/0.240 against 0.088/0.341/0.292 pb); ratio

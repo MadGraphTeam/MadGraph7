@@ -57,6 +57,15 @@ typedef struct {
     int32_t switch_arrangement;
 } RwdFlavour;
 
+/* DPRV: the denominator artifact; FDEN: each flavour's route to its processes (DPRC). */
+typedef struct {
+    uint32_t process_count, artifact, artifact_id, reserved;
+} RwdDenominator;
+
+typedef struct {
+    uint32_t process, permutation, helicity, factor;
+} RwdFlavourDenominator;
+
 typedef struct {
     uint32_t process, legs;
     int32_t assignment;
@@ -74,6 +83,8 @@ _Static_assert(sizeof(RwdProcess) == 20, "PROC layout");
 _Static_assert(sizeof(RwdFlavour) == 56, "FLAV layout");
 _Static_assert(sizeof(RwdEvaluation) == 24, "SEVL layout");
 _Static_assert(sizeof(RwdCall) == 24, "SCAL layout");
+_Static_assert(sizeof(RwdDenominator) == 16, "DPRV layout");
+_Static_assert(sizeof(RwdFlavourDenominator) == 16, "FDEN layout");
 _Static_assert(sizeof(ReweightSwitchOrdering) == 16 &&
                offsetof(ReweightSwitchOrdering, weight) == 8 &&
                offsetof(ReweightSwitchOrdering, arrangement) == 12 &&
@@ -84,10 +95,11 @@ _Static_assert(sizeof(ReweightSwitchTarget) == 32 &&
 _Static_assert(sizeof(ReweightSwitchFlows) == 8, "SFLW layout");
 _Static_assert(REWEIGHT_PARTICLE_COUNT <= 64, "at most 64 particles");
 
-/* FTHS and STSG (signs of crossed targets) are optional: written only when used. */
+/* FTHS and STSG (signs of crossed targets) and the denominator sections are optional. */
 enum {
     RW_PROV, RW_STRS, RW_I32P, RW_F64T, RW_PROC, RW_CHAN, RW_FLAV, RW_SEVL, RW_SCAL,
-    RW_SORD, RW_STGT, RW_SFLW, RW_SFID, RW_SHEL, RW_FTHS, RW_STSG, RW_SECTIONS
+    RW_SORD, RW_STGT, RW_SFLW, RW_SFID, RW_SHEL, RW_FTHS, RW_STSG, RW_DPRV, RW_DPRC,
+    RW_FDEN, RW_SECTIONS
 };
 #define RW_FIRST_OPTIONAL RW_FTHS
 static uint32_t const rw_tags[RW_SECTIONS] = {
@@ -99,16 +111,18 @@ static uint32_t const rw_tags[RW_SECTIONS] = {
     REWEIGHT_TAG('S', 'T', 'G', 'T'), REWEIGHT_TAG('S', 'F', 'L', 'W'),
     REWEIGHT_TAG('S', 'F', 'I', 'D'), REWEIGHT_TAG('S', 'H', 'E', 'L'),
     REWEIGHT_TAG('F', 'T', 'H', 'S'), REWEIGHT_TAG('S', 'T', 'S', 'G'),
+    REWEIGHT_TAG('D', 'P', 'R', 'V'), REWEIGHT_TAG('D', 'P', 'R', 'C'),
+    REWEIGHT_TAG('F', 'D', 'E', 'N'),
 };
 static uint32_t const rw_sizes[RW_SECTIONS] = {56, 1, 4, 8, 20, 8, 56, 24, 24, 16, 32, 8, 4, 4,
-                                               4, 8};
+                                               4, 8, 16, 20, 16};
 
 static pthread_mutex_t rw_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t rw_users;
 static unsigned char *rw_data;
 static size_t rw_size;
 static bool rw_mapped;
-static ReweightProcess *rw_processes;
+static ReweightProcess *rw_processes, *rw_denominator_processes;
 static ReweightFlavour *rw_flavours;
 static ReweightChannel *rw_channels;
 static ReweightSwitchEvaluation *rw_evaluations;
@@ -231,6 +245,32 @@ static bool rw_validate(RwdView *view) {
         if (!rw_signs(view, rho) ||
             (rho == REWEIGHT_NULL) != (flavours[f].target_signs == REWEIGHT_NULL))
             return rw_fail(view, "invalid flavour helicity signs");
+    }
+    bool has_denominator = view->at[RW_DPRV] != NULL;
+    if (has_denominator != (view->at[RW_DPRC] != NULL) ||
+        has_denominator != (view->at[RW_FDEN] != NULL))
+        return rw_fail(view, "denominator sections are incomplete");
+    if (has_denominator) {
+        RwdDenominator const *d = view->at[RW_DPRV];
+        if (view->count[RW_DPRV] != 1 || d->process_count < 1 ||
+            view->count[RW_DPRC] != d->process_count ||
+            view->count[RW_FDEN] != view->count[RW_FLAV] ||
+            !rw_string(view, d->artifact, false) || !rw_string(view, d->artifact_id, true))
+            return rw_fail(view, "invalid denominator record");
+        RwdProcess const *dprc = view->at[RW_DPRC];
+        for (uint64_t i = 0; i < d->process_count; ++i)
+            if (!rw_string(view, dprc[i].key, false) ||
+                !rw_string(view, dprc[i].alpha_s_name, true) ||
+                !rw_array(view, dprc[i].pdgs, n, false, INT32_MIN, INT64_C(1) << 32))
+                return rw_fail(view, "invalid denominator process record");
+        RwdFlavourDenominator const *fden = view->at[RW_FDEN];
+        for (uint64_t f = 0; f < view->count[RW_FDEN]; ++f)
+            if (fden[f].process >= d->process_count ||
+                !rw_array(view, fden[f].permutation, n, true, 0, (int64_t)n) ||
+                !rw_array(view, fden[f].helicity, REWEIGHT_EXPORTED_HELICITY_COUNT, false, -1,
+                          dprc[fden[f].process].helicity_count) ||
+                fden[f].factor >= constants)
+                return rw_fail(view, "invalid denominator flavour record");
     }
     if (!has_switch)
         return view->at[RW_STSG] == NULL ? true
@@ -395,9 +435,10 @@ static int32_t const *rw_ints(uint32_t ref) {
 }
 
 static void rw_unload(void) {
-    free(rw_processes); free(rw_flavours); free(rw_channels);
+    free(rw_processes); free(rw_denominator_processes); free(rw_flavours); free(rw_channels);
     free(rw_evaluations); free(rw_calls);
-    rw_processes = NULL; rw_flavours = NULL; rw_channels = NULL;
+    rw_processes = NULL; rw_denominator_processes = NULL; rw_flavours = NULL;
+    rw_channels = NULL;
     rw_evaluations = NULL; rw_calls = NULL;
     if (rw_mapped) munmap(rw_data, rw_size);
     else free(rw_data);
@@ -414,12 +455,16 @@ static bool rw_materialise(RwdView const *view) {
     rw_strings = view->at[RW_STRS];
     double const *constants = view->at[RW_F64T];
     size_t processes = p->reference_process_count + (size_t)p->target_process_count;
+    RwdDenominator const *d = view->at[RW_DPRV];
+    size_t denominators = d == NULL ? 0 : d->process_count;
     rw_processes = calloc(processes, sizeof(*rw_processes));
+    rw_denominator_processes = calloc(denominators + 1, sizeof(*rw_denominator_processes));
     rw_flavours = calloc(view->count[RW_FLAV] + 1, sizeof(*rw_flavours));
     rw_channels = calloc(view->count[RW_CHAN] + 1, sizeof(*rw_channels));
     rw_evaluations = calloc(view->count[RW_SEVL] + 1, sizeof(*rw_evaluations));
     rw_calls = calloc(view->count[RW_SCAL] + 1, sizeof(*rw_calls));
-    if (rw_processes == NULL || rw_flavours == NULL || rw_channels == NULL ||
+    if (rw_processes == NULL || rw_denominator_processes == NULL || rw_flavours == NULL ||
+        rw_channels == NULL ||
         rw_evaluations == NULL || rw_calls == NULL)
         return false;
     RwdProcess const *proc = view->at[RW_PROC];
@@ -427,6 +472,12 @@ static bool rw_materialise(RwdView const *view) {
         rw_processes[i] = (ReweightProcess){
             rw_text(proc[i].key), rw_ints(proc[i].pdgs), rw_text(proc[i].alpha_s_name),
             proc[i].alpha_s_power, proc[i].helicity_count};
+    RwdProcess const *dprc = view->at[RW_DPRC];
+    for (size_t i = 0; i < denominators; ++i)
+        rw_denominator_processes[i] = (ReweightProcess){
+            rw_text(dprc[i].key), rw_ints(dprc[i].pdgs), rw_text(dprc[i].alpha_s_name),
+            dprc[i].alpha_s_power, dprc[i].helicity_count};
+    RwdFlavourDenominator const *fden = view->at[RW_FDEN];
     RwdFlavour const *flav = view->at[RW_FLAV];
     for (size_t f = 0; f < view->count[RW_FLAV]; ++f) {
         RwdFlavour const *e = &flav[f];
@@ -441,7 +492,17 @@ static bool rw_materialise(RwdView const *view) {
             constants[e->target_factor], e->target_assignment,
             rw_text(e->target_assignment_key), e->switch_arrangement,
             view->at[RW_FTHS] == NULL ? NULL
-                : rw_ints(((uint32_t const *)view->at[RW_FTHS])[f])};
+                : rw_ints(((uint32_t const *)view->at[RW_FTHS])[f]),
+            e->reference_process, permutation, rw_ints(e->reference_helicity), 1.0};
+        if (fden != NULL) {
+            ReweightFlavour *entry = &rw_flavours[f];
+            entry->denominator_process = fden[f].process;
+            if (fden[f].permutation != REWEIGHT_NULL)
+                entry->denominator_permutation =
+                    (uint32_t const *)rw_ints(fden[f].permutation);
+            entry->denominator_helicity = rw_ints(fden[f].helicity);
+            entry->denominator_factor = constants[fden[f].factor];
+        }
     }
     RwdChannel const *chan = view->at[RW_CHAN];
     for (size_t c = 0; c < view->count[RW_CHAN]; ++c)
@@ -452,7 +513,9 @@ static bool rw_materialise(RwdView const *view) {
         rw_text(p->reference_artifact_id), rw_text(p->target_artifact_id),
         p->reference_process_count, rw_processes,
         p->target_process_count, rw_processes + p->reference_process_count,
-        p->channel_count, rw_channels, (p->flags & 1u) != 0, NULL};
+        p->channel_count, rw_channels, (p->flags & 1u) != 0, NULL,
+        d == NULL ? NULL : rw_text(d->artifact), d == NULL ? NULL : rw_text(d->artifact_id),
+        denominators, rw_denominator_processes};
     if ((p->flags & 2u) == 0) return true;
     RwdEvaluation const *sevl = view->at[RW_SEVL];
     for (size_t e = 0; e < view->count[RW_SEVL]; ++e)

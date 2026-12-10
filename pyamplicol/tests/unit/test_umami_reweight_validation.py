@@ -25,6 +25,10 @@ from pyamplicol.artifacts.umami_reweight import (
     write_reweight_provider,
     write_switch_sidecar,
 )
+from pyamplicol.artifacts.umami_reweight_data import (
+    decode_reweight_data,
+    encode_reweight_data,
+)
 
 
 def _process(identifier="proc"):
@@ -75,6 +79,57 @@ def test_valid_metadata_gives_tables():
     tables = reweight_tables(_document(), [_document()], "lc", "full")
     (row,) = tables.channels[0]
     assert row.permutation == (0, 1, 2, 3) and row.target_permutation is None
+    # without a denominator artifact the denominator is the reference
+    assert row.denominator_process is None and not tables.denominator_processes
+    assert tables.provider.denominator_artifact is None
+
+
+def test_denominator_artifact_gives_tables():
+    denominator = _document()
+    denominator["provider"]["artifact_id"] = "u"
+    denominator["runtime_processes"][0]["helicity_ids"] = ["h1", "h0"]
+    tables = reweight_tables(
+        _document(), [_document()], "lc", "full",
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    (row,) = tables.channels[0]
+    # the reference's own process: its permutation, the helicity matched by id
+    assert row.denominator_process == 0 and row.denominator_permutation is None
+    assert row.denominator_helicity == (1,) and row.denominator_factor == 1.0
+    assert [p.key for p in tables.denominator_processes] == ["proc"]
+    assert tables.provider.denominator_artifact == "lc_all_flows"
+    assert tables.provider.denominator_artifact_id == "u"
+    decoded = decode_reweight_data(encode_reweight_data(tables))
+    assert decoded.channels == tables.channels
+    assert decoded.denominator_processes == tables.denominator_processes
+    assert decoded.provider == tables.provider
+
+
+def test_denominator_needs_every_helicity():
+    denominator = _document()
+    denominator["runtime_processes"][0]["helicity_ids"] = ["other"]
+    with pytest.raises(ValueError, match="misses a helicity"):
+        reweight_tables(
+            _document(), [_document()], "lc", "full",
+            denominators=[denominator], denominator_path="lc_all_flows",
+        )
+
+
+def test_denominator_needs_its_path():
+    with pytest.raises(ValueError, match="both"):
+        reweight_tables(_document(), [_document()], "lc", "full", denominators=[])
+
+
+def test_denominator_cannot_have_unions():
+    denominator = _document()
+    denominator["channels"][0]["processes"][0]["members"] = [
+        {"pdgs": [21] * 4, "runtime": {"process_index": 0, "assignment": 0}}
+    ]
+    with pytest.raises(ValueError, match="flavour unions"):
+        reweight_tables(
+            _document(), [_document()], "lc", "full",
+            denominators=[denominator], denominator_path="lc_all_flows",
+        )
 
 
 @pytest.mark.parametrize(

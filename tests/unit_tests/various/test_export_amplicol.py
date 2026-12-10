@@ -137,12 +137,16 @@ class TestGenerationInProcess(unittest.TestCase):
         self.assertEqual(sys.path, before)
 
 
+# the denominator artifact, generated last in this process (no unions or crossing)
+ALL_FLOWS = ('lc_all_flows', None, False, None)
+
+
 class TestConcurrentArtifacts(unittest.TestCase):
     """With a license the full-colour artifact is generated in a child process
     while this one generates the leading-colour one."""
 
     def run_generate(self, licensed, unions=True, crossing=None, selector=None,
-                     selectors=None):
+                     selectors=None, layouts=None, providers=None):
         from madgraph.iolibs import amplicol_generation
         calls = []
         licensing = mock.Mock(_cpu_budget=lambda: 5)
@@ -150,7 +154,8 @@ class TestConcurrentArtifacts(unittest.TestCase):
         pyamplicol = mock.Mock(licensing=licensing, __file__='pyamplicol')
         reweight = mock.Mock()
         reweight.write_reweight_provider.side_effect = lambda *args, **kwargs: (
-            calls.append(('reweight',)) or ['p0'])
+            calls.append(('reweight',)) or (providers is not None and providers.append(
+                (args, kwargs))) or ['p0'])
         children = []
 
         class Child(object):
@@ -177,9 +182,12 @@ class TestConcurrentArtifacts(unittest.TestCase):
             job['selector_only_full_colour'] = selector
 
         def generate_artifact(p, artifact, accuracy, *args, **kwargs):
-            if selectors is not None:
+            name = os.path.basename(artifact)
+            if selectors is not None and name != amplicol_generation.LC_ALL_FLOWS:
                 selectors.append((accuracy, kwargs.get('selector_only_full_colour')))
-            calls.append((os.path.basename(artifact), kwargs.get('workers'),
+            if layouts is not None:
+                layouts.append((name, accuracy, kwargs.get('lc_flow_layout')))
+            calls.append((name, kwargs.get('workers'),
                           kwargs.get('flavor_unions'), kwargs.get('flavor_union_crossing')))
         with mock.patch.dict(sys.modules, modules), \
                 mock.patch.object(amplicol_generation, 'model_source'), \
@@ -192,38 +200,54 @@ class TestConcurrentArtifacts(unittest.TestCase):
     def test_full_colour_in_a_child_process(self):
         self.assertEqual(self.run_generate(True), [
             ('child', 'full', 2, True, False), ('lc', 3, True, False), ('wait',),
-            ('reweight',)])
+            ALL_FLOWS, ('reweight',)])
 
     def test_restricted_mode_generates_one_artifact_at_a_time(self):
         self.assertEqual(self.run_generate(False),
                          [('lc', None, True, False), ('full', None, True, False),
-                          ('reweight',)])
+                          ALL_FLOWS, ('reweight',)])
 
     def test_unions_off_reach_both_artifacts(self):
         self.assertEqual(self.run_generate(True, unions=False), [
             ('child', 'full', 2, False, False), ('lc', 3, False, False), ('wait',),
-            ('reweight',)])
+            ALL_FLOWS, ('reweight',)])
 
     def test_crossing_reaches_only_the_leading_colour_artifact(self):
         # without selector-only, full colour keeps its side-aware unions on both paths
         self.assertEqual(self.run_generate(True, crossing=True), [
             ('child', 'full', 2, True, False), ('lc', 3, True, True), ('wait',),
-            ('reweight',)])
+            ALL_FLOWS, ('reweight',)])
         self.assertEqual(self.run_generate(False, crossing=True),
                          [('lc', None, True, True), ('full', None, True, False),
-                          ('reweight',)])
+                          ALL_FLOWS, ('reweight',)])
+
+    def test_denominator_artifact_without_unions(self):
+        # lc_all_flows (all-flow-union layout) needs per-flavour processes
+        from madgraph.iolibs import amplicol_generation
+        for licensed in (True, False):
+            for crossing in (False, True):
+                layouts, providers = [], []
+                self.run_generate(licensed, crossing=crossing, selector=True,
+                                  layouts=layouts, providers=providers)
+                self.assertIn(('lc_all_flows', 'lc', 'all-flow-union'), layouts)
+                self.assertEqual(
+                    [l for l in layouts if l[2] is not None],
+                    [('lc_all_flows', 'lc', 'all-flow-union')])
+                ((args, kwargs),) = providers
+                self.assertEqual(kwargs['denominator_artifact'],
+                                 os.path.join('/a', amplicol_generation.LC_ALL_FLOWS))
 
     def test_selector_only_full_colour_crosses_too(self):
         # crossed full-colour members run on the selector-only companion
         self.assertEqual(self.run_generate(True, crossing=True, selector=True), [
             ('child', 'full', 2, True, True), ('lc', 3, True, True), ('wait',),
-            ('reweight',)])
+            ALL_FLOWS, ('reweight',)])
         self.assertEqual(self.run_generate(False, crossing=True, selector=True),
                          [('lc', None, True, True), ('full', None, True, True),
-                          ('reweight',)])
+                          ALL_FLOWS, ('reweight',)])
         self.assertEqual(self.run_generate(True, crossing=False, selector=True), [
             ('child', 'full', 2, True, False), ('lc', 3, True, False), ('wait',),
-            ('reweight',)])
+            ALL_FLOWS, ('reweight',)])
 
     def test_selector_only_reaches_only_the_full_colour_artifact(self):
         for licensed in (True, False):
@@ -497,6 +521,35 @@ class TestModelCache(unittest.TestCase):
             self.compile('1', os.path.join(self.tmp, 'a.pyamplicol-model'))
         self.assertEqual(self.compiled, [self.cache, os.path.join(self.tmp, 'a.pyamplicol-model')])
         self.assertFalse(os.path.exists(self.shared))
+
+
+class TestGridpackArtifacts(unittest.TestCase):
+    """Gridpacks copy amplicol_generation.ARTIFACTS: every artifact generated or
+    opened by the ratio library must be one of them."""
+
+    def test_generated_and_referenced_artifacts_are_copied(self):
+        from madgraph.iolibs import amplicol_generation
+        # one CPU: lc and full one after the other, in this process
+        licensing = mock.Mock()
+        licensing._cpu_budget.return_value = 1
+        pyamplicol = mock.Mock(licensing=licensing)
+        reweight = mock.Mock()
+        modules = {'pyamplicol': pyamplicol,
+                   'pyamplicol.artifacts': mock.Mock(umami_reweight=reweight),
+                   'pyamplicol.artifacts.umami_reweight': reweight,
+                   'pyamplicol.licensing': licensing}
+        generated = []
+        job = {'model': {}, 'processes': [{'path': os.path.join('P', 'A1_x')}]}
+        with mock.patch.dict(sys.modules, modules), \
+                mock.patch.object(amplicol_generation, 'model_source'), \
+                mock.patch.object(amplicol_generation, 'generate_artifact',
+                                  lambda _, artifact, *a, **k: generated.append(artifact)):
+            amplicol_generation.generate(job)
+        args, kwargs = reweight.write_reweight_provider.call_args
+        opened = [args[0], args[1], kwargs['denominator_artifact']]
+        for artifact in generated + opened:
+            self.assertEqual(os.path.dirname(artifact), os.path.join('P', 'A1_x'))
+            self.assertIn(os.path.basename(artifact), amplicol_generation.ARTIFACTS)
 
 
 class TestMaxMatchedJets(unittest.TestCase):
