@@ -13,7 +13,12 @@ ANNOUNCEMENT:
        1.000). The same fix in the test model loop_smgrav, and the CKM element V_cd (CKM21,
        not CKM11) in the axial charm-down Goldstone parameters of the test model
        LoopSMEWTest (as in the corrected loop_qcd_qed_sm of pyAmpliCol; no effect while the
-       charm and down quarks are massless). pyAmpliCol re-synced with upstream main.
+       charm and down quarks are massless).
+       loop_sm: the QCD R2 and UV counterterm vertices of c~ d G+ and t~ d G+ were missing
+       (their partners d~ c G- and d~ t G- exist) and are added, as those of c~ s G+ and
+       t~ s G+. t~ d G+ is non-zero on restrict_ckm and restrict_zeromass_ckm in Feynman
+       gauge: the missing R2 was a silent finite error (-0.050 x the tree vertex), the
+       missing UV an uncancelled pole. pyAmpliCol re-synced with upstream main.
    TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
        particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
        instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j
