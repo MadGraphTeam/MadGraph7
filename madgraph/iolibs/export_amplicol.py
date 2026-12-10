@@ -16,9 +16,10 @@
 
 pyamplicol generates the colour-ordered matrix elements of a process definition
 in SubProcesses/A<n>_<name>: a leading-colour artifact (lc), a full-colour one
-(full), the sources of the UMAMI library returning their ratio (reweight), and
-the leading-colour artifact of the denominator of that ratio, with the layout
-that evaluates all colour flows at one helicity at once (lc_all_flows).
+(full), the sources of the UMAMI library returning their ratio (reweight), and,
+unless the selector-only full-colour artifact gives the leading colour of the
+denominator of that ratio itself, a leading-colour artifact with the layout that
+evaluates all colour flows at one helicity at once (lc_all_flows).
 Its makefile builds the libraries into lib/. Every UMAMI channel of every
 provider becomes one entry of subprocesses.json: the colour orderings sampled
 by one colour-ordered phase-space channel, each weighted by its density over

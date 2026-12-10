@@ -3241,7 +3241,7 @@ class MadgraphProcess:
         }):
             for name in amplicol_generation.ARTIFACTS:
                 if not os.path.isdir(os.path.join(artifact_dir, name)):
-                    continue  # lc_all_flows is missing in outputs made before it
+                    continue  # lc_all_flows: not generated for certified providers
                 shutil.copytree(
                     os.path.join(artifact_dir, name),
                     os.path.join(gridpack_path, artifact_dir, name),

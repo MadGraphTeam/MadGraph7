@@ -249,6 +249,7 @@ selector-only full colour, the library takes the denominator of unswitched
 events from the target's companion pass instead, in the call that gives the
 full colour (parameter `lc_from_fc`, environment `UMAMI_REWEIGHT_LC_FROM_FC`,
 default on). Those events then skip the reference or denominator artifact.
+MG7 generates a denominator artifact only for providers that are not certified.
 
 Incoming PDG codes keep their orientation for the parton densities. Aliases
 name the same computation and are not extra contributions. The copies of a

@@ -20,7 +20,8 @@ import json
 import logging
 import time
 
-# the leading-colour artifact of the denominator of the reweighting to full colour
+# the leading-colour artifact of the denominator of the reweighting to full
+# colour, generated only when the full-colour companion cannot give it
 LC_ALL_FLOWS = 'lc_all_flows'
 # the artifacts of every process, all read at run time (and copied to gridpacks)
 ARTIFACTS = ('lc', 'full', LC_ALL_FLOWS)
@@ -249,6 +250,18 @@ class ArtifactProcess(object):
         self.log.close()
 
 
+def lc_from_fc_certified(umami_reweight, output, ids):
+    """Whether every reweight provider in output takes the leading colour of its
+    denominator from the full-colour companion (certified in its .rwd)."""
+    import os
+    for identifier in ids:
+        with open(os.path.join(output, 'reweight_%s.rwd' % identifier), 'rb') as data:
+            tables = umami_reweight.decode_reweight_data(data.read())
+        if not tables.provider.lc_from_fc_certified:
+            return False
+    return True
+
+
 def generate(job):
     """Generate the artifacts of the processes of a job (see
     export_amplicol.export_amplicol_processes) and return the reweight providers
@@ -299,24 +312,33 @@ def generate(job):
                                   process, model, flavor_unions=flavor_unions,
                                   flavor_union_crossing=crossing[accuracy],
                                   selector_only_full_colour=selector[accuracy])
-        # The denominator of the ratio to full colour, the leading colour summed
-        # over all colour flows at the helicity of the event, in the layout that
-        # evaluates the flows at once (lc replays them one by one, the fastest
-        # for the one flow summed over the helicities of the generation).
-        # all-flow-union needs per-flavour processes: no unions, no crossing.
-        # Temporary until the denominator comes from the FC/LC computation (#514);
-        # generated even for lc runs, which never load the ratio library.
+
+        def provider(denominator=None):
+            # the flavour switch of lc_flavors = two_lines_resample
+            return umami_reweight.write_reweight_provider(
+                os.path.join(path, 'lc'), os.path.join(path, 'full'),
+                os.path.join(path, 'reweight'),
+                switch_lines=process.get('switch_lines'),
+                initial_legs=process.get('initial_legs'),
+                denominator_artifact=denominator)
+        # a certified selector-only provider takes its denominator from the
+        # full-colour companion: no lc_all_flows
+        if selector['full']:
+            ids = provider()
+            if lc_from_fc_certified(umami_reweight, os.path.join(path, 'reweight'), ids):
+                _remove(os.path.join(path, LC_ALL_FLOWS))
+                providers.append(ids)
+                continue
+            logger.info('%s: the reweight provider is not certified for the leading '
+                        'colour from full colour: generating %s',
+                        os.path.basename(path), LC_ALL_FLOWS)
+        # else the LC summed over all flows at the event's helicity, all at once:
+        # all-flow-union needs per-flavour processes (no unions, no crossing)
         start = time.perf_counter()
         generate_artifact(pyamplicol, os.path.join(path, LC_ALL_FLOWS), 'lc', process,
                           model, flavor_unions=False, lc_flow_layout='all-flow-union')
         logger.info('%s: %s (denominator of the ratio to full colour) generated '
                     'in %.1f s', os.path.basename(path), LC_ALL_FLOWS,
                     time.perf_counter() - start)
-        # the flavour switch of lc_flavors = two_lines_resample
-        providers.append(umami_reweight.write_reweight_provider(
-            os.path.join(path, 'lc'), os.path.join(path, 'full'),
-            os.path.join(path, 'reweight'),
-            switch_lines=process.get('switch_lines'),
-            initial_legs=process.get('initial_legs'),
-            denominator_artifact=os.path.join(path, LC_ALL_FLOWS)))
+        providers.append(provider(os.path.join(path, LC_ALL_FLOWS)))
     return providers

@@ -16,6 +16,7 @@ ratios and draws of the uncrossed target, and wrong signs are refused.
 from __future__ import annotations
 
 import ctypes as ct
+import itertools
 import json
 import math
 import os
@@ -689,7 +690,15 @@ def test_union_ratios_and_switch_weights_equal_per_flavour_artifacts(
                 )[0]
             )
             kept = (lc == 0.0) | (lc > 1e-20 * lc.max())
-            for switch in (False, True):
+            # with LC from FC off, certified rows evaluate the denominator artifact
+            toggles = (1.0, 0.0) if kind.endswith("-denominator") else (1.0,)
+            for toggle, switch in itertools.product(toggles, (False, True)):
+                assert (
+                    union_library.umami_set_parameter(
+                        union_handle, b"lc_from_fc", toggle, 0.0
+                    )
+                    == 0
+                )
                 # unswitched events (random flavour 0): the ratio, times the
                 # summed flavours over the generated ones when switching
                 a = _ratio_call(

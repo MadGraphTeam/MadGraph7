@@ -79,7 +79,7 @@ class TestAmplicolGridpackShell(unittest.TestCase):
                         os.path.join(reweight, ".reweight_p0.rwd.123.tmp")))
 
     def test_a_missing_artifact_is_skipped(self):
-        # outputs made before lc_all_flows have none
+        # certified providers have no lc_all_flows
         missing = amplicol_generation.LC_ALL_FLOWS
         os.remove(os.path.join("SubProcesses", "A1_x", missing, "artifact.json"))
         os.rmdir(os.path.join("SubProcesses", "A1_x", missing))

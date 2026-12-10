@@ -139,6 +139,9 @@ class TestGenerationInProcess(unittest.TestCase):
 
 # the denominator artifact, generated last in this process (no unions or crossing)
 ALL_FLOWS = ('lc_all_flows', None, False, None)
+# selector-only full colour: the provider is written and checked first
+UNCERTIFIED = [('reweight',), ('certified',), ALL_FLOWS, ('reweight',)]
+CERTIFIED = [('reweight',), ('certified',), ('remove', '/a/lc_all_flows')]
 
 
 class TestConcurrentArtifacts(unittest.TestCase):
@@ -146,7 +149,7 @@ class TestConcurrentArtifacts(unittest.TestCase):
     while this one generates the leading-colour one."""
 
     def run_generate(self, licensed, unions=True, crossing=None, selector=None,
-                     selectors=None, layouts=None, providers=None):
+                     selectors=None, layouts=None, providers=None, certified=False):
         from madgraph.iolibs import amplicol_generation
         calls = []
         licensing = mock.Mock(_cpu_budget=lambda: 5)
@@ -193,7 +196,11 @@ class TestConcurrentArtifacts(unittest.TestCase):
                 mock.patch.object(amplicol_generation, 'model_source'), \
                 mock.patch.object(amplicol_generation, 'ArtifactProcess', Child), \
                 mock.patch.object(amplicol_generation, 'generate_artifact',
-                                  generate_artifact):
+                                  generate_artifact), \
+                mock.patch.object(amplicol_generation, 'lc_from_fc_certified',
+                                  lambda *args: calls.append(('certified',)) or certified), \
+                mock.patch.object(amplicol_generation, '_remove',
+                                  lambda path: calls.append(('remove', path))):
             self.assertEqual(amplicol_generation.generate(job), [['p0']])
         return calls
 
@@ -233,21 +240,50 @@ class TestConcurrentArtifacts(unittest.TestCase):
                 self.assertEqual(
                     [l for l in layouts if l[2] is not None],
                     [('lc_all_flows', 'lc', 'all-flow-union')])
-                ((args, kwargs),) = providers
-                self.assertEqual(kwargs['denominator_artifact'],
+                # rewritten with the denominator artifact once it is generated
+                (first, second) = providers
+                self.assertIsNone(first[1]['denominator_artifact'])
+                self.assertEqual(second[1]['denominator_artifact'],
                                  os.path.join('/a', amplicol_generation.LC_ALL_FLOWS))
+
+    def test_certified_providers_need_no_denominator_artifact(self):
+        for licensed in (True, False):
+            providers = []
+            calls = self.run_generate(licensed, crossing=True, selector=True,
+                                      certified=True, providers=providers)
+            self.assertEqual(calls[-3:], CERTIFIED)
+            self.assertNotIn(ALL_FLOWS, calls)
+            ((args, kwargs),) = providers
+            self.assertIsNone(kwargs['denominator_artifact'])
+        # without selector-only full colour there is no companion to ask
+        calls = self.run_generate(True, crossing=True, certified=True)
+        self.assertEqual(calls[-2:], [ALL_FLOWS, ('reweight',)])
+
+    def test_certification_is_read_from_every_data_file(self):
+        from madgraph.iolibs import amplicol_generation
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        for identifier, flag in (('p0', b'1'), ('p1', b'0')):
+            with open(os.path.join(tmp, 'reweight_%s.rwd' % identifier), 'wb') as f:
+                f.write(flag)
+        reweight = mock.Mock()
+        reweight.decode_reweight_data.side_effect = lambda data: mock.Mock(
+            provider=mock.Mock(lc_from_fc_certified=data == b'1'))
+        certified = amplicol_generation.lc_from_fc_certified
+        self.assertTrue(certified(reweight, tmp, ['p0']))
+        self.assertFalse(certified(reweight, tmp, ['p0', 'p1']))
 
     def test_selector_only_full_colour_crosses_too(self):
         # crossed full-colour members run on the selector-only companion
         self.assertEqual(self.run_generate(True, crossing=True, selector=True), [
             ('child', 'full', 2, True, True), ('lc', 3, True, True), ('wait',),
-            ALL_FLOWS, ('reweight',)])
+            *UNCERTIFIED])
         self.assertEqual(self.run_generate(False, crossing=True, selector=True),
                          [('lc', None, True, True), ('full', None, True, True),
-                          ALL_FLOWS, ('reweight',)])
+                          *UNCERTIFIED])
         self.assertEqual(self.run_generate(True, crossing=False, selector=True), [
             ('child', 'full', 2, True, False), ('lc', 3, True, False), ('wait',),
-            ALL_FLOWS, ('reweight',)])
+            *UNCERTIFIED])
 
     def test_selector_only_reaches_only_the_full_colour_artifact(self):
         for licensed in (True, False):
