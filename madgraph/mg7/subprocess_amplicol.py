@@ -254,8 +254,8 @@ def lc_flavors(meta: dict, mode: str) -> dict:
 
 
 @lru_cache(maxsize=None)
-def _load_switch(path: str) -> dict:
-    with open(path) as stream:
+def _load_switch(key: tuple) -> dict:
+    with open(key[0]) as stream:
         return json.load(stream)
 
 
@@ -273,7 +273,7 @@ def flavor_switch(meta: dict, process: MadgraphProcess) -> dict | None:
             )
         return None
     # relative to the process directory, as the other paths of the meta
-    switch = _load_switch(os.path.abspath(meta["flavor_switch"]))
+    switch = _load_switch(file_key(os.path.abspath(meta["flavor_switch"])))
     if switch["switch_lines"] != 3:
         raise RuntimeError("the flavour switch of the output does not start at 3 lines")
     if not switch["targets"]:
@@ -282,17 +282,17 @@ def flavor_switch(meta: dict, process: MadgraphProcess) -> dict | None:
 
 
 @lru_cache(maxsize=None)
-def _switch_flavors(path: str) -> tuple:
+def _switch_flavors(key: tuple) -> tuple:
     return tuple(
         {"index": -1, "options": [pdgs], "weights": [1.0]}
-        for pdgs in _load_switch(path)["targets"]
+        for pdgs in _load_switch(key)["targets"]
     )
 
 
 def switch_flavors(meta: dict) -> tuple:
     """The targets of the flavour switch of a subprocess as flavours, built once
     per switch file (333k at 6j) and shared by its subprocesses: read only."""
-    return _switch_flavors(os.path.abspath(meta["flavor_switch"]))
+    return _switch_flavors(file_key(os.path.abspath(meta["flavor_switch"])))
 
 
 def event_flavors(meta: dict, process: MadgraphProcess) -> list[dict]:

@@ -530,6 +530,14 @@ class AmplicolLeadingColourFlavoursTest(unittest.TestCase):
                       'flavor_switch': path}]
             first = [self.module.event_flavors(meta, process) for meta in metas]
             again = [self.module.event_flavors(meta, process) for meta in metas]
+            # a new output into the same directory is read again
+            with open(path, 'w') as stream:
+                json.dump({'switch_lines': 3, 'targets': targets[:1],
+                           'color_flow_offset': 0, 'color_flows': []}, stream)
+            rewritten = self.module.event_flavors(metas[0], process)
+            self.assertEqual([f['options'] for f in rewritten[5:]], [targets[:1]])
+            self.assertEqual(self.module.flavor_switch(metas[0], process)['targets'],
+                             targets[:1])
         # as the dicts built on every call before
         for meta, events in zip(metas, first):
             kept = self.module.lc_flavors(meta, 'two_lines_resample')['flavors']
