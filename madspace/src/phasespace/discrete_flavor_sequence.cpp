@@ -373,9 +373,10 @@ DiscreteFlavorSequence::DiscreteFlavorSequence(
     _child_bound_inv.assign(node_count, std::vector<double>(W, 0.));
     _child_bound_scale.assign(node_count, std::vector<double>(W, 0.));
     _anchors.assign(node_count, static_cast<me_int_t>(leg_count));
-    // states only of the pointer nodes, row 0 for the others
+    // one row per distinct pointer-node state, row 0 (zeros) for the others
     _state_rows.assign(node_count, 0);
     _node_states.assign(1, std::vector<double>(_state_dim, 0.));
+    std::map<std::vector<double>, me_int_t> state_index{{_node_states[0], 0}};
     for (std::size_t node = 0; node < node_count; ++node) {
         _row_offsets[node] = static_cast<me_int_t>(node * W);
         auto depth = static_cast<std::size_t>(_node_depth[node]);
@@ -437,8 +438,7 @@ DiscreteFlavorSequence::DiscreteFlavorSequence(
         for (std::size_t k = 0; k < leg_count; ++k) {
             position[ring_order[k]] = k;
         }
-        _state_rows[node] = static_cast<me_int_t>(_node_states.size());
-        auto& state = _node_states.emplace_back(_state_dim, 0.);
+        std::vector<double> state(_state_dim, 0.);
         for (std::size_t j = 0; j < n_out; ++j) {
             std::size_t leg = incoming_count + j, pos = position[leg];
             std::size_t prev = ring_order[(pos + leg_count - 1) % leg_count];
@@ -458,6 +458,12 @@ DiscreteFlavorSequence::DiscreteFlavorSequence(
             _anchors[node] = anchor;
             state[tag + 2 + _line_options + 3] = 1.;
         }
+        auto [found, inserted] =
+            state_index.try_emplace(state, static_cast<me_int_t>(_node_states.size()));
+        if (inserted) {
+            _node_states.push_back(state);
+        }
+        _state_rows[node] = found->second;
     }
 
     // the choice of every step along each path, for the inverse
