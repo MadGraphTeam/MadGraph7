@@ -121,3 +121,21 @@ def test_unused_outputs(mapping, reference):
     func = JaxFunction(mapping.forward_function())
     grad = jax.grad(lambda r: jnp.log(func(r)[3]).sum())(jnp.asarray(r))
     assert np.isfinite(np.asarray(grad)).all()
+
+
+def test_random_has_no_gradient():
+    """The backward pass evaluates the function again, which would draw new
+    random numbers: the bridges refuse to differentiate such functions."""
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    from madspace.jax import JaxFunction
+
+    fb = ms.FunctionBuilder(
+        ms.NamedTypes([("x", ms.batch_float)]), ms.NamedTypes([("y", ms.batch_float)])
+    )
+    x = fb.input(0)
+    fb.output(0, fb.add(x, fb.squeeze(fb.random(fb.batch_size([x]), 1))))
+    function = JaxFunction(fb.function())
+    assert function(np.zeros(4)).shape == (4,)
+    with pytest.raises(NotImplementedError, match="random numbers"):
+        jax.grad(lambda r: function(r).sum())(np.zeros(4))

@@ -52,6 +52,20 @@ def input_dtypes(function: me.Function) -> list[np.dtype]:
     return [numpy_dtype(value.type.dtype) for value in function.inputs]
 
 
+# instructions that draw from the runtime's random number generator
+_RANDOM_INSTRUCTIONS = {"random", "random_int", "unweight"}
+
+
+def check_gradients(function: me.Function):
+    """The backward pass evaluates the function again, which would draw new
+    random numbers: refuse such functions."""
+    if any(c.instruction.name in _RANDOM_INSTRUCTIONS for c in function.instructions):
+        raise NotImplementedError(
+            "gradients of functions that draw random numbers are only available "
+            "through madspace.torch, which keeps the state of the forward pass"
+        )
+
+
 def differentiable_inputs(function: me.Function) -> list[bool]:
     return [dtype.kind == "f" for dtype in input_dtypes(function)]
 
@@ -70,6 +84,7 @@ def backward(
     """Input grads for the given output grads, as madspace tensors, None where
     an input has none. The forward pass runs again, so that no state is kept
     between the calls."""
+    check_gradients(function)
     requires_grad = differentiable_inputs(function)
     _, saved, eval_grad = runtime.call_with_grad(list(args), requires_grad)
     input_grads, _ = runtime.call_backward(list(output_grads), saved, eval_grad)

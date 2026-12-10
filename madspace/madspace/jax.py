@@ -3,7 +3,8 @@ usable under jax.jit.
 
 The function runs on the host through jax.pure_callback: arrays on an
 accelerator are copied to the CPU and back. Gradients are taken with respect
-to the inputs; the backward pass evaluates the function again. Trainable
+to the inputs; the backward pass evaluates the function again, so functions
+that draw random numbers have no gradients here. Trainable
 globals of the function (e.g. network weights) get no gradients here, use
 madspace.torch.FunctionModule for those."""
 
@@ -28,6 +29,13 @@ class JaxFunction:
             else me.FunctionRuntime(function, context)
         )
         self._in_dtypes = _bridge.input_dtypes(function)
+        out_dtypes = [_bridge.numpy_dtype(v.type.dtype) for v in function.outputs]
+        uses_float64 = np.dtype(np.float64) in self._in_dtypes + out_dtypes
+        if uses_float64 and not jax.config.jax_enable_x64:
+            raise RuntimeError(
+                "this function uses float64, which JAX only supports after "
+                'jax.config.update("jax_enable_x64", True)'
+            )
         self._differentiable = _bridge.differentiable_inputs(function)
         self._apply = jax.custom_vjp(self._forward)
         self._apply.defvjp(self._forward_with_residuals, self._backward)
@@ -60,6 +68,7 @@ class JaxFunction:
         return self._forward(*args), args
 
     def _backward(self, args, output_grads):
+        _bridge.check_gradients(self.function)
         float_args = [arg for arg, wanted in zip(args, self._differentiable) if wanted]
         # cotangents of integer outputs are float0: madspace takes zeros there
         output_grads = [

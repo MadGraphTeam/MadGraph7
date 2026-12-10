@@ -5,7 +5,7 @@ Inputs go to madspace through DLPack. Results come back through NumPy:
 madspace stores tensors batch-minor, which the DLPack import of TensorFlow
 does not accept, so this interface runs on the CPU only for now. Gradients are
 taken with respect to the inputs; the backward pass evaluates the function
-again.
+again, so functions that draw random numbers have no gradients here.
 Trainable globals of the function (e.g. network weights) get no gradients
 here, use madspace.torch.FunctionModule for those."""
 
@@ -105,6 +105,7 @@ class TensorFlowFunction:
         return outputs
 
     def _backward(self, args, output_grads):
+        _bridge.check_gradients(self.function)
         float_args = [arg for arg, wanted in zip(args, self._differentiable) if wanted]
         n = len(args)
         # unconnected outputs come as None: madspace takes zeros there

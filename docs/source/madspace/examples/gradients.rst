@@ -186,6 +186,7 @@ differentiable: with ``jax.grad`` (also under ``jax.jit``), and with ``tf.Gradie
         momenta, x1, x2, det = forward_jax(r)
         return jnp.log(det).sum()
 
+    r_numpy = r.detach().numpy()
     grad = jax.jit(jax.grad(loss))(jnp.asarray(r_numpy))
 
 .. code-block:: python
@@ -195,14 +196,15 @@ differentiable: with ``jax.grad`` (also under ``jax.jit``), and with ``tf.Gradie
     from madspace.tensorflow import TensorFlowFunction
 
     forward_tf = TensorFlowFunction(mapping.forward_function())
-    r_tf = tf.Variable(r_numpy)
+    r_tf = tf.Variable(r.detach().numpy())
     with tf.GradientTape() as tape:
         momenta, x1, x2, det = forward_tf(r_tf)
         loss = tf.reduce_sum(tf.math.log(det))
     grad = tape.gradient(loss, r_tf)
 
 Both interfaces take gradients with respect to the inputs of the function and evaluate the
-function again in the backward pass. Trainable parameters held by MadSpace itself, such as
+function again in the backward pass, so functions that draw random numbers internally have no
+gradients there. Trainable parameters held by MadSpace itself, such as
 the weights of a :py:class:`Flow <madspace.Flow>`, get gradients only through
 :py:class:`FunctionModule <madspace.torch.FunctionModule>`. The JAX interface runs the
 function through ``jax.pure_callback``, which copies arrays on an accelerator to the host;
