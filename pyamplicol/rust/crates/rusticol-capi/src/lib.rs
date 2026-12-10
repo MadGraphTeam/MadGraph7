@@ -19,6 +19,7 @@ use std::slice;
 mod correlated;
 
 /// Additive virtual Rust API and C symbols share this archive's numerical core.
+#[cfg(feature = "loop")]
 pub use rusticol_loop_sdk as virtual_api;
 
 #[allow(non_camel_case_types)]
@@ -203,6 +204,8 @@ fn set_last_error(message: impl AsRef<str>) {
 /// thread (an unlicensed caller never takes the user's restricted Symbolica
 /// permit), with panics and errors turned into status codes.
 fn guard(operation: impl FnOnce() -> AbiResult<()>) -> c_int {
+    // The tree-only archive links no Symbolica, so there is nothing to unlock.
+    #[cfg(feature = "loop")]
     let _unlock = pyamplicol::unlock();
     finish_guard(catch_unwind(AssertUnwindSafe(operation)))
 }
@@ -1739,7 +1742,13 @@ pub unsafe extern "C" fn rusticol_runtime_evaluate_selected_with_lc_f64(
         }?
         .ok_or_else(|| invalid("helicity_by_point is required"))?;
         let (output, lc_output) = unsafe {
-            fc_and_lc_outputs(output, output_capacity, lc_output, lc_output_capacity, point_count)
+            fc_and_lc_outputs(
+                output,
+                output_capacity,
+                lc_output,
+                lc_output_capacity,
+                point_count,
+            )
         }?;
         let momenta = handle.improved(momenta, point_count)?;
         handle
@@ -1809,7 +1818,13 @@ pub unsafe extern "C" fn rusticol_runtime_evaluate_assignments_with_lc_f64(
         }?
         .ok_or_else(|| invalid("helicity_by_point is required"))?;
         let (output, lc_output) = unsafe {
-            fc_and_lc_outputs(output, output_capacity, lc_output, lc_output_capacity, ids.len())
+            fc_and_lc_outputs(
+                output,
+                output_capacity,
+                lc_output,
+                lc_output_capacity,
+                ids.len(),
+            )
         }?;
         if kinematics_improvement::applies(handle.kinematics, handle.kinematics_binary64, true)
             .is_some()
@@ -2611,6 +2626,8 @@ pub unsafe extern "C" fn rusticol_runtime_set_kinematics_improvement_binary64(
 ///
 /// A non-null `handle` must remain live and exclusively accessible during the call;
 /// `options_toml` must reference a readable NUL-terminated string.
+/// Not in the tree-only archive, which has no reader of runtime-options TOML.
+#[cfg(feature = "loop")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rusticol_runtime_set_options(
     handle: *mut RusticolRuntimeHandle,
@@ -2846,7 +2863,10 @@ mod tests {
         let base = shared.as_mut_ptr();
         // SAFETY: Both pointers lie in `shared`; overlapping ranges are refused unwritten.
         let overlap = unsafe { fc_and_lc_outputs(base, 2, base.add(1), 2, 2) };
-        assert_eq!(overlap.unwrap_err().status, RUSTICOL_STATUS_INVALID_ARGUMENT);
+        assert_eq!(
+            overlap.unwrap_err().status,
+            RUSTICOL_STATUS_INVALID_ARGUMENT
+        );
         // SAFETY: Disjoint one-value ranges of `shared`.
         let Ok((a, b)) = (unsafe { fc_and_lc_outputs(base, 1, base.add(1), 1, 1) }) else {
             panic!("disjoint outputs are accepted");

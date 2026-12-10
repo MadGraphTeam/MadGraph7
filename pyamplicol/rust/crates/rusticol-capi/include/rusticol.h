@@ -730,7 +730,8 @@ int rusticol_runtime_set_kinematics_improvement_binary64(
  * poles, threads, [evaluation.stability_checks], ...) with
  * RUSTICOL_STATUS_INVALID_ARGUMENT naming them, as an unknown key or a bad
  * value is: a virtual run card is not accepted here. Checked first; on an
- * error nothing changes (additive, ABI version 1 kept). */
+ * error nothing changes (additive, ABI version 1 kept). Not in the
+ * tree-only archive (rusticol-config --tree), which has no TOML reader. */
 int rusticol_runtime_set_options(
     RusticolRuntimeHandle *handle,
     const char *options_toml

@@ -1843,8 +1843,9 @@ def test_sdk_build_references_the_python_owned_safe_rust_wrapper(
     for _, destination in sdk.SDK_SOURCES:
         assert (staging / destination).is_file()
     contract = backend.load_native_build_contract(ROOT)["sdk"]
-    assert commands == [
-        [
+
+    def cargo(*features: str) -> list[str]:
+        return [
             "cargo",
             "rustc",
             "--locked",
@@ -1853,6 +1854,7 @@ def test_sdk_build_references_the_python_owned_safe_rust_wrapper(
             "sdk",
             "--package",
             contract["package"],
+            *features,
             "--target",
             link["target"],
             "--message-format=json-render-diagnostics",
@@ -1861,9 +1863,16 @@ def test_sdk_build_references_the_python_owned_safe_rust_wrapper(
             "native-static-libs",
             *contract["rustc-codegen-arguments"],
         ]
+
+    # the tree-only archive first, then the full one, then its member check
+    assert commands == [
+        cargo("--no-default-features"),
+        cargo(),
+        ["ar", "t", str(archive)],
     ]
     metadata = json.loads((staging / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["rust_source"] == "rust/rusticol.rs"
+    assert metadata["tree_archive"] == "lib/librusticol_capi_tree.a"
 
 
 def test_python_extension_rebuilds_and_refreshes_embedded_sdk() -> None:
@@ -2317,7 +2326,7 @@ def test_sdk_archive_contains_the_arithmetic_libraries(
 
     staging = sdk.build_sdk(ROOT, tmp_path / "target", compress_archive=True)
 
-    assert "--features" not in commands[0]
+    assert "--features" not in commands[1]
     link = json.loads((staging / "link.json").read_text(encoding="utf-8"))
     assert link == {
         "schema_version": 1,
@@ -2326,7 +2335,8 @@ def test_sdk_archive_contains_the_arithmetic_libraries(
         "frameworks": [],
     }
     assert sorted(path.name for path in (staging / "lib").iterdir()) == [
-        "librusticol_capi.a.xz"
+        "librusticol_capi.a.xz",
+        "librusticol_capi_tree.a.xz",
     ]
 
 
@@ -2370,18 +2380,21 @@ def test_distribution_sdk_ships_the_archive_xz_compressed(
 
     staging = sdk.build_sdk(ROOT, tmp_path / "target", compress_archive=compress)
 
-    # The link probe always runs on the plain archive, before compression.
-    assert probed == [archive]
+    # The link probes (full, then tree-only) run on the plain archives.
+    assert probed == [archive, archive]
     metadata = json.loads((staging / "metadata.json").read_text(encoding="utf-8"))
     plain = staging / "lib" / "librusticol_capi.a"
     compressed = staging / "lib" / "librusticol_capi.a.xz"
     if not compress:
         assert metadata["archive"] == "lib/librusticol_capi.a"
+        assert metadata["tree_archive"] == "lib/librusticol_capi_tree.a"
         assert "archive_compression" not in metadata
         assert plain.read_bytes() == payload and not compressed.exists()
         return
     assert not plain.exists()
     assert metadata["archive"] == "lib/librusticol_capi.a.xz"
+    assert metadata["tree_archive"] == "lib/librusticol_capi_tree.a.xz"
+    assert metadata["tree_archive_compression"] == metadata["archive_compression"]
     assert metadata["archive_compression"] == {
         "format": "xz",
         "sha256": hashlib.sha256(payload).hexdigest(),

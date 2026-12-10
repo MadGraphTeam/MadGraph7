@@ -31,12 +31,14 @@ LIBRARY_TARGET := $(call make_path,$(UMAMI_LIBRARY_DIR))
 STRIP_FLAGS ?= -Wl,-x
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -pedantic
-SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library)
+# the tree-only SDK archive (no loop SDK or Symbolica); SDK_ARCHIVE= links the full one
+SDK_ARCHIVE ?= --tree
+SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library $(SDK_ARCHIVE))
 ifeq ($(strip $(SDK_LIBRARY)),)
 $(error rusticol-config could not resolve the native library)
 endif
 SDK_CFLAGS := $(shell "$(RUSTICOL_CONFIG_PATH)" --cflags)
-SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs)
+SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs $(SDK_ARCHIVE))
 SDK_LIBRARY_TARGET := $(call make_path,$(SDK_LIBRARY))
 HOST_SYSTEM := $(shell uname -s)
 ifeq ($(HOST_SYSTEM),Darwin)
