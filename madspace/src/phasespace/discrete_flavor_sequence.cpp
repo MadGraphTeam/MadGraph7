@@ -373,7 +373,9 @@ DiscreteFlavorSequence::DiscreteFlavorSequence(
     _child_bound_inv.assign(node_count, std::vector<double>(W, 0.));
     _child_bound_scale.assign(node_count, std::vector<double>(W, 0.));
     _anchors.assign(node_count, static_cast<me_int_t>(leg_count));
-    _node_states.assign(node_count, std::vector<double>(_state_dim, 0.));
+    // states only of the pointer nodes, row 0 for the others
+    _state_rows.assign(node_count, 0);
+    _node_states.assign(1, std::vector<double>(_state_dim, 0.));
     for (std::size_t node = 0; node < node_count; ++node) {
         _row_offsets[node] = static_cast<me_int_t>(node * W);
         auto depth = static_cast<std::size_t>(_node_depth[node]);
@@ -435,7 +437,8 @@ DiscreteFlavorSequence::DiscreteFlavorSequence(
         for (std::size_t k = 0; k < leg_count; ++k) {
             position[ring_order[k]] = k;
         }
-        auto& state = _node_states[node];
+        _state_rows[node] = static_cast<me_int_t>(_node_states.size());
+        auto& state = _node_states.emplace_back(_state_dim, 0.);
         for (std::size_t j = 0; j < n_out; ++j) {
             std::size_t leg = incoming_count + j, pos = position[leg];
             std::size_t prev = ring_order[(pos + leg_count - 1) % leg_count];
@@ -538,6 +541,9 @@ Value DiscreteFlavorSequence::table(
     }
     if (name == "leaf_flavors") {
         return ints(_leaf_flavors);
+    }
+    if (name == "state_rows") {
+        return ints(_state_rows);
     }
     if (name == "path_choices") {
         return ints(_path_choices);
@@ -666,7 +672,9 @@ Value DiscreteFlavorSequence::pointer_scores(
 ) const {
     std::size_t n_out = _leg_count - _incoming_count;
     std::size_t leg_dim = 3 * type_count, tags = tag_dim(_line_options);
-    Value states = fb.gather_vector(node, table(fb, "node_states"));
+    Value states = fb.gather_vector(
+        fb.gather_int(node, table(fb, "state_rows")), table(fb, "node_states")
+    );
     Value anchor = fb.gather_int(node, table(fb, "anchors"));
     ValueVec rows;
     for (std::size_t j = 0; j < n_out; ++j) {
@@ -1017,6 +1025,7 @@ void DiscreteFlavorSequence::initialize_globals(
     store_ints("anchors", _anchors);
     store_ints("leaf_flavors", _leaf_flavors);
     store_ints("path_choices", _path_choices);
+    store_ints("state_rows", _state_rows);
     store_floats("child_priors", _child_priors);
     store_floats("child_bound_inv", _child_bound_inv);
     store_floats("child_bound_scale", _child_bound_scale);

@@ -228,6 +228,7 @@ private:
     std::vector<me_int_t> _anchors;
     std::vector<me_int_t> _leaf_flavors;
     std::vector<me_int_t> _path_choices;
+    std::vector<me_int_t> _state_rows;
     nested_vector2<double> _child_priors;
     nested_vector2<double> _child_bound_inv;
     nested_vector2<double> _child_bound_scale;
