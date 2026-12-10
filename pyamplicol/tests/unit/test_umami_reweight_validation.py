@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import itertools
 import json
 import operator
@@ -386,6 +387,27 @@ def test_crossed_reference_rows_carry_their_signs():
         bad, _ = _crossed_reference(signs)
         with pytest.raises(ValueError, match=r"momentum signs|integer"):
             reweight_tables(bad, [target], "lc", "full")
+
+
+def test_crossed_reference_rows_route_their_denominator():
+    # a union member's denominator is its flavour's process, routed without signs
+    reference, target = _crossed_reference([1, -1, -1, 1])
+    denominator = copy.deepcopy(target)
+    denominator["provider"]["artifact_id"] = "u"
+    denominator["channels"][0]["processes"][0]["members"][0]["runtime"]["factor"] = 2.0
+    tables = reweight_tables(
+        reference, [target], "lc", "full",
+        denominators=[denominator], denominator_path="lc_all_flows",
+    )
+    (row,) = tables.channels[0]
+    assert row.denominator_process == 0 and row.denominator_factor == 2.0
+    assert row.denominator_permutation == row.target_permutation is not None
+    assert row.denominator_helicity == (0,)
+    assert [p.key for p in tables.denominator_processes] == ["u_g_to_u_g"]
+    decoded = decode_reweight_data(encode_reweight_data(tables))
+    assert decoded.channels == tables.channels
+    assert decoded.denominator_processes == tables.denominator_processes
+    assert decoded.provider == tables.provider
 
 
 def test_canonical_legs_keep_crossed_slots():

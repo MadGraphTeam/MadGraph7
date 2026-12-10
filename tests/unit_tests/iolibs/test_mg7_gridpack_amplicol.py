@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 
+from madgraph.iolibs import amplicol_generation
 from madgraph.mg7 import bootstrap as mg7_bootstrap
 from madgraph.various.banner import RunCardMG7
 
@@ -37,7 +38,7 @@ class TestAmplicolGridpackShell(unittest.TestCase):
         for name in ("reweight_p0.rwd", "flavor_switch_p0.json", "reweight_p0.h",
                      ".reweight_p0.rwd.123.tmp"):
             _touch(os.path.join(self.reweight, name), name)
-        for name in ("lc", "full"):
+        for name in amplicol_generation.ARTIFACTS:
             _touch(os.path.join("SubProcesses", "A1_x", name, "artifact.json"))
         for name in ("src", "backend", "lib"):
             _touch(os.path.join(name, "keep"))
@@ -69,13 +70,22 @@ class TestAmplicolGridpackShell(unittest.TestCase):
                 for name in ("reweight_p0.rwd", "flavor_switch_p0.json"):
                     with open(os.path.join(reweight, name)) as f:
                         self.assertEqual(f.read(), name)
-                for name in ("lc", "full"):
+                for name in amplicol_generation.ARTIFACTS:
                     self.assertTrue(os.path.isfile(os.path.join(
                         os.path.dirname(reweight), name, "artifact.json")))
                 if not include_source:
                     # only the data files of the library, no stray temporary file
                     self.assertFalse(os.path.exists(
                         os.path.join(reweight, ".reweight_p0.rwd.123.tmp")))
+
+    def test_a_missing_artifact_is_skipped(self):
+        # outputs made before lc_all_flows have none
+        missing = amplicol_generation.LC_ALL_FLOWS
+        os.remove(os.path.join("SubProcesses", "A1_x", missing, "artifact.json"))
+        os.rmdir(os.path.join("SubProcesses", "A1_x", missing))
+        artifacts = os.path.dirname(os.path.join(self.shell(False), self.reweight))
+        self.assertFalse(os.path.exists(os.path.join(artifacts, missing)))
+        self.assertTrue(os.path.isfile(os.path.join(artifacts, "lc", "artifact.json")))
 
 
 if __name__ == "__main__":

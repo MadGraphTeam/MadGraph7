@@ -284,7 +284,9 @@ static UmamiStatus ensure_loaded(Instance *instance, int side, size_t index) {
         (void)rusticol_runtime_free(runtime);
         fprintf(stderr, "umami: flavour-union assignments of reweight provider %s do not "
                 "match the %s artifact\n", reweight_provider.id,
-                side == SIDE_REFERENCE ? "reference" : "target");
+                side == SIDE_REFERENCE ? "reference"
+                : side == SIDE_TARGET  ? "target"
+                                       : "denominator");
         return UMAMI_ERROR;
     }
     ReweightSwitch const *sw = side == 0 ? reweight_provider.flavor_switch : NULL;
