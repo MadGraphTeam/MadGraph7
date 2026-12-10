@@ -190,6 +190,17 @@ class Switcher(object):
         res=loopRE.search(re.split(r'\s\-\-', line,1)[0])
         if res:
             orders=res.group('orders').split() if res.group('orders') else []
+            # brackets hold perturbation orders, whose names never start
+            # with a digit: 'chib0[3P0(1)]' is a Fock state in the wrong place
+            fock = [o for o in orders + [res.group('option') or '']
+                    if re.match(r'^\d+[SPDFGspdfg]\d', o)]
+            if fock:
+                raise madgraph.InvalidCmd("'%s' is read as perturbation "
+                    "orders (as in [QCD]), and '%s' is none. A Fock state is "
+                    "given in parentheses after the bound state, with its "
+                    "principal quantum number n as (n|2S+1 L J colour): e.g. "
+                    "chib0(1|3P01) for the 3P0[1] state with n = 1."
+                    % (res.group('loop'), fock[0]))
             # interference of two amplitude sets (keyword case-insensitive):
             # 'left [LIxtree=QCD] right' is a loop-induced process, routed
             # like [noborn=], 'left [treextree] right' a tree-level one.

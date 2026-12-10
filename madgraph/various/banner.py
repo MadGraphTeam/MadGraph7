@@ -5381,12 +5381,24 @@ class RunCardLO(RunCard):
             # check for beam_id
             beam_id = set()
             beam_id_split = [set(), set()]
-            for proc in proc_def:   
+            for proc in proc_def:
                 for oneproc in proc:
-                    for i,leg in enumerate(oneproc['legs']):
-                        if not leg['state']:
-                            beam_id_split[i].add(leg['id'])
-                            beam_id.add(leg['id'])
+                    # an incoming bound state is generated as its two
+                    # constituent legs: it fills one incoming slot, and it is
+                    # no beam (only its matrix element is written, with
+                    # 'output standalone_fortran')
+                    slots = []
+                    for leg in oneproc['legs']:
+                        if leg['state']:
+                            continue
+                        onium = leg.get('onium') if 'onium' in leg else None
+                        key = ('onium', onium['index']) if onium else ('leg', len(slots))
+                        if key not in slots:
+                            slots.append(key)
+                        if onium:
+                            continue
+                        beam_id_split[slots.index(key)].add(leg['id'])
+                        beam_id.add(leg['id'])
 
             if beam_id_split[0] != beam_id_split[1]:
                 b1 = [abs(x) for x in beam_id_split[0]]

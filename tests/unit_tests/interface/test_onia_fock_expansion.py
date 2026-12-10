@@ -984,3 +984,22 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertIn('Defined multiparticle qq = ', '\n'.join(logs.output),
                           lines)
             self.assertNotIn(81, cmd._multiparticles['qq'], lines)
+
+
+class TestFockStateInBrackets(unittest.TestCase):
+    """Brackets hold perturbation orders ([QCD]): 'chib0[3P0(1)]' was read
+    as NLO orders and refused with 'The model ... cannot handle loop
+    processes'; it now says how a Fock state is written."""
+
+    def test_fock_state_in_brackets(self):
+        import madgraph
+        process_type = MGCmd.MasterCmd.extract_process_type
+        for line in ['jpsi jpsi > chib0[3P0(1)]', 'g g > Jpsi[3S1(8)] g',
+                     'g g > Jpsi [ 1S08 ] g', 'g g > etac[real=1S0(1)]']:
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                process_type(line)
+            self.assertIn('(n|2S+1 L J colour)', str(error.exception), line)
+        self.assertEqual(process_type('p p > Jpsi(1|3S11) j [QCD]'), ('NLO', 'all', ['QCD']))
+        self.assertEqual(process_type('g g > etac(1|1S01) [virt=QCD]'), ('NLO', 'virt', ['QCD']))
+        self.assertEqual(process_type('g g > etac(1|1S01) [LOonly]'), ('NLO', 'LOonly', ['QCD']))
+        self.assertEqual(process_type('g g > etac(1|1S01)'), ('tree', None, []))

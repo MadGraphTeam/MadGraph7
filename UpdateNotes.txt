@@ -37,7 +37,18 @@ ANNOUNCEMENT:
          scale of 2 -> 3 and higher onium processes follows these channels too.
        - an incoming onium with a second incoming particle ("Jpsi(1|3S11) g > g g") is
          accepted by 'output standalone_fortran' only (a matrix element, used for the
-         time-reversal checks).
+         time-reversal checks); the other outputs say that quarkonium and leptonium
+         initial states are not supported in collider mode.
+       - Bug fix: that standalone output stopped in the run card with an IndexError
+         (the four incoming constituent legs of "chic1(1|3P11) g > u u~" or
+         "Jpsi(1|3S11) Jpsi(1|3S11) > chib0(1|3P01)"), and its ./check stopped in
+         the momentum reshuffling ("only possible for a 1->N decay") or, for 2 -> 1,
+         in RAMBO. Both incoming particles are now put on their target masses (m1+m2
+         for an onium) in the rest frame of the final state, which is kept or
+         reshuffled as before.
+       - a Fock state in brackets ("jpsi jpsi > chib0[3P0(1)]") was read as NLO
+         orders ("The model ... cannot handle loop processes"); the error now says
+         how a Fock state is written (chib0(1|3P01)).
        - Bug fix: "set onia_card ..." when launching madevent was refused (the merged
          launch question did not offer the onia card).
        - Bug fix: onium production at a hadron collider with the default scale

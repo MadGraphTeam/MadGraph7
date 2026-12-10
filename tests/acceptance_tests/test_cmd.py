@@ -3214,6 +3214,115 @@ class TestCmdShell2(unittest.TestCase,
                 self.assertLess(abs(me([2, -2], 3.3, eta) / lo - 1), 1e-10, (kind, eta))
                 self.assertLess(me([21, 21], 3.3, eta), 1e-20 * lo, (kind, eta))
 
+    def test_onia_incoming_standalone(self):
+        """An incoming onium with a second incoming particle (2 > N, no
+        onium beam): only its matrix element is written, by 'output
+        standalone_fortran'. The output stopped in the run card on the
+        four incoming constituent legs (IndexError), ./check stopped in the
+        reshuffling ('only possible for a 1->N decay') and, for a 2 > 1
+        process, in RAMBO. Both incoming particles now go onto their target
+        masses in the rest frame of the final state, so that at the physical
+        onium masses |M|^2 is the one at m1 + m2 (boost invariant); it is the
+        time reverse of the onium production at the same momenta. 'output
+        madevent' refuses these processes (no collider mode), and
+        'chib0[3P0(1)]' says how a Fock state is written."""
+
+        import glob
+        import math
+        import madgraph
+        import madgraph.interface.master_interface as MGCmd
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('import model sm_onia-c_mass')
+
+        def output(proc):
+            if os.path.isdir(self.out_dir):
+                shutil.rmtree(self.out_dir)
+            mg_cmd.exec_cmd('generate %s' % proc)
+            mg_cmd.exec_cmd('output standalone_fortran %s -f' % self.out_dir)
+            self.assertTrue(os.path.isfile(pjoin(self.out_dir, 'Cards', 'run_card.dat')))
+            proc_dir = glob.glob(pjoin(self.out_dir, 'SubProcesses', 'P*'))[0]
+            matrix = open(pjoin(proc_dir, 'matrix.f')).read().replace(' ', '')
+            iden = int(re.search(r'DATAIDEN/(\d+)/', matrix).group(1))
+            return proc_dir, iden
+
+        def set_mass(pdg, mass):
+            card = pjoin(self.out_dir, 'Cards', 'onia_card.dat')
+            text, n = re.subn(r'(?m)^(\s*%d\s+)[0-9.Ee+-]+(\s+# mass)' % pdg,
+                              r'\g<1>%.14e\2' % mass, open(card).read())
+            self.assertEqual(n, 1)
+            open(card, 'w').write(text)
+
+        def boost(p, y):
+            # along z, rapidity y
+            ch, sh = math.cosh(y), math.sinh(y)
+            return [ch * p[0] + sh * p[3], p[1], p[2], sh * p[0] + ch * p[3]]
+
+        def incoming(W, m1, m2, y):
+            # two incoming momenta along +-z with masses m1, m2 and total
+            # momentum (W, 0, 0, 0) boosted by y
+            pz = math.sqrt((W ** 2 - (m1 + m2) ** 2) * (W ** 2 - (m1 - m2) ** 2)) / (2 * W)
+            return [boost([math.sqrt(pz ** 2 + m1 ** 2), 0., 0., pz], y),
+                    boost([math.sqrt(pz ** 2 + m2 ** 2), 0., 0., -pz], y)]
+
+        mc, mb = 1.55, 4.7   # sm_onia-c_mass
+        # (process, its time reverse, onium PDG codes and physical masses,
+        #  target masses of the incoming particles, final state at rest)
+        W = 20.
+        k = W / 2
+        nx, ny, nz = 0.36, -0.48, 0.80
+        cases = [('chic1(1|3P11) g > u u~', 'u u~ > chic1(1|3P11) g',
+                  {20443: 3.51066}, (2 * mc, 0.), W,
+                  [[k, k * nx, k * ny, k * nz], [k, -k * nx, -k * ny, -k * nz]]),
+                 ('Jpsi(1|3S11) Jpsi(1|3S11) > chib0(1|3P01)',
+                  'chib0(1|3P01) > Jpsi(1|3S11) Jpsi(1|3S11)',
+                  {443: 3.0969, 10551: 9.85944}, (2 * mc, 2 * mc), 2 * mb,
+                  [[2 * mb, 0., 0., 0.]])]
+        for proc, reverse, physical, (m1, m2), sqrts, final in cases:
+            proc_dir, iden = output(proc)
+            # ./check at its own phase-space point (default card)
+            me = self._onia_check_me(proc_dir)
+            self.assertTrue(0 < me < 1e30, (proc, me))
+            # at the target masses (no reshuffling)
+            for pdg in physical:
+                set_mass(pdg, {443: 2 * mc, 20443: 2 * mc, 10551: 2 * mb}[pdg])
+            target = incoming(sqrts, m1, m2, 0.) + final
+            me0 = self._onia_check_me(proc_dir, target)
+            self.assertGreater(me0, 0., proc)
+            # at the physical masses, boosted (the final onium too, if any)
+            for pdg, mass in physical.items():
+                set_mass(pdg, mass)
+            for y in (0., 0.7, -1.9):
+                if len(final) == 1:
+                    final_phys = [boost([physical[10551], 0., 0., 0.], y)]
+                    p_in = incoming(physical[10551], physical[443], physical[443], y)
+                else:
+                    final_phys = [boost(p, y) for p in final]
+                    p_in = incoming(sqrts, physical[20443], 0., y)
+                me1 = self._onia_check_me(proc_dir, p_in + final_phys)
+                self.assertLess(abs(me1 / me0 - 1), 1e-9, (proc, y, me1, me0))
+            # the time reverse, at the target masses: the decay LDME of an
+            # incoming onium is <O^H>/(2J+1), as the production divides by
+            # 2J+1 (colour singlets)
+            reverse_dir, iden_r = output(reverse)
+            for pdg in physical:
+                set_mass(pdg, {443: 2 * mc, 20443: 2 * mc, 10551: 2 * mb}[pdg])
+            me_r = self._onia_check_me(reverse_dir, final + incoming(sqrts, m1, m2, 0.))
+            self.assertLess(abs(me_r * iden_r / (me0 * iden) - 1), 1e-10,
+                            (proc, me0, iden, me_r, iden_r))
+
+        # no collider mode: no onium beam
+        mg_cmd.exec_cmd('generate chic1(1|3P11) g > u u~')
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            mg_cmd.exec_cmd('output madevent %s -f' % self.out_dir)
+        self.assertIn('not supported in collider mode', str(error.exception))
+        # a Fock state in brackets is not perturbation orders
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            mg_cmd.exec_cmd('generate jpsi jpsi > chib0[3P0(1)]')
+        self.assertIn('chib0(1|3P01)', str(error.exception))
+
     def test_leptonium_decay_without_photon_vertex(self):
         """A leptonium decaying without a photon vertex: ortho-ditauonium into
         nu_e nubar_e through the Z. The Coulomb LDME takes alpha from the

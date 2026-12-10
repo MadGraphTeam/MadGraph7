@@ -13253,11 +13253,13 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                     leg.get('onium') and leg.get('state') == False
                     for leg in proc.get('legs'))
                 for proc in self.generated_processes()):
-            raise self.InvalidCmd("An incoming onium with a second incoming "
-                    "particle can only be written out with 'output "
-                    "standalone_fortran' (a matrix element without a cross "
-                    "section); 'output %s' supports onium decays (1 > N)."
-                    % self._export_format)
+            raise self.InvalidCmd("Quarkonium and leptonium initial states "
+                    "are not supported in collider mode (2 > N): a bound state "
+                    "is no beam, so there is no cross section. 'output "
+                    "standalone_fortran' writes the matrix element of such a "
+                    "process (e.g. for time-reversal checks); 'output %s' "
+                    "supports the decay of a bound state alone in the initial "
+                    "state (1 > N)." % self._export_format)
 
         if self._export_format not in self._v4_export_formats + ['aloha']:
             self.warn_rge_not_supported()

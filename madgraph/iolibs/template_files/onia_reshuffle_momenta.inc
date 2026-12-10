@@ -10,6 +10,11 @@ C     the final-state reshuffling applies, at the parent's invariant mass
 C     (type 0 falls back to type 1). If the parent itself changes mass (a
 C     decaying onium at its physical mass), all decay products are instead
 C     rescaled by a common factor in the parent's rest frame.
+C     2 -> N with an incoming onium (a matrix element without a cross
+C     section, e.g. for the time-reversal checks): the final state is kept,
+C     or reshuffled as above if it has onia; then both incoming particles
+C     get their target masses in the rest frame of the final state, along
+C     the direction that the first one has there.
 C     When no momenta P_RESH exist (not enough energy for the target
 C     masses), RESH_FAILED is set and the caller returns a zero matrix element.
 C
@@ -58,6 +63,7 @@ C     standalone call may have it along -z (the mirror of a subprocess)
       ! AUXILIARY
       REAL*8 PCOM(0:3,NEXTERNAL), PAUX(0:3), PIN(0:3), UNIT_VECTOR(1:3)
       REAL*8 XI, F, DF, EI, MPARENT
+      REAL*8 PF(0:3), SQRTSF, PMOD, PNORM
 
 C     ----------
 C     BEGIN CODE
@@ -134,10 +140,6 @@ C         Newton iteration for XI: SUM_I SQRT(M_I^2+XI^2*|P_I|^2) = PMASS(1)
           ENDIF
           RESH_TYPE = 1
         ENDIF
-      ELSE IF (NIONIA.GT.0) THEN
-        PRINT*, 'Momentum reshuffling with an incoming onium is only',
-     &          ' possible for a 1->N decay.'
-        STOP
       ENDIF
 
 C     TOTAL INCOMING MOMENTUM
@@ -146,7 +148,11 @@ C     TOTAL INCOMING MOMENTUM
         PIN = PIN + P(0:3,I)
       ENDDO
 
-      IF (RESH_TYPE > 0) THEN
+      IF (NFONIA.EQ.0) THEN
+C     ONLY INCOMING ONIA DIFFER FROM THEIR TARGET MASSES: THE FINAL STATE
+C     IS KEPT (THE INCOMING MOMENTA ARE SET BELOW)
+        P_RESH = P
+      ELSE IF (RESH_TYPE > 0) THEN
 C     FINAL-STATE MOMENTUM RESHUFFLING
         DO I = 1, NEXTERNAL
           CALL BOOST(PIN,+1D0,P(0:3,I),PCOM(0:3,I))
@@ -284,6 +290,37 @@ C     INITIAL-STATE RESHUFFLING
         S1 = SIGN(1D0,P(3,1))
         P_RESH(0:3,1) = PAR_E1*(/ 1D0, 0D0, 0D0, S1/)
         P_RESH(0:3,2) = PAR_E2*(/ 1D0, 0D0, 0D0,-S1/)
+      ENDIF
+
+      IF (NINCOMING.EQ.2.AND.NIONIA.GT.0) THEN
+C     INCOMING ONIA: BOTH INCOMING PARTICLES ON THEIR TARGET MASSES, IN THE
+C     REST FRAME OF THE FINAL STATE, ALONG THE DIRECTION OF THE FIRST ONE
+        PF = 0D0
+        DO I = NINCOMING+1, NEXTERNAL
+          PF = PF + P_RESH(0:3,I)
+        ENDDO
+        SQRTSF = MASS(PF)
+        IF (SQRTSF.LT.PMASS(1)+PMASS(2)) THEN
+          RESH_FAILED = .TRUE.
+          P_RESH = P
+          RETURN
+        ENDIF
+        CALL BOOST(PF,+1D0,P(0:3,1),PAUX)
+        PNORM = SQRT(PABS2(PAUX))
+        IF (PNORM.GT.TINY) THEN
+          UNIT_VECTOR = PAUX(1:3)/PNORM
+        ELSE
+          UNIT_VECTOR = (/0D0, 0D0, 1D0/)
+        ENDIF
+        PMOD = 0.5D0*SQRTSF
+     &       *SQRT(MAX(0D0,1D0-(PMASS(1)+PMASS(2))**2/SQRTSF**2))
+     &       *SQRT(MAX(0D0,1D0-(PMASS(1)-PMASS(2))**2/SQRTSF**2))
+        PAUX(0) = EPSILON(SQRTSF,PMASS(1),PMASS(2))
+        PAUX(1:3) = PMOD*UNIT_VECTOR
+        CALL BOOST(PF,-1D0,PAUX,P_RESH(0:3,1))
+        PAUX(0) = EPSILON(SQRTSF,PMASS(2),PMASS(1))
+        PAUX(1:3) = -PMOD*UNIT_VECTOR
+        CALL BOOST(PF,-1D0,PAUX,P_RESH(0:3,2))
       ENDIF
 
       CONTAINS
