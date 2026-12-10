@@ -7,6 +7,7 @@ from pathlib import Path
 
 from madgraph import MG5DIR
 from madgraph.iolibs.file_writers import FortranWriter
+from madgraph.loop.loop_exporters import tirust_plan_registration
 from madgraph.various.q_polynomial import FortranPolynomialRoutines
 
 ROOT = Path(MG5DIR)
@@ -236,6 +237,46 @@ end program
                              str(PARAMS / 'MadLoopParamReader.f'), '-o', 'capacity')
             self.run_command(str(self.work / 'capacity'))
 
+
+    def test_loop_selection_and_warm_up_ask_the_installed_bridge(self):
+        # DETECT_TIRUST and the plan warm-up must give the bridge's answer,
+        # with the guard's arguments, for an older (6/6) and a newer bridge.
+        commons = (PARAMS / 'MadLoopCommons.inc').read_text()
+        start = commons.index('## if(tirust_available){')
+        end = commons.index('## }\n', commons.index('TIRust is not available', start))
+        detect = commons[start:end + len('## }\n')]
+        interface = (TEMPLATES / 'TIRUST_interface.inc').read_text()
+        start = interface.index('      SUBROUTINE %(proc_prefix)sINITIALIZE_TIRUST(STATUS)')
+        end = interface.index('      DATA LAST_GENERATION/-2/\n      END\n', start)
+        plans = [(3, 6), (6, 6), (7, 0), (7, 7), (8, 2)]
+        initialize = interface[start:end + len('      DATA LAST_GENERATION/-2/\n      END\n')] % {
+            'proc_prefix': 'TEST_',
+            'tirust_plan_registration': tirust_plan_registration(plans)}
+        with tempfile.TemporaryDirectory(prefix='tirust-detect-') as directory:
+            self.work = Path(directory)
+            with FortranWriter(str(self.work / 'absent.f')) as writer:
+                writer.writelines(detect, context={'tirust_available': False})
+            self.assertNotIn('MTIRUST', (self.work / 'absent.f').read_text().upper())
+            (self.work / 'absent_driver.f90').write_text(
+                'program absent\nlogical :: lpass\nlpass=.true.\n'
+                'call DETECT_TIRUST(3,2,.false.,lpass)\nif(lpass) stop 1\nend program\n')
+            self.run_command('gfortran', '-ffixed-line-length-132', '-fcheck=all',
+                             'absent.f', 'absent_driver.f90', '-o', 'absent')
+            self.run_command(str(self.work / 'absent'))
+            with FortranWriter(str(self.work / 'detect.f')) as writer:
+                writer.writelines(detect, context={'tirust_available': True})
+            with FortranWriter(str(self.work / 'initialize.f')) as writer:
+                writer.writelines(initialize)
+            (self.work / 'module.f90').write_text(DETECT_MODULE)
+            (self.work / 'driver.f').write_text(DETECT_DRIVER)
+            self.run_command('gfortran', '-ffixed-line-length-132', '-fcheck=all',
+                             '-I', str(PARAMS), 'module.f90', 'detect.f', 'initialize.f',
+                             'driver.f', '-o', 'detect')
+            # Bridge 0 qualifies N <= 6 at rank <= 6; bridge 1 adds N = 7 at rank <= 7.
+            for table, registered in (('0', '2'), ('1', '4')):
+                with self.subTest(bridge=table):
+                    output = self.run_command(str(self.work / 'detect'), table)
+                    self.assertEqual(output.split(), ['REGISTERED', registered])
 
     def test_invariant_mirroring_preserves_words_and_ieee_state(self):
         # Exercise the actual template insertions without a reducer or model.
@@ -545,4 +586,75 @@ call TEST_FINALIZE_TIRUST()
 call TEST_TIRUST_TENSOR_DIAGNOSTIC(1,3,0,p,m,coefs,stable)
 if(.not.stable.or.registrations/=1) stop 13
 end program
+'''
+
+
+# A bridge whose qualified domain is selected at run time: 0 is N <= 6 at
+# rank <= 6, 1 adds N = 7 at rank <= 7. Poles-only stays at N, rank <= 6.
+DETECT_MODULE = '''module MTIRUST
+implicit none
+integer,parameter :: TIRUST_SUCCESS=0
+integer :: table=0,registrations=0
+logical :: active=.false.
+contains
+logical function TIRUST_SUPPORTS(n,rank,compute_finite)
+integer,intent(in) :: n,rank
+logical,intent(in) :: compute_finite
+TIRUST_SUPPORTS=n>=1.and.n<=6.and.rank>=0.and.rank<=6
+if(table==1) TIRUST_SUPPORTS=TIRUST_SUPPORTS.or.(n==7.and.rank>=0.and.rank<=7)
+if(.not.compute_finite) TIRUST_SUPPORTS=TIRUST_SUPPORTS.and.n<=6.and.rank<=6
+end function
+subroutine TIRUST_REGISTER_PLAN(n,rank,status)
+integer :: n,rank,status
+status=2
+if(.not.TIRUST_SUPPORTS(n,rank,.true.)) return
+active=.true.
+registrations=registrations+1
+status=0
+end subroutine
+integer function TIRUST_CONTEXT_GENERATION()
+TIRUST_CONTEXT_GENERATION=-1
+if(active) TIRUST_CONTEXT_GENERATION=1
+end function
+end module
+'''
+
+DETECT_DRIVER = '''      PROGRAM CHECK_DETECT
+      USE MTIRUST
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      INTEGER N,R,F,STATUS,BEFORE
+      LOGICAL LPASS
+      CHARACTER*8 ARG
+      CALL GET_COMMAND_ARGUMENT(1,ARG)
+      READ(ARG,*) TABLE
+      DO F=0,1
+        TIRustComputeFinite=F.EQ.1
+        DO N=1,9
+          DO R=0,9
+            LPASS=.NOT.TIRUST_SUPPORTS(N,R,TIRustComputeFinite)
+            CALL DETECT_TIRUST(N,R,.FALSE.,LPASS)
+            IF(LPASS.NEQV.TIRUST_SUPPORTS(N,R,TIRustComputeFinite)) STOP 1
+          ENDDO
+        ENDDO
+      ENDDO
+      TIRustComputeFinite=.TRUE.
+      CALL DETECT_TIRUST(7,7,.FALSE.,LPASS)
+      IF(LPASS.NEQV.(TABLE.EQ.1)) STOP 2
+      CALL DETECT_TIRUST(6,7,.FALSE.,LPASS)
+      IF(LPASS) STOP 3
+      CALL DETECT_TIRUST(8,0,.FALSE.,LPASS)
+      IF(LPASS) STOP 4
+      CALL DETECT_TIRUST(6,6,.FALSE.,LPASS)
+      IF(.NOT.LPASS) STOP 5
+      TIRustComputeFinite=.FALSE.
+      CALL DETECT_TIRUST(7,0,.FALSE.,LPASS)
+      IF(LPASS) STOP 6
+      CALL TEST_INITIALIZE_TIRUST(STATUS)
+      IF(STATUS.NE.TIRUST_SUCCESS) STOP 7
+      BEFORE=REGISTRATIONS
+      CALL TEST_INITIALIZE_TIRUST(STATUS)
+      IF(STATUS.NE.TIRUST_SUCCESS.OR.REGISTRATIONS.NE.BEFORE) STOP 8
+      WRITE(*,'(A,I0)') 'REGISTERED ',REGISTRATIONS
+      END
 '''

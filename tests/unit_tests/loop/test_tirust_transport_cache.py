@@ -164,6 +164,7 @@ int ml_tirust_clear_cache(void *ctx) {
 int ml_tirust_register_plan(void *ctx, int n, int rank) { ++plan_registrations; return 0; }
 int ml_tirust_set_cache_budget(void *ctx, int64_t bytes) { return 0; }
 int ml_tirust_supports(int n, int rank, int finite) { return 0; }
+int ml_tirust_qualifies(int n, int rank, int finite) { return 0; }
 int ml_tirust_qp_cache_statistics(void *ctx, int64_t *out, size_t count) {
     if (count != 6) return 2;
     memset(out, 0, count * sizeof(*out));

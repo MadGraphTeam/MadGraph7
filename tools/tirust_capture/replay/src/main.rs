@@ -187,7 +187,7 @@ fn main() {
         let mut by_route: BTreeMap<(i32, i32, i32, &str), (f64, u64, u64, f64)> = BTreeMap::new();
         let mut prev_routes = [0u64; 20];
         let mut cmp = Cmp::default();
-        let mut out = vec![C64::default(); 4 * coefficient_count(6)];
+        let mut out: Vec<C64> = Vec::new();
         let (mut seg_idx, mut seen_in_seg, mut call_idx) = (0usize, false, 0u64);
         let t_all = Instant::now();
         for rec in &recs {
@@ -213,6 +213,10 @@ fn main() {
                     seen_in_seg = true;
                     let nc = coefficient_count(*rank);
                     let olen = 4 * nc;
+                    // The bridge writes olen values: size the buffer for this record's rank.
+                    if out.len() < olen {
+                        out.resize(olen, C64::default());
+                    }
                     let t0 = Instant::now();
                     let status = unsafe {
                         ml_tirust_evaluate_dp(
