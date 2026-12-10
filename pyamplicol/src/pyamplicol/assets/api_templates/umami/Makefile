@@ -23,6 +23,10 @@ empty :=
 space := $(empty) $(empty)
 make_path = $(subst $(space),\$(space),$(1))
 BUILD_TARGET := $(call make_path,$(BUILD_DIR))
+# The libraries go to UMAMI_LIBRARY_DIR, named UMAMI_LIBRARY_NAME with % the
+# provider id (default: libumami[_<id>].so in BUILD_DIR).
+UMAMI_LIBRARY_DIR ?= $(BUILD_DIR)
+LIBRARY_TARGET := $(call make_path,$(UMAMI_LIBRARY_DIR))
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -pedantic
 SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library)
@@ -43,16 +47,21 @@ else
 $(error UMAMI shared-library examples support Linux and macOS)
 endif
 ifeq ($(UMAMI_SINGLE_PROVIDER),1)
-LIBRARY_NAMES := libumami.so
+UMAMI_LIBRARY_NAME ?= libumami.so
 DRIVER_NAMES := umami_driver
 RUN_DRIVER := $(BUILD_DIR)/umami_driver
 else
-LIBRARY_NAMES := $(addprefix libumami_,$(addsuffix .so,$(UMAMI_PROVIDERS)))
+UMAMI_LIBRARY_NAME ?= libumami_%.so
 DRIVER_NAMES := $(addprefix umami_driver_,$(UMAMI_PROVIDERS))
 PROVIDER ?= $(firstword $(UMAMI_PROVIDERS))
 RUN_DRIVER := $(BUILD_DIR)/umami_driver_$(PROVIDER)
 endif
-LIBRARIES := $(addprefix $(BUILD_TARGET)/,$(LIBRARY_NAMES))
+library_name = $(subst %,$(1),$(UMAMI_LIBRARY_NAME))
+LIBRARY_NAMES := $(foreach provider,$(UMAMI_PROVIDERS),$(call library_name,$(provider)))
+ifneq ($(UMAMI_LIBRARY_DIR),$(BUILD_DIR))
+DRIVER_FLAGS += -Wl,-rpath,"$(UMAMI_LIBRARY_DIR)"
+endif
+LIBRARIES := $(addprefix $(LIBRARY_TARGET)/,$(LIBRARY_NAMES))
 DRIVERS := $(addprefix $(BUILD_TARGET)/,$(DRIVER_NAMES))
 
 .PHONY: all shared run clean
@@ -61,15 +70,19 @@ shared: $(LIBRARIES)
 
 $(BUILD_TARGET):
 	mkdir -p "$@"
+ifneq ($(UMAMI_LIBRARY_DIR),$(BUILD_DIR))
+$(LIBRARY_TARGET):
+	mkdir -p "$@"
+endif
 
 # Explicit generated rules also work with spaces in directories on older Make
 # versions, whose pattern-rule handling does not preserve escaped spaces.
 define provider_rules
-$(BUILD_TARGET)/libumami$(2).so: umami.c provider_$(1).h umami_provider.h umami.h umami.exports umami.exports.macos $(SDK_LIBRARY_TARGET) | $(BUILD_TARGET)
+$(LIBRARY_TARGET)/$(call library_name,$(1)): umami.c provider_$(1).h umami_provider.h umami.h umami.exports umami.exports.macos $(SDK_LIBRARY_TARGET) | $(LIBRARY_TARGET)
 	$$(CC) $$(CPPFLAGS) $$(SDK_CFLAGS) $$(CFLAGS) -fPIC -DUMAMI_PROVIDER_HEADER='"provider_$(1).h"' $$(SHARED_FLAGS) "$$<" -o "$$@" $$(LDFLAGS) $$(SDK_LIBS)
 
-$(BUILD_TARGET)/umami_driver$(2): umami_driver.c $(BUILD_TARGET)/libumami$(2).so provider_$(1).h umami_provider.h umami.h | $(BUILD_TARGET)
-	$$(CC) $$(CPPFLAGS) $$(CFLAGS) -DUMAMI_PROVIDER_HEADER='"provider_$(1).h"' "$$<" "$(BUILD_DIR)/libumami$(2).so" -o "$$@" $$(LDFLAGS) $$(DRIVER_FLAGS)
+$(BUILD_TARGET)/umami_driver$(2): umami_driver.c $(LIBRARY_TARGET)/$(call library_name,$(1)) provider_$(1).h umami_provider.h umami.h | $(BUILD_TARGET)
+	$$(CC) $$(CPPFLAGS) $$(CFLAGS) -DUMAMI_PROVIDER_HEADER='"provider_$(1).h"' "$$<" "$(UMAMI_LIBRARY_DIR)/$(call library_name,$(1))" -o "$$@" $$(LDFLAGS) $$(DRIVER_FLAGS)
 endef
 ifeq ($(UMAMI_SINGLE_PROVIDER),1)
 $(eval $(call provider_rules,p0,))
@@ -81,4 +94,4 @@ run: $(call make_path,$(RUN_DRIVER))
 	"$(RUN_DRIVER)" "$(ARTIFACT_DIR)" $(ARGS)
 
 clean:
-	$(RM) $(foreach name,$(LIBRARY_NAMES) $(DRIVER_NAMES),"$(BUILD_DIR)/$(name)")
+	$(RM) $(foreach name,$(LIBRARY_NAMES),"$(UMAMI_LIBRARY_DIR)/$(name)") $(foreach name,$(DRIVER_NAMES),"$(BUILD_DIR)/$(name)")

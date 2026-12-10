@@ -11,6 +11,8 @@ make run
 `RUSTICOL_CONFIG=/absolute/path/to/rusticol-config` if needed. Build products go
 to the sibling `.pyamplicol-api-build/<artifact>/umami` directory, not into the
 artifact payload; override `BUILD_DIR` to choose another location.
+`UMAMI_LIBRARY_DIR` and `UMAMI_LIBRARY_NAME` (`%` stands for the provider id)
+put the libraries elsewhere under other names.
 
 A single provider produces `libumami.so` and `umami_driver`. Multiple providers
 produce `libumami_p0.so`, `umami_driver_p0`, etc.; select `PROVIDER=p0` with

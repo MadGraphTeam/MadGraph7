@@ -53,18 +53,26 @@ MODEL_CACHE_ENV = 'MG7_AMPLICOL_MODEL_CACHE'
 PYAMPLICOL_RECORD = 'amplicol_pyamplicol.json'
 
 MAKEFILE = """\
-# Builds the AmpliCol matrix elements of this process into ../../lib.
+# Builds the AmpliCol matrix elements of this process directly into ../../lib.
 RUSTICOL_CONFIG ?= $(CURDIR)/../rusticol-config
-BUILD := $(CURDIR)/build
+LIBDIR := $(CURDIR)/../../lib
 
 all:
 \t$(CURDIR)/../check-pyamplicol
-\t$(MAKE) -C lc/API/umami shared BUILD_DIR=$(BUILD)/lc RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-\t$(MAKE) -C reweight shared BUILD_DIR=$(BUILD)/reweight RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-%(copies)s
+\t$(MAKE) -C lc/API/umami shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+\t$(MAKE) -C reweight shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(ratio_library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+
 clean:
-\trm -rf $(BUILD)
+\trm -f %(libraries)s
 """
+
+
+def library_names(name):
+    """The UMAMI_LIBRARY_NAME of the leading-colour and the ratio libraries of
+    a process directory (% is the provider id), as subprocesses.json names them."""
+    return 'libamplicol_%s_%%.so' % name, 'libamplicol_%s_%%_ratio.so' % name
 
 
 # rusticol-config of the pyamplicol in pyamplicol/install, for the makefiles
@@ -673,15 +681,12 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
         qcd_power = amplitude_qcd_power(procdef, orders)
         initial_legs = [set(leg_pdgs(leg, model))
                         for leg in procdef.get('legs') if not leg.get('state')]
-        copies = []
+        library, ratio_library = library_names(name)
+        libraries = []
         for provider_id, metadata in zip(provider_ids, load_metadata(pjoin(path, 'lc'))):
-            library = metadata['provider']['library']
-            me_path = pjoin('lib', 'libamplicol_%s_%s.so' % (name, provider_id))
-            ratio_path = pjoin('lib', 'libamplicol_%s_%s_ratio.so' %
-                               (name, provider_id))
-            copies.append('\tcp $(BUILD)/lc/%s ../../%s' % (library, me_path))
-            copies.append('\tcp $(BUILD)/reweight/libreweight_%s.so ../../%s' %
-                          (provider_id, ratio_path))
+            me_path = pjoin('lib', library.replace('%', provider_id))
+            ratio_path = pjoin('lib', ratio_library.replace('%', provider_id))
+            libraries += ['$(LIBDIR)/' + os.path.basename(p) for p in (me_path, ratio_path)]
             switch_file = 'flavor_switch_%s.json' % provider_id
             switch = None
             if os.path.isfile(pjoin(path, 'reweight', switch_file)):
@@ -691,7 +696,8 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
                                               ratio_path, qcd_power, initial_legs,
                                               switch))
         with open(pjoin(path, 'makefile'), 'w') as stream:
-            stream.write(MAKEFILE % {'copies': '\n'.join(copies)})
+            stream.write(MAKEFILE % {'library': library, 'ratio_library': ratio_library,
+                                     'libraries': ' '.join(libraries)})
         with open(pjoin(path, 'process.json'), 'w') as stream:
             json.dump({'process': procdef.nice_string(prefix=False),
                        'expression': process['expression'],
