@@ -6,14 +6,59 @@
       double precision xi_i_fks_fix_input,y_ij_fks_fix_input,mass_jfks
       logical        softtest,colltest
       common/sctests/softtest,colltest
+      integer idens_in,idens_min,idens_max,n_dens_test
+      character*40 dens_label
+      integer density_n_active
+      external density_n_active
+      include 'orders.inc'
+      integer idens,nvan(0:amp_split_size)
+      common /c_dens_test/idens,nvan
       
       call read_input_file(ilim,nsofttests,ncolltests,fks_loop_min
      $     ,fks_loop_max,xi_i_fks_fix_input,y_ij_fks_fix_input)
 
       call init_test_limits(ilim,nstep)
+
+c With density_weights (an output made with --density), the limits can
+c be tested on Tr(W R) for the projector W of each element of the
+c density matrix: 0 is the helicity sum, k>0 element k, -1 the helicity
+c sum and then every element.
+      n_dens_test=density_n_active()
+      idens_min=0
+      idens_max=0
+      if (n_dens_test.gt.0) then
+         write (*,*) 'Density-matrix element to project on (0: '/
+     $        /'helicity sum, 1..',n_dens_test,': element, -1: all)'
+         read (*,*) idens_in
+         if (idens_in.lt.0) then
+            idens_max=n_dens_test
+         elseif (idens_in.le.n_dens_test) then
+            idens_min=idens_in
+            idens_max=idens_in
+         else
+            write (*,*) 'ERROR: no density-matrix element',idens_in
+            stop 1
+         endif
+      endif
       
+      do idens=idens_min,idens_max
+      if (idens.gt.0) then
+         call density_set_element(idens)
+         call density_element_label(idens,dens_label)
+      else
+         if (n_dens_test.gt.0) call density_unset()
+         dens_label='helicity sum'
+      endif
+      if (n_dens_test.gt.0) then
+         write (*,*) ''
+         write (*,*) '#################################################'
+         write (*,*) 'DENSITY PROJECTOR: ',idens,' ',trim(dens_label)
+         write (*,*) '#################################################'
+      endif
       do fks_loop=fks_loop_min,fks_loop_max
-         call init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)
+c iconfig is asked once per FKS configuration, on the first projector
+         call init_new_loop(fks_loop,bs_min,bs_max,mass_jfks
+     $        ,idens.eq.idens_min)
          do iconfig=bs_min,bs_max
             call init_iconfig_loop(ilim)
             softtest=.true.
@@ -31,7 +76,9 @@
             call test_limits(ilim,ntests,xi_i_fks_fix_input
      $           ,y_ij_fks_fix_input,nstep)
          enddo
-      enddo
+      enddo                     ! Loop over nFKSprocess
+      enddo                     ! Loop over density projectors
+      if (n_dens_test.gt.0) call density_unset()
       end
 
       subroutine test_limits(ilim,ntests,xi_i_fks_fix_input
@@ -52,8 +99,11 @@
       common/sctests/softtest,colltest
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+      integer idens,nvan(0:amp_split_size)
+      common /c_dens_test/idens,nvan
 c Each soft/collinear sample has its own failure count.
       nerr=0
+      nvan=0
       do jtest=1,ntests
          if (colltest) then
             xi_i_fks_fix=xi_i_fks_fix_input
@@ -109,6 +159,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common/sctests/softtest,colltest
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+      integer idens,nvan(0:amp_split_size)
+      common /c_dens_test/idens,nvan
       integer              nFKSprocess
       common/c_nFKSprocess/nFKSprocess
       if (softtest) then
@@ -118,6 +170,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       endif
       write(*,*)print_string//' tests done for (Born) config',iconfig
       write(*,*)'Failures:',nerr
+      if (idens.gt.0) write(*,*)'Passed as vanishing at '/
+     $     /'Born level (projector',idens,'):',nvan
       do iamp = 0, amp_split_size
          if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle
          fail_frac= nerr(iamp)/dble(ntests)
@@ -180,6 +234,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common/fks_indices/i_fks,j_fks
       integer nerr(0:amp_split_size)
       common /c_nerr/nerr
+      integer idens,nvan(0:amp_split_size)
+      common /c_dens_test/idens,nvan
       if (softtest) then
          iflag=0
       endif
@@ -195,6 +251,7 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       call checkres(amp(1:nstep) ,limit,towards_wgt_PS(1:nstep)
      $     ,limit_wgt_PS,towards_p,limit_p,iflag,nstep,jtest,nexternal
      $     ,i_fks,j_fks,iret)
+      call density_vanishing(idens,amp,limit,nstep,iret,nvan(0))
       nerr(0)=nerr(0)+iret
 ! check limit order-by-order
       do iamp=1, amp_split_size
@@ -204,6 +261,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
      $           ,limit_amp_split(iamp),towards_wgt_PS(1:nstep)
      $           ,limit_wgt_PS,towards_p,limit_p,iflag,nstep,jtest
      $           ,nexternal,i_fks,j_fks,iret)
+            call density_vanishing(idens,towards_amp_split(iamp,1:nstep)
+     $           ,limit_amp_split(iamp),nstep,iret,nvan(iamp))
             nerr(iamp)=nerr(iamp)+iret
          endif
       enddo
@@ -550,7 +609,7 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       write (*,*) ''
       end
 
-      subroutine init_new_loop(fks_loop,bs_min,bs_max,mass_jfks)
+      subroutine init_new_loop(fks_loop,bs_min,bs_max,mass_jfks,ask)
       use process_module
       use mint_module
       implicit none
@@ -567,6 +626,9 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       parameter       (ZERO=0d0,one=1d0)
       integer iconfig_in,bs_min,bs_max,fks_loop,ifks
       double precision mass_jfks
+      logical ask
+      integer iconfig_in_save(fks_configs)
+      save iconfig_in_save
       double precision pmass(nexternal)
       integer         nndim
       common/tosigint/nndim
@@ -606,11 +668,16 @@ c
      $     ,maxflow_used,ickkw)
       call init_process_module_nbody_wrapper()
       
-      write(*,*)'  '
-      write(*,*)'  '
-      write(*,*)"Enter graph number (iconfig), "
-     &     //"'0' loops over all graphs, '-1' takes the first non-zero"
-      read(*,*) iconfig_in
+      if (ask) then
+         write(*,*)'  '
+         write(*,*)'  '
+         write(*,*)"Enter graph number (iconfig), "
+     &        //"'0' loops over all graphs, '-1' takes the first non-zero"
+         read(*,*) iconfig_in
+         iconfig_in_save(fks_loop)=iconfig_in
+      else
+         iconfig_in=iconfig_in_save(fks_loop)
+      endif
       
       if (iconfig_in.eq.0) then
          bs_min=1
@@ -913,3 +980,24 @@ c are excluded here; test_limits supplies the exact limiting point.
       
       end
       
+
+
+      subroutine density_vanishing(idens,amp,limit,nstep,iret,nvan)
+c With a density projector W (idens>0), an element of the density matrix
+c can vanish at Born level (symmetry, or a T-odd element at tree level).
+c Its soft or collinear limit is then zero, and checkres, which tests
+c the approach of the real to the limit, fails although the subtraction
+c is right. Such a point passes when the limit is negligible against the
+c real at the first point (1d-8) and the real itself vanishes along the
+c sequence (by 1d3 at least): Tr(W R) is then less singular than the
+c counterterm, and integrable. nvan counts the points passed this way.
+      implicit none
+      integer idens,nstep,iret,nvan
+      double precision amp(nstep),limit
+      if (idens.le.0 .or. iret.eq.0) return
+      if (amp(1).eq.0d0) return
+      if (abs(limit).gt.1d-8*abs(amp(1))) return
+      if (abs(amp(nstep)).gt.1d-3*abs(amp(1))) return
+      iret=0
+      nvan=nvan+1
+      end

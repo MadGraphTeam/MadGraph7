@@ -2025,6 +2025,8 @@ c Born flow and correction order, using Odagiri's prescription.
       common/fks_indices/i_fks,j_fks
       double precision iden_comp,iden_comp_FKS(fks_configs)
       common /c_iden_comp/iden_comp,iden_comp_FKS
+      integer frame_id
+      common/to_frame_me/frame_id
       double precision ch_i,ch_j,ch_m
       integer i_type,j_type,m_type,j_pdg
       common/cparticle_types/ch_i,ch_j,ch_m,
@@ -2052,9 +2054,15 @@ c Born flow and correction order, using Odagiri's prescription.
 c Rotate the second incoming leg into the matrix-element convention.
 c Exclude 2->1 Born processes, whose nonzero helicity configurations
 c can flip even though their matrix elements have no momentum dependence.
+c Not under a requested frame (frame_id.ne.0), even when its boost is
+c trivial: a frame that coincides with the Born c.m. (e.g. me_frame=[3,4]
+c for p p > w+ z) is not boosted, but rotating the Born still rotates the
+c helicity states the frame defines, which changes the off-diagonal
+c elements of a spin-density matrix (and sborncol_isr, the ME
+c counterterm, never rotates the Born).
       if ((ileg.eq.1.or.ileg.eq.2).and.
      $    (j_fks.eq.2.and.nexternal-1.ne.3).and.
-     $    .not.me_boosted) then
+     $    .not.me_boosted.and.frame_id.eq.0) then
          do i=1,nexternal-1
             p_born_rot(0,i)=p_born(0,i)
             p_born_rot(1,i)=-p_born(1,i)

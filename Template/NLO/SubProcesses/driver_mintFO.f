@@ -118,6 +118,16 @@ c
       TIRUST_QP_USAGE=0
       
       call setrun                !Sets up run parameters
+c The spin-density-matrix weights evaluate each compute_* again with the
+c projector of every element (density_rerun_start in fks_singular.f).
+c The buffered evaluators of this driver take matrix elements computed
+c once (sborn_amp_frame, sreal_store_buffered, ...), so such a rerun would
+c not be projected: not ported to this driver yet.
+      if (density_weights) then
+         write (*,*) 'ERROR: density_weights is not yet available '/
+     $        /'with the buffered fixed-order driver'
+         stop 1
+      endif
       if (ickkw.eq.-1) then
          write(*,*) 'VETO XSec mode is not supported by current main'
          stop 1
@@ -1060,6 +1070,8 @@ c Fit the virtual surrogate after the PDF and bias factors are included.
          if (do_rwgt_scale) call reweight_scale
          if (do_rwgt_pdf) call reweight_pdf
       endif
+c the spin-density-matrix columns, after the scale and PDF ones
+      call include_density_weights
       
       if (pineappl) then
          if (sum) then

@@ -45,6 +45,10 @@ C     These are constants related to the split orders
       INTEGER    NSO, NSQUAREDSO, NAMPSO
 	  PARAMETER (NSO=%(nSO)d, NSQUAREDSO=%(nSquaredSO)d, NAMPSO=%(nAmpSO)d)
 
+## if(UseDensity) {
+      LOGICAL STORE_DENSITY_JAMPS
+      COMMON/%(proc_prefix)sDENSITY_STORE/STORE_DENSITY_JAMPS
+## }
 ##if(ComputeColorFlows) {
 C The variables below are just used in the context of a JAMP consistency check turned off by default.
       LOGICAL DIRECT_ME_COMPUTATION, ME_COMPUTATION_FROM_JAMP
@@ -643,8 +647,9 @@ C The cumulative quantities must only be computed if that helicity contributes a
   CALL %(proc_prefix)sCOMPUTE_COLOR_FLOWS(HEL_MULT)  
 ## if(UseDensity) {
 C Density mode: store the quadruple precision amplitudes, which replace the
-C double precision ones when MadLoop rescues an unstable PS point
-  IF (((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)).AND.(.NOT.PS_ROTATED)) THEN
+C double precision ones when MadLoop rescues an unstable PS point (reference
+C evaluation only: see STORE_DENSITY_JAMPS and PS_ROTATED)
+  IF (STORE_DENSITY_JAMPS.AND.(.NOT.PS_ROTATED).AND.((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1))) THEN
     CALL %(proc_prefix)sSTORE_JAMP(H)
   ENDIF
 ## }

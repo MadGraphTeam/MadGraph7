@@ -1082,7 +1082,16 @@ def write_native_frame_bridge(path):
     from madgraph.iolibs.native_histories import write
     path = Path(path)
     source = path.read_text()
-    if re.search(r'(?i)\bframe_map_active\b', source):
+    # The frame masks (get_frame_mask_born/real) live in me_frame_boost.f,
+    # next to boost_to_frame.f, so that check_fks can link them without the
+    # matrix-element wrappers; older outputs have them in boost_to_frame.f.
+    mask_path = path.with_name('me_frame_boost.f')
+    masks_apart = (not re.search(r'(?i)subroutine\s+get_frame_mask_born\b',
+                                 source) and mask_path.exists())
+    mask_source = mask_path.read_text() if masks_apart else None
+    if re.search(r'(?i)\bframe_map_active\b', source) or (
+            masks_apart and re.search(r'(?i)\bframe_map_active\b',
+                                      mask_source)):
         return
     source = re.sub(r'(?i)\bcall\s+(sborn|sborn_sf|extra_cnt)\s*\(',
                     lambda match: 'call '+match[1]+'_native(', source)
@@ -1148,9 +1157,11 @@ def write_native_frame_bridge(path):
                             source, flags=re.I|re.M)
     if count != 1:
         raise MadGraph5Error('Missing native frame wrapper: sborn_amp_frame')
+    if not masks_apart:
+        mask_source = source
     for name, real in (('get_frame_mask_born', False), ('get_frame_mask_real', True)):
         result = []
-        for line in routine(source, name):
+        for line in routine(mask_source, name):
             lower = line.strip().lower()
             if lower == 'implicit none':
                 result.append('use mc_native_context,only:native_epoch'+
@@ -1177,11 +1188,22 @@ def write_native_frame_bridge(path):
                 result.append('cached_epoch=native_epoch')
         write(temporary, result)
         pattern = r'^\s{6}subroutine\s+'+name+r'\b[\s\S]*?^\s{6}end\s*$'
-        source, count = re.subn(pattern, lambda _: temporary.read_text().rstrip('\n'),
-                                source, flags=re.I|re.M)
+        mask_source, count = re.subn(pattern,
+                                     lambda _: temporary.read_text().rstrip('\n'),
+                                     mask_source, flags=re.I|re.M)
         if count != 1:
             raise MadGraph5Error('Missing native frame bridge routine: '+name)
     temporary.unlink()
+    if masks_apart:
+        # check_fks links the masks without the native runtime: it takes the
+        # unpatched copy me_frame_boost_sa.f (makefile FKSSA) instead.
+        original = mask_path.read_text()
+        if mask_path.is_symlink():
+            mask_path.unlink()
+        mask_path.with_name('me_frame_boost_sa.f').write_text(original)
+        mask_path.write_text(mask_source)
+    else:
+        source = mask_source
     if path.is_symlink():
         path.unlink()
     path.write_text(source)

@@ -47,7 +47,7 @@ c
 c
 c     Rest frame in which the matrix-elements are evaluated (polarization).
 c     Bit n of frame_id is set for each leg n listed in me_frame; see
-c     mapid() and boost_to_me_frame() in boost_to_frame.f. The default
+c     mapid() and boost_to_me_frame() in me_frame_boost.f. The default
 c     me_frame=[1,2] gives frame_id=6, which means "no boost".
 c
       integer frame_id
@@ -90,6 +90,11 @@ c
       common /to_rwgt/ rw_Fscale_down, rw_Fscale_up, rw_Rscale_down, rw_Rscale_up,
      &                 pdf_set_min, pdf_set_max,
      &                 do_rwgt_scale, do_rwgt_pdf, store_rwgt_info
+c
+c     Spin-density matrix weights (output made with --density=i,j)
+c
+      logical density_weights, density_nrk
+      common/to_density_weights/density_weights, density_nrk
 c
 c    For FO run (with lhe type of analysis
 c

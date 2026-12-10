@@ -44,7 +44,7 @@ ifneq ("$(wildcard born_support.f)","")
     LIBS += $(BORN_SUPPORT_LIB)
     BORN_SUPPORT_OBJECTS = born_support.o mc_native_context.o mc_native_runtime.o mc_native_props.o
     BORN_SUPPORT_EWSUD_OBJECTS = born_support.o
-    BORN_SUPPORT_REWEIGHT_OBJECTS = boost_to_frame.o
+    BORN_SUPPORT_REWEIGHT_OBJECTS = boost_to_frame.o me_frame_boost.o $(DENSWGT)
     ifeq ($(shell uname -s),Darwin)
         BORN_SUPPORT_GC = -Wl,-dead_strip
     else
@@ -63,6 +63,10 @@ endif
 GENPS_OBJECTS = fks_phase_space_data.o genps_fks_helpers.o genps_fks_sampling.o \
                 genps_fks_radiation.o genps_fks.o
 
+# The spin-density-matrix weights: density_weights.f of an output made
+# with --density, the dummy of ../density_weights_dummy.f (none) otherwise
+DENSWGT= $(if $(wildcard density_weights.f),density_weights.o,density_weights_dummy.o)
+
 # Files for all executables
 FILES= $(patsubst %.f,%.o,$(wildcard parton_lum_*.f)) 			\
 	 qed_shower_support.o process_module.o scale_module.o		\
@@ -80,7 +84,7 @@ FILES= $(patsubst %.f,%.o,$(wildcard parton_lum_*.f)) 			\
 	 rescale_alpha_tagged.o						\
 	 fks_Sij.o $(fastjetfortran_madfks) fks_singular.o fks_buffered.o driver.o		\
 	 montecarlocounter.o mc_shower_state.o mcatnlo_delta_scales.o herwig7_scales.o		\
-	 boostwdir2.o boost_to_frame.o cluster.o splitorders_stuff.o reweight_xsec.o	\
+	 boostwdir2.o boost_to_frame.o me_frame_boost.o $(DENSWGT) cluster.o splitorders_stuff.o reweight_xsec.o	\
 	 iproc_map.o sudakov.o  				\
 	 MC_integer.o $(reweight_xsec_events_pdf_dummy)			\
 	 $(pineappl_interface) weight_lines.o mint_module.o virtual_approximation.o \
@@ -99,18 +103,22 @@ RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
 	fill_MC_mshell.o born_hel.o open_output_files.o mc_context_memory.o mc_event_records.o	\
 	add_write_info.o madfks_plot.o
 
+# The projector of the density matrix for the virtual (outputs with --density),
+# linked next to BinothLHA.o (BinothLHADummy.o has the no-op version)
+DENSVIRT= $(patsubst %.f,%.o,$(wildcard density_virt.f))
+
 # Files for mintFO
-MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
+MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o $(DENSVIRT)
 
 # Files for mintMC
 MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
-	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o
+	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o $(DENSVIRT)
 
 # Files for check_poles
-POLES= $(RUN) check_poles.o BinothLHA.o write_event.o handling_lhe_events.o
+POLES= $(RUN) check_poles.o BinothLHA.o $(DENSVIRT) write_event.o handling_lhe_events.o
 
 # Files for check_sudakov
-EWSUD= $(RUN) check_sudakov.o BinothLHA.o write_event.o handling_lhe_events.o
+EWSUD= $(RUN) check_sudakov.o BinothLHA.o $(DENSVIRT) write_event.o handling_lhe_events.o
 
 EWSUDSA = sa_ewsudakov.o sub_f2py_ewsudakov.o $(FILESSUD)
 EWSUDLIB = $(FILESSUD)
@@ -120,10 +128,12 @@ EWSUDLIB = $(FILESSUD)
 # chain is deliberately left out to keep the link minimal.
 FKSSA = driver.o check_sa_fks.o born.o sborn_sf.o				\
 	$(patsubst %.f,%.o,$(wildcard b_sf_???.f))			\
-	splitorders_stuff.o orderstags_glob.o $(BORN_SUPPORT_EWSUD_OBJECTS)
+	splitorders_stuff.o orderstags_glob.o $(BORN_SUPPORT_EWSUD_OBJECTS)	\
+	$(if $(wildcard me_frame_boost_sa.f),me_frame_boost_sa.o,me_frame_boost.o)	\
+	$(patsubst %.f,%.o,$(wildcard check_sa_fks_density.f))
 
 # Files for check_sudakov_angle2
-EWSUD2= $(RUN) check_sudakov_angle2.o BinothLHA.o write_event.o handling_lhe_events.o
+EWSUD2= $(RUN) check_sudakov_angle2.o BinothLHA.o $(DENSVIRT) write_event.o handling_lhe_events.o
 
 # Files for tests
 TEST= $(RUN) test_soft_col_limits.o BinothLHADummy.o write_event.o handling_lhe_events.o
@@ -142,6 +152,8 @@ RWGFILES=driver.o fks_phase_space_data.o FKSParams.o reweight_xsec_events.o mc_c
 
 %.o: %.f
 	$(FC) $(FFLAGS) -c -I. -I$(LIBDIR) $<
+density_weights_dummy.o: ../density_weights_dummy.f
+	$(FC) $(FFLAGS) -c -I. -o $@ $<
 %.o: %.f90
 	$(FC) $(FFLAGS) -c -I. -I$(LIBDIR) $<
 %.o: $(ANADIR)/%.f
@@ -272,7 +284,7 @@ virtual_approximation.o : weight_lines.o mint_module.o
 fks_singular.o genps_fks.o setscales.o cuts.o fastjet_wrapper.o \
     cluster.o mc_native_runtime.o born_support.o: timing_variables.inc
 BinothLHA_OLP.o: FKSParams.o
-BinothLHA.o: FKSParams.o
+BinothLHA.o: FKSParams.o weight_lines.o
 reweight_xsec_events.o: weight_lines.o
 fks_singular.o: weight_lines.o mint_module.o fks_symmetry.inc
 driver_mintMC.o: weight_lines.o mint_module.o genps_fks_helpers.o fks_symmetry.inc mc_histories.inc
@@ -331,7 +343,7 @@ ifneq ("$(wildcard mc_native_context.f90)","")
 mc_native_context.o: $(LIBDIR)mc_born_types.mod $(LIBDIR)mc_born_support.mod
 mc_native_context.o: mc_batch_trace.o
 mc_native_context.o: FFLAGS += -ffree-line-length-none -ffunction-sections
-mc_native_runtime.o mc_native_props.o real_me_chooser.o chooser_functions.o genps_fks.o setcuts.o fks_singular.o driver_mintMC.o weight_lines.o iproc_map.o cluster.o boost_to_frame.o: mc_native_context.o
+mc_native_runtime.o mc_native_props.o real_me_chooser.o chooser_functions.o genps_fks.o setcuts.o fks_singular.o driver_mintMC.o weight_lines.o iproc_map.o cluster.o boost_to_frame.o me_frame_boost.o: mc_native_context.o
 mc_native_runtime.o: FFLAGS += -ffixed-line-length-none
 
 # Native metadata dimensions are shared by all runtime COMMON declarations.
