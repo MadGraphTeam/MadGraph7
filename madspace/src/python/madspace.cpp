@@ -2307,6 +2307,167 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("DiscreteFlavorLevels::initialize_globals")
         );
 
+    py::classh<DiscreteFlavorSequence, Mapping> flavor_sequence(
+        m, "DiscreteFlavorSequence", pydoc::doc("DiscreteFlavorSequence")
+    );
+    add_enum<DiscreteFlavorSequence::FeatureMode>(
+        flavor_sequence,
+        "FeatureMode",
+        {
+            {"momenta", DiscreteFlavorSequence::momenta},
+            {"latent", DiscreteFlavorSequence::latent},
+            {"none", DiscreteFlavorSequence::none},
+        }
+    );
+    flavor_sequence
+        .def(
+            py::init(
+                [](const nested_vector2<me_int_t>& flavor_steps,
+                   const nested_vector2<me_int_t>& step_kinds,
+                   const nested_vector2<me_int_t>& step_types,
+                   const nested_vector2<me_int_t>& step_anchors,
+                   const std::vector<double>& flavor_weights,
+                   const nested_vector2<me_int_t>& initial_types,
+                   std::size_t token_count,
+                   const std::vector<me_int_t>& ring_order,
+                   std::size_t incoming_count,
+                   std::size_t leg_count,
+                   const std::string& prefix,
+                   double floor_prior,
+                   double floor_class,
+                   double train_temper,
+                   double bound_initial,
+                   double bound_pattern,
+                   double bound_pointer,
+                   double bound_pointer_3l,
+                   std::size_t feature_dim,
+                   std::size_t hidden_dim,
+                   std::size_t layers,
+                   DiscreteFlavorSequence::FeatureMode features,
+                   std::size_t condition_dim,
+                   bool learn_patterns,
+                   bool learn_pointers,
+                   MLP::Activation activation,
+                   DataType precision) {
+                    DiscreteFlavorSequence::Options options;
+                    options.floor_prior = floor_prior;
+                    options.floor_class = floor_class;
+                    options.train_temper = train_temper;
+                    options.bound_initial = bound_initial;
+                    options.bound_pattern = bound_pattern;
+                    options.bound_pointer = bound_pointer;
+                    options.bound_pointer_3l = bound_pointer_3l;
+                    options.feature_dim = feature_dim;
+                    options.hidden_dim = hidden_dim;
+                    options.layers = layers;
+                    options.features = features;
+                    options.condition_dim = condition_dim;
+                    options.learn_patterns = learn_patterns;
+                    options.learn_pointers = learn_pointers;
+                    options.activation = activation;
+                    options.precision = precision;
+                    return DiscreteFlavorSequence(
+                        flavor_steps,
+                        step_kinds,
+                        step_types,
+                        step_anchors,
+                        flavor_weights,
+                        initial_types,
+                        token_count,
+                        ring_order,
+                        incoming_count,
+                        leg_count,
+                        prefix,
+                        options
+                    );
+                }
+            ),
+            py::arg("flavor_steps"),
+            py::arg("step_kinds"),
+            py::arg("step_types"),
+            py::arg("step_anchors"),
+            py::arg("flavor_weights"),
+            py::arg("initial_types"),
+            py::arg("token_count"),
+            py::arg("ring_order"),
+            py::arg("incoming_count"),
+            py::arg("leg_count"),
+            py::arg("prefix"),
+            py::arg("floor_prior") = 0.03,
+            py::arg("floor_class") = 0.02,
+            py::arg("train_temper") = 0.3,
+            py::arg("bound_initial") = 2.5,
+            py::arg("bound_pattern") = 3.,
+            py::arg("bound_pointer") = 3.,
+            py::arg("bound_pointer_3l") = 2.,
+            py::arg("feature_dim") = 32,
+            py::arg("hidden_dim") = 64,
+            py::arg("layers") = 2,
+            py::arg("features") = DiscreteFlavorSequence::momenta,
+            py::arg("condition_dim") = 0,
+            py::arg("learn_patterns") = true,
+            py::arg("learn_pointers") = true,
+            py::arg("activation") = MLP::leaky_relu,
+            py::arg("precision") = DataType::dt_float64,
+            pydoc::doc("DiscreteFlavorSequence::DiscreteFlavorSequence")
+        )
+        .def(
+            "build_forward_sample",
+            &DiscreteFlavorSequence::build_forward_sample,
+            py::arg("builder"),
+            py::arg("inputs"),
+            py::arg("conditions"),
+            py::arg("training"),
+            pydoc::doc("DiscreteFlavorSequence::build_forward_sample")
+        )
+        .def(
+            "flavor_count",
+            &DiscreteFlavorSequence::flavor_count,
+            pydoc::doc("DiscreteFlavorSequence::flavor_count")
+        )
+        .def(
+            "initial_count",
+            &DiscreteFlavorSequence::initial_count,
+            pydoc::doc("DiscreteFlavorSequence::initial_count")
+        )
+        .def(
+            "step_count",
+            &DiscreteFlavorSequence::step_count,
+            pydoc::doc("DiscreteFlavorSequence::step_count")
+        )
+        .def(
+            "node_count",
+            &DiscreteFlavorSequence::node_count,
+            pydoc::doc("DiscreteFlavorSequence::node_count")
+        )
+        .def(
+            "step_width",
+            &DiscreteFlavorSequence::step_width,
+            pydoc::doc("DiscreteFlavorSequence::step_width")
+        )
+        .def(
+            "leg_count",
+            &DiscreteFlavorSequence::leg_count,
+            pydoc::doc("DiscreteFlavorSequence::leg_count")
+        )
+        .def(
+            "feature_mode",
+            &DiscreteFlavorSequence::feature_mode,
+            pydoc::doc("DiscreteFlavorSequence::feature_mode")
+        )
+        .def(
+            "initial_flavors",
+            &DiscreteFlavorSequence::initial_flavors,
+            pydoc::doc("DiscreteFlavorSequence::initial_flavors")
+        )
+        .def(
+            "initialize_globals",
+            &DiscreteFlavorSequence::initialize_globals,
+            py::arg("context"),
+            py::arg("seed") = std::nullopt,
+            pydoc::doc("DiscreteFlavorSequence::initialize_globals")
+        );
+
     py::classh<ClusteringLine>(m, "ClusteringLine")
         .def(
             py::init<int, int, double, double>(),
