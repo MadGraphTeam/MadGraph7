@@ -2963,6 +2963,11 @@ As a result, the default card will not be tailored to the process generated.""")
             replace_dict.update(self.get_born_coupling_check_dict(matrix_element))
             file = open(pjoin(_file_path, \
             'iolibs/template_files/bornmatrix_splitorders_fks.inc')).read()
+            if self.opt.get('fks_density'):
+                # the spin-density matrix of the Born and of its colour-
+                # linked and spin-correlated Borns, and the projector W
+                file += '\n\n' + open(pjoin(_file_path,
+                    'iolibs/template_files/born_density_fks.inc')).read()
         elif proc_type=='born_links':
             raise MadGraph5Error(
                 'The combined-colour Born template does not implement the '
@@ -3070,6 +3075,19 @@ As a result, the default card will not be tailored to the process generated.""")
 
         ij_lines = self.get_ij_lines(matrix_element, resolve_virtual=False)
         born_dict['ij_lines'] = '\n'.join(ij_lines)
+
+        if self.opt.get('fks_density'):
+            # the spin-density routines appended to born.f
+            # (born_density_fks.inc): the colour links are those of the
+            # b_sf_NNN.f files, numbered as in born_links.dat
+            nlinks = len(matrix_element.color_links)
+            born_dict['nlinks'] = nlinks
+            born_dict['dens_link_pair_calls'] = '\n'.join(
+                '      IF (ILINK.EQ.%d) CALL B_SF_%03d_PAIR(AMPA,AMPB,RES)'
+                % (i, i) for i in range(1, nlinks + 1))
+            born_dict['dens_sb_sf_link_calls'] = '\n'.join(
+                '      IF (ILINK.EQ.%d) CALL SB_SF_%03d(P,ANS_SUMMED,RETCNT,'
+                'SAVEAMP)' % (i, i) for i in range(1, nlinks + 1))
 
         #this is to skip computing amp_split_cnt if the process has no corrections
         if not matrix_element.real_processes:
@@ -4748,8 +4766,10 @@ Parameters              %(params)s\n\
                           'iolibs/template_files/b_sf_xxx_splitorders_fks.inc')).read()
         file = file % replace_dict
         
-        # Write the file
-        writer.writelines(file)
+        # Write the file. 'density': the projected colour-linked Born
+        # (SB_SF_NNN_W, B_SF_NNN_PAIR) with --density
+        writer.writelines(file,
+                          context={'density': bool(self.opt.get('fks_density'))})
     
         return 0 , ncolor1
     

@@ -258,14 +258,6 @@ class CheckFKS(mg_interface.CheckValidForCmd):
         # directories are written.
         self._fks_density = self._fks_leg_list_option(args, 'density')
         self._fks_me_frame = self._fks_leg_list_option(args, 'me_frame')
-        if self._fks_density:
-            # The Born-side density routines (Born, colour-linked and
-            # spin-correlated rho, projector W) were written for the
-            # combined-colour Born template, which the saved-amplitude Born
-            # of the FKS exporter replaced. They are not ported yet.
-            raise self.InvalidCmd('"--density" is not yet available for the '
-                'NLO outputs: the Born density routines are not yet ported to '
-                'the saved-amplitude Born (bornmatrix_splitorders_fks.inc).')
 
         if args and args[0] == 'ewsudakovsa':
             self._export_format = 'ewsudsa'

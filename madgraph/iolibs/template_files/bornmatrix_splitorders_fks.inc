@@ -659,6 +659,18 @@ C     and the powers RPOW(K) = (G/SAVED_G)**K used by BORN_GSCALE
       DOUBLE PRECISION CACHE_AMP2(NGRAPHS), CACHE_JAMP2(0:%(ncolor)d,0:NAMPSO)
       COMMON /TO_AMPS_BORN/ CACHE_AMP2, CACHE_JAMP2
       INCLUDE 'coupl.inc'
+## if(density) {
+C     the density-matrix projector W (DENS_W, DENS_W_ON), and the one
+C     the cached result was computed with; SAVEAMP_ALL: SAVEAMP holds
+C     every helicity (SBORN_W)
+      include "density_info.inc"
+      LOGICAL BORN_CACHE_WON
+      COMPLEX*16 BORN_CACHE_W(N_COMB_B,N_COMB_B)
+      SAVE BORN_CACHE_WON, BORN_CACHE_W
+      DATA BORN_CACHE_WON /.FALSE./
+      LOGICAL SAVEAMP_ALL
+      COMMON /C_BORN_DENS_ALL/ SAVEAMP_ALL
+## }
 C ----------
 C BEGIN CODE
 C ----------
@@ -718,7 +730,19 @@ C     split order gets its power), instead of recomputing
 %(coup_record_lines)s
          SAVED_G=G
          SAVEAMP(:,:)=(0D0,0D0)
+## if(density) {
+         SAVEAMP_ALL=.FALSE.
+## }
       ENDIF
+## if(density) {
+C     the cached result is that of the projector it was computed with
+      CALL DENSITY_W_INIT()
+      IF (DENS_W_ON.NEQV.BORN_CACHE_WON) THEN
+        BORN_CACHE_OK=.FALSE.
+      ELSEIF (DENS_W_ON) THEN
+        IF (ANY(DENS_W.NE.BORN_CACHE_W)) BORN_CACHE_OK=.FALSE.
+      ENDIF
+## }
       IF (CALCULATEDBORN.AND.BORN_CACHE_OK.AND.
      $    NFKSPROCESS.EQ.BORN_CACHE_NFKS) THEN
          ANS(:,:)=BORN_CACHE_ANS(:,:)
@@ -727,6 +751,15 @@ C     split order gets its power), instead of recomputing
          RET_SAVEAMP(:,:)=SAVEAMP(:,:)
          RETURN
       ENDIF
+## if(density) {
+C     Projected on the density legs: Tr(W rho) instead of the helicity
+C     sum. Not a call of the helicity filter set up (NTRY, GOODHEL): a
+C     later unprojected call still sets it up.
+      IF (DENS_W_ON) THEN
+        CALL SBORN_W(P1,FLAV_IDX,AMP2,JAMP2,ANS)
+        GOTO 200
+      ENDIF
+## }
       if(DO_TRY(nFKSprocess)) then
         call SBORN_SPLITORDERS_NTRY(P1,AMP2,JAMP2,ANS,RET_SAVEAMP,DO_TRY(nFKSprocess))
       else
@@ -783,6 +816,9 @@ C     split order gets its power), instead of recomputing
       calculatedBorn=.true.
       CALCULATED_BORN_FLAVOR=FLAV_IDX
       endif
+## if(density) {
+ 200  CONTINUE
+## }
       CALCULATEDBORN=.TRUE.
       CALCULATED_BORN_FLAVOR=FLAV_IDX
       BORN_CACHE_ANS(:,:)=ANS(:,:)
@@ -790,6 +826,10 @@ C     split order gets its power), instead of recomputing
       CACHE_JAMP2(:,:)=JAMP2(:,:)
       BORN_CACHE_NFKS=NFKSPROCESS
       BORN_CACHE_OK=.TRUE.
+## if(density) {
+      BORN_CACHE_WON=DENS_W_ON
+      IF (DENS_W_ON) BORN_CACHE_W(:,:)=DENS_W(:,:)
+## }
       RET_SAVEAMP(:,:)=SAVEAMP(:,:)
       END
 

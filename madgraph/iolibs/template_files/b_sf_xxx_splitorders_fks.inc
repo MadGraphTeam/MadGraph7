@@ -191,6 +191,9 @@ C
       INTEGER IHEL,IDEN,i,j
       double precision T(NSQAMPSO)
 %(den_factor_lines)s
+## if(density) {
+      include "density_info.inc"
+## }
 C  
 C GLOBAL VARIABLES
 C  
@@ -221,6 +224,19 @@ C ----------
       DO I=0,NSQAMPSO
           ANS(I) = 0D0
       ENDDO
+## if(density) {
+C     Projected on the density legs: Tr(W rho_link) instead of the
+C     helicity sum, from the amplitudes of every helicity (SBORN_W)
+      CALL DENSITY_W_INIT()
+      IF (DENS_W_ON) THEN
+        CALL SB_SF_%(ilink)3.3d_W(ANS,LOC_SAVEAMP)
+        DO I=1,NSQAMPSO
+          ANS(I)=ANS(I)/DBLE(IDEN)
+          ANS(0)=ANS(0)+ANS(I)
+        ENDDO
+        RETURN
+      ENDIF
+## }
       DO IHEL=1,NCOMB
          IF (GOODHEL(IHEL,nFKSprocess)) THEN
            CALL B_SF_%(ilink)3.3d(IHEL,T,LOC_SAVEAMP)
@@ -271,6 +287,9 @@ C
       INTEGER IHEL,IDEN,i,j
       double precision T(NSQAMPSO)
 %(den_factor_lines)s
+## if(density) {
+      include "density_info.inc"
+## }
 C  
 C GLOBAL VARIABLES
 C  
@@ -287,6 +306,19 @@ C ----------
       DO I=0,NSQAMPSO
           ANS(I) = 0D0
       ENDDO
+## if(density) {
+C     Projected on the density legs: Tr(W rho_link) instead of the
+C     helicity sum, from the amplitudes of every helicity (SBORN_W)
+      CALL DENSITY_W_INIT()
+      IF (DENS_W_ON) THEN
+        CALL SB_SF_%(ilink)3.3d_W(ANS,LOC_SAVEAMP)
+        DO I=1,NSQAMPSO
+          ANS(I)=ANS(I)/DBLE(IDEN)
+          ANS(0)=ANS(0)+ANS(I)
+        ENDDO
+        RETURN
+      ENDIF
+## }
       DO IHEL=1,NCOMB
          IF (GOODHEL(IHEL,nFKSprocess)) THEN
            CALL B_SF_NOCHECK_%(ilink)3.3d(IHEL,T,LOC_SAVEAMP)
@@ -456,3 +488,90 @@ C ----------
     ANS(:) = ANS(:)/DENOM
     END
        
+## if(density) {
+
+
+      SUBROUTINE SB_SF_%(ilink)3.3d_W(ANS,LOC_SAVEAMP)
+C The colour-linked Born projected on the density legs, not divided by
+C IDEN: ANS(K) = Re sum_rest sum_(C1,C2) W(C2,C1) rho_link(C1,C2), from
+C the amplitudes of every helicity in LOC_SAVEAMP (SBORN_W)
+      IMPLICIT NONE
+      include "nexternal.inc"
+      include "born_nhel.inc"
+      include "density_info.inc"
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=  %(ncomb)d )
+      INTEGER NSQAMPSO
+      PARAMETER (NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER NGRAPHS
+      PARAMETER (NGRAPHS=   %(ngraphs)d)
+      REAL*8 ANS(0:NSQAMPSO)
+      double complex loc_saveamp(ngraphs,max_bhel)
+      COMPLEX*16 RES(NSQAMPSO), TOT(NSQAMPSO)
+      INTEGER HELIDX(N_COMB_B,NCOMB), NREST, REPHEL(NCOMB)
+      INTEGER R,C1,C2
+      CALL BORN_DENS_TABLES(HELIDX, NREST, REPHEL)
+      TOT(:)=(0d0,0d0)
+      DO R=1,NREST
+        DO C1=1,N_COMB_B
+          DO C2=1,N_COMB_B
+            IF (DENS_W(C2,C1).EQ.(0d0,0d0)) CYCLE
+            CALL B_SF_%(ilink)3.3d_PAIR(LOC_SAVEAMP(1,HELIDX(C1,R)),LOC_SAVEAMP(1,HELIDX(C2,R)),RES)
+            TOT(:)=TOT(:)+DENS_W(C2,C1)*RES(:)
+          ENDDO
+        ENDDO
+      ENDDO
+      ANS(1:NSQAMPSO)=DBLE(TOT(:))
+      END
+
+
+      SUBROUTINE B_SF_%(ilink)3.3d_PAIR(AMPA,AMPB,RES)
+C The colour-linked contraction of two sets of amplitudes, as B_SF with
+C the ket (JAMP2) from AMPA and the bra (JAMP1) from AMPB:
+C   RES = sum_i conj(JAMP1_B(i)) sum_j CF(j,i) JAMP2_A(j) / DENOM
+C (rho_link(C1,C2) for AMPA, AMPB those of the combinations C1, C2)
+      IMPLICIT NONE
+      INTEGER NAMPSO, NSQAMPSO
+      PARAMETER (NAMPSO=%(nAmpSplitOrders)d, NSQAMPSO=%(nSqAmpSplitOrders)d)
+      INTEGER     NGRAPHS
+      PARAMETER ( NGRAPHS = %(ngraphs)d )
+      INTEGER NCOLOR1, NCOLOR2
+      PARAMETER (NCOLOR1=%(ncolor1)d, NCOLOR2=%(ncolor2)d)
+      REAL*8     ZERO
+      PARAMETER (ZERO=0D0)
+      complex*16 imag1
+      parameter (imag1 = (0d0,1d0))
+      COMPLEX*16 AMPA(NGRAPHS), AMPB(NGRAPHS), RES(NSQAMPSO)
+      INTEGER I,J,M,N
+      INTEGER CF(NCOLOR2,NCOLOR1),DENOM
+      COMPLEX*16 ZTEMP, AMP(NGRAPHS), JAMP1(NCOLOR1,NAMPSO), JAMP2(NCOLOR2,NAMPSO)
+      COMPLEX*16 JAMP2A(NCOLOR2,NAMPSO)
+      COMPLEX*16 TMP_JAMP(%(nb_temp_jamp)i)
+      INTEGER SQSOINDEXB
+%(color_data_lines)s
+      AMP(:)=AMPA(:)
+      JAMP1(:,:)=(0d0,0d0)
+      JAMP2(:,:)=(0d0,0d0)
+%(jamp1_lines)s
+%(jamp2_lines)s
+      JAMP2A(:,:)=JAMP2(:,:)
+      AMP(:)=AMPB(:)
+      JAMP1(:,:)=(0d0,0d0)
+      JAMP2(:,:)=(0d0,0d0)
+%(jamp1_lines)s
+%(jamp2_lines)s
+      RES(:)=(0d0,0d0)
+      DO M = 1, NAMPSO
+        DO I = 1, NCOLOR1
+          ZTEMP = (0.D0,0.D0)
+          DO J = 1, NCOLOR2
+            ZTEMP = ZTEMP + CF(J,I)*JAMP2A(J,M)
+          ENDDO
+          DO N = 1, NAMPSO
+            RES(SQSOINDEXB(M,N))=RES(SQSOINDEXB(M,N))+ZTEMP*DCONJG(JAMP1(I,N))
+          ENDDO
+        ENDDO
+      ENDDO
+      RES(:) = RES(:)/DENOM
+      END
+## }

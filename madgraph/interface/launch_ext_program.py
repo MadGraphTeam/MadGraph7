@@ -702,12 +702,9 @@ class FKSSALauncher(ExtLauncher):
 
     def mc_limits_input(self):
         """the input of test_soft_col_limits for the MC counterterms
-        (test_MC), as the aMC@NLO launch writes it, for the parton shower of
-        the run_card"""
-        run_card = banner_mod.RunCardNLO(pjoin(self.running_dir, 'Cards',
-                                               'run_card.dat'))
-        return "1 \n %s\n 1 -0.1\n-1 -0.1\n" % \
-            run_card['parton_shower'].upper() + self.limits_input[2:]
+        (test_MC), as the aMC@NLO launch writes it (write_test_input): the
+        parton shower is read from the run_card by the test itself"""
+        return "1 \n 1 -0.1\n-1 -0.1\n" + self.limits_input[2:]
 
     def _run_limits_once(self, born_path, log, input=None):
         """run test_soft_col_limits once (ME counterterms, or the given

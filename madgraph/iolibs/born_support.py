@@ -1309,6 +1309,13 @@ def write_provider(root, support, record, model_members, model_commons,
         temp.unlink()
     lines = model_aware_helicity_filter(lines)
     lines = color_density_lines(lines, record, source)
+    # --density: the provider never reads the projector W (density_w.dat).
+    # The W-projected Borns come from the executable's own Born routines
+    # (mc_born_density); SB_SF_LINK calls the b_sf routines removed above.
+    for name in ('sb_sf_link', 'density_w_init'):
+        lines = without_routine(lines, name)
+    lines = [line for line in lines
+             if not re.match(r'(?i)\s*call\s+density_w_init\s*\(\s*\)\s*$', line)]
     names = dict(model_commons)
     for line in lines:
         names.update((n.lower(), 'mcb%d_' % pid+n.lower()) for n in
@@ -1981,7 +1988,38 @@ def write_wrappers(root, r, members, model_layout=None, full_model=None):
               'request%helicity_frame=born_active_helicity_frame',
               'call born_evaluate(%d,%d,p,state,request,result,status)' % (r['provider'],r['context']),
               'if(status.ne.0)then', "write(*,*)'Born support evaluation failed',status", 'stop 1',
-              'endif', 'if(timing_sampled)call timing_leave(timing_born)', 'end']
+              'endif']
+    density = (directory/'density_info.inc').is_file()
+    if density:
+        # --density: with the projector W on, the Born and its colour- or
+        # charge-linked and spin-correlated Borns are Tr(W rho), from the
+        # executable's Born (born.f, b_sf_NNN.f), which holds the projector
+        lines += ['call mc_born_density(p,request,result)']
+    lines += ['if(timing_sampled)call timing_leave(timing_born)', 'end']
+    if density:
+        lines += ['subroutine mc_born_density(p,request,result)',
+                  'use mc_born_types', 'implicit none',
+                  "include 'nexternal.inc'", "include 'orders.inc'",
+                  "include 'born_nhel.inc'", "include 'density_info.inc'",
+                  'double precision p(0:3,nexternal-1)',
+                  'type(BornRequest) request', 'type(BornResult) result',
+                  'double precision amp2(%d),jamp2(0:%d),ans,wgt' % (r['ngraphs'], r['ncolor']),
+                  'double precision ret_amp_split(amp_split_size)',
+                  'double precision amp_split_soft(amp_split_size)',
+                  'double complex ret_amp_split_cnt(amp_split_size,2,nsplitorders)',
+                  'double complex ans_cnt(2,nsplitorders)',
+                  'double complex saveamp(%d,max_bhel)' % r['ngraphs'],
+                  'call density_w_init()', 'if(.not.dens_w_on)return',
+                  'if(request%single_helicity.ne.0.or.request%helicities)then',
+                  "write(*,*)'ERROR: single-helicity Born not available with the density projector W'",
+                  'stop 1', 'endif',
+                  'call sborn_amp(p,amp2,jamp2,ret_amp_split,ret_amp_split_cnt,ans,ans_cnt,saveamp)',
+                  'result%born=ans', 'result%amplitudes=ret_amp_split',
+                  'result%counterterms=ans_cnt', 'result%split_counterterms=ret_amp_split_cnt',
+                  'if(request%colour.or.request%charge)then',
+                  'call sborn_sf_amp(p,request%m,request%n,wgt,ans_cnt,ret_amp_split_cnt,saveamp,amp_split_soft)',
+                  'result%correlation=wgt', 'result%soft=amp_split_soft',
+                  'result%split_counterterms=ret_amp_split_cnt', 'endif', 'end']
     capture = ['subroutine mc_capture_model_state(state)',
                'use mc_born_support','use mc_born_types','implicit none',
                "include 'coupl.inc'",'type(BornModelState) state','integer nr,nc']
