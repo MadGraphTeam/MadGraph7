@@ -5,6 +5,15 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
+       too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
+       divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
+       charged Goldstones on a quark loop can see it (e.g. g g > w+ w- h h [noborn=QCD]); the
+       Goldstone equivalence of g g > G+ G- and g g > W+_L W-_L is restored (ratio 1.905 ->
+       1.000). The same fix in the test model loop_smgrav, and the CKM element V_cd (CKM21,
+       not CKM11) in the axial charm-down Goldstone parameters of the test model
+       LoopSMEWTest (as in the corrected loop_qcd_qed_sm of pyAmpliCol; no effect while the
+       charm and down quarks are massless). pyAmpliCol re-synced with upstream main.
    TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
        particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
        instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j
