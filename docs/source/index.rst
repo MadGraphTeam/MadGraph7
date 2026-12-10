@@ -18,7 +18,7 @@ AmpliCol instead of Feynman diagrams (see the pyAmpliCol pages below).
 
 If you need a stable release, use the
 `MadGraph5_aMC@NLO repository <https://github.com/mg5amcnlo/mg5amcnlo>`_ or the
-`Launchpad <http://launchpad.net/madgraph5>`_.
+`Launchpad <https://launchpad.net/mg5amcnlo>`_.
 
 .. toctree::
    :maxdepth: 1
