@@ -881,7 +881,10 @@ class ProcessGroupMap:
         }
 
     def to_json(self) -> str:
-        return json.dumps(self.as_document(), indent=2, sort_keys=False) + "\n"
+        return (
+            json.dumps(self.as_document(), separators=(",", ":"), sort_keys=False)
+            + "\n"
+        )
 
     @classmethod
     def from_document(cls, document: Mapping[str, object]) -> ProcessGroupMap:

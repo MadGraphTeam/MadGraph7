@@ -1666,6 +1666,7 @@ def _write_global_payloads(
         _COMPILED_MODEL_PATH,
         compiled_model.to_dict(),
         role="compiled-model",
+        compact=True,
     )
     bound = dict(bound_parameters or {})
     builder.add_json(
