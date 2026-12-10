@@ -591,6 +591,9 @@ class ArtifactBuilder:
         return self._transaction.__exit__(*exception)  # type: ignore[arg-type]
 
 
+_MAX_PREAD = 1 << 30
+
+
 class _SpoolSlice:
     """One spooled payload, read with positioned reads from the open spool."""
 
@@ -603,6 +606,8 @@ class _SpoolSlice:
         remaining = self._end - self._position
         if size < 0 or size > remaining:
             size = remaining
+        # one pread stays below the 2 GiB limit of read(2) on macOS
+        size = min(size, _MAX_PREAD)
         if size == 0:
             return b""
         data = os.pread(self._descriptor, size, self._position)

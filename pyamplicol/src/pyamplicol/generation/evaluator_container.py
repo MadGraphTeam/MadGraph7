@@ -100,6 +100,9 @@ class PacbinMemberSource:
         except (TypeError, ValueError) as exc:
             raise PacbinError(f"unknown pacbin member kind: {self.kind!r}") from exc
         object.__setattr__(self, "kind", kind)
+        # the runtime decompresses only payload-container members
+        if self.compress and kind is not PacbinMemberKind.DECLARED_PAYLOAD:
+            raise PacbinError("only declared payloads can be stored compressed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,16 +190,16 @@ def write_pacbin(
             offset = _checked_u64_position(stream.tell(), "pacbin member offset")
             digest = hashlib.sha256()
             length = 0
-            # a compressed member is gathered whole, then written once
-            gathered: bytearray | None = bytearray() if source.compress else None
+            # a compressed member is read whole (no chunk copy), then written once
+            parts: list[bytes] | None = [] if source.compress else None
             with _open_member_source(source.source) as member_stream:
                 while True:
-                    chunk = member_stream.read(chunk_size)
+                    chunk = member_stream.read(-1 if parts is not None else chunk_size)
                     if not isinstance(chunk, bytes | bytearray | memoryview):
                         raise TypeError("pacbin member source must return bytes")
                     if not chunk:
                         break
-                    if len(chunk) > chunk_size:
+                    if parts is None and len(chunk) > chunk_size:
                         raise PacbinError(
                             "pacbin member source returned more bytes than requested"
                         )
@@ -204,13 +207,16 @@ def write_pacbin(
                         raise PacbinError("pacbin member length exceeds u64")
                     length += len(chunk)
                     digest.update(chunk)
-                    if gathered is None:
+                    if parts is None:
                         _write_all(stream, chunk, "pacbin member payload")
                     else:
-                        gathered += chunk
+                        parts.append(
+                            chunk if isinstance(chunk, bytes) else bytes(chunk)
+                        )
             compressed = False
-            if gathered is not None:
-                stored = bytes(gathered)
+            if parts is not None:
+                stored = parts[0] if len(parts) == 1 else b"".join(parts)
+                del parts
                 packed = _native()._pacbin_compress_member(stored)
                 if len(packed) < len(stored):
                     stored, length, compressed = packed, len(packed), True
@@ -661,6 +667,11 @@ class PacbinReader:
                 kind = PacbinMemberKind(kind_value)
             except ValueError as exc:
                 raise PacbinError(f"unknown pacbin member kind: {kind_value}") from exc
+            if (
+                entry_flags == MEMBER_ZSTD
+                and kind is not PacbinMemberKind.DECLARED_PAYLOAD
+            ):
+                raise PacbinError("only declared payloads can be stored compressed")
             path_bytes = _read_index_bytes(
                 stream,
                 index_digest,
