@@ -589,14 +589,6 @@ GC_R2_1095 = Coupling(name = 'GC_R2_1095',
                  value = '(yt/cmath.sqrt(2))*(R2MixedFactor*2.0)',
                  order = {'QED':1,'QCD':2})
 
-GC_R2_1016 = Coupling(name = 'GC_R2_1016',
-                 value = '(-I2x12)*(R2MixedFactor*2.0)',
-                 order = {'QED':1,'QCD':2})
-
-GC_R2_1017 = Coupling(name = 'GC_R2_1017',
-                 value = '(-I2x13)*(R2MixedFactor*2.0)',
-                 order = {'QED':1,'QCD':2})
-
 GC_R2_1018 = Coupling(name = 'GC_R2_1018',
                  value = '(-I2x22)*(R2MixedFactor*2.0)',
                  order = {'QED':1,'QCD':2})
@@ -677,14 +669,6 @@ GC_UV_1095 = Coupling(name = 'GC_UV_1095',
                  value = '(yt/cmath.sqrt(2))*(UV_yuk_t)',
                  order = {'QED':1,'QCD':2})
 
-GC_UV_1016 = Coupling(name = 'GC_UV_1016',
-                 value = '(-I2x12)*(UV_yuk_c)',
-                 order = {'QED':1,'QCD':2})
-
-GC_UV_1017 = Coupling(name = 'GC_UV_1017',
-                 value = '(-I2x13)*(UV_yuk_t)',
-                 order = {'QED':1,'QCD':2})
-
 GC_UV_1018 = Coupling(name = 'GC_UV_1018',
                  value = '(-I2x22)*(UV_yuk_c)',
                  order = {'QED':1,'QCD':2})
@@ -731,4 +715,22 @@ GC_UV_1025 = Coupling(name = 'GC_UV_1025',
 
 GC_UV_1026 = Coupling(name = 'GC_UV_1026',
                  value = '(I3x32)*(UV_yuk_t)',
+                 order = {'QED':1,'QCD':2})
+
+# QCD R2 and UV counterterms of c~ d G+ and t~ d G+ (as of c~ s G+ and t~ s G+)
+
+GC_R2_1016 = Coupling(name = 'GC_R2_1016',
+                 value = '(-I2x12)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
+GC_R2_1017 = Coupling(name = 'GC_R2_1017',
+                 value = '(-I2x13)*(R2MixedFactor*2.0)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1016 = Coupling(name = 'GC_UV_1016',
+                 value = '(-I2x12)*(UV_yuk_c)',
+                 order = {'QED':1,'QCD':2})
+
+GC_UV_1017 = Coupling(name = 'GC_UV_1017',
+                 value = '(-I2x13)*(UV_yuk_t)',
                  order = {'QED':1,'QCD':2})

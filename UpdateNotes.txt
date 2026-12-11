@@ -25,6 +25,10 @@ ANNOUNCEMENT:
        the chirality of the b Yukawa, the top mass counterterm in the EW UV of t~ d G+ and
        t~ s G+, no top mass counterterm in the u and c Yukawa parts of u~ b G+ and c~ b G+,
        and a coupling name used twice (R2_GCC2Cms).
+       loop_sm: the new counterterms are placed, and the Goldstone flag spelled
+       (GoldstoneBoson), as in pyAmpliCol's shipped loop_sm, so pyAmpliCol recognises
+       models/loop_sm as its shipped model: a [QCD] request on it (model.source = the
+       directory) needs no [loop.model] declaration. MadGraph7 reads either spelling.
        pyAmpliCol re-synced with upstream main.
    OM: madevent enforce_overweight_limit: a channel that got top-up jobs now keeps its
        first-pass cross-section (its events rescaled to it). Top-up jobs go to the channels

@@ -760,24 +760,6 @@ V_R2_1139 = CTVertex(name = 'V_R2_1139',
                type = 'R2')
 
 
-V_R2_1082 = CTVertex(name = 'V_R2_1082',
-              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
-              color = [ 'Identity(1,2)' ],
-              lorentz = [ L.FFS3 ],
-              loop_particles = [[[P.G,P.c,P.d]]],
-              couplings = {(0,0,0):C.GC_R2_1016},
-              type = 'R2')
-
-
-V_R2_1083 = CTVertex(name = 'V_R2_1083',
-              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
-              color = [ 'Identity(1,2)' ],
-              lorentz = [ L.FFS3 ],
-              loop_particles = [[[P.G,P.t,P.d]]],
-              couplings = {(0,0,0):C.GC_R2_1017},
-              type = 'R2')
-
-
 V_R2_1084 = CTVertex(name = 'V_R2_1084',
               particles = [ P.c__tilde__, P.s, P.G__plus__ ],
               color = [ 'Identity(1,2)' ],
@@ -904,24 +886,6 @@ V_UV_1139 = CTVertex(name = 'V_UV_1139',
                couplings = {(0,0,0):C.GC_UV_1095},
                type = 'UV')
 
-V_UV_1082 = CTVertex(name = 'V_UV_1082',
-              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
-              color = [ 'Identity(1,2)' ],
-              lorentz = [ L.FFS3 ],
-              loop_particles = [[[P.G,P.c,P.d]]],
-              couplings = {(0,0,0):C.GC_UV_1016},
-              type = 'UV')
-
-
-V_UV_1083 = CTVertex(name = 'V_UV_1083',
-              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
-              color = [ 'Identity(1,2)' ],
-              lorentz = [ L.FFS3 ],
-              loop_particles = [[[P.G,P.t,P.d]]],
-              couplings = {(0,0,0):C.GC_UV_1017},
-              type = 'UV')
-
-
 V_UV_1084 = CTVertex(name = 'V_UV_1084',
               particles = [ P.c__tilde__, P.s, P.G__plus__ ],
               color = [ 'Identity(1,2)' ],
@@ -1002,3 +966,37 @@ V_UV_1121 = CTVertex(name = 'V_UV_1121',
                couplings = {(0,0,0):C.GC_UV_1026},
                type = 'UV')
 
+
+# QCD R2 and UV counter vertices of c~ d G+ and t~ d G+ (as of c~ s G+ and t~ s G+)
+
+V_R2_1082 = CTVertex(name = 'V_R2_1082',
+              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.c,P.d]]],
+              couplings = {(0,0,0):C.GC_R2_1016},
+              type = 'R2')
+
+V_R2_1083 = CTVertex(name = 'V_R2_1083',
+              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.t,P.d]]],
+              couplings = {(0,0,0):C.GC_R2_1017},
+              type = 'R2')
+
+V_UV_1082 = CTVertex(name = 'V_UV_1082',
+              particles = [ P.c__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.c,P.d]]],
+              couplings = {(0,0,0):C.GC_UV_1016},
+              type = 'UV')
+
+V_UV_1083 = CTVertex(name = 'V_UV_1083',
+              particles = [ P.t__tilde__, P.d, P.G__plus__ ],
+              color = [ 'Identity(1,2)' ],
+              lorentz = [ L.FFS3 ],
+              loop_particles = [[[P.G,P.t,P.d]]],
+              couplings = {(0,0,0):C.GC_UV_1017},
+              type = 'UV')
