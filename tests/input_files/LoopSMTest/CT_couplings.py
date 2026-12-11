@@ -314,7 +314,7 @@ R2_GGWWtb = Coupling(name = 'R2_GGWWtb',
                     order = {'QCD':2,'QED':2})
 
 R2_GGHHc = Coupling(name = 'R2_GGHHc',
-                    value = {0:'(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
+                    value = {0:'4.0*(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
                     order = {'QCD':2,'QED':2})
 
 # EDIT VH
