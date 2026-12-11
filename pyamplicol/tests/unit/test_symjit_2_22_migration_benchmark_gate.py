@@ -1068,6 +1068,7 @@ def _watchdog_report_record(campaign_path: Path) -> dict[str, object]:
                 "peak_processes": 4,
                 "footprint_rss_fallback_samples": 0,
                 "footprint_rss_fallback_pids": [],
+                "footprint_unbounded_pids": [],
             },
             "result_binding": {
                 "requested": True,
@@ -1661,6 +1662,9 @@ def test_gate_applies_external_identity_pins_to_every_layout(
         _compare(paths)
 
 
+_DARWIN_METRIC = "max(process-tree-rss,darwin-process-tree-physical-footprint)"
+
+
 def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
     tmp_path: Path,
 ) -> None:
@@ -1672,6 +1676,9 @@ def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
         enforcement["maximum_consecutive_probe_failures"] = 1
         enforcement["footprint_rss_fallback_samples"] = 4
         enforcement["footprint_rss_fallback_pids"] = [4243, 4250]
+        enforcement["footprint_unbounded_pids"] = [4251]
+        enforcement["metric"] = _DARWIN_METRIC
+        enforcement["peak_physical_footprint_bytes"] = 9 * 1024**3
 
     _rewrite_watchdog_report(paths["watchdog-report"], recovered)
     comparison = _compare(paths)
@@ -1685,6 +1692,9 @@ def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
         ("limit", "30-GiB enforcement"),
         ("retry", "recovered-probe retry policy"),
         ("fallback", "resident-size fallback record is inconsistent"),
+        ("fallback-metric", "resident-size fallback record is inconsistent"),
+        ("fallback-count", "resident-size fallback record is inconsistent"),
+        ("unbounded", "resident-size fallback record is inconsistent"),
         ("session", "command session differs"),
         ("result", "content-address the supplied paired campaign"),
     ),
@@ -1706,6 +1716,24 @@ def test_gate_rejects_readdressed_watchdog_report_tampering(
             payload["enforcement"]["maximum_consecutive_probe_failures"] = 3
         elif mutation == "fallback":
             payload["enforcement"]["footprint_rss_fallback_samples"] = 2
+        elif mutation == "fallback-metric":
+            # Fallback samples under the RSS-only metric.
+            payload["enforcement"]["footprint_rss_fallback_samples"] = 2
+            payload["enforcement"]["footprint_rss_fallback_pids"] = [4243]
+        elif mutation == "fallback-count":
+            enforcement = payload["enforcement"]
+            enforcement["metric"] = _DARWIN_METRIC
+            enforcement["peak_physical_footprint_bytes"] = 9 * 1024**3
+            enforcement["footprint_rss_fallback_samples"] = (
+                enforcement["probe_sample_count"] + 1
+            )
+            enforcement["footprint_rss_fallback_pids"] = [4243]
+        elif mutation == "unbounded":
+            # A sample failed on an unbounded refusal, yet no failure counted.
+            enforcement = payload["enforcement"]
+            enforcement["metric"] = _DARWIN_METRIC
+            enforcement["peak_physical_footprint_bytes"] = 9 * 1024**3
+            enforcement["footprint_unbounded_pids"] = [4243]
         elif mutation == "session":
             command = payload["execution"]["command"]
             session_index = command.index("--session-id") + 1
