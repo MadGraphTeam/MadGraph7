@@ -7258,7 +7258,7 @@ DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
 
 
 # the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
-VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'e', 'v')
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'doubledouble', 'd', 'f', 'm', 'v', 'dd')
 
 
 def split_validation(value):
@@ -7539,8 +7539,8 @@ class RunCardMG7(RunCard):
             execution=True,
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
         self.add_toml_param('run', 'precision', "denom64", gridpack=True,
-            allowed=['all64', 'all32', 'color32', 'denom64'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum) or denom64 (FP64 momenta and propagator denominators)")
+            allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu, cuda and hip)")
         # The precision check (madgraph/mg7/precision_check.py): a fraction of
         # the events evaluated again in all64, for a precision other than all64.
         # Off by default: it builds every subprocess a second time (in all64);

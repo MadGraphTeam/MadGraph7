@@ -12,6 +12,13 @@
 #include "MemoryAccessMatrixElements.h"
 #include "MadMatrixVectors.h"
 
+// DW division (FPTYPE=dd) uses fma, which is not constexpr.
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#define MADMATRIX_COLOUR_CONSTEXPR const
+#else
+#define MADMATRIX_COLOUR_CONSTEXPR constexpr
+#endif
+
 namespace madmatrix
 {
   using namespace ColorMatrixData; // colorMatrix, colorDenom, ncolor, and the split-order nampso/njampso/sqSoIndex/chosenSqso
@@ -60,7 +67,7 @@ namespace madmatrix
       }
       fptype_colour value[ncolor][ncolor];
     };
-    static constexpr auto cf2 = TriangularNormalizedColorMatrix();
+    static MADMATRIX_COLOUR_CONSTEXPR auto cf2 = TriangularNormalizedColorMatrix();
     fptype_sv deltaMEs = { 0 };
 #if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE2_FLOAT
     fptype_sv deltaMEs_next = { 0 };
@@ -196,7 +203,7 @@ namespace madmatrix
       }
       fptype_colour value[ncolor][ncolor];
     };
-    static constexpr auto cf2 = TriangularNormalizedColorMatrix();
+    static MADMATRIX_COLOUR_CONSTEXPR auto cf2 = TriangularNormalizedColorMatrix();
     // Use the property that M is a real matrix (see #475):
     // we can rewrite the quadratic form (A-iB)(M)(A+iB) as AMA - iBMA + iBMA + BMB = AMA + BMB
     // In addition, on C++ use the property that M is symmetric (see #475),
