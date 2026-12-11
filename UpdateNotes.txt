@@ -26,6 +26,16 @@ ANNOUNCEMENT:
        t~ s G+, no top mass counterterm in the u and c Yukawa parts of u~ b G+ and c~ b G+,
        and a coupling name used twice (R2_GCC2Cms).
        pyAmpliCol re-synced with upstream main.
+   OM: madevent enforce_overweight_limit: a channel that got top-up jobs now keeps its
+       first-pass cross-section (its events rescaled to it). Top-up jobs go to the channels
+       whose first pass fluctuated up, so pooling their estimates biased the cross-section
+       low: -0.16% for p p > 4j at 1e5 events per run (-0.33% at 1e4). The reported
+       error of such a channel is larger, as it no longer dilutes its large weights.
+   OM: madevent enforce_overweight_limit: new hidden run-card parameter overweight_limit_max_rounds
+       (default 4). With 0 no top-up job is run: the overweight budget is met by raising the
+       maximum weights only, unbiased for every observable (the top-ups dilute the large
+       weights of the hard tail), at the price of fewer events than requested in the channels
+       whose maximum rose (warned).
    TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
        particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
        instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j

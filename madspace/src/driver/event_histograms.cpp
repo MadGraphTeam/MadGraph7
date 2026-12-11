@@ -1,5 +1,6 @@
 #include "madspace/driver/event_histograms.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 
@@ -25,6 +26,7 @@ EventHistograms::EventHistograms(
     const std::vector<std::optional<SubprocessObservables>>& observables,
     double reference_weight
 ) :
+    _context(context),
     _specs(specs),
     _reference_weight(
         std::isfinite(reference_weight) && reference_weight != 0.
@@ -35,6 +37,7 @@ EventHistograms::EventHistograms(
         throw std::invalid_argument("EventHistograms requires a context");
     }
     std::size_t observable_count = 0;
+    _row_offsets.push_back(0);
     for (auto& spec : _specs) {
         if (spec.bin_count == 0 || !(spec.max > spec.min)) {
             throw std::invalid_argument(
@@ -49,10 +52,11 @@ EventHistograms::EventHistograms(
             _observable_index.push_back(observable_count);
             ++observable_count;
         }
+        _row_offsets.push_back(_row_offsets.back() + spec.bin_count + 2);
     }
     for (auto& obs : observables) {
         if (!obs) {
-            _runtimes.push_back(std::nullopt);
+            _functions.push_back(std::nullopt);
             continue;
         }
         if (obs->values.observables().size() != observable_count) {
@@ -60,13 +64,45 @@ EventHistograms::EventHistograms(
                 "EventHistograms: one observable per histogram expected"
             );
         }
-        _runtimes.push_back(
-            RuntimeData{
-                .runtime = build_runtime(obs->values.function(), context, false),
+        _functions.push_back(
+            ObservableFunction{
+                .function = obs->values.function(),
                 .particle_count = obs->particle_count,
             }
         );
     }
+}
+
+// Leases a free slot (or a new one) to one fill, returned when it ends.
+class EventHistograms::SlotLease {
+public:
+    explicit SlotLease(EventHistograms& hists) : _hists(hists) {
+        std::lock_guard<std::mutex> lock(hists._mutex);
+        if (hists._free_slots.empty()) {
+            hists._slots.push_back(std::make_unique<Slot>());
+            _slot = hists._slots.back().get();
+            _slot->runtimes.resize(hists._functions.size());
+        } else {
+            _slot = hists._free_slots.back();
+            hists._free_slots.pop_back();
+        }
+    }
+    ~SlotLease() {
+        std::lock_guard<std::mutex> lock(_hists._mutex);
+        _hists._free_slots.push_back(_slot);
+    }
+    SlotLease(const SlotLease&) = delete;
+    SlotLease& operator=(const SlotLease&) = delete;
+    Slot& operator*() const { return *_slot; }
+
+private:
+    EventHistograms& _hists;
+    Slot* _slot;
+};
+
+std::size_t EventHistograms::weight_count() const {
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _total.weight_count;
 }
 
 void EventHistograms::fill(
@@ -74,9 +110,31 @@ void EventHistograms::fill(
     const std::vector<double>& syst_weights,
     std::size_t weight_count
 ) {
+    BatchSums batch;
+    fill(buffer, syst_weights, weight_count, batch);
+    add(batch);
+}
+
+void EventHistograms::fill(
+    EventBuffer& buffer,
+    const std::vector<double>& syst_weights,
+    std::size_t weight_count,
+    BatchSums& batch
+) {
     std::size_t count = buffer.event_count();
     if (count == 0) {
         return;
+    }
+    if (syst_weights.size() < count * weight_count) {
+        throw std::invalid_argument("EventHistograms: too few systematic weights");
+    }
+    std::size_t columns = weight_count + 1;
+    if (batch.sums.empty()) {
+        batch.weight_count = weight_count;
+        batch.sums.assign(_row_offsets.back() * columns, 0.);
+        batch.square_sums.assign(batch.sums.size(), 0.);
+    } else if (weight_count != batch.weight_count) {
+        throw std::invalid_argument("EventHistograms: inconsistent weight count");
     }
     bool has_subproc = layout_has(buffer.layout(), "subprocess_index");
 
@@ -85,8 +143,8 @@ void EventHistograms::fill(
     std::map<int, std::vector<std::size_t>> groups;
     for (std::size_t i = 0; i < count; ++i) {
         int subproc = has_subproc ? buffer.event(i).subprocess_index().value() : 0;
-        if (subproc >= 0 && static_cast<std::size_t>(subproc) < _runtimes.size() &&
-            _runtimes.at(subproc)) {
+        if (subproc >= 0 && static_cast<std::size_t>(subproc) < _functions.size() &&
+            _functions.at(subproc)) {
             groups[subproc].push_back(i);
         }
     }
@@ -95,9 +153,11 @@ void EventHistograms::fill(
         _specs.size(), std::vector<double>(count, std::nan(""))
     );
     std::vector<TensorVec> group_outputs;
+    SlotLease lease(*this);
+    auto& runtimes = (*lease).runtimes;
     for (auto& [subproc, indices] : groups) {
-        auto& runtime_data = _runtimes.at(subproc).value();
-        std::size_t pc = runtime_data.particle_count;
+        auto& function = _functions.at(subproc).value();
+        std::size_t pc = function.particle_count;
         Tensor momenta(DataType::dt_float64, {indices.size(), pc, 4});
         auto view = momenta.view<double, 3>();
         for (std::size_t n = 0; n < indices.size(); ++n) {
@@ -109,11 +169,12 @@ void EventHistograms::fill(
                 view[n][j][3] = particle.pz();
             }
         }
-        TensorVec outputs;
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            outputs = runtime_data.runtime->run({momenta});
+        auto& runtime = runtimes.at(subproc);
+        if (!runtime) {
+            std::lock_guard<std::mutex> lock(_build_mutex);
+            runtime = build_runtime(function.function, _context, false);
         }
+        TensorVec outputs = runtime->run({momenta});
         for (std::size_t o = 0; o < _specs.size(); ++o) {
             if (!_observable_index.at(o)) {
                 continue; // filled from the event weight below
@@ -135,25 +196,6 @@ void EventHistograms::fill(
         }
     }
 
-    std::lock_guard<std::mutex> lock(_mutex);
-    if (_sums.empty()) {
-        _weight_count = weight_count;
-        _sums.assign(
-            _specs.size(),
-            std::vector<std::vector<double>>(weight_count + 1, std::vector<double>())
-        );
-        _square_sums = _sums;
-        for (std::size_t o = 0; o < _specs.size(); ++o) {
-            for (auto& column : _sums[o]) {
-                column.assign(_specs[o].bin_count + 2, 0.);
-            }
-            for (auto& column : _square_sums[o]) {
-                column.assign(_specs[o].bin_count + 2, 0.);
-            }
-        }
-    } else if (weight_count != _weight_count) {
-        throw std::invalid_argument("EventHistograms: inconsistent weight count");
-    }
     for (std::size_t i = 0; i < count; ++i) {
         double w0 = buffer.event(i).weight();
         for (std::size_t o = 0; o < _specs.size(); ++o) {
@@ -171,21 +213,52 @@ void EventHistograms::fill(
             } else {
                 bin = static_cast<std::size_t>(std::floor(frac * spec.bin_count)) + 1;
             }
-            _sums[o][0][bin] += w0;
-            _square_sums[o][0][bin] += w0 * w0;
+            double* sums = &batch.sums[(_row_offsets[o] + bin) * columns];
+            double* squares = &batch.square_sums[(_row_offsets[o] + bin) * columns];
+            sums[0] += w0;
+            squares[0] += w0 * w0;
+            const double* weights = syst_weights.data() + i * weight_count;
             for (std::size_t k = 0; k < weight_count; ++k) {
-                double w = syst_weights.at(i * weight_count + k);
-                _sums[o][k + 1][bin] += w;
-                _square_sums[o][k + 1][bin] += w * w;
+                sums[k + 1] += weights[k];
+                squares[k + 1] += weights[k] * weights[k];
             }
         }
     }
-    _event_count += count;
+    batch.event_count += count;
+}
+
+void EventHistograms::add(BatchSums& batch) {
+    if (batch.event_count == 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_total.event_count == 0) {
+        _total.weight_count = batch.weight_count;
+        _total.sums.assign(batch.sums.size(), 0.);
+        _total.square_sums.assign(batch.sums.size(), 0.);
+    } else if (batch.weight_count != _total.weight_count) {
+        throw std::invalid_argument("EventHistograms: inconsistent weight count");
+    }
+    for (std::size_t i = 0; i < batch.sums.size(); ++i) {
+        _total.sums[i] += batch.sums[i];
+        _total.square_sums[i] += batch.square_sums[i];
+    }
+    _total.event_count += batch.event_count;
+    std::fill(batch.sums.begin(), batch.sums.end(), 0.);
+    std::fill(batch.square_sums.begin(), batch.square_sums.end(), 0.);
+    batch.event_count = 0;
 }
 
 json EventHistograms::to_json(const SystematicsCalculator* systematics) const {
+    BatchSums total;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        total = _total;
+    }
+    std::size_t weight_count = total.weight_count;
+    std::size_t event_count = total.event_count;
     json result = json::array();
-    if (_event_count == 0) {
+    if (event_count == 0) {
         for (auto& spec : _specs) {
             result.push_back({
                 {"name", spec.name},
@@ -196,7 +269,7 @@ json EventHistograms::to_json(const SystematicsCalculator* systematics) const {
         }
         return result;
     }
-    double n = static_cast<double>(_event_count);
+    double n = static_cast<double>(event_count);
     auto normalised =
         [&](const std::vector<double>& sums,
             const std::vector<double>& squares,
@@ -216,20 +289,27 @@ json EventHistograms::to_json(const SystematicsCalculator* systematics) const {
     std::vector<int> ids;
     std::vector<std::size_t> scale_indices;
     std::vector<PdfGroupInfo> pdf_groups;
-    if (systematics && systematics->weight_count() == _weight_count) {
+    if (systematics && systematics->weight_count() == weight_count) {
         ids = systematics->weight_ids();
         scale_indices = systematics->scale_variation_indices();
         pdf_groups = systematics->pdf_groups();
     }
     for (std::size_t o = 0; o < _specs.size(); ++o) {
         auto& spec = _specs[o];
-        std::vector<std::vector<double>> values(_weight_count + 1),
-            errors(_weight_count + 1);
-        for (std::size_t c = 0; c <= _weight_count; ++c) {
-            normalised(_sums[o][c], _square_sums[o][c], values[c], errors[c]);
+        std::vector<std::vector<double>> values(weight_count + 1),
+            errors(weight_count + 1);
+        std::size_t nbins = spec.bin_count + 2;
+        std::vector<double> sums(nbins), squares(nbins);
+        for (std::size_t c = 0; c <= weight_count; ++c) {
+            for (std::size_t b = 0; b < nbins; ++b) {
+                std::size_t index = (_row_offsets[o] + b) * (weight_count + 1) + c;
+                sums[b] = total.sums[index];
+                squares[b] = total.square_sums[index];
+            }
+            normalised(sums, squares, values[c], errors[c]);
         }
         json weights = json::array();
-        for (std::size_t k = 0; k < _weight_count; ++k) {
+        for (std::size_t k = 0; k < weight_count; ++k) {
             json entry{{"bin_values", values[k + 1]}, {"bin_errors", errors[k + 1]}};
             if (!ids.empty()) {
                 entry["id"] = ids.at(k);
@@ -245,7 +325,6 @@ json EventHistograms::to_json(const SystematicsCalculator* systematics) const {
             {"bin_errors", errors[0]},
             {"weights", weights},
         };
-        std::size_t nbins = spec.bin_count + 2;
         if (!scale_indices.empty()) {
             std::vector<double> low = values[0], high = values[0];
             for (std::size_t k : scale_indices) {
