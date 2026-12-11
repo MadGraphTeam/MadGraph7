@@ -1434,11 +1434,38 @@ def run_guarded(
                         )
                 consecutive_probe_failures = 0
                 pending_probe_reason = None
-                if sample.footprint_refused:
+                unknown_size = {
+                    member.pid for member in sample.members if member.rss_unknown
+                }
+                # A refuser of unknown resident size reaches this branch only
+                # on a sample already over the limit (under it,
+                # _refused_footprint_problem fails the sample). It counts 0,
+                # so that sample is a lower bound; it is named, but it is not
+                # a process counted by its resident size.
+                unread = [
+                    (pid, name)
+                    for pid, name in sample.footprint_refused
+                    if pid in unknown_size
+                ]
+                if unread:
+                    print(
+                        "memory-watchdog: physical footprint refused and"
+                        " resident size unknown for pid(process)="
+                        + ",".join(f"{pid}({name or '?'})" for pid, name in unread)
+                        + "; counted as 0, so this sample is a lower bound",
+                        file=stderr,
+                        flush=True,
+                    )
+                by_rss = [
+                    (pid, name)
+                    for pid, name in sample.footprint_refused
+                    if pid not in unknown_size
+                ]
+                if by_rss:
                     footprint_rss_fallback_samples += 1
                     new = [
                         (pid, name)
-                        for pid, name in sample.footprint_refused
+                        for pid, name in by_rss
                         if pid not in footprint_rss_fallback_pids
                     ]
                     if new:

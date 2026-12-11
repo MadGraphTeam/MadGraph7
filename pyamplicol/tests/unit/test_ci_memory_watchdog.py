@@ -1853,6 +1853,12 @@ def test_unknown_size_refuser_does_not_hide_a_tree_over_the_limit(
     assert "memory limit exceeded" in text
     assert "memory probe failed" not in text
     assert payload["execution"]["outcome"] == "memory-limit-exceeded"
+    # The unknown-size child counted 0: it is named as such, not as a
+    # process counted by its resident size.
+    assert "resident size unknown for pid(process)=43301" in text
+    assert "counting their resident size" not in text
+    assert payload["enforcement"]["footprint_rss_fallback_samples"] == 0
+    assert payload["enforcement"]["footprint_rss_fallback_pids"] == []
 
 
 def test_refused_pid_gone_between_kill_and_pidinfo_counts_as_exited() -> None:
