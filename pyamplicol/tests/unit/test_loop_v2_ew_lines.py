@@ -256,13 +256,16 @@ def test_conjugate_vertices_need_one_conjugate_with_one_colour_structure():
     twice = ConjugateVertices(
         [("a", conjugate), ("b", entries("V_b", ("u~", "d", "W+")))], data
     )
-    with pytest.raises(NotImplementedError, match="2 conjugate rules"):
+    with pytest.raises(ConjugateVertexError, match="2 conjugate rules"):
         twice.of(open_)
     several = ConjugateVertices(
         [("c", entries("V_c", ("u~", "d", "W+"), colours=(0, 1)))], data
     )
-    with pytest.raises(NotImplementedError, match="several colour structures"):
+    with pytest.raises(ConjugateVertexError, match="several colour structures"):
         several.of(open_)
+    ghost = ConjugateVertices([("g", entries("V_ghx", ("gh", "gh~", "W-")))], data)
+    with pytest.raises(ConjugateVertexError, match="ghost leg"):
+        ghost.of(entries("V_gh", ("gh~", "gh", "W+")))
 
     # A counterterm vertex split by loop content (one rule per loop group,
     # MG5_aMC's R2 [W- A G+] per quark pair): each rule's conjugate is the

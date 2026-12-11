@@ -218,7 +218,8 @@ class ConjugateVertexError(NotImplementedError):
     through its conjugate rule (``ConjugateVertices.named``): no unique
     conjugate rule at its coupling orders (a model without the Hermitian
     partner of a counterterm vertex), several colour structures or a ghost
-    leg."""
+    leg; or a counterterm root site whose conjugate rule the program leaves
+    inert (``assemble._conjugate_site_entries``)."""
 
     # The listed internal refusal (``refusals.LOOP_INTERNAL_REFUSALS``).
     refusal_key = "conjugate-vertex"

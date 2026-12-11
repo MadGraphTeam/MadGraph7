@@ -290,3 +290,19 @@ def goldstone_ct_fix(model: str, file: str, data: bytes) -> bytes:
             assert b"\n" + binding + b" = " not in data, (model, file, binding)
             assert b"'" + binding + b"'" not in data, (model, file, binding)
     return data + block
+
+
+def goldstone_ct_unfix(model: str, file: str, data: bytes) -> bytes:
+    """The reference copy's ``file`` from the shipped ``model``'s ``data``:
+    ``goldstone_ct_fix`` undone (its appended block removed, its edits
+    reversed)."""
+
+    if file not in FIXES[model]:
+        return data
+    edits, block = FIXES[model][file]
+    assert data.endswith(block), (model, file)
+    data = data[: -len(block)]
+    for old, new, count in reversed(edits):
+        assert data.count(new) == count, (model, file, new[:80], data.count(new))
+        data = data.replace(new, old)
+    return data

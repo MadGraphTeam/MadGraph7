@@ -102,7 +102,10 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   counterterm vertex lacks its Hermitian partner, where the loop engine
   needs to read the vertex through that partner, is refused with the key
   `conjugate-vertex`, which names the vertex, instead of an untyped internal
-  error ([Refusals and errors](../reference/refusals-and-errors.md)).
+  error, by `generate` and by `check` alike. The key also covers the other
+  cases where such a vertex cannot be read through its partner
+  ([Refusals and errors](../reference/refusals-and-errors.md)), and `check`
+  now raises every listed internal refusal with its key, as `generate` does.
 - **Yukawa masses on three restriction cards of loop_qcd_qed_sm and
   loop_qcd_qed_sm_Gmu.** The `ckm` cards of both models and the `no_widths`
   card of `loop_qcd_qed_sm` now set the top and bottom Yukawa masses to the

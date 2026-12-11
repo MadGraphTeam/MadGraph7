@@ -514,6 +514,71 @@ post_build_validation = false
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.loop_physics
+def test_a_counterterm_without_its_partner_is_refused_typed_by_generate_and_check(
+    tmp_path,
+):
+    """The shipped loop_qcd_qed_sm with its quark-Goldstone counterterm fix
+    undone (``loop_goldstone_ct_fix``: the published model, without the QCD
+    UV counterterm of t~ d G+): on the ckm restriction d~ b > t t~ with QCD
+    and QED loops reads V_UV_dxtGm [d~ t G-] through that missing partner;
+    generate and check both refuse it with the listed internal key
+    conjugate-vertex, naming the vertex. About 2 min, 3 GB."""
+
+    import shutil
+
+    from pyamplicol._internal.packaged_models import packaged_ufo_model
+    from pyamplicol.api import check
+    from pyamplicol.api.errors import GenerationError
+    from pyamplicol.loops.v2.refusals import LoopEngineRefusal
+    from tests.unit.loop_goldstone_ct_fix import goldstone_ct_unfix
+
+    model = tmp_path / "loop_qcd_qed_sm"
+    shutil.copytree(
+        packaged_ufo_model("loop_qcd_qed_sm"),
+        model,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    for file in ("CT_couplings.py", "CT_vertices.py"):
+        path = model / file
+        path.write_bytes(goldstone_ct_unfix("loop_qcd_qed_sm", file, path.read_bytes()))
+    assert b"V_UV_txdGp" not in (model / "CT_vertices.py").read_bytes()
+
+    def card(action: str) -> Path:
+        path = tmp_path / f"{action}.toml"
+        path.write_text(
+            f"""
+action = "{action}"
+[model]
+source = {json.dumps(str(model))}
+restriction = "ckm"
+[process]
+entries = [{{expression = "d~ b > t t~", name = "p"}}]
+loop_coupling_orders = ["QCD", "QED"]
+coupling_order_policy = "minimal"
+[loop.preparation]
+fixed_parameters = {{WT = "0", WZ = "0", WW = "0", WH = "0"}}
+[generation]
+output = {json.dumps(str(tmp_path / action))}
+emit_api_bundle = false
+[generation.validation]
+post_build_validation = false
+"""
+        )
+        return path
+
+    generator = _generator(card("generate").read_text(), tmp_path / "generate.toml")
+    with pytest.raises(GenerationError) as generated:
+        generator.generate(_processes("d~ b > t t~"), tmp_path / "generate")
+    with pytest.raises(GenerationError) as checked:
+        check(card("check"), points=1, precision="double")
+    for refused in (generated.value, checked.value):
+        assert isinstance(refused, LoopEngineRefusal)
+        assert refused.key == "conjugate-vertex"
+        assert "V_UV_dxtGm [d~ t G-]" in str(refused)
+    assert not (tmp_path / "generate").exists()
+
+
 @pytest.mark.loop_fast
 def test_typed_electroweak_policy_classes_carry_their_keys():
     from pyamplicol.loops.v2.ew_policy import (
