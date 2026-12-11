@@ -194,17 +194,24 @@ has (transformation `loop-qcd-qed-sm-goldstone-counterterms-v1`):
   (`R2_QQCplv`, `UV_4Ggt`, `V_UV1eps4G`) are made equal to their
   counterparts. No value depends on them.
 
-Each quark-quark-scalar vertex then has QCD counterterms proportional to its
-tree coupling, and each q q' G+ electroweak counterterm is the hermitian
-partner of its q' q G- one; `tests/unit/test_loop_v2_ew_public_models.py`
-checks both at a generic complex CKM matrix with every quark massive. The
-couplings involved need a non-diagonal CKM matrix (V_td, V_ts, V_ub), and the
-c~ d G+, c~ c H and u~ b G+ / c~ b G+ mass terms also need a massive u or c
-quark. So of the shipped restriction cards only `ckm` is affected (and the
-model without a restriction card, whose defaults have a non-diagonal CKM
-matrix and ymc = 1.27), and only
-in electroweak (`["QED"]`) or joint (`["QCD", "QED"]`) requests, which run
-in Feynman gauge. On `ckm`, MadLoop (Feynman gauge) gives `d~ b > t~ t`
+Each quark-quark-scalar vertex then has a QCD R2 counterterm proportional to
+its tree coupling and a QCD UV counterterm proportional to the c, b and t
+Yukawa components of its tree coupling, and each q q' G+ electroweak
+counterterm is the hermitian partner of its q' q G- one;
+`tests/unit/test_loop_v2_ew_public_models.py` checks both at a generic
+complex CKM matrix with every quark massive. The Goldstone couplings involved
+need a non-diagonal CKM matrix (t~ d G+: V_td, t~ s G+: V_ts, b~ u G- and
+u~ b G+: V_ub, c~ d G+: V_cd, c~ b G+: V_cb), and the c~ d G+ and
+u~ b G+ / c~ b G+ mass terms also need a massive u or c quark. So of the
+shipped restriction cards only `ckm` is affected (and the model without a
+restriction card, whose defaults have a non-diagonal CKM matrix and
+ymc = 1.27), and only in electroweak (`["QED"]`) or joint
+(`["QCD", "QED"]`) requests, which run in Feynman gauge. The c~ c H
+counterterm needs no CKM element but a massive charm, which only the model
+without a restriction card has (every card sets ymc = 0); there it changes
+QCD (`["QCD"]`) requests as well, in any gauge: `c c~ > h` at
+sqrt(s) = mu_R = 125 GeV changes its finite part by -21 %, as twice
+UV_yuk_c times the Born gives. On `ckm`, MadLoop (Feynman gauge) gives `d~ b > t~ t`
 [QCD] a single pole of 0.134 times the Born at sqrt(s) = 500 GeV before the
 fix and 0.0921 after it, equal to its CP conjugate `d b~ > t t~`; and gives
 `u~ b > w- h` [QCD] 0.13587 before and 0.13641 after, equal to `u b~ > w+ h`.
@@ -232,18 +239,41 @@ Both models renormalise the CKM matrix as the identity: their
 `CT_parameters.py` has no CKM counterterm, no two-point counterterm vertex
 changes quark flavour, and the diagonal field counterterms are those of a
 unit CKM matrix, while the trees, loops and R2 vertices carry the full
-matrix. On the `ckm` restriction the electroweak corrections of a process
-whose Born carries V_ub, V_cb, V_td or V_ts therefore keep a UV single pole
-of a few 1e-3 of the Born (`u~ b > w- h`: -3.4e-3, `d b~ > t t~`: +2.9e-3,
-with ym = m and a massless tau), proportional to m_t^2 and independent of
-the CKM parameters, and an unreliable finite part. MadLoop gives the same
-values (`u~ b > w- h` to 3e-7) and MG5_aMC's own pole check fails on
-`e+ ve > u b~` at every point. Processes on V_ud, V_us, V_cs, V_cd and V_tb
-keep a residual below 3e-8 of the Born, QCD corrections need no CKM
-renormalisation, and every other restriction card has a diagonal CKM
-matrix. A fix needs the off-diagonal quark field and CKM counterterms in the
+matrix. On the `ckm` restriction, and on the model without a card (whose
+parameters.py defaults have the same Wolfenstein values), the electroweak
+corrections of a process whose Born carries V_ub, V_cb, V_td or V_ts
+therefore keep a UV single pole of a few 1e-3 of the Born (measured on
+`ckm`, with ym = m and a massless tau: `u~ b > w- h` -3.4e-3, of which
+-3.2e-3 is proportional to m_t^2 and -2.0e-4 is the untagged massive-b IR
+term that the poles='uv' view books as UV, as on the diagonal `with_b_mass`
+card; `d b~ > t t~` +2.9e-3), independent of the CKM parameters, and an
+unreliable finite part. MadLoop gives the same values (to 3e-7 of the Born
+for `u~ b > w- h`; for `d b~ > t t~` the single pole to 2e-7 and the finite
+part to 6e-7) and MG5_aMC's own pole check
+fails on `e+ ve > u b~` at every point. Processes on V_ud, V_us, V_cs, V_cd
+and V_tb keep the GIM remainder of the missing flavour-changing counterterms,
+proportional to m_t^2 |V_ts V_td|: below 3e-8 of the Born for
+`u~ d > w- h`, `u~ s > w- h` and `ve e+ > t b~`, but 1.2e-6 for the
+four-quark `s d~ > u u~` (it vanishes at AWS = 0 and scales with MT^2 and
+lamWS^4). Pure QCD corrections (`["QCD"]`) need no CKM renormalisation,
+but the order-alpha_s sector of a joint request holds mixed W-gluon loops
+and keeps the residual (`d b~ > t t~`: -3.5e-3 to -7.7e-3 of the Born, as in
+MadLoop; `s d~ > u u~`: 2.3e-5). Every restriction card other than `ckm` has
+a diagonal CKM matrix. A fix needs the off-diagonal quark field and CKM counterterms in the
 models (an upstream matter); the limit is documented for users in
 `docs/user/electroweak-and-madloop.md`.
+
+The counterterms of both models are written for massless u, d, s and c
+quarks: only c, b and t have QCD mass and Yukawa counterterms (cMass_UV,
+bMass_UV, tMass_UV, UV_yuk_c, UV_yuk_b, UV_yuk_t), so there is no QCD UV
+counterterm proportional to a u, d or s Yukawa; and only t and b have
+electroweak mass counterterms (tMass_UV_EW, dMB_bMass_UV_EW), none u, d, s
+or c (their electroweak two-point counterterms are wave-function terms
+only). Every
+restriction card sets these masses and Yukawas to zero; on the model without
+a card (MU = ymup = 0.00255, MD = ymdo = 0.00504, MS = yms = 0.101,
+MC = ymc = 1.27) UV poles proportional to them stay uncancelled, as in
+MadLoop. The user page states it next to the CKM limit.
 
 The complex-mass-scheme refusal with a massive b
 (`cms-five-flavour-massive-b`) rests on the models' author's statement

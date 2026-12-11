@@ -88,10 +88,14 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   chirality of its tree coupling, and give the electroweak counterterms of
   $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ the top-mass counterterm
   that their partners have
-  ([One-loop QCD+QED](electroweak-and-madloop.md)). Values change only in
-  electroweak and joint requests, and of the restriction cards only on
-  `ckm`; the model without a restriction card (`restriction = "none"`), with
-  its non-diagonal CKM matrix and massive charm, changes too. On `ckm`, for
+  ([One-loop QCD+QED](electroweak-and-madloop.md)). The Goldstone
+  counterterms change values only in electroweak and joint requests, and of
+  the restriction cards only on `ckm`; the model without a restriction card
+  (`restriction = "none"`), with its non-diagonal CKM matrix, changes too.
+  The $$\bar c\, c\, H$$ counterterm needs a massive charm, which only the
+  model without a restriction card has; there it also changes QCD requests
+  (`["QCD"]`) wherever the charm Yukawa enters (the finite part of
+  `c c~ > h` by about 20 %). On `ckm`, for
   example, the finite part of the squared order `QCD^2, QED^4` with
   `["QCD", "QED"]` changes by about 20 % for `d b~ > t t~` and by 0.7 %
   for `u~ b > w- h`, and that of `QED^6` with `["QED"]` by about half for
@@ -120,14 +124,21 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   Values change on these three cards wherever a top or bottom Yukawa
   coupling enters.
 
-One limit of the shipped electroweak models is now documented: they
-renormalise the CKM matrix as the identity, so on the `ckm` restriction the
-electroweak corrections of processes whose Born carries $$V_{ub}$$,
-$$V_{cb}$$, $$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few
-$$10^{-3}$$ of the Born and an unreliable finite part, as in MadLoop
-([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
-Processes on $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ and
-QCD corrections are not affected.
+Two limits of the shipped electroweak models are now documented
+([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)). They
+renormalise the CKM matrix as the identity, so with a non-diagonal CKM
+matrix (the `ckm` restriction, or no restriction card) the electroweak
+corrections of processes whose Born carries $$V_{ub}$$, $$V_{cb}$$,
+$$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few $$10^{-3}$$ of
+the Born and an unreliable finite part, as in MadLoop. Processes on
+$$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ keep a residual
+growing with the top mass squared, at most about $$10^{-6}$$ of the Born in
+the cases measured, and $$2 \times 10^{-5}$$ in the order-$$\alpha_s$$
+sector of a joint request (`["QCD", "QED"]`); QCD corrections alone
+(`["QCD"]`) are not affected. And without a restriction card, whose
+defaults give the u, d, s and c quarks masses, the models lack the mass
+counterterms of these quarks, so UV poles proportional to their masses do
+not cancel.
 
 ## 1.0.4
 

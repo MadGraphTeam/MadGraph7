@@ -387,8 +387,8 @@ def test_the_issue_1_patch_changes_what_it_says(request, name):
             "c_UVtxsGp2EW",
             "c_UVuxbGp2EW",
             "c_UVcxbGp2EW",
-            # Renamed records: R2_sxcGm (was 'R2_cxsGm', the name of another
-            # coupling too) and R2_GBB2Cmu (was 'R2_GBB2Cu').
+            # Records renamed to their bindings' names: R2_sxcGm (was
+            # 'R2_cxsGm') and R2_GBB2Cmu (was 'R2_GBB2Cu').
             "R2_cxsGm",
             "R2_sxcGm",
             "R2_GBB2Cu",

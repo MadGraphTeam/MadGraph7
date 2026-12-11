@@ -35,10 +35,15 @@ more corrections of the shipped copies:
   $$\bar t\, d\, G^+$$ and $$\bar c\, d\, G^+$$ were missing, that of
   $$\bar b\, u\, G^-$$ sat on the wrong chirality, and the electroweak
   counterterms of $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ lacked the
-  top-mass counterterm. These vertices need a non-diagonal CKM matrix, so of
-  the restriction cards only `ckm` is affected, as is the model without a
-  restriction card (`restriction = "none"`), and only in electroweak and
-  joint requests (`["QED"]`, `["QCD", "QED"]`). On `ckm`, with
+  top-mass counterterm. The QCD counterterm of the Higgs vertex
+  $$\bar c\, c\, H$$ was missing too. The Goldstone vertices need a
+  non-diagonal CKM matrix, so of the restriction cards only `ckm` is
+  affected, as is the model without a restriction card
+  (`restriction = "none"`), and only in electroweak and joint requests
+  (`["QED"]`, `["QCD", "QED"]`). The $$\bar c\, c\, H$$ counterterm needs a
+  massive charm, which only the model without a restriction card has; there
+  it also changes QCD requests (`["QCD"]`) wherever the charm Yukawa enters
+  (the finite part of `c c~ > h` by about 20 %). On `ckm`, with
   `["QCD", "QED"]`, the finite part of the squared order `QCD^2, QED^4`
   changes by about 20 % for `d b~ > t t~` and by 0.7 % for `u~ b > w- h`;
   with `["QED"]`, that of `QED^6` drops by about half for `b d~ > t t~`
@@ -214,19 +219,30 @@ poles do not cancel, as in MadLoop.
 
 **CKM matrix in electroweak corrections.** Both models renormalise the CKM
 matrix as the identity: they have no CKM counterterm and no counterterms
-that change quark flavour. On the `ckm` restriction, an electroweak
-correction of a process whose Born carries $$V_{ub}$$, $$V_{cb}$$, $$V_{td}$$
-or $$V_{ts}$$ is therefore not reliable. Its UV single pole does not cancel,
-and is off by a few $$10^{-3}$$ of the Born (`u~ b > w- h`:
-$$-3.4 \times 10^{-3}$$; `d b~ > t t~`: $$+2.9 \times 10^{-3}$$), and its
-finite part is unreliable as well. MadLoop gives the same values, and
-its own pole check fails the same way. In a joint request
+that change quark flavour. With a non-diagonal CKM matrix, that is on the
+`ckm` restriction and without a restriction card (`restriction = "none"`),
+an electroweak correction of a process whose Born carries $$V_{ub}$$,
+$$V_{cb}$$, $$V_{td}$$ or $$V_{ts}$$ is therefore not reliable. Its UV single
+pole does not cancel, and is off by a few $$10^{-3}$$ of the Born (measured
+on `ckm`: `u~ b > w- h`: $$-3.4 \times 10^{-3}$$; `d b~ > t t~`:
+$$+2.9 \times 10^{-3}$$), and its finite part is unreliable as well. MadLoop
+gives the same values, and its own pole check fails the same way. A process
+whose Born carries only $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or
+$$V_{tb}$$ keeps a smaller residual from the same missing counterterms,
+which grows with the top mass squared: below $$3 \times 10^{-8}$$ of the
+Born for `u~ d > w- h`, `u~ s > w- h` and `ve e+ > t b~`, but
+$$1.2 \times 10^{-6}$$ for `s d~ > u u~` (on `ckm`). In a joint request
 (`["QCD", "QED"]`) the electroweak loops also enter the order-$$\alpha_s$$
-sector of such a process, which is then affected too. Processes whose Born
-carries only $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ are
-not affected (a residual below $$3 \times 10^{-8}$$ of the Born), nor are
-QCD corrections (`["QCD"]`). Every other restriction has a diagonal CKM
+sector of these processes, which is then affected too (`s d~ > u u~`:
+$$2.3 \times 10^{-5}$$ of the Born). QCD corrections alone (`["QCD"]`) are
+not affected. Every restriction card other than `ckm` has a diagonal CKM
 matrix.
+
+**Light-quark masses.** Without a restriction card (`restriction = "none"`),
+whose default parameters give the u, d, s and c quarks masses, the models
+have no QCD mass or Yukawa counterterm for a massive u, d or s quark and no
+electroweak mass counterterm for u, d, s or c, so UV poles proportional to
+these masses do not cancel; every restriction card sets them to zero.
 
 **Complex-mass scheme with a massive b quark.** The models' author states that
 their electroweak counterterms are not valid with a massive b quark in the
