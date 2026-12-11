@@ -252,9 +252,10 @@ for `u~ b > w- h`; for `d b~ > t t~` the single pole to 2e-7 and the finite
 part to 6e-7) and MG5_aMC's own pole check
 fails on `e+ ve > u b~` at every point. Processes on V_ud, V_us, V_cs, V_cd
 and V_tb keep the GIM remainder of the missing flavour-changing counterterms,
-proportional to m_t^2 |V_ts V_td|: below 3e-8 of the Born for
+proportional to ymt^2 |V_ts V_td|: below 3e-8 of the Born for
 `u~ d > w- h`, `u~ s > w- h` and `ve e+ > t b~`, but 1.2e-6 for the
-four-quark `s d~ > u u~` (it vanishes at AWS = 0 and scales with MT^2 and
+four-quark `s d~ > u u~` (it vanishes at AWS = 0 and scales with ymt^2,
+the top Yukawa coupling (MT^2 at ymt = MT, as on every card), and
 lamWS^4). Pure QCD corrections (`["QCD"]`) need no CKM renormalisation,
 but the order-alpha_s sector of a joint request holds mixed W-gluon loops
 and keeps the residual (`d b~ > t t~`: -3.5e-3 to -7.7e-3 of the Born, as in
@@ -264,9 +265,13 @@ models (an upstream matter); the limit is documented for users in
 `docs/user/electroweak-and-madloop.md`.
 
 The counterterms of both models are written for massless u, d, s and c
-quarks: only c, b and t have QCD mass and Yukawa counterterms (cMass_UV,
-bMass_UV, tMass_UV, UV_yuk_c, UV_yuk_b, UV_yuk_t), so there is no QCD UV
-counterterm proportional to a u, d or s Yukawa; and only t and b have
+quarks: only b and t have QCD mass counterterm vertices (V_UVbMass,
+V_UVtMass) and R2 mass terms (R2_QQb, R2_QQt); cMass_UV is declared but no
+vertex uses it, V_R2CC has no mass term, and the charm's wave-function and
+gluon/alpha_s counterterms are those of a massless quark (qWcft_UV, the light
+group of G_UVq and GWcft_UV_q). Only c, b and t have Yukawa counterterms
+(UV_yuk_c, UV_yuk_b, UV_yuk_t), so there is no QCD UV counterterm
+proportional to a u, d or s Yukawa; and only t and b have
 electroweak mass counterterms (tMass_UV_EW, dMB_bMass_UV_EW), none u, d, s
 or c (their electroweak two-point counterterms are wave-function terms
 only). Every

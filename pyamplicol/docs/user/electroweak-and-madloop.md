@@ -229,7 +229,8 @@ $$+2.9 \times 10^{-3}$$), and its finite part is unreliable as well. MadLoop
 gives the same values, and its own pole check fails the same way. A process
 whose Born carries only $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or
 $$V_{tb}$$ keeps a smaller residual from the same missing counterterms,
-which grows with the top mass squared: below $$3 \times 10^{-8}$$ of the
+which grows with the top Yukawa coupling squared (the top mass squared
+while `ymt` = `MT`): below $$3 \times 10^{-8}$$ of the
 Born for `u~ d > w- h`, `u~ s > w- h` and `ve e+ > t b~`, but
 $$1.2 \times 10^{-6}$$ for `s d~ > u u~` (on `ckm`). In a joint request
 (`["QCD", "QED"]`) the electroweak loops also enter the order-$$\alpha_s$$
@@ -240,9 +241,13 @@ matrix.
 
 **Light-quark masses.** Without a restriction card (`restriction = "none"`),
 whose default parameters give the u, d, s and c quarks masses, the models
-have no QCD mass or Yukawa counterterm for a massive u, d or s quark and no
-electroweak mass counterterm for u, d, s or c, so UV poles proportional to
-these masses do not cancel; every restriction card sets them to zero.
+have no QCD mass or Yukawa counterterm for a massive u, d or s quark, treat
+the c quark as massless in their QCD counterterms (no mass counterterm, no
+R2 mass term), and have no electroweak mass counterterm for u, d, s or c, so
+UV poles proportional to these masses do not cancel. QCD corrections with a
+massive charm line (`g g > c c~`, or `s s~ > w+ w-` through its internal
+charm) fail their pole check there. Every restriction card sets these masses
+to zero.
 
 **Complex-mass scheme with a massive b quark.** The models' author states that
 their electroweak counterterms are not valid with a massive b quark in the

@@ -132,7 +132,7 @@ corrections of processes whose Born carries $$V_{ub}$$, $$V_{cb}$$,
 $$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few $$10^{-3}$$ of
 the Born and an unreliable finite part, as in MadLoop. Processes on
 $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ keep a residual
-growing with the top mass squared, at most about $$10^{-6}$$ of the Born in
+growing with the top Yukawa coupling squared, at most about $$10^{-6}$$ of the Born in
 the cases measured, and $$2 \times 10^{-5}$$ in the order-$$\alpha_s$$
 sector of a joint request (`["QCD", "QED"]`); QCD corrections alone
 (`["QCD"]`) are not affected. And without a restriction card, whose
