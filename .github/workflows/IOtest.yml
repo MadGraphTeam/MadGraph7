@@ -68,7 +68,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py testIO_test_pptt_fks_loonly testIO_test_pptt_fksreal testIO_test_pptt_fksrealew testIO_test_ppw_fksall testIO_test_tdecay_fksreal testIO_test_wprod_fksew -t0
+            ./tests/test_manager.py testIO_test_pptt_fks_loonly testIO_test_pptt_fksreal testIO_test_pptt_fksrealew testIO_test_ppw_fksall testIO_test_tdecay_fksreal testIO_test_wprod_fksew testIO_test_pptt_fksreal_density -t0
 
       # ---- IOtest_fd_gauge ----
       # FD gauge output reference files (fortran DHELAS + madmatrix HelAmps)
@@ -77,6 +77,14 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py testIO_FDgauge_standalone_fortran testIO_FDgauge_madmatrix -pA -t0
+
+      # ---- IOtest_density_lo ----
+      # LO spin-density output reference files (standalone_fortran --density=3,4)
+      - name: "IOtest_density_lo: test LO density output IO tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py testIO_density_pptt_standalone_fortran -pA -t0
 
       # ---- IOtest_export ----
       # Export v4 and Python matrix element IOTests (from unittest_21, unittest_22, unittest_23)

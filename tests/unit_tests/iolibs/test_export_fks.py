@@ -889,8 +889,8 @@ class IOExportFKSTest(IOTests.IOTestManager):
     """Test class for the export fks module"""
 
 
-    def generate(self, process, model, multiparticles=[]):
-        """Create a process"""
+    def generate(self, process, model, multiparticles=[], output_options=''):
+        """Create a process, output with the given output_options"""
 
         def run_cmd(cmd):
             opt = dict(interface.options)
@@ -919,7 +919,7 @@ class IOExportFKSTest(IOTests.IOTestManager):
                 run_cmd('add process %s' % p)
 
         files.rm(self.IOpath)
-        run_cmd('output %s -f' % self.IOpath)
+        run_cmd('output %s -f %s' % (self.IOpath, output_options))
 
 
     @IOTests.createIOTest()
@@ -928,6 +928,18 @@ class IOExportFKSTest(IOTests.IOTestManager):
         Template files identical in every subprocess directory: compare one.
         once: SubProcesses/[P0\w*/(sborn_sf\.f|maxparticles\.inc|has_ewsudakov\.inc|extra_cnt_wrapper\.f|ewsudakov_haslo\.inc|rescale_alpha_tagged\.f|boost_to_frame\.f|a0Gmuconv\.inc|numder_born\.f)$]"""
         self.generate(['p p > t t~ QED^2=0 QCD^2=4 [real=QCD]'], 'sm')
+
+    @IOTests.createIOTest()
+    def testIO_test_pptt_fksreal_density(self):
+        r""" target: SubProcesses/[P0.*\/.+\.(inc|f)]
+        Template files identical in every subprocess directory: compare one.
+        once: SubProcesses/[P0\w*/(sborn_sf\.f|maxparticles\.inc|has_ewsudakov\.inc|extra_cnt_wrapper\.f|ewsudakov_haslo\.inc|rescale_alpha_tagged\.f|boost_to_frame\.f|a0Gmuconv\.inc|numder_born\.f)$]"""
+        # --density: the spin-density routines of the Born and of its
+        # colour-linked Borns (born_density_fks.inc appended to born.f,
+        # the density branch of b_sf_NNN.f), mc_born_density in
+        # born_support.f, density_info.inc and the density real matrix
+        self.generate(['p p > t t~ QED^2=0 QCD^2=4 [real=QCD]'], 'sm',
+                      output_options='--density=3,4')
 
     @IOTests.createIOTest()
     def testIO_test_ppw_fksall(self):

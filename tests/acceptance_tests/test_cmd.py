@@ -9182,3 +9182,36 @@ class IOTestFDGauge(IOTests.IOTestManager):
         # one file holds all of it for madmatrix: the generated routines and,
         # pasted above them, the FD helpers of helas_fd.h
         self.generate_fd('standalone', pjoin(self.IOpath, 'FD_madmatrix'))
+
+
+#===============================================================================
+# IOTestDensityLO
+#===============================================================================
+class IOTestDensityLO(IOTests.IOTestManager):
+    """Reference files for the LO spin-density output (standalone_fortran).
+
+    The density routines of matrix.f (GET_DENSITY, GET_ALL_INTER, ...) are
+    written for every standalone_fortran output; --density=<legs> selects
+    the legs whose helicities stay open in the driver check_sa.f and sets
+    the default me_frame of the run_card. p p > t t~ with --density=3,4 is
+    the LO counterpart of IOExportFKSTest.testIO_test_pptt_fksreal_density
+    and covers a gg and a qq~ initial state.
+    """
+
+    def setUp(self):
+        super(IOTestDensityLO, self).setUp()
+        self.interface = Cmd.MasterCmd()
+        self.interface.no_notification()
+
+    @IOTests.createIOTest()
+    def testIO_density_pptt_standalone_fortran(self):
+        r""" target: pptt_density/SubProcesses/[P1_\w+/(matrix|check_sa)\.f]
+             target: pptt_density/Cards/run_card.dat
+        """
+        cmds = ['import model sm',
+                'generate p p > t t~',
+                'output standalone_fortran %s --density=3,4 -f' %
+                                       pjoin(self.IOpath, 'pptt_density')]
+        for cmd in cmds:
+            self.interface.exec_cmd(cmd, errorhandling=False, printcmd=False,
+                                    precmd=True, postcmd=True)
