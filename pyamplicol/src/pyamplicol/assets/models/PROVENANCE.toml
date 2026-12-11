@@ -90,7 +90,7 @@ upstream_distribution = "UFOmodeldb (https://github.com/mg5amcnlo/UFOmodeldb) co
 canonical_ufo_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm"
 license_ids = [ "MadGraph5-aMCatNLO",]
 release_eligible = true
-note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; ufomodeldb-issue-1-patch-v1: CT_couplings.py, CT_vertices.py, parameters.py; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11), CT_couplings.py and CT_vertices.py loop-qcd-qed-sm-goldstone-counterterms-v1 (the QCD UV counterterms of c~ d G+, t~ d G+ and c~ c H, V_UV_bxuGm on FFS3, the top mass counterterm of the t~ d G+ and t~ s G+ electroweak counterterms, none in the u~ b G+ and c~ b G+ ones, coupling and vertex names); every other UFO module and restriction card of the download byte for byte; not shipped: MG5_aMC caches (*.pkl, __pycache__), editor backups (*~), AppleDouble files (._*), hidden internal test cards (.restrict_*) and the SMWidth Fortran width tool"
+note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; ufomodeldb-issue-1-patch-v1: CT_couplings.py, CT_vertices.py, parameters.py; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11), CT_couplings.py and CT_vertices.py loop-qcd-qed-sm-goldstone-counterterms-v1 (the QCD UV counterterms of c~ d G+, t~ d G+ and c~ c H, V_UV_bxuGm on FFS3, the top mass counterterm of the t~ d G+ and t~ s G+ electroweak counterterms, none in the u~ b G+ and c~ b G+ ones, coupling and vertex names); restrict_ckm.dat and restrict_no_widths.dat take loop-qcd-qed-sm-yukawa-pole-masses-v1 (Yukawa masses equal to the pole masses); every other UFO module and restriction card of the download byte for byte; not shipped: MG5_aMC caches (*.pkl, __pycache__), editor backups (*~), AppleDouble files (._*), hidden internal test cards (.restrict_*) and the SMWidth Fortran width tool"
 
 [[models]]
 id = "loop_qcd_qed_sm_Gmu"
@@ -101,7 +101,7 @@ upstream_distribution = "UFOmodeldb (https://github.com/mg5amcnlo/UFOmodeldb) co
 canonical_ufo_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu"
 license_ids = [ "MadGraph5-aMCatNLO",]
 release_eligible = true
-note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; CT_couplings.py, CT_vertices.py, parameters.py, CT_parameters.py (its appends folded into the constructors), restrict_with_b_mass.dat; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM, the b-mass charge counterterm and the restriction card); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11), CT_couplings.py and CT_vertices.py loop-qcd-qed-sm-goldstone-counterterms-v1 (as for loop_qcd_qed_sm). The download is Python 2: its modules take the mechanical Python-3 conversion ufo-python3-conversion-v1 (every declaration unchanged), its restriction cards are byte for byte; not shipped as for loop_qcd_qed_sm"
+note = "With the model patch of UFOmodeldb issue 1 / mg5amcnlo#475 (Valentin Hirschi; gist https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f, sha256 4b5b1ef0e5f942a956c3e01b4b0f2a77070777910d81567c2caffaace18000a8; CT_couplings.py, CT_vertices.py, parameters.py, CT_parameters.py (its appends folded into the constructors), restrict_with_b_mass.dat; UFOmodeldb 60ee58bb2695c2f4a9b048de801db2caffc2fe6f (2026-10-30) took the patch's b-flavour R2_G0tt split (same values); the local delta against it is the d/s split, the exactly unitary CKM, the b-mass charge counterterm and the restriction card); parameters.py also takes loop-qcd-qed-sm-ckm21-goldstone-axial-v1 (AxialGpUx2D1 and AxialGmDx1U2 use CKM21, not CKM11), CT_couplings.py and CT_vertices.py loop-qcd-qed-sm-goldstone-counterterms-v1 (as for loop_qcd_qed_sm). The download is Python 2: its modules take the mechanical Python-3 conversion ufo-python3-conversion-v1 (every declaration unchanged), its restriction cards are byte for byte but restrict_ckm.dat, which takes loop-qcd-qed-sm-yukawa-pole-masses-v1 (ymb equal to MB); not shipped as for loop_qcd_qed_sm"
 
 [[transformations]]
 id = "verbatim-git-blob-v1"
@@ -177,6 +177,10 @@ description = "The record's base_transformation_id, then the QCD R2 and UV count
 [[transformations]]
 id = "loop-qcd-qed-sm-goldstone-counterterms-v1"
 description = "The record's base_transformation_id, then the quark-Goldstone counterterm fixes. CT_vertices.py and CT_couplings.py: the QCD UV counterterm vertices of c~ d G+ and t~ d G+ (the hermitian partners d~ c G- and d~ t G- have theirs) and of c~ c H (c~ c G0, t~ t H and b~ b H have theirs) appended as c~ s G+, t~ s G+ and t~ t H have them: V_UV_cxdGp and V_UV_txdGp on FFS3 with GC_UV_1016 = '(-I212)*(UV_yuk_c)', GC_UV_1017 = '(-I213)*(UV_yuk_t)' (the FFS3 tree couplings GC_23, GC_24 times the Yukawa counterterm), V_UVHcc on FFS5 with UV_Hcc = '-((complex(0,1)*yc)/cmath.sqrt(2))*UV_yuk_c'; V_UV_bxuGm on FFS3 (ProjP), the chirality of its tree vertex's bottom Yukawa (GC_UV_1028 = -I413*UV_yuk_b), not FFS1. CT_couplings.py: c_UVtxdGp2EW and c_UVtxsGp2EW take the top mass counterterm 2*tMass_UV_EW of their top-Yukawa component, written as c_UVtxbGp2EW and their hermitian partners c_UVdxtGm1EW and c_UVsxtGm1EW; c_UVuxbGp2EW and c_UVcxbGp2EW lose the top mass counterterm (and the 1/MT) a copy of the t~ b G+ template gave their u- and c-Yukawa components, which have no electroweak mass counterterm in these models, written as c_UVuxsGp2EW, c_UVcxsGp2EW and their hermitian partners c_UVbxuGm1EW and c_UVbxcGm1EW (each with the model's own charge counterterm). Names: the couplings bound to R2_sxcGm and R2_GBB2Cmu and the vertex bound to V_sxcGm take those names (were 'R2_cxsGm', 'R2_GBB2Cu', 'V_sxcGpm'); the bindings R2_LLCplv, UV_4Gt and V_UV4G are renamed to their objects' names R2_QQCplv, UV_4Ggt and V_UV1eps4G. Every other declaration unchanged"
+
+[[transformations]]
+id = "loop-qcd-qed-sm-yukawa-pole-masses-v1"
+description = "The record's base_transformation_id, then the YUKAWA block's Yukawa masses set to the pole masses of the MASS block where the card set them apart (values of MG5_aMC's tree sm restrict_no_widths.dat): loop_qcd_qed_sm restrict_ckm.dat ymt 1.645000e+02 -> 1.730000e+02 (MT) and ymb 4.200000e+00 -> 4.700000e+00 (MB), loop_qcd_qed_sm restrict_no_widths.dat ymt 1.645000e+02 -> 1.743000e+02 (MT), loop_qcd_qed_sm_Gmu restrict_ckm.dat ymb 4.200000e+00 -> 4.700000e+00 (MB). The models' electroweak counterterms are written with the pole masses and their Feynman-gauge Goldstone couplings need y = sqrt(2) m / v, so an electroweak correction needs ym = m; every other restriction card of both models has it. No declaration changes"
 
 [[transformations]]
 id = "ufo-python3-conversion-v1"
@@ -1724,7 +1728,7 @@ upstream_exact_blob_match = true
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/restrict_ckm.dat"
-package_sha256 = "fe132176c9ec9f2535020c5323dbc71af1aec27c349b6f3e391e424e14d779e4"
+package_sha256 = "0f54d82bfd71dfe7ace6db1436e723afbe8aa73835017d7eee6286d51790da68"
 package_size = 1943
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm.tgz sha256:b6a60603d510e7ab091f2eb202076503bf0d163c599836235be45477b3664e70"
@@ -1733,9 +1737,10 @@ source_blob_oid = "1b77d42666b8ec28fc7fd241c455f0f4f41f360b"
 source_git_mode = "100644"
 source_sha256 = "fe132176c9ec9f2535020c5323dbc71af1aec27c349b6f3e391e424e14d779e4"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "verbatim-distribution-file-v1"
+transformation_id = "loop-qcd-qed-sm-yukawa-pole-masses-v1"
+base_transformation_id = "verbatim-distribution-file-v1"
 upstream_distribution_path = "loop_qcd_qed_sm/restrict_ckm.dat"
-upstream_exact_blob_match = true
+upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/restrict_default.dat"
@@ -1754,7 +1759,7 @@ upstream_exact_blob_match = true
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/restrict_no_widths.dat"
-package_sha256 = "cadee0f811007a01079b62cfcf54e9331fc0084e50e4b725989e123f41a6b62a"
+package_sha256 = "1582175527c269adc2bdc58078588e8daf751e3d186d1c9b6ac80a1bd6df0461"
 package_size = 1935
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm.tgz sha256:b6a60603d510e7ab091f2eb202076503bf0d163c599836235be45477b3664e70"
@@ -1763,9 +1768,10 @@ source_blob_oid = "334e44b327178aa803bdfcc1071964a630989ab2"
 source_git_mode = "100644"
 source_sha256 = "cadee0f811007a01079b62cfcf54e9331fc0084e50e4b725989e123f41a6b62a"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "verbatim-distribution-file-v1"
+transformation_id = "loop-qcd-qed-sm-yukawa-pole-masses-v1"
+base_transformation_id = "verbatim-distribution-file-v1"
 upstream_distribution_path = "loop_qcd_qed_sm/restrict_no_widths.dat"
-upstream_exact_blob_match = true
+upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/restrict_parallel_test.dat"
@@ -2043,7 +2049,7 @@ upstream_exact_blob_match = true
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu/restrict_ckm.dat"
-package_sha256 = "0567a57668a8247596e0640e66a4cfaac36c17eb6afadeeea3d5d28b4e944203"
+package_sha256 = "db22bf8de8dd6ad17d995d01642b243fba938347b4fdfb41202d78d2d438b7d6"
 package_size = 2006
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm_Gmu.tgz sha256:9f3668e79a8e461f6f9738a18e9b63665c7f970cdade124461867581dd3c9811"
@@ -2052,9 +2058,10 @@ source_blob_oid = "bb8b4b3769a9caed7a6ed3ef8b5e617abe16b7bf"
 source_git_mode = "100644"
 source_sha256 = "0567a57668a8247596e0640e66a4cfaac36c17eb6afadeeea3d5d28b4e944203"
 license_ids = [ "MadGraph5-aMCatNLO",]
-transformation_id = "verbatim-distribution-file-v1"
+transformation_id = "loop-qcd-qed-sm-yukawa-pole-masses-v1"
+base_transformation_id = "verbatim-distribution-file-v1"
 upstream_distribution_path = "loop_qcd_qed_sm_Gmu/restrict_ckm.dat"
-upstream_exact_blob_match = true
+upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu/restrict_default.dat"

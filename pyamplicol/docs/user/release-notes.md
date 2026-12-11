@@ -41,7 +41,7 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in six points and is not published:
+The `main` branch differs from 1.0.4 in seven points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
@@ -103,6 +103,19 @@ The `main` branch differs from 1.0.4 in six points and is not published:
   needs to read the vertex through that partner, is refused with the key
   `conjugate-vertex`, which names the vertex, instead of an untyped internal
   error ([Refusals and errors](../reference/refusals-and-errors.md)).
+- **Yukawa masses on three restriction cards of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** The `ckm` cards of both models and the `no_widths`
+  card of `loop_qcd_qed_sm` now set the top and bottom Yukawa masses to the
+  pole masses, as every other card does; the published cards have a top
+  Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. The
+  models'
+  electroweak counterterms are written with the pole masses, and their
+  Feynman-gauge Goldstone couplings need $$y_f = \sqrt{2}\, m_f / v$$, so
+  with the published values the Born of an electroweak request was gauge
+  dependent and its UV poles did not cancel
+  ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
+  Values change on these three cards wherever a top or bottom Yukawa
+  coupling enters.
 
 ## 1.0.4
 

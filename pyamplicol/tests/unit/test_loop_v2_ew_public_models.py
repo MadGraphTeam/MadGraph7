@@ -19,7 +19,9 @@
   tests/unit/loop_goldstone_ct_fix.py): each quark-quark-scalar vertex's QCD
   counterterms are its tree coupling times the Yukawa counterterms, and each
   q q' G+ vertex's electroweak UV counterterm is its G- partner's hermitian
-  conjugate (tests/unit/loop_yukawa_counterterms.py).
+  conjugate (tests/unit/loop_yukawa_counterterms.py). Every restriction card
+  sets each Yukawa mass to its pole mass
+  (loop-qcd-qed-sm-yukawa-pole-masses-v1, tests/unit/loop_yukawa_card_fix.py).
 * Their ``[loop.model]`` declarations are shipped profiles keyed by the
   declarations digest after the repair (one digest for the shipped copy and
   one for the reference copy, each the same over every restriction),
@@ -206,8 +208,9 @@ def test_shipped_qcd_qed_model_is_the_reference_and_selected_by_name(
     issue-1 model patch; loop_qcd_qed_sm_Gmu: its Python-3 conversion, whose
     restriction cards are the download's but the patched with_b_mass), but
     the literals the TeX-name repair respells, the two value strings of the
-    CKM21 fix and the quark-Goldstone counterterm fixes of CT_couplings.py
-    and CT_vertices.py, and a bare name selects the shipped model."""
+    CKM21 fix, the quark-Goldstone counterterm fixes of CT_couplings.py
+    and CT_vertices.py and the Yukawa masses of the cards that set them apart
+    from the pole masses, and a bare name selects the shipped model."""
 
     import tomllib
 
@@ -215,6 +218,7 @@ def test_shipped_qcd_qed_model_is_the_reference_and_selected_by_name(
     from pyamplicol.api.requests import ModelSource
     from pyamplicol.config import resolve_config
     from tests.unit.loop_goldstone_ct_fix import QCD_QED_FIX, goldstone_ct_fix
+    from tests.unit.loop_yukawa_card_fix import YUKAWA_FIX, yukawa_card_fix
 
     reference = Path(request.getfixturevalue(EW_MODELS[name]))
     shipped = _shipped(name)
@@ -242,6 +246,11 @@ def test_shipped_qcd_qed_model_is_the_reference_and_selected_by_name(
         if transformation == QCD_QED_FIX:
             # The quark-Goldstone counterterm fixes (loop_goldstone_ct_fix.py).
             theirs = goldstone_ct_fix(name, file, theirs)
+        if transformation == YUKAWA_FIX:
+            # Yukawa masses equal to the pole masses (loop_yukawa_card_fix.py).
+            changed = yukawa_card_fix(name, file, theirs)
+            assert changed != theirs, file
+            theirs = changed
         if transformation in ("ufo-texname-escape-v1", CKM21_FIX):
             # Only literals respelled, to the same values (ux-clean).
             assert ours != theirs, file
@@ -371,6 +380,46 @@ def test_shipped_goldstone_ew_counterterms_are_hermitian_partners(name):
 
 
 # ---------------------------------------------------------------- profiles
+
+
+def _card_blocks(card: Path) -> dict[str, dict[int, float]]:
+    """The MASS and YUKAWA blocks of a restriction card, by PDG code."""
+
+    blocks: dict[str, dict[int, float]] = {}
+    current = None
+    for line in card.read_text(encoding="utf-8").splitlines():
+        fields = line.split("#", 1)[0].split()
+        if not fields:
+            continue
+        if fields[0].upper() in ("BLOCK", "DECAY"):
+            current = fields[1].upper() if fields[0].upper() == "BLOCK" else None
+        elif current in ("MASS", "YUKAWA") and len(fields) >= 2:
+            blocks.setdefault(current, {})[int(fields[0])] = float(fields[1])
+    return blocks
+
+
+@pytest.mark.loop_fast
+@pytest.mark.parametrize("name", sorted(EW_MODELS))
+def test_shipped_cards_set_every_yukawa_mass_to_its_pole_mass(name):
+    """On every restriction card of the shipped QCD+QED models each Yukawa
+    mass equals the pole mass of its fermion: the models' electroweak
+    counterterms are written with the pole masses, and in 't Hooft-Feynman
+    gauge the Goldstone couplings need y = sqrt(2) m / v. The reference
+    copies' ckm cards (and loop_qcd_qed_sm's no_widths) had ymt = 164.5 and
+    ymb = 4.2 from MG5_aMC's tree sm cards (fixed:
+    loop-qcd-qed-sm-yukawa-pole-masses-v1)."""
+
+    cards = sorted(_shipped(name).glob("restrict_*.dat"))
+    assert cards
+    for card in cards:
+        blocks = _card_blocks(card)
+        masses, yukawas = blocks.get("MASS", {}), blocks["YUKAWA"]
+        assert set(yukawas) <= set(masses), card.name
+        assert {
+            pdg: (value, masses[pdg])
+            for pdg, value in yukawas.items()
+            if value != masses[pdg]
+        } == {}, card.name
 
 
 @pytest.mark.loop_fast

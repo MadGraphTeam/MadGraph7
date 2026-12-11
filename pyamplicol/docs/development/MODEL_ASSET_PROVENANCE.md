@@ -18,7 +18,7 @@ used.
 | Scalar UFO | Model by Valentin Hirschi, generated with FeynRules 1.7.69 and distributed through GammaLoop | 0BSD for original model material; preserve generated UFO helper attribution | Extracted with deterministic static defaults |
 | Scalar-gravity UFO | Model by Valentin Hirschi, generated with FeynRules 1.7.69 and distributed through GammaLoop | 0BSD for original model material; preserve generated UFO helper attribution | Extracted with deterministic static defaults |
 | loop_sm | MadGraph5_aMC@NLO 3.7.0 | MadGraph5_aMC@NLO license | Every UFO module and restriction card byte for byte, but the seven `R2_GGGpGm` couplings of `CT_couplings.py` corrected by a factor 1/4 and the QCD counterterms of the c~ d G+ and t~ d G+ vertices added (`CT_couplings.py`, `CT_vertices.py`) |
-| loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu | UFOmodeldb commit `6ca4b120` (QCD+QED loop models by H.-S. Shao) | MadGraph5_aMC@NLO license | With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; `CKM21` for `CKM11` in the parameters `AxialGpUx2D1` and `AxialGmDx1U2` of `parameters.py`; the quark-Goldstone counterterm fixes of `CT_couplings.py` and `CT_vertices.py` |
+| loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu | UFOmodeldb commit `6ca4b120` (QCD+QED loop models by H.-S. Shao) | MadGraph5_aMC@NLO license | With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; `CKM21` for `CKM11` in the parameters `AxialGpUx2D1` and `AxialGmDx1U2` of `parameters.py`; the quark-Goldstone counterterm fixes of `CT_couplings.py` and `CT_vertices.py`; Yukawa masses equal to the pole masses on the `ckm` cards and loop_qcd_qed_sm's `no_widths` card |
 | Serialized JSON | Deterministic `ufo-model-loader` serialization of the corresponding UFO | Same terms and provenance as source UFO; loader is MIT | Regenerated and manifest-covered |
 
 The SM UFO contains `build_restrict.py` from MadGraph5_aMC@NLO, and the loop
@@ -211,6 +211,22 @@ fix and 0.0921 after it, equal to its CP conjugate `d b~ > t t~`; and gives
 The shipped declaration (`loops.shipped_profiles`) accepts the corrected
 copies, the copies with the CKM21 correction alone and the copies the patch
 gives.
+
+Three restriction cards set a Yukawa mass apart from its pole mass in every
+upstream copy (UFOmodeldb, the patch, MG5_aMC's test copy): the `ckm` card of
+loop_qcd_qed_sm (ymt = 164.5 for MT = 173, ymb = 4.2 for MB = 4.7), its
+`no_widths` card (ymt = 164.5 for MT = 174.3) and the `ckm` card of
+loop_qcd_qed_sm_Gmu (ymb = 4.2 for MB = 4.7). The values are those of
+MG5_aMC's tree `sm` `restrict_no_widths.dat`. The models' electroweak
+counterterms are written with MT and MB (the on-shell Yukawa
+renormalisation), and the Feynman-gauge Goldstone couplings need
+y = sqrt(2) m / v, so an electroweak request needs ym = m: with the card
+values the Feynman-gauge Born of `d b~ > t t~` on `ckm` was 0.83 times the
+unitary-gauge one, and `e+ e- > t t~` [QED] on `no_widths` kept a UV pole
+residual of 9.2e-4 of the Born. The shipped cards set ym = m
+(transformation `loop-qcd-qed-sm-yukawa-pole-masses-v1`), as every other
+card of both models does. Declarations, profiles and certificates do not
+depend on the card values and are unchanged.
 
 The complex-mass-scheme refusal with a massive b
 (`cms-five-flavour-massive-b`) rests on the models' author's statement

@@ -21,6 +21,7 @@ RELATIVE_TRANSFORMATIONS = frozenset(
         "loop-qcd-qed-sm-ckm21-goldstone-axial-v1",
         "loop-sm-goldstone-counterterms-v1",
         "loop-qcd-qed-sm-goldstone-counterterms-v1",
+        "loop-qcd-qed-sm-yukawa-pole-masses-v1",
     }
 )
 
@@ -285,8 +286,9 @@ def test_provenance_covers_every_source_asset_and_license() -> None:
     # CT_vertices.py the c~ d G+ / t~ d G+ counterterms. (The CKM21 fix of the
     # two QCD+QED parameters.py and the quark-Goldstone counterterm fixes of
     # their CT_couplings.py and CT_vertices.py change no count: all were
-    # already modified.)
-    assert sum(entry["upstream_exact_blob_match"] for entry in records) == 75
+    # already modified.) The Yukawa-mass fix changes three restriction cards
+    # (loop_qcd_qed_sm ckm and no_widths, loop_qcd_qed_sm_Gmu ckm).
+    assert sum(entry["upstream_exact_blob_match"] for entry in records) == 72
 
     record_paths = set()
     for entry in records:
@@ -302,7 +304,8 @@ def test_provenance_covers_every_source_asset_and_license() -> None:
         # The transformations applied on top of the record's
         # base_transformation_id (loop-qcd-qed-sm-ckm21-goldstone-axial-v1:
         # ufo-texname-escape-v1, then the CKM21 fix; the two
-        # *-goldstone-counterterms-v1: their edits).
+        # *-goldstone-counterterms-v1 and loop-qcd-qed-sm-yukawa-pole-masses-v1:
+        # their edits).
         base = entry.get("base_transformation_id")
         assert (base is not None) == (
             entry["transformation_id"] in RELATIVE_TRANSFORMATIONS

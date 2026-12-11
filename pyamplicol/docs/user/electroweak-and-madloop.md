@@ -20,7 +20,7 @@ Electroweak (`QED`) and joint (`QCD`, `QED`) corrections run on them with no
 recipes for MadLoop runs and the limits of the models; the MadLoop syntax in
 general is on [One-loop matrix elements](one-loop.md#madloop-process-syntax).
 What the patch changes is recorded in
-[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with two
+[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with three
 more corrections of the shipped copies:
 
 - **Charm-down Goldstone parameters.** The two axial charm-down Goldstone
@@ -41,9 +41,19 @@ more corrections of the shipped copies:
   joint requests (`["QED"]`, `["QCD", "QED"]`). On `ckm`, with
   `["QCD", "QED"]`, the finite part of the squared order `QCD^2, QED^4`
   changes by about 20 % for `d b~ > t t~` and by 0.7 % for `u~ b > w- h`;
-  with `["QED"]`, that of `QED^6` drops by about half for `b d~ > t t~`. After the fix MadLoop gives `d~ b > t~ t` and
-  `u~ b > w- h` the QCD poles of their CP conjugates, and pyAmpliCol serves
-  each of these processes in every order of its legs.
+  with `["QED"]`, that of `QED^6` drops by about half for `b d~ > t t~`
+  (all three on the published cards' Yukawa masses). After the fix MadLoop
+  gives `d~ b > t~ t` and `u~ b > w- h` the QCD poles of their CP
+  conjugates, and pyAmpliCol serves each of these processes in every order
+  of its legs.
+- **Yukawa masses on the cards.** The `ckm` cards of both models and the
+  `no_widths` card of `loop_qcd_qed_sm` set the top and bottom Yukawa masses
+  to the pole masses ($$m_t$$, $$m_b$$), as every other card does
+  ([Yukawa masses](#limits-and-refusals)); the published cards have a top
+  Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. Values
+  change on these three cards wherever a top or bottom Yukawa coupling
+  enters: processes with a Higgs or Goldstone boson coupled to these quarks,
+  and most electroweak corrections, whose loops contain such couplings.
 
 ## A first request
 
@@ -192,6 +202,15 @@ $$
 $$
 
 as in MadLoop. Fix `MTA` and `ymtau` to zero to remove it.
+
+**Yukawa masses.** The electroweak counterterms of both models are written
+with the pole masses, and in 't Hooft-Feynman gauge the Goldstone couplings
+need the Yukawa coupling $$y_f = \sqrt{2}\, m_f / v$$. An electroweak
+correction therefore needs each Yukawa mass equal to its pole mass: every
+shipped restriction card sets them equal. When you change a mass at run
+time, change its Yukawa mass with it (`MT` with `ymt`, `MB` with `ymb`).
+Otherwise the Born of an electroweak request is gauge dependent and its UV
+poles do not cancel, as in MadLoop.
 
 **Complex-mass scheme with a massive b quark.** The models' author states that
 their electroweak counterterms are not valid with a massive b quark in the
