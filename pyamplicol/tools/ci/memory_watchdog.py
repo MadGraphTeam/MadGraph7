@@ -20,8 +20,8 @@ has refused for longer than ``--refused-footprint-seconds``. A zombie holds no
 memory and is not counted as refusing. The guarded command's own process must
 stay readable, or the sample fails. When ``ps`` is unavailable, the watchdog's
 libproc snapshot keeps such a process in the tree with an unknown resident
-size; a sample whose tree holds a process of unknown size whose footprint is
-refused too fails.
+size; a sample under the limit whose tree holds a process of unknown size
+whose footprint is refused too fails.
 """
 
 from __future__ import annotations
@@ -262,6 +262,13 @@ def _nonnegative_finite(value: str) -> float:
     parsed = float(value)
     if not math.isfinite(parsed) or parsed < 0:
         raise argparse.ArgumentTypeError("must be a non-negative finite number")
+    return parsed
+
+
+def _nonnegative_finite_mib(value: str) -> float:
+    parsed = _nonnegative_finite(value)
+    if not math.isfinite(parsed * MIB):
+        raise argparse.ArgumentTypeError("is too large")
     return parsed
 
 
@@ -667,7 +674,7 @@ def _darwin_libproc_snapshot(
     PROC_PIDPATHINFO). By default such a process is left out. With
     ``keep_unreadable`` it keeps its record, with its parent and group, so it
     and its descendants stay in the guarded tree; its resident size is unknown
-    (``rss_unknown``) and the sampler must bound it otherwise.
+    (``rss_unknown``) and the watchdog must bound it otherwise.
     """
 
     if library is None:
@@ -828,7 +835,6 @@ class ProcessTreeSampler:
         members = tuple(records[pid] for pid in sorted(selected))
         physical_footprint: int | None = None
         footprint_refused: tuple[tuple[int, str | None], ...] = ()
-        refused_pids: set[int] = set()
         if physical_footprint_probe is not None:
             try:
                 footprints = physical_footprint_probe(
@@ -843,7 +849,6 @@ class ProcessTreeSampler:
                         f" {os.strerror(root_errno)} (guarded command)"
                     ) from denied
                 footprints = denied.footprints
-                refused_pids = set(denied.refused)
                 footprint_refused = tuple(
                     (pid, denied.names.get(pid)) for pid in sorted(denied.refused)
                 )
@@ -853,21 +858,9 @@ class ProcessTreeSampler:
                 footprints.get(member.pid, member.rss_bytes)
                 for member in members
             )
-        # A member of unknown resident size (libproc snapshot) needs its
-        # footprint; one that exited since holds no memory any more. Without
-        # a probe (the termination path, or the RSS metric off macOS) the
-        # sample only lists members.
-        unbounded = [
-            member.pid
-            for member in members
-            if member.rss_unknown and member.pid in refused_pids
-        ]
-        if unbounded:
-            raise FootprintUnbounded(
-                "neither resident size nor physical footprint is readable for"
-                f" pid {','.join(map(str, unbounded))} in the guarded tree",
-                unbounded,
-            )
+        # A member of unknown resident size (libproc snapshot) counts 0 here,
+        # so the sample is a lower bound; ``run_guarded`` fails it under the
+        # limit when that member's footprint is refused too.
         return MemorySample(
             rss_bytes=sum(record.rss_bytes for record in members),
             members=members,
@@ -919,6 +912,17 @@ def _refused_footprint_problem(
         refused_since.setdefault(pid, now)
     if not refused:
         return None
+    unknown = [
+        member.pid
+        for member in sample.members
+        if member.rss_unknown and member.pid in refused
+    ]
+    if unknown:
+        return FootprintUnbounded(
+            "neither resident size nor physical footprint is readable for"
+            f" pid {','.join(map(str, unknown))} in the guarded tree",
+            unknown,
+        )
     labels = ",".join(f"{pid}({name or '?'})" for pid, name in refused.items())
     refused_rss = sum(
         member.rss_bytes for member in sample.members if member.pid in refused
@@ -1604,7 +1608,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--refused-footprint-rss-max-mib",
-        type=_nonnegative_finite,
+        type=_nonnegative_finite_mib,
         default=DEFAULT_REFUSED_FOOTPRINT_RSS_MAX_BYTES / MIB,
         help=(
             "ceiling in MiB on the resident memory that processes refusing"

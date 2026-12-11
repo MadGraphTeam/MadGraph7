@@ -1695,6 +1695,8 @@ def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
         ("fallback-metric", "resident-size fallback record is inconsistent"),
         ("fallback-count", "resident-size fallback record is inconsistent"),
         ("unbounded", "resident-size fallback record is inconsistent"),
+        ("fallback-order", "resident-size fallback record is inconsistent"),
+        ("unbounded-order", "resident-size fallback record is inconsistent"),
         ("session", "command session differs"),
         ("result", "content-address the supplied paired campaign"),
     ),
@@ -1728,6 +1730,22 @@ def test_gate_rejects_readdressed_watchdog_report_tampering(
                 enforcement["probe_sample_count"] + 1
             )
             enforcement["footprint_rss_fallback_pids"] = [4243]
+        elif mutation in ("fallback-order", "unbounded-order"):
+            # Every other check holds; one pid list is out of order.
+            enforcement = payload["enforcement"]
+            enforcement["metric"] = _DARWIN_METRIC
+            enforcement["peak_physical_footprint_bytes"] = 9 * 1024**3
+            enforcement["probe_failure_count"] = 1
+            enforcement["maximum_consecutive_probe_failures"] = 1
+            enforcement["footprint_rss_fallback_samples"] = 2
+            enforcement["footprint_rss_fallback_pids"] = [4243, 4250]
+            enforcement["footprint_unbounded_pids"] = [4243, 4250]
+            key = (
+                "footprint_rss_fallback_pids"
+                if mutation == "fallback-order"
+                else "footprint_unbounded_pids"
+            )
+            enforcement[key] = [4250, 4243]
         elif mutation == "unbounded":
             # A sample failed on an unbounded refusal, yet no failure counted.
             enforcement = payload["enforcement"]

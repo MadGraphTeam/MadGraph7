@@ -1154,16 +1154,25 @@ def _exiting_snapshotter(
     return snapshotter
 
 
-def test_large_refused_helper_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_large_refused_helper_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     # 6 MiB resident is more than a quarter of the 16 MiB limit, though the
     # tree (1 + 6 MiB) is under the limit: the footprint cannot be bounded.
     child = _FakeChild()
+    report = tmp_path / "report.json"
     returncode, text = _fallback_run(
         monkeypatch,
         _exiting_snapshotter(child, 6 * watchdog.MIB),
         _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
         child,
+        report_path=report,
     )
+    payload = json.loads(report.read_text(encoding="ascii"))
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [child.pid + 1]
 
     assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
     assert child.signals
@@ -1382,6 +1391,8 @@ def test_refused_footprint_options_reach_run_guarded(
         ("--refused-footprint-seconds", "-1"),
         ("--refused-footprint-rss-max-mib", "-1"),
         ("--refused-footprint-seconds", "nan"),
+        # Finite, but its byte count is not.
+        ("--refused-footprint-rss-max-mib", "1e303"),
     ):
         with pytest.raises(SystemExit) as invalid:
             watchdog.main((*bad, "--", "true"))
@@ -1468,10 +1479,19 @@ def test_libproc_snapshot_keeps_another_users_process_in_the_tree() -> None:
         _FakeLibproc({100: watchdog.MIB, 102: 5 * watchdog.MIB}, refused={101}),
         pid_exists=lambda _pid: True,
     )
-    with pytest.raises(watchdog.FootprintUnbounded, match="pid 101 in the guarded"):
-        watchdog.ProcessTreeSampler(100, 100).sample(
-            records, physical_footprint_probe=probe
-        )
+    sample = watchdog.ProcessTreeSampler(100, 100).sample(
+        records, physical_footprint_probe=probe
+    )
+    # A lower bound: 101 counts 0 ...
+    assert sample.physical_footprint_bytes == 6 * watchdog.MIB
+    assert sample.footprint_refused == ((101, None),)
+    # ... which may not stand in under the limit.
+    problem = watchdog._refused_footprint_problem(
+        sample, {}, 0.0, rss_cap_bytes=watchdog.GIB, max_seconds=30.0
+    )
+    assert isinstance(problem, watchdog.FootprintUnbounded)
+    assert "pid 101 in the guarded tree" in str(problem)
+    assert problem.pids == (101,)
     # Termination samples without a probe: both stay members to be signalled.
     members = watchdog.ProcessTreeSampler(100, 100).sample(records).members
     assert [member.pid for member in members] == [100, 101, 102]
@@ -1749,6 +1769,103 @@ def test_refused_zombie_is_not_counted_as_refusing(
     assert returncode == 0
     assert "physical footprint refused" not in text
     assert "memory probe failed" not in text
+
+
+def test_darwin_ps_fallback_keeps_another_users_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The watchdog's own fallback, when ``ps`` fails, asks the libproc
+    # snapshot to keep another user's process.
+    library = _FakeSnapshotLibproc(
+        {
+            1: (0, 1, watchdog.MIB),
+            100: (1, 100, 3 * watchdog.MIB),
+            101: (100, 101, 9 * watchdog.MIB),
+            102: (101, 101, 5 * watchdog.MIB),
+        },
+        other_user={1, 101},
+    )
+
+    def no_ps() -> dict[int, watchdog.ProcessInfo]:
+        raise watchdog.ProbeError("synthetic ps failure")
+
+    monkeypatch.setattr(watchdog, "_ps_snapshot", no_ps)
+    monkeypatch.setattr(watchdog.ctypes, "CDLL", lambda *_args, **_kwargs: library)
+
+    records = watchdog.process_snapshot("Darwin")
+
+    assert records[101].rss_unknown
+    assert records[102].ppid == 101
+
+
+def _unknown_size_child_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, root_footprint: int
+) -> tuple[int, str, dict[str, object]]:
+    # Another user's child of unknown size (libproc snapshot) refuses its
+    # footprint; the command's own footprint is readable.
+    child = _FakeChild()
+    unknown = child.pid + 1
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        return {
+            child.pid: watchdog.ProcessInfo(child.pid, 1, child.pid, watchdog.MIB),
+            unknown: watchdog.ProcessInfo(
+                unknown, child.pid, unknown, 0, rss_unknown=True
+            ),
+        }
+
+    report = tmp_path / "report.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        snapshotter,
+        _FakeLibproc({child.pid: root_footprint}, refused={unknown}),
+        child,
+        report_path=report,
+    )
+    return returncode, text, json.loads(report.read_text(encoding="ascii"))
+
+
+def test_unknown_size_refuser_fails_samples_under_the_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    returncode, text, payload = _unknown_size_child_run(
+        monkeypatch, tmp_path, 2 * watchdog.MIB
+    )
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert "neither resident size nor physical footprint is readable" in text
+    assert payload["execution"]["outcome"] == "memory-probe-failed"
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [43301]
+
+
+def test_unknown_size_refuser_does_not_hide_a_tree_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The readable part alone (20 MiB) is over the 16 MiB limit.
+    returncode, text, payload = _unknown_size_child_run(
+        monkeypatch, tmp_path, 20 * watchdog.MIB
+    )
+
+    assert returncode == watchdog.MEMORY_LIMIT_EXIT_CODE
+    assert "memory limit exceeded" in text
+    assert "memory probe failed" not in text
+    assert payload["execution"]["outcome"] == "memory-limit-exceeded"
+
+
+def test_refused_pid_gone_between_kill_and_pidinfo_counts_as_exited() -> None:
+    gone = 104
+    library = _FakeLibproc({100: watchdog.MIB}, refused={gone})
+    library.proc_pidinfo = _FakeShortInfo({})  # not found even as a zombie
+    answers = iter((True, False))  # kill() finds it, then no longer does
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: next(answers)
+    )
+
+    assert probe((100, gone)) == {100: watchdog.MIB}
+    assert (gone, 13, 1) in library.proc_pidinfo.calls
 
 
 def test_name_cache_keeps_only_the_refusers_of_a_call_that_raised() -> None:
