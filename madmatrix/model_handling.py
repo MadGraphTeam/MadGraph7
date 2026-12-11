@@ -111,6 +111,92 @@ def custom_propagator_parameters(ufo_model):
     return result
 
 
+_amplitude_definition = re.compile(r'\n  (\w+_0)\(([^)]*)\)\n  \{\n(.*?)\n  \}\n', re.S)
+
+
+def by_value_amplitude(name, params, body):
+    """Declaration and definitions (by-value __noinline__ core, inlined wrapper
+    with the original signature) that call the amplitude routine renamed
+    <name>_inl, or None when an argument cannot be passed by value."""
+    params = [' '.join(p.split()) for p in params.split(',')]
+    if params[-1] != 'fptype_amp allvertexes[]':
+        return None
+    core_params, core_args, core_locals, inl_args = [], [], [], []
+    for param in params[:-1]:
+        if m := re.fullmatch(r'const ALOHAOBJ ?& ?(\w+)', param):
+            wf = m.group(1)
+            core_params.append('ALOHAVAL_W %sw' % wf)
+            core_args.append('alohaval_w<W_ACCESS>( %s )' % wf)
+            pvec, flv = 'nullptr', '-1'
+            if '%s.pvec' % wf in body:
+                core_params.append('const ALOHAVAL_P %sp' % wf)
+                core_args.append('alohaval_p( %s )' % wf)
+                core_locals.append('fptype_momenta_sv %(wf)spv[ALOHAOBJ::np4] = { %(wf)sp.p[0], %(wf)sp.p[1], %(wf)sp.p[2], %(wf)sp.p[3] };' % {'wf': wf})
+                pvec = '%spv' % wf
+            if '%s.flv_index' % wf in body:
+                core_params.append('const int %sf' % wf)
+                core_args.append('%s.flv_index' % wf)
+                flv = '%sf' % wf
+            core_locals.append('const ALOHAOBJ %s( %s, %sw.w, %s );' % (wf, pvec, wf, flv))
+            inl_args.append(wf)
+        elif m := re.fullmatch(r'const fptype (allCOUP\d*)\[\]', param):
+            coup = m.group(1)
+            core_params.append('const cxtype_sv %sv' % coup)
+            core_args.append('C_ACCESS::kernelAccessConst( %s )' % coup)
+            core_locals.append('const fptype %(c)s[2] = { cxreal( %(c)sv ), cximag( %(c)sv ) };' % {'c': coup})
+            inl_args.append(coup)
+        elif m := re.fullmatch(r'const (?:fptype|fptype_sv|cxtype_sv) (\w+)', param):
+            core_params.append(param)
+            core_args.append(m.group(1))
+            inl_args.append(m.group(1))
+        else:
+            return None
+    signature = '\n  template<class W_ACCESS, class A_ACCESS, class C_ACCESS>\n  __device__%s void\n  %s( %s )' % ('%s', name, ', '.join(params))
+    declaration = signature % ' INLINE' + ' ALWAYS_INLINE;\n'
+    definitions = '''
+#ifdef MADMATRIX_AMPS_OUT_OF_LINE
+  template<class W_ACCESS, class A_ACCESS>
+  __device__ __noinline__ cxtype_amp_sv
+  %(name)s_byval( %(core_params)s )
+  {
+    %(core_locals)s
+    cxtype_amp_sv amp;
+    %(name)s_inl<W_ACCESS, A_ACCESS, ALOHAVAL_COUPLING>( %(inl_args)s, reinterpret_cast<fptype_amp*>( &amp ) );
+    return amp;
+  }
+#endif
+%(signature)s
+  {
+#ifdef MADMATRIX_AMPS_OUT_OF_LINE
+    *A_ACCESS::kernelAccess( allvertexes ) = %(name)s_byval<W_ACCESS, A_ACCESS>( %(core_args)s );
+#else
+    %(name)s_inl<W_ACCESS, A_ACCESS, C_ACCESS>( %(inl_args)s, allvertexes );
+#endif
+  }
+''' % {'name': name, 'signature': signature % '',
+       'core_params': ', '.join(core_params), 'core_args': ', '.join(core_args),
+       'core_locals': '\n    '.join(core_locals), 'inl_args': ', '.join(inl_args)}
+    return declaration, definitions
+
+
+def out_of_line_amplitudes(h_text, cc_text):
+    """Rename each amplitude routine X_0 to X_0_inl and add an X_0 that calls it
+    out of line by value under MADMATRIX_AMPS_OUT_OF_LINE (see ALOHAVAL_W and
+    madmatrix.mk), inline otherwise, so call sites are unchanged."""
+    added_h, added_cc = [], []
+    for match in list(_amplitude_definition.finditer(cc_text)):
+        name = match.group(1)
+        routine = by_value_amplitude(name, match.group(2), match.group(3))
+        if routine is None:
+            continue
+        h_text, n_h = re.subn(r'\n  %s\(' % name, '\n  %s_inl(' % name, h_text)
+        cc_text, n_cc = re.subn(r'\n  %s\(' % name, '\n  %s_inl(' % name, cc_text)
+        assert n_h == 1 and n_cc == 1, (name, n_h, n_cc)
+        added_h.append(routine[0])
+        added_cc.append(routine[1])
+    return h_text + ''.join(added_h), cc_text + ''.join(added_cc)
+
+
 # AV - define a custom ALOHAWriter
 # (NB: enable this via MadMatrixUFOModelConverter.aloha_writer)
 class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
@@ -166,6 +252,12 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         self.momentum_size = 0 # for ALOHAOBJ implementation the momentum is separated from the wavefunctions
 
     propagator_parameters = {}
+
+    def write(self, **opt):
+        return out_of_line_amplitudes(*super().write(**opt))
+
+    def write_combined(self, lor_names, mode='', offshell=None, **opt):
+        return out_of_line_amplitudes(*super().write_combined(lor_names, mode=mode, offshell=offshell, **opt))
 
     def define_argument_list(self, couplings=None):
         args = super().define_argument_list(couplings)
