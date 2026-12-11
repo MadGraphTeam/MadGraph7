@@ -90,8 +90,9 @@ def _under(root: Path | None, *relative: str | Path) -> tuple[Path, ...]:
 
 # The QCD+QED loop UFOs as UFOmodeldb ships them (the ground truth, user
 # 2026-10-30) with the user's model patch of UFOmodeldb issue 1 (user rule
-# 2026-10-30 ~12:45; README.txt there; = the shipped copies). The unpatched
-# copies are in ufodb-6ca4b120/, MG5_aMC's online-database ones one level up.
+# 2026-10-30 ~12:45; README.txt there; = the shipped copies but for their
+# CKM21 fix, loop-qcd-qed-sm-ckm21-goldstone-axial-v1). The unpatched copies
+# are in ufodb-6ca4b120/, MG5_aMC's online-database ones one level up.
 _UFODB = "reference/models/ufodb-6ca4b120-patched"
 # fixture name -> (overriding environment variables, default candidates)
 _EXTERNAL_INPUTS: dict[str, tuple[tuple[str, ...], tuple[Path, ...]]] = {

@@ -123764,7 +123764,7 @@
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "native_build_inputs_sha256": "068b295a3c22c6d97656451c316a9ef894d16613da02cebfecb8be9a3070cb48",
     "pyamplicol": "1.0.4",
-    "sources_sha256": "614def828752151e6c1409ffab6197853e3be92789683f1d079a08050cce9018",
+    "sources_sha256": "a63af3ed4fd5d77786d27e20355e59a1a3721c57f6ec55e194761e487c825fe5",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
@@ -136441,6 +136441,346 @@
           "id": 102,
           "name": "V_UV_1121",
           "ufo_type": "CTVertex"
+        },
+        {
+          "fields": {
+            "color": [
+              "Identity(1,2)"
+            ],
+            "couplings": {
+              "entries": [
+                [
+                  {
+                    "items": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "kind": "tuple"
+                  },
+                  {
+                    "collection": "couplings",
+                    "id": 266,
+                    "kind": "reference",
+                    "name": "GC_R2_1016"
+                  }
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "loop_particles": [
+              [
+                [
+                  {
+                    "collection": "particles",
+                    "id": 12,
+                    "kind": "reference",
+                    "name": "G"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 6,
+                    "kind": "reference",
+                    "name": "c"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 0,
+                    "kind": "reference",
+                    "name": "d"
+                  }
+                ]
+              ]
+            ],
+            "lorentz": [
+              {
+                "collection": "lorentz_structures",
+                "id": 36,
+                "kind": "reference",
+                "name": "FFS3"
+              }
+            ],
+            "name": "V_R2_1082",
+            "particles": [
+              {
+                "collection": "particles",
+                "id": 7,
+                "kind": "reference",
+                "name": "c~"
+              },
+              {
+                "collection": "particles",
+                "id": 0,
+                "kind": "reference",
+                "name": "d"
+              },
+              {
+                "collection": "particles",
+                "id": 33,
+                "kind": "reference",
+                "name": "G+"
+              }
+            ],
+            "type": "R2"
+          },
+          "id": 103,
+          "name": "V_R2_1082",
+          "ufo_type": "CTVertex"
+        },
+        {
+          "fields": {
+            "color": [
+              "Identity(1,2)"
+            ],
+            "couplings": {
+              "entries": [
+                [
+                  {
+                    "items": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "kind": "tuple"
+                  },
+                  {
+                    "collection": "couplings",
+                    "id": 267,
+                    "kind": "reference",
+                    "name": "GC_R2_1017"
+                  }
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "loop_particles": [
+              [
+                [
+                  {
+                    "collection": "particles",
+                    "id": 12,
+                    "kind": "reference",
+                    "name": "G"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 10,
+                    "kind": "reference",
+                    "name": "t"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 0,
+                    "kind": "reference",
+                    "name": "d"
+                  }
+                ]
+              ]
+            ],
+            "lorentz": [
+              {
+                "collection": "lorentz_structures",
+                "id": 36,
+                "kind": "reference",
+                "name": "FFS3"
+              }
+            ],
+            "name": "V_R2_1083",
+            "particles": [
+              {
+                "collection": "particles",
+                "id": 11,
+                "kind": "reference",
+                "name": "t~"
+              },
+              {
+                "collection": "particles",
+                "id": 0,
+                "kind": "reference",
+                "name": "d"
+              },
+              {
+                "collection": "particles",
+                "id": 33,
+                "kind": "reference",
+                "name": "G+"
+              }
+            ],
+            "type": "R2"
+          },
+          "id": 104,
+          "name": "V_R2_1083",
+          "ufo_type": "CTVertex"
+        },
+        {
+          "fields": {
+            "color": [
+              "Identity(1,2)"
+            ],
+            "couplings": {
+              "entries": [
+                [
+                  {
+                    "items": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "kind": "tuple"
+                  },
+                  {
+                    "collection": "couplings",
+                    "id": 268,
+                    "kind": "reference",
+                    "name": "GC_UV_1016"
+                  }
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "loop_particles": [
+              [
+                [
+                  {
+                    "collection": "particles",
+                    "id": 12,
+                    "kind": "reference",
+                    "name": "G"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 6,
+                    "kind": "reference",
+                    "name": "c"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 0,
+                    "kind": "reference",
+                    "name": "d"
+                  }
+                ]
+              ]
+            ],
+            "lorentz": [
+              {
+                "collection": "lorentz_structures",
+                "id": 36,
+                "kind": "reference",
+                "name": "FFS3"
+              }
+            ],
+            "name": "V_UV_1082",
+            "particles": [
+              {
+                "collection": "particles",
+                "id": 7,
+                "kind": "reference",
+                "name": "c~"
+              },
+              {
+                "collection": "particles",
+                "id": 0,
+                "kind": "reference",
+                "name": "d"
+              },
+              {
+                "collection": "particles",
+                "id": 33,
+                "kind": "reference",
+                "name": "G+"
+              }
+            ],
+            "type": "UV"
+          },
+          "id": 105,
+          "name": "V_UV_1082",
+          "ufo_type": "CTVertex"
+        },
+        {
+          "fields": {
+            "color": [
+              "Identity(1,2)"
+            ],
+            "couplings": {
+              "entries": [
+                [
+                  {
+                    "items": [
+                      0,
+                      0,
+                      0
+                    ],
+                    "kind": "tuple"
+                  },
+                  {
+                    "collection": "couplings",
+                    "id": 269,
+                    "kind": "reference",
+                    "name": "GC_UV_1017"
+                  }
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "loop_particles": [
+              [
+                [
+                  {
+                    "collection": "particles",
+                    "id": 12,
+                    "kind": "reference",
+                    "name": "G"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 10,
+                    "kind": "reference",
+                    "name": "t"
+                  },
+                  {
+                    "collection": "particles",
+                    "id": 0,
+                    "kind": "reference",
+                    "name": "d"
+                  }
+                ]
+              ]
+            ],
+            "lorentz": [
+              {
+                "collection": "lorentz_structures",
+                "id": 36,
+                "kind": "reference",
+                "name": "FFS3"
+              }
+            ],
+            "name": "V_UV_1083",
+            "particles": [
+              {
+                "collection": "particles",
+                "id": 11,
+                "kind": "reference",
+                "name": "t~"
+              },
+              {
+                "collection": "particles",
+                "id": 0,
+                "kind": "reference",
+                "name": "d"
+              },
+              {
+                "collection": "particles",
+                "id": 33,
+                "kind": "reference",
+                "name": "G+"
+              }
+            ],
+            "type": "UV"
+          },
+          "id": 106,
+          "name": "V_UV_1083",
+          "ufo_type": "CTVertex"
         }
       ],
       "coupling_orders": [
@@ -142955,11 +143295,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_ubGp*Vector_ubGm-Axial_ubGp*Axial_ubGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -142987,11 +143327,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cdGp*Vector_cdGm-Axial_cdGp*Axial_cdGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143019,11 +143359,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_csGp*Vector_csGm-Axial_csGp*Axial_csGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143051,11 +143391,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_cbGp*Vector_cbGm-Axial_cbGp*Axial_cbGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143083,11 +143423,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tdGp*Vector_tdGm-Axial_tdGp*Axial_tdGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143115,11 +143455,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tsGp*Vector_tsGm-Axial_tsGp*Axial_tsGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -143147,11 +143487,11 @@
               "kind": "mapping"
             },
             "value": {
-              "expression": "complex(0,1)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)",
+              "expression": "complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)",
               "kind": "expression"
             },
             "value_source": {
-              "argument": "'complex(0,1)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)'",
+              "argument": "'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*(Vector_tbGp*Vector_tbGm-Axial_tbGp*Axial_tbGm)'",
               "exact": true,
               "file": "CT_couplings.py",
               "kind": "source-literal",
@@ -144472,6 +144812,134 @@
           },
           "id": 265,
           "name": "GC_UV_1026",
+          "ufo_type": "Coupling"
+        },
+        {
+          "fields": {
+            "name": "GC_R2_1016",
+            "order": {
+              "entries": [
+                [
+                  "QED",
+                  1
+                ],
+                [
+                  "QCD",
+                  2
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "value": {
+              "expression": "(-I2x12)*(R2MixedFactor*2.0)",
+              "kind": "expression"
+            },
+            "value_source": {
+              "argument": "'(-I2x12)*(R2MixedFactor*2.0)'",
+              "exact": true,
+              "file": "CT_couplings.py",
+              "kind": "source-literal",
+              "line": 722
+            }
+          },
+          "id": 266,
+          "name": "GC_R2_1016",
+          "ufo_type": "Coupling"
+        },
+        {
+          "fields": {
+            "name": "GC_R2_1017",
+            "order": {
+              "entries": [
+                [
+                  "QED",
+                  1
+                ],
+                [
+                  "QCD",
+                  2
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "value": {
+              "expression": "(-I2x13)*(R2MixedFactor*2.0)",
+              "kind": "expression"
+            },
+            "value_source": {
+              "argument": "'(-I2x13)*(R2MixedFactor*2.0)'",
+              "exact": true,
+              "file": "CT_couplings.py",
+              "kind": "source-literal",
+              "line": 726
+            }
+          },
+          "id": 267,
+          "name": "GC_R2_1017",
+          "ufo_type": "Coupling"
+        },
+        {
+          "fields": {
+            "name": "GC_UV_1016",
+            "order": {
+              "entries": [
+                [
+                  "QED",
+                  1
+                ],
+                [
+                  "QCD",
+                  2
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "value": {
+              "expression": "(-I2x12)*(UV_yuk_c)",
+              "kind": "expression"
+            },
+            "value_source": {
+              "argument": "'(-I2x12)*(UV_yuk_c)'",
+              "exact": true,
+              "file": "CT_couplings.py",
+              "kind": "source-literal",
+              "line": 730
+            }
+          },
+          "id": 268,
+          "name": "GC_UV_1016",
+          "ufo_type": "Coupling"
+        },
+        {
+          "fields": {
+            "name": "GC_UV_1017",
+            "order": {
+              "entries": [
+                [
+                  "QED",
+                  1
+                ],
+                [
+                  "QCD",
+                  2
+                ]
+              ],
+              "kind": "mapping"
+            },
+            "value": {
+              "expression": "(-I2x13)*(UV_yuk_t)",
+              "kind": "expression"
+            },
+            "value_source": {
+              "argument": "'(-I2x13)*(UV_yuk_t)'",
+              "exact": true,
+              "file": "CT_couplings.py",
+              "kind": "source-literal",
+              "line": 734
+            }
+          },
+          "id": 269,
+          "name": "GC_UV_1017",
           "ufo_type": "Coupling"
         }
       ],
@@ -159376,7 +159844,7 @@
   ],
   "schema_version": 9,
   "source": {
-    "digest": "868e58e58cd653fc5a81147b55c21437979c33b972099a3799470fc9acb86e27",
+    "digest": "e47186cdfdcf3f4b8a69781ba05f4d2b1e82ae81618ef798fc81d486f94a0a93",
     "kind": "ufo",
     "options": {
       "restriction": {
