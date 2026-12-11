@@ -6,7 +6,9 @@
   (``tools/loop_reference/model_compatibility.py``, the independent oracle):
   the same derived declarations, found structurally, idempotent, recorded.
 * The wheel ships MG5_aMC 3.7.0's loop_sm verbatim but for the R2_GGGpGm
-  normalisation fix (seven couplings x 1/4); ``model.source = "loop_sm"``
+  normalisation fix (seven couplings x 1/4) and the quark-Goldstone
+  counterterm fixes (tests/unit/loop_goldstone_ct_fix.py);
+  ``model.source = "loop_sm"``
   selects it, and its ``[loop.model]`` declaration is the shipped profile of
   its exact declarations (one digest for the shipped copy and one for the
   MG5_aMC directory, each the same over every restriction).
@@ -202,8 +204,8 @@ def test_unrepairable_slot_mismatch_is_the_listed_refusal(loop_sm_ufo):
 @pytest.mark.loop_fast
 def test_shipped_loop_sm_is_verbatim_and_selected_by_name(loop_sm_ufo, tmp_path):
     """The installed loop_sm is MG5_aMC 3.7.0's byte for byte but the
-    documented R2_GGGpGm fix; a bare name selects it (card, API), an existing
-    path of that name wins."""
+    documented R2_GGGpGm fix and quark-Goldstone counterterm fixes; a bare
+    name selects it (card, API), an existing path of that name wins."""
 
     from pyamplicol._internal.packaged_models import (
         packaged_ufo_model,
@@ -211,6 +213,7 @@ def test_shipped_loop_sm_is_verbatim_and_selected_by_name(loop_sm_ufo, tmp_path)
     )
     from pyamplicol.api.requests import ModelSource
     from pyamplicol.config import resolve_config
+    from tests.unit.loop_goldstone_ct_fix import goldstone_ct_fix
 
     shipped = packaged_ufo_model("loop_sm")
     assert shipped is not None and "loop_sm" in packaged_ufo_models()
@@ -230,6 +233,8 @@ def test_shipped_loop_sm_is_verbatim_and_selected_by_name(loop_sm_ufo, tmp_path)
             expected = expected.replace(
                 old, b"value = 'complex(0,1)*(1.0/4.0)*R2_GGGpGm_factor*"
             )
+        # The quark-Goldstone counterterm fixes (loop_goldstone_ct_fix.py).
+        expected = goldstone_ct_fix("loop_sm", name, expected)
         assert (shipped / name).read_bytes() == expected
     assert ModelSource.from_path("loop_sm").path == shipped
     card = tmp_path / "card.toml"
@@ -280,9 +285,15 @@ def test_shipped_profile_declares_loop_sm_by_its_declarations(loop_sm_ufo):
             assert chosen.scheme == LOOP_SM_SCHEME
             assert chosen.loop_coupling_orders == ("QCD",)
             assert chosen.uv_complete and chosen.model_r2_complete
-    # One digest per source (MG5_aMC's, the shipped fixed copy's), one profile.
+    # One digest per source (MG5_aMC's, the shipped fixed copy's), one
+    # profile; it also keeps the digest of the copy shipped before the
+    # quark-Goldstone counterterm fixes.
     assert sorted(map(len, digests.values())) == [1, 1]
-    assert set.union(*digests.values()) == set(profile.source_digests)
+    (mg5,) = digests[str(loop_sm_ufo)]
+    (fixed,) = digests[str(packaged_ufo_model("loop_sm"))]
+    assert profile.source_digests[0] == fixed
+    assert profile.source_digests[2] == mg5
+    assert len(profile.source_digests) == 3
     with pytest.raises(ValueError, match="does not cover selected corrections: QED"):
         resolve_loop_model_declaration(raw, selected_corrections=("QED",))
     other = LoopModelDeclaration(
@@ -353,6 +364,23 @@ def test_shipped_goldstone_r2_has_the_g0_normalisation():
         )
         assert expected != 0
         assert scope[f"R2_GGGpGm_{pair}"] == pytest.approx(expected, rel=1e-13)
+
+
+@pytest.mark.loop_fast
+def test_shipped_quark_scalar_vertices_have_their_qcd_counterterms():
+    """Each quark-quark-scalar vertex (H, G0, G+-) of the shipped loop_sm
+    has its QCD R2 counterterm, the tree coupling times 2 R2MixedFactor, and
+    its QCD UV counterterm, per chirality the tree component of each c, b or
+    t Yukawa times that quark's UV_yuk, in the tree vertex's particle order
+    (tests/unit/loop_yukawa_counterterms.py), at the model's own parameters
+    (a massive c quark, a non-diagonal CKM matrix). MG5_aMC 3.7.0's file
+    lacks both counterterms of c~ d G+ and t~ d G+ (fixed:
+    loop-sm-goldstone-counterterms-v1)."""
+
+    from pyamplicol._internal.packaged_models import packaged_ufo_model
+    from tests.unit.loop_yukawa_counterterms import yukawa_counterterm_defects
+
+    assert yukawa_counterterm_defects(packaged_ufo_model("loop_sm"), r2=True) == []
 
 
 @pytest.mark.loop_fast

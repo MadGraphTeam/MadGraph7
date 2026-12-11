@@ -5,7 +5,8 @@
 src/pyamplicol/assets/models/ufo/loop_sm
 [--output src/pyamplicol/models/loop_color_declarations/loop_sm.json]``
 compiles each source (MG5_aMC's directory and the shipped copy, whose
-R2_GGGpGm couplings are divided by 4 and so have another vertex digest),
+R2_GGGpGm couplings are divided by 4 and so have another vertex digest, and
+which has the R2 and UV vertices of c~ d G+ and t~ d G+ that MG5_aMC's lacks),
 computes the structural digest of each of its
 counterterm vertices and external-field factors
 (``pyamplicol.models.loop_color_declarations``) and writes one data entry per
@@ -33,8 +34,8 @@ factor from the literature, independently of how the source writes it:
   gluons (g g V, g g S, g g V V, g g S S, g g g V) carries T_F.
 
 The script refuses a source vertex or field factor the table does not
-state, and a table entry the source does not have, so the data covers each
-source exactly. The sources' entries are merged by digest: an entry of the
+state, and a table entry no source has, so the data covers each source
+exactly. The sources' entries are merged by digest: an entry of the
 same digest must carry the same data, and a vertex whose digest only a later
 source has follows the entries of the same vertex name.
 """
@@ -228,6 +229,8 @@ _GOLDSTONE = {
     "1077": ("1082",),
     "1138": ("1085",),
     "1139": ("1095",),
+    "1082": ("1016",),
+    "1083": ("1017",),
     "1084": ("1018",),
     "1085": ("1019",),
     "1086": ("1013",),
@@ -263,9 +266,11 @@ IDENTITIES = {
 }
 
 
-def _source_entries(source: Path) -> tuple[list[tuple[str, dict]], list[dict]]:
-    """One source's vertex entries (with their vertex names) and field
-    entries, in source order."""
+def _source_entries(
+    source: Path,
+) -> tuple[list[tuple[str, dict]], list[dict], set[str]]:
+    """One source's vertex entries (with their vertex names), field entries,
+    in source order, and the table vertices it has."""
 
     from pyamplicol.models.loading import compile_model_source
     from pyamplicol.models.loop_color_declarations import (
@@ -325,10 +330,6 @@ def _source_entries(source: Path) -> tuple[list[tuple[str, dict]], list[dict]]:
             continue
         by_digest[digest] = entry
         vertices.append((name, entry))
-    if set(TABLE) - seen:
-        raise SystemExit(
-            f"table vertices absent from the source: {sorted(set(TABLE) - seen)}"
-        )
     fields, seen_fields = [], set()
     for factor in field_factors(raw):
         particle = str(raw.collections["particles"][factor.key[0]]["name"])
@@ -348,7 +349,7 @@ def _source_entries(source: Path) -> tuple[list[tuple[str, dict]], list[dict]]:
     expected = {(p, g) for p, groups in FIELDS.items() for g in groups}
     if expected != seen_fields:
         raise SystemExit(f"field table mismatch: {sorted(expected ^ seen_fields)}")
-    return vertices, fields
+    return vertices, fields, seen
 
 
 def build(sources: list[Path]) -> dict:
@@ -357,8 +358,10 @@ def build(sources: list[Path]) -> dict:
     vertices: list[dict] = []
     names: list[str] = []
     fields = None
+    seen: set[str] = set()
     for source in sources:
-        source_vertices, source_fields = _source_entries(source)
+        source_vertices, source_fields, source_seen = _source_entries(source)
+        seen |= source_seen
         if fields is None:
             fields = source_fields
         elif source_fields != fields:
@@ -385,6 +388,10 @@ def build(sources: list[Path]) -> dict:
             position = same_name[-1] + 1 if same_name else len(vertices)
             vertices.insert(position, entry)
             names.insert(position, name)
+    if set(TABLE) - seen:
+        raise SystemExit(
+            f"table vertices absent from every source: {sorted(set(TABLE) - seen)}"
+        )
     return {
         "schema": DATA_SCHEMA,
         "source": (

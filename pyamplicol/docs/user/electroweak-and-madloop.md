@@ -20,13 +20,30 @@ Electroweak (`QED`) and joint (`QCD`, `QED`) corrections run on them with no
 recipes for MadLoop runs and the limits of the models; the MadLoop syntax in
 general is on [One-loop matrix elements](one-loop.md#madloop-process-syntax).
 What the patch changes is recorded in
-[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with one
-more correction of the shipped copies: the two axial charm-down Goldstone
-parameters (`AxialGpUx2D1`, `AxialGmDx1U2`) take the CKM element $$V_{cd}$$,
-not $$V_{ud}$$. They enter only the $$R_2$$ counterterms of the
-$$c\,d\,G^\pm$$ and $$g g G^- G^+$$ vertices; the tree-level couplings were
-always right. It changes no value on any of the models' restriction cards,
-which all have massless charm and down quarks.
+[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with two
+more corrections of the shipped copies:
+
+- **Charm-down Goldstone parameters.** The two axial charm-down Goldstone
+  parameters (`AxialGpUx2D1`, `AxialGmDx1U2`) take the CKM element
+  $$V_{cd}$$, not $$V_{ud}$$. They enter only the $$R_2$$ counterterms of the
+  $$c\,d\,G^\pm$$ and $$g g G^- G^+$$ vertices; the tree-level couplings
+  were always right. No value changes on any of the models' restriction
+  cards, which all have massless charm and down quarks.
+- **Quark-Goldstone counterterms.** Some counterterms of the vertices of a
+  quark pair and a charged Goldstone were missing or wrong, so that a process
+  and its CP conjugate differed. The QCD counterterms of
+  $$\bar t\, d\, G^+$$ and $$\bar c\, d\, G^+$$ were missing, that of
+  $$\bar b\, u\, G^-$$ sat on the wrong chirality, and the electroweak
+  counterterms of $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ lacked the
+  top-mass counterterm. These vertices need a non-diagonal CKM matrix, so of
+  the restriction cards only `ckm` is affected, as is the model without a
+  restriction card (`restriction = "none"`), and only in electroweak and
+  joint requests (`["QED"]`, `["QCD", "QED"]`). On `ckm`, with
+  `["QCD", "QED"]`, the finite part of the squared order `QCD^2, QED^4`
+  changes by about 20 % for `d b~ > t t~` and by 0.7 % for `u~ b > w- h`;
+  with `["QED"]`, that of `QED^6` drops by about half for `b d~ > t t~`. After the fix MadLoop gives `d~ b > t~ t` and
+  `u~ b > w- h` the QCD poles of their CP conjugates, and pyAmpliCol serves
+  each of these processes in every order of its legs.
 
 ## A first request
 
@@ -84,7 +101,8 @@ gigabytes of memory.
   shipped one keeps $$V_{ud}$$ in the two axial charm-down Goldstone
   parameters (the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
   $$g g G^- G^+$$ vertices), which matters only with a massive charm or down
-  quark. A modified copy (a massive
+  quark, and keeps the quark-Goldstone counterterm defects above, which
+  matter on the `ckm` restriction. A modified copy (a massive
   muon, edited parameters) needs its own `[loop.model]`.
 - **Gauge.** The Born, the loops and the counterterms of an electroweak
   request are in 't Hooft-Feynman gauge, with explicit Goldstone bosons and

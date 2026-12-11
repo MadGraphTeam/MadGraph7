@@ -17,8 +17,8 @@ used.
 | SM UFO 1.3 | FeynRules UFO by N. Christensen and C. Duhr, distributed through GammaLoop | Preserve authorship, UFO/FeynRules provenance, and all upstream notices | Extracted and manifest-covered |
 | Scalar UFO | Model by Valentin Hirschi, generated with FeynRules 1.7.69 and distributed through GammaLoop | 0BSD for original model material; preserve generated UFO helper attribution | Extracted with deterministic static defaults |
 | Scalar-gravity UFO | Model by Valentin Hirschi, generated with FeynRules 1.7.69 and distributed through GammaLoop | 0BSD for original model material; preserve generated UFO helper attribution | Extracted with deterministic static defaults |
-| loop_sm | MadGraph5_aMC@NLO 3.7.0 | MadGraph5_aMC@NLO license | Every UFO module and restriction card byte for byte, but the seven `R2_GGGpGm` couplings of `CT_couplings.py` corrected by a factor 1/4 |
-| loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu | UFOmodeldb commit `6ca4b120` (QCD+QED loop models by H.-S. Shao) | MadGraph5_aMC@NLO license | With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; `CKM21` for `CKM11` in the parameters `AxialGpUx2D1` and `AxialGmDx1U2` of `parameters.py` |
+| loop_sm | MadGraph5_aMC@NLO 3.7.0 | MadGraph5_aMC@NLO license | Every UFO module and restriction card byte for byte, but the seven `R2_GGGpGm` couplings of `CT_couplings.py` corrected by a factor 1/4 and the QCD counterterms of the c~ d G+ and t~ d G+ vertices added (`CT_couplings.py`, `CT_vertices.py`) |
+| loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu | UFOmodeldb commit `6ca4b120` (QCD+QED loop models by H.-S. Shao) | MadGraph5_aMC@NLO license | With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; `CKM21` for `CKM11` in the parameters `AxialGpUx2D1` and `AxialGmDx1U2` of `parameters.py`; the quark-Goldstone counterterm fixes of `CT_couplings.py` and `CT_vertices.py` |
 | Serialized JSON | Deterministic `ufo-model-loader` serialization of the corresponding UFO | Same terms and provenance as source UFO; loader is MIT | Regenerated and manifest-covered |
 
 The SM UFO contains `build_restrict.py` from MadGraph5_aMC@NLO, and the loop
@@ -62,8 +62,9 @@ here for the origin of the shipped loop models. File checksums are in
 `src/pyamplicol/assets/models/PROVENANCE.toml`.
 
 **loop_sm.** MG5_aMC 3.7.0's `models/loop_sm`, every UFO module and
-restriction card unmodified except `CT_couplings.py`; MG5_aMC's license is in
-`licenses/MadGraph5_aMCatNLO.txt`. The model has two source defects:
+restriction card unmodified except `CT_couplings.py` and `CT_vertices.py`;
+MG5_aMC's license is in `licenses/MadGraph5_aMCatNLO.txt`. The model has
+three source defects:
 
 - The four-G0 vertex `V_1001` is declared with the three-slot tensor `SSS1`.
   It is repaired at model preparation, not in the files.
@@ -86,8 +87,27 @@ restriction card unmodified except `CT_couplings.py`; MG5_aMC's license is in
   Goldstones, so no such process reaches it. In Feynman gauge, as in MadLoop,
   2 -> 4 processes such as g g > W+ W- H H can reach it.
 
-  The shipped declaration (`loops.shipped_profiles`) accepts both the
-  corrected copy and MG5_aMC's directory as distributed.
+- The c~ d G+ and t~ d G+ vertices have no QCD counterterms, where every
+  other quark-Goldstone vertex with a massive quark has its R2 and UV
+  counterterm. The shipped files add them as c~ s G+ and t~ s G+ have them:
+  the tree coupling times `2*R2MixedFactor` (R2) or times the Yukawa
+  counterterm `UV_yuk_c`, `UV_yuk_t` of the up-type quark (UV), on the tree
+  vertex's chirality (vertices `V_R2_1082`, `V_R2_1083`, `V_UV_1082`,
+  `V_UV_1083`; transformation `loop-sm-goldstone-counterterms-v1`, which also
+  gives two module bindings, `UV_4Gt` and `V_UV4G`, their objects' names).
+
+  The t~ d G+ coupling needs a non-diagonal CKM matrix (the `ckm` and
+  `zeromass_ckm` restrictions), and c~ d G+ also a massive charm, which no
+  restriction card has together with it. In Feynman gauge, MadLoop on the
+  `ckm` restriction gives `d~ b > t~ t` [QCD] a single pole of 0.257 times
+  the Born at sqrt(s) = 500 GeV without the counterterms and 0.212 with
+  them, which is the unitary-gauge value (finite parts equal to 1e-9). On
+  pyAmpliCol's route loop_sm's QCD corrections are compiled in unitary gauge,
+  so no value changes there.
+
+  The shipped declaration (`loops.shipped_profiles`) accepts the corrected
+  copy, the copy with the R2_GGGpGm correction alone and MG5_aMC's directory
+  as distributed.
 
 **loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu.** H.-S. Shao's NLO UFO models with
 QCD and QED counterterms (arXiv:1804.10017), as UFOmodeldb ships them at
@@ -153,8 +173,43 @@ couplings to zero (YUKAWA 1 and 4), so no value changes on any of them. A
 value changes only with a massive charm or down quark, for example on the
 model without a restriction card (`restriction = "none"`), whose defaults
 have ymc = 1.27 and ymdo = 0.00504. None of the MadLoop reference rows of
-the test suite has one. The shipped declaration (`loops.shipped_profiles`)
-accepts both the corrected copies and the copies the patch gives.
+the test suite has one.
+
+The shipped `CT_couplings.py` and `CT_vertices.py` of both models have the
+quark-Goldstone counterterm fixes, which neither the patch nor UFOmodeldb
+has (transformation `loop-qcd-qed-sm-goldstone-counterterms-v1`):
+
+- the QCD UV counterterms of the c~ d G+ and t~ d G+ vertices are added
+  (`V_UV_cxdGp`, `V_UV_txdGp`), as c~ s G+ and t~ s G+ have them, and that of
+  c~ c H (`V_UVHcc`), as t~ t H has it;
+- the QCD UV counterterm of b~ u G- (`V_UV_bxuGm`) sits on the chirality of
+  its tree vertex's b Yukawa (`FFS3`), not on the other one (`FFS1`);
+- the electroweak UV couplings `c_UVtxdGp2EW` and `c_UVtxsGp2EW` take the
+  top mass counterterm `2*tMass_UV_EW` of their top-Yukawa component, as
+  `c_UVtxbGp2EW` and the hermitian partners have it; `c_UVuxbGp2EW` and
+  `c_UVcxbGp2EW` lose it, because their components are the u and c Yukawas,
+  which have no mass counterterm in these models;
+- three record names (`R2_sxcGm`, `R2_GBB2Cmu`, `V_sxcGm`) and three module
+  bindings (`R2_QQCplv`, `UV_4Ggt`, `V_UV1eps4G`) are made equal to their
+  counterparts. No value depends on them.
+
+Each quark-quark-scalar vertex then has QCD counterterms proportional to its
+tree coupling, and each q q' G+ electroweak counterterm is the hermitian
+partner of its q' q G- one; `tests/unit/test_loop_v2_ew_public_models.py`
+checks both at a generic complex CKM matrix with every quark massive. The
+couplings involved need a non-diagonal CKM matrix (V_td, V_ts, V_ub), and the
+c~ d G+, c~ c H and u~ b G+ / c~ b G+ mass terms also need a massive u or c
+quark. So of the shipped restriction cards only `ckm` is affected (and the
+model without a restriction card, whose defaults have a non-diagonal CKM
+matrix and ymc = 1.27), and only
+in electroweak (`["QED"]`) or joint (`["QCD", "QED"]`) requests, which run
+in Feynman gauge. On `ckm`, MadLoop (Feynman gauge) gives `d~ b > t~ t`
+[QCD] a single pole of 0.134 times the Born at sqrt(s) = 500 GeV before the
+fix and 0.0921 after it, equal to its CP conjugate `d b~ > t t~`; and gives
+`u~ b > w- h` [QCD] 0.13587 before and 0.13641 after, equal to `u b~ > w+ h`.
+The shipped declaration (`loops.shipped_profiles`) accepts the corrected
+copies, the copies with the CKM21 correction alone and the copies the patch
+gives.
 
 The complex-mass-scheme refusal with a massive b
 (`cms-five-flavour-massive-b`) rests on the models' author's statement

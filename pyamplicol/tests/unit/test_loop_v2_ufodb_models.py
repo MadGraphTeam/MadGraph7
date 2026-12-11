@@ -94,8 +94,9 @@ def test_shipped_model_is_patched_ufodb_and_older_copies_share_its_profile(
 ):
     """The shipped model's R2_ZZHH is UFOmodeldb's; MG5_aMC's download
     differs from UFOmodeldb's unpatched model in that coupling record alone;
-    the shipped (patched, with the CKM21 fix), unpatched and download
-    declarations take the same shipped profile, in that digest order."""
+    the shipped (patched, with the CKM21 and quark-Goldstone counterterm
+    fixes), unpatched and download declarations take the same shipped
+    profile, in that digest order."""
 
     from pyamplicol.loops.shipped_profiles import (
         shipped_loop_profile,
@@ -123,12 +124,12 @@ def test_shipped_model_is_patched_ufodb_and_older_copies_share_its_profile(
     assert shipped_loop_profile(ufodb) is profile
     assert shipped_loop_profile(mg5) is profile
     digests = [source_declarations_digest(raw) for raw in (shipped, ufodb, mg5)]
-    # The shipped digest first; the published patch's copy (without the
-    # CKM21 fix) is the second, UFOmodeldb 60ee58bb's (the b-flavour R2 split
-    # alone) the third.
+    # The shipped digest first; the copy with the CKM21 fix alone is the
+    # second, the published patch's copy (without either fix) the third,
+    # UFOmodeldb 60ee58bb's (the b-flavour R2 split alone) the fourth.
     assert profile.source_digests[0] == digests[0]
-    assert len(profile.source_digests) == 5
-    assert profile.source_digests[3:] == tuple(digests[1:])
+    assert len(profile.source_digests) == 6
+    assert profile.source_digests[4:] == tuple(digests[1:])
 
 
 # ------------------------------------------------- which requests reach it
@@ -345,7 +346,12 @@ def test_the_issue_1_patch_changes_what_it_says(request, name):
     parameters (now unitary to rounding; the unpatched one is off by
     O(lambda^4)) and, for G_mu only, the two charge counterterms; besides
     the patch, the shipped model's CKM21 fix changes AxialGpUx2D1 and
-    AxialGmDx1U2 (loop-qcd-qed-sm-ckm21-goldstone-axial-v1)."""
+    AxialGmDx1U2 (loop-qcd-qed-sm-ckm21-goldstone-axial-v1) and its
+    quark-Goldstone counterterm fixes
+    (loop-qcd-qed-sm-goldstone-counterterms-v1) add the UV counterterms of
+    c~ d G+, t~ d G+ and c~ c H, put V_UV_bxuGm on FFS3, move the top mass
+    counterterm of four electroweak Goldstone counterterms and correct three
+    record names."""
 
     import cmath
 
@@ -372,8 +378,38 @@ def test_the_issue_1_patch_changes_what_it_says(request, name):
 
     split = {f"R2_G0tt_{q}" for q in "dsb"}
     pieces = {f"{c}_{part}" for c in split for part in ("WG", "G")}
-    assert changed("couplings") == split | pieces
-    assert changed("counterterm_vertices") == {"V_ttG02"}
+    goldstone_fix = {
+        "couplings": {
+            "GC_UV_1016",
+            "GC_UV_1017",
+            "UV_Hcc",
+            "c_UVtxdGp2EW",
+            "c_UVtxsGp2EW",
+            "c_UVuxbGp2EW",
+            "c_UVcxbGp2EW",
+            # Renamed records: R2_sxcGm (was 'R2_cxsGm', the name of another
+            # coupling too) and R2_GBB2Cmu (was 'R2_GBB2Cu').
+            "R2_cxsGm",
+            "R2_sxcGm",
+            "R2_GBB2Cu",
+            "R2_GBB2Cmu",
+        },
+        "counterterm_vertices": {
+            "V_UV_cxdGp",
+            "V_UV_txdGp",
+            "V_UVHcc",
+            "V_UV_bxuGm",
+            # Renamed: V_sxcGm (was 'V_sxcGpm'); V_R2GBB2 takes R2_GBB2Cmu.
+            "V_sxcGpm",
+            "V_sxcGm",
+            "V_R2GBB2",
+        },
+    }
+    assert changed("couplings") == split | pieces | goldstone_fix["couplings"]
+    assert (
+        changed("counterterm_vertices")
+        == {"V_ttG02"} | (goldstone_fix["counterterm_vertices"])
+    )
     ckm = {f"CKM{i}{j}" for i in "123" for j in "123"}
     ckm21_fix = {"AxialGpUx2D1", "AxialGmDx1U2"}
     assert changed("parameters") == (

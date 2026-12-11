@@ -41,7 +41,7 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in three points and is not published:
+The `main` branch differs from 1.0.4 in five points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
@@ -71,6 +71,33 @@ The `main` branch differs from 1.0.4 in three points and is not published:
   of the MG5_aMC model database keep the shipped declaration, with their
   uncorrected couplings. The tree-level $$c\,d\,G^\pm$$ couplings were
   always right.
+- **The quark-Goldstone counterterms of loop_sm.** The shipped `loop_sm`
+  adds the missing QCD counterterms ($$R_2$$ and UV) of the
+  $$\bar c\, d\, G^+$$ and $$\bar t\, d\, G^+$$ vertices, as
+  $$\bar c\, s\, G^+$$ and $$\bar t\, s\, G^+$$ have them
+  ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+  No value changes on loop_sm's default route, whose QCD corrections are
+  compiled in unitary gauge. In Feynman gauge on the `ckm` restriction,
+  MadLoop with the corrected model gives `d~ b > t~ t [virt=QCD]` the
+  unitary-gauge value; without the correction its single pole was 21 % too
+  large.
+- **The quark-Goldstone counterterms of loop_qcd_qed_sm and
+  loop_qcd_qed_sm_Gmu.** The shipped models add the missing QCD UV
+  counterterms of the $$\bar c\, d\, G^+$$, $$\bar t\, d\, G^+$$ and
+  $$\bar c\, c\, H$$ vertices, put that of $$\bar b\, u\, G^-$$ on the
+  chirality of its tree coupling, and give the electroweak counterterms of
+  $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ the top-mass counterterm
+  that their partners have
+  ([One-loop QCD+QED](electroweak-and-madloop.md)). Values change only in
+  electroweak and joint requests, and of the restriction cards only on
+  `ckm`; the model without a restriction card (`restriction = "none"`), with
+  its non-diagonal CKM matrix and massive charm, changes too. On `ckm`, for
+  example, the finite part of the squared order `QCD^2, QED^4` with
+  `["QCD", "QED"]` changes by about 20 % for `d b~ > t t~` and by 0.7 %
+  for `u~ b > w- h`, and that of `QED^6` with `["QED"]` by about half for
+  `b d~ > t t~`; `d~ b > t t~`, refused before with an internal error, is
+  served. Every other restriction card
+  gives the values it gave before.
 
 ## 1.0.4
 

@@ -13,7 +13,13 @@
   download (``assets/models/PROVENANCE.toml``); a bare name selects each.
   Both carry the CKM21 fix of their charm-down axial Goldstone parameters
   (loop-qcd-qed-sm-ckm21-goldstone-axial-v1), which the reference copies
-  lack; with it the Goldstone couplings carry their own CKM element.
+  lack; with it the Goldstone couplings carry their own CKM element. Both
+  carry the quark-Goldstone counterterm fixes
+  (loop-qcd-qed-sm-goldstone-counterterms-v1,
+  tests/unit/loop_goldstone_ct_fix.py): each quark-quark-scalar vertex's QCD
+  counterterms are its tree coupling times the Yukawa counterterms, and each
+  q q' G+ vertex's electroweak UV counterterm is its G- partner's hermitian
+  conjugate (tests/unit/loop_yukawa_counterterms.py).
 * Their ``[loop.model]`` declarations are shipped profiles keyed by the
   declarations digest after the repair (one digest for the shipped copy and
   one for the reference copy, each the same over every restriction),
@@ -199,14 +205,16 @@ def test_shipped_qcd_qed_model_is_the_reference_and_selected_by_name(
     """Each shipped file equals the reference copy's (UFOmodeldb's with the
     issue-1 model patch; loop_qcd_qed_sm_Gmu: its Python-3 conversion, whose
     restriction cards are the download's but the patched with_b_mass), but
-    the literals the TeX-name repair respells and the two value strings of
-    the CKM21 fix, and a bare name selects the shipped model."""
+    the literals the TeX-name repair respells, the two value strings of the
+    CKM21 fix and the quark-Goldstone counterterm fixes of CT_couplings.py
+    and CT_vertices.py, and a bare name selects the shipped model."""
 
     import tomllib
 
     from pyamplicol._internal.packaged_models import packaged_ufo_models
     from pyamplicol.api.requests import ModelSource
     from pyamplicol.config import resolve_config
+    from tests.unit.loop_goldstone_ct_fix import QCD_QED_FIX, goldstone_ct_fix
 
     reference = Path(request.getfixturevalue(EW_MODELS[name]))
     shipped = _shipped(name)
@@ -231,6 +239,9 @@ def test_shipped_qcd_qed_model_is_the_reference_and_selected_by_name(
             for old, new in CKM21_VALUES:
                 assert theirs.count(old) == 1, (file, old)
                 theirs = theirs.replace(old, new)
+        if transformation == QCD_QED_FIX:
+            # The quark-Goldstone counterterm fixes (loop_goldstone_ct_fix.py).
+            theirs = goldstone_ct_fix(name, file, theirs)
         if transformation in ("ufo-texname-escape-v1", CKM21_FIX):
             # Only literals respelled, to the same values (ux-clean).
             assert ours != theirs, file
@@ -319,6 +330,46 @@ def test_shipped_goldstone_couplings_carry_their_own_ckm_element(name):
             assert scope[key] == pytest.approx(value, rel=1e-13), key
 
 
+@pytest.mark.loop_fast
+@pytest.mark.parametrize("name", sorted(EW_MODELS))
+def test_shipped_quark_scalar_vertices_have_their_qcd_counterterms(name):
+    """Each quark-quark-scalar vertex (H, G0, G+-) of the shipped QCD+QED
+    models has its QCD R2 counterterm, the tree coupling times
+    2 R2MixedFactor, and its QCD UV counterterm, per chirality the tree
+    component of each c, b or t Yukawa times that quark's UV_yuk, in the tree
+    vertex's particle order (tests/unit/loop_yukawa_counterterms.py). The
+    reference copies lack the UV counterterms of c~ d G+, t~ d G+ and c~ c H
+    and have V_UV_bxuGm on the chirality without the b Yukawa (fixed:
+    loop-qcd-qed-sm-goldstone-counterterms-v1). Evaluated at a generic
+    complex CKM and a nonzero Yukawa for every quark, at the regulator's
+    1/eps and eps^0 orders."""
+
+    from tests.unit.loop_yukawa_counterterms import yukawa_counterterm_defects
+
+    assert (
+        yukawa_counterterm_defects(_shipped(name), GENERIC_CKM_AND_YUKAWAS, r2=True)
+        == []
+    )
+
+
+@pytest.mark.loop_fast
+@pytest.mark.parametrize("name", sorted(EW_MODELS))
+def test_shipped_goldstone_ew_counterterms_are_hermitian_partners(name):
+    """Each q q' G+ vertex's electroweak UV counterterm of the shipped
+    QCD+QED models, over its tree coupling per chirality, is the complex
+    conjugate of its q' q G- partner's on the opposite chirality
+    (tests/unit/loop_yukawa_counterterms.py). The reference copies lack the
+    top mass counterterm 2*tMass_UV_EW in c_UVtxdGp2EW and c_UVtxsGp2EW and
+    have it in c_UVuxbGp2EW and c_UVcxbGp2EW, whose components are the u and
+    c Yukawas (fixed: loop-qcd-qed-sm-goldstone-counterterms-v1)."""
+
+    from tests.unit.loop_yukawa_counterterms import goldstone_ew_uv_partner_defects
+
+    assert (
+        goldstone_ew_uv_partner_defects(_shipped(name), GENERIC_CKM_AND_YUKAWAS) == []
+    )
+
+
 # ---------------------------------------------------------------- profiles
 
 
@@ -326,8 +377,10 @@ def test_shipped_goldstone_couplings_carry_their_own_ckm_element(name):
 @pytest.mark.parametrize("name", sorted(EW_MODELS))
 def test_shipped_profile_declares_the_qcd_qed_model_by_its_declarations(request, name):
     """One digest for the shipped copy and one for the reference copy (the
-    published patch's, without the CKM21 fix), each the same over every
-    restriction, the shipped one first in the profile; the profile declares
+    published patch's, without the CKM21 and quark-Goldstone counterterm
+    fixes), each the same over every restriction, the shipped one first in
+    the profile and the reference third (after the copy with the CKM21 fix
+    alone, shipped before the counterterm fixes); the profile declares
     joint QCD and QED corrections (and covers each alone); its scheme is not
     loop_sm's, so no shipped N_c colour data attaches; a modified copy gets
     no profile."""
@@ -363,7 +416,8 @@ def test_shipped_profile_declares_the_qcd_qed_model_by_its_declarations(request,
             assert chosen.scheme != LOOP_SM_SCHEME
             assert name in chosen.scheme.model_convention
     (shipped,), (reference,) = digests.values()
-    assert profile.source_digests[:2] == (shipped, reference)
+    assert profile.source_digests[0] == shipped
+    assert profile.source_digests[2] == reference
     from pyamplicol._internal.packaged_models import packaged_ufo_model
 
     loop_sm_digests = {

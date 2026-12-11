@@ -29,15 +29,16 @@ from pyamplicol._internal.declaration_fingerprint import (
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "loop" / "real_mass_sheet"
 
 # The recorded certificates of the shipped copies, with the CKM21 fix
-# loop-qcd-qed-sm-ckm21-goldstone-axial-v1
+# loop-qcd-qed-sm-ckm21-goldstone-axial-v1 and the quark-Goldstone
+# counterterm fixes loop-qcd-qed-sm-goldstone-counterterms-v1
 # (loops.shipped_profiles.REAL_MASS_PRINCIPAL_CERTIFICATES; this file does
 # not import it, so that it runs without the package's dependencies).
 SHIPPED = {
     "loop_qcd_qed_sm": (
-        "3ac9535fc7010d02cfee381b9ab40114a3a3ab891c2fc10a591f1b9112f3113b"
+        "7242c046e654d21a09346a2d99d78fa8c92afd78dc8a90f1138f68f058822bd4"
     ),
     "loop_qcd_qed_sm_Gmu": (
-        "9606c208ad21e76d0bff075ff87d2a6bafdc46f0a91f47ec256c4defa5c4cefa"
+        "3be51d791438730f3af21c4d4a7261fc9b3f5df4c00f555803aea9ebf761495c"
     ),
 }
 

@@ -455,7 +455,8 @@ def test_the_family_is_recognised_in_sources_and_derived_models(model, tmp_path)
 COPIES = {
     # (model, copy) -> the fixture of its UFO directory (None: shipped). The
     # issue-1 patched copy is the shipped one without its CKM21 fix
-    # (loop-qcd-qed-sm-ckm21-goldstone-axial-v1).
+    # (loop-qcd-qed-sm-ckm21-goldstone-axial-v1) and quark-Goldstone
+    # counterterm fixes (loop-qcd-qed-sm-goldstone-counterterms-v1).
     ("loop_qcd_qed_sm", "shipped"): None,
     ("loop_qcd_qed_sm", "UFOmodeldb 6ca4b120 + issue-1 patch"): "loop_qcd_qed_sm_ufo",
     ("loop_qcd_qed_sm", "UFOmodeldb 60ee58bb"): "loop_qcd_qed_sm_ufodb_60ee58bb_ufo",
