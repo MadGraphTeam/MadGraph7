@@ -115,11 +115,11 @@ class CmdExtended(common_run.CommonRunCmd):
     }
     
     debug_output = 'ME5_debug'
-    error_debug = 'Please report this bug on https://bugs.launchpad.net/mg5amcnlo\n'
+    error_debug = 'Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n'
     error_debug += 'More information is found in \'%(debug)s\'.\n' 
     error_debug += 'Please attach this file to your report.'
 
-    config_debug = 'If you need help with this issue please contact us on https://answers.launchpad.net/mg5amcnlo\n'
+    config_debug = 'If you need help with this issue please open an issue on https://github.com/MadGraphTeam/MadGraph7/issues\n'
 
 
     keyboard_stop_msg = """stopping all operation

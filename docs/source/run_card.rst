@@ -32,7 +32,7 @@ fixed parameters. Their entries are described below.
 Hidden option groups
 --------------------
 
-To keep the card short, some option groups are left out of it by default: ``[gridpack]``,
+To keep the card short, some option groups are left out of it by default: ``[gridpack]`` (shown once ``save_gridpack`` is on),
 ``[cluster]`` (with ``[cluster_train]`` and ``[cluster_deploy]``),
 ``[vegas]``, ``[custom_functions]``, ``[surrogate]``, ``[amplicol]`` (shown for an output with
 ``[amplicol]`` processes), ``[merging]`` (shown for a merged sample) and every ``[madnis]`` option but ``enable`` and ``train_batches``
@@ -119,7 +119,8 @@ Gridpacks are self-contained event generators created after the survey and train
 See :doc:`gridpacks` for details.
 
 ``save_gridpack`` (``false``)
-    Create a gridpack at the end of the run.
+    Create a gridpack at the end of the run. Turning it on with ``set save_gridpack true``
+    raises ``madnis.train_batches`` from its default to 10000, see :doc:`gridpacks`.
 
 ``include_source`` (``false``)
     Ship the process source code instead of the compiled libraries.
@@ -452,6 +453,11 @@ changed (``set`` takes them as any other).
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
 
+``color_ordered_mass_invariant_power`` (``0.5``)
+    Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
+    :math:`1/s^p` sampling of the masses of the groups of particles of each side. ``0.5``
+    is flat in the mass, as in AmpliCol; ``1`` flattens a :math:`1/s` propagator.
+
 [merging]
 ---------
 
@@ -776,7 +782,7 @@ Training
     Train MadNIS networks.
 
 ``train_batches`` (``1000``)
-    Number of training batches.
+    Number of training batches. ``set save_gridpack true`` raises the default to 10000.
 
 ``batch_size_per_channel`` (``"auto"``)
     Minimum number of training events per active channel.

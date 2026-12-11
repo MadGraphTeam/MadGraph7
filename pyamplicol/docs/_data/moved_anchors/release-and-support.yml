@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the former release-and-support page.
+"/user/release-and-support/#current-release-boundary": /user/release-notes/#platforms-dependencies-and-validation
+"/user/release-and-support/#install-a-release": /user/installation/
+"/user/release-and-support/#what-a-release-contains": /user/support/#supported-platforms
+"/user/release-and-support/#how-artifacts-are-validated-and-published": /user/support/#supported-platforms
+"/user/release-and-support/#compatibility-promises": /user/support/#compatibility-promises
+"/user/release-and-support/#supported-and-intentionally-separate-components": /user/support/#dependencies
+"/user/release-and-support/#report-a-problem": /user/support/#report-a-problem
+"/user/release-and-support/#triage-checklist": /user/support/#report-a-problem
+"/user/release-and-support/#feature-requests": /user/support/#feature-requests
+"/user/release-and-support/#contributing-a-fix": /user/support/#contributing-a-fix
+"/user/release-and-support/#security-and-artifact-trust": /user/support/#security-and-artifact-trust
+"/user/release-and-support/#links": /user/support/#see-also

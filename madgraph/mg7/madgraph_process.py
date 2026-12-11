@@ -18,6 +18,7 @@ from madgraph.various import misc
 from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
 from madgraph.models.model_reader import Alphas_Runner
+from madgraph.iolibs import amplicol_generation
 from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
@@ -375,6 +376,7 @@ class MadgraphProcess:
         else:
             self.merged_subprocess_data = None
             self.drop_amplicol_without_lc_flavors()
+        self.warn_amplicol_many_quark_lines()
 
         self.init_decay_mode()
         self.init_me_frame()
@@ -536,6 +538,26 @@ class MadgraphProcess:
                 len(self.subprocess_data) - len(kept),
             )
         self.subprocess_data = kept
+
+    def warn_amplicol_many_quark_lines(self) -> None:
+        """Warn under lc_flavors = all about [amplicol] subprocesses with
+        flavours of more than two quark lines, whose events can be slow."""
+        if lc_flavor_mode(self.run_card) != "all":
+            return
+        count = sum(
+            1 for meta in self.subprocess_data
+            if is_amplicol(meta)
+            and any(quark_lines(f["options"][0]) > 2 for f in meta["flavors"])
+        )
+        if count:
+            logger.warning(
+                "lc_flavors = all: %d [amplicol] subprocesses have flavours with more "
+                "than two quark lines; in the current version their event generation "
+                "might be slow. lc_flavors = two_lines neglects these flavours and "
+                "fixes this, at the cost of a bias that is typically at the per-mille "
+                "level.",
+                count,
+            )
 
     def drop_closed_channels(self) -> None:
         """Remove subprocesses the decaying particle is too light to produce.
@@ -1820,22 +1842,6 @@ class MadgraphProcess:
             )
         return path
 
-    def needs_systematics_matrix_elements(self) -> bool:
-        """The systematics will re-evaluate a matrix element per scale point.
-
-        True when the native weights are on and some subprocess mixes alpha_s
-        powers (qcd_power < 0), i.e. when build_systematics_matrix_elements()
-        loads a matrix element. Conservative: it does not check that a CPU
-        backend exists, so it can be True where that call ends up loading
-        nothing.
-        """
-        if not self.systematics_enabled():
-            return False
-        if self.run_card["run"]["dummy_matrix_element"]:
-            return False
-        return any(int(meta.get("qcd_power", -1)) < 0
-                   for meta in self.subprocess_data)
-
     def init_generator_config(self) -> None:
         run_args = self.run_card["run"]
         gen_args = self.run_card["generation"]
@@ -1857,21 +1863,6 @@ class MadgraphProcess:
         cfg.gpu_batch_size = gen_args["gpu_batch_size"]
         cfg.verbosity = resolve_verbosity(run_args["verbosity"])
         cfg.combine_thread_count = run_args["combine_thread_pool_size"]
-        if self.needs_systematics_matrix_elements() and cfg.combine_thread_count != 1:
-            # SystematicsCalculator::compute() runs inside the combine workers,
-            # and a matrix element's per-thread process instances live in a
-            # ThreadResource indexed by ThreadPool::thread_index() -- the
-            # *calling* thread's index. A parallel combine pool would therefore
-            # need one process instance per worker; building N of them to index
-            # them safely is not worth it, the more so as
-            # SystematicsCalculator::matrix_elements() already serialises every
-            # evaluation on its own mutex, so that parallelism was not being
-            # used anyway. Run the combine stage single-threaded instead.
-            logger.info(
-                "systematics: the combine stage runs single-threaded because a "
-                "subprocess needs its matrix element re-evaluated for the "
-                "renormalisation scale variations")
-            cfg.combine_thread_count = 1
         cfg.cut_efficiency_threshold = gen_args["cut_efficiency_threshold"]
         cfg.max_cut_repetitions = gen_args["max_cut_repetitions"]
         self.event_generator_config = cfg
@@ -3247,7 +3238,9 @@ class MadgraphProcess:
             os.path.dirname(meta["artifact"])
             for meta in subprocess_data if is_amplicol(meta)
         }):
-            for name in ("lc", "full"):
+            for name in amplicol_generation.ARTIFACTS:
+                if not os.path.isdir(os.path.join(artifact_dir, name)):
+                    continue  # lc_all_flows is missing in outputs made before it
                 shutil.copytree(
                     os.path.join(artifact_dir, name),
                     os.path.join(gridpack_path, artifact_dir, name),

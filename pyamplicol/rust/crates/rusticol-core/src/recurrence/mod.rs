@@ -75,9 +75,10 @@ pub use direct_helicity_dispatch::{
 pub(crate) use direct_lowering::validated_template_fixture;
 pub use direct_lowering::{
     DirectRecurrenceRuntimeOptions, PreparedDirectExecutorBinding, PreparedDirectExecutorCatalog,
-    PreparedDirectExecutorKey, lower_recurrence_direct_plan_v2,
-    lower_recurrence_direct_plan_v2_with_helicity_dispatch,
+    PreparedDirectExecutorKey, QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION,
+    lower_recurrence_direct_plan_v2, lower_recurrence_direct_plan_v2_with_helicity_dispatch,
     lower_recurrence_direct_plan_v2_with_relation_discovery, lower_recurrence_direct_v2,
+    template_qed_order_index,
 };
 pub(crate) use direct_pacbin::validate_recurrence_color_projection_certificate;
 pub use direct_pacbin::{
@@ -95,10 +96,10 @@ pub use direct_plan::{
     DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE, DIRECT_NONE_U32,
     DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
     DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation, DirectExecutorRole,
-    DirectFinalizationRow, DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind,
-    DirectRecurrencePlan, DirectRecurrencePlanParts, DirectReplayTargetDescriptor,
-    DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection, DirectRowGroupDescriptor,
-    DirectSelectorDomainDescriptor, DirectSelectorWorkSummary,
+    DirectFinalizationRow, DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor,
+    DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
+    DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection,
+    DirectRowGroupDescriptor, DirectSelectorDomainDescriptor, DirectSelectorWorkSummary,
     DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,
     DirectSourceRow, DirectSourceStateAssignment, RECURRENCE_DIRECT_PLAN_ABI,
     RECURRENCE_DIRECT_RUNTIME_CAPABILITY, RECURRENCE_DIRECT_RUNTIME_LAYOUT_ABI,
@@ -149,6 +150,11 @@ pub use symmetric_group_fft::{
 };
 /// Semantic prepared-model companion ABI.
 pub const RECURRENCE_TEMPLATE_ABI: &str = "pyamplicol-recurrence-template-v1";
+/// The companion ABI of a template whose transitions carry execution markers
+/// (`template::TransitionExecution`): a reader that ignored them would run a
+/// Weyl projection and its full-state counterpart together, so such templates
+/// carry an ABI that readers without the markers refuse.
+pub const RECURRENCE_TEMPLATE_EXECUTION_ABI: &str = "pyamplicol-recurrence-template-v2";
 /// Python-to-Rust recurrence builder input ABI.
 pub const RECURRENCE_BUILDER_INPUT_ABI: &str = "pyamplicol-recurrence-builder-input-v2";
 /// Bounded Rust-to-Python recurrence builder result ABI.

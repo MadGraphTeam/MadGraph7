@@ -14,10 +14,12 @@ admits one process per user); with it ``--jobs`` run concurrently.
 The run fails when a unit fails, with ``--require-each`` when a unit executes
 no test (every selected test skipped: a vacuous unit), with ``--no-skips``
 when any selected test skips, and when fewer than ``--min-executed`` tests
-ran in total. ``--require-marker EXPR`` fails before running when a test of
-the targets is outside the pytest ``-m`` expression (a test no selection
-would run). An empty selection fails, except that targets matching no file
-yet pass with the ``--allow-missing`` notice (tests that are still to land).
+ran in total. ``--exclude-file`` reads ``--exclude`` globs from a file
+(one per line; ``#`` comments give the reason each file is left out).
+``--require-marker EXPR`` fails before running when a test of the targets
+is outside the pytest ``-m`` expression (a test no selection would run).
+An empty selection fails, except that targets matching no file yet pass
+with the ``--allow-missing`` notice (tests that are still to land).
 ``--record`` writes the counts and the files' wall times (a ``--durations``
 input); ``--merge`` sums the records of the shards of one run and applies
 ``--min-executed`` and ``--no-skips`` to the totals.
@@ -42,9 +44,10 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -59,10 +62,22 @@ class Result:
     failed: int = 0
     skipped: int = 0
     log: Path | None = None
+    skip_reasons: list[str] = field(default_factory=list)
 
     @property
     def executed(self) -> int:
         return self.tests - self.skipped
+
+
+def exclude_globs(listing: Path) -> list[str]:
+    """The globs of an ``--exclude-file``: one per line, ``#`` comments."""
+
+    globs = []
+    for line in listing.read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            globs.append(line)
+    return globs
 
 
 def _targets(patterns: Sequence[str]) -> list[str]:
@@ -197,6 +212,8 @@ def _run_unit(
             skipped = tags.get("skipped")
             if skipped is not None and skipped.get("type") != "pytest.xfail":
                 result.skipped += 1
+                reason = skipped.get("message", "") or "(no reason given)"
+                result.skip_reasons.append(reason.removeprefix("Skipped: "))
     return result
 
 
@@ -271,6 +288,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--exclude", action="append", default=[], help="glob: drop matching files"
     )
+    parser.add_argument(
+        "--exclude-file",
+        action="append",
+        default=[],
+        type=Path,
+        help="a file of --exclude globs, one per line (# starts a comment)",
+    )
     parser.add_argument("--durations", type=Path, help="a --record file")
     parser.add_argument("--record", type=Path, help="write counts and wall times")
     parser.add_argument(
@@ -307,6 +331,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     cut = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:cut])
     pytest_args = argv[cut + 1 :]
+    for listing in args.exclude_file:
+        args.exclude += exclude_globs(listing)
     for node in args.deselect:
         pytest_args += ["--deselect", node]
     unmarked_args = list(pytest_args)
@@ -408,7 +434,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"slowest {max(r.seconds for r in results):.0f} s, "
         f"peak {max(r.rss_gib for r in results):.2f} GiB"
     ]
-    print(notes[0])
+    reasons = Counter(reason for r in results for reason in r.skip_reasons)
+    if reasons:
+        # A skip passes the run (without --no-skips); its count per reason
+        # keeps a new one visible in the log.
+        notes.append(f"skipped tests by reason ({sum(reasons.values())}):")
+        notes += [f"  {count:5d}  {reason}" for reason, count in reasons.most_common()]
+    print("\n".join(notes))
     _summary(results, notes)
     if args.record:
         recorded: dict[str, float] = {}

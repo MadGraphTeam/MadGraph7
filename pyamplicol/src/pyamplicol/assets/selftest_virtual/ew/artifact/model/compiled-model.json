@@ -6553,10 +6553,10 @@
         "color_projection_structure": "adjoint-structure-constant",
         "color_source": "UFO::{}::f(1,2,3)",
         "component_expressions": [
-          "((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*-1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
-          "((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1)*-1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
-          "((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2)*-1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
-          "((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3)*-1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1"
+          "(((2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0+((2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*-1)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
+          "(((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1+-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+((2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1)*-1)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
+          "(((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2+-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+((2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2)*-1)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1",
+          "(((-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3+-2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+((2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_0+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_0)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_1+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_1)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_2+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_2)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+(2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3)*-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3)*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3+(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_1+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_2*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_2+-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_3*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_0*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_0)*(-1*model_loop_qcd_qed_sm::compiler::{}::kernel_6_right_momentum_3+model_loop_qcd_qed_sm::compiler::{}::kernel_6_left_momentum_3)*-1)*-1*pyamplicol::model::loop_qcd_qed_sm::{}::derived_coupling_1"
         ],
         "contact_orbit_steps": [],
         "coupling_expression": "1",
@@ -6566,11 +6566,11 @@
             1
           ]
         ],
-        "evaluation_class": "symbolica-sha256:14618255d123eb98c929ea9ff47b149d72f0b59f223fda63881e667256088477",
+        "evaluation_class": "symbolica-sha256:35a94be4385148f57989da03d1a5da8d20500ffad6c73bd8f929398275f75274",
         "evaluation_equivalence_verified": true,
         "evaluation_factor": [
           1.0,
-          -0.0
+          0.0
         ],
         "evaluation_input_exchange_factor": [
           -1.0,
@@ -143838,10 +143838,12 @@
   "producer": {
     "compiled_model_schema_version": 9,
     "contact_decomposition_policy": "ufo-four-point-contact-decomposition-v2",
-    "model_compiler_sha256": "278c64881415e9f02f499e7923d28dc758d2cccbd321cfbaac8e36c93c1f0ede",
+    "model_compiler_sha256": "4a1556fa6de3ac829cf1da617eb388001c11cd15a9d01eb4a3a49eca08974fb7",
     "model_compiler_version": 17,
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
+    "native_build_inputs_sha256": "dd13e25bace90790d2aef83841c06c69284af127cc665f2853731858bb0ea3c7",
     "pyamplicol": "0.4.0.1",
+    "sources_sha256": "a6bbcea4dec64a31729815ef3bf1cd909c13e0997979abc7ab012c402e6bdcad",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
@@ -294560,6 +294562,960 @@
     "name": "loop_qcd_qed_sm",
     "schema_version": 1
   },
+  "removed_couplings": [
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::yb",
+      "name": "GC_100",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::yb",
+      "name": "GC_101",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::yc",
+      "name": "GC_102",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*UFO::{}::yc",
+      "name": "GC_103",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ydo",
+      "name": "GC_104",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ydo",
+      "name": "GC_105",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::ye",
+      "name": "GC_106",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::ye",
+      "name": "GC_107",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ye",
+      "name": "GC_108",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ye",
+      "name": "GC_109",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::ym",
+      "name": "GC_110",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::ym",
+      "name": "GC_111",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ym",
+      "name": "GC_112",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ym",
+      "name": "GC_113",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ys",
+      "name": "GC_114",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ys",
+      "name": "GC_115",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::ytau",
+      "name": "GC_118",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::ytau",
+      "name": "GC_119",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ytau",
+      "name": "GC_120",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ytau",
+      "name": "GC_121",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::yup",
+      "name": "GC_122",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*UFO::{}::yup",
+      "name": "GC_123",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM12)",
+      "name": "GC_125",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM13)",
+      "name": "GC_126",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM21)",
+      "name": "GC_127",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM23)",
+      "name": "GC_129",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I111",
+      "name": "GC_13",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM31)",
+      "name": "GC_130",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM32)",
+      "name": "GC_131",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I112",
+      "name": "GC_14",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I113",
+      "name": "GC_15",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I121",
+      "name": "GC_16",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I122",
+      "name": "GC_17",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I123",
+      "name": "GC_18",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I131",
+      "name": "GC_19",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I132",
+      "name": "GC_20",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I133",
+      "name": "GC_21",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I211",
+      "name": "GC_22",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I212",
+      "name": "GC_23",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I213",
+      "name": "GC_24",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I221",
+      "name": "GC_25",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I222",
+      "name": "GC_26",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I223",
+      "name": "GC_27",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I231",
+      "name": "GC_28",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I232",
+      "name": "GC_29",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I311",
+      "name": "GC_31",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I312",
+      "name": "GC_32",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I313",
+      "name": "GC_33",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I321",
+      "name": "GC_34",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I322",
+      "name": "GC_35",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I323",
+      "name": "GC_36",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I331",
+      "name": "GC_37",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I332",
+      "name": "GC_38",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I411",
+      "name": "GC_40",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I412",
+      "name": "GC_41",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I413",
+      "name": "GC_42",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I421",
+      "name": "GC_43",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I422",
+      "name": "GC_44",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I423",
+      "name": "GC_45",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I431",
+      "name": "GC_46",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I432",
+      "name": "GC_47",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I433",
+      "name": "GC_48",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM12*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_60",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM13*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_61",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM21*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_62",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM23*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_64",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM31*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_65",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM32*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_66",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    }
+  ],
   "schema_version": 9,
   "source": {
     "digest": "1f0170f70a187f2931f0d52c27f46375bf1649cbaf44b1fa26ccef0be9c470c1",
@@ -294572,5 +295528,6 @@
       "simplify": true
     },
     "source_name": "loop_qcd_qed_sm"
-  }
+  },
+  "specialization_record": "guards-and-removed-couplings"
 }

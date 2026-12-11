@@ -62,9 +62,13 @@ def test_every_shipped_loop_model_restriction_card_loads(request, model):
         raw = RawLoopModel.from_dict(payload)
         if _conflicting_addresses(text):
             # MadGraph 3.7.0 rejects such a card too (loop_qcd_qed_sm_Gmu's
-            # restrict_parallel_test.dat assigns SMINPUTS 1 twice).
-            with pytest.raises(Exception, match="already define"):
+            # restrict_parallel_test.dat assigns SMINPUTS 1 twice): refused
+            # typed.
+            from pyamplicol.models.source_refusals import ModelSourceUnsupported
+
+            with pytest.raises(ModelSourceUnsupported) as refused:
                 prepare_loop_restrictions(raw)
+            assert refused.value.key == "restriction-card-entries"
             continue
         # The production path, including exact zero simplification (its scalar
         # lowering takes about 20 s per card for the EW models).

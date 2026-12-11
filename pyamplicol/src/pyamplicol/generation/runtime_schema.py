@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+# The one definition (``_internal.versions``), re-exported for the writers.
+from .._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from ..color import ColorContractionPlan, ColorGroupDescriptor
 from ..models.base import Model
 from .contracts import RuntimeExpressionSchema
@@ -18,8 +20,6 @@ from .physics_metadata import (
     public_color_accuracy,
 )
 from .runtime_amplitudes import build_runtime_amplitude_stage_layout
-
-RUNTIME_PHYSICS_SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True, slots=True)

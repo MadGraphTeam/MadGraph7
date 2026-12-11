@@ -223,6 +223,76 @@ def test_event_header_line_written_to_lhe():
     assert float(header[5]) == approx(0.118)  # AQCDUP
 
 
+def test_event_text_matches_format_spec_edge_cases():
+    """format() writes every field byte for byte as its format spec does.
+
+    Python's format mini-language serves as the reference: these specs mean the
+    same in Python and C++ std::format, which LHEEvent.format replaced with
+    to_chars. The values hit the edges: signed zero, under- and overflowing
+    exponents, rounding up to the next power of ten, inf and nan, ints wider
+    than the field.
+    """
+    inf, nan = float("inf"), float("nan")
+    event = ms.LHEEvent(
+        process_id=-123456,
+        weight=-0.0,
+        scale=1e-300,
+        alpha_qed=1e300,
+        alpha_qcd=9.99999999999e9,
+    )
+    wide = ms.LHEParticle(pdg_id=-10000, status_code=1, mother1=12345, color=501)
+    wide.anti_color = -2147483648
+    wide.px, wide.py, wide.pz, wide.energy = inf, -inf, nan, 9.99999999999999999e9
+    wide.spin, wide.cluster_scale = 9.0, 1e300
+    incoming = ms.LHEParticle(pdg_id=21, status_code=-1, px=-0.0, pz=1e-310)
+    incoming.energy, incoming.mass, incoming.lifetime = 6500.0, 125.0, 99999.5
+    incoming.spin, incoming.cluster_scale = -1.0, 99999.999995
+    resonance = ms.LHEParticle(pdg_id=2, status_code=2, mother1=1, mother2=2, px=1.0)
+    resonance.py, resonance.pz, resonance.energy, resonance.mass = -1.0, 2.5, 7.0, 4.7
+    resonance.lifetime, resonance.spin, resonance.cluster_scale = 1e-4, 0.0, 12.5
+    particles = [wide, incoming, resonance]
+    event.particles = particles
+    event.has_scales = True
+    event.has_cluster_scales = True
+    event.mu_r, event.mu_f1, event.mu_f2 = 99999.95, 999999.5, -0.0
+    event.rwgt_ids = [1, -2147483648, 1001]
+    event.rwgt = [nan, -1e-300, inf]
+    event.beamstrahlung = (0.5, -inf)
+
+    header = ("process_id", "weight", "scale", "alpha_qed", "alpha_qcd")
+    expected = "<event>\n{:4} {:4} {:+.10e} {:.10e} {:.10e} {:.10e}\n".format(
+        len(particles), *(getattr(event, name) for name in header)
+    )
+    columns = (
+        "pdg_id status_code mother1 mother2 color anti_color px py pz energy mass "
+        "lifetime spin"
+    ).split()
+    for particle in particles:
+        expected += (
+            "{:4} {:4} {:4} {:4} {:4} {:4} {:+.16e} {:+.16e} {:+.16e} {:.16e} {:.16e} "
+            "{:.4e} {:+.4e}\n"
+        ).format(*(getattr(particle, name) for name in columns))
+    expected += '<scales mur="{:.6g}" muf="{:.6g}" muf1="{:.6g}" muf2="{:.6g}"'.format(
+        event.mu_r, max(event.mu_f1, event.mu_f2), event.mu_f1, event.mu_f2
+    )
+    for i, particle in enumerate(particles, start=1):
+        if particle.status_code == 1:
+            expected += ' pt_clust_{}="{:.5f}"'.format(i, particle.cluster_scale)
+    expected += "></scales>\n<rwgt>\n"
+    for wgt_id, value in zip(event.rwgt_ids, event.rwgt):
+        expected += "<wgt id='{}'> {:+13.7e} </wgt>\n".format(wgt_id, value)
+    expected += "</rwgt>\n<beamstrahlung>{:15.7e}{:15.7e} </beamstrahlung>\n".format(
+        *event.beamstrahlung
+    )
+    expected += "</event>\n"
+
+    assert event.format() == expected
+
+    # Python writes -nan as nan; libc++ to_chars as -nan(ind), std::format as -nan.
+    event.rwgt = [-nan]
+    assert "<wgt id='1'>          -nan </wgt>\n" in event.format()
+
+
 def test_particle_count_includes_all_resonances(events):
     # On-shell mapping guarantees t, tbar, W+ and W- are always identified.
     for event in events:

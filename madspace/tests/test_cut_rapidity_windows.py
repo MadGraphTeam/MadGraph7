@@ -627,6 +627,35 @@ def test_color_ordered_blocks_respect_the_bounds(name):
         assert without > 0.1 or with_bound <= without
 
 
+def test_single_chain_tight_bound_on_the_peeled_particle():
+    """With unequal bounds (tight on the first peeled particle) the single
+    chain bounds the right momentum: its first block emits the peeled
+    particle first and the chain second."""
+    sqrt_s, y_boost, y_tight = 500.0, 0.8, 0.5
+    tau = (sqrt_s / CM_ENERGY) ** 2
+    x1, x2 = math.sqrt(tau) * math.exp(y_boost), math.sqrt(tau) * math.exp(-y_boost)
+    n = 100_000
+    g = generator(SEED)
+    options = ms.ColorOrderedMapping.Options([0, 2, 3, 4, 5, 1])
+
+    def outside(y_max):
+        mapping = ms.ColorOrderedMapping(options, [PT_JET] * 4, [], [], y_max)
+        r = rand((n, mapping.random_dim()), generator=g)
+        d = randint(0, 2, (n, mapping.discrete_dim()), generator=g, dtype=torch.int32)
+        inputs = [r[:, i].clone() for i in range(r.shape[1])]
+        inputs += [d[:, j].clone() for j in range(d.shape[1])]
+        conditions = [torch.full((n,), sqrt_s)] + [torch.zeros(n)] * 4
+        if y_max:
+            conditions += [torch.full((n,), x1), torch.full((n,), x2)]
+        out = mapping.map_forward(inputs, conditions)
+        p = torch.stack(list(out[:-1]), dim=1)
+        peeled = p[finite(p)][:, 2]
+        return fraction(torch.abs(rapidity(peeled) + y_boost) > y_tight + 1e-9)
+
+    assert outside([y_tight] + [ETA_JET] * 3) < 0.03
+    assert outside([]) > 0.5
+
+
 def test_double_t_window_alone():
     """DoubleT between the beams, with transverse-energy floors: with rapidity
     bounds on the single particle and the recoil, |t1| is narrowed to values

@@ -18,7 +18,7 @@ AmpliCol instead of Feynman diagrams (see the pyAmpliCol pages below).
 
 If you need a stable release, use the
 `MadGraph5_aMC@NLO repository <https://github.com/mg5amcnlo/mg5amcnlo>`_ or the
-`Launchpad <http://launchpad.net/madgraph5>`_.
+`Launchpad <https://launchpad.net/mg5amcnlo>`_.
 
 .. toctree::
    :maxdepth: 1
@@ -26,16 +26,26 @@ If you need a stable release, use the
    :hidden:
 
    installation
-   tirust
    first_steps
-   standalone
    run_card
-   custom_functions
-   diagram_filters
+   madevent_to_mg7
    gridpacks
    cluster
+   custom_functions
+   standalone
+   diagram_filters
    event_stream
-   madevent_to_mg7
+
+.. toctree::
+   :maxdepth: 1
+   :caption: NLO and MadLoop
+   :hidden:
+
+   real_channels
+   loop_pole_selection
+   madloop_return_codes
+   ninjars_benchmarks
+   tirust
 
 .. toctree::
    :maxdepth: 1
@@ -54,10 +64,11 @@ If you need a stable release, use the
    :hidden:
 
    pyamplicol/README
-   pyamplicol/user/installation
-   pyamplicol/user/gentle-walkthrough
-   pyamplicol/user/configuration
-   pyamplicol/user/python-api
-   pyamplicol/user/profiling-and-benchmarking
-   pyamplicol/user/architecture-overview
+   pyamplicol/user/getting-started
+   pyamplicol/user/guides
+   pyamplicol/user/one-loop
+   pyamplicol/user/interfaces
+   pyamplicol/reference/index
+   pyamplicol/user/troubleshooting
+   pyamplicol/user/about
    pyamplicol/development/README
