@@ -1222,6 +1222,7 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
       use fks_phase_space_data, only: ybst_til_tolab
       use extra_weights
       use mint_module
+      use weight_lines, only: dens_rerun, dens_saved_do_virt
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
@@ -1654,9 +1655,14 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
          endif
       enddo
 
-      if (fold.eq.0) then
-         if ((ran2().le.virtual_fraction(ichan) .and.
-     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
+c A re-evaluation with the projector of a density-matrix element (dens_rerun)
+c computes the projected virtual again, with the draw of the unprojected
+c evaluation, and neither reads nor fills the cache.
+      if (fold.eq.0.or.dens_rerun) then
+         if (.not.dens_rerun) dens_saved_do_virt=
+     $        (ran2().le.virtual_fraction(ichan) .and.
+     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt'
+         if (dens_saved_do_virt) then
             if(timing_sampled)call timing_enter(timing_virtual)
             Call binothlha_amp_frame(p_born,born_wgt,virt_wgt,
      $           ret_amp_split,ret_saveamp,amp_split_finite_ML,
@@ -1691,9 +1697,11 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
             endif
             if(timing_sampled)call timing_leave(timing_virtual)
          endif
-         virt_cache(0)=virt_wgt
-         virt_cache(1:amp_split_size)=
-     $        amp_split_virt(1:amp_split_size)
+         if (.not.dens_rerun) then
+            virt_cache(0)=virt_wgt
+            virt_cache(1:amp_split_size)=
+     $           amp_split_virt(1:amp_split_size)
+         endif
       elseif(fold.eq.1) then
          virt_wgt=virt_cache(0)
          amp_split_virt(1:amp_split_size)=

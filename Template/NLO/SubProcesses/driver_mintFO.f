@@ -118,16 +118,6 @@ c
       TIRUST_QP_USAGE=0
       
       call setrun                !Sets up run parameters
-c The spin-density-matrix weights evaluate each compute_* again with the
-c projector of every element (density_rerun_start in fks_singular.f).
-c The buffered evaluators of this driver take matrix elements computed
-c once (sborn_amp_frame, sreal_store_buffered, ...), so such a rerun would
-c not be projected: not ported to this driver yet.
-      if (density_weights) then
-         write (*,*) 'ERROR: density_weights is not yet available '/
-     $        /'with the buffered fixed-order driver'
-         stop 1
-      endif
       if (ickkw.eq.-1) then
          write(*,*) 'VETO XSec mode is not supported by current main'
          stop 1
@@ -422,6 +412,14 @@ C Real deg amplitudes
       double precision p_born_used(0:3,nexternal-1)
 
       logical storeCalculatedBorn
+c spin-density-matrix weights (density_weights in the run_card): each group
+c of contributions (n-body, counterterms, real emission) is evaluated again
+c with the projector of every element (density_rerun_start, fks_singular.f).
+c The matrix elements of a rerun are computed again, projected; the
+c multi-channel enhancement keeps the factor of the unprojected evaluation.
+      integer idens_loop,n_dens_act,density_n_active
+      external density_n_active
+      double precision vob_save
       integer iextra_cnt,isplitorder_born,isplitorder_cnt
       common /c_extra_cnt/iextra_cnt,isplitorder_born,isplitorder_cnt
 
@@ -474,7 +472,13 @@ c      wgt_me_born=0d0
 c      wgt_me_real=0d0
       if (ickkw.eq.3) call set_FxFx_scale(0,p)
       call update_vegas_x(xx,x)
+      n_dens_act=density_n_active()
       if (real_channel_type.eq.1) then
+         if (n_dens_act.gt.0) then
+            write (*,*) 'ERROR: density_weights is not available with'/
+     $           /' the hard real-emission channels'
+            stop 1
+         endif
 c The finite hard remainder has its own real-diagram phase space and
 c sums only the FKS sectors owned by this subprocess and real ME.
          nbody=.false.
@@ -545,11 +549,15 @@ c Evaluate each physical Born class once without a topology correction.
                   if (passcuts_nbody) then
                      pass_cuts_check=.true.
                      call set_alphaS(p1_cnt(0,1,0))
+                      idens_loop=0
+                      call density_begin()
+ 9101 continue
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
-                      call include_multichannel_enhance_buffered(1,born_amp2,
+                      if (idens_loop.eq.0)
+     $                call include_multichannel_enhance_buffered(1,born_amp2,
      $                     ev_amp2,norad_amp2)
                       if (abrv(1:2).ne.'vi') then
                          call compute_born_buffered(born_amp_split,wgt_born)
@@ -574,6 +582,16 @@ c Evaluate each physical Born class once without a topology correction.
      $                    amp_split_wgtwnstmpmuf,
      $                    amp_split_wgtwnstmpmur,born_amp_split,
      $                    wgt_born)
+                      endif
+                      if (idens_loop.lt.n_dens_act) then
+                         if (idens_loop.eq.0) vob_save=virtual_over_born
+                         idens_loop=idens_loop+1
+                         call density_rerun_start(idens_loop)
+                         goto 9101
+                      endif
+                      if (idens_loop.gt.0) then
+                         call density_rerun_end()
+                         virtual_over_born=vob_save
                       endif
                   endif
                endif
@@ -620,6 +638,9 @@ c associated to the initial state. Do not extend this to event generation.
                   if (ickkw.eq.3)
      $                 call set_FxFx_scale(3,p)
                   passcuts_n1body=passcuts(p,rwgt)
+                  idens_loop=0
+                  call density_begin()
+ 9102 continue
                   if (passcuts_nbody .and. abrv.ne.'real') then
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
@@ -628,7 +649,8 @@ c associated to the initial state. Do not extend this to event generation.
      $                     born_jamp2,real_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
-                      call include_multichannel_enhance_buffered(3,
+                      if (idens_loop.eq.0)
+     $                call include_multichannel_enhance_buffered(3,
      $                     born_amp2,ev_amp2,norad_amp2)
                       call sreal_store_buffered(p1_cnt(0,1,0),0d0,
      $                     y_ij_fks_ev,fx_s,ret_amp_split,
@@ -743,8 +765,21 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                     amp_split_wgtpsch_l,
      $                     amp_split_wgtpsch_d)
                   endif
+                  if (idens_loop.lt.n_dens_act) then
+                     if (idens_loop.eq.0) vob_save=virtual_over_born
+                     idens_loop=idens_loop+1
+                     call density_rerun_start(idens_loop)
+                     goto 9102
+                  endif
+                  if (idens_loop.gt.0) then
+                     call density_rerun_end()
+                     virtual_over_born=vob_save
+                  endif
                   if (passcuts_n1body) then
                      pass_cuts_check=.true.
+                      idens_loop=0
+                      call density_begin()
+ 9103 continue
                       call set_cms_stuff(mohdr)
                       call set_alphaS(p)
                       call refresh_born_cache()
@@ -776,7 +811,8 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $                        coll_ans_cnt,coll_saveamp)
                       call set_alphaS(p)
                       endif
-                      call include_multichannel_enhance_buffered(2,born_amp2,
+                      if (idens_loop.eq.0)
+     $                call include_multichannel_enhance_buffered(2,born_amp2,
      $                     ev_amp2,norad_amp2)
                       storeCalculatedBorn=calculatedBorn
                       p_born_used(:,:)=p_born(:,:)
@@ -795,6 +831,16 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
      $                     coll_amp_split_cnt,coll_saveamp)
                       call compute_real_emission_buffered(p,1d0,
      $                     ret_amp_split,fx_ev)
+                      if (idens_loop.lt.n_dens_act) then
+                         if (idens_loop.eq.0) vob_save=virtual_over_born
+                         idens_loop=idens_loop+1
+                         call density_rerun_start(idens_loop)
+                         goto 9103
+                      endif
+                      if (idens_loop.gt.0) then
+                         call density_rerun_end()
+                         virtual_over_born=vob_save
+                      endif
                   endif
                   endif
                enddo
@@ -843,10 +889,14 @@ c The nbody contributions
       if (passcuts_nbody) then
          pass_cuts_check=.true.
          call set_alphaS(p1_cnt(0,1,0))
+         idens_loop=0
+         call density_begin()
+ 9111 continue
          call sborn_amp_frame(p_born,born_amp2,born_jamp2,
      $        born_amp_split,born_amp_split_cnt,wgt_born,
      $        born_ans_cnt,born_saveamp)
-         call include_multichannel_enhance_buffered(1,born_amp2,ev_amp2,
+         if (idens_loop.eq.0)
+     $   call include_multichannel_enhance_buffered(1,born_amp2,ev_amp2,
      $        norad_amp2)
          if (abrv(1:2).ne.'vi') then
             call compute_born_buffered(born_amp_split,wgt_born)
@@ -865,6 +915,16 @@ c The nbody contributions
      $     ,amp_split_virt,amp_split_born_for_virt,amp_split_avv
      $     ,amp_split_wgtnstmp,amp_split_wgtwnstmpmuf,amp_split_wgtwnstmpmur
      $     ,born_amp_split,wgt_born)
+         endif
+         if (idens_loop.lt.n_dens_act) then
+            if (idens_loop.eq.0) vob_save=virtual_over_born
+            idens_loop=idens_loop+1
+            call density_rerun_start(idens_loop)
+            goto 9111
+         endif
+         if (idens_loop.gt.0) then
+            call density_rerun_end()
+            virtual_over_born=vob_save
          endif
       endif
 
@@ -909,6 +969,9 @@ c         wgt_me_real=0d0
          call set_cms_stuff(mohdr)
          if (ickkw.eq.3) call set_FxFx_scale(3,p)
          passcuts_n1body=passcuts(p,rwgt)
+         idens_loop=0
+         call density_begin()
+ 9112 continue
          if ((passcuts_nbody.or.passcuts_coll) .and. abrv.ne.'real') then
             pass_cuts_check=.true.
             call set_cms_stuff(izero)
@@ -923,7 +986,8 @@ c the counterterms (soft, collinear, soft-collinear, PDF-scheme and
 c ISR-resonance terms). Without event projection the collinear
 c counterevent can pass the cuts when the soft one does not (e.g. with
 c rapidity cuts), so it must be included also in that case.
-            call include_multichannel_enhance_buffered(3,born_amp2,ev_amp2,
+            if (idens_loop.eq.0)
+     $      call include_multichannel_enhance_buffered(3,born_amp2,ev_amp2,
      $           norad_amp2)
          endif
          if (passcuts_nbody .and. abrv.ne.'real') then
@@ -1000,8 +1064,21 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      &    amp_split_wgtpsch_p, amp_split_wgtpsch_l,
      &    amp_split_wgtpsch_d)
          endif
+         if (idens_loop.lt.n_dens_act) then
+            if (idens_loop.eq.0) vob_save=virtual_over_born
+            idens_loop=idens_loop+1
+            call density_rerun_start(idens_loop)
+            goto 9112
+         endif
+         if (idens_loop.gt.0) then
+            call density_rerun_end()
+            virtual_over_born=vob_save
+         endif
          if (passcuts_n1body) then
             pass_cuts_check=.true.
+            idens_loop=0
+            call density_begin()
+ 9113 continue
             call set_cms_stuff(mohdr)
             if (ickkw.eq.3) call set_FxFx_scale(-3,p)
             call set_alphaS(p)
@@ -1037,7 +1114,8 @@ c counterterm hook may modify model/cache state, so retain its refresh.
      $              wgt_coll,coll_ans_cnt,coll_saveamp)
                       call set_alphaS(p)
             endif
-            call include_multichannel_enhance_buffered(2,born_amp2,ev_amp2,
+            if (idens_loop.eq.0)
+     $      call include_multichannel_enhance_buffered(2,born_amp2,ev_amp2,
      $           norad_amp2)
                storeCalculatedBorn=calculatedBorn
                p_born_used(:,:) = p_born(:,:)
@@ -1054,6 +1132,16 @@ c sreal_store_buffered takes the real matrix element as an input: evaluate it.
      $              born_ans_cnt,born_amp_split_cnt,born_saveamp
      $              ,coll_amp_split,coll_ans_cnt,coll_amp_split_cnt,coll_saveamp)
             call compute_real_emission_buffered(p,1d0,ret_amp_split,fx_ev)
+            if (idens_loop.lt.n_dens_act) then
+               if (idens_loop.eq.0) vob_save=virtual_over_born
+               idens_loop=idens_loop+1
+               call density_rerun_start(idens_loop)
+               goto 9113
+            endif
+            if (idens_loop.gt.0) then
+               call density_rerun_end()
+               virtual_over_born=vob_save
+            endif
          endif
       enddo
       
@@ -1124,6 +1212,8 @@ c and must receive exactly one luminosity.
          if (do_rwgt_pdf) call reweight_pdf
       endif
 
+c the spin-density-matrix columns, after the scale and PDF ones
+      call include_density_weights
       if (pineappl) call fill_pineappl_weights(vegas_wgt)
       call get_wgt_no_nbody(sig)
       call fill_plots
