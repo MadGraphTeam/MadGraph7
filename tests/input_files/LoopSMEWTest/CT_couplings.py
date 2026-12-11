@@ -432,7 +432,7 @@ R2_dxcGmA = Coupling(name = 'R2_dxcGmA',
                 value = '-AxialGmDx1U2*(2.0*R2MixedFactor)',
                 order = {'QCD':2,'QED':1})
 
-R2_sxcGm = Coupling(name = 'R2_cxsGm',
+R2_cxsGm = Coupling(name = 'R2_cxsGm',
                 value = 'VectorGmDx2U2*(2.0*R2MixedFactor)',
                 order = {'QCD':2,'QED':1})
 
@@ -1241,7 +1241,7 @@ R2_QQCptb = Coupling(name = 'R2_QQCptb',
                      value = '(1./(32.*sw**2)*(SCKM33)*(complex(0,1)*R2VV*lhv))',
                      order = {'QED':2})
 
-R2_LLCplv = Coupling(name = 'R2_QQCplv',
+R2_QQCplv = Coupling(name = 'R2_QQCplv',
                      value = '(1./(32.0*sw**2)*(complex(0,1)*R2VV*lhv))',
                      order = {'QED':2})
 
@@ -4984,7 +4984,7 @@ R2_GBB2Cpu = Coupling(name = 'R2_GBB2Cpu',
                      value = '1./16.*((1+lhv)/(2*sw**2)*SCKM13+1/(4*MW**2*sw**2)*SCKM13*MU**2)*(complex(0,1)*R2GQQ2)',
                      order = {'QED':2,'QCD':1})
 
-R2_GBB2Cmu = Coupling(name = 'R2_GBB2Cu',
+R2_GBB2Cu = Coupling(name = 'R2_GBB2Cu',
                      value = '1./16.*(MB**2/(4*sw**2*MW**2)*SCKM13)*(complex(0,1)*R2GQQ2)',
                      order = {'QED':2,'QCD':1})
 
@@ -5040,7 +5040,7 @@ UV_4Gb = Coupling(name = 'UV_4Gb',
                  value = '2.0*complex(0,1)*G_UVb*(G**2)',
                  order = {'QCD':4})
 
-UV_4Gt = Coupling(name = 'UV_4Ggt',
+UV_4Ggt = Coupling(name = 'UV_4Ggt',
                  value = '2.0*complex(0,1)*G_UVt*(G**2)',
                  order = {'QCD':4})
 
