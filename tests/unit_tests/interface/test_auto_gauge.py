@@ -272,6 +272,10 @@ class TestAutomaticGauge(unittest.TestCase):
         self.assertEqual(precision('u d~ > w+{0} g, w+ > e+ ve'), 'denom64')
         self.assertEqual(precision('u d~ > w+{W} g, w+ > e+ ve'), 'color32')
         self.assertEqual(precision('u d~ > w+{0S} g, w+ > e+ ve'), 'denom64')
+        # an FD-form brace kept in the unitary gauge by the user
+        self.do('set gauge unitary')
+        self.assertEqual(precision('u d~ > w+{0} g, w+ > e+ ve'), 'color32')
+        self.assertEqual(precision('u d~ > w+ g, w+ > e+ ve'), 'denom64')
 
     def test_propagator_polarization_after_automatic_fd(self):
         """a polarised propagator added to a session put in the FD gauge
