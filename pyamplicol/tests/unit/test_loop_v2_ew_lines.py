@@ -223,7 +223,8 @@ def test_conjugate_rules_pair_open_vertices_at_their_orders():
 
 @pytest.mark.loop_fast
 def test_conjugate_vertices_need_one_conjugate_with_one_colour_structure():
-    from pyamplicol.loops.v2.ct_sites import ConjugateVertices
+    from pyamplicol.loops.v2.ct_sites import ConjugateVertexError, ConjugateVertices
+    from pyamplicol.loops.v2.refusals import LoopEngineRefusal, keyed_error
 
     def entries(name, fields, colours=(0,), order=(("QED", 1),), kind="tree"):
         return [
@@ -244,9 +245,14 @@ def test_conjugate_vertices_need_one_conjugate_with_one_colour_structure():
     registry = ConjugateVertices([("V_dxuW", open_), ("V_uxdW", conjugate)], data)
     assert registry.named(open_) == ("V_uxdW", tuple(conjugate))
     assert registry.of(conjugate) == tuple(open_)
-    # Another kind (a counterterm rule of the same fields) is not a conjugate.
-    with pytest.raises(NotImplementedError, match="0 conjugate rules"):
+    # Another kind (a counterterm rule of the same fields) is not a conjugate:
+    # the listed internal refusal conjugate-vertex, naming the vertex and the
+    # missing conjugate.
+    with pytest.raises(ConjugateVertexError, match="0 conjugate rules") as missing:
         registry.of(entries("V_R2", ("d~", "u", "W-"), kind="R2"))
+    typed = keyed_error(missing.value)
+    assert isinstance(typed, LoopEngineRefusal) and typed.key == "conjugate-vertex"
+    assert "V_R2 [d~ u W-]" in str(typed) and "[d u~ W+]" in str(typed)
     twice = ConjugateVertices(
         [("a", conjugate), ("b", entries("V_b", ("u~", "d", "W+")))], data
     )

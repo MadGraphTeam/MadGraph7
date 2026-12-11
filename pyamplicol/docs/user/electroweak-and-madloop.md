@@ -102,7 +102,9 @@ gigabytes of memory.
   parameters (the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
   $$g g G^- G^+$$ vertices), which matters only with a massive charm or down
   quark, and keeps the quark-Goldstone counterterm defects above, which
-  matter on the `ckm` restriction. A modified copy (a massive
+  matter on the `ckm` restriction. There pyAmpliCol refuses the requests
+  that would read a missing counterterm through its partner
+  (`conjugate-vertex`), and serves the others with the copy's own values. A modified copy (a massive
   muon, edited parameters) needs its own `[loop.model]`.
 - **Gauge.** The Born, the loops and the counterterms of an electroweak
   request are in 't Hooft-Feynman gauge, with explicit Goldstone bosons and

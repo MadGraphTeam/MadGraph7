@@ -264,6 +264,7 @@ stops the generation instead of storing a value that could be wrong.
 | `loop-kernel-catalogue` | A vertex has no complete exact loop kernel. | Report the request; veto the particle or bound the coupling orders. |
 | `block-colour-flow` | Two blocks of one current have different color flows. | Report the request; bound its coupling orders or its corrections. |
 | `counterterm-completeness` | A divergent structure is covered neither by a counterterm nor by a proven zero. | Report the request: the model's completeness does not hold for it. |
+| `conjugate-vertex` | A vertex is read through its Hermitian partner, and the model has no unique partner at the same coupling orders (for example a counterterm vertex whose partner is missing). | Report the request; the model needs the missing partner. |
 | `loop-induced-probe` | With `generation.loop_induced_probes = true`, a loop-induced process fails its check of finiteness or gauge invariance. | Report the request; `generation.allow_failed_probes = true` stores it with the failure recorded. |
 
 ## One-loop requests: native export

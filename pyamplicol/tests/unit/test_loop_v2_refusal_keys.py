@@ -424,7 +424,10 @@ def test_internal_and_engine_errors_keep_their_keys():
         CountertermCouplingError,
         UnloweredCountertermError,
     )
-    from pyamplicol.loops.v2.ct_sites import CountertermCompletenessError
+    from pyamplicol.loops.v2.ct_sites import (
+        ConjugateVertexError,
+        CountertermCompletenessError,
+    )
     from pyamplicol.loops.v2.induced import ProbeFailure
     from pyamplicol.loops.v2.native_trees import (
         NATIVE_EXPORT_REFUSALS,
@@ -448,6 +451,7 @@ def test_internal_and_engine_errors_keep_their_keys():
         CountertermCompletenessError: "counterterm-completeness",
         ProbeFailure: "loop-induced-probe",
         BlockColourFlowError: "block-colour-flow",
+        ConjugateVertexError: "conjugate-vertex",
     }
     assert sorted(internal.values()) == sorted(listed_internal_keys())
     for cls, key in internal.items():

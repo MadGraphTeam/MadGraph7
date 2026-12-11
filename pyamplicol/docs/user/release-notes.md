@@ -41,7 +41,7 @@ upgrade.
 
 ## After 1.0.4
 
-The `main` branch differs from 1.0.4 in five points and is not published:
+The `main` branch differs from 1.0.4 in six points and is not published:
 `pip install pyamplicol` installs 1.0.4.
 
 - **The run-card template.** The card written by `pyamplicol config template`
@@ -98,6 +98,11 @@ The `main` branch differs from 1.0.4 in five points and is not published:
   `b d~ > t t~`; `d~ b > t t~`, refused before with an internal error, is
   served. Every other restriction card
   gives the values it gave before.
+- **A typed refusal for a vertex without its partner.** A model whose
+  counterterm vertex lacks its Hermitian partner, where the loop engine
+  needs to read the vertex through that partner, is refused with the key
+  `conjugate-vertex`, which names the vertex, instead of an untyped internal
+  error ([Refusals and errors](../reference/refusals-and-errors.md)).
 
 ## 1.0.4
 
