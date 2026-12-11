@@ -143843,7 +143843,7 @@
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "native_build_inputs_sha256": "068b295a3c22c6d97656451c316a9ef894d16613da02cebfecb8be9a3070cb48",
     "pyamplicol": "1.0.4",
-    "sources_sha256": "093b36097a6f0dc05f9ac9be3361ffffe1b1e69a0de37f43038ca1b3e503218b",
+    "sources_sha256": "a63af3ed4fd5d77786d27e20355e59a1a3721c57f6ec55e194761e487c825fe5",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
