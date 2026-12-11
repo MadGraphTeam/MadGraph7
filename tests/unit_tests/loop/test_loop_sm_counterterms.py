@@ -11,7 +11,9 @@
 #
 ################################################################################
 """Counterterms of models/loop_sm and its test copy loop_smgrav that a re-sync
-must keep, and pyAmpliCol's recognition of models/loop_sm."""
+must keep. pyAmpliCol's recognition of models/loop_sm is checked in the
+installer job of .github/workflows/pyamplicol.yml, where pyAmpliCol is
+installed (test_manager.py fails a run on any skipped test)."""
 from __future__ import absolute_import
 
 import cmath  # noqa: F401  (the UFO modules import it with a reduced sys.path)
@@ -77,24 +79,3 @@ class TestLoopSMCounterterms(unittest.TestCase):
                 self.assertEqual(
                     len(_ct_vertices(model, ['d~', quark, 'G-'], kind)), 1,
                     label + ' (partner)')
-
-    def test_loop_sm_shipped_pyamplicol_profile(self):
-        """pyAmpliCol recognises models/loop_sm as its shipped loop_sm (the
-        first digest of the profile), so a [QCD] request on it needs no
-        [loop.model]. A re-sync that reorders or respells the declarations
-        changes the digest. Skipped where pyAmpliCol is not installed, unless
-        MG7_REQUIRE_PYAMPLICOL is set (the installer job of pyamplicol.yml)."""
-        try:
-            from pyamplicol.loops.shipped_profiles import (
-                shipped_loop_profile, source_declarations_digest)
-            from pyamplicol.models.loop_import import load_raw_loop_model
-        except ImportError as error:
-            if os.environ.get('MG7_REQUIRE_PYAMPLICOL'):
-                raise
-            self.skipTest('pyAmpliCol is not importable: %s' % error)
-        raw = load_raw_loop_model(LOOP_SM, restriction='default')
-        profile = shipped_loop_profile(raw)
-        self.assertIsNotNone(profile, source_declarations_digest(raw))
-        self.assertEqual(source_declarations_digest(raw),
-                         profile.source_digests[0])
-
