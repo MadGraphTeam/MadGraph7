@@ -78,7 +78,7 @@ class TestBornSpreading(unittest.TestCase):
             (work / 'grouping.f').write_text(''.join(
                 routine(TEMPLATE / 'fks_singular.f', name) for name in
                 ('sum_identical_contributions', 'apply_born_spread_weight',
-                 'pdg_equal', 'momenta_equal')))
+                 'pdg_equal', 'momenta_equal', 'momentum_component_equal')))
             executable = work / 'check_sectors'
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
