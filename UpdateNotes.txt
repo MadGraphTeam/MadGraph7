@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   SJ: MadSpin2: new option nominal_share (default 1: nothing changes)
+       - With helicity weights, a fraction 1 - nominal_share of the decay draws is shared
+         equally among the polarisation combinations; the events are then weighted
+   SJ: MadSpin2 bug fixes
+       - Reused ms_dir is no longer refused because of alpha_s(MZ)
+       - Fix the decay-pool refills of the serial path when a gridpack job decays more
+       - Cleanup of ms_py3shim_* directories in the temporary path
    TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
        particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
        instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j

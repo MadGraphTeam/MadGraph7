@@ -80,6 +80,8 @@ def _borrow_decision_helpers(namespace):
                  # is built on the decay_output resolver
                  '_pure_interference', '_weighted_decay', '_decay_output',
                  '_announce_decay_output',
+                 # ... and so does nominal_share < 1
+                 '_nominal_share_active', '_nominal_share',
                  # sequential_accept_reject deals identical parents their
                  # channels once per production event, before any draw
                  '_positional_deal', '_dealt_rank',

@@ -86,6 +86,18 @@ def parse_polarization_label(label):
     return POLARIZATION_ALIASES.get(key)
 
 
+def _add_weight_moments(moments, nominal, helicity):
+    """Add one event's weights to ``moments``, {name: [sum w, sum w^2, n]}."""
+    for name, value in itertools.chain((('nominal', nominal),), helicity):
+        value = float(value)
+        slot = moments.get(name)
+        if slot is None:
+            slot = moments[name] = [0.0, 0.0, 0]
+        slot[0] += value
+        slot[1] += value * value
+        slot[2] += 1
+
+
 def decay_density_tensor(slot_identity, helicities, slot_densities):
     """The decay side of the sequential contraction: the tensor product of every
     slot's normalised decay density, the slots still to be drawn contributing
@@ -242,6 +254,22 @@ def ms_density_real(value, what):
     return real
 
 
+def alphas_from_pdf(run_card):
+    """True when update_dependent takes alpha_s(MZ) from the PDF set: a
+    hadron beam, and LHAPDF or one of its built-in sets."""
+    builtin = ('cteq6_m', 'cteq6_d', 'cteq6_l', 'cteq6l1', 'nn23lo', 'nn23lo1',
+               'nn23nlo', 'ct14q00', 'ct14q07', 'ct14q14', 'ct14q21')
+    try:
+        if run_card['lpp1'] == 0 and run_card['lpp2'] == 0:
+            return False
+        pdlabel = run_card['pdlabel']
+        if pdlabel == 'mixed':
+            pdlabel = run_card['pdlabel1']
+    except (KeyError, TypeError):
+        return False
+    return pdlabel == 'lhapdf' or pdlabel in builtin
+
+
 class MadSpinOptions(banner.ConfigFile):
 
     # Unweighting schemes that still work but are no longer offered to the
@@ -375,6 +403,11 @@ class MadSpinOptions(banner.ConfigFile):
                        "offered to each decaying SPIN-1/2 particle. '0' is unphysical "
                        "for a fermion and is dropped from its choices; 'T' is its full "
                        "helicity basis, i.e. that particle summed over.")
+        self.add_param('nominal_share', 1.0,
+                       comment="density spin modes with keep_weight_for_polarization_*: "
+                       "fraction of the decay draws taken from the nominal spin density, "
+                       "the rest shared equally among the polarisation combinations. "
+                       "Below 1 the events are weighted. Default 1: unchanged sampling.")
         self.add_param('density_debug', False, comment='Turn on check against full ME calculation')
         self.add_param('density_tolerance', 1E-4, comment='Tolerance for deviation between density and full ME')
         self.add_param('decay_event_mult', 1E0, comment='Produce more events than needed so that MadSpin does not have to regenerate decay events')
@@ -495,6 +528,15 @@ class MadSpinOptions(banner.ConfigFile):
         canonical = self._canonical_polarization_list(name, value)
         if canonical != list(value):
             dict.__setitem__(self, name, canonical)
+
+    def post_set_nominal_share(self, value, change_userdefine, raiseerror,
+                               *opts):
+        """nominal_share must be between 0 and 1."""
+        if not 0.0 <= value <= 1.0:
+            raise banner.InvalidCmd(
+                "nominal_share is the fraction of the decay draws taken from "
+                "the nominal density, between 0 and 1 (1, the default, is the "
+                "historical sampling). Got %s." % value)
 
     def beampol_me(self, incoming=None):
         """The beam polarisations in the convention the matrix elements use.
@@ -2561,6 +2603,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         # beyond the spinmode check is behind that guard.)
         self._validate_pure_interference()
         self._validate_weighted_decay()
+        self._validate_nominal_share()
         if self._density_spinmode():
             # read (and validate) the production polarisation braces now rather
             # than on the first event, deep inside a worker process
@@ -3692,6 +3735,22 @@ class MadSpinInterface(extended_cmd.Cmd):
                 logger.debug('%s carries no parameters; not checking the '
                              'reused ones', stamp)
                 return
+            # alpha_s(MZ) (SMINPUTS 3) is not compared when the run takes it
+            # from its PDF set: update_dependent writes it into the param_card
+            # after the first run.
+            if 'mgruncard' in self.banner:
+                try:
+                    from_pdf = alphas_from_pdf(self.banner.run_card)
+                except Exception as error:
+                    from_pdf = False
+                    logger.debug('could not read the run_card of the banner '
+                                 '(%s); alpha_s is compared', error)
+                if from_pdf:
+                    try:
+                        previous['sminputs'].get((3,)).value = \
+                            current['sminputs'].get((3,)).value
+                    except (KeyError, AttributeError):
+                        pass
             # Only blocks both cards have: a block that exists on one side only
             # is a change of *model*, which the proc_card of the banner and
             # 'import model' already police, and flagging it here would stop
@@ -4762,7 +4821,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         nb_read = nb_event
         # nb_event for the decay-pool refill sizing is the banner-declared count
         # (historical behaviour), not the physical number of events on disk.
-        nb_event = orig_lhe.get_banner().run_card['nevents']
+        nb_event = max(int(orig_lhe.get_banner().run_card['nevents']), nb_event)
 
         nb_core = self._resolve_nb_core()
         nb_core = max(1, min(nb_core, int(nb_read) if nb_read else 1))
@@ -4800,6 +4859,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         if self._polarization_weights_enabled():
             self._declare_polarization_weights(
                 self._polarization_layout_statics(evt_decayfile))
+            # nominal_share < 1: say in the header that the events are weighted
+            self._declare_nominal_share()
 
         start = time.time()
         logger.info("Start generating decays")
@@ -4852,21 +4913,18 @@ class MadSpinInterface(extended_cmd.Cmd):
                 return n
         return 1
 
-    def _gridpack_env(self):
+    def _gridpack_env(self, shim):
         """Environment for run.sh / gridrun subprocesses. The gridpack scripts
         start with ``#!/usr/bin/env python3``, which otherwise resolves via PATH
         to whatever ``python3`` comes first -- often NOT the interpreter running
         MadSpin. Guarantee the same interpreter by putting a ``python3`` ->
-        sys.executable shim first on PATH."""
+        sys.executable shim first on PATH, in the directory ``shim`` (made and
+        removed by the caller)."""
         env = os.environ.copy()
         # python3 shim so `env python3` == the MadSpin interpreter, regardless
         # of whether dirname(sys.executable) even contains a bare `python3`.
-        if not getattr(self, '_py3_shim_dir', None):
-            import tempfile
-            import atexit
-            shim = tempfile.mkdtemp(prefix='ms_py3shim_')
-            atexit.register(shutil.rmtree, shim, ignore_errors=True)
-            link = pjoin(shim, 'python3')
+        link = pjoin(shim, 'python3')
+        if not os.path.exists(link):
             target = os.path.abspath(sys.executable)
             try:
                 os.symlink(target, link)
@@ -4874,8 +4932,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 with open(link, 'w') as f:
                     f.write('#!/bin/sh\nexec "%s" "$@"\n' % target)
                 os.chmod(link, 0o755)
-            self._py3_shim_dir = shim
-        env['PATH'] = self._py3_shim_dir + os.pathsep + env.get('PATH', '')
+        env['PATH'] = shim + os.pathsep + env.get('PATH', '')
         return env
 
     def _run_gridpack(self, cmd, cwd):
@@ -4884,16 +4941,22 @@ class MadSpinInterface(extended_cmd.Cmd):
         opaque missing-file error. The output is only echoed at DEBUG level, so
         the (very verbose) per-job gridrun progress does not spam the log."""
         import subprocess
+        import tempfile
         import collections as _collections
-        proc = subprocess.Popen(cmd, cwd=cwd, env=self._gridpack_env(),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                bufsize=1, universal_newlines=True)
-        tail = _collections.deque(maxlen=80)
-        for line in proc.stdout:
-            line = line.rstrip('\n')
-            tail.append(line)
-            logger.debug("[gridpack] %s", line)
-        proc.wait()
+        shim = tempfile.mkdtemp(prefix='ms_py3shim_')
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=self._gridpack_env(shim),
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    bufsize=1, universal_newlines=True)
+            tail = _collections.deque(maxlen=80)
+            for line in proc.stdout:
+                line = line.rstrip('\n')
+                tail.append(line)
+                logger.debug("[gridpack] %s", line)
+            proc.wait()
+        finally:
+            shutil.rmtree(shim, ignore_errors=True)
         return proc.returncode, '\n'.join(tail)
 
     def _decay_pool_split(self):
@@ -5195,6 +5258,14 @@ class MadSpinInterface(extended_cmd.Cmd):
             self._log_once('weighted_decay_joint',
                            "MadSpin: decay_output = weighted takes the joint "
                            "path (there is no accept/reject to stage)")
+            return self._announce_mode('joint', self.options['unweighting'])
+        if self._nominal_share_active():
+            # G does not factorise particle by particle: joint test only
+            self._log_once('nominal_share_joint',
+                           "MadSpin: nominal_share = %g takes the joint "
+                           "accept/reject (the mixture density does not "
+                           "factorise particle by particle)",
+                           self._nominal_share())
             return self._announce_mode('joint', self.options['unweighting'])
         asked = mode = self.options['unweighting']
         if mode == 'auto':
@@ -6039,6 +6110,8 @@ class MadSpinInterface(extended_cmd.Cmd):
         density_needs_reshuffle = ctx['density_needs_reshuffle']
         nb_event = ctx['shard_nb_event']
         fixed_order = self.options['fixed_order']
+        # sum w, sum w^2 and count of every written weight (N_eff report)
+        self._weight_moments = {}
 
         # Pure-interference mode: the weight is signed and its mean over the
         # decay phase space is zero, so the historical redraw-until-accept --
@@ -6312,6 +6385,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                               # contributes nothing to the event that is written.
             pi_rejected = False  # 'unweighted': the single draw failed, so this
                                  # production event writes nothing at all
+            mixture = None    # nominal_share: mixture of the accepted trial
             # Consecutive trials whose matrix-element weight was not a finite
             # positive number. This `while 1` has no other exit than an
             # acceptance, so without it a structurally zero weight loops for
@@ -6432,6 +6506,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                         logger.debug('joint accept/reject: weight %s above its '
                                      'max %s, carried on the event weight',
                                      test, maxwgt)
+                    # nominal_share: mixture of this trial (None by default)
+                    mixture = getattr(self, '_ns_trial', None)
                     if offshell_density:
                         # prod_trial has already been reshuffled internally (its
                         # jacobian is in wgt); build the event to write out from the
@@ -6495,6 +6571,9 @@ class MadSpinInterface(extended_cmd.Cmd):
             # have been written with under clipping.
             w_nom = (full_evt[0] if self.options['fixed_order']
                      else full_evt).wgt * br
+            if mixture is not None:
+                # the nominal weight is written times W/G
+                w_nom *= mixture['nominal']
             sum_nom += w_nom
             sum_abs_nom += abs(w_nom)
             sum_sq_nom += w_nom * w_nom
@@ -6534,8 +6613,11 @@ class MadSpinInterface(extended_cmd.Cmd):
                 if pure_interference or weighted_decay:
                     sum_w += full_evt.wgt
                     sum_w2 += full_evt.wgt ** 2
-            self._add_polarization_weights(
-                full_evt, getattr(self, '_pol_weight_ratios', None))
+            if mixture is not None:
+                self._write_nominal_share_weights(full_evt, mixture)
+            else:
+                self._add_polarization_weights(
+                    full_evt, getattr(self, '_pol_weight_ratios', None))
 
             output_lhe.write_events(full_evt)
 
@@ -6571,7 +6653,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                     max_overweight=float(max_overweight),
                     sum_w=float(sum_w),
                     sum_w2=float(sum_w2),
-                    sequential_stats=dict(sequential_stats))
+                    sequential_stats=dict(sequential_stats),
+                    # additive over shards like the counters above
+                    weight_moments=dict(self._weight_moments))
 
     def _report_sequential_stats(self, stats_list, n_written):
         """Per-slot report of the sequential accept/reject.
@@ -7160,14 +7244,14 @@ class MadSpinInterface(extended_cmd.Cmd):
             note = [
                 '#  Pure-interference sample: it keeps ONLY the interference between',
                 '#  the polarisations listed below, so its total cross-section is zero',
-                '#  by construction and <init> is written with XSECUP = 0. That also',
+                '#  by construction and its init block has XSECUP = 0. That also',
                 '#  zeroes XERRUP/XMAXUP, so the file cannot be showered as-is.',
                 '#',
                 '#  The event weights are SIGNED and unweighted UP TO A SIGN -- the',
                 '#  file holds exactly two weight magnitudes:',
                 '#      w = +- sigma_ref * BR * <|W|> / c',
                 '#  with W the signed production/decay convolution, <|W|> its',
-                '#  decay-phase-space mean absolute value and c = <W> the',
+                '#  decay-phase-space mean absolute value and c = mean(W) the',
                 '#  unrestricted decay-side constant, both below. One decay draw was',
                 '#  made per production event and kept with probability |W|/max|W|,',
                 '#  so the file holds FEWER events than were read and the local size',
@@ -7186,13 +7270,13 @@ class MadSpinInterface(extended_cmd.Cmd):
             note = [
                 '#  Pure-interference sample: it keeps ONLY the interference between',
                 '#  the polarisations listed below, so its total cross-section is zero',
-                '#  by construction and <init> is written with XSECUP = 0. That also',
+                '#  by construction and its init block has XSECUP = 0. That also',
                 '#  zeroes XERRUP/XMAXUP, so the file cannot be showered as-is.',
                 '#',
                 '#  The event weights are SIGNED and fully weighted:',
                 '#      w = sigma_ref * BR * W / c',
                 '#  with W the signed production/decay convolution of this event and',
-                '#  c = <W> the decay-side constant below. MG5 writes LHE with',
+                '#  c = mean(W) the decay-side constant below. MG5 writes LHE with',
                 '#  IDWTUP = -4, i.e. the cross-section is the MEAN of the weights,',
                 '#  so this sample is self-normalising: mean(w) = 0 (its rate) and',
                 '#  sum_bin(w) / N_read is the interference contribution to that',
@@ -7204,10 +7288,10 @@ class MadSpinInterface(extended_cmd.Cmd):
         note += [
             '#  Reference normalisation (pb) : %+.8e' % reference,
             '#     (the parent sample cross-section times the branching ratio,',
-            '#      i.e. what <init> would have carried without this mode)',
+            '#      i.e. what the init block would have carried without this mode)',
             '#  Normalisation constant     c : %+.8e  +- %.4f%%' % (
                 c_value, (100 * c_err / abs(c_value)) if c_value else 0.0),
-            '#     (c = <W>, the decay-side mean of the UNRESTRICTED convolution,',
+            '#     (c = mean(W), the decay-side mean of the UNRESTRICTED convolution,',
             '#      measured by the maximum-weight scan over %d trials)' % n_c,
             '#  Analytic candidate for c     : %+.8e  (ratio %.6f)' % (
                 analytic_c, (c_value / analytic_c) if analytic_c else 0.0),
@@ -7380,9 +7464,9 @@ class MadSpinInterface(extended_cmd.Cmd):
             '#  production event and kept, carrying',
             '#      w = w_prod * BR * W / c',
             '#  with W that trial\'s production/decay density convolution and',
-            '#  c = <W> its decay-phase-space mean (a constant, below). MG5',
+            '#  c = mean(W) its decay-phase-space mean (a constant, below). MG5',
             '#  writes LHE with IDWTUP = -4, i.e. the cross-section is the MEAN',
-            '#  of the event weights, so <init> is the ordinary sigma*BR and',
+            '#  of the event weights, so the init block keeps the ordinary sigma*BR and',
             '#  sum_bin(w) / N_file is that bin in pb -- but the per-event',
             '#  weights are NOT constant. Any consumer that assumes unit-weight',
             '#  MadSpin output (counting events, unweighted histograms) is',
@@ -7462,6 +7546,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         )
         self._report_sequential_stats(stats_list, n_written)
         self._report_overweight(stats_list, n_written)
+        self._report_weight_statistics(stats_list)
         if self._pure_interference():
             self._report_pure_interference(base_out, stats_list,
                                            n_processed, n_written)
@@ -7898,6 +7983,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                         dst.write(line)
                         continue
                 if note and lstripped.startswith('</header'):
+                    # no block tag in the notes: the banner reader finds one
+                    # anywhere on a line and starts that block there
                     dst.write('<%s>\n' % note_tag)
                     for entry in note:
                         dst.write('%s\n' % entry)
@@ -8269,14 +8356,16 @@ class MadSpinInterface(extended_cmd.Cmd):
         # both the pure-interference mode and decay_output = weighted need the
         # decay-side constant c, which only this scan measures
         pure_interference = bool(self._pure_interference()) or self._weighted_decay()
-        if self.options['ms_dir'] and os.path.exists(pjoin(self.options['ms_dir'], 'max_wgt')):
+        # nominal_share < 1 bounds G, not W: a cache file of its own
+        max_wgt_file = self._joint_max_wgt_file()
+        if self.options['ms_dir'] and os.path.exists(pjoin(self.options['ms_dir'], max_wgt_file)):
             # in those modes this scan also measures c, so a cached
             # bound may only be reused when the matching c is cached too
             if not pure_interference:
-                return float(open(pjoin(self.options['ms_dir'], 'max_wgt'),'r').read())
+                return float(open(pjoin(self.options['ms_dir'], max_wgt_file),'r').read())
             c_cache = pjoin(self.options['ms_dir'], 'pure_interference_c')
             if os.path.exists(c_cache) and self._read_pi_c_cache(c_cache):
-                cached = float(open(pjoin(self.options['ms_dir'], 'max_wgt'),'r').read())
+                cached = float(open(pjoin(self.options['ms_dir'], max_wgt_file),'r').read())
                 self._pi_max_weight = cached
                 return cached
 
@@ -8330,7 +8419,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             self._finalize_pi_c()
             self._finalize_pi_absw()
         if self.options['ms_dir']:
-            open(pjoin(self.options['ms_dir'], 'max_wgt'),'w').write(str(base_max_weight))
+            open(pjoin(self.options['ms_dir'], max_wgt_file),'w').write(str(base_max_weight))
             if pure_interference:
                 self._write_pi_c_cache(pjoin(self.options['ms_dir'],
                                              'pure_interference_c'))
@@ -10533,10 +10622,217 @@ class MadSpinInterface(extended_cmd.Cmd):
         # fixed_order hands over [event] + counter-events; an Event is itself a
         # list (of Particles), so it cannot be told apart by isinstance(list)
         events = [event] if isinstance(event, lhe_parser.Event) else event
+        moments = getattr(self, '_weight_moments', None)
         for evt in events:
             wgts = evt.parse_reweight()
             for wid, ratio in ratios.items():
                 wgts[wid] = evt.wgt * ratio
+            if moments is not None:
+                _add_weight_moments(moments, evt.wgt,
+                                    ((wid, wgts[wid]) for wid in ratios))
+
+    # -- nominal_share -------------------------------------------------------
+    # The decays are drawn from G = s W + (1-s)/K sum_k W_k/P_k, with s the
+    # share, K the number of combinations and P_k = Tr_k rho / Tr rho, and the
+    # weights are written relative to G: w W/G (nominal), w W_k/G (helicity).
+    # Every component of G integrates to int W over the decay angles, so the
+    # production events and the virtualities are sampled as before.
+
+    # below this fraction of the trace, a combination counts as absent
+    NOMINAL_SHARE_MIN_FRACTION = 1e-9
+
+    def _nominal_share(self):
+        """nominal_share as a float, 1 when the option set does not have it."""
+        try:
+            return float(self.options['nominal_share'])
+        except (KeyError, TypeError, ValueError):
+            return 1.0
+
+    def _nominal_share_active(self):
+        """True when part of the decay draws goes to the helicity states."""
+        return (self._nominal_share() < 1.0
+                and self._polarization_weights_enabled())
+
+    def _validate_nominal_share(self):
+        """Check the options of nominal_share < 1, once at launch."""
+        share = self._nominal_share()
+        if share >= 1.0:
+            return
+        if not 0.0 <= share:
+            raise self.InvalidCmd(
+                "MadSpin: nominal_share is a fraction between 0 and 1, got %s."
+                % share)
+        if not self._density_spinmode():
+            raise self.InvalidCmd(
+                "MadSpin: nominal_share < 1 draws part of the decays from "
+                "helicity-restricted spin densities, which only the density "
+                "spin modes (madspin/full, PA, onshell) build. spinmode = %s. "
+                "Drop nominal_share, or switch spinmode."
+                % self.options['spinmode'])
+        if not self._polarization_weights_enabled():
+            raise self.InvalidCmd(
+                "MadSpin: nominal_share = %g shares the decay draws with the "
+                "polarisation combinations of the helicity weights, and "
+                "neither keep_weight_for_polarization_vector nor _fermion is "
+                "set, so there is nothing to share them with. Set the helicity "
+                "weights (e.g. 'set keep_weight_for_polarization_vector 0, T'), "
+                "or drop nominal_share." % share)
+        if self._decay_output() == 'weighted':
+            raise self.InvalidCmd(
+                "MadSpin: nominal_share chooses the density the accept/reject "
+                "samples, and decay_output = weighted makes no accept/reject "
+                "at all. Use one or the other.")
+        if share == 0.0:
+            # share 0: W/G is defined only if every helicity is listed
+            for species, basis in (('vector', (-1, 0, 1)), ('fermion', (-1, 1))):
+                labels = self._polarization_weight_labels(species)
+                if not labels:
+                    continue
+                covered = set()
+                for _, values in labels:
+                    covered.update(values)
+                missing = [h for h in basis if h not in covered]
+                if missing:
+                    raise self.InvalidCmd(
+                        "MadSpin: nominal_share = 0 draws every decay from the "
+                        "listed helicity states, so the nominal weight is only "
+                        "defined where one of them is non-zero, and "
+                        "keep_weight_for_polarization_%s = %s leaves helicity "
+                        "%s out. List every helicity of a %s (for example "
+                        "0, T), or keep a nominal share above 0."
+                        % (species, [label for label, _ in labels],
+                           ', '.join('%+d' % h for h in missing), species))
+        logger.warning(
+            "MadSpin: nominal_share = %g. A fraction %g of the decay draws is "
+            "taken from the nominal spin density and %g is shared equally "
+            "among the polarisation combinations of the helicity weights, "
+            "each from its own restricted density. Every weight is written "
+            "relative to that mixture, so the output LHE is WEIGHTED: "
+            "mean(w) = sigma*BR (IDWTUP = -4, init block unchanged), but the "
+            "nominal weight is NOT constant. Anything downstream that assumes "
+            "MadSpin events carry a constant weight will be wrong on this "
+            "file.", share, share, 1.0 - share)
+
+    def _nominal_share_weights(self, density_prod, density_dec, prod_static,
+                               full):
+        """{'G': G, 'nominal': W/G, 'hel': {weight id: W_k/G}} for one trial,
+        G in the units of ``full`` (W); None when nothing is shared. W enters G
+        clipped at 0 (a negative W is float32 rounding)."""
+        if not self._nominal_share_active():
+            return None
+        combinations = self._polarization_combinations(prod_static)
+        if not combinations:
+            return None
+        share = self._nominal_share()
+        each = (1.0 - share) / len(combinations)
+        full = float(getattr(full, 'real', full))
+        w_full = full if full > 0.0 else 0.0
+        mixture = share * w_full
+        values = collections.OrderedDict()
+        saved = density_prod.hel_restriction
+        try:
+            trace = density_prod.trace()
+            total = float(getattr(trace, 'real', trace))
+            for wid, restriction in combinations:
+                if restriction == saved:
+                    # the combination is the production brace itself
+                    value, part = full, total
+                else:
+                    density_prod.hel_restriction = restriction
+                    value = density_dec.scalar_multiplication(density_prod)
+                    value = float(getattr(value, 'real', value))
+                    trace = density_prod.trace()
+                    part = float(getattr(trace, 'real', trace))
+                values[wid] = value
+                if total > 0.0 and part > self.NOMINAL_SHARE_MIN_FRACTION * total:
+                    if value > 0.0:
+                        mixture += each * value * (total / part)
+                else:
+                    # a state this event cannot be in: its share stays with W
+                    mixture += each * w_full
+        finally:
+            density_prod.hel_restriction = saved
+        if not (mixture > 0.0 and math.isfinite(mixture)):
+            # every component vanishes, so does W: a dead trial
+            return {'G': 0.0, 'nominal': 0.0,
+                    'hel': collections.OrderedDict((wid, 0.0) for wid in values)}
+        return {'G': mixture, 'nominal': w_full / mixture,
+                'hel': collections.OrderedDict(
+                    (wid, value / mixture) for wid, value in values.items())}
+
+    def _write_nominal_share_weights(self, event, mixture):
+        """Write the accepted trial's mixture on the event: wgt*W_k/G for each
+        helicity weight, W/G on the nominal weight and its <rwgt> entries."""
+        events = [event] if isinstance(event, lhe_parser.Event) else event
+        factor = mixture['nominal']
+        moments = getattr(self, '_weight_moments', None)
+        for evt in events:
+            wgts = evt.parse_reweight()
+            for key in wgts:
+                wgts[key] *= factor
+            for wid, value in mixture['hel'].items():
+                wgts[wid] = evt.wgt * value
+            evt.wgt *= factor
+            if moments is not None:
+                _add_weight_moments(moments, evt.wgt,
+                                    ((wid, wgts[wid]) for wid in mixture['hel']))
+
+    def _declare_nominal_share(self):
+        """Note in the madspin block of the banner that the events are weighted
+        (a block of its own would be dropped by the systematics module)."""
+        if not self._nominal_share_active():
+            return
+        share = self._nominal_share()
+        note = '\n'.join([
+            '#  DECAYS SHARED WITH THE HELICITY STATES: nominal_share = %g' % share,
+            '#  The decay of every event was drawn from the mixture',
+            '#      G = s W + (1 - s)/K sum_k W_k / P_k,    s = %g,' % share,
+            '#  with W the full production/decay spin-density convolution, W_k',
+            '#  the one restricted to polarisation combination k (the weights of',
+            '#  the madspin_polarization group), K their number and P_k the',
+            '#  production-level fraction of k. Every weight carries the factor',
+            '#  (its own density) / G: the nominal weight is w W/G, the helicity',
+            '#  weight of k is w W_k/G, and the other reweighting entries follow',
+            '#  the nominal one. The events are therefore WEIGHTED: the init',
+            '#  block keeps the ordinary sigma*BR and, with IDWTUP = -4, the',
+            '#  cross-section is the MEAN of the weights.'])
+        # dict.get is not available: Banner.get is get_detail
+        card = self.banner['madspin'] if 'madspin' in self.banner else ''
+        if note in card:
+            return
+        self.banner['madspin'] = '%s\n%s\n' % (card.rstrip('\n'), note) \
+            if card.strip() else note + '\n'
+
+    def _joint_max_wgt_file(self):
+        """ms_dir file of the joint maximum weight: one per share below 1,
+        which bounds G rather than W."""
+        if not self._nominal_share_active():
+            return 'max_wgt'
+        return 'max_wgt_nominal_share_%s' % ('%.6g' % self._nominal_share())
+
+    def _report_weight_statistics(self, stats_list):
+        """Log N_eff/N = (sum w)^2 / (N sum w^2) of every weight written."""
+        merged = collections.OrderedDict()
+        for stats in stats_list:
+            for name, (s1, s2, n) in (stats.get('weight_moments') or {}).items():
+                slot = merged.setdefault(name, [0.0, 0.0, 0])
+                slot[0] += s1
+                slot[1] += s2
+                slot[2] += n
+        if not merged:
+            return
+        lines = []
+        for name in ['nominal'] + sorted(k for k in merged if k != 'nominal'):
+            if name not in merged:
+                continue
+            s1, s2, n = merged[name]
+            neff = s1 * s1 / s2 if s2 > 0 else 0.0
+            lines.append('%-26s N_eff/N = %.4f  (N_eff = %.1f of %d events)'
+                         % (name, neff / n if n else 0.0, neff, n))
+        logger.info("MadSpin effective statistics of the weights "
+                    "(nominal_share = %g):\n    %s",
+                    self._nominal_share() if self._nominal_share_active()
+                    else 1.0, '\n    '.join(lines))
 
     @staticmethod
     def _decaying_pdgs(production, evt_decayfile):
@@ -12315,6 +12611,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         decay_me = 1.0
         decay_me_debug = 1.0
         jac = 1.0
+        weight_me = None   # nominal_share: the mixture G in place of full_me
         # a production event (all of whose offshell trial copies share its
         # flavours) is checked once, not on every trial
         checked = getattr(production, '_ms_hoist_source', None) or production
@@ -12403,6 +12700,11 @@ class MadSpinInterface(extended_cmd.Cmd):
             # chain; fold its jacobian into the weight here so the caller does not
             # reshuffle the already-offshell event a second time.
             jac *= jac_reshuffle
+            # nominal_share: the accept/reject and max-weight scan sample G;
+            # full_me stays W for density_debug
+            ns_trial = getattr(self, '_ns_trial', None)
+            if ns_trial is not None:
+                weight_me = ns_trial['me']
             #print(f"full_me from density = {full_me}")
    
             full_event = None
@@ -12472,7 +12774,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                 unrestricted / (production_me * decay_me) * jac
             self._pi_unrestricted_me = None
 
-        return full_event, full_me/(production_me*decay_me)*jac, prod_density_cached
+        if weight_me is None:
+            weight_me = full_me
+        return full_event, weight_me/(production_me*decay_me)*jac, prod_density_cached
 
 
     def me_param_card(self, folder_name=None):
@@ -12750,6 +13054,8 @@ class MadSpinInterface(extended_cmd.Cmd):
                     # the decays are left as they came.
                     if getattr(self, '_pi_probe_c', False):
                         self._pi_unrestricted_me = 0.0
+                    # nominal_share: no mixture for this trial either
+                    self._ns_trial = None
                     if self._polarization_weights_enabled():
                         combinations = self._polarization_combinations(
                             prod_static) or []
@@ -12919,9 +13225,15 @@ class MadSpinInterface(extended_cmd.Cmd):
         # (which every caller unpacks positionally). The joint accept/reject
         # tests the value computed by the last call, so the last ratios are the
         # accepted chain's.
+        #
+        # nominal_share: the mixture of this trial, reset on every call
+        self._ns_trial = None
         if self._polarization_weights_enabled():
             self._polarization_ratios(density_prod, density_dec, prod_static,
                                       full=me)
+            if self._nominal_share_active():
+                self._ns_trial = self._nominal_share_weights(
+                    density_prod, density_dec, prod_static, me)
         # pure interference: the same contraction with the *symmetric* (trace)
         # restriction in place of the cross one, i.e. the convolution an
         # ordinary run would have used. Its decay-phase-space mean is the
@@ -12939,6 +13251,11 @@ class MadSpinInterface(extended_cmd.Cmd):
         # ------------------------------------------------------------------
         denominator = iden_p * sym_factor_prod_ident * prod_color * prod_denominators * sym_factor_decay
         me = ms_density_real(me, 'the production/decay density contraction')/ denominator
+        if self._ns_trial is not None:
+            # G in the units of me, from the raw mixture (me/W is 0/0 at W = 0)
+            scale = density_iden_prod * density_iden_decay / denominator
+            self._ns_trial['me'] = (self._ns_trial['G']
+                                    * float(getattr(scale, 'real', scale)))
         if me_unrestricted is not None:
             me_unrestricted = me_unrestricted * density_iden_prod * density_iden_decay
             self._pi_unrestricted_me = float(
