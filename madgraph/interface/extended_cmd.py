@@ -1778,6 +1778,7 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
                               'Exception: %s' % error.__class__.__name__)
         except KeyboardInterrupt as error:
             # the user stopped it: not a bug, so no debug file or report
+            os.chdir(self.__initpos)
             self.stop_on_keyboard_stop()
             logger.debug('%s interrupted', line, exc_info=True)
             logger.error(self.keyboard_stop_msg)
