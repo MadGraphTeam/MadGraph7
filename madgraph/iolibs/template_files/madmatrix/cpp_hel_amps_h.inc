@@ -122,4 +122,46 @@ namespace madmatrix
         };
       }
   };
+
+  // Amplitude routines run out of line in big subprocesses (MADMATRIX_AMPS_BYVAL = amplitude
+  // count, see madmatrix.mk): inlined at every diagram they overflow the instruction cache.
+  // On the 99 KB shared-memory parts (sm_86/89/120/121) fewer wavefunctions fit in shared
+  // memory and the calls cost more than they save below ~300 amplitudes (L40S g g > t t~ g g
+  // 0.90x, u u~ > t t~ g g g 1.25x).
+#if defined MADMATRIX_AMPS_BYVAL && defined __CUDACC__
+#if !( defined __CUDA_ARCH__ && ( __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210 ) && MADMATRIX_AMPS_BYVAL <= 300 )
+#define MADMATRIX_AMPS_OUT_OF_LINE 1
+#endif
+#endif
+
+#ifdef MADMATRIX_AMPS_OUT_OF_LINE
+  // Wavefunctions, couplings and amplitude cross the call by value, so the call ABI keeps
+  // them in registers: an ALOHAOBJ argument would put them in local memory.
+  struct ALOHAVAL_W { cxtype_amp_sv w[ALOHAOBJ::nw6]; };
+  struct ALOHAVAL_P { fptype_amp_sv p[ALOHAOBJ::np4]; };
+
+  struct ALOHAVAL_COUPLING
+  {
+    static __device__ inline cxtype_sv kernelAccessConst( const fptype* buffer ) { return cxmake( buffer[0], buffer[1] ); }
+  };
+
+  template<class W_ACCESS>
+  __device__ __forceinline__ ALOHAVAL_W
+  alohaval_w( const ALOHAOBJ& o )
+  {
+    const cxtype_amp_sv* w = W_ACCESS::kernelAccessConst( o.w );
+    ALOHAVAL_W v;
+    for( int i = 0; i < ALOHAOBJ::nw6; i++ ) v.w[i] = w[i];
+    return v;
+  }
+
+  // Exact: amplitude routines only read fpamp_of_mom( pvec ).
+  __device__ __forceinline__ ALOHAVAL_P
+  alohaval_p( const ALOHAOBJ& o )
+  {
+    ALOHAVAL_P v;
+    for( int i = 0; i < ALOHAOBJ::np4; i++ ) v.p[i] = fpamp_of_mom( o.pvec[i] );
+    return v;
+  }
+#endif
 %(function_declarations)s

@@ -338,6 +338,12 @@ ifeq ($(BACKEND),cuda)
     GPUFLAGS += -DMADMATRIX_DIRECT_JAMPS
   endif
 
+  # Amplitude routines out of line, by value, in the same big subprocesses: inlined at every diagram they
+  # overflow the instruction cache. The amplitude count feeds the per-architecture gate in HelAmps.
+  ifneq ($(wildcard EvaluateDiagramsDirect.inc),)
+    GPUFLAGS += -DMADMATRIX_AMPS_BYVAL=$(strip $(shell grep -o '&amp_fp\[' EvaluateDiagrams.inc | wc -l))
+  endif
+
   # Extra build warnings
   GPUFLAGS += $(XCOMPILERFLAG) -Wunused-parameter
   ###GPUFLAGS += $(XCOMPILERFLAG) -Wall $(XCOMPILERFLAG) -Wextra $(XCOMPILERFLAG) -Wshadow
