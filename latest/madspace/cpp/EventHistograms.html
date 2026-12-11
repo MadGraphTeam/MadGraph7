@@ -801,16 +801,29 @@
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4NK8madspace15EventHistograms12weight_countEv">
-<span id="_CPPv3NK8madspace15EventHistograms12weight_countEv"></span><span id="_CPPv2NK8madspace15EventHistograms12weight_countEv"></span><span id="madspace::EventHistograms::weight_countC"></span><span class="target" id="classmadspace_1_1EventHistograms_1a55872c5db18fed7571ef7d0a1b6327ac"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">weight_count</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK8madspace15EventHistograms12weight_countEv" title="Link to this definition">¶</a><br /></dt>
+<span id="_CPPv3NK8madspace15EventHistograms12weight_countEv"></span><span id="_CPPv2NK8madspace15EventHistograms12weight_countEv"></span><span id="madspace::EventHistograms::weight_countC"></span><span class="target" id="classmadspace_1_1EventHistograms_1a55872c5db18fed7571ef7d0a1b6327ac"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">weight_count</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK8madspace15EventHistograms12weight_countEv" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Number of systematic variation weights per event, in addition to the nominal weight. </p>
-<p>Zero until the first call of <a class="reference internal" href="#classmadspace_1_1EventHistograms_1adf28b0c1ba676a9debbe941f61a70f04"><span class="std std-ref">fill</span></a>. </p>
+<p>Zero until <a class="reference internal" href="#classmadspace_1_1EventHistograms_1a9e4c9013c2e2b678d3b13a22cc8d7efb"><span class="std std-ref">add</span></a> first merges a batch. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tER9BatchSums">
+<span id="_CPPv3N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tER9BatchSums"></span><span id="_CPPv2N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tER9BatchSums"></span><span id="madspace::EventHistograms::fill__EventBufferR.std::vector:double:CR.std::s.BatchSumsR"></span><span class="target" id="classmadspace_1_1EventHistograms_1aa5d23dfc05e0f18e8a14bc94d8c4fb57"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">fill</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="EventBuffer.html#_CPPv4N8madspace11EventBufferE" title="madspace::EventBuffer"><span class="n"><span class="pre">EventBuffer</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">buffer</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">double</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">syst_weights</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">weight_count</span></span>, <a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSumsE" title="madspace::EventHistograms::BatchSums"><span class="n"><span class="pre">BatchSums</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">batch</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tER9BatchSums" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Fill <code class="docutils literal notranslate"><span class="pre">batch</span></code> from a batch of combined events. </p>
+<p><code class="docutils literal notranslate"><span class="pre">syst_weights</span></code> holds <code class="docutils literal notranslate"><span class="pre">weight_count</span></code> variation weights per event (row-major), as computed by <a class="reference internal" href="SystematicsCalculator.html#classmadspace_1_1SystematicsCalculator"><span class="std std-ref">SystematicsCalculator</span></a>; the nominal weight is taken from <code class="docutils literal notranslate"><span class="pre">buffer</span></code>. Thread-safe for distinct batches. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms3addER9BatchSums">
+<span id="_CPPv3N8madspace15EventHistograms3addER9BatchSums"></span><span id="_CPPv2N8madspace15EventHistograms3addER9BatchSums"></span><span id="madspace::EventHistograms::add__BatchSumsR"></span><span class="target" id="classmadspace_1_1EventHistograms_1a9e4c9013c2e2b678d3b13a22cc8d7efb"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">add</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSumsE" title="madspace::EventHistograms::BatchSums"><span class="n"><span class="pre">BatchSums</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">batch</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms3addER9BatchSums" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Merge <code class="docutils literal notranslate"><span class="pre">batch</span></code> into the histograms and clear it. </p>
+<p>Thread-safe. Adding the batches in a fixed order makes the histograms bitwise reproducible. </p>
 </dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tE">
 <span id="_CPPv3N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tE"></span><span id="_CPPv2N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tE"></span><span id="madspace::EventHistograms::fill__EventBufferR.std::vector:double:CR.std::s"></span><span class="target" id="classmadspace_1_1EventHistograms_1adf28b0c1ba676a9debbe941f61a70f04"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">fill</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="EventBuffer.html#_CPPv4N8madspace11EventBufferE" title="madspace::EventBuffer"><span class="n"><span class="pre">EventBuffer</span></span></a><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">buffer</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">double</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">syst_weights</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">weight_count</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tE" title="Link to this definition">¶</a><br /></dt>
-<dd><p>Fill from a batch of combined events. </p>
-<p><code class="docutils literal notranslate"><span class="pre">syst_weights</span></code> holds <code class="docutils literal notranslate"><span class="pre">weight_count</span></code> variation weights per event (row-major), as computed by <a class="reference internal" href="SystematicsCalculator.html#classmadspace_1_1SystematicsCalculator"><span class="std std-ref">SystematicsCalculator</span></a>; the nominal weight is taken from <code class="docutils literal notranslate"><span class="pre">buffer</span></code>. Thread-safe. </p>
+<dd><p><a class="reference internal" href="#classmadspace_1_1EventHistograms_1aa5d23dfc05e0f18e8a14bc94d8c4fb57"><span class="std std-ref">fill</span></a> and <a class="reference internal" href="#classmadspace_1_1EventHistograms_1a9e4c9013c2e2b678d3b13a22cc8d7efb"><span class="std std-ref">add</span></a> one batch. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -820,6 +833,35 @@
 </dd></dl>
 
 </div>
+<dl class="cpp struct">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms9BatchSumsE">
+<span id="_CPPv3N8madspace15EventHistograms9BatchSumsE"></span><span id="_CPPv2N8madspace15EventHistograms9BatchSumsE"></span><span id="madspace::EventHistograms::BatchSums"></span><span class="target" id="structmadspace_1_1EventHistograms_1_1BatchSums"></span><span class="k"><span class="pre">struct</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">BatchSums</span></span></span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms9BatchSumsE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Bin sums of one batch of events, filled by <a class="reference internal" href="#classmadspace_1_1EventHistograms_1aa5d23dfc05e0f18e8a14bc94d8c4fb57"><span class="std std-ref">fill</span></a> and merged by <a class="reference internal" href="#classmadspace_1_1EventHistograms_1a9e4c9013c2e2b678d3b13a22cc8d7efb"><span class="std std-ref">add</span></a>. </p>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms9BatchSums12weight_countE">
+<span id="_CPPv3N8madspace15EventHistograms9BatchSums12weight_countE"></span><span id="_CPPv2N8madspace15EventHistograms9BatchSums12weight_countE"></span><span id="madspace::EventHistograms::BatchSums::weight_count__std::s"></span><span class="target" id="structmadspace_1_1EventHistograms_1_1BatchSums_1a715f355c7aa1dc44138fdecc3cdaf696"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">weight_count</span></span></span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms9BatchSums12weight_countE" title="Link to this definition">¶</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms9BatchSums11event_countE">
+<span id="_CPPv3N8madspace15EventHistograms9BatchSums11event_countE"></span><span id="_CPPv2N8madspace15EventHistograms9BatchSums11event_countE"></span><span id="madspace::EventHistograms::BatchSums::event_count__std::s"></span><span class="target" id="structmadspace_1_1EventHistograms_1_1BatchSums_1a489021a6670b4fc49336c0cec1715d94"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">event_count</span></span></span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms9BatchSums11event_countE" title="Link to this definition">¶</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms9BatchSums4sumsE">
+<span id="_CPPv3N8madspace15EventHistograms9BatchSums4sumsE"></span><span id="_CPPv2N8madspace15EventHistograms9BatchSums4sumsE"></span><span id="madspace::EventHistograms::BatchSums::sums__std::vector:double:"></span><span class="target" id="structmadspace_1_1EventHistograms_1_1BatchSums_1afdfa8c064f422972b7aa3daa71d865ee"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">double</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">sums</span></span></span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms9BatchSums4sumsE" title="Link to this definition">¶</a><br /></dt>
+<dd></dd></dl>
+
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace15EventHistograms9BatchSums11square_sumsE">
+<span id="_CPPv3N8madspace15EventHistograms9BatchSums11square_sumsE"></span><span id="_CPPv2N8madspace15EventHistograms9BatchSums11square_sumsE"></span><span id="madspace::EventHistograms::BatchSums::square_sums__std::vector:double:"></span><span class="target" id="structmadspace_1_1EventHistograms_1_1BatchSums_1ae668a9b5b6edc1070faa6877e97ade5a"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="kt"><span class="pre">double</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">square_sums</span></span></span><a class="headerlink" href="#_CPPv4N8madspace15EventHistograms9BatchSums11square_sumsE" title="Link to this definition">¶</a><br /></dt>
+<dd></dd></dl>
+
+</div>
+</dd></dl>
+
 </dd></dl>
 
 </section>
@@ -884,8 +926,17 @@
 <li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms15EventHistogramsE10ContextPtrRKNSt6vectorI18EventHistogramSpecEERKNSt6vectorINSt8optionalI21SubprocessObservablesEEEEd"><code class="docutils literal notranslate"><span class="pre">EventHistograms()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace15EventHistograms5specsEv"><code class="docutils literal notranslate"><span class="pre">specs()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace15EventHistograms12weight_countEv"><code class="docutils literal notranslate"><span class="pre">weight_count()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tER9BatchSums"><code class="docutils literal notranslate"><span class="pre">fill()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms3addER9BatchSums"><code class="docutils literal notranslate"><span class="pre">add()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms4fillER11EventBufferRKNSt6vectorIdEENSt6size_tE"><code class="docutils literal notranslate"><span class="pre">fill()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace15EventHistograms7to_jsonEPK21SystematicsCalculator"><code class="docutils literal notranslate"><span class="pre">to_json()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSumsE"><code class="docutils literal notranslate"><span class="pre">madspace::EventHistograms::BatchSums</span></code></a><ul>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSums12weight_countE"><code class="docutils literal notranslate"><span class="pre">weight_count</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSums11event_countE"><code class="docutils literal notranslate"><span class="pre">event_count</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSums4sumsE"><code class="docutils literal notranslate"><span class="pre">sums</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace15EventHistograms9BatchSums11square_sumsE"><code class="docutils literal notranslate"><span class="pre">square_sums</span></code></a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>
