@@ -11,8 +11,15 @@ that create another process group; its environment announces the limit
 
 On macOS, ``proc_pid_rusage`` refuses the footprint of a process of another
 effective user (for example a set-uid helper such as ``ps``). Such a living
-descendant is counted by its resident size from the process snapshot; the
-guarded command's own process must stay readable, or the sample fails.
+descendant is counted by its resident size from the process snapshot while it
+is small and brief: the sample fails (and three failed samples in a row stop
+the command) once the refusing processes together hold more than a share of
+the limit in resident memory (``--refused-footprint-rss-share``), or once one
+of them has refused for longer than ``--refused-footprint-seconds``. The
+guarded command's own process must stay readable, or the sample fails. When
+``ps`` is unavailable, the libproc snapshot keeps such a process in the tree
+with an unknown resident size; a sample whose tree holds a process of unknown
+size whose footprint is refused too fails.
 """
 
 from __future__ import annotations
@@ -47,6 +54,12 @@ MIB = 1024**2
 DEFAULT_LIMIT_GIB = 30.0
 DEFAULT_POLL_INTERVAL = 0.25
 DEFAULT_TERMINATE_GRACE = 5.0
+# Processes that refuse the footprint query are counted by their resident
+# size only while they hold at most this share of the limit together, and
+# each for at most this many seconds. Resident size leaves out compressed and
+# swapped memory, so it may stand in only for small, short-lived helpers.
+DEFAULT_REFUSED_FOOTPRINT_RSS_SHARE = 0.25
+DEFAULT_REFUSED_FOOTPRINT_SECONDS = 30.0
 MEMORY_LIMIT_EXIT_CODE = 137
 WATCHDOG_ERROR_EXIT_CODE = 125
 RSS_LIMIT_REASON = "process-tree-rss-limit"
@@ -58,7 +71,7 @@ DARWIN_PHYSICAL_FOOTPRINT_PROBE_REASON = (
     "darwin-process-tree-physical-footprint-probe-unavailable"
 )
 WATCHDOG_REPORT_KIND = "pyamplicol-memory-watchdog-execution-report"
-WATCHDOG_REPORT_SCHEMA = 2
+WATCHDOG_REPORT_SCHEMA = 3
 WATCHDOG_SCOPE = "complete-orchestrator-process-tree-v1"
 # The guarded command's environment announces the enforced limit in bytes, so
 # the command can fit its own concurrency into it (the loop tests' bounded
@@ -105,6 +118,9 @@ class ProcessInfo:
     pgid: int
     rss_bytes: int
     cpu_seconds: float | None = None
+    # True when the process is known but its resident size could not be read
+    # (``rss_bytes`` is then 0); only the Darwin libproc snapshot sets it.
+    rss_unknown: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +240,13 @@ def _nonnegative_finite(value: str) -> float:
     return parsed
 
 
+def _share(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed) or not 0 <= parsed <= 1:
+        raise argparse.ArgumentTypeError("must be a number between 0 and 1")
+    return parsed
+
+
 def _parse_proc_stat(text: str) -> tuple[int, int]:
     """Return ``(ppid, pgid)`` from Linux ``/proc/PID/stat`` text."""
 
@@ -334,6 +357,15 @@ def _parse_darwin_bsdinfo(text: bytes) -> tuple[int, int, int]:
     pid = struct.unpack_from("=I", text, 12)[0]
     ppid = struct.unpack_from("=I", text, 16)[0]
     pgid = struct.unpack_from("=I", text, 100)[0]
+    return pid, ppid, pgid
+
+
+def _parse_darwin_short_bsdinfo(text: bytes) -> tuple[int, int, int]:
+    """Return ``(pid, ppid, pgid)`` from Darwin ``proc_bsdshortinfo`` bytes."""
+
+    if len(text) < 12:
+        raise ValueError("incomplete Darwin proc_bsdshortinfo record")
+    pid, ppid, pgid = struct.unpack_from("=III", text, 0)
     return pid, ppid, pgid
 
 
@@ -448,6 +480,10 @@ class DarwinPhysicalFootprintProbe:
                     ctypes.c_uint32,
                 )
                 function.restype = ctypes.c_int
+        # Pids that refused in the previous call, with their name looked up
+        # once at the first refusal: a refusing process is named once, and a
+        # known refuser is queried once per call instead of three times.
+        self._refused_names: dict[int, str | None] = {}
 
     def _process_name(self, pid: int) -> str | None:
         """Best-effort executable path or process name; never raises."""
@@ -481,10 +517,12 @@ class DarwinPhysicalFootprintProbe:
         footprints: dict[int, int] = {}
         refused: dict[int, int] = {}
         names: dict[int, str] = {}
+        known_names = self._refused_names
         for pid in sorted(set(pids)):
             error_number = 0
             buffer = ctypes.create_string_buffer(_RUSAGE_INFO_V0_BYTES)
-            for attempt in range(3):
+            attempts = 1 if pid in known_names else 3
+            for attempt in range(attempts):
                 ctypes.set_errno(0)
                 result = self._proc_pid_rusage(
                     pid,
@@ -502,7 +540,10 @@ class DarwinPhysicalFootprintProbe:
                     # footprint snapshots. Its prior RSS remains in this
                     # sample.
                     break
-                if error_number not in {errno.EACCES, errno.EPERM} or attempt == 2:
+                if (
+                    error_number not in {errno.EACCES, errno.EPERM}
+                    or attempt == attempts - 1
+                ):
                     break
                 # Retry in place in case the refusal is transient (a process
                 # crossing exec or exit). A process of another effective user,
@@ -517,7 +558,9 @@ class DarwinPhysicalFootprintProbe:
                     # user's process to an unprivileged caller. The caller
                     # decides whether its resident size may stand in.
                     refused[pid] = error_number
-                    name = self._process_name(pid)
+                    if pid not in known_names:
+                        known_names[pid] = self._process_name(pid)
+                    name = known_names[pid]
                     if name:
                         names[pid] = name
                 # Otherwise it exited; the sampler keeps its last RSS.
@@ -528,19 +571,31 @@ class DarwinPhysicalFootprintProbe:
             raise ProbeError(
                 f"proc_pid_rusage({pid}) failed: {detail}"
             )
+        self._refused_names = {pid: known_names[pid] for pid in refused}
         if refused:
             raise FootprintAccessDenied(footprints, refused, names)
         return footprints
 
 
-def _darwin_libproc_snapshot() -> dict[int, ProcessInfo]:
-    """Collect a Darwin snapshot through libproc when ``ps`` is unavailable."""
+def _darwin_libproc_snapshot(library: object | None = None) -> dict[int, ProcessInfo]:
+    """Collect a Darwin snapshot through libproc when ``ps`` is unavailable.
 
-    library_name = ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib"
-    try:
-        library = ctypes.CDLL(library_name)
-    except OSError as error:
-        raise ProbeError(f"cannot load Darwin libproc: {error}") from error
+    A process of another effective user refuses PROC_PIDTBSDINFO and
+    PROC_PIDTASKINFO to an unprivileged caller, but not PROC_PIDT_SHORTBSDINFO
+    (XNU's ``proc_pidinfo`` checks the user for neither it nor
+    PROC_PIDPATHINFO). Such a process keeps its record, with its parent and
+    group, so it and its descendants stay in the guarded tree; its resident
+    size is unknown (``rss_unknown``) and the sampler must bound it otherwise.
+    """
+
+    if library is None:
+        library_name = (
+            ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib"
+        )
+        try:
+            library = ctypes.CDLL(library_name)
+        except OSError as error:
+            raise ProbeError(f"cannot load Darwin libproc: {error}") from error
 
     library.proc_listallpids.argtypes = (ctypes.c_void_p, ctypes.c_int)
     library.proc_listallpids.restype = ctypes.c_int
@@ -569,9 +624,11 @@ def _darwin_libproc_snapshot() -> dict[int, ProcessInfo]:
     if listed_count <= 0:
         raise ProbeError("Darwin libproc process enumeration yielded no records")
 
-    # PROC_PIDTBSDINFO and PROC_PIDTASKINFO are stable public libproc flavours.
+    # PROC_PIDTBSDINFO, PROC_PIDTASKINFO and PROC_PIDT_SHORTBSDINFO are stable
+    # public libproc flavours.
     proc_pidtbsdinfo = 3
     proc_pidtaskinfo = 4
+    proc_pidt_shortbsdinfo = 13
     bsd_buffer = ctypes.create_string_buffer(256)
     task_buffer = ctypes.create_string_buffer(256)
     records: dict[int, ProcessInfo] = {}
@@ -579,13 +636,35 @@ def _darwin_libproc_snapshot() -> dict[int, ProcessInfo]:
         pid = int(raw_pid)
         if pid <= 0:
             continue
-        bsd_size = library.proc_pidinfo(
-            pid,
-            proc_pidtbsdinfo,
-            0,
-            bsd_buffer,
-            len(bsd_buffer),
-        )
+        try:
+            bsd_size = library.proc_pidinfo(
+                pid,
+                proc_pidtbsdinfo,
+                0,
+                bsd_buffer,
+                len(bsd_buffer),
+            )
+            if bsd_size >= 104:
+                identity = _parse_darwin_bsdinfo(bsd_buffer.raw[:bsd_size])
+            else:
+                short_size = library.proc_pidinfo(
+                    pid,
+                    proc_pidt_shortbsdinfo,
+                    0,
+                    bsd_buffer,
+                    len(bsd_buffer),
+                )
+                if short_size < 12:
+                    # The process exited.
+                    continue
+                identity = _parse_darwin_short_bsdinfo(
+                    bsd_buffer.raw[:short_size]
+                )
+        except ValueError:
+            continue
+        record_pid, ppid, pgid = identity
+        if record_pid != pid:
+            continue
         task_size = library.proc_pidinfo(
             pid,
             proc_pidtaskinfo,
@@ -593,17 +672,11 @@ def _darwin_libproc_snapshot() -> dict[int, ProcessInfo]:
             task_buffer,
             len(task_buffer),
         )
-        if bsd_size < 104 or task_size < 16:
+        if task_size < 16:
+            # Refused (another effective user) or exited since.
+            records[pid] = ProcessInfo(pid, ppid, pgid, 0, rss_unknown=True)
             continue
-        try:
-            record_pid, ppid, pgid = _parse_darwin_bsdinfo(
-                bsd_buffer.raw[:bsd_size]
-            )
-            rss_bytes = _parse_darwin_taskinfo_rss(task_buffer.raw[:task_size])
-        except ValueError:
-            continue
-        if record_pid != pid:
-            continue
+        rss_bytes = _parse_darwin_taskinfo_rss(task_buffer.raw[:task_size])
         cpu_seconds = None
         if timebase is not None:
             with suppress(ValueError):
@@ -670,6 +743,7 @@ class ProcessTreeSampler:
         members = tuple(records[pid] for pid in sorted(selected))
         physical_footprint: int | None = None
         footprint_refused: tuple[tuple[int, str | None], ...] = ()
+        refused_pids: set[int] = set()
         if physical_footprint_probe is not None:
             try:
                 footprints = physical_footprint_probe(
@@ -684,6 +758,7 @@ class ProcessTreeSampler:
                         f" {os.strerror(root_errno)} (guarded command)"
                     ) from denied
                 footprints = denied.footprints
+                refused_pids = set(denied.refused)
                 footprint_refused = tuple(
                     (pid, denied.names.get(pid)) for pid in sorted(denied.refused)
                 )
@@ -692,6 +767,20 @@ class ProcessTreeSampler:
             physical_footprint = sum(
                 footprints.get(member.pid, member.rss_bytes)
                 for member in members
+            )
+        # A member of unknown resident size (libproc snapshot) needs its
+        # footprint; one that exited since holds no memory any more. Without
+        # a probe (the termination path, or the RSS metric off macOS) the
+        # sample only lists members.
+        unbounded = [
+            member.pid
+            for member in members
+            if member.rss_unknown and member.pid in refused_pids
+        ]
+        if unbounded:
+            raise ProbeError(
+                "neither resident size nor physical footprint is readable for"
+                f" pid {','.join(map(str, unbounded))} in the guarded tree"
             )
         return MemorySample(
             rss_bytes=sum(record.rss_bytes for record in members),
@@ -720,6 +809,48 @@ def guarded_environment(
 
 def _format_bytes(value: int) -> str:
     return f"{value / GIB:.3f} GiB"
+
+
+def _refused_footprint_problem(
+    sample: MemorySample,
+    refused_since: dict[int, float],
+    now: float,
+    *,
+    rss_cap_bytes: int,
+    max_seconds: float,
+) -> str | None:
+    """Why the resident size may not stand in for the refused footprints.
+
+    ``refused_since`` maps each pid refusing in consecutive samples to the
+    time it first refused; it is updated here.
+    """
+
+    refused = dict(sample.footprint_refused)
+    for pid in tuple(refused_since):
+        if pid not in refused:
+            del refused_since[pid]
+    for pid in refused:
+        refused_since.setdefault(pid, now)
+    if not refused:
+        return None
+    labels = ",".join(f"{pid}({name or '?'})" for pid, name in refused.items())
+    refused_rss = sum(
+        member.rss_bytes for member in sample.members if member.pid in refused
+    )
+    if refused_rss > rss_cap_bytes:
+        return (
+            f"processes refusing the physical footprint pid(process)={labels}"
+            f" hold {_format_bytes(refused_rss)} resident, more than"
+            f" {_format_bytes(rss_cap_bytes)}; their footprint cannot be bounded"
+        )
+    oldest = min(refused, key=lambda pid: refused_since[pid])
+    if now - refused_since[oldest] > max_seconds:
+        return (
+            "physical footprint refused for more than"
+            f" {max_seconds:g} s by pid(process)={oldest}({refused[oldest] or '?'});"
+            " its footprint cannot be bounded"
+        )
+    return None
 
 
 def _guard_observation(sample: MemorySample) -> tuple[int, str]:
@@ -815,8 +946,15 @@ def _emit_final_report(
     peak_guard_bytes: int,
     peak_processes: int,
     stderr: TextIO,
+    footprint_rss_fallback_samples: int = 0,
+    footprint_rss_fallback_pids: Iterable[int] = (),
 ) -> int:
-    """Write one terminal content-addressed report and return the final status."""
+    """Write one terminal content-addressed report and return the final status.
+
+    ``footprint_rss_fallback_samples`` counts the samples in which a process
+    refusing the physical-footprint query was counted by its resident size,
+    and ``footprint_rss_fallback_pids`` lists those processes.
+    """
 
     if report_path is None:
         return watchdog_exit_code
@@ -878,6 +1016,8 @@ def _emit_final_report(
             "peak_physical_footprint_bytes": peak_physical_footprint_bytes,
             "peak_guard_bytes": peak_guard_bytes,
             "peak_processes": peak_processes,
+            "footprint_rss_fallback_samples": footprint_rss_fallback_samples,
+            "footprint_rss_fallback_pids": sorted(set(footprint_rss_fallback_pids)),
         },
         "result_binding": {
             "requested": bound_result_path is not None,
@@ -912,6 +1052,8 @@ def run_guarded(
     stderr: TextIO = sys.stderr,
     report_path: Path | None = None,
     bound_result_path: Path | None = None,
+    refused_footprint_rss_share: float = DEFAULT_REFUSED_FOOTPRINT_RSS_SHARE,
+    refused_footprint_seconds: float = DEFAULT_REFUSED_FOOTPRINT_SECONDS,
 ) -> int:
     """Run ``command`` and return its shell-compatible exit status."""
 
@@ -923,6 +1065,11 @@ def run_guarded(
         raise ValueError("poll_interval must be positive")
     if terminate_grace < 0:
         raise ValueError("terminate_grace must be non-negative")
+    if not 0 <= refused_footprint_rss_share <= 1:
+        raise ValueError("refused_footprint_rss_share must lie in [0, 1]")
+    if refused_footprint_seconds < 0:
+        raise ValueError("refused_footprint_seconds must be non-negative")
+    refused_rss_cap = int(limit_bytes * refused_footprint_rss_share)
 
     started_at_utc = _utc_now()
     started_monotonic = time.monotonic()
@@ -943,7 +1090,14 @@ def run_guarded(
     probe_failure_count = 0
     maximum_consecutive_probe_failures = 0
     footprint_rss_fallback_samples = 0
+    footprint_rss_fallback_pids: set[int] = set()
+    refused_since: dict[int, float] = {}
     report_emitted = False
+
+    def fallback_detail() -> str:
+        if not footprint_rss_fallback_samples:
+            return ""
+        return f" footprint_rss_fallback_samples={footprint_rss_fallback_samples}"
 
     def finish(
         exit_code: int,
@@ -980,6 +1134,8 @@ def run_guarded(
             peak_guard_bytes=peak_guard,
             peak_processes=peak_processes,
             stderr=stderr,
+            footprint_rss_fallback_samples=footprint_rss_fallback_samples,
+            footprint_rss_fallback_pids=footprint_rss_fallback_pids,
         )
 
     try:
@@ -1058,7 +1214,8 @@ def run_guarded(
                         "memory-watchdog: command exited while memory"
                         " enforcement was unavailable"
                         f" reason={pending_probe_reason}"
-                        f" child_exit={_normalized_exit_code(returncode)}",
+                        f" child_exit={_normalized_exit_code(returncode)}"
+                        + fallback_detail(),
                         file=stderr,
                         flush=True,
                     )
@@ -1078,6 +1235,17 @@ def run_guarded(
                     records,
                     physical_footprint_probe=physical_footprint_probe,
                 )
+                # Over the limit, the run stops on this sample anyway.
+                if _guard_observation(sample)[0] <= limit_bytes:
+                    problem = _refused_footprint_problem(
+                        sample,
+                        refused_since,
+                        time.monotonic(),
+                        rss_cap_bytes=refused_rss_cap,
+                        max_seconds=refused_footprint_seconds,
+                    )
+                    if problem is not None:
+                        raise ProbeError(problem)
             except ProbeError as error:
                 consecutive_probe_failures += 1
                 probe_failure_count += 1
@@ -1099,7 +1267,8 @@ def run_guarded(
                         "memory-watchdog: command exited while memory"
                         " enforcement was unavailable"
                         f" reason={probe_reason}"
-                        f" child_exit={_normalized_exit_code(returncode)}",
+                        f" child_exit={_normalized_exit_code(returncode)}"
+                        + fallback_detail(),
                         file=stderr,
                         flush=True,
                     )
@@ -1119,7 +1288,8 @@ def run_guarded(
                     )
                     print(
                         "memory-watchdog: terminating after repeated memory"
-                        f" probe failures reason={probe_reason}",
+                        f" probe failures reason={probe_reason}"
+                        + fallback_detail(),
                         file=stderr,
                         flush=True,
                     )
@@ -1142,7 +1312,8 @@ def run_guarded(
                             "memory-watchdog: command exited while memory"
                             " enforcement was unavailable"
                             f" reason={pending_probe_reason}"
-                            f" child_exit={_normalized_exit_code(returncode)}",
+                            f" child_exit={_normalized_exit_code(returncode)}"
+                            + fallback_detail(),
                             file=stderr,
                             flush=True,
                         )
@@ -1156,15 +1327,20 @@ def run_guarded(
                 pending_probe_reason = None
                 if sample.footprint_refused:
                     footprint_rss_fallback_samples += 1
-                    if footprint_rss_fallback_samples == 1:
+                    new = [
+                        (pid, name)
+                        for pid, name in sample.footprint_refused
+                        if pid not in footprint_rss_fallback_pids
+                    ]
+                    if new:
+                        footprint_rss_fallback_pids.update(pid for pid, _ in new)
                         refused = ",".join(
-                            f"{pid}({name or '?'})"
-                            for pid, name in sample.footprint_refused
+                            f"{pid}({name or '?'})" for pid, name in new
                         )
                         print(
                             "memory-watchdog: physical footprint refused for"
                             f" pid(process)={refused}; counting their resident"
-                            " size (logged once per run)",
+                            " size (each process logged once)",
                             file=stderr,
                             flush=True,
                         )
@@ -1191,7 +1367,7 @@ def run_guarded(
                         f" rss={_format_bytes(sample.rss_bytes)}"
                         f" physical_footprint={physical_detail}"
                         f" processes={len(sample.members)};"
-                        " terminating tree",
+                        " terminating tree" + fallback_detail(),
                         file=stderr,
                         flush=True,
                     )
@@ -1221,7 +1397,8 @@ def run_guarded(
                         "memory-watchdog: command exited while memory"
                         " enforcement was unavailable"
                         f" reason={pending_probe_reason}"
-                        f" child_exit={_normalized_exit_code(returncode)}",
+                        f" child_exit={_normalized_exit_code(returncode)}"
+                        + fallback_detail(),
                         file=stderr,
                         flush=True,
                     )
@@ -1242,13 +1419,7 @@ def run_guarded(
                     f" exit={normalized} peak_rss={_format_bytes(peak_rss)}"
                     f" peak_physical_footprint={footprint_detail}"
                     f" peak_guard={_format_bytes(peak_guard)}"
-                    f" peak_processes={peak_processes}"
-                    + (
-                        " footprint_rss_fallback_samples="
-                        f"{footprint_rss_fallback_samples}"
-                        if footprint_rss_fallback_samples
-                        else ""
-                    ),
+                    f" peak_processes={peak_processes}" + fallback_detail(),
                     file=stderr,
                     flush=True,
                 )
@@ -1314,6 +1485,26 @@ def _parser() -> argparse.ArgumentParser:
         help=(
             "seconds between TERM and KILL when stopping a tree "
             f"(default: {DEFAULT_TERMINATE_GRACE:g})"
+        ),
+    )
+    parser.add_argument(
+        "--refused-footprint-rss-share",
+        type=_share,
+        default=DEFAULT_REFUSED_FOOTPRINT_RSS_SHARE,
+        help=(
+            "largest share of the limit that processes refusing the macOS"
+            " footprint query may hold in resident memory before a sample"
+            f" fails (default: {DEFAULT_REFUSED_FOOTPRINT_RSS_SHARE:g})"
+        ),
+    )
+    parser.add_argument(
+        "--refused-footprint-seconds",
+        type=_nonnegative_finite,
+        default=DEFAULT_REFUSED_FOOTPRINT_SECONDS,
+        help=(
+            "longest time one process may refuse the macOS footprint query"
+            " before samples fail"
+            f" (default: {DEFAULT_REFUSED_FOOTPRINT_SECONDS:g})"
         ),
     )
     parser.add_argument(
@@ -1412,6 +1603,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         physical_footprint_probe=physical_footprint_probe,
         report_path=arguments.report_json,
         bound_result_path=arguments.bind_result_json,
+        refused_footprint_rss_share=arguments.refused_footprint_rss_share,
+        refused_footprint_seconds=arguments.refused_footprint_seconds,
     )
 
 

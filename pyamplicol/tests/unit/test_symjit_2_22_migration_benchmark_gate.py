@@ -1066,6 +1066,8 @@ def _watchdog_report_record(campaign_path: Path) -> dict[str, object]:
                 "peak_physical_footprint_bytes": None,
                 "peak_guard_bytes": 10 * 1024**3,
                 "peak_processes": 4,
+                "footprint_rss_fallback_samples": 0,
+                "footprint_rss_fallback_pids": [],
             },
             "result_binding": {
                 "requested": True,
@@ -1668,6 +1670,8 @@ def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
         enforcement = payload["enforcement"]
         enforcement["probe_failure_count"] = 7
         enforcement["maximum_consecutive_probe_failures"] = 1
+        enforcement["footprint_rss_fallback_samples"] = 4
+        enforcement["footprint_rss_fallback_pids"] = [4243, 4250]
 
     _rewrite_watchdog_report(paths["watchdog-report"], recovered)
     comparison = _compare(paths)
@@ -1680,6 +1684,7 @@ def test_gate_accepts_watchdog_probe_failures_recovered_below_policy(
         ("tool", "authenticated watchdog tool"),
         ("limit", "30-GiB enforcement"),
         ("retry", "recovered-probe retry policy"),
+        ("fallback", "resident-size fallback record is inconsistent"),
         ("session", "command session differs"),
         ("result", "content-address the supplied paired campaign"),
     ),
@@ -1699,6 +1704,8 @@ def test_gate_rejects_readdressed_watchdog_report_tampering(
         elif mutation == "retry":
             payload["enforcement"]["probe_failure_count"] = 3
             payload["enforcement"]["maximum_consecutive_probe_failures"] = 3
+        elif mutation == "fallback":
+            payload["enforcement"]["footprint_rss_fallback_samples"] = 2
         elif mutation == "session":
             command = payload["execution"]["command"]
             session_index = command.index("--session-id") + 1
