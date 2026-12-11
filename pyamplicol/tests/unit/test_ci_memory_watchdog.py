@@ -7,6 +7,7 @@ import errno
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import signal
@@ -15,6 +16,8 @@ import subprocess
 import sys
 import time
 import tomllib
+import types
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -817,8 +820,10 @@ class _FakeProcPidRusage:
         self.footprints = footprints
         self.refused = refused
         self.errors = errors
+        self.calls: list[int] = []
 
     def __call__(self, pid: int, _flavor: int, buffer: object) -> int:
+        self.calls.append(pid)
         if pid in self.footprints:
             payload = struct.pack("=Q", self.footprints[pid])
             ctypes.memmove(ctypes.addressof(buffer) + 72, payload, len(payload))
@@ -1107,6 +1112,853 @@ def test_limit_acts_on_the_rss_of_a_refused_helper(
     assert child.signals
     # 2 MiB read for the command + 20 MiB resident for the helper.
     assert "physical_footprint=0.021 GiB" in stderr.getvalue()
+
+
+def _fallback_run(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshotter: object,
+    library: _FakeLibproc,
+    child: _FakeChild,
+    **kwargs: object,
+) -> tuple[int, str]:
+    _install_child(monkeypatch, child)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+    stderr = io.StringIO()
+    returncode = watchdog.run_guarded(
+        ("generation",),
+        limit_bytes=16 * watchdog.MIB,
+        poll_interval=0.001,
+        terminate_grace=0,
+        snapshotter=snapshotter,  # type: ignore[arg-type]
+        physical_footprint_probe=probe,
+        stderr=stderr,
+        **kwargs,  # type: ignore[arg-type]
+    )
+    return returncode, stderr.getvalue()
+
+
+def _exiting_snapshotter(
+    child: _FakeChild, helper_rss: int, exit_after: int = 10
+) -> object:
+    snapshots = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == exit_after:
+            child.returncode = 0
+        return _tree_with_helper(child, helper_rss)
+
+    return snapshotter
+
+
+def test_large_refused_helper_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 6 MiB resident is more than a quarter of the 16 MiB limit, though the
+    # tree (1 + 6 MiB) is under the limit: the footprint cannot be bounded.
+    child = _FakeChild()
+    report = tmp_path / "report.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        _exiting_snapshotter(child, 6 * watchdog.MIB),
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        child,
+        report_path=report,
+    )
+    payload = json.loads(report.read_text(encoding="ascii"))
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [child.pid + 1]
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert child.signals
+    assert "memory probe failed (3/3)" in text
+    assert f"pid(process)={child.pid + 1}(?) hold 0.006 GiB resident" in text
+    assert "terminating after repeated memory probe failures" in text
+
+
+def test_refused_rss_share_is_configurable(monkeypatch: pytest.MonkeyPatch) -> None:
+    child = _FakeChild()
+    returncode, text = _fallback_run(
+        monkeypatch,
+        _exiting_snapshotter(child, 6 * watchdog.MIB),
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        child,
+        refused_footprint_rss_share=0.5,
+    )
+
+    assert returncode == 0
+    assert "memory probe failed" not in text
+    assert "footprint_rss_fallback_samples=10" in text
+
+
+def test_long_refusing_helper_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    child = _FakeChild()
+    returncode, text = _fallback_run(
+        monkeypatch,
+        _exiting_snapshotter(child, watchdog.MIB),
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        child,
+        refused_footprint_seconds=0,
+    )
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert child.signals
+    assert f"refused for more than 0 s by pid(process)={child.pid + 1}(?)" in text
+    # The first sample still counted the helper by its resident size.
+    assert "footprint_rss_fallback_samples=1" in text
+
+
+def test_brief_refusals_of_new_pids_each_pass_and_are_each_named_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A new short-lived helper (another pid) every two samples, as the
+    # resource reporter's ``ps`` does; each pid is named once.
+    child = _FakeChild()
+    snapshots = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 4:
+            child.returncode = 0
+        helper = child.pid + 1 + (snapshots - 1) // 2
+        return {
+            child.pid: watchdog.ProcessInfo(child.pid, 1, child.pid, watchdog.MIB),
+            helper: watchdog.ProcessInfo(helper, child.pid, child.pid, watchdog.MIB),
+        }
+
+    library = _FakeLibproc(
+        {child.pid: watchdog.MIB},
+        refused={child.pid + 1, child.pid + 2},
+        names={child.pid + 1: "ps", child.pid + 2: "ps"},
+    )
+    returncode, text = _fallback_run(
+        monkeypatch, snapshotter, library, child, refused_footprint_seconds=0.5
+    )
+
+    assert returncode == 0
+    assert "memory probe failed" not in text
+    assert text.count("physical footprint refused") == 2
+    assert f"pid(process)={child.pid + 1}(ps);" in text
+    assert f"pid(process)={child.pid + 2}(ps);" in text
+    assert "footprint_rss_fallback_samples=4" in text
+
+
+def test_refused_pid_is_named_once_and_queried_once_per_later_sample() -> None:
+    paths = _FakeProcName({101: "/bin/ps"})
+    library = _FakeLibproc({100: watchdog.MIB}, refused={101}, paths=paths)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+
+    for _ in range(3):
+        with pytest.raises(watchdog.FootprintAccessDenied) as denied:
+            probe((100, 101))
+        assert denied.value.names == {101: "/bin/ps"}
+    assert len(paths.sizes) == 1
+    # Three tries on the first refusal, one on each later sample.
+    assert library.proc_pid_rusage.calls.count(101) == 3 + 1 + 1
+
+    # Once readable, the pid leaves the cache: a later refusal (a reused pid)
+    # is retried and named again.
+    library.proc_pid_rusage.footprints[101] = watchdog.MIB
+    assert probe((100, 101)) == {100: watchdog.MIB, 101: watchdog.MIB}
+    del library.proc_pid_rusage.footprints[101]
+    with pytest.raises(watchdog.FootprintAccessDenied):
+        probe((100, 101))
+    assert len(paths.sizes) == 2
+    assert library.proc_pid_rusage.calls.count(101) == 5 + 1 + 3
+
+
+def test_report_and_exits_carry_the_rss_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Command finished: the JSON report carries the counter and the pids.
+    child = _FakeChild()
+    report = tmp_path / "finished.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        _exiting_snapshotter(child, watchdog.MIB, exit_after=3),
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        child,
+        report_path=report,
+    )
+    enforcement = json.loads(report.read_text(encoding="ascii"))["enforcement"]
+    assert returncode == 0
+    assert enforcement["footprint_rss_fallback_samples"] == 3
+    assert enforcement["footprint_rss_fallback_pids"] == [child.pid + 1]
+
+    # Memory limit: the command grows over the limit on the second sample.
+    child = _FakeChild()
+    snapshots = 0
+
+    def growing() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        records = _tree_with_helper(child, watchdog.MIB)
+        if snapshots >= 2:
+            records[child.pid] = watchdog.ProcessInfo(
+                child.pid, 1, child.pid, 20 * watchdog.MIB
+            )
+        return records
+
+    report = tmp_path / "limit.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        growing,
+        _FakeLibproc({}, refused={child.pid + 1}),
+        child,
+        report_path=report,
+    )
+    enforcement = json.loads(report.read_text(encoding="ascii"))["enforcement"]
+    assert returncode == watchdog.MEMORY_LIMIT_EXIT_CODE
+    # Both samples, the one over the limit too, counted the helper's RSS.
+    assert "terminating tree footprint_rss_fallback_samples=2" in text
+    assert enforcement["footprint_rss_fallback_samples"] == 2
+    assert enforcement["footprint_rss_fallback_pids"] == [child.pid + 1]
+
+    # Probe failures: the command's own footprint is refused from the second
+    # sample on.
+    child = _FakeChild()
+    library = _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1})
+    snapshots = 0
+
+    def refusing_root() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 2:
+            del library.proc_pid_rusage.footprints[child.pid]
+            library.proc_pid_rusage.refused.add(child.pid)
+        return _tree_with_helper(child, watchdog.MIB)
+
+    report = tmp_path / "probe.json"
+    returncode, text = _fallback_run(
+        monkeypatch, refusing_root, library, child, report_path=report
+    )
+    enforcement = json.loads(report.read_text(encoding="ascii"))["enforcement"]
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert (
+        "terminating after repeated memory probe failures reason="
+        f"{watchdog.DARWIN_PHYSICAL_FOOTPRINT_PROBE_REASON}"
+        " footprint_rss_fallback_samples=1"
+    ) in text
+    assert enforcement["footprint_rss_fallback_samples"] == 1
+    assert enforcement["footprint_rss_fallback_pids"] == [child.pid + 1]
+
+
+def test_refused_footprint_options_reach_run_guarded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_guarded(command: object, **kwargs: object) -> int:
+        del command
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(watchdog.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(watchdog, "run_guarded", fake_run_guarded)
+
+    assert watchdog.main(("--", "synthetic-child")) == 0
+    assert captured["refused_footprint_rss_share"] == 0.25
+    assert captured["refused_footprint_seconds"] == 30.0
+    assert captured["refused_footprint_rss_max_bytes"] == 512 * watchdog.MIB
+    assert (
+        watchdog.main(
+            (
+                "--refused-footprint-rss-share",
+                "0.5",
+                "--refused-footprint-seconds",
+                "0",
+                "--refused-footprint-rss-max-mib",
+                "64",
+                "--",
+                "synthetic-child",
+            )
+        )
+        == 0
+    )
+    assert captured["refused_footprint_rss_share"] == 0.5
+    assert captured["refused_footprint_seconds"] == 0.0
+    assert captured["refused_footprint_rss_max_bytes"] == 64 * watchdog.MIB
+    for bad in (
+        ("--refused-footprint-rss-share", "1.5"),
+        ("--refused-footprint-seconds", "-1"),
+        ("--refused-footprint-rss-max-mib", "-1"),
+        ("--refused-footprint-seconds", "nan"),
+        # Finite, but its byte count is not.
+        ("--refused-footprint-rss-max-mib", "1e303"),
+    ):
+        with pytest.raises(SystemExit) as invalid:
+            watchdog.main((*bad, "--", "true"))
+        assert invalid.value.code == 2
+
+
+class _FakeSnapshotLibproc:
+    """``proc_listallpids`` and ``proc_pidinfo`` for ``_darwin_libproc_snapshot``.
+
+    ``processes`` maps pid to ``(ppid, pgid, rss)``; a pid in ``other_user``
+    refuses PROC_PIDTBSDINFO and PROC_PIDTASKINFO but answers
+    PROC_PIDT_SHORTBSDINFO, as XNU does for another effective user's process.
+    """
+
+    class _Function:
+        argtypes: object = None
+        restype: object = None
+
+        def __init__(self, function: object) -> None:
+            self.function = function
+
+        def __call__(self, *args: object) -> int:
+            return self.function(*args)  # type: ignore[operator]
+
+    def __init__(
+        self, processes: dict[int, tuple[int, int, int]], other_user: set[int]
+    ) -> None:
+        self.processes = processes
+        self.other_user = other_user
+        self.proc_listallpids = self._Function(self._listallpids)
+        self.proc_pidinfo = self._Function(self._pidinfo)
+
+    def _listallpids(self, buffer: object, _size: int) -> int:
+        if buffer is not None:
+            for index, pid in enumerate(sorted(self.processes)):
+                buffer[index] = pid  # type: ignore[index]
+        return len(self.processes)
+
+    def _pidinfo(
+        self, pid: int, flavor: int, _arg: int, buffer: object, _size: int
+    ) -> int:
+        ppid, pgid, rss = self.processes[pid]
+        if flavor == 13:  # PROC_PIDT_SHORTBSDINFO
+            data = bytearray(64)
+            struct.pack_into("=III", data, 0, pid, ppid, pgid)
+        elif pid in self.other_user:
+            return 0
+        elif flavor == 3:  # PROC_PIDTBSDINFO
+            data = bytearray(136)
+            struct.pack_into("=I", data, 12, pid)
+            struct.pack_into("=I", data, 16, ppid)
+            struct.pack_into("=I", data, 100, pgid)
+        else:  # PROC_PIDTASKINFO
+            data = bytearray(96)
+            struct.pack_into("=Q", data, 8, rss)
+        ctypes.memmove(buffer, bytes(data), len(data))
+        return len(data)
+
+
+def test_libproc_snapshot_keeps_another_users_process_in_the_tree() -> None:
+    # 101 runs as another user in its own group; 102 is its child.
+    library = _FakeSnapshotLibproc(
+        {
+            1: (0, 1, watchdog.MIB),
+            100: (1, 100, 3 * watchdog.MIB),
+            101: (100, 101, 9 * watchdog.MIB),
+            102: (101, 101, 5 * watchdog.MIB),
+        },
+        other_user={1, 101},
+    )
+
+    # By default (the performance-report supervisor) such a process is left
+    # out, as before.
+    assert set(watchdog._darwin_libproc_snapshot(library)) == {100, 102}
+
+    records = watchdog._darwin_libproc_snapshot(library, keep_unreadable=True)
+
+    assert records[101] == watchdog.ProcessInfo(101, 100, 101, 0, rss_unknown=True)
+    assert records[102].rss_bytes == 5 * watchdog.MIB
+    assert records[1].rss_unknown
+
+    # Its footprint refused too, its size is unbounded: the sample fails.
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({100: watchdog.MIB, 102: 5 * watchdog.MIB}, refused={101}),
+        pid_exists=lambda _pid: True,
+    )
+    sample = watchdog.ProcessTreeSampler(100, 100).sample(
+        records, physical_footprint_probe=probe
+    )
+    # A lower bound: 101 counts 0 ...
+    assert sample.physical_footprint_bytes == 6 * watchdog.MIB
+    assert sample.footprint_refused == ((101, None),)
+    # ... which may not stand in under the limit.
+    problem = watchdog._refused_footprint_problem(
+        sample, {}, 0.0, rss_cap_bytes=watchdog.GIB, max_seconds=30.0
+    )
+    assert isinstance(problem, watchdog.FootprintUnbounded)
+    assert "pid 101 in the guarded tree" in str(problem)
+    assert problem.pids == (101,)
+    # Termination samples without a probe: both stay members to be signalled.
+    members = watchdog.ProcessTreeSampler(100, 100).sample(records).members
+    assert [member.pid for member in members] == [100, 101, 102]
+
+    # A readable footprint bounds it, and its child stays a member.
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc(
+            {100: watchdog.MIB, 101: 2 * watchdog.MIB, 102: 5 * watchdog.MIB}
+        ),
+        pid_exists=lambda _pid: True,
+    )
+    sample = watchdog.ProcessTreeSampler(100, 100).sample(
+        records, physical_footprint_probe=probe
+    )
+    assert [member.pid for member in sample.members] == [100, 101, 102]
+    assert sample.physical_footprint_bytes == 8 * watchdog.MIB
+
+
+def _clocked_run(
+    monkeypatch: pytest.MonkeyPatch,
+    steps: Sequence[tuple[int | None, bool]],
+    **kwargs: object,
+) -> tuple[int, str, _FakeChild]:
+    """Run with a fake clock that moves 10 s per sample.
+
+    ``steps`` gives, per sample, the helper's pid (None: no helper) and
+    whether it refuses the footprint query; the command exits at the last.
+    """
+
+    child = _FakeChild()
+    clock = [0.0]
+    monkeypatch.setattr(
+        watchdog,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _s: None),
+    )
+    library = _FakeLibproc({child.pid: watchdog.MIB})
+    rusage = library.proc_pid_rusage
+    index = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal index
+        clock[0] += 10.0
+        helper, refuses = steps[min(index, len(steps) - 1)]
+        index += 1
+        if index == len(steps):
+            child.returncode = 0
+        records = {
+            child.pid: watchdog.ProcessInfo(child.pid, 1, child.pid, watchdog.MIB)
+        }
+        if helper is not None:
+            records[helper] = watchdog.ProcessInfo(
+                helper, child.pid, child.pid, watchdog.MIB
+            )
+            if refuses:
+                rusage.footprints.pop(helper, None)
+                rusage.refused.add(helper)
+            else:
+                rusage.refused.discard(helper)
+                rusage.footprints[helper] = watchdog.MIB
+        return records
+
+    returncode, text = _fallback_run(monkeypatch, snapshotter, library, child, **kwargs)
+    return returncode, text, child
+
+
+@pytest.mark.parametrize(
+    "steps",
+    (
+        # New short-lived helpers, 20 s each, 60 s in all, under a 25 s cap.
+        ((43301, True), (43301, True), (43302, True), (43302, True),
+         (43303, True), (43303, True)),
+        # One helper refuses, leaves the tree, and refuses again.
+        ((43301, True), (43301, True), (None, False), (43301, True),
+         (43301, True)),
+        # One helper refuses, is readable for two samples, and refuses again.
+        ((43301, True), (43301, True), (43301, False), (43301, False),
+         (43301, True), (43301, True)),
+    ),
+)
+def test_time_cap_counts_each_pid_streak_on_its_own(
+    monkeypatch: pytest.MonkeyPatch, steps: tuple[tuple[int | None, bool], ...]
+) -> None:
+    returncode, text, _child = _clocked_run(
+        monkeypatch, steps, refused_footprint_seconds=25
+    )
+
+    assert returncode == 0
+    assert "memory probe failed" not in text
+
+
+def test_time_cap_stops_one_pid_refusing_past_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    report = tmp_path / "report.json"
+    returncode, text, _child = _clocked_run(
+        monkeypatch,
+        ((43301, True),) * 7,
+        refused_footprint_seconds=25,
+        report_path=report,
+    )
+
+    payload = json.loads(report.read_text(encoding="ascii"))
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert "refused for more than 25 s by pid(process)=43301(?)" in text
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [43301]
+    assert payload["enforcement"]["footprint_rss_fallback_pids"] == [43301]
+
+
+def test_refusing_processes_are_bounded_by_their_summed_rss(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Two helpers of 3 MiB: each is under the 4 MiB cap (a quarter of
+    # 16 MiB), together they are over it.
+    child = _FakeChild()
+    snapshots = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 10:
+            child.returncode = 0
+        records = _tree_with_helper(child, 3 * watchdog.MIB)
+        records[child.pid + 2] = watchdog.ProcessInfo(
+            child.pid + 2, child.pid, child.pid, 3 * watchdog.MIB
+        )
+        return records
+
+    report = tmp_path / "report.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        snapshotter,
+        _FakeLibproc(
+            {child.pid: watchdog.MIB}, refused={child.pid + 1, child.pid + 2}
+        ),
+        child,
+        report_path=report,
+    )
+
+    payload = json.loads(report.read_text(encoding="ascii"))
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert "memory probe failed (3/3)" in text
+    assert (
+        f"reason={watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON}" in text
+    )
+    assert "hold 0.006 GiB resident" in text
+    assert payload["execution"]["outcome"] == "memory-probe-failed"
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [
+        child.pid + 1,
+        child.pid + 2,
+    ]
+    assert payload["enforcement"]["footprint_rss_fallback_samples"] == 0
+
+
+@pytest.mark.parametrize(
+    ("helper_mib", "kwargs", "passes"),
+    (
+        # 30 GiB limit: the 512 MiB ceiling, not the 7.5 GiB share, applies.
+        (600, {}, False),
+        (400, {}, True),
+        (600, {"refused_footprint_rss_max_bytes": 1024 * watchdog.MIB}, True),
+        # The share still applies when it is the smaller bound.
+        (
+            600,
+            {
+                "refused_footprint_rss_max_bytes": 8 * watchdog.GIB,
+                "refused_footprint_rss_share": 0.01,
+            },
+            False,
+        ),
+    ),
+)
+def test_refused_rss_cap_is_the_smaller_of_share_and_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+    helper_mib: int,
+    kwargs: dict[str, object],
+    passes: bool,
+) -> None:
+    child = _FakeChild()
+    _install_child(monkeypatch, child)
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1}),
+        pid_exists=lambda _pid: True,
+    )
+    stderr = io.StringIO()
+
+    returncode = watchdog.run_guarded(
+        ("generation",),
+        limit_bytes=30 * watchdog.GIB,
+        poll_interval=0.001,
+        terminate_grace=0,
+        snapshotter=_exiting_snapshotter(child, helper_mib * watchdog.MIB),  # type: ignore[arg-type]
+        physical_footprint_probe=probe,
+        stderr=stderr,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+    if passes:
+        assert returncode == 0
+        assert "memory probe failed" not in stderr.getvalue()
+    else:
+        assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+        assert "their footprint cannot be bounded" in stderr.getvalue()
+
+
+class _FakeShortInfo:
+    """``proc_pidinfo`` answering PROC_PIDT_SHORTBSDINFO with ``status`` per
+    pid; 0 (not found) for a pid missing from it."""
+
+    argtypes: object = None
+    restype: object = None
+
+    def __init__(self, status: dict[int, int]) -> None:
+        self.status = status
+        self.calls: list[tuple[int, int, int]] = []
+
+    def __call__(
+        self, pid: int, flavor: int, arg: int, buffer: object, _size: int
+    ) -> int:
+        self.calls.append((pid, flavor, arg))
+        if flavor != 13 or pid not in self.status:
+            return 0
+        data = bytearray(64)
+        struct.pack_into("=IIII", data, 0, pid, 1, 1, self.status[pid])
+        ctypes.memmove(buffer, bytes(data), len(data))
+        return len(data)
+
+
+def test_refused_zombie_is_not_counted_as_refusing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # proc_pid_rusage and kill(pid, 0) still find another user's zombie;
+    # it holds no memory and must not reach the time cap.
+    zombie, running, unknown = 101, 102, 103
+    library = _FakeLibproc({100: watchdog.MIB}, refused={zombie, running, unknown})
+    library.proc_pidinfo = _FakeShortInfo({zombie: 5, running: 2})
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+
+    with pytest.raises(watchdog.FootprintAccessDenied) as denied:
+        probe((100, zombie, running, unknown))
+    # A running process, and one whose state cannot be read while kill()
+    # still finds it, keep refusing.
+    assert set(denied.value.refused) == {running, unknown}
+    assert (zombie, 13, 1) in library.proc_pidinfo.calls
+
+    library.proc_pid_rusage.refused = {zombie}
+    assert probe((100, zombie)) == {100: watchdog.MIB}
+
+    child = _FakeChild()
+    library = _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1})
+    library.proc_pidinfo = _FakeShortInfo({child.pid + 1: 5})
+    clock = [0.0]
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        clock[0] += 10.0
+        if clock[0] >= 100.0:
+            child.returncode = 0
+        return _tree_with_helper(child, 0)
+
+    monkeypatch.setattr(
+        watchdog,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _s: None),
+    )
+    returncode, text = _fallback_run(monkeypatch, snapshotter, library, child)
+
+    assert returncode == 0
+    assert "physical footprint refused" not in text
+    assert "memory probe failed" not in text
+
+
+def test_darwin_ps_fallback_keeps_another_users_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The watchdog's own fallback, when ``ps`` fails, asks the libproc
+    # snapshot to keep another user's process.
+    library = _FakeSnapshotLibproc(
+        {
+            1: (0, 1, watchdog.MIB),
+            100: (1, 100, 3 * watchdog.MIB),
+            101: (100, 101, 9 * watchdog.MIB),
+            102: (101, 101, 5 * watchdog.MIB),
+        },
+        other_user={1, 101},
+    )
+
+    def no_ps() -> dict[int, watchdog.ProcessInfo]:
+        raise watchdog.ProbeError("synthetic ps failure")
+
+    monkeypatch.setattr(watchdog, "_ps_snapshot", no_ps)
+    monkeypatch.setattr(watchdog.ctypes, "CDLL", lambda *_args, **_kwargs: library)
+
+    records = watchdog.process_snapshot("Darwin")
+
+    assert records[101].rss_unknown
+    assert records[102].ppid == 101
+
+
+def _unknown_size_child_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, root_footprint: int
+) -> tuple[int, str, dict[str, object]]:
+    # Another user's child of unknown size (libproc snapshot) refuses its
+    # footprint; the command's own footprint is readable.
+    child = _FakeChild()
+    unknown = child.pid + 1
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        return {
+            child.pid: watchdog.ProcessInfo(child.pid, 1, child.pid, watchdog.MIB),
+            unknown: watchdog.ProcessInfo(
+                unknown, child.pid, unknown, 0, rss_unknown=True
+            ),
+        }
+
+    report = tmp_path / "report.json"
+    returncode, text = _fallback_run(
+        monkeypatch,
+        snapshotter,
+        _FakeLibproc({child.pid: root_footprint}, refused={unknown}),
+        child,
+        report_path=report,
+    )
+    return returncode, text, json.loads(report.read_text(encoding="ascii"))
+
+
+def test_unknown_size_refuser_fails_samples_under_the_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    returncode, text, payload = _unknown_size_child_run(
+        monkeypatch, tmp_path, 2 * watchdog.MIB
+    )
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert "neither resident size nor physical footprint is readable" in text
+    assert payload["execution"]["outcome"] == "memory-probe-failed"
+    assert payload["execution"]["reason"] == (
+        watchdog.DARWIN_REFUSED_FOOTPRINT_UNBOUNDED_REASON
+    )
+    assert payload["enforcement"]["footprint_unbounded_pids"] == [43301]
+
+
+def test_unknown_size_refuser_does_not_hide_a_tree_over_the_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The readable part alone (20 MiB) is over the 16 MiB limit.
+    returncode, text, payload = _unknown_size_child_run(
+        monkeypatch, tmp_path, 20 * watchdog.MIB
+    )
+
+    assert returncode == watchdog.MEMORY_LIMIT_EXIT_CODE
+    assert "memory limit exceeded" in text
+    assert "memory probe failed" not in text
+    assert payload["execution"]["outcome"] == "memory-limit-exceeded"
+    # The unknown-size child counted 0: it is named as such, not as a
+    # process counted by its resident size.
+    assert "resident size unknown for pid(process)=43301" in text
+    assert "counting their resident size" not in text
+    assert payload["enforcement"]["footprint_rss_fallback_samples"] == 0
+    assert payload["enforcement"]["footprint_rss_fallback_pids"] == []
+
+
+def test_refused_pid_gone_between_kill_and_pidinfo_counts_as_exited() -> None:
+    gone = 104
+    library = _FakeLibproc({100: watchdog.MIB}, refused={gone})
+    library.proc_pidinfo = _FakeShortInfo({})  # not found even as a zombie
+    answers = iter((True, False))  # kill() finds it, then no longer does
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: next(answers)
+    )
+
+    assert probe((100, gone)) == {100: watchdog.MIB}
+    assert (gone, 13, 1) in library.proc_pidinfo.calls
+
+
+def test_name_cache_keeps_only_the_refusers_of_a_call_that_raised() -> None:
+    class ScriptedRusage(_FakeProcPidRusage):
+        def __init__(self) -> None:
+            super().__init__({100: watchdog.MIB}, {101}, {})
+            self.script: dict[int, list[int]] = {}
+
+        def __call__(self, pid: int, flavor: int, buffer: object) -> int:
+            if self.script.get(pid):
+                self.calls.append(pid)
+                ctypes.set_errno(self.script[pid].pop(0))
+                return -1
+            return super().__call__(pid, flavor, buffer)
+
+    library = _FakeLibproc({})
+    rusage = ScriptedRusage()
+    library.proc_pid_rusage = rusage
+    probe = watchdog.DarwinPhysicalFootprintProbe(
+        library, pid_exists=lambda _pid: True
+    )
+
+    with pytest.raises(watchdog.FootprintAccessDenied):
+        probe((100, 101))
+    # 101 is readable now, and 103 fails with an unexpected errno.
+    rusage.refused.clear()
+    rusage.footprints[101] = watchdog.MIB
+    rusage.errors[103] = errno.EIO
+    with pytest.raises(watchdog.ProbeError, match="Input/output error"):
+        probe((100, 101, 103))
+    # A transient refusal of 101 is retried, as for any readable pid.
+    rusage.calls.clear()
+    rusage.script[101] = [errno.EPERM]
+    assert probe((100, 101)) == {100: watchdog.MIB, 101: watchdog.MIB}
+    assert rusage.calls.count(101) == 2
+
+
+def test_exit_while_unavailable_line_carries_the_fallback_counter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child = _FakeChild()
+    library = _FakeLibproc({child.pid: watchdog.MIB}, refused={child.pid + 1})
+    snapshots = 0
+
+    def snapshotter() -> dict[int, watchdog.ProcessInfo]:
+        nonlocal snapshots
+        snapshots += 1
+        if snapshots == 2:
+            # The command's own footprint is refused, and the command exits.
+            del library.proc_pid_rusage.footprints[child.pid]
+            library.proc_pid_rusage.refused.add(child.pid)
+            child.returncode = 0
+        return _tree_with_helper(child, watchdog.MIB)
+
+    returncode, text = _fallback_run(monkeypatch, snapshotter, library, child)
+
+    assert returncode == watchdog.WATCHDOG_ERROR_EXIT_CODE
+    assert (
+        "command exited while memory enforcement was unavailable reason="
+        f"{watchdog.DARWIN_PHYSICAL_FOOTPRINT_PROBE_REASON} child_exit=0"
+        " footprint_rss_fallback_samples=1"
+    ) in text
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    (
+        ("refused_footprint_rss_share", -0.1),
+        ("refused_footprint_rss_share", 1.5),
+        ("refused_footprint_rss_share", math.nan),
+        ("refused_footprint_seconds", -1.0),
+        ("refused_footprint_seconds", math.nan),
+        ("refused_footprint_seconds", math.inf),
+        ("refused_footprint_rss_max_bytes", -1),
+        ("refused_footprint_rss_max_bytes", math.nan),
+        ("refused_footprint_rss_max_bytes", math.inf),
+    ),
+)
+def test_run_guarded_rejects_invalid_refused_footprint_bounds(
+    name: str, value: float
+) -> None:
+    with pytest.raises(ValueError, match=name):
+        watchdog.run_guarded(
+            ("true",),
+            limit_bytes=watchdog.GIB,
+            **{name: value},  # type: ignore[arg-type]
+        )
 
 
 def test_darwin_probe_constructor_rejects_missing_symbol() -> None:

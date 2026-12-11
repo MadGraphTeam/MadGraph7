@@ -1987,3 +1987,56 @@ def test_generation_phase_monitor_fails_closed_on_malformed_state(
     assert not result.generation_phase.authenticated
     assert result.generation_phase.supervisor_reason == "phase_state_error"
     assert "valid JSON" in str(result.generation_phase.error)
+
+
+def test_supervisor_leaves_out_another_users_process_of_the_libproc_snapshot() -> None:
+    # The supervisor's only macOS snapshot is the watchdog's libproc one. A
+    # set-uid child of the worker (such as the ``ps`` a generation starts)
+    # refuses PROC_PIDTBSDINFO, PROC_PIDTASKINFO and the footprint query; it
+    # must stay out of the tree, as before, rather than fail the sample.
+    from tests.unit.test_ci_memory_watchdog import (
+        _FakeLibproc,
+        _FakeSnapshotLibproc,
+    )
+
+    mib = 1024**2
+    libproc = _FakeSnapshotLibproc(
+        {1: (0, 1, mib), 100: (1, 100, 300 * mib), 101: (100, 100, 2 * mib)},
+        other_user={1, 101},
+    )
+    probe = memory_watchdog.DarwinPhysicalFootprintProbe(
+        _FakeLibproc({100: 300 * mib}, refused={101}),
+        pid_exists=lambda _pid: True,
+    )
+    clock = FakeClock()
+    process = FakeProcess()
+
+    def exit_after_one_sample(duration: float) -> None:
+        clock.sleep(duration)
+        process.returncode = 0
+
+    def signal_tree(_pgid: int | None, _members: object, _signal: int) -> None:
+        raise AssertionError("the worker must not be signalled")
+
+    result = supervise_worker(
+        ("worker",),
+        max_rss_bytes=1024 * mib,
+        interval_seconds=1.0,
+        snapshotter=lambda: process_snapshot(
+            "Darwin",
+            darwin_snapshotter=lambda: memory_watchdog._darwin_libproc_snapshot(
+                libproc
+            ),
+        ),
+        physical_footprint_probe=probe,
+        popen_factory=lambda *_args, **_kwargs: process,
+        clock=clock,
+        sleeper=exit_after_one_sample,
+        signaler=signal_tree,
+    )
+
+    assert result.reason == "completed"
+    assert result.returncode == 0
+    assert result.usage.available
+    assert result.usage.child_count == 0
+    assert result.usage.peak_physical_footprint_bytes == 300 * mib

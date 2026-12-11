@@ -80,7 +80,7 @@ RAW_NATIVE_WALL_MEASUREMENT_CONTRACT = (
     "warmed-native-wall-minimum-duration-v1"
 )
 WATCHDOG_REPORT_KIND = "pyamplicol-memory-watchdog-execution-report"
-WATCHDOG_REPORT_SCHEMA = 2
+WATCHDOG_REPORT_SCHEMA = 3
 WATCHDOG_LIMIT_BYTES = 30 * 1024**3
 WATCHDOG_SCOPE = "complete-orchestrator-process-tree-v1"
 WATCHDOG_BINDING = "outer-command-session-result-v1"
@@ -3782,6 +3782,9 @@ def _validate_watchdog_report(
             "peak_physical_footprint_bytes",
             "peak_guard_bytes",
             "peak_processes",
+            "footprint_rss_fallback_samples",
+            "footprint_rss_fallback_pids",
+            "footprint_unbounded_pids",
         }
         or enforcement.get("scope") != WATCHDOG_SCOPE
         or enforcement.get("limit_bytes") != WATCHDOG_LIMIT_BYTES
@@ -3811,6 +3814,11 @@ def _validate_watchdog_report(
         raise EvidenceError(
             f"{label} does not prove successful 30-GiB enforcement"
         )
+    probe_sample_count = _exact_int(
+        enforcement.get("probe_sample_count"),
+        f"{label}.enforcement.probe_sample_count",
+        minimum=1,
+    )
     probe_failure_count = _exact_int(
         enforcement.get("probe_failure_count"),
         f"{label}.enforcement.probe_failure_count",
@@ -3844,6 +3852,37 @@ def _validate_watchdog_report(
         f"{label}.enforcement.peak_processes",
         minimum=1,
     )
+    fallback_samples = _exact_int(
+        enforcement.get("footprint_rss_fallback_samples"),
+        f"{label}.enforcement.footprint_rss_fallback_samples",
+        minimum=0,
+    )
+    fallback_pids, unbounded_pids = (
+        [
+            _exact_int(pid, f"{label}.enforcement.{key}", minimum=1)
+            for pid in _sequence(
+                enforcement.get(key), f"{label}.enforcement.{key}"
+            )
+        ]
+        for key in ("footprint_rss_fallback_pids", "footprint_unbounded_pids")
+    )
+    # Only the Darwin footprint probe refuses; fallback samples are good
+    # samples; a refused footprint that could not be bounded failed a sample.
+    if (
+        (fallback_samples == 0) != (not fallback_pids)
+        or fallback_samples > probe_sample_count
+        or (
+            (fallback_samples or unbounded_pids)
+            and enforcement.get("metric")
+            != "max(process-tree-rss,darwin-process-tree-physical-footprint)"
+        )
+        or (unbounded_pids and probe_failure_count == 0)
+        or fallback_pids != sorted(set(fallback_pids))
+        or unbounded_pids != sorted(set(unbounded_pids))
+    ):
+        raise EvidenceError(
+            f"{label} footprint resident-size fallback record is inconsistent"
+        )
     physical_peak = enforcement.get("peak_physical_footprint_bytes")
     if physical_peak is not None:
         physical_peak = _exact_int(
