@@ -117,6 +117,15 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   Values change on these three cards wherever a top or bottom Yukawa
   coupling enters.
 
+One limit of the shipped electroweak models is now documented: they
+renormalise the CKM matrix as the identity, so on the `ckm` restriction the
+electroweak corrections of processes whose Born carries $$V_{ub}$$,
+$$V_{cb}$$, $$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few
+$$10^{-3}$$ of the Born and an unreliable finite part, as in MadLoop
+([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
+Processes on $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ and
+QCD corrections are not affected.
+
 ## 1.0.4
 
 Version 1.0.4 is the current release: the source tag

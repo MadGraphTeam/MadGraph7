@@ -228,6 +228,23 @@ residual of 9.2e-4 of the Born. The shipped cards set ym = m
 card of both models does. Declarations, profiles and certificates do not
 depend on the card values and are unchanged.
 
+Both models renormalise the CKM matrix as the identity: their
+`CT_parameters.py` has no CKM counterterm, no two-point counterterm vertex
+changes quark flavour, and the diagonal field counterterms are those of a
+unit CKM matrix, while the trees, loops and R2 vertices carry the full
+matrix. On the `ckm` restriction the electroweak corrections of a process
+whose Born carries V_ub, V_cb, V_td or V_ts therefore keep a UV single pole
+of a few 1e-3 of the Born (`u~ b > w- h`: -3.4e-3, `d b~ > t t~`: +2.9e-3,
+with ym = m and a massless tau), proportional to m_t^2 and independent of
+the CKM parameters, and an unreliable finite part. MadLoop gives the same
+values (`u~ b > w- h` to 3e-7) and MG5_aMC's own pole check fails on
+`e+ ve > u b~` at every point. Processes on V_ud, V_us, V_cs, V_cd and V_tb
+keep a residual below 3e-8 of the Born, QCD corrections need no CKM
+renormalisation, and every other restriction card has a diagonal CKM
+matrix. A fix needs the off-diagonal quark field and CKM counterterms in the
+models (an upstream matter); the limit is documented for users in
+`docs/user/electroweak-and-madloop.md`.
+
 The complex-mass-scheme refusal with a massive b
 (`cms-five-flavour-massive-b`) rests on the models' author's statement
 (UFOmodeldb issue 2) and on a measurement: `u d~ > t b~` with electroweak

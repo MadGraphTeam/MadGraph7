@@ -163,7 +163,7 @@ fix the mass to zero in `fixed_parameters`
 | the parameters of a MadLoop run | the defaults are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: $$m_t = 173.3$$ GeV, also in the Yukawa coupling). Set every parameter your `param_card.dat` sets differently at run time, `model_parameters={"MT": 173, "ymt": 173}` or `--model-parameters`; put it in `fixed_parameters` only to make it a constant of the artifact |
 | tagged external photons ($$\alpha(0)$$) | `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (MadGraph: `import model loop_qcd_qed_sm_Gmu-a0`); `loop_qcd_qed_sm` has no $$\alpha(0)$$ input and refuses them (`external-photon-scheme`), as MadGraph does; untagged photons run on both |
 | massive b quark | `restriction = "with_b_mass"`; `with_b_mass_no_widths` (`loop_qcd_qed_sm`) and `with_b_mass_no_width` (`loop_qcd_qed_sm_Gmu`) set the widths too. All of them also set $$m_t = 174.3$$ GeV and $$m_H = 120$$ GeV. The complex-mass scheme is limited with a massive b ([Limits and refusals](#limits-and-refusals)) |
-| non-diagonal CKM | `restriction = "ckm"` |
+| non-diagonal CKM | `restriction = "ckm"`; for electroweak corrections, see [Limits and refusals](#limits-and-refusals) |
 | resonant W, Z, H, t | `[loop.model.scheme] mass_scheme = "complex-mass"`, without fixing the widths of particles that propagate; external particles need a zero width (`[loop] external_widths = "zero"`) |
 
 ### Tagged photons
@@ -211,6 +211,22 @@ shipped restriction card sets them equal. When you change a mass at run
 time, change its Yukawa mass with it (`MT` with `ymt`, `MB` with `ymb`).
 Otherwise the Born of an electroweak request is gauge dependent and its UV
 poles do not cancel, as in MadLoop.
+
+**CKM matrix in electroweak corrections.** Both models renormalise the CKM
+matrix as the identity: they have no CKM counterterm and no counterterms
+that change quark flavour. On the `ckm` restriction, an electroweak
+correction of a process whose Born carries $$V_{ub}$$, $$V_{cb}$$, $$V_{td}$$
+or $$V_{ts}$$ is therefore not reliable. Its UV single pole does not cancel,
+and is off by a few $$10^{-3}$$ of the Born (`u~ b > w- h`:
+$$-3.4 \times 10^{-3}$$; `d b~ > t t~`: $$+2.9 \times 10^{-3}$$), and its
+finite part is unreliable as well. MadLoop gives the same values, and
+its own pole check fails the same way. In a joint request
+(`["QCD", "QED"]`) the electroweak loops also enter the order-$$\alpha_s$$
+sector of such a process, which is then affected too. Processes whose Born
+carries only $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ are
+not affected (a residual below $$3 \times 10^{-8}$$ of the Born), nor are
+QCD corrections (`["QCD"]`). Every other restriction has a diagonal CKM
+matrix.
 
 **Complex-mass scheme with a massive b quark.** The models' author states that
 their electroweak counterterms are not valid with a massive b quark in the
