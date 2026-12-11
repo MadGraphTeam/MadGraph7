@@ -339,8 +339,9 @@ ifeq ($(BACKEND),cuda)
   endif
 
   # Amplitude routines out of line, by value, in the same big subprocesses: inlined at every diagram they
-  # overflow the instruction cache. The amplitude count feeds the per-architecture gate in HelAmps.
-  ifneq ($(wildcard EvaluateDiagramsDirect.inc),)
+  # overflow the instruction cache. FP64 wavefunctions are too big to pass in registers, so f/v only.
+  # The amplitude count feeds the per-architecture gate in HelAmps.
+  ifneq ($(and $(wildcard EvaluateDiagramsDirect.inc),$(filter f v,$(FPTYPE))),)
     GPUFLAGS += -DMADMATRIX_AMPS_BYVAL=$(strip $(shell grep -o '&amp_fp\[' EvaluateDiagrams.inc | wc -l))
   endif
 

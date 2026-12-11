@@ -123,11 +123,10 @@ namespace madmatrix
       }
   };
 
-  // Amplitude routines run out of line in big subprocesses (MADMATRIX_AMPS_BYVAL = amplitude
+  // Amplitude routines run out of line in big f/v subprocesses (MADMATRIX_AMPS_BYVAL = amplitude
   // count, see madmatrix.mk): inlined at every diagram they overflow the instruction cache.
   // On the 99 KB shared-memory parts (sm_86/89/120/121) fewer wavefunctions fit in shared
-  // memory and the calls cost more than they save below ~300 amplitudes (L40S g g > t t~ g g
-  // 0.90x, u u~ > t t~ g g g 1.25x).
+  // memory and the calls cost more than they save up to 300 amplitudes (L40S 0.88-1.03x).
 #if defined MADMATRIX_AMPS_BYVAL && defined __CUDACC__
 #if !( defined __CUDA_ARCH__ && ( __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210 ) && MADMATRIX_AMPS_BYVAL <= 300 )
 #define MADMATRIX_AMPS_OUT_OF_LINE 1
