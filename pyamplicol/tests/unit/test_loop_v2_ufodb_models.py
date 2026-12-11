@@ -350,7 +350,7 @@ def test_the_issue_1_patch_changes_what_it_says(request, name):
     quark-Goldstone counterterm fixes
     (loop-qcd-qed-sm-goldstone-counterterms-v1) add the UV counterterms of
     c~ d G+, t~ d G+ and c~ c H, put V_UV_bxuGm on FFS3, move the top mass
-    counterterm of four electroweak Goldstone counterterms and correct three
+    counterterm of four electroweak Goldstone counterterms and correct four
     record names."""
 
     import cmath
@@ -399,10 +399,14 @@ def test_the_issue_1_patch_changes_what_it_says(request, name):
             "V_UV_txdGp",
             "V_UVHcc",
             "V_UV_bxuGm",
-            # Renamed: V_sxcGm (was 'V_sxcGpm'); V_R2GBB2 takes R2_GBB2Cmu.
+            # Renamed: V_sxcGm (was 'V_sxcGpm'); V_R2GBB2 takes R2_GBB2Cmu;
+            # V_R2ZGmGp (was 'V_R2AGmGp', also the photon vertex's name, so
+            # that name now reads the photon vertex alone).
             "V_sxcGpm",
             "V_sxcGm",
             "V_R2GBB2",
+            "V_R2AGmGp",
+            "V_R2ZGmGp",
         },
     }
     assert changed("couplings") == split | pieces | goldstone_fix["couplings"]

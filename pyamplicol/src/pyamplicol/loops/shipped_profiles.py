@@ -129,7 +129,7 @@ SHIPPED_LOOP_PROFILES = (
     ShippedLoopProfile(
         "UFOmodeldb loop_qcd_qed_sm (alpha(MZ) scheme)",
         (
-            "24ef028b900679b923d26a2cae01e2c0ccc080f951270418d75a695e5dc2966e",
+            "91f86ce8a8449a4b7cf196ff06c67e660b2e7baaf8edc077e6d46f169f81ee6f",
             "b9c7879a17e90993158043b9770408c7ca0f846dd57ce69858ba3d6db8fe6a40",
             "0dc17624150975c9f751b744bb8cc096538489e84bbd75f5fb65fb20c36ab86b",
             "1555635eeb5b219264839f6fa1cb59e87c9c712878bb7a16587cef71da92f0b3",
@@ -141,7 +141,7 @@ SHIPPED_LOOP_PROFILES = (
     ShippedLoopProfile(
         "UFOmodeldb loop_qcd_qed_sm_Gmu (G_mu scheme)",
         (
-            "549c06f6aeb4cd45199487935404756e277397806b03f7ad1c08f1d5ecbab726",
+            "cc73d732fc4804fbc52a211e7917c921c2526507625a1063869028ba04e82a43",
             "f38150006edff809049863e38e6e8f9c43072979229471fc171bad5b3f398112",
             "97f39eeb340606a6810879079826900ddbb5f99c15c142e1ecd98f27bde354b7",
             "14ddd9435ffefdb8247ef93a4400fc39a646328e0e1cc26a618a4da58c3b3667",
@@ -258,14 +258,14 @@ REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
         # loop_qcd_qed_sm: the shipped copy, the same with the CKM21 fix alone,
         # the same without it, UFOmodeldb 60ee58bb, UFOmodeldb 6ca4b120,
         # MG5_aMC's download.
-        "7242c046e654d21a09346a2d99d78fa8c92afd78dc8a90f1138f68f058822bd4",
+        "1ba8dcb7f9f83ea28429255d6df72c59042653fb375c62445b2c7c84fd2ab027",
         "3ac9535fc7010d02cfee381b9ab40114a3a3ab891c2fc10a591f1b9112f3113b",
         "862461f6e87d6c66136f992a8badfe8e8404cca729bae149df99284a4caee04f",
         "7ad4ad88f5d344ed34de47ddb61f3aee51beadf4c6ee189e013367f5a3318bf9",
         "b745b9fb71260bbb1b86870a553463c8ba21ae2a259065a9bc9a4a5b9088524c",
         "8eda14be4aeeaeb7aa50b5bf723be0564f5346d05b9cb1db0cbd64d0570af265",
         # loop_qcd_qed_sm_Gmu: the same six.
-        "3be51d791438730f3af21c4d4a7261fc9b3f5df4c00f555803aea9ebf761495c",
+        "613a1a3f01ef7ec17e70e64335a3473eaddead75a91e8a48864e5af8557c8369",
         "9606c208ad21e76d0bff075ff87d2a6bafdc46f0a91f47ec256c4defa5c4cefa",
         "c426649a38b370874c9ecf5be253ea59c92dcfcbca9dd12a15b98b5d49b77c4c",
         "0e69054507ee63732f9c0c9a5eccb3f310d3279dec934d89b530cf04c0237091",

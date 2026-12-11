@@ -34,7 +34,7 @@ applied to `ufo/loop_qcd_qed_sm/CT_parameters.py` (base
 objects' names. `loop-qcd-qed-sm-goldstone-counterterms-v1` adds the QCD UV
 counterterms of `c~ d G+`, `t~ d G+` and `c~ c H`, puts `V_UV_bxuGm` on `FFS3`,
 moves the top mass counterterm from `c_UVuxbGp2EW` and `c_UVcxbGp2EW` to
-`c_UVtxdGp2EW` and `c_UVtxsGp2EW`, and fixes three record names and three
+`c_UVtxdGp2EW` and `c_UVtxsGp2EW`, and fixes four record names and three
 binding names, in the `CT_couplings.py` and `CT_vertices.py` of
 `ufo/loop_qcd_qed_sm` (base `ufomodeldb-issue-1-patch-v1`) and
 `ufo/loop_qcd_qed_sm_Gmu` (base `ufomodeldb-issue-1-patch-python3-v1`).
@@ -63,11 +63,11 @@ binding names, in the `CT_couplings.py` and `CT_vertices.py` of
 | `ufo/scalars/parameters.py` | `scalar-static-defaults-v1` | `7620698c89ec9a87eb11177f682627e9a334222d42b378c18e111b866f7c3ad0` | `7b11a9b1d84126d31f58d5c4752ea0fe0921074bfcb338ecd6ef4d2ad7da89a7` |
 | `ufo/loop_qcd_qed_sm/CT_couplings.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `88f01dc11a77a7c5963d6a56f7a117fa9cc0f5dadfdf5a2636624b9d06a126d5` | `b9071fddeaeecc14ed3c95d3d10e44b92f83b2237b33486a0d05e4a6e7c8bb15` |
 | `ufo/loop_qcd_qed_sm/CT_parameters.py` | `ufo-texname-escape-v1` | `7c55d3d6f0de20a3e5c7a69312e9fe2d75830bad0d9865abc538c5f988816950` | `8cd5039e7fa25708df6b6133a863a8bf02ce331f80f025dd44af1570538cf4e8` |
-| `ufo/loop_qcd_qed_sm/CT_vertices.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `25ead2c027d8f52860d51cb22379924022258af648b3f66243a4e3d4ee5bbc70` | `cf5ec707d19dad09aedcf66a013c69232c59aa2c7001ab204d6524ab7c0a277c` |
+| `ufo/loop_qcd_qed_sm/CT_vertices.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `25ead2c027d8f52860d51cb22379924022258af648b3f66243a4e3d4ee5bbc70` | `96fc8273e72537fbdd96fcf14fd64c62c48e12a8c8f893fcae0bd39b90925a53` |
 | `ufo/loop_qcd_qed_sm/parameters.py` | `loop-qcd-qed-sm-ckm21-goldstone-axial-v1` | `df33fa4fb8bc8f3ea1028686cd9bf5194dc4370053d3dee43fa1fd1ae09c01ec` | `f1162db6525a02e027e5f381cab15b72dcc9ba5114d164149cb20958fe471707` |
 | `ufo/loop_qcd_qed_sm_Gmu/CT_couplings.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `9566aa3d8f8058d7a0a6f2fdf1812f73a6839ebea0ac0248edd1310a6868d7a8` | `63361c60c30b344402891f0235431e9d46905592a004f2d14539124bf4277455` |
 | `ufo/loop_qcd_qed_sm_Gmu/CT_parameters.py` | `ufo-texname-escape-v1` | `275cd4426af5b7b0fe51b34fece99427d9ad02b9916aa8e7c3e80652b8feb18e` | `9d46bbd7f8c05e22c6412082127d24c08b478376bdea8e8df5bc0b661604b775` |
-| `ufo/loop_qcd_qed_sm_Gmu/CT_vertices.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `e2db355896f0eb04583664fb1ca3524cfac005e1cf60f2daed656f04ae6de1fc` | `787d946f105572330669dba0eef81a1ec117e35c893a160dd81489ff6f1209db` |
+| `ufo/loop_qcd_qed_sm_Gmu/CT_vertices.py` | `loop-qcd-qed-sm-goldstone-counterterms-v1` | `e2db355896f0eb04583664fb1ca3524cfac005e1cf60f2daed656f04ae6de1fc` | `df96dbfcaa1890067960f5ae438ce1e9ea5cc4e92416cd1023549baeb1c4d9f8` |
 | `ufo/loop_qcd_qed_sm_Gmu/__init__.py` | `ufo-python3-conversion-v1` | `ca8a02ea44a156bcfc693f091db0543cb5d934edf88ec54cd173c015d6739c17` | `aec688f85cfbf4e6e90642172c210daee9ff095ca6049dacbf3307499e8c6da2` |
 | `ufo/loop_qcd_qed_sm_Gmu/coupling_orders.py` | `ufo-python3-conversion-v1` | `d691ddb0315c70991cc248c5f6eb32572326f06fd9583556234944acde36c5d1` | `080463b2eb5fff0912e5e7c1599a9ca431b0fbc9f8509194ec58b4ea8f169fe5` |
 | `ufo/loop_qcd_qed_sm_Gmu/couplings.py` | `ufo-python3-conversion-v1` | `a650df30e63c2295bd1c50c375b4f3a2c4b6f223662b85307d8cb4760b39d72d` | `6cd9bbd86425d1b76b9c2e93f8f0fc424600b3ace721bcb89ad5c8c8bdc380e5` |

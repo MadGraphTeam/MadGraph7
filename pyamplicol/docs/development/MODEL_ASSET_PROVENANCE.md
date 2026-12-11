@@ -189,8 +189,9 @@ has (transformation `loop-qcd-qed-sm-goldstone-counterterms-v1`):
   `c_UVtxbGp2EW` and the hermitian partners have it; `c_UVuxbGp2EW` and
   `c_UVcxbGp2EW` lose it, because their components are the u and c Yukawas,
   which have no mass counterterm in these models;
-- three record names (`R2_sxcGm`, `R2_GBB2Cmu`, `V_sxcGm`) and three module
-  bindings (`R2_QQCplv`, `UV_4Ggt`, `V_UV1eps4G`) are made equal to their
+- four record names (`R2_sxcGm`, `R2_GBB2Cmu`, `V_sxcGm`, and `V_R2ZGmGp`,
+  which had the photon vertex's name `V_R2AGmGp`) and three module bindings
+  (`R2_QQCplv`, `UV_4Ggt`, `V_UV1eps4G`) are made equal to their
   counterparts. No value depends on them.
 
 Each quark-quark-scalar vertex then has QCD counterterms proportional to its

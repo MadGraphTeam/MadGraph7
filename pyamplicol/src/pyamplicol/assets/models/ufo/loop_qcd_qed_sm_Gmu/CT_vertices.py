@@ -1826,7 +1826,7 @@ V_R2AGmGp = CTVertex(name = 'V_R2AGmGp',
                                  (0,0,10):C.R2_AGmGptd,(0,0,11):C.R2_AGmGpts,(0,0,12):C.R2_AGmGptb},
                     type = 'R2')
 
-V_R2ZGmGp = CTVertex(name = 'V_R2AGmGp',
+V_R2ZGmGp = CTVertex(name = 'V_R2ZGmGp',
                     particles = [ P.Z, P.G__minus__, P.G__plus__ ],
                     color = [ '1' ],
                     lorentz = [ L.VSS1 ],

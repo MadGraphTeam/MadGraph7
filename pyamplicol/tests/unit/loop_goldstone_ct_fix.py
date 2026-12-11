@@ -36,9 +36,9 @@ patch):
   ``V_sxcGm`` take their bindings' names (they were 'R2_cxsGm', 'R2_GBB2Cu'
   and 'V_sxcGpm'); the bindings ``R2_LLCplv``, ``UV_4Gt`` and ``V_UV4G``
   take their objects' names ``R2_QQCplv``, ``UV_4Ggt`` and ``V_UV1eps4G``
-  (names the shipped data and fixtures look up). The duplicate vertex name
-  'V_R2AGmGp' of V_R2ZGmGp is kept (tests and the loader's duplicate
-  handling pin it).
+  (names the shipped data and fixtures look up); the vertex ``V_R2ZGmGp``
+  takes its binding's name (it was 'V_R2AGmGp', the name of the photon
+  vertex too).
 """
 
 from __future__ import annotations
@@ -228,6 +228,11 @@ _QCD_QED_VERTEX_EDITS = (
     (
         b"V_sxcGm = CTVertex(name = 'V_sxcGpm',",
         b"V_sxcGm = CTVertex(name = 'V_sxcGm',",
+        1,
+    ),
+    (
+        b"V_R2ZGmGp = CTVertex(name = 'V_R2AGmGp',",
+        b"V_R2ZGmGp = CTVertex(name = 'V_R2ZGmGp',",
         1,
     ),
     (b"C.R2_LLCplv}", b"C.R2_QQCplv}", 6),

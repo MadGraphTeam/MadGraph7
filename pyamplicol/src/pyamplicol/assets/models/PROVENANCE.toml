@@ -1587,7 +1587,7 @@ upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm/CT_vertices.py"
-package_sha256 = "cf5ec707d19dad09aedcf66a013c69232c59aa2c7001ab204d6524ab7c0a277c"
+package_sha256 = "96fc8273e72537fbdd96fcf14fd64c62c48e12a8c8f893fcae0bd39b90925a53"
 package_size = 240400
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm.tgz sha256:b6a60603d510e7ab091f2eb202076503bf0d163c599836235be45477b3664e70"
@@ -1891,7 +1891,7 @@ upstream_exact_blob_match = false
 
 [[files]]
 canonical_package_path = "pyamplicol/assets/models/ufo/loop_qcd_qed_sm_Gmu/CT_vertices.py"
-package_sha256 = "787d946f105572330669dba0eef81a1ec117e35c893a160dd81489ff6f1209db"
+package_sha256 = "df96dbfcaa1890067960f5ae438ce1e9ea5cc4e92416cd1023549baeb1c4d9f8"
 package_size = 240456
 source_repository = "https://github.com/mg5amcnlo/UFOmodeldb"
 source_revision = "6ca4b12088b354420b1a1cadf26314d9c56980ab loop_qcd_qed_sm_Gmu.tgz sha256:9f3668e79a8e461f6f9738a18e9b63665c7f970cdade124461867581dd3c9811"

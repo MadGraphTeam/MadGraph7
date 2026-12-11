@@ -57,7 +57,7 @@ FIVE_FLAVOUR_FAMILY: frozenset[str] = frozenset(
         # loop_qcd_qed_sm: the shipped copy, the same with the CKM21 fix alone,
         # the same without it, UFOmodeldb 60ee58bb, UFOmodeldb 6ca4b120,
         # MG5_aMC's download.
-        "aedd705b421f27a6e4c4dd94e9b5c5a66722b3d215a772165d25b8a81e7f2b3b",
+        "9ed088ce7bbde0c61126534075241345e0013d3b2bb3a1087caeed26a2f5c76c",
         "1d44b7f2d0e180f16e5d2481389764e458532ac37e1573bb87cad8d9b917219b",
         "976d87410dc314f29938a01468a4153aa62187a3e124e9aaccbb83e72ac7ca2a",
         "7f0ba72cb8e923f103ebe130dbeeeaf9afabe5787ff20afd783d02fe42d3b452",
@@ -66,7 +66,7 @@ FIVE_FLAVOUR_FAMILY: frozenset[str] = frozenset(
         # loop_qcd_qed_sm_Gmu: the shipped copy, the same with the CKM21 fix
         # alone, the same without it, UFOmodeldb 60ee58bb, UFOmodeldb 6ca4b120,
         # MG5_aMC's download.
-        "262a0089e7defb64fa8d1c9a38c4f1a8d65d10b1360294218db6ec5a4f5ed652",
+        "20ff729890dc5c8c322ab8c2225d405d45941461ef82961e18ed30af975e8e53",
         "ac4f4e12d05d528058cd4a6306903707e7fba6b01d07e76582b9e06e3f1610ba",
         "9901c9068fcfb2fecba6230d29f75684eb3e52c64d830b1bacce97d7a62e651a",
         "e35d2459faac7f7b28805f313846955a49e4e2a6e28bbbcc33bdcc88674169dd",

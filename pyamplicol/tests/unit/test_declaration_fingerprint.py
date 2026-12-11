@@ -35,10 +35,10 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "loop" / "real_mas
 # not import it, so that it runs without the package's dependencies).
 SHIPPED = {
     "loop_qcd_qed_sm": (
-        "7242c046e654d21a09346a2d99d78fa8c92afd78dc8a90f1138f68f058822bd4"
+        "1ba8dcb7f9f83ea28429255d6df72c59042653fb375c62445b2c7c84fd2ab027"
     ),
     "loop_qcd_qed_sm_Gmu": (
-        "3be51d791438730f3af21c4d4a7261fc9b3f5df4c00f555803aea9ebf761495c"
+        "613a1a3f01ef7ec17e70e64335a3473eaddead75a91e8a48864e5af8557c8369"
     ),
 }
 
