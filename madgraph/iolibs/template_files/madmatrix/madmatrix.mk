@@ -134,15 +134,10 @@ ifeq ($(BACKEND),auto)
   else ifeq ($(wildcard /proc/cpuinfo),)
     override BACKEND = scalar
     ###$(warning Using BACKEND='$(BACKEND)' because host SIMD features cannot be read from /proc/cpuinfo)
-  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo)$(shell $(CXX) --version | grep ^clang),1)
-    override BACKEND = avx512y
+  else ifeq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
+    override BACKEND = simd_512
   else ifeq ($(shell grep -m1 -c avx2 /proc/cpuinfo),1)
     override BACKEND = simd_256
-    ###ifneq ($(shell grep -m1 -c avx512vl /proc/cpuinfo),1)
-    ###  $(warning Using BACKEND='$(BACKEND)' because host does not support avx512vl)
-    ###else
-    ###  $(warning Using BACKEND='$(BACKEND)' because this is faster than avx512vl for clang)
-    ###endif
   else ifeq ($(shell grep -m1 -c sse4_2 /proc/cpuinfo),1)
     override BACKEND = simd_128
   else

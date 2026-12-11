@@ -66,7 +66,7 @@ for those. The log says what it built::
     INFO: hel_recycling: P1_gg_ttxg builds 32 helicity rows of 32, dropping 64 (helicity, amplitude) pairs that vanish
 
 The good helicities are chosen as madevent does: a helicity is kept if its
-|M|^2 exceeds ``limhel``/ncomb of the sum over helicities at one of the points,
+:math:`|M|^2` exceeds ``limhel``/ncomb of the sum over helicities at one of the points,
 with ``limhel`` = 1e-14 for the warm-up and 1e-8 at run time. With a massive
 external leg, every helicity that is not exactly 0 is kept instead, and the list
 is closed over the legs whose helicity states mix under a boost (massive legs
@@ -145,7 +145,7 @@ massless fermion before a vector boson; the reference particle takes the next
 candidate), and quantises the spin of the massive final-state fermions along the
 reference shared by at least two of the massless vectors they couple to, instead
 of along their momentum. Whole diagrams and helicity configurations then vanish
-and are removed by the helicity recycling; the helicity-summed |M|^2 is unchanged
+and are removed by the helicity recycling; the helicity-summed :math:`|M|^2` is unchanged
 (exactly for the spin axis; to the gauge dependence of a fixed width for the
 reference momenta). The two spin states of such a fermion are not helicity
 states: its helicity is written as 9 (unknown) in event files, and a density
@@ -183,3 +183,15 @@ process see the same points. Per-event files (``--dump-me``, ``--dump-momenta``,
 ``--momenta``, ``-e <file.lhe>``, ``--alphas``, ``--flavors``, ``--rnd-hel``) read
 or write one raw ``double`` (or ``int``) per event; ``./check_sa.exe --help``
 lists them. ``MG_DUMP_GOODHEL=1`` in the environment prints the good helicities of the warm-up probe build (``HRPROBE=1``).
+
+Calling ``standalone_fortran`` from Python
+------------------------------------------
+
+The Fortran standalone output can be built as an ``f2py`` module and called
+from Python, with a flavour selector for merged particles; see
+:doc:`standalone_python`.
+
+.. toctree::
+   :hidden:
+
+   standalone_python

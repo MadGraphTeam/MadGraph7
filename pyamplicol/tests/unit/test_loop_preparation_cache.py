@@ -315,7 +315,9 @@ def test_one_preparation_per_recipe_and_one_lowering_per_model(
 ):
     """Two loop-induced processes (g g > h, g g > h g): the order inference
     prepares their common recipe once, each slice its own (the inferred
-    loop orders differ): three preparations, one reuse, one lowering cold;
+    loop orders differ): three preparations, one reuse, and each slice's
+    recipe found again by the check of every request before the first
+    process; one lowering cold;
     zero lowerings with a filled cache (a cleared memo: a new generation in
     this process); the dry run shares the same way."""
 
@@ -328,8 +330,11 @@ def test_one_preparation_per_recipe_and_one_lowering_per_model(
     planned = _plan(tmp_path / "plan", "induced", tmp_path / "planned")
     assert not planned.unsupported_features
     cold, warm, plan = (memo.counts for memo in spy.memos)
+    # Generation checks every request before the first process
+    # (``loop_service._check_requests``) through the same memo: each slice's
+    # recipe is prepared once and found there again when the slice is built.
     for counts in (cold, warm):
-        assert counts["requests"] == 3 and counts["request_hits"] == 1
+        assert counts["requests"] == 3 and counts["request_hits"] == 3
         assert counts["restrictions"] == 1 and counts["restriction_hits"] == 2
     assert cold["lowerings"] == 1 and cold["program_loads"] == 0
     assert warm["lowerings"] == 0 and warm["program_loads"] == 1
@@ -418,43 +423,78 @@ def test_a_dry_run_prepares_a_generation_ahead(seeded, monkeypatch, tmp_path):
 
 @pytest.mark.loop_physics
 def test_probe_slices_share_the_preparation(seeded, monkeypatch, tmp_path):
-    """With ``generation.loop_induced_probes`` the probe slice of g g > h
-    (zero widths already: the production recipe) reuses the slice's
-    prepared request model; the probe and Goldstone slices receive the
-    generation's memo (``ward.ward_slice`` / ``goldstone.goldstone_slice``,
-    which a QCD request on loop_sm does not reach)."""
+    """With ``generation.loop_induced_probes`` the probes of g g > h and
+    g g > h g (zero widths already: the production recipe) run on the
+    generation's own slices: every slice is on the full tree kernels, so no
+    Ward slice is built, nothing is prepared a second time and one slice is
+    generated per process. With a top width the probe zeroes it: its Ward
+    slice is then a slice of its own, which receives the generation's memo
+    (``ward.ward_slice``), as the Goldstone slices do
+    (``goldstone.goldstone_slice``, which a QCD request on loop_sm does not
+    reach)."""
 
-    from pyamplicol.loops.v2 import goldstone, ward
+    from pyamplicol.api import Generator
+    from pyamplicol.config import resolve_config
+    from pyamplicol.loops.v2 import goldstone, induced, ward
+    from pyamplicol.loops.v2.assemble import LoopSlice
 
     root = _root(seeded, tmp_path / "cache")
     monkeypatch.setenv("PYAMPLICOL_CACHE_DIR", str(root))
     spy = _Memos(monkeypatch)
     received = []
+    probed = []
+    generated = []
     original = ward.ward_slice
+    probe_request = induced.probe_request
+    generate = LoopSlice.generate
 
     def ward_slice(*args, **options):
         received.append(options.get("memo"))
         return original(*args, **options)
 
-    monkeypatch.setattr(ward, "ward_slice", ward_slice)
-    work = tmp_path / "probes"
-    work.mkdir()
-    card = work / "card.toml"
-    card.write_text(
-        _card(work / "artifact", "induced").replace(
-            "[generation]\n", "[generation]\nloop_induced_probes = true\n"
-        )
-    )
-    from pyamplicol.api import Generator
-    from pyamplicol.config import resolve_config
+    def recorded_request(slice_):
+        probed.append(slice_)
+        return probe_request(slice_)
 
-    Generator(resolve_config(card)).generate(_processes("induced"), work / "artifact")
+    def recorded_generate(*args, **options):
+        generated.append(generate(*args, **options))
+        return generated[-1]
+
+    monkeypatch.setattr(ward, "ward_slice", ward_slice)
+    monkeypatch.setattr(induced, "probe_request", recorded_request)
+    monkeypatch.setattr(LoopSlice, "generate", staticmethod(recorded_generate))
+
+    def run(name, change=lambda text: text):
+        work = tmp_path / name
+        work.mkdir()
+        card = work / "card.toml"
+        card.write_text(
+            change(
+                _card(work / "artifact", "induced").replace(
+                    "[generation]\n", "[generation]\nloop_induced_probes = true\n"
+                )
+            )
+        )
+        Generator(resolve_config(card)).generate(
+            _processes("induced"), work / "artifact"
+        )
+
+    run("probes")
     (memo,) = spy.memos
-    assert received and all(item is memo for item in received)
-    # Two slices and their probe slices: the probes' recipes are the
-    # slices' (zero widths, real masses), so they reuse them.
-    assert memo.counts["requests"] == 3
-    assert memo.counts["request_hits"] == 1 + len(received)
+    # Both processes are probed, each on the one slice generated for it.
+    assert len(probed) == 2
+    assert [id(item) for item in probed] == [id(item) for item in generated]
+    assert received == []
+    # The requests prepared and the hits of the check of every request before
+    # the first process: a second preparation for a probe adds to them.
+    assert (memo.counts["requests"], memo.counts["request_hits"]) == (3, 3)
+
+    # A probe slice of its own (the top width zeroed) shares the memo.
+    run("width", lambda text: text.replace('WT = "0"', 'WT = "1.4915"'))
+    _, memo = spy.memos
+    assert len(probed) == 4
+    assert len(received) == 2 and all(item is memo for item in received)
+    assert (memo.counts["requests"], memo.counts["request_hits"]) == (5, 3)
     # The Goldstone side hands the memo to its Ward slice.
     seen = []
     monkeypatch.setattr(
@@ -770,6 +810,68 @@ def test_content_simplification_and_code_identity_invalidate(
     memo, _, program = prepared(raw_model)
     assert memo.counts["lowerings"] == 1 and memo.counts["program_saves"] == 1
     assert len(list(store.directory.iterdir())) == entries + 1
+
+
+@pytest.mark.loop_physics
+def test_an_entry_of_another_build_is_a_miss(raw_model, monkeypatch, tmp_path):
+    """The format floor and the code reach the store (``code_identity``, in
+    every key and entry header): an entry written under main 57929476a's
+    identity (no runtime physics version, its own source digest) is a miss
+    and is lowered again; an entry of this build is a hit; one changed byte
+    in a module that forms the program (``scalar_frontend``) is a miss."""
+
+    from pathlib import Path
+
+    from pyamplicol._internal import versions
+    from pyamplicol.loops import preparation_cache as cache
+
+    directory = tmp_path / "loop-preparations"
+
+    def generation():
+        memo = cache.PreparationMemo(cache.PreparationStore(directory))
+        memo.restrictions(raw_model)
+        return memo.counts
+
+    identity = cache.code_identity()
+    assert identity["runtime_physics"] == versions.RUNTIME_PHYSICS_SCHEMA_VERSION
+    previous = {
+        "schema": identity["schema"],
+        "pyamplicol": identity["pyamplicol"],
+        "sources_sha256": "cbe99f126ab4597e8ab75bca92b62d9b0bc092691baa897e6dfe5a090bf8e906",
+        "python": identity["python"],
+        "symbolica": identity["symbolica"],
+        "ufo_model_loader": identity["ufo_model_loader"],
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(cache, "code_identity", lambda: previous)
+        assert generation()["lowerings"] == 1
+    counts = generation()
+    assert counts["lowerings"] == 1 and counts["program_saves"] == 1
+    counts = generation()
+    assert counts["program_loads"] == 1 and counts["lowerings"] == 0
+
+    changed = Path(cache.__file__).resolve().parent / "scalar_frontend.py"
+    original = Path.read_bytes
+
+    def read_bytes(self):
+        data = original(self)
+        if self.resolve() == changed:
+            return data[:-1] + bytes([data[-1] ^ 0x01])
+        return data
+
+    def clear():
+        versions._code_identity_values.cache_clear()
+        cache.code_identity.cache_clear()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read_bytes)
+        clear()
+        try:
+            counts = generation()
+        finally:
+            clear()
+    assert counts["lowerings"] == 1
+    assert generation()["program_loads"] == 1
 
 
 @pytest.mark.loop_physics

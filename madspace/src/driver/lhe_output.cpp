@@ -4,9 +4,12 @@
 #include "madspace/util.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <span>
+#include <stdexcept>
 
 using namespace madspace;
 using json = nlohmann::json;
@@ -106,128 +109,244 @@ std::tuple<int, int> compute_decay_color(
     }
 }
 
+// to_chars through a stack buffer; each method writes the bytes of the std::format
+// spec it names. std::format re-parsed its specs per call, most of LHE writing.
+class LHEWriter {
+public:
+    explicit LHEWriter(std::string& out) : _out(out) {}
+    LHEWriter(const LHEWriter&) = delete;
+    LHEWriter& operator=(const LHEWriter&) = delete;
+
+    LHEWriter& text(std::string_view text) {
+        if (text.size() > free_space()) {
+            flush();
+        }
+        if (text.size() > free_space()) {
+            _out.append(text);
+            return *this;
+        }
+        _pos = std::copy(text.begin(), text.end(), _pos);
+        return *this;
+    }
+
+    /// `{:W}`
+    template <std::integral T>
+    LHEWriter& integer(T value, int width = 0) {
+        return field(width, [=](char* first, char* last) {
+            return std::to_chars(first, last, value);
+        });
+    }
+
+    /// `{:W.Pe}`
+    LHEWriter& scientific(double value, int precision, int width = 0) {
+        return floating(value, std::chars_format::scientific, precision, false, width);
+    }
+
+    /// `{:+W.Pe}`
+    LHEWriter& signed_scientific(double value, int precision, int width = 0) {
+        return floating(value, std::chars_format::scientific, precision, true, width);
+    }
+
+    /// `{:.Pg}`
+    LHEWriter& general(double value, int precision) {
+        return floating(value, std::chars_format::general, precision, false, 0);
+    }
+
+    /// `{:.Pf}`
+    LHEWriter& fixed(double value, int precision) {
+        return floating(value, std::chars_format::fixed, precision, false, 0);
+    }
+
+    void flush() {
+        _out.append(_buffer.data(), _pos);
+        _pos = _buffer.data();
+    }
+
+private:
+    // Longest field: {:.5f} of DBL_MAX, 316 chars.
+    static constexpr std::size_t max_field = 400;
+
+    std::size_t free_space() const {
+        return static_cast<std::size_t>(_buffer.data() + _buffer.size() - _pos);
+    }
+
+    LHEWriter& floating(
+        double value,
+        std::chars_format format,
+        int precision,
+        bool explicit_plus,
+        int width
+    ) {
+        return field(width, [=](char* first, char* last) -> std::to_chars_result {
+            // signbit, not >= 0: -0.0 and -nan keep their minus
+            if (std::signbit(value)) {
+                *first++ = '-';
+            } else if (explicit_plus) {
+                *first++ = '+';
+            }
+            // libc++ to_chars writes -nan(ind), std::format writes nan
+            if (!std::isfinite(value)) {
+                std::string_view word = std::isnan(value) ? "nan" : "inf";
+                return {std::copy(word.begin(), word.end(), first), std::errc{}};
+            }
+            return std::to_chars(first, last, std::abs(value), format, precision);
+        });
+    }
+
+    template <typename ToChars>
+    LHEWriter& field(int width, ToChars to_chars) {
+        if (free_space() < max_field) {
+            flush();
+        }
+        auto [end, error] = to_chars(_pos, _pos + max_field);
+        if (error != std::errc{}) {
+            throw std::logic_error("LHE field exceeds writer buffer");
+        }
+        // Numbers align right, sign included in the width, never truncated.
+        auto length = end - _pos;
+        if (length < width) {
+            std::copy_backward(_pos, end, _pos + width);
+            std::fill(_pos, _pos + (width - length), ' ');
+            end = _pos + width;
+        }
+        _pos = end;
+        return *this;
+    }
+
+    std::string& _out;
+    std::array<char, 4096> _buffer;
+    char* _pos = _buffer.data();
+};
+
 } // namespace
 
 void LHEEvent::format_to(std::string& buffer) const {
-    auto insert_iter = std::back_inserter(buffer);
-    std::format_to(
-        insert_iter,
-        "<event>\n{:4} {:4} {:+.10e} {:.10e} {:.10e} {:.10e}\n",
-        particles.size(),
-        process_id,
-        weight,
-        scale,
-        alpha_qed,
-        alpha_qcd
-    );
-    for (auto particle : particles) {
-        std::format_to(
-            insert_iter,
-            "{:4} {:4} {:4} {:4} {:4} {:4} {:+.16e} {:+.16e} {:+.16e} {:.16e} {:.16e} "
-            "{:.4e} {:+.4e}\n",
-            particle.pdg_id,
-            particle.status_code,
-            particle.mother1,
-            particle.mother2,
-            particle.color,
-            particle.anti_color,
-            particle.px,
-            particle.py,
-            particle.pz,
-            particle.energy,
-            particle.mass,
-            particle.lifetime,
-            particle.spin
-        );
+    LHEWriter out(buffer);
+    out.text("<event>\n")
+        .integer(particles.size(), 4)
+        .text(" ")
+        .integer(process_id, 4)
+        .text(" ")
+        .signed_scientific(weight, 10)
+        .text(" ")
+        .scientific(scale, 10)
+        .text(" ")
+        .scientific(alpha_qed, 10)
+        .text(" ")
+        .scientific(alpha_qcd, 10)
+        .text("\n");
+    for (auto& particle : particles) {
+        for (int value :
+             {particle.pdg_id,
+              particle.status_code,
+              particle.mother1,
+              particle.mother2,
+              particle.color,
+              particle.anti_color}) {
+            out.integer(value, 4).text(" ");
+        }
+        out.signed_scientific(particle.px, 16)
+            .text(" ")
+            .signed_scientific(particle.py, 16)
+            .text(" ")
+            .signed_scientific(particle.pz, 16)
+            .text(" ")
+            .scientific(particle.energy, 16)
+            .text(" ")
+            .scientific(particle.mass, 16)
+            .text(" ")
+            .scientific(particle.lifetime, 4)
+            .text(" ")
+            .signed_scientific(particle.spin, 4)
+            .text("\n");
     }
     if (has_cluster_scales || has_scales) {
-        std::format_to(insert_iter, "<scales");
+        out.text("<scales");
     }
     if (has_scales) {
-        std::format_to(
-            insert_iter,
-            " mur=\"{:.6g}\" muf=\"{:.6g}\" muf1=\"{:.6g}\" muf2=\"{:.6g}\"",
-            mu_r,
-            std::max(mu_f1, mu_f2),
-            mu_f1,
-            mu_f2
-        );
+        out.text(" mur=\"")
+            .general(mu_r, 6)
+            .text("\" muf=\"")
+            .general(std::max(mu_f1, mu_f2), 6)
+            .text("\" muf1=\"")
+            .general(mu_f1, 6)
+            .text("\" muf2=\"")
+            .general(mu_f2, 6)
+            .text("\"");
     }
     if (has_cluster_scales) {
         for (std::size_t i = 1; auto& particle : particles) {
             if (particle.status_code == 1) {
-                std::format_to(
-                    insert_iter, " pt_clust_{}=\"{:.5f}\"", i, particle.cluster_scale
-                );
+                out.text(" pt_clust_")
+                    .integer(i)
+                    .text("=\"")
+                    .fixed(particle.cluster_scale, 5)
+                    .text("\"");
             }
             ++i;
         }
     }
     if (has_cluster_scales || has_scales) {
-        std::format_to(insert_iter, "></scales>\n");
+        out.text("></scales>\n");
     }
     if (lo_info && lo_info->qcd_power >= 0 && lo_info->has_beam1 &&
         lo_info->has_beam2) {
         // madevent's unwgt.f layout: alpha_s power at mu_R, vertex scales, then
         // per beam the n pdgs, x values and scales
         int n_vertices = static_cast<int>(lo_info->asrwt.size());
-        std::format_to(
-            insert_iter,
-            "<mgrwt>\n<rscale> {} {:.8e}</rscale>\n<asrwt> {}",
-            lo_info->qcd_power - n_vertices,
-            lo_info->ren_scale,
-            n_vertices
-        );
+        out.text("<mgrwt>\n<rscale> ")
+            .integer(lo_info->qcd_power - n_vertices)
+            .text(" ")
+            .scientific(lo_info->ren_scale, 8)
+            .text("</rscale>\n<asrwt> ")
+            .integer(n_vertices);
         for (double scale : lo_info->asrwt) {
-            std::format_to(insert_iter, " {:.8e}", scale);
+            out.text(" ").scientific(scale, 8);
         }
-        buffer += "</asrwt>\n";
+        out.text("</asrwt>\n");
         std::array<int, 2> pdg{lo_info->pdg1, lo_info->pdg2};
         std::array<double, 2> x{lo_info->x1, lo_info->x2};
         std::array<double, 2> q{lo_info->fact_scale1, lo_info->fact_scale2};
         for (std::size_t b = 0; b < 2; ++b) {
             bool ladder = !lo_info->ladder_pdgs[b].empty();
             std::size_t n = ladder ? lo_info->ladder_pdgs[b].size() : 1;
-            std::format_to(insert_iter, "<pdfrwt beam=\"{}\"> {}", b + 1, n);
+            out.text("<pdfrwt beam=\"").integer(b + 1).text("\"> ").integer(n);
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {}", ladder ? lo_info->ladder_pdgs[b][e] : pdg[b]
-                );
+                out.text(" ").integer(ladder ? lo_info->ladder_pdgs[b][e] : pdg[b]);
             }
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {:.8e}", ladder ? lo_info->ladder_x[b][e] : x[b]
-                );
+                out.text(" ").scientific(ladder ? lo_info->ladder_x[b][e] : x[b], 8);
             }
             for (std::size_t e = 0; e < n; ++e) {
-                std::format_to(
-                    insert_iter, " {:.8e}", ladder ? lo_info->ladder_q[b][e] : q[b]
-                );
+                out.text(" ").scientific(ladder ? lo_info->ladder_q[b][e] : q[b], 8);
             }
-            buffer += "</pdfrwt>\n";
+            out.text("</pdfrwt>\n");
         }
-        buffer += "<totfact> 1.0</totfact>\n</mgrwt>\n";
+        out.text("<totfact> 1.0</totfact>\n</mgrwt>\n");
     }
     if (!rwgt.empty()) {
-        buffer += "<rwgt>\n";
+        out.text("<rwgt>\n");
         for (auto [id, value] : zip(rwgt_ids, rwgt)) {
-            std::format_to(insert_iter, "<wgt id='{}'> {:+13.7e} </wgt>\n", id, value);
+            out.text("<wgt id='")
+                .integer(id)
+                .text("'> ")
+                .signed_scientific(value, 7, 13)
+                .text(" </wgt>\n");
         }
-        buffer += "</rwgt>\n";
+        out.text("</rwgt>\n");
     }
     if (beamstrahlung) {
         // Same element MadEvent writes (rw_events.f). The readers are
         // format-tolerant -- lhe_parser splits on whitespace, mg5amc_bstrahl
         // streams two doubles -- so this does not reproduce Fortran's E
         // format exactly, only the element and its two values.
-        std::format_to(
-            insert_iter,
-            "<beamstrahlung>{:15.7e}{:15.7e} </beamstrahlung>\n",
-            beamstrahlung->first,
-            beamstrahlung->second
-        );
+        out.text("<beamstrahlung>")
+            .scientific(beamstrahlung->first, 7, 15)
+            .scientific(beamstrahlung->second, 7, 15)
+            .text(" </beamstrahlung>\n");
     }
-    buffer += "</event>\n";
+    out.text("</event>\n");
+    out.flush();
 }
 
 void madspace::apply_mlm_hardest_shower_scale(

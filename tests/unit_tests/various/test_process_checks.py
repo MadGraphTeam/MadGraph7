@@ -455,7 +455,7 @@ class TestMatrixElementChecker(unittest.TestCase):
         With the width of an external particle the two gauges cannot agree:
         its momentum sits on the real mass shell, not on the complex one the
         Ward identities need, and every gauge gives another O(width/mass)
-        answer (unitary and Feynman included). See docs/auto-fd-gauge.md.
+        answer (unitary and Feynman included). See dev/notes/auto-fd-gauge.md.
 
         Guards the FD propagator, which contracted the goldstone component
         with the conjugate of -i*m: 6e-7 (w+ w- > w+ w-) and 1e-5

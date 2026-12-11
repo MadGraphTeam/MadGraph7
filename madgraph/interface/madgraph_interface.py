@@ -574,11 +574,11 @@ class CmdExtended(cmd.Cmd):
     }
 
     debug_output = 'MG5_debug'
-    error_debug = 'Please report this bug on https://bugs.launchpad.net/mg5amcnlo\n'
+    error_debug = 'Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n'
     error_debug += 'More information is found in \'%(debug)s\'.\n'
     error_debug += 'Please attach this file to your report.'
 
-    config_debug = 'If you need help with this issue please contact us on https://answers.launchpad.net/mg5amcnlo\n'
+    config_debug = 'If you need help with this issue please open an issue on https://github.com/MadGraphTeam/MadGraph7/issues\n'
 
     keyboard_stop_msg = """stopping all operation
             in order to quit mg5 please enter exit"""
@@ -2119,7 +2119,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #    nothing here is an NLO-specific hazard, and no NLO-specific
             #    restriction applies -- massive or not, whatever the orders.
             #    Verified at runtime on g g > z{0} z{0} [noborn=QCD]: see
-            #    docs/nlo_polarisation_boost_plan.md, M6.
+            #    dev/plans/nlo_polarisation_boost_plan.md, M6.
             loop_induced = nlo_mode in ('noborn', 'sqrvirt')
 
             # 3. The subtracted modes. Here the frame comes from me_frame in
@@ -2147,7 +2147,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #     initial leg being a spectator find_reals never splits.
             # (b) FINAL state coloured: refused if MASSLESS (untested, and no
             #     daughter carries the mother's identity); massive is measured.
-            # Evidence and caveats: docs/nlo_polarisation_massive_colour.md.
+            # Evidence and caveats: dev/notes/nlo_polarisation_massive_colour.md.
             if subtracted_boost_ok:
                 # A 1 -> N decay: the single particle before the '>' is the
                 # decaying one, never an FKS initial-state splitter.

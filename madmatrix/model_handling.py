@@ -1650,7 +1650,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         # correctly (single-merged-leg vertices, e.g. MSSM
         # gluino/chargino-squark-quark; event-by-event flavored couplings) with
         # a clear message rather than crashing or emitting wrong/uncompilable
-        # code. See docs/mg7_merged_flavor_mssm_design.md.
+        # code.
         self._assert_flv_couplings_supported(params)
 
         from madgraph.core import base_objects

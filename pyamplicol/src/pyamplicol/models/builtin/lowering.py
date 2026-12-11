@@ -24,6 +24,7 @@ from ..expressions import (
 from .expressions import (
     _embed_weyl_current_in_dirac,
     _exact_imaginary_inverse_sqrt_two,
+    _expr_fermion_antifermion_to_scalar,
     _expr_fermion_antifermion_to_vector_dirac,
     _expr_fermion_antifermion_to_vector_weyl,
     _expr_fermion_scalar_to_fermion,
@@ -37,6 +38,7 @@ from .expressions import (
     _flat_index,
     _gluon_tensor_to_gluon_data,
     _imaginary_inverse_sqrt_two,
+    _project_dirac_current_to_weyl,
     _quark_vector_weyl_data,
     _tensor_gluon_to_gluon_data,
     _two_gluon_to_tensor_data,
@@ -356,6 +358,30 @@ class BuiltinSMLoweringMixin:
                 output_role="fermion",
                 coupling_mode="vertex",
             )
+        if kind == 26:
+            return VertexLoweringRule(
+                kind=kind,
+                backend="symbolica",
+                expression_head="scalar_fermion_to_fermion",
+                description="massive Dirac scalar-fermion Yukawa current",
+                full_tensor_network_ready=True,
+                kernel="scalar_fermion_to_fermion",
+                input_roles=("scalar", "fermion"),
+                output_role="fermion",
+                coupling_mode="vertex",
+            )
+        if kind == 25:
+            return VertexLoweringRule(
+                kind=kind,
+                backend="symbolica",
+                expression_head="fermion_pair_to_scalar",
+                description="massive Dirac fermion-antifermion Yukawa scalar current",
+                full_tensor_network_ready=True,
+                kernel="fermion_pair_to_scalar",
+                input_roles=("fermion", "antifermion"),
+                output_role="scalar",
+                coupling_mode="vertex",
+            )
         if kind in {17, 18, 19, 20}:
             scalar_role_map: dict[int, tuple[str, tuple[str, str], str, str]] = {
                 17: (
@@ -467,6 +493,20 @@ class BuiltinSMLoweringMixin:
         if input_order is not None:
             return VertexEvaluationEquivalence(
                 class_id="builtin-sm:fermion-pair-to-vector",
+                input_order=input_order,
+            )
+
+        # The Yukawa current with the scalar as the right (16) or the left
+        # (26) input: one vertex, which a recurrence parent pair must receive
+        # once.
+        fermion_scalar_orientations = {
+            16: (0, 1),
+            26: (1, 0),
+        }
+        input_order = fermion_scalar_orientations.get(kind)
+        if input_order is not None:
+            return VertexEvaluationEquivalence(
+                class_id="builtin-sm:fermion-scalar-to-fermion",
                 input_order=input_order,
             )
 
@@ -701,12 +741,15 @@ class BuiltinSMLoweringMixin:
             )
             input_chirality = left_chirality if kind == 10 else right_chirality
             if len(fermion) == 4:
-                return _expr_fermion_vector_dirac(
+                current = _expr_fermion_vector_dirac(
                     fermion,
                     vector,
                     antifermion=False,
                     coupling=coupling,
                 )
+                if self.current_dimension(result_particle_id, result_chirality) == 2:
+                    return _project_dirac_current_to_weyl(current, result_chirality)
+                return current
             current = _expr_fermion_vector_weyl(
                 fermion,
                 vector,
@@ -725,12 +768,15 @@ class BuiltinSMLoweringMixin:
             )
             input_chirality = left_chirality if kind == 11 else right_chirality
             if len(antifermion) == 4:
-                return _expr_fermion_vector_dirac(
+                current = _expr_fermion_vector_dirac(
                     antifermion,
                     vector,
                     antifermion=True,
                     coupling=coupling,
                 )
+                if self.current_dimension(result_particle_id, result_chirality) == 2:
+                    return _project_dirac_current_to_weyl(current, result_chirality)
+                return current
             current = _expr_fermion_vector_weyl(
                 antifermion,
                 vector,
@@ -772,6 +818,18 @@ class BuiltinSMLoweringMixin:
                 coupling=coupling,
                 fermion_chirality=right_chirality,
                 antifermion_chirality=left_chirality,
+            )
+        if kind == 26:
+            return _expr_fermion_scalar_to_fermion(
+                tuple(right),
+                tuple(left),
+                coupling,
+            )
+        if kind == 25:
+            return _expr_fermion_antifermion_to_scalar(
+                fermion=_as_dirac_current(tuple(left), left_chirality),
+                antifermion=_as_dirac_current(tuple(right), right_chirality),
+                coupling=coupling,
             )
         raise ValueError(f"vertex kind {kind} has no component expression lowering")
 
@@ -879,22 +937,29 @@ class BuiltinSMLoweringMixin:
         left_dot_slot = mink(f"{dummy_prefix}_left_dot")
         right_dot_slot = mink(f"{dummy_prefix}_right_dot")
         prefactor = _exact_imaginary_inverse_sqrt_two()
+        two = Expression.num(2.0)
 
+        # The complete Yang-Mills current in three dot products
+        # (``_expr_three_vector_current``):
+        # (l.r)(p_l - p_r) + (l.(p_l + 2 p_r)) r - (r.(2 p_l + p_r)) l.
         return prefactor * (
             metric(left_slot, right_slot).to_expression()
             * (
                 left_momentum(output_slot).to_expression()
                 - right_momentum(output_slot).to_expression()
             )
-            + Expression.num(2.0)
+            + metric(left_slot, left_dot_slot).to_expression()
             * (
-                metric(left_slot, left_dot_slot).to_expression()
-                * right_momentum(left_dot_slot).to_expression()
-                * metric(right_slot, output_slot).to_expression()
-                - metric(right_slot, right_dot_slot).to_expression()
-                * left_momentum(right_dot_slot).to_expression()
-                * metric(left_slot, output_slot).to_expression()
+                left_momentum(left_dot_slot).to_expression()
+                + two * right_momentum(left_dot_slot).to_expression()
             )
+            * metric(right_slot, output_slot).to_expression()
+            - metric(right_slot, right_dot_slot).to_expression()
+            * (
+                two * left_momentum(right_dot_slot).to_expression()
+                + right_momentum(right_dot_slot).to_expression()
+            )
+            * metric(left_slot, output_slot).to_expression()
         )
 
     def gluon_propagator_tensor_data(

@@ -2945,7 +2945,7 @@ class decay_all_events(object):
             decay_mw_for_event = decay_me.get('max_weight_per_flavor', {}).get(
                 flavor_index_full, decay_me['max_weight'])
             # ``carry``: the overweight safety net (section 14 of
-            # doc/madspin_sequential_plan.md). The Fortran
+            # dev/notes/madspin_sequential_plan.md). The Fortran
             # accept/reject (MadSpin/src/driver.f, "weight.gt.x*maxweight")
             # stops on a trial with probability min(1, weight/decay_mw_for_event), so a
             # weight above the bound is accepted with probability 1 and the
@@ -6629,7 +6629,7 @@ class DensityMatrix:
         complex conjugate of the (i,j) one and the pair adds up to
         ``2 Re[rho_prod(i,j) rho_dec(i,j)]``. Summing ``P x D`` *alone* would
         give a complex number and is not a physical weight -- see
-        doc/madspin_sequential_plan.md section 13.
+        dev/notes/madspin_sequential_plan.md section 13.
         """
         self.hel_restriction = DensityMatrix.normalize_hel_restriction(restriction)
         return self
@@ -6651,7 +6651,7 @@ class DensityMatrix:
         keeps using the *production* trace, i.e. the symmetric restriction the
         production process' own braces impose (``None``, the full trace, for the
         unpolarised production this mode requires). See
-        doc/madspin_sequential_plan.md section 13.4.
+        dev/notes/madspin_sequential_plan.md section 13.4.
         """
         self.hel_restriction_trace = \
             DensityMatrix.normalize_hel_restriction(restriction)
@@ -6914,7 +6914,7 @@ class DensityMatrix:
         parent rest frame, and leaves the diagonal flat. So a particle whose
         decay has not been drawn yet contributes exactly this to the production
         contraction -- which is what lets the accept/reject be done one particle
-        at a time (see doc/madspin_sequential_plan.md).
+        at a time (see dev/notes/madspin_sequential_plan.md).
 
         Built through the normal constructor, so it shares the cached helicity
         map with the real density matrices of the same basis and keeps the

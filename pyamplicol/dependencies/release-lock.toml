@@ -13,7 +13,7 @@ python_api = 1
 toml = 1
 compiled_model = 9
 process_artifact = 3
-runtime_physics = 1
+runtime_physics = 2
 c_abi = 1
 symbolica_serialization = "symbolica-bincode2-v2"
 symjit_application = "symjit-application-storage-v4"
@@ -90,7 +90,7 @@ rust_version = "3.0.2"
 serialization_abi = "symbolica-bincode2-v2"
 
 [symjit]
-version = "2.28.3"
+version = "2.28.5"
 
 [ufo_model_loader]
 python_distribution = "ufo-model-loader"

@@ -68,6 +68,7 @@ import copy
 import functools
 import json
 import math
+import re
 from collections import defaultdict
 from collections.abc import Callable, Container, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -76,6 +77,8 @@ from fractions import Fraction
 from itertools import permutations, product
 from typing import Any, Literal, NamedTuple, cast
 
+from pyamplicol._internal.physics import reservation as _reservation
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.color.connections import (
     ColorConnection,
     ConnectedColorTensor,
@@ -212,6 +215,7 @@ from .stability import (
     StabilityEstimate,
     cross_check,
     differences,
+    resolved_floor_weight,
 )
 from .wide import magnitude
 
@@ -692,9 +696,11 @@ def _stage_evaluator(stage: Any, *, jit: bool = True) -> Any:
 
 
 # Canonical evaluator symbols (``_canonical_symbols``), allocated in blocks of
-# 2^16 whose first id is a multiple of 2^16.
-_CANONICAL_SYMBOLS: list[Any] = []
+# 2^16 whose first id is a multiple of 2^16: the pool of the allocator
+# (``reservation.LOOP_POOL``, the same object).
+_CANONICAL_SYMBOLS: list[Any] = _reservation.LOOP_POOL
 _CANONICAL_BLOCK = 1 << 16
+_check_canonical_block = _reservation.check_loop_block
 
 
 def _canonical_symbols(count: int) -> list[Any]:
@@ -713,55 +719,20 @@ def _canonical_symbols(count: int) -> list[Any]:
     then packed in four bytes as (k mod 256, k div 256 mod 256, block), so
     symbol k sorts by k's own bytes in every process history. (Two blocks
     order by their block numbers' low byte, which wraps only beyond 2^24
-    symbols.) Creating a block costs about 0.2 s. Each new block is checked
-    (``_check_canonical_block``): a misaligned block, or a Symbolica whose
+    symbols.) Block 0 is reserved with the other aligned blocks before any
+    load (``_internal.physics.reservation``); later blocks are grown by
+    ``reservation.grow`` under its claim. Each new block is checked
+    (``reservation.check_loop_block``): a misaligned block, or a Symbolica whose
     term order no longer follows those bytes, raises instead of silently
     making generation depend on the process history again."""
 
-    from symbolica import Expression
-
-    from pyamplicol._internal.physics.symbols import symbols
-
-    from ..scalar_frontend import scalar_predicates
-
+    _reservation.refuse_other_thread("pyAmpliCol's loop canonical symbols")
+    if len(_CANONICAL_SYMBOLS) >= count:
+        return _CANONICAL_SYMBOLS[:count]
+    _reservation.reserve()
     if len(_CANONICAL_SYMBOLS) < count:
-        # The scalar predicates precede every canonical block, in their own
-        # aligned block (``scalar_predicates``).
-        scalar_predicates()
-    while len(_CANONICAL_SYMBOLS) < count:
-        start = len(_CANONICAL_SYMBOLS)
-        padding = -len(Expression.get_all_symbol_names()) % _CANONICAL_BLOCK
-        for k in range(padding):
-            symbols.qualified(f"pyamplicol_v2_canonical::pad{start}_{k}")
-        block = [
-            symbols.qualified(f"pyamplicol_v2_canonical::c{start + k}")
-            for k in range(_CANONICAL_BLOCK)
-        ]
-        _check_canonical_block(block)
-        _CANONICAL_SYMBOLS.extend(block)
+        _reservation.grow(_reservation.LOOP_CANONICAL_NAMESPACE, count)
     return _CANONICAL_SYMBOLS[:count]
-
-
-# Block offsets whose relative order changes under every misalignment of the
-# block by 1 to 2^16 - 1 ids (both byte boundaries and the block's end).
-_ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
-
-
-def _check_canonical_block(block: list[Any]) -> None:
-    """Raise unless a sum of the probe symbols of a fresh canonical block
-    normalises in the order of their offsets' bytes (low byte first): the
-    order of an aligned block in every process history."""
-
-    from symbolica import Expression
-
-    probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
-    expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
-    if [str(term) for term in probe] != [str(block[k]) for k in expected]:
-        raise RuntimeError(
-            "canonical Symbolica symbols are not ordered by their block offset "
-            f"(got {probe}): the symbol ids are misaligned or Symbolica's term "
-            "order changed, so tree stages would depend on the process history"
-        )
 
 
 # A stage with function definitions is renamed on Symbolica's portable text
@@ -1708,6 +1679,15 @@ class PointResult:
     # served, over the point's native evaluations (the reference and its
     # rotations); empty when none was rescued.
     lane_rescue: tuple[tuple[str, int], ...] = ()
+    # The reduction lanes served without accuracy evidence, as an absolute
+    # bound on the checked quantities (``plan_export.uncertified_bound``):
+    # per virtual sector and Laurent coefficient, the sum over those lanes of
+    # their reducer-stated absolute error bound propagated with the lane's
+    # contraction weight to the bare component (``math.inf`` where a lane has
+    # no finite bound, or where the propagation is not formed); empty when no
+    # lane is uncertified. A check reading the point tests its residue
+    # together with it (``ward.ward_row``, ``checks``).
+    uncertified_bound: Mapping[Orders, tuple[float, ...]] = field(default_factory=dict)
 
     def virtual(self, sector: Orders) -> Laurent:
         return self.components["virtual"][sector]
@@ -1825,6 +1805,16 @@ class SliceRequest:
     # the sectors that pass every constraint, and the request's loop orders
     # are those some kept sector pairs (``loop_service``).
     squared_orders: tuple[str, ...] = ()
+    # The card's leading-colour selectors as the user gave them
+    # (``reference_color_order``, ``max_color_sectors``,
+    # ``selected_color_sector_ids``; only those set), recorded so that a
+    # process served through a leg mapping can rebuild the flow list a fresh
+    # artifact of its own spelling would publish (``artifact.
+    # V2VirtualRuntime._fresh_flow_order``); None (the default) when the card
+    # sets none (the request record then has no entry). It selects nothing.
+    # Keyword-only, after every positional field: a new field never moves an
+    # existing positional argument (``test_slice_request_signature``).
+    colour_selectors: Mapping[str, Any] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.contribution not in CONTRIBUTIONS:
@@ -1923,7 +1913,9 @@ def resolve_request(compiled: Any, request: SliceRequest) -> SliceRequest:
     ``models.loop_color_declarations``) when the request names none; its
     ``particle_veto`` with the ghosts of the vector bosons it removes
     (``ew_policy.gauge_closed_veto``). Unchanged when it names both and its
-    veto is so closed."""
+    veto is so closed. LC and NLC of corrections other than the model's
+    strong one are refused here (``ew_policy.require_projectable_corrections``,
+    ``lc-electroweak-corrections``)."""
 
     if request.corrections is None:
         request = replace(
@@ -1947,7 +1939,41 @@ def resolve_request(compiled: Any, request: SliceRequest) -> SliceRequest:
         declaration = resolve_loop_color_declaration(raw)
         if declaration is not None:
             request = replace(request, colour_declaration=declaration)
+    if request.accuracy != "full":
+        # LC/NLC of corrections other than the model's strong one: not
+        # implemented yet (``lc-electroweak-corrections``), on every entry
+        # point (the service, direct slices, artifacts).
+        colour_declared = request.colour_declaration is not None
+        ew_policy.require_projectable_corrections(
+            compiled,
+            request.accuracy,
+            request.corrections,
+            request.fixed_parameters,
+            declared=() if colour_declared else _declared_corrections(raw),
+            colour_declared=colour_declared,
+        )
     return request
+
+
+def _declared_corrections(raw: Any) -> tuple[str, ...]:
+    """The corrections ``raw``'s loop model declaration covers: its
+    metadata's (the public route attaches the effective one), else its
+    shipped profile's (``loops.shipped_profiles``), else none."""
+
+    if raw is None:
+        return ()
+    from pyamplicol.models.loop_declaration import (
+        LOOP_DECLARATION_KEY,
+        LoopModelDeclaration,
+    )
+
+    payload = raw.metadata.get(LOOP_DECLARATION_KEY)
+    if payload is not None:
+        return LoopModelDeclaration.from_dict(payload).loop_coupling_orders
+    from pyamplicol.loops.shipped_profiles import shipped_loop_profile
+
+    profile = shipped_loop_profile(raw)
+    return () if profile is None else profile.declaration.loop_coupling_orders
 
 
 def check_model_parameters(
@@ -1956,6 +1982,7 @@ def check_model_parameters(
     scale_parameter: str | None,
     fixed: Mapping[str, Any],
     prepared: Container[str] = (),
+    refusals: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The caller's real model parameter values, validated as a whole before
     any is applied (the Python API's and the SDK's one rule, genericity audit
@@ -1968,7 +1995,9 @@ def check_model_parameters(
     value other than the one a parameter was fixed to at generation
     (``fixed``, ``LoopSlice.fixed_parameters``: ``[loop.preparation]
     fixed_parameters`` and those the model preparation fixes, ``prepared``,
-    which the refusal names as such) are refused with a ``ValueError``. A
+    which the refusal names as such; a parameter of ``refusals``, a
+    preparation-fixed parameter's listed key, ``model_cms.parameter_refusals``,
+    is refused typed with that key) are refused with a ``ValueError``. A
     known parameter the process does not read is accepted (it has no
     effect). An empty name is the Python API reader's ``TypeError``; every
     value is read first, as the Python API reads it (``runtime.virtual.
@@ -1991,6 +2020,10 @@ def check_model_parameters(
                 f"{name!r} is the renormalisation scale: pass it per point as mu_r2"
             )
         if name in fixed and Decimal(str(value)) != Decimal(str(fixed[name])):
+            if refusals and name in refusals:
+                from pyamplicol.loops.model_cms import parameter_refusal
+
+                raise parameter_refusal(refusals[name], name, value, fixed[name])
             raise ValueError(fixed_refusal(name, fixed[name], name in prepared))
     return dict(parameters)
 
@@ -2027,8 +2060,286 @@ class RequestModel(NamedTuple):
     alpha_s_parameter: str | None
 
 
+def program_content_rules(program: Any, process: str, veto: Iterable[int]) -> tuple:
+    """The counterterm rules a CT program (``ct_closure.CountertermProgram``)
+    of ``process`` evaluates: its recursion's rules that the request admits
+    (``CountertermRecursion.admission``; inert and residual ones are not in
+    it) and whose vertex can enter a tree of the program
+    (``ct_closure.InsertionReachability``, the reachability the program
+    itself uses to tell inert rules), and its root sites' rules."""
+
+    from pyamplicol.processes.model import build_model_process_ir
+
+    from .ct_closure import InsertionReachability
+
+    recursion = program.recursion
+    lowered = recursion.model.lowered
+    reachability = InsertionReachability.build(
+        lowered.tree_model(),
+        build_model_process_ir(process, lowered.compiled.ir, color_accuracy="full"),
+        recursion.coupling_order_limits(),
+        ignored_particle_ids=vetoed_particle_ids(tuple(veto)),
+    )
+    found = {
+        id(rule): rule
+        for name, rule in recursion.rules.items()
+        if recursion.admission.get(name) and reachability.admits(rule)
+    }
+    found.update((id(site.rule), site.rule) for site in program.root_sites)
+    return tuple(found.values())
+
+
+class CountertermContent(NamedTuple):
+    """The counterterm content of one request (``request_counterterm_content``):
+    the CT program (``ct_closure.CountertermProgram``; None on the site
+    route, which closes the rules at sites), the external field insertions
+    with the rules they come from (the source's and the alpha(0) terms of
+    tagged photons), and the model, fixed parameters, process and veto it
+    was built with."""
+
+    compiled: Any
+    fixed: Mapping[str, Any]
+    program: Any
+    insertions: tuple[FieldInsertion, ...]
+    source_field_rules: tuple[Any, ...]
+    alpha0_rules: tuple[Any, ...]
+    process: str = ""
+    veto: tuple[int, ...] = ()
+
+    def rules(self) -> tuple[Any, ...]:
+        """The counterterm rules the content evaluates
+        (``program_content_rules``)."""
+
+        if self.program is None:
+            return ()
+        return program_content_rules(self.program, self.process, self.veto)
+
+    def field_rules(self) -> tuple[Any, ...]:
+        """The external field rules of the content's insertions."""
+
+        return tuple({id(i.rule): i.rule for i in self.insertions}.values())
+
+
+def request_counterterm_content(
+    compiled: Any,
+    request: SliceRequest,
+    prepared: Any,
+    continuation: Any,
+    fixed: Mapping[str, Any],
+    *,
+    process: Any,
+    data: Mapping[str, Any],
+    selection: LoopOrderSelection,
+    born_orders: Iterable[Orders],
+    legs: Sequence[Any],
+    photons: Any,
+    program: bool = True,
+) -> CountertermContent:
+    """The counterterm content of ``request``: what ``LoopSlice.generate``
+    builds and the executor evaluates, the one function generation and the
+    dry run (``request_domain_content``) build it with. ``compiled`` is the
+    request's tree model (in 't Hooft-Feynman gauge for an electroweak
+    request), ``prepared`` / ``continuation`` / ``fixed`` its model
+    preparation (``prepare_request_model``), ``process`` its model process IR,
+    ``data`` the prepared native model, ``born_orders`` the exact Born
+    amplitude orders, ``legs`` the external legs (incoming fields) and
+    ``photons`` the tagged on-shell photons (``ew_policy.ExternalPhotons``,
+    or None). ``program`` (the recursion form) builds the CT program
+    (``ct_closure.CountertermProgram``) with the request's options; the field
+    insertions are the source's field rules and, for tagged photons, the
+    alpha(0) field-like term on the tagged legs only (MS-PHOTON)."""
+
+    from pyamplicol.loops.wavefunction import prepare_external_field_rules
+
+    from .ct_closure import CountertermProgram
+
+    born_orders = tuple(born_orders)
+    built = None
+    if program:
+        built = CountertermProgram.build(
+            compiled,
+            prepared,
+            request.process,
+            data,
+            selection,
+            born_orders,
+            veto=request.particle_veto,
+            allow_anomalous_veto=request.allow_anomalous_veto,
+            fixed_parameters=fixed,
+            declaration=request.colour_declaration,
+            continuation=continuation,
+            # What determines ``prepared`` besides the arguments above.
+            scope=(
+                tuple(sorted(request.born_orders.items())),
+                tuple(sorted(request.loop_order_bounds.items())),
+                request.compatibility,
+            ),
+            u1_grades=request.accuracy != "full",
+        )
+    source_field_rules = prepare_external_field_rules(prepared.counterterms.source)
+    field_rules = source_field_rules
+    alpha0_rules: tuple[Any, ...] = ()
+    if photons is not None and photons.conversion is not None:
+        # alpha(0)'s field-like term on each tagged photon (EWI-6b).
+        alpha0_rules = _alpha0_field_rules(
+            prepared.counterterms.source, photons, process
+        )
+        field_rules = (*field_rules, *alpha0_rules)
+    insertions = external_field_insertions(
+        legs,
+        field_rules,
+        data,
+        selection,
+        born_orders,
+        forbidden=request.particle_veto,
+    )
+    if alpha0_rules:
+        # The conversion is per tagged leg, not per species: an untagged
+        # photon of the same species takes none (MS-PHOTON).
+        ours = {id(rule) for rule in alpha0_rules}
+        tagged = set(photons.legs)
+        insertions = tuple(
+            insertion
+            for insertion in insertions
+            if id(insertion.rule) not in ours or insertion.leg + 1 in tagged
+        )
+    return CountertermContent(
+        compiled,
+        dict(fixed),
+        built,
+        tuple(insertions),
+        tuple(source_field_rules),
+        alpha0_rules,
+        request.process,
+        tuple(request.particle_veto),
+    )
+
+
+def request_domain_content(
+    compiled: Any,
+    request: SliceRequest,
+    prepared: Any,
+    continuation: Any,
+    fixed: Mapping[str, Any],
+) -> CountertermContent:
+    """``request_counterterm_content`` of ``request`` before any tree or
+    family generation (the dry run's and the model preparation's): its
+    inputs formed as ``LoopSlice.generate`` forms them (the electroweak
+    gauge and tagged photons, ``ew_policy``; the Born amplitude orders of
+    the Born DAG, ``artifact.born_amplitude_orders``, the same
+    ``blocks.loop_born_dag`` / ``_born_roots`` as the slice's tree blocks;
+    the legs of the field-level table). The CT program is built on the tree
+    model before the slice's choice of full tree kernels
+    (``blocks.with_ward_kernels``), which changes kernels, not rules."""
+
+    from pyamplicol.processes.model import build_model_process_ir
+
+    from .artifact import born_amplitude_orders
+
+    structure = prepared.structure
+    data = json.loads(structure.native.to_json())
+    selection = LoopOrderSelection(
+        frozenset(request.corrections),
+        frozenset(add_orders(tuple(o.items())) for o in request.exact_loop_orders),
+    )
+    process = build_model_process_ir(
+        request.process, compiled.ir, color_accuracy="full"
+    )
+    photons = None
+    if ew_policy.electroweak(compiled, request, structure.perturbative_species_orders):
+        photons = ew_policy.external_photon_scheme(
+            compiled, request, process, fixed, structure.perturbative_species_orders
+        )
+        compiled = ew_policy.feynman_gauge_model(compiled, request)
+    born, _dag = born_amplitude_orders(
+        compiled, request.process, dict(request.born_orders), request.particle_veto
+    )
+    return request_counterterm_content(
+        compiled,
+        request,
+        prepared,
+        continuation,
+        fixed,
+        process=process,
+        data=data,
+        selection=selection,
+        born_orders=born,
+        legs=_field_level_table(data, process, selection, request).legs,
+        photons=photons,
+    )
+
+
+def content_domain_binding(
+    compiled: Any, content: CountertermContent, declarations: Any = None
+) -> Any:
+    """The ``model_domain.content_binding`` of ``content`` on ``compiled``'s
+    raw source (``declarations``: its ``Declarations``, None: formed)."""
+
+    from pyamplicol.loops.model_domain import content_binding
+
+    return content_binding(
+        compiled.raw_loop_model, content.rules(), content.field_rules(), declarations
+    )
+
+
+def request_model_domain(
+    compiled: Any,
+    request: SliceRequest,
+    fixed: Mapping[str, Any],
+    content: Any,
+    facts: Any = None,
+) -> Any:
+    """The complex-mass model domain of ``request``, decided on its own
+    counterterm content (``content()``, a ``CountertermContent``, built only
+    when the scheme is the complex-mass one and the model is in the
+    five-flavour family or binds a helper without a complex-mass
+    continuation): the ``cms-model-helper`` refusal raised, and the
+    ``cms-five-flavour-massive-b`` guard (``model_domain.massive_b_guard``)
+    returned, or None. ``facts`` (a ``model_domain.ModelFacts`` of the raw
+    model, None: formed here) holds what the raw model alone decides."""
+
+    from pyamplicol.loops.model_cms import scheme_metadata
+    from pyamplicol.loops.model_domain import (
+        ModelFacts,
+        massive_b_guard,
+        require_complex_mass_helpers_used,
+        unsupported_helpers,
+    )
+
+    if scheme_metadata(compiled) is None:
+        return None
+    raw = compiled.raw_loop_model
+    helpers = bool(unsupported_helpers(raw))
+    facts = ModelFacts(raw) if facts is None else facts
+    if not helpers and not facts.family:
+        return None
+    found: list[Any] = []
+
+    def binding() -> Any:
+        if not found:
+            found.append(
+                content_domain_binding(compiled, content(), facts.declarations)
+            )
+        return found[0]
+
+    if helpers:
+        require_complex_mass_helpers_used(compiled, binding())
+    return massive_b_guard(
+        compiled,
+        binding,
+        corrections=ew_policy.request_corrections(compiled, request),
+        fixed=fixed,
+        where=f"{request.process!r} ",
+        facts=facts,
+    )
+
+
 def prepare_request_model(
-    compiled: Any, request: SliceRequest, *, memo: Any = None
+    compiled: Any,
+    request: SliceRequest,
+    *,
+    memo: Any = None,
+    content: list[Any] | None = None,
 ) -> RequestModel:
     """The model preparation of ``LoopSlice.generate``, before any tree,
     family or loop generation: the source-colour fixed parameters (LC and
@@ -2044,7 +2355,12 @@ def prepare_request_model(
     prepared here) shares the prepared request model between requests of
     the same recipe (every input of ``prepare_loop_request_model`` and of
     the colour continuation) and the lowered declarations between all;
-    the parameters and refusals of each request are decided for it."""
+    the parameters and refusals of each request are decided for it, the
+    complex-mass model domain once per request (``memo.domain``).
+    ``content`` (a list, None: not wanted) takes over the request's
+    counterterm content (``request_counterterm_content``) when the
+    complex-mass model domain was decided on it with the returned
+    preparation: one taker, which may bind its program."""
 
     from pyamplicol.loops.compiler import prepare_loop_request_model
 
@@ -2105,10 +2421,10 @@ def prepare_request_model(
             prepared, declaration, scheme=declaration.scheme
         )
 
-    prepared, continuation = (
-        prepare()
-        if memo is None
-        else memo.request_model(
+    def prepared_model() -> tuple[Any, Any]:
+        if memo is None:
+            return prepare()
+        return memo.request_model(
             compiled,
             {
                 "born_order_bounds": sorted(request.born_orders.items()),
@@ -2121,7 +2437,8 @@ def prepare_request_model(
             },
             prepare,
         )
-    )
+
+    prepared, continuation = prepared_model()
     # The gauge scope (WP3.2 EWI-4b, DESIGN §6.8), refused here so that the
     # dry run reports it: loops in which massive vectors can run (an
     # electroweak request, whose gauge ``LoopSlice.generate`` switches, or a
@@ -2141,6 +2458,41 @@ def prepare_request_model(
         request.corrections,
         prepared.structure.perturbative_species_orders,
     )
+    # The complex-mass model domain (``model_domain``), decided on the
+    # request's own counterterm content (``request_model_domain``), here so
+    # that the dry run reports it: a helper without a complex-mass
+    # continuation (B0F) that the content reaches is refused
+    # (``cms-model-helper``); on the five-flavour electroweak models a
+    # content that binds an affected electroweak counterterm parameter is
+    # refused with a massive b (``cms-five-flavour-massive-b``), and a
+    # massless b that stays adjustable is fixed to zero (refused typed at run
+    # time) and the model prepared again with it.
+
+    def decide() -> tuple[str | None, list[CountertermContent]]:
+        built: list[CountertermContent] = []
+
+        def domain_content() -> CountertermContent:
+            built.append(
+                request_domain_content(compiled, request, prepared, continuation, fixed)
+            )
+            return built[-1]
+
+        facts = None if memo is None else memo.model_facts(compiled.raw_loop_model)
+        guard = request_model_domain(compiled, request, fixed, domain_content, facts)
+        if guard is None:
+            return None, built
+        guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)
+        if guard.name in compiled.parameter_defaults and guard.name not in fixed:
+            return guard.name, []
+        return None, built
+
+    zeroed, built = decide() if memo is None else memo.domain(compiled, request, decide)
+    if zeroed is not None:
+        fixed = {**fixed, zeroed: "0"}
+        prepared, continuation = prepared_model()
+    if content is not None:
+        content.extend(built)
+        built.clear()
     return RequestModel(
         prepared, continuation, fixed, scale_parameter, alpha_s_parameter
     )
@@ -2243,19 +2595,11 @@ class LoopSlice:
 
         found = self._cache.get("fixed-parameters")
         if found is None:
-            externals = self._external_parameters()
-            found = dict(self.request.fixed_parameters)
-            prepared = self.prepared.structure.fixed_parameters or {}
-            for name, value in prepared.items():
-                if name in found or name not in externals:
-                    continue
-                real, imaginary = (value, "0") if isinstance(value, str) else value
-                if Decimal(imaginary) != 0:
-                    raise ValueError(
-                        f"parameter {name!r} is fixed to a complex value; v2 "
-                        "loop runtimes take real external parameters"
-                    )
-                found[name] = real
+            found = effective_fixed_parameters(
+                self.request.fixed_parameters,
+                self.prepared.structure.fixed_parameters,
+                self._external_parameters(),
+            )
             self._cache["fixed-parameters"] = found
         return dict(found)
 
@@ -2267,6 +2611,51 @@ class LoopSlice:
         return frozenset(self.fixed_parameters) - frozenset(
             self.request.fixed_parameters
         )
+
+    @property
+    def massive_b_guard(self) -> Any:
+        """The ``cms-five-flavour-massive-b`` guard of this slice
+        (``model_domain.massive_b_guard``), decided on the counterterm
+        content it evaluates (its CT program's admitted rules and root sites,
+        or its sites, and its field insertions), or None."""
+
+        key = "massive-b-guard"
+        if key not in self._cache:
+            from pyamplicol.loops.model_domain import content_binding, massive_b_guard
+
+            def binding() -> Any:
+                program = self.counterterm_program
+                if program is not None:
+                    rules = program_content_rules(
+                        program, self.request.process, self.request.particle_veto
+                    )
+                else:
+                    rules = tuple(site.rule for site in self.sites.sites)
+                return content_binding(
+                    self.compiled.raw_loop_model,
+                    rules,
+                    tuple({id(i.rule): i.rule for i in self.fields}.values()),
+                )
+
+            self._cache[key] = massive_b_guard(
+                self.compiled,
+                binding,
+                corrections=ew_policy.request_corrections(self.compiled, self.request),
+                fixed=self.fixed_parameters,
+                where=f"{self.request.process!r} ",
+            )
+        return self._cache[key]
+
+    @property
+    def parameter_refusals(self) -> dict[str, str]:
+        """The keys of the typed run-time refusals of preparation-fixed
+        parameters (``model_cms.parameter_refusals``: a bottom mass the
+        complex-mass preparation fixed to zero); empty for almost every
+        request."""
+
+        from pyamplicol.loops.model_cms import parameter_refusals
+
+        return parameter_refusals(self.compiled, self.preparation_fixed_parameters)
 
     @property
     def pole_regulators(self) -> PoleRegulators | None:
@@ -2356,6 +2745,7 @@ class LoopSlice:
     # -- generation ------------------------------------------------------------
 
     @classmethod
+    @reserving
     def generate(
         cls,
         compiled: Any,
@@ -2422,7 +2812,6 @@ class LoopSlice:
     ) -> LoopSlice:
         """``generate`` with full collections deferred."""
 
-        from pyamplicol.loops.wavefunction import prepare_external_field_rules
         from pyamplicol.models.external import CompiledUFOModel
         from pyamplicol.processes.model import build_model_process_ir
 
@@ -2434,10 +2823,23 @@ class LoopSlice:
 
         request = resolve_request(compiled, request)
         with step("request-model", "Preparing the request's loop model"):
+            decided_content: list[CountertermContent] = []
             prepared, continuation, fixed, scale_parameter, alpha_s_parameter = (
-                prepare_request_model(compiled, request, memo=memo)
+                prepare_request_model(
+                    compiled, request, memo=memo, content=decided_content
+                )
             )
-        declaration = request.colour_declaration
+        # The Born and tree blocks run on ``compiled``, the tree model, with
+        # its restriction simplification: a plan that fixes a parameter one of
+        # its specialisation guards holds at another value, or holds the
+        # per-point renormalisation scale, is refused here.
+        guards = getattr(compiled, "specialization_guards", ())
+        if guards:
+            from pyamplicol.models.specialization_guards import (
+                admit_loop_specialization_guards,
+            )
+
+            admit_loop_specialization_guards(guards, dict(fixed), scale_parameter)
         structure = prepared.structure
         data = json.loads(structure.native.to_json())
         selection = LoopOrderSelection(
@@ -2470,11 +2872,29 @@ class LoopSlice:
             photons = ew_policy.external_photon_scheme(
                 compiled, request, process, fixed, structure.perturbative_species_orders
             )
+            if photons is not None and guards:
+                # The alpha(0) coupling of tagged photons redefines the QED
+                # coupling per leg; a specialisation taken at the model's
+                # values is not shown to survive it.
+                raise ValueError(
+                    "specialisation-guard: on-shell external photons take alpha(0), "
+                    "which the model's restriction-simplification specialisations ("
+                    + "; ".join(guard.subject for guard in guards)
+                    + ") are not shown to survive; compile the model with "
+                    "simplify=False"
+                )
             # One gauge throughout (DESIGN §6.8, WP3.2 EWI-4b): Born, blocks,
             # loop lines and counterterms of a request with electroweak loop
             # species take 't Hooft-Feynman gauge with explicit Goldstones
             # and ghosts; QCD-only requests keep the model's gauge.
-            compiled = ew_policy.feynman_gauge_model(compiled, request)
+            # The content the model domain was decided on holds that model of
+            # ``compiled`` (``request_domain_content``): its counterterm
+            # program is then the slice's own (below).
+            compiled = (
+                decided_content[0].compiled
+                if decided_content
+                else ew_policy.feynman_gauge_model(compiled, request)
+            )
         else:
             # A tag list naming a leg that is no on-shell photon is refused
             # for every request; without the electromagnetic correction the
@@ -2544,9 +2964,9 @@ class LoopSlice:
                     model, request, (blocks.born_dag, blocks.blocks_dag), fixed
                 )
             # Trees that propagate a coloured particle with a width (or a
-            # model-supplied propagator) take the full tree kernels: the
-            # transverse Yang-Mills ones are then not the Feynman rules
-            # (design §3.2 item 2, §6.1). Everything below uses that model.
+            # model-supplied propagator) need the full tree kernels, the only
+            # ones every model lowers (design §3.2 item 2, §6.1). Everything
+            # below uses that model.
             # LC and NLC need N_c-exact tree blocks: refused before any family
             # or export (``refusals``, listed; every block set the slice uses
             # passes here).
@@ -2628,6 +3048,37 @@ class LoopSlice:
         with step("schedules", "Building the loop schedules"):
             colour, plan = schedules()
         program = None
+        # The request's counterterm content (``request_counterterm_content``,
+        # the function the model domain was decided with): the model
+        # preparation's own when it was built on this model, these Born
+        # orders and these fixed parameters, else built here.
+        decided = decided_content[0] if decided_content else None
+        if (
+            decided is None
+            or decided.program is None
+            or decided.compiled is not compiled
+            or dict(decided.fixed) != dict(fixed)
+            or decided.program.recursion.born_orders
+            != tuple(sorted({add_orders(o) for o in blocks.born_orders}))
+        ):
+            decided = None
+
+        def content(build_program: bool) -> CountertermContent:
+            return request_counterterm_content(
+                compiled,
+                request,
+                prepared,
+                continuation,
+                fixed,
+                process=process,
+                data=data,
+                selection=selection,
+                born_orders=blocks.born_orders,
+                legs=table.legs,
+                photons=photons,
+                program=build_program,
+            )
+
         if request.counterterms == "recursion":
             # Production form of the counterterms (design §6.1): the tree
             # recursion over the CT-lowered model with exactly one insertion,
@@ -2636,31 +3087,13 @@ class LoopSlice:
             # (``tree_rows``) are built on first use, after the CT-lowered
             # model: native trees canonicalise their stages
             # (``_canonical_stage``), and the Python replay is an oracle.
-            from .ct_closure import CountertermProgram
-
             with step("counterterms", "Building the counterterm closure"):
-                program = CountertermProgram.build(
-                    compiled,
-                    prepared,
-                    request.process,
-                    data,
-                    selection,
-                    blocks.born_orders,
-                    veto=request.particle_veto,
-                    allow_anomalous_veto=request.allow_anomalous_veto,
-                    fixed_parameters=fixed,
-                    declaration=declaration,
-                    continuation=continuation,
-                    # What determines ``prepared`` besides the arguments above.
-                    scope=(
-                        tuple(sorted(request.born_orders.items())),
-                        tuple(sorted(request.loop_order_bounds.items())),
-                        request.compatibility,
-                    ),
-                    u1_grades=request.accuracy != "full",
-                )
+                built = content(decided is None)
+                program = built.program if decided is None else decided.program
             # Its root terms close on its blocks with their N_c grades too.
             require_nc_exact(program.blocks.blocks, request.accuracy, request.process)
+        else:
+            built = content(False)
         sites = (
             # The O6 oracle: every rule closed at sites, witness admission.
             generate_counterterm_sites(
@@ -2675,33 +3108,8 @@ class LoopSlice:
             if program is None
             else CountertermSites((), {}, (), 0)
         )
-        field_rules = prepare_external_field_rules(prepared.counterterms.source)
-        source_field_rules = field_rules
-        alpha0_rules: tuple[Any, ...] = ()
-        if photons is not None and photons.conversion is not None:
-            # alpha(0)'s field-like term on each tagged photon (EWI-6b).
-            alpha0_rules = _alpha0_field_rules(
-                prepared.counterterms.source, photons, process
-            )
-            field_rules = (*field_rules, *alpha0_rules)
-        insertions = external_field_insertions(
-            table.legs,
-            field_rules,
-            data,
-            selection,
-            blocks.born_orders,
-            forbidden=request.particle_veto,
-        )
-        if alpha0_rules:
-            # The conversion is per tagged leg, not per species: an untagged
-            # photon of the same species takes none (MS-PHOTON).
-            ours = {id(rule) for rule in alpha0_rules}
-            tagged = set(photons.legs)
-            insertions = tuple(
-                insertion
-                for insertion in insertions
-                if id(insertion.rule) not in ours or insertion.leg + 1 in tagged
-            )
+        source_field_rules = built.source_field_rules
+        insertions = built.insertions
         # LC and NLC: every source field factor an external leg takes and
         # every counterterm rule a site closes needs declared N_c data (the
         # recursion's rules are checked in ``counterterm_program_blocks``;
@@ -3253,11 +3661,14 @@ class LoopSlice:
                 exact_point, scale, dict(parameters or {}), precision, poles
             )
             not_run = cross_check(reference, budgets)
+        weight = resolved_floor_weight(stability, reference.largest_loop)
         estimate = StabilityEstimate.from_checks(
             reference.result.components["virtual"],
             budgets,
             scale=reference.stability_scale(),
             roundoff=precision.estimate_roundoff,
+            floor=reference.stability_floor(weight),
+            floor_weight=weight,
             families=reference.family_deviations,
             not_run=not_run,
         )
@@ -3307,12 +3718,23 @@ class LoopSlice:
         ``scale``)."""
 
         fixed = self.fixed_parameters
+        guard = self.massive_b_guard
+        if guard is not None:
+            # A run-time bottom mass (``model_domain``), refused typed when
+            # not zero, before the generic refusal of a fixed value.
+            from .artifact import _readable
+
+            guard.require(
+                {**fixed, **_readable(parameters, guard.name)},
+                self.compiled.parameter_defaults,
+            )
         values = check_model_parameters(
             parameters,
             self._external_parameters(),
             self.scale_parameter,
             fixed,
             self.preparation_fixed_parameters,
+            self.parameter_refusals,
         )
         values.update(fixed)
         digits = precision.working_digits
@@ -3937,8 +4359,112 @@ def require_tracked_precision(reducer: Any, direct: Sequence[Any]) -> None:
         raise ArithmeticError(refusal)
 
 
+class _Formed:
+    """A value formed on first call and kept (``_LaneAttribute``)."""
+
+    __slots__ = ("_make", "_value")
+
+    def __init__(self, make: Callable[[], Any]):
+        self._make = make
+        self._value: Any = None
+
+    def __call__(self) -> Any:
+        if self._make is not None:
+            self._value = self._make()
+            self._make = None
+        return self._value
+
+
+class _LaneAttribute:
+    """A point's reduced lanes (``families``, ``retest_families``): a plain
+    attribute, which a native binary64 evaluation may set as a pending
+    ``_Formed`` (``set_native_lanes``) that forms the same dict on its first
+    read, so that a call whose assembly needs only the lanes' sums never
+    builds one Python object per lane."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.pending = f"_pending_{name}"
+
+    def __get__(self, owner: Any, kind: Any = None) -> Any:
+        if owner is None:
+            return self
+        found = owner.__dict__
+        if self.name in found:
+            return found[self.name]
+        pending = found.pop(self.pending, None)
+        if pending is None:
+            raise AttributeError(self.name)
+        value = found[self.name] = pending()
+        return value
+
+    def __set__(self, owner: Any, value: Any) -> None:
+        found = owner.__dict__
+        found.pop(self.pending, None)
+        if self.name == "families":
+            # The executor's sums are those of the pending lanes only.
+            found.pop("native_lane_sums", None)
+            found.pop("native_column_sums", None)
+            found.pop("_native_runs", None)
+        found[self.name] = value
+
+
+class LazyLanes(Mapping):
+    """A copy of a point's pending lanes (``PointResult.families`` of a
+    native binary64 evaluation, ``set_native_lanes``), formed on first use:
+    the same keys, values and order as the copy of the formed dict."""
+
+    __slots__ = ("_formed", "_lanes")
+
+    def __init__(self, formed: _Formed):
+        self._formed = formed
+        self._lanes: dict | None = None
+
+    def _get(self) -> dict:
+        if self._lanes is None:
+            self._lanes = dict(self._formed())
+            self._formed = None
+        return self._lanes
+
+    def __getitem__(self, key: Any) -> Any:
+        return self._get()[key]
+
+    def __iter__(self):
+        return iter(self._get())
+
+    def __len__(self) -> int:
+        return len(self._get())
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._get()
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, LazyLanes):
+            other = other._get()
+        return self._get() == other
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return repr(self._get())
+
+    def copy(self) -> dict:
+        return dict(self._get())
+
+
 class _PointEvaluation:
     """All per-point work of ``LoopSlice.evaluate`` in one carrier."""
+
+    families = _LaneAttribute("families")
+    retest_families = _LaneAttribute("retest_families")
+    family_deviations = _LaneAttribute("family_deviations")
+    retest_budget = _LaneAttribute("retest_budget")
+    # Loop-induced binary64 points (``induced.read_native``, ``assemble``).
+    native_bare = _LaneAttribute("native_bare")
+    native_kets = _LaneAttribute("native_kets")
+    amplitude_vectors = _LaneAttribute("amplitude_vectors")
+    bare_vectors = _LaneAttribute("bare_vectors")
+    counterterm_vectors = _LaneAttribute("counterterm_vectors")
 
     def __init__(
         self,
@@ -4065,6 +4591,27 @@ class _PointEvaluation:
         if self.slice.amplitude is not None:
             return induced.stability_scale(self)
         return self.absolute
+
+    @property
+    def largest_loop(self) -> int:
+        """The number of legs of the highest-point loop the process reduces
+        (its families' propagators; the floor weight's default,
+        ``stability.default_floor_weight``)."""
+        found = getattr(self.slice, "largest_loop", None)
+        if found is not None:
+            # A native process's view: read from its plan's families.
+            return found
+        families = self.slice.families.families.values()
+        return max((family.size for family in families), default=0)
+
+    def stability_floor(self, weight: float) -> dict | None:
+        """The estimate's absolute floor where it is not FLOOR_UNITS u S
+        (``StabilityEstimate.from_checks``' ``floor``): a loop-induced
+        point's at the first-order weight ``weight``, formed on first use
+        (``induced.floor``); None otherwise."""
+        if self.slice.amplitude is not None:
+            return induced.stability_floor(self, weight)
+        return None
 
     def finish(self, retest: str | None) -> _PointEvaluation:
         """Dress (schedule B), reduce and assemble the complete virtual."""
@@ -4723,6 +5270,179 @@ class _PointEvaluation:
             else {lane: laurent(values) for lane, values in check.items()}
         )
 
+    def set_native_lanes(
+        self,
+        direct: Sequence[tuple[Any, Sequence[Sequence[float]]]],
+        check: Sequence[tuple[Any, Sequence[Sequence[float]]]] | None,
+        label: Callable[[Any], Any],
+        sums: Mapping[Orders, list[Any]] | None,
+        space: Any = None,
+    ) -> None:
+        """``set_lanes`` of a native binary64 point in the "all" or "none"
+        pole mode without a scaleless companion, formed on first read from
+        the executor's lanes ``direct`` and ``check`` (its re-test, or None):
+        (native lane key, [[re, im], ...]) runs, labelled by ``label``.
+        ``sums`` are, per sector with lanes, the executor's sums of its
+        lanes per Laurent coefficient in lane order from zero
+        (``V2Executor.evaluate``'s ``lane_sums``): exactly the sums
+        ``_bare`` forms from ``families``, which it then reads instead.
+        ``space`` names the labelling (the exported plan): points of one
+        space label a native lane key alike."""
+
+        if splits(self.mode):
+            raise ValueError("pending lanes are for the 'all' and 'none' pole modes")
+
+        def laurents(runs) -> Callable[[], dict]:
+            return lambda: {
+                label(lane): Laurent(
+                    *[complex(float(re), float(im)) for re, im in values]
+                )
+                for lane, values in runs
+            }
+
+        self.split_lanes = None
+        found = self.__dict__
+        found.pop("families", None)
+        found["_pending_families"] = _Formed(laurents(direct))
+        found.pop("retest_families", None)
+        found.pop("_pending_retest_families", None)
+        runs = {"families": direct}
+        if check is None:
+            found["retest_families"] = None
+        else:
+            found["_pending_retest_families"] = _Formed(laurents(check))
+            runs["retest_families"] = check
+        found["_native_runs"] = (runs, label, id(space))
+        found["native_lane_sums"] = sums
+        found.pop("native_column_sums", None)
+
+    def _has_lanes(self, name: str) -> bool:
+        """Whether the lanes ``name`` are set and not None, without forming
+        pending ones."""
+
+        found = self.__dict__
+        if name in found:
+            return found[name] is not None
+        return f"_pending_{name}" in found
+
+    def native_lane_rows(
+        self,
+        name: str,
+        keys: dict[Any, int],
+        index: Mapping[Any, int],
+        seen: dict[Any, tuple[int, int]] | None = None,
+    ) -> list[tuple[int, int, list[tuple[float, float]]]]:
+        """The lanes ``name`` (``families``, ``retest_families``) as the
+        native stability estimate reads them (``stability.native_estimate``):
+        per lane, in order, (its number in ``keys``, set on first sight, the
+        position of its sector in ``index``, its coefficients' (re, im));
+        from the executor's own pairs while they are pending (no lane
+        object formed). ``seen`` (one per ``keys``) keeps each native lane
+        key's (number, position), so that a lane's label is formed once per
+        call and labelling: labels are distinct per native key
+        (``set_native_lanes``)."""
+
+        found = self.__dict__
+        native = found.get("_native_runs")
+        if name not in found and native is not None and name in native[0]:
+            runs, label, space = native
+            if seen is None:
+                seen = {}
+            out = []
+            for lane, values in runs[name]:
+                known = seen.get((space, lane))
+                if known is None:
+                    key = label(lane)
+                    known = seen[space, lane] = (
+                        keys.setdefault(key, len(keys)),
+                        index[key[2]],
+                    )
+                out.append((known[0], known[1], list(map(tuple, values))))
+            return out
+        return [
+            (
+                keys.setdefault(lane, len(keys)),
+                index[lane[2]],
+                [(x.real, x.imag) for x in laurent.coefficients],
+            )
+            for lane, laurent in getattr(self, name).items()
+        ]
+
+    def _set_deviations(self) -> None:
+        """``family_deviations`` (per lane |Omega - Omega'| per coefficient)
+        and ``retest_budget`` (``_lane_budget`` of them) of a point with a
+        re-test, else None; binary64 forms them on first read (no Decimal
+        context enters them)."""
+
+        self.retest_budget = None
+        self.family_deviations = None
+        if not self._has_lanes("retest_families"):
+            return
+        found = self.__dict__
+        families = self._lanes_source()
+        retest = found.get("retest_families", found.get("_pending_retest_families"))
+
+        def deviations() -> dict:
+            direct = families() if isinstance(families, _Formed) else families
+            again = retest() if isinstance(retest, _Formed) else retest
+            return {
+                lane: tuple(
+                    abs(a - b)
+                    for a, b in zip(
+                        direct[lane].coefficients,
+                        again[lane].coefficients,
+                        strict=True,
+                    )
+                )
+                for lane in direct
+            }
+
+        formed = _Formed(deviations)
+        if not self.numbers.double:
+            self.family_deviations = formed()
+            self.retest_budget = self._lane_budget(self.family_deviations)
+            return
+        found.pop("family_deviations")
+        found.pop("retest_budget")
+        found["_pending_family_deviations"] = formed
+        found["_pending_retest_budget"] = _Formed(lambda: self._lane_budget(formed()))
+
+    def deviations_copy(self) -> Mapping | None:
+        """``family_deviations``, or a copy formed on first use while they
+        are pending (``LazyLanes``)."""
+
+        pending = self.__dict__.get("_pending_family_deviations")
+        if "family_deviations" not in self.__dict__ and pending is not None:
+            return LazyLanes(pending)
+        return self.family_deviations
+
+    def _lanes_source(self) -> Any:
+        """``families`` as formed, or its pending former (``_Formed``)."""
+
+        found = self.__dict__
+        if "families" in found:
+            return found["families"]
+        return found.get("_pending_families") or self.families
+
+    def _lanes_copy(self) -> Mapping:
+        """``dict(self.families)``, or the copy formed on first use while
+        the lanes are pending (``LazyLanes``)."""
+
+        source = self._lanes_source()
+        return LazyLanes(source) if isinstance(source, _Formed) else dict(source)
+
+    def _lane_coefficients(self) -> Callable[[], dict]:
+        """The ``_absolute_from`` lanes, {lane: coefficients}, formed when
+        the absolute budget is first read."""
+
+        source = self._lanes_source()
+
+        def coefficients() -> dict:
+            lanes = source() if isinstance(source, _Formed) else source
+            return {lane: value.coefficients for lane, value in lanes.items()}
+
+        return coefficients
+
     # -- assembly --------------------------------------------------------------------
 
     def _bare(self, families) -> dict[Orders, Laurent]:
@@ -4736,6 +5456,23 @@ class _PointEvaluation:
             terms = out.setdefault(sector, [numbers.zero] * len(value.coefficients))
             for k, coefficient in enumerate(value.coefficients):
                 terms[k] = terms[k] + coefficient
+        return self._bare_of(out, factor)
+
+    def _own_bare(self) -> dict[Orders, Laurent]:
+        """``_bare(self.families)``; from the executor's lane sums while the
+        lanes are pending (``set_native_lanes``: the same sums)."""
+
+        sums = self.__dict__.get("native_lane_sums")
+        if sums is None:
+            return self._bare(self.families)
+        numbers = self.numbers
+        factor = numbers.pair(0, 1) * (
+            1 / (LOOP_FACTOR_DENOMINATOR * numbers.pi * numbers.pi * self.average)
+        )
+        return self._bare_of(sums, factor)
+
+    @staticmethod
+    def _bare_of(out: Mapping[Orders, list[Any]], factor: Any) -> dict[Orders, Laurent]:
         return {
             sector: Laurent(*[2 * (factor * value).real for value in terms])
             for sector, terms in out.items()
@@ -4750,7 +5487,7 @@ class _PointEvaluation:
         zero = numbers.real(0)
         split = self.split_lanes
         if split is None:
-            bare = self._bare(self.families)
+            bare = self._own_bare()
             origins = None
         else:
             # The combined Laurent of every lane, and its UV part (``poles``).
@@ -4825,7 +5562,7 @@ class _PointEvaluation:
             dict(self.born),
             components,
             tuple(totals),
-            dict(self.families),
+            self._lanes_copy(),
             ir_poles,
             colour_contraction=self.colour_contraction,
             poles=self.mode,
@@ -4833,24 +5570,10 @@ class _PointEvaluation:
             loop_born=self.loop_born,
         )
         self._absolute_from(
-            {lane: value.coefficients for lane, value in self.families.items()},
+            self._lane_coefficients(),
             [components[name] for name in LOCAL_COMPONENTS],
         )
-        self.retest_budget = None
-        self.family_deviations = None
-        if self.retest_families is not None:
-            self.family_deviations = {
-                lane: tuple(
-                    abs(a - b)
-                    for a, b in zip(
-                        self.families[lane].coefficients,
-                        self.retest_families[lane].coefficients,
-                        strict=True,
-                    )
-                )
-                for lane in self.families
-            }
-            self.retest_budget = self._lane_budget(self.family_deviations)
+        self._set_deviations()
 
     # -- stability budgets (``stability``) -------------------------------------------
 
@@ -4863,6 +5586,9 @@ class _PointEvaluation:
         pending = self.__dict__.pop("_absolute_pending", None)
         if pending is not None:
             lanes, local, context = pending
+            if callable(lanes):
+                # The lanes' coefficients, formed now (``_lane_coefficients``).
+                lanes = lanes()
             # In the Decimal context of the assembly that set it.
             with localcontext(context):
                 self.__dict__["_absolute"] = self._lane_budget(lanes, local)
@@ -5549,7 +6275,7 @@ class _NativePoint(_PointEvaluation):
         slice_, numbers = self.slice, self.numbers
         width = 3 if self.poles else 1
         zero = numbers.real(0)
-        bare = self._bare(self.families)
+        bare = self._own_bare()
         components = {
             "bare": {
                 sector: bare.get(sector, Laurent(*[zero] * width))
@@ -5571,29 +6297,13 @@ class _NativePoint(_PointEvaluation):
             dict(self.born),
             components,
             tuple(totals),
-            dict(self.families),
+            self._lanes_copy(),
             None,
             colour_contraction=self.colour_contraction,
             loop_born=self.loop_born,
         )
-        self._absolute_from(
-            {lane: value.coefficients for lane, value in self.families.items()}
-        )
-        self.retest_budget = None
-        self.family_deviations = None
-        if self.retest_families is not None:
-            self.family_deviations = {
-                lane: tuple(
-                    abs(a - b)
-                    for a, b in zip(
-                        self.families[lane].coefficients,
-                        self.retest_families[lane].coefficients,
-                        strict=True,
-                    )
-                )
-                for lane in self.families
-            }
-            self.retest_budget = self._lane_budget(self.family_deviations)
+        self._absolute_from(self._lane_coefficients())
+        self._set_deviations()
 
     def rotation_budget(self, rotated: _PointEvaluation) -> dict[Orders, Budget]:
         if self.native_counterterms or self.slice.amplitude is not None:
@@ -6049,6 +6759,147 @@ def _model_masses(
     return mass
 
 
+def effective_fixed_parameters(
+    requested: Mapping[str, str],
+    prepared: Mapping[str, Any] | None,
+    externals: Container[str],
+) -> dict[str, str]:
+    """The external parameters a slice fixes, with their exact texts
+    (``LoopSlice.fixed_parameters``): the request's as given, and the
+    model's external parameters its preparation fixes besides
+    (``prepared``: ``prepared.structure.fixed_parameters``; a colour
+    declaration's scheme constants, a restriction's values), real."""
+
+    found = dict(requested)
+    for name, value in (prepared or {}).items():
+        if name in found or name not in externals:
+            continue
+        real, imaginary = (value, "0") if isinstance(value, str) else value
+        if Decimal(imaginary) != 0:
+            raise ValueError(
+                f"parameter {name!r} is fixed to a complex value; v2 "
+                "loop runtimes take real external parameters"
+            )
+        found[name] = real
+    return found
+
+
+def request_binding(
+    compiled: Any, request: SliceRequest, *, memo: Any = None
+) -> tuple[dict[str, str], str]:
+    """The effective binding of a slice request before its slice exists:
+    the fixed parameters its slice will hold (``effective_fixed_parameters``
+    on ``prepare_request_model``, shared through ``memo``) and its scale
+    parameter: what ``check``'s momenta are drawn on."""
+
+    model = prepare_request_model(compiled, request, memo=memo)
+    externals = frozenset(
+        record.name for record in compiled.ir.parameters if record.nature == "external"
+    )
+    fixed = effective_fixed_parameters(
+        request.fixed_parameters, model.prepared.structure.fixed_parameters, externals
+    )
+    return fixed, model.scale_parameter
+
+
+class RunningExternalMass(ValueError):
+    """An external leg whose bound mass depends on the renormalisation
+    scale, where no point scale is given (``bound_leg_masses``): points
+    cannot be generated on its shell before their scale is known."""
+
+
+def bound_leg_masses(
+    model: Any,
+    pdgs: Sequence[int],
+    parameters: Mapping[str, str],
+    digits: int,
+    *,
+    scale_parameter: str | None = None,
+    scale: Any = None,
+) -> list[Fraction | None]:
+    """THE evaluator of the squared mass each external leg of ``pdgs``
+    binds, shared by generation (the validation point, ``check``'s momenta,
+    the probes), the runtime's shell-consistency screen and load check, and
+    the flat points: the slice's mass evaluator (``_model_masses``: an
+    external mass parameter exactly, a derived one from the EXACT parameter
+    texts at ``digits`` decimal digits, as the executor binds it to its
+    rounding) at ``parameters`` (exact decimal texts by name over the
+    model's values: the effective slice binding, i.e. the request's and the
+    preparation's fixed parameters, and any caller's), on ``model`` (a
+    compiled model, or one with its ``name``, ``parameter_defaults`` and
+    ``ir.parameters`` / ``ir.particles``). A particle's mass is its own
+    record's, else its antiparticle's; a structurally zero mass (``ZERO``,
+    a derived mass whose resolved definition is 0) is 0. A derived mass that
+    depends on the renormalisation scale (``scale_parameter``) is evaluated
+    at ``scale`` (mu_R^2; the root sets the parameter), and refused
+    (``RunningExternalMass``) without one. None: a leg whose mass this
+    evaluator cannot form (the evaluation decides)."""
+
+    records = {int(p.pdg_code): str(p.mass) for p in model.ir.particles}
+    internal = {
+        record.name: str(record.resolved_expression)
+        for record in model.ir.parameters
+        if record.nature == "internal"
+    }
+    values = dict(parameters)
+    names = []
+    for pdg in pdgs:
+        name = records.get(int(pdg), records.get(-int(pdg)))
+        names.append(name)
+    if scale_parameter is not None:
+        pattern = re.compile(rf"::{re.escape(scale_parameter)}\b")
+        # A mass that is the scale parameter itself, or a derived mass whose
+        # definition refers to it.
+        running = [
+            name
+            for name in names
+            if name is not None
+            and (
+                name == scale_parameter
+                or (name in internal and pattern.search(internal[name]) is not None)
+            )
+        ]
+        if running:
+            if scale is None:
+                raise RunningExternalMass(
+                    f"the external mass {running[0]!r} depends on the "
+                    f"renormalisation scale {scale_parameter!r}: give the "
+                    "points' momenta (a scale-dependent shell is not drawn "
+                    "automatically)"
+                )
+            values[scale_parameter] = _decimal_string(
+                _sqrt_fraction(_fraction(scale), digits), digits
+            )
+    mass_of = _model_masses(model, values, digits)
+    out: list[Fraction | None] = []
+    for name in names:
+        if name is None:
+            out.append(None)
+        elif name.upper() == ZERO.upper() or internal.get(name, "").strip() == "0":
+            out.append(Fraction(0))
+        else:
+            try:
+                out.append(_fraction(mass_of(name)) ** 2)
+            except (ArithmeticError, KeyError, ValueError):
+                out.append(None)
+    return out
+
+
+def scale_dependent_legs(
+    model: Any, pdgs: Sequence[int], scale_parameter: str | None
+) -> bool:
+    """Whether a leg of ``pdgs`` has a mass that depends on the
+    renormalisation scale (``bound_leg_masses``)."""
+
+    if scale_parameter is None:
+        return False
+    try:
+        bound_leg_masses(model, pdgs, {}, 16, scale_parameter=scale_parameter)
+    except RunningExternalMass:
+        return True
+    return False
+
+
 def _massless_value(value: Any) -> bool:
     """Whether a ``_model_masses`` value is zero: a complex pole mass has a
     positive real part (``_model_masses``), so it is never massless."""
@@ -6287,10 +7138,40 @@ def _sector_predictions(slice_) -> dict[Orders, str | None]:
 
 
 def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]:
+    """``exchange_partitions`` of the slice's Born, kept per slice and leg
+    set."""
+
+    cache = slice_._cache.setdefault("born-partitions", {})
+    found = cache.get(charged)
+    if found is None:
+        dag = slice_.blocks.born_dag
+        if hasattr(dag, "structural"):
+            dag = dag.structural()  # the DAG the summary's root ids index
+        found = cache[charged] = exchange_partitions(
+            dag,
+            {root.root_id: root.coupling_orders for root in slice_.blocks.born_roots},
+            slice_.prepared.structure.perturbative_species_orders or {},
+            frozenset(slice_.request.corrections),
+            charged,
+            len(slice_.blocks.process.legs),
+        )
+    return found
+
+
+def exchange_partitions(
+    dag: Any,
+    orders: Mapping[int, Orders],
+    species: Mapping[int, frozenset[str]],
+    corrections: frozenset[str],
+    charged: frozenset[int],
+    legs: int,
+) -> dict[Orders, frozenset]:
     """Per Born amplitude order, the partitions (``poles.Partition``) of its
     trees: the ``charged`` leg labels grouped by the lines of species that
-    the request's corrections circulate (``perturbative_species_orders``,
-    the loop selection's species condition), kept per slice and leg set.
+    the ``corrections`` circulate (``species``, the prepared structure's
+    ``perturbative_species_orders``: the loop selection's species condition).
+    ``dag`` is the structural Born DAG of a process of ``legs`` legs,
+    ``orders`` its roots' coupling orders by root id.
 
     A recursion over the Born DAG, never over its trees: per current the
     set of its trees' (closed components, open component) states, the open
@@ -6300,18 +7181,8 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
     such a line between charged legs every tree has one component, and no
     state is formed."""
 
-    cache = slice_._cache.setdefault("born-partitions", {})
-    found = cache.get(charged)
-    if found is not None:
-        return found
-    dag = slice_.blocks.born_dag
-    if hasattr(dag, "structural"):
-        dag = dag.structural()  # the DAG the summary's root ids index
-    species = slice_.prepared.structure.perturbative_species_orders or {}
-    corrections = frozenset(slice_.request.corrections)
-    full = (1 << len(slice_.blocks.process.legs)) - 1
+    full = (1 << legs) - 1
     charged_mask = sum(1 << (label - 1) for label in charged)
-    orders = {root.root_id: root.coupling_orders for root in slice_.blocks.born_roots}
 
     def closes(node) -> bool:
         index = node.index
@@ -6328,8 +7199,7 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
         for node in dag.currents
     ):
         one = frozenset({frozenset({charged})} if charged else {frozenset()})
-        found = cache[charged] = {order: one for order in set(orders.values())}
-        return found
+        return {order: one for order in set(orders.values())}
     incoming: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for interaction in dag.interactions:
         incoming[interaction.result_id].append(
@@ -6376,8 +7246,7 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
                 if component:
                     partition = partition | frozenset({component})
                 out[orders[root.id]].add(partition)
-    found = cache[charged] = {order: frozenset(p) for order, p in out.items()}
-    return found
+    return {order: frozenset(p) for order, p in out.items()}
 
 
 def _strong_beta0(slice_, strong: str, values: Mapping[str, Any]) -> Fraction | None:
