@@ -1380,6 +1380,15 @@ impl<T: Carrier> Pool<T> {
     /// that fits (never reallocated), its held values (up to `len`) given
     /// to `zero` and the rest zero, else a new zero one.
     fn take_with(&mut self, len: usize, zero: impl FnOnce(&mut [T])) -> Vec<T> {
+        let held = self.checkout(len);
+        Self::form(held, len, &self.zero, zero)
+    }
+
+    /// [`Self::take`] in two halves, for a pool shared between workers:
+    /// under its lock, the held buffer of the smallest capacity that fits
+    /// (`None`: none does), its values as they are, `len` reals counted
+    /// live; then, with the lock released, [`Self::zeroed`] of it.
+    pub fn checkout(&mut self, len: usize) -> Option<Vec<T>> {
         let fit = self
             .free
             .iter()
@@ -1387,19 +1396,33 @@ impl<T: Carrier> Pool<T> {
             .filter(|(_, buffer)| buffer.capacity() >= len)
             .min_by_key(|(_, buffer)| buffer.capacity())
             .map(|(index, _)| index);
-        let buffer = match fit {
-            Some(index) => {
-                let mut buffer = self.free.swap_remove(index);
-                buffer.truncate(len);
-                zero(&mut buffer);
-                buffer.resize(len, self.zero.clone());
-                buffer
-            }
-            None => vec![self.zero.clone(); len],
-        };
         self.live += len;
         self.peak = self.peak.max(self.live);
-        buffer
+        fit.map(|index| self.free.swap_remove(index))
+    }
+
+    /// The zero buffer of `len` reals [`Self::take`] hands out, formed from
+    /// a [`Self::checkout`]'s `held` buffer (`zero`: the pool's
+    /// [`Self::zero`]).
+    pub fn zeroed(held: Option<Vec<T>>, len: usize, zero: &T) -> Vec<T> {
+        Self::form(held, len, zero, |held| clear(held))
+    }
+
+    fn form(held: Option<Vec<T>>, len: usize, zero: &T, clear: impl FnOnce(&mut [T])) -> Vec<T> {
+        match held {
+            Some(mut buffer) => {
+                buffer.truncate(len);
+                clear(&mut buffer);
+                buffer.resize(len, zero.clone());
+                buffer
+            }
+            None => vec![zero.clone(); len],
+        }
+    }
+
+    /// The zero of the pool's buffers.
+    pub fn zero(&self) -> &T {
+        &self.zero
     }
 
     pub fn give(&mut self, buffer: Vec<T>) {

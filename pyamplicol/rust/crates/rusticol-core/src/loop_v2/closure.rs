@@ -74,24 +74,36 @@ impl<T: Carrier> FamilyNumerator<T> {
         }
     }
 
-    /// [`Self::zeros_on`] with the accumulator buffers taken from `pool`
-    /// (zeroed; lit-dress lever E).
+    /// [`Self::zeros_on`] with the accumulator buffers taken from the
+    /// shared `pool` (zeroed; lit-dress lever E). The pool is locked only
+    /// to check the buffers out ([`Pool::checkout`]); they are zeroed, or
+    /// allocated, after the lock is released.
     pub fn zeros_in<const L: usize>(
         family: usize,
         plan_family: &Family,
         columns: usize,
         support: Option<Arc<Support>>,
-        pool: &mut Pool<T>,
+        pool: &std::sync::Mutex<Pool<T>>,
     ) -> Self {
         let stored = support.as_ref().map_or(columns, |s| s.columns.len());
         let len = stored * ncoeff(plan_family.rank) * lane_vector_len(L);
+        let (held, zero) = {
+            let mut pool = pool
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let held: Vec<Option<Vec<T>>> = (0..plan_family.orders.len())
+                .map(|_| pool.checkout(len))
+                .collect();
+            (held, pool.zero().clone())
+        };
         Self {
             family,
             rank: plan_family.rank,
             columns,
             support,
-            accumulators: (0..plan_family.orders.len())
-                .map(|_| pool.take(len))
+            accumulators: held
+                .into_iter()
+                .map(|buffer| Pool::zeroed(buffer, len, &zero))
                 .collect(),
             partners: None,
         }
@@ -281,7 +293,7 @@ impl<T: Carrier> FamilyNumerator<T> {
             template,
             self.columns,
             template.support.clone(),
-            &mut lock(),
+            pool,
         );
         let stored: Vec<(usize, usize)> = out.stored().collect();
         for (k, &order) in template.orders.iter().enumerate() {

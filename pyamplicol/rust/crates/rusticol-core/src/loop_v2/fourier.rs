@@ -1134,24 +1134,38 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
         .collect();
     // Process tasks in thread-sized batches so peak memory holds `classes`
     // plus at most one task buffer per worker thread instead of duplicating
-    // every class across all rows simultaneously.
+    // every class across all rows simultaneously. The batch's task scratches
+    // (one per task slot, each sized afresh by its task) are kept across the
+    // batches; one worker runs its batches in order without tasks.
     let batch_size = rayon::current_num_threads().max(1);
+    let mut scratches: Vec<TaskScratch<T>> = (0..batch_size.min(tasks.len()))
+        .map(|_| TaskScratch::new())
+        .collect();
+    let run = |(k, rows): &(usize, Vec<usize>), scratch: &mut TaskScratch<T>| {
+        job_rows(
+            plan,
+            fourier,
+            factors,
+            &fourier.jobs[*k],
+            &kernels[*k],
+            data,
+            rows,
+            scratch,
+        )
+    };
     for task_batch in tasks.chunks(batch_size) {
-        let outputs: Vec<TaskOutput<T>> = task_batch
-            .par_iter()
-            .map_init(TaskScratch::new, |scratch, (k, rows)| {
-                job_rows(
-                    plan,
-                    fourier,
-                    factors,
-                    &fourier.jobs[*k],
-                    &kernels[*k],
-                    data,
-                    rows,
-                    scratch,
-                )
-            })
-            .collect();
+        let outputs: Vec<TaskOutput<T>> = if batch_size == 1 {
+            task_batch
+                .iter()
+                .map(|task| run(task, &mut scratches[0]))
+                .collect()
+        } else {
+            task_batch
+                .par_iter()
+                .zip(scratches.par_iter_mut())
+                .map(|(task, scratch)| run(task, scratch))
+                .collect()
+        };
         for ((k, rows), output) in task_batch.iter().zip(outputs) {
             let w = fourier.jobs[*k].column;
             let row_count = rows.len();

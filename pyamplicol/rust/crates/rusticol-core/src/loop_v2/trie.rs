@@ -184,19 +184,13 @@ pub fn run_family_on<T: Carrier, const L: usize>(
     };
     // Objects carry `object_columns` columns per row (one with dressed
     // rows); the accumulators every observable column.
-    let mut numerator = {
-        let mut numerators = workspaces
-            .numerators
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        FamilyNumerator::zeros_in::<L>(
-            index,
-            family,
-            plan.columns,
-            family.support.clone(),
-            &mut numerators,
-        )
-    };
+    let mut numerator = FamilyNumerator::zeros_in::<L>(
+        index,
+        family,
+        plan.columns,
+        family.support.clone(),
+        &workspaces.numerators,
+    );
     // The walk's owned buffers come from the worker's scratch (Wave B
     // §3.4), kept across the evaluation's walks; a failed walk gives every
     // buffer back, and one that never ends (a panic) leaves the scratch
