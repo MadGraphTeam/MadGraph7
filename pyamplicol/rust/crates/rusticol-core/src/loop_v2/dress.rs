@@ -22,7 +22,8 @@
 //! product is that of the Python reference executor.
 
 use super::kernels::{
-    GatherSchedule, RowLink, clear, dispatched, fused_edge, fused_edge_gathered, lane_vector_len,
+    GatherSchedule, RowLink, SplitRowEntry, clear, dispatched, fused_edge, fused_edge_gathered,
+    lane_vector_len,
 };
 use super::plan::{CompactInputs, Content, Family, KernelInput, LoopProgramV4, ReadRows};
 use super::poly::MonomialProductTable;
@@ -1385,6 +1386,172 @@ impl<T: Carrier> Pool<T> {
         self.live -= buffer.len();
         self.free.push(buffer);
     }
+
+    /// Drop held buffers, largest first, until those kept hold at most
+    /// `reals` (bounded retention between walks; a later walk allocates
+    /// what it needs again).
+    pub fn trim(&mut self, reals: usize) {
+        let mut held: usize = self.free.iter().map(Vec::capacity).sum();
+        if held <= reals {
+            return;
+        }
+        self.free.sort_unstable_by_key(Vec::capacity);
+        while held > reals {
+            let Some(buffer) = self.free.pop() else {
+                break;
+            };
+            held -= buffer.capacity();
+        }
+    }
+
+    /// Reals the held buffers can store.
+    pub fn held(&self) -> usize {
+        self.free.iter().map(Vec::capacity).sum()
+    }
+}
+
+/// The reals a worker's object pool keeps between family walks (Wave B
+/// §3.4: bounded retention): 2^27 reals, 1 GiB of binary64.
+pub const RETAINED_POOL_REALS: usize = 1 << 27;
+
+/// The bytes a worker's scratch vector keeps between walks; a larger one
+/// (an exceptional walk) is released after use.
+pub const RETAINED_SCRATCH_BYTES: usize = 8 << 20;
+
+/// The owned scratch of one worker's family walks (Wave B §3.4): its
+/// open-object [`Pool`] and the walk's index and accumulator buffers, kept
+/// across the walks of an evaluation instead of allocated per walk.
+/// Borrowed views (`FusedTerm`, `SeededSplitPart`, the evaluator slices)
+/// stay walk-local. Every walk starts from the same logical state: empty
+/// lists, `row_to_slot` all `u32::MAX` (a walk resets the entries it sets),
+/// no step output held. A walk that ends early (an error or a panic) leaves
+/// the scratch dirty, and the next walk resets it whole
+/// ([`Self::begin_walk`]); [`Self::end_walk`] gives the outputs still held
+/// back to the pool and releases oversized buffers.
+pub struct WorkerScratch<T> {
+    pub objects: Pool<T>,
+    pub(super) outputs: Vec<Option<Vec<T>>>,
+    pub(super) weights: Vec<T>,
+    pub(super) row_to_slot: Vec<u32>,
+    pub(super) starts: Vec<u32>,
+    pub(super) write_pos: Vec<u32>,
+    pub(super) split_entries: Vec<SplitRowEntry>,
+    pub(super) fused_rows: Vec<u32>,
+    pub(super) fused_links: Vec<(u32, u32)>,
+    pub(super) unpacked: Vec<RowLink>,
+    pub(super) need_zero: Vec<bool>,
+    pub(super) t_row: Vec<T>,
+    pub(super) t_seeded: Vec<T>,
+    pub(super) parts_by_group: Vec<Vec<(usize, usize)>>,
+    /// A walk began and has not ended through [`Self::end_walk`].
+    dirty: bool,
+    /// Walks begun on this scratch (diagnostics and tests).
+    walks: usize,
+}
+
+impl<T: Carrier> WorkerScratch<T> {
+    pub fn new(zero: &T) -> Self {
+        Self {
+            objects: Pool::new(zero),
+            outputs: Vec::new(),
+            weights: Vec::new(),
+            row_to_slot: Vec::new(),
+            starts: Vec::new(),
+            write_pos: Vec::new(),
+            split_entries: Vec::new(),
+            fused_rows: Vec::new(),
+            fused_links: Vec::new(),
+            unpacked: Vec::new(),
+            need_zero: Vec::new(),
+            t_row: Vec::new(),
+            t_seeded: Vec::new(),
+            parts_by_group: Vec::new(),
+            dirty: false,
+            walks: 0,
+        }
+    }
+
+    /// Start a walk of `steps` steps: a scratch an earlier walk left dirty
+    /// is reset whole first; the step outputs start empty.
+    pub(super) fn begin_walk(&mut self, steps: usize) {
+        if self.dirty {
+            self.reset();
+        }
+        self.dirty = true;
+        self.walks += 1;
+        self.objects.begin();
+        self.outputs.clear();
+        self.outputs.resize_with(steps, || None);
+        self.weights.clear();
+    }
+
+    /// End a walk: the outputs still held go back to the pool, the
+    /// row map is reset whole after a walk that failed (it may have stopped
+    /// between setting and resetting entries), and buffers beyond the
+    /// retention bounds are released.
+    pub(super) fn end_walk(&mut self, completed: bool) {
+        for out in self.outputs.drain(..).flatten() {
+            self.objects.give(out);
+        }
+        if !completed {
+            self.row_to_slot.fill(u32::MAX);
+        }
+        self.release_oversized();
+        self.dirty = false;
+    }
+
+    /// Back to the logical start state (after a walk that never ended).
+    fn reset(&mut self) {
+        for out in self.outputs.drain(..).flatten() {
+            self.objects.give(out);
+        }
+        self.row_to_slot.fill(u32::MAX);
+        self.starts.clear();
+        self.write_pos.clear();
+        self.split_entries.clear();
+        self.fused_rows.clear();
+        self.fused_links.clear();
+        self.unpacked.clear();
+        self.need_zero.clear();
+        for parts in &mut self.parts_by_group {
+            parts.clear();
+        }
+        self.dirty = false;
+    }
+
+    fn release_oversized(&mut self) {
+        fn bounded<X>(values: &mut Vec<X>) {
+            if values.capacity() * std::mem::size_of::<X>().max(1) > RETAINED_SCRATCH_BYTES {
+                *values = Vec::new();
+            }
+        }
+        bounded(&mut self.weights);
+        bounded(&mut self.row_to_slot);
+        bounded(&mut self.starts);
+        bounded(&mut self.write_pos);
+        bounded(&mut self.split_entries);
+        bounded(&mut self.fused_rows);
+        bounded(&mut self.fused_links);
+        bounded(&mut self.unpacked);
+        bounded(&mut self.need_zero);
+        bounded(&mut self.t_row);
+        bounded(&mut self.t_seeded);
+        if self.parts_by_group.len() > 4096 {
+            self.parts_by_group = Vec::new();
+        }
+        self.parts_by_group.iter_mut().for_each(bounded);
+        self.objects.trim(RETAINED_POOL_REALS);
+    }
+
+    /// Walks begun on this scratch.
+    pub fn walks(&self) -> usize {
+        self.walks
+    }
+
+    /// Whether a walk began and did not end (an early exit).
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
 }
 
 /// Per step of `family`, the object rows its fused links write, where every
@@ -1449,11 +1616,12 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
 }
 
 /// The buffer pools of one evaluation (lit-dress lever E): per worker thread
-/// of the executor's pool its open-object [`Pool`], and one pool of family
-/// accumulator buffers, kept across the family walks and chunks of the call
-/// (their sizes follow the plan; freed with the call).
+/// of the executor's pool its [`WorkerScratch`] (open-object [`Pool`] and
+/// walk buffers, Wave B §3.4), and one pool of family accumulator buffers,
+/// kept across the family walks and chunks of the call (their sizes follow
+/// the plan; freed with the call).
 pub struct Workspaces<T> {
-    objects: Vec<std::sync::Mutex<Pool<T>>>,
+    objects: Vec<std::sync::Mutex<WorkerScratch<T>>>,
     pub numerators: std::sync::Mutex<Pool<T>>,
     zero: T,
 }
@@ -1462,16 +1630,18 @@ impl<T: Carrier> Workspaces<T> {
     pub fn new(threads: usize, zero: &T) -> Self {
         Self {
             objects: (0..threads.max(1))
-                .map(|_| std::sync::Mutex::new(Pool::new(zero)))
+                .map(|_| std::sync::Mutex::new(WorkerScratch::new(zero)))
                 .collect(),
             numerators: std::sync::Mutex::new(Pool::new(zero)),
             zero: zero.zero(),
         }
     }
 
-    /// The open-object pool of the calling worker thread (the first one off
-    /// the executor's pool), or a pool of its own where that one is in use
-    /// (a walk never waits for another).
+    /// The scratch of the calling worker thread (the first one off the
+    /// executor's pool), or a scratch of its own where that one is in use
+    /// (nested Rayon execution: a walk never waits for another). A scratch
+    /// whose last walk panicked (its mutex poisoned) is taken as it is: it
+    /// is dirty, so the next walk resets it ([`WorkerScratch::begin_walk`]).
     pub fn objects(&self) -> Objects<'_, T> {
         let index = rayon::current_thread_index().unwrap_or(0) % self.objects.len();
         match self.objects[index].try_lock() {
@@ -1479,32 +1649,47 @@ impl<T: Carrier> Workspaces<T> {
             Err(std::sync::TryLockError::Poisoned(poisoned)) => {
                 Objects::Shared(poisoned.into_inner())
             }
-            Err(std::sync::TryLockError::WouldBlock) => Objects::Own(Pool::new(&self.zero)),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                Objects::Own(Box::new(WorkerScratch::new(&self.zero)))
+            }
         }
+    }
+
+    /// The walks begun on the shared worker scratches.
+    pub fn walks(&self) -> usize {
+        self.objects
+            .iter()
+            .map(|scratch| {
+                scratch
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .walks()
+            })
+            .sum()
     }
 }
 
-/// A family walk's open-object pool ([`Workspaces::objects`]).
+/// A family walk's worker scratch ([`Workspaces::objects`]).
 pub enum Objects<'a, T> {
-    Shared(std::sync::MutexGuard<'a, Pool<T>>),
-    Own(Pool<T>),
+    Shared(std::sync::MutexGuard<'a, WorkerScratch<T>>),
+    Own(Box<WorkerScratch<T>>),
 }
 
 impl<T> std::ops::Deref for Objects<'_, T> {
-    type Target = Pool<T>;
-    fn deref(&self) -> &Pool<T> {
+    type Target = WorkerScratch<T>;
+    fn deref(&self) -> &WorkerScratch<T> {
         match self {
             Self::Shared(guard) => guard,
-            Self::Own(pool) => pool,
+            Self::Own(scratch) => scratch,
         }
     }
 }
 
 impl<T> std::ops::DerefMut for Objects<'_, T> {
-    fn deref_mut(&mut self) -> &mut Pool<T> {
+    fn deref_mut(&mut self) -> &mut WorkerScratch<T> {
         match self {
             Self::Shared(guard) => guard,
-            Self::Own(pool) => pool,
+            Self::Own(scratch) => scratch,
         }
     }
 }

@@ -749,6 +749,15 @@ pub mod v2 {
             .sum()
     }
 
+    /// The dispatch order of a bucket chunk's families (Wave B §3.4): their
+    /// positions by descending modelled work `costs`, ties in position
+    /// order (deterministic).
+    fn cost_order(costs: impl Iterator<Item = u64>) -> Vec<usize> {
+        let mut order: Vec<(u64, usize)> = costs.enumerate().map(|(k, c)| (c, k)).collect();
+        order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        order.into_iter().map(|(_, k)| k).collect()
+    }
+
     /// Report stage and count of the term scale's unit-numerator reductions
     /// ([`V2Options::term_scale`]).
     pub const TERM_SCALE: &str = "term scale";
@@ -1533,10 +1542,22 @@ pub mod v2 {
         report.count("vertex tensors", chunk.reads.vertices.len() as u64);
         let start = Instant::now();
         let inputs = &*inputs;
-        let runs = families
+        // Cost-balanced dispatch (Wave B §3.4): the chunk's families run
+        // most expensive first (their modelled work, recounted for a
+        // row-pruned copy), one task each, so a long walk starts before the
+        // short ones fill the workers; the runs are put back in family
+        // order before anything reads them (scatter, the first error,
+        // reduction, report and every sum), so the outputs are those of
+        // the plain family order. The bucket chunk itself is unchanged.
+        let order = cost_order(families.iter().map(|&f| {
+            modelled_work(family_of(plan, live, f).steps.iter())
+        }));
+        let mut runs: Vec<(usize, RusticolResult<_>)> = order
             .par_iter()
-            .map(|&f| {
-                run_family_on::<T, L>(
+            .with_max_len(1)
+            .map(|&k| {
+                let f = families[k];
+                let run = run_family_on::<T, L>(
                     plan,
                     f,
                     family_of(plan, live, f),
@@ -1550,8 +1571,14 @@ pub mod v2 {
                     evaluation
                         .then(|| family_dependents(plan, &plan.families[f]))
                         .flatten(),
-                )
+                );
+                (k, run)
             })
+            .collect();
+        runs.sort_unstable_by_key(|&(k, _)| k);
+        let runs = runs
+            .into_iter()
+            .map(|(_, run)| run)
             .collect::<RusticolResult<Vec<_>>>()?;
         report.time("dressing", start);
         let peak = runs.iter().map(|run| run.peak_reals).max().unwrap_or(0);

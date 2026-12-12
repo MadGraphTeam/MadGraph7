@@ -16,9 +16,9 @@
 //! `O' += T · V` once per group and target row.
 
 use super::closure::{FamilyNumerator, close_column, close_row, trace_into, trace_rows_into};
-use super::dress::{Carrier, ChunkInputs, LaneData, Pool, Workspaces, dress_edge};
+use super::dress::{Carrier, ChunkInputs, LaneData, Pool, WorkerScratch, Workspaces, dress_edge};
 use super::kernels::{
-    FusedTerm, OpenSplitPart, RowLink, SeededSplitPart, Segment, SplitRowEntry, TraceTerm, clear,
+    FusedTerm, OpenSplitPart, SeededSplitPart, Segment, SplitRowEntry, TraceTerm, clear,
     fused_row_gathered, lane_vector_len, split_open_row, split_seeded_edge, split_seeded_row,
     split_vertex, split_vertex_row_gathered, trace_row,
 };
@@ -128,9 +128,6 @@ pub fn run_family_on<T: Carrier, const L: usize>(
     };
     // Objects carry `object_columns` columns per row (one with dressed
     // rows); the accumulators every observable column.
-    let columns = plan.object_columns();
-    let v = lane_vector_len(L);
-    let zero = &data.zero;
     let mut numerator = {
         let mut numerators = workspaces
             .numerators
@@ -144,28 +141,71 @@ pub fn run_family_on<T: Carrier, const L: usize>(
             &mut numerators,
         )
     };
+    // The walk's owned buffers come from the worker's scratch (Wave B
+    // §3.4), kept across the evaluation's walks; an early exit leaves it
+    // dirty and the next walk resets it.
     let mut guard = workspaces.objects();
-    let pool = &mut *guard;
-    pool.begin();
-    let mut outputs: Vec<Option<Vec<T>>> = (0..family.steps.len()).map(|_| None).collect();
-    let weights: Vec<T> = family
-        .leaves
-        .iter()
-        .map(|leaf| data.cast(&plan.leaf_weights[leaf.weight as usize]))
-        .collect();
-    // Reusable per-walk scratch buffers for row-stationary split and fused steps
-    // (no permanent plan-level memory; stays L1/L2-resident).
-    let mut row_to_slot: Vec<u32> = Vec::new();
-    let mut starts: Vec<u32> = Vec::new();
-    let mut write_pos: Vec<u32> = Vec::new();
-    let mut split_entries: Vec<SplitRowEntry> = Vec::new();
-    let mut fused_rows: Vec<u32> = Vec::new();
-    let mut fused_links: Vec<(u32, u32)> = Vec::new();
-    let mut need_zero: Vec<bool> = Vec::new();
-    let mut t_row: Vec<T> = Vec::new();
-    let mut t_seeded_buf: Vec<T> = Vec::new();
-    let mut unpacked_links: Vec<RowLink> = Vec::new();
-    let mut parts_by_group: Vec<Vec<(usize, usize)>> = Vec::new();
+    let scratch = &mut *guard;
+    scratch.begin_walk(family.steps.len());
+    let walked = walk::<T, L>(
+        plan,
+        family,
+        inputs,
+        seeds,
+        data,
+        &mut numerator,
+        &slots_of,
+        scratch,
+    );
+    scratch.end_walk(walked.is_ok());
+    let closures = walked?;
+    Ok(FamilyRun {
+        numerator,
+        peak_reals: scratch.objects.peak,
+        closures,
+    })
+}
+
+/// The steps of one family walk ([`run_family_on`]) on the worker scratch
+/// `scratch` (begun): the closures it counts.
+#[allow(clippy::too_many_arguments)]
+fn walk<'s, T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    family: &Family,
+    inputs: &ChunkInputs<T>,
+    seeds: &Seeds<T>,
+    data: &LaneData<T, L>,
+    numerator: &mut FamilyNumerator<T>,
+    slots_of: &dyn Fn(usize) -> &'s [u32],
+    scratch: &mut WorkerScratch<T>,
+) -> RusticolResult<usize> {
+    let columns = plan.object_columns();
+    let v = lane_vector_len(L);
+    let zero = &data.zero;
+    let WorkerScratch {
+        objects: pool,
+        outputs,
+        weights,
+        row_to_slot,
+        starts,
+        write_pos,
+        split_entries,
+        fused_rows,
+        fused_links,
+        unpacked: unpacked_links,
+        need_zero,
+        t_row,
+        t_seeded: t_seeded_buf,
+        parts_by_group,
+        ..
+    } = scratch;
+    weights.extend(
+        family
+            .leaves
+            .iter()
+            .map(|leaf| data.cast(&plan.leaf_weights[leaf.weight as usize])),
+    );
+    let weights: &[T] = weights;
     let mut seeded_parts: Vec<SeededSplitPart<'_, T>> = Vec::new();
     let mut edge_meta: Vec<(usize, usize, usize, &[T], &super::kernels::GatherSchedule)> =
         Vec::new();
@@ -185,7 +225,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
             let sources = step
                 .edges
                 .iter()
-                .map(|edge| source::<T, L>(edge, family, seeds, &weights, &mut outputs, pool))
+                .map(|edge| source::<T, L>(edge, family, seeds, weights, outputs, pool))
                 .collect::<RusticolResult<Vec<_>>>()?;
             let mut trace = pool.take(ncoeff(step.rank_out) * v);
             let row_trace = family.row_traces.get(s).and_then(Option::as_ref);
@@ -274,7 +314,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
                             write_pos[slot] += 1;
                         }
                     }
-                    for &r in &fused_rows {
+                    for &r in fused_rows.iter() {
                         row_to_slot[r as usize] = u32::MAX;
                     }
                     edge_meta.clear();
@@ -335,8 +375,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
                         None => pool.take(total_rows * out_row_reals),
                     };
                     for edge in &step.edges {
-                        let input =
-                            source::<T, L>(edge, family, seeds, &weights, &mut outputs, pool)?;
+                        let input = source::<T, L>(edge, family, seeds, weights, outputs, pool)?;
                         dress_edge::<T, L>(
                             &plan.contents[edge.content],
                             step.seeded,
@@ -449,7 +488,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
                                     seeds.source(family.leaves[leaf].seed as usize),
                                     &weights[leaf],
                                     inputs.currents.get(part.current),
-                                    part.links.unpack_into(&mut unpacked_links),
+                                    part.links.unpack_into(&mut *unpacked_links),
                                     t_buf,
                                     zero,
                                 );
@@ -653,14 +692,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
             (None, ..) => outputs[s] = Some(out),
         }
     }
-    for out in outputs.into_iter().flatten() {
-        pool.give(out);
-    }
-    Ok(FamilyRun {
-        numerator,
-        peak_reals: pool.peak,
-        closures,
-    })
+    Ok(closures)
 }
 
 /// The accumulator slot of each observable column of `family` (empty: every

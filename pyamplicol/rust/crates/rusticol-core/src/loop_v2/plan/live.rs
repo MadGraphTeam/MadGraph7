@@ -1953,4 +1953,89 @@ mod tests {
         let (b, _) = live_numerators::<Rational, 2>(&template, &shared, &batch(true), &zero);
         assert_eq!(a, b);
     }
+
+    /// Wave B §3.4: a worker scratch reused across walks (alternating
+    /// families), after a walk that failed and after one that never ended
+    /// (a panic: the scratch left dirty, its row map poisoned and a step
+    /// output held) gives bitwise the numerators of a fresh workspace.
+    #[test]
+    fn reused_worker_scratch_is_bitwise_a_fresh_one() {
+        const L: usize = 2;
+        let zero = Rational::from(0);
+        let plan = plan("[null,[0]]", 2);
+        let batch = batch(false);
+        let data = LaneData::<Rational, L>::new(&plan, &batch, &[0, 1], &zero).unwrap();
+        let seeds = seeds(&plan, &data);
+        let mut inputs = ChunkInputs::new(&plan);
+        let reads = Reads::of(&plan, &[0, 1]);
+        inputs.prepare(&plan, &data, &reads, &reads);
+        let run = |f: usize, workspaces: &Workspaces<Rational>| {
+            run_family_on::<Rational, L>(
+                &plan,
+                f,
+                &plan.families[f],
+                &inputs,
+                &seeds,
+                &data,
+                workspaces,
+                None,
+            )
+            .unwrap()
+            .numerator
+            .accumulators
+        };
+        let fresh = |f: usize| run(f, &Workspaces::new(1, &zero));
+        let shared = Workspaces::new(1, &zero);
+        for f in [0, 1, 0, 1, 1, 0] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        // A failed walk: family 0's trace step reading its child twice.
+        let mut broken = plan.families[0].clone();
+        let edge = broken.steps[1].edges[0].clone();
+        broken.steps[1].edges.push(edge);
+        broken.walk = Default::default();
+        let failed = run_family_on::<Rational, L>(
+            &plan, 0, &broken, &inputs, &seeds, &data, &shared, None,
+        );
+        assert!(failed.is_err());
+        assert!(!shared.objects().is_dirty());
+        for f in [1, 0] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        // A walk that never ended.
+        {
+            let mut guard = shared.objects();
+            guard.begin_walk(3);
+            guard.row_to_slot.clear();
+            guard.row_to_slot.resize(64, 0);
+            let held = guard.objects.take(5);
+            guard.outputs[1] = Some(held);
+            guard.starts.push(9);
+        }
+        assert!(shared.objects().is_dirty());
+        for f in [0, 1] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        assert!(!shared.objects().is_dirty());
+        assert!(shared.walks() >= 11);
+    }
+
+    /// Wave B §3.4: an executor's numerators (schedule B, cost-ordered
+    /// dispatch) are bitwise the same on one and on several workers, and
+    /// alternating calls on one executor repeat them.
+    #[test]
+    fn numerators_are_the_same_on_any_number_of_workers() {
+        use crate::loop_execution::v2::{Schedule, V2Executor};
+        use std::sync::Arc;
+        let plan = Arc::new(plan("[null,[0]]", 2));
+        let batch = batch(false);
+        let zero = Rational::from(0);
+        let one = V2Executor::new(plan.clone(), 2, Some(1)).unwrap();
+        let four = V2Executor::new(plan, 2, Some(4)).unwrap();
+        let reference = one.numerators(&batch, &zero, Schedule::B).unwrap();
+        for _ in 0..3 {
+            assert_eq!(four.numerators(&batch, &zero, Schedule::B).unwrap(), reference);
+            assert_eq!(one.numerators(&batch, &zero, Schedule::B).unwrap(), reference);
+        }
+    }
 }
