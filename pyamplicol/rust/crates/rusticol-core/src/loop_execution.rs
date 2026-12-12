@@ -1666,38 +1666,43 @@ pub mod v2 {
         // dependent columns are not closed under the partner map closes
         // every column (its partners are reconstructed from them).
         let induced = live.and_then(LiveRows::induced);
-        let order = cost_order(families.iter().map(|&f| {
-            modelled_work(family_of(plan, live, f).steps.iter())
-        }));
-        let mut runs: Vec<(usize, RusticolResult<_>)> = order
-            .par_iter()
-            .with_max_len(1)
-            .map(|&k| {
-                let f = families[k];
-                let run = run_family_on::<T, L>(
-                    plan,
-                    f,
-                    family_of(plan, live, f),
-                    inputs,
-                    seeds,
-                    data,
-                    workspaces,
-                    // An evaluation does not close its dependent columns
-                    // (formed after the reduction); every numerator is
-                    // complete otherwise (`numerators`).
-                    evaluation
-                        .then(|| family_dependents(plan, &plan.families[f]))
-                        .flatten()
-                        .filter(|_| induced.is_none_or(|partners| !partners.closes_all(f))),
-                );
-                (k, run)
-            })
-            .collect();
-        runs.sort_unstable_by_key(|&(k, _)| k);
-        let runs = runs
-            .into_iter()
-            .map(|(_, run)| run)
-            .collect::<RusticolResult<Vec<_>>>()?;
+        let run = |k: usize| {
+            let f = families[k];
+            run_family_on::<T, L>(
+                plan,
+                f,
+                family_of(plan, live, f),
+                inputs,
+                seeds,
+                data,
+                workspaces,
+                // An evaluation does not close its dependent columns
+                // (formed after the reduction); every numerator is
+                // complete otherwise (`numerators`).
+                evaluation
+                    .then(|| family_dependents(plan, &plan.families[f]))
+                    .flatten()
+                    .filter(|_| induced.is_none_or(|partners| !partners.closes_all(f))),
+            )
+        };
+        // One worker (or one family): the families in their own order on
+        // the calling thread, no cost order, tasks or re-sorting.
+        let runs: Vec<RusticolResult<_>> =
+            if families.len() <= 1 || rayon::current_num_threads() <= 1 {
+                (0..families.len()).map(&run).collect()
+            } else {
+                let order = cost_order(families.iter().map(|&f| {
+                    modelled_work(family_of(plan, live, f).steps.iter())
+                }));
+                let mut runs: Vec<(usize, RusticolResult<_>)> = order
+                    .par_iter()
+                    .with_max_len(1)
+                    .map(|&k| (k, run(k)))
+                    .collect();
+                runs.sort_unstable_by_key(|&(k, _)| k);
+                runs.into_iter().map(|(_, run)| run).collect()
+            };
+        let runs = runs.into_iter().collect::<RusticolResult<Vec<_>>>()?;
         report.time("dressing", start);
         let peak = runs.iter().map(|run| run.peak_reals).max().unwrap_or(0);
         report.peak("open objects (one family walk)", peak, L);

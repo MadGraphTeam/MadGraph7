@@ -957,22 +957,38 @@ pub fn build_current_in<T: Carrier, const L: usize>(
     let row_len = term.width() * v;
     // The rows schedule B reads (all without the live-row pruning).
     let read = read.map(|rows| rows.currents[id].as_slice());
-    let local = compact_rows(read, compact.and_then(|compact| compact.currents[id]));
+    let local = compact_rows(
+        read,
+        compact.and_then(|compact| compact.currents[id]),
+        compact.and_then(|compact| compact.current_rows.get(id)?.as_deref()),
+    );
     let rows = local.as_ref().map_or(term.rows.len(), |(_, kept)| *kept);
     let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
-    let local = local.as_ref().map(|(local, _)| local.as_slice());
+    let local = local.as_ref().map(|(local, _)| &**local);
     build_current_rows::<T, L>(term, data, read, local, &mut out);
     out
 }
 
 /// The local row of each read row of a compact input (`kept` rows of the
-/// `read` ones) and their count, or `None` for the full layout. A compact
-/// input is always built on its read rows.
-fn compact_rows(read: Option<&[bool]>, kept: Option<u32>) -> Option<(Vec<u32>, usize)> {
+/// `read` ones; `formed`: the [`CompactInputs`]' map of them, if formed)
+/// and their count, or `None` for the full layout. A compact input is
+/// always built on its read rows.
+fn compact_rows<'a>(
+    read: Option<&[bool]>,
+    kept: Option<u32>,
+    formed: Option<&'a [u32]>,
+) -> Option<(std::borrow::Cow<'a, [u32]>, usize)> {
     let kept = kept? as usize;
     let read = read.expect("a compact input has its read rows");
     debug_assert_eq!(read.iter().filter(|&&r| r).count(), kept);
-    Some((CompactInputs::local_rows(read), kept))
+    let local = match formed {
+        Some(local) => {
+            debug_assert_eq!(local, CompactInputs::local_rows(read).as_slice());
+            std::borrow::Cow::Borrowed(local)
+        }
+        None => std::borrow::Cow::Owned(CompactInputs::local_rows(read)),
+    };
+    Some((local, kept))
 }
 
 /// Reals of `rows` rows of `row_len` reals (checked).
@@ -1125,7 +1141,11 @@ pub fn build_factor_in<T: Carrier, const L: usize>(
 ) -> Vec<T> {
     let (content_index, shift) = plan.factors[id];
     let read = read.map(|rows| rows.factors[id].as_slice());
-    let local = compact_rows(read, compact.and_then(|compact| compact.factors[id]));
+    let local = compact_rows(
+        read,
+        compact.and_then(|compact| compact.factors[id]),
+        compact.and_then(|compact| compact.factor_rows.get(id)?.as_deref()),
+    );
     build_factor_of::<T, L>(plan, content_index, shift, data, read, local)
 }
 
@@ -1138,14 +1158,14 @@ fn build_factor_of<T: Carrier, const L: usize>(
     shift: u64,
     data: &LaneData<T, L>,
     read: Option<&[bool]>,
-    local: Option<(Vec<u32>, usize)>,
+    local: Option<(std::borrow::Cow<'_, [u32]>, usize)>,
 ) -> Vec<T> {
     let content = &plan.contents[content_index];
     let v = lane_vector_len(L);
     let row_len = content.factor_row() * v;
     let rows = local.as_ref().map_or(content.rows, |(_, kept)| *kept);
     let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
-    let local = local.as_ref().map(|(local, _)| local.as_slice());
+    let local = local.as_ref().map(|(local, _)| &**local);
     let loop_momentum = data.momentum(shift);
     let mut scratch = Scratch::<T>::new(&data.zero, v);
     // The content rows schedule B reads (all without the live-row pruning):

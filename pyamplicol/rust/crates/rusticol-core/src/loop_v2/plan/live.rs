@@ -797,6 +797,7 @@ impl LoopProgramV4 {
         let mut inputs = CompactInputs {
             factors: vec![None; self.factors.len()],
             currents: vec![None; self.currents.len()],
+            ..CompactInputs::default()
         };
         if !compact_layouts() {
             return (Arc::new(inputs), 0);
@@ -849,6 +850,8 @@ impl LoopProgramV4 {
         for copy in pruned.iter_mut().filter_map(|(copy, ..)| copy.as_mut()) {
             remap_blocks(copy, &factor_rows, &current_rows, interner);
         }
+        inputs.factor_rows = factor_rows;
+        inputs.current_rows = current_rows;
         (Arc::new(inputs), dropped)
     }
 }

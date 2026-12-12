@@ -2151,6 +2151,12 @@ pub struct CompactInputs {
     pub factors: Vec<Option<u32>>,
     /// Per split current, its stored term rows when compact.
     pub currents: Vec<Option<u32>>,
+    /// Per compact fused factor, the local row of each original content
+    /// row ([`Self::local_rows`] of its read rows), formed once for every
+    /// build of the factor (empty: formed per build).
+    pub factor_rows: Vec<Option<Vec<u32>>>,
+    /// Per compact split current, the local row of each original term row.
+    pub current_rows: Vec<Option<Vec<u32>>>,
 }
 
 impl CompactInputs {
