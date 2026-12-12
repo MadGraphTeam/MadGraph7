@@ -316,7 +316,7 @@ contains
   end subroutine vs_write_grids
 
   subroutine vs_read_grids(lun,nchans,enabled)
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use mc_finite, only: is_finite
     integer, intent(in) :: lun,nchans
     logical, intent(in) :: enabled
     integer :: kchan,ios,ion,ifit,nfeat,i
@@ -332,7 +332,7 @@ contains
             call grid_error('Invalid virtual surrogate in mint_grids.')
        read(line,*,iostat=ios) tag,ion,ifit,nfeat,(vs_theta(i,kchan),i=1,nfeat)
        if (ios.ne.0) call grid_error('Incomplete virtual surrogate in mint_grids.')
-       if (.not.all(ieee_is_finite(vs_theta(1:nfeat,kchan)))) &
+       if (.not.all(is_finite(vs_theta(1:nfeat,kchan)))) &
             call grid_error('Nonfinite virtual surrogate in mint_grids.')
        vs_nfeat=nfeat
        vs_fit_nfeat(kchan)=nfeat

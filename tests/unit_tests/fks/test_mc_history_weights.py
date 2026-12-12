@@ -88,6 +88,7 @@ class TestMCHistoryWeights(unittest.TestCase):
                 '-ffixed-line-length-none', '-ffunction-sections', '-fdata-sections',
                 '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
                 '-I', str(work),
+                str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'),
                 str(TEMPLATE.parent / 'Source/BornSupport/mc_born_types.f90'),
                 str(TEMPLATE / 'fks_phase_space_data.f'),
                 str(work / 'contexts.f90'), str(TEMPLATE / 'genps_fks_helpers.f'),
