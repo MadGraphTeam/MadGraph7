@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import math
 import os
 import re
@@ -70,6 +71,22 @@ class SurveyEstimate:
 if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
+
+def check_unique_channel_names(names, where: str) -> None:
+    """Refuse channel names that occur more than once in ``names``: a channel's
+    name gives its event files and its entry in the channels.json of a
+    gridpack, so two channels with one name would overwrite each other."""
+    counts = collections.Counter(names)
+    shared = [name for name, count in counts.items() if count > 1]
+    if shared:
+        raise ValueError(
+            f"several channels {where} have the name "
+            + ", ".join(repr(name) for name in shared)
+            + ": they would write the same event files and overwrite each "
+            "other in a gridpack"
+        )
+
+
 @dataclass
 class Channel:
     phasespace_mapping: ms.PhaseSpaceMapping
@@ -77,6 +94,8 @@ class Channel:
     discrete_sym: ms.DiscreteSampler | ms.DiscreteFlow | None
     discrete_flavor: ms.DiscreteSampler | ms.DiscreteFlow | None
     channel_weight_indices: list[int] | None
+    # unique within the subprocess: it names the channel's event files and its
+    # entry in the channels.json of a gridpack
     name: str
     active_flavors: list[int]
     event_generator: ms.ChannelEventGenerator | None = None
@@ -98,6 +117,11 @@ class PhaseSpace:
     subchan_weights: ms.SubchannelWeights | None = None
     cwnet: ms.ChannelWeightNetwork | None = None
     mapping_chan_weights: ms.MappingChannelWeights | None = None
+
+    def __post_init__(self):
+        check_unique_channel_names(
+            (channel.name for channel in self.channels), "of one subprocess"
+        )
 
 
 class MultiChannelData(NamedTuple):
@@ -728,8 +752,10 @@ class MadgraphSubprocess:
                     mirror_beams=self.mirror_beams,
                 )
                 prefix = f"subproc{self.subproc_id}.channel{channel_id}"
+                name = f"{channel_id}"
                 if topo_count > 1:
                     prefix += f".subchan{topo_index}"
+                    name += f".{topo_index}"
                 discrete_sym, discrete_flavor = self.build_discrete(
                     len(chan_permutations), len(self.meta["flavors"]), prefix
                 )
@@ -739,7 +765,7 @@ class MadgraphSubprocess:
                     discrete_sym = discrete_sym,
                     discrete_flavor = discrete_flavor,
                     channel_weight_indices = indices,
-                    name = f"{channel_id}",
+                    name = name,
                     active_flavors = active_flavors,
                     resonances = tuple(sorted(resonances, key=repr)),
                 ))

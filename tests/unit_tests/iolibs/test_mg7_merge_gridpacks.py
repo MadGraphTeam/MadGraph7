@@ -10,14 +10,19 @@
 # distribution.
 #
 ################################################################################
-"""Merging the gridpacks of different subprocess selections."""
+"""Merging the gridpacks of different subprocess selections, and reading the
+channels of a gridpack."""
 from __future__ import absolute_import
+import importlib.util
 import io
 import json
 import os
+import sys
 import tarfile
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 from madgraph.iolibs.template_files.mg7 import merge_gridpacks as merge
 
@@ -197,6 +202,19 @@ class TestMergeGridpacks(unittest.TestCase):
         with self.assertRaisesRegex(merge.MergeError, "overlap"):
             self.merged(dict(subprocess_ids=[0, 1]), dict(subprocess_ids=[1]))
 
+    def test_channel_listed_twice(self):
+        """A channels.json that lists a channel twice (the sub-channels of a
+        multi-topology channel, before they had names of their own) is
+        refused: the merge would keep one of the entries only."""
+        paths = [self.path("in0"), self.path("in1")]
+        write_data(paths[0], [0])
+        write_data(paths[1], [1])
+        with open(os.path.join(paths[0], "channels.json"), "w") as f:
+            f.write('{"0.0": {"subprocess_index": 0, "max_weight": 1.5},\n'
+                    ' "0.0": {"subprocess_index": 0, "max_weight": 2.5}}')
+        with self.assertRaisesRegex(merge.MergeError, "channel 0.0 more than once"):
+            merge.merge_gridpack_data(paths, self.path("out"))
+
     def test_different_madspace(self):
         with self.assertRaisesRegex(merge.MergeError, "source_hash"):
             self.merged(dict(subprocess_ids=[0]),
@@ -274,3 +292,39 @@ class TestMergeWeightingGroups(unittest.TestCase):
                 groups = json.load(f)
         self.assertEqual(groups, [{"channel_indices": [0, 1], "steps": [0]},
                                   {"channel_indices": [2], "steps": [1]}])
+
+
+def _gridpack_setup():
+    """bin/gridpack_setup.py of a gridpack, with a stand-in for madspace."""
+    spec = importlib.util.spec_from_file_location(
+        "mg7_gridpack_setup",
+        os.path.join(os.path.dirname(merge.__file__), "gridpack_setup.py"))
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {"madspace": types.ModuleType("madspace")}):
+        spec.loader.exec_module(module)
+    return module
+
+
+class TestReadChannels(unittest.TestCase):
+    """A gridpack reads every channel of its data/channels.json."""
+
+    def read(self, text):
+        setup = _gridpack_setup()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, "data"))
+            with open(os.path.join(tmp, "data", "channels.json"), "w") as f:
+                f.write(text)
+            with mock.patch.object(setup, "gridpack_path",
+                                   lambda *parts: os.path.join(tmp, *parts)):
+                return setup.read_channels()
+
+    def test_channels(self):
+        self.assertEqual(
+            self.read('{"0.2.0": {"a": {"b": 1}}, "0.2.1": {"a": 2}, "1": {}}'),
+            {"0.2.0": {"a": {"b": 1}}, "0.2.1": {"a": 2}, "1": {}})
+
+    def test_channel_listed_twice(self):
+        """json.load would keep the last entry of a channel listed twice, and
+        a run would miss the cross section of the other."""
+        with self.assertRaisesRegex(RuntimeError, "'0.2' more than once"):
+            self.read('{"0.2": {"a": 1}, "0.1": {"a": 2}, "0.2": {"a": 3}}')
