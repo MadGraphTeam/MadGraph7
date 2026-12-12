@@ -2377,21 +2377,24 @@ fn validate_raw_aliases(
         )));
     }
 
+    // Sorted sweeps (O(n log n)): a table of thousands of planes is built
+    // on every plane call. Output byte ranges sorted by start are mutually
+    // disjoint iff every one ends at or before the next one starts; the
+    // input/output relation then reads only the outputs whose range can
+    // overlap each input's (outputs are disjoint, so their ends are sorted
+    // too). The verdicts are those of the pairwise checks.
     let (inputs, outputs) = planes.split_at(input_plane_count);
-    for (index, output) in outputs.iter().enumerate() {
-        let Some(output_interval) = output.interval()? else {
-            continue;
-        };
-        for other in &outputs[index + 1..] {
-            let Some(other_interval) = other.interval()? else {
-                continue;
-            };
-            if output_interval.0 < other_interval.1 && other_interval.0 < output_interval.1 {
-                return Err(RusticolError::invalid_argument(
-                    "SymJIT output planes overlap; output planes must be mutually disjoint",
-                ));
-            }
+    let mut sorted: Vec<(usize, usize)> = Vec::with_capacity(outputs.len());
+    for output in outputs {
+        if let Some(interval) = output.interval()? {
+            sorted.push(interval);
         }
+    }
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+        return Err(RusticolError::invalid_argument(
+            "SymJIT output planes overlap; output planes must be mutually disjoint",
+        ));
     }
 
     let mut disjoint = true;
@@ -2399,19 +2402,20 @@ fn validate_raw_aliases(
         let Some(input_interval) = input.interval()? else {
             continue;
         };
-        for output in outputs {
-            let Some(output_interval) = output.interval()? else {
+        // The first output ending after the input starts; every overlapping
+        // output follows it and starts before the input ends.
+        let first = sorted.partition_point(|&(_, end)| end <= input_interval.0);
+        for &output_interval in sorted[first..]
+            .iter()
+            .take_while(|&&(start, _)| start < input_interval.1)
+        {
+            if input_interval == output_interval {
+                disjoint = false;
                 continue;
-            };
-            if input_interval.0 < output_interval.1 && output_interval.0 < input_interval.1 {
-                if input_interval == output_interval {
-                    disjoint = false;
-                    continue;
-                }
-                return Err(RusticolError::invalid_argument(
-                    "a SymJIT input/output plane pair partially overlaps; only disjoint planes or exact aliases are supported",
-                ));
             }
+            return Err(RusticolError::invalid_argument(
+                "a SymJIT input/output plane pair partially overlaps; only disjoint planes or exact aliases are supported",
+            ));
         }
     }
     Ok(disjoint)
@@ -2444,6 +2448,96 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
 mod tests {
     use super::*;
     use crate::RusticolErrorKind;
+
+    /// The pairwise alias verdicts the sorted sweeps replaced.
+    fn pairwise_aliases(
+        inputs: &[Option<(usize, usize)>],
+        outputs: &[Option<(usize, usize)>],
+    ) -> Result<bool, &'static str> {
+        let overlap = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
+        for (i, a) in outputs.iter().enumerate() {
+            for b in &outputs[i + 1..] {
+                if let (Some(a), Some(b)) = (a, b)
+                    && overlap(*a, *b)
+                {
+                    return Err("outputs");
+                }
+            }
+        }
+        let mut disjoint = true;
+        for a in inputs.iter().flatten() {
+            for b in outputs.iter().flatten() {
+                if overlap(*a, *b) {
+                    if a == b {
+                        disjoint = false;
+                    } else {
+                        return Err("partial");
+                    }
+                }
+            }
+        }
+        Ok(disjoint)
+    }
+
+    #[test]
+    fn sorted_alias_sweeps_match_the_pairwise_verdicts() {
+        // Random sub-slices of one buffer (shared, nested, exact, shifted
+        // and empty ranges) against the pairwise checks.
+        let mut buffer = vec![0.0_f64; 64];
+        let base = buffer.as_mut_ptr();
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |bound: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound as u64) as usize
+        };
+        let (mut accepted, mut aliased, mut refused) = (0, 0, 0);
+        for round in 0..4000 {
+            let len = 1 + round % 3;
+            let (n_in, n_out) = (1 + next(4), 1 + next(4));
+            let starts: Vec<usize> = (0..n_in + n_out)
+                .map(|_| if next(9) == 0 { 0 } else { next(64 - 3) })
+                .collect();
+            let lens: Vec<usize> = (0..n_in + n_out)
+                .map(|k| if next(17) == 0 && k > 0 { 0 } else { len })
+                .collect();
+            // Equal plane lengths are the table's, but the sweep itself
+            // reads byte ranges only: vary them through the empty planes.
+            let planes: Vec<SymjitRawPlane<'_>> = starts
+                .iter()
+                .zip(&lens)
+                .map(|(&start, &len)| unsafe {
+                    SymjitRawPlane::from_raw_parts(base.add(start), len).unwrap()
+                })
+                .collect();
+            let intervals: Vec<Option<(usize, usize)>> =
+                planes.iter().map(|plane| plane.interval().unwrap()).collect();
+            let expected = pairwise_aliases(&intervals[..n_in], &intervals[n_in..]);
+            let got = validate_raw_aliases(n_in, n_out, &planes);
+            match (expected, got) {
+                (Ok(want), Ok(have)) => {
+                    assert_eq!(want, have, "round {round}");
+                    if want {
+                        accepted += 1;
+                    } else {
+                        aliased += 1;
+                    }
+                }
+                (Err(kind), Err(error)) => {
+                    let message = error.message().to_owned();
+                    assert_eq!(
+                        message.contains("output planes overlap"),
+                        kind == "outputs",
+                        "round {round}: {message}"
+                    );
+                    refused += 1;
+                }
+                (want, have) => panic!("round {round}: {want:?} vs {:?}", have.map_err(|e| e.message().to_owned())),
+            }
+        }
+        assert!(accepted > 0 && aliased > 0 && refused > 0);
+    }
 
     #[cfg(feature = "symbolica-runtime")]
     #[test]
