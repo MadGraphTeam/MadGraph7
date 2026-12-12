@@ -114,6 +114,32 @@ pub struct TreeRows {
     /// True when derived from structurally zero Born rows rather than a
     /// caller-requested helicity selection.
     pub(super) structural: bool,
+    /// Certified Born partner reconstruction: `closure_rows` holds one row
+    /// per live antipodal pair, and the fill reconstructs the partners right
+    /// after the Born closures (`TreeProgram::fill_chunk`).
+    pub(super) born_partners: Option<std::sync::Arc<crate::loop_v2::parity::BornPartners>>,
+    /// The same liveness without reconstruction (Born closures on every row
+    /// the families and counterterms read): what a fill replays when a
+    /// reconstructed point meets a nonfinite value.
+    pub(super) fallback: Option<Box<TreeRows>>,
+}
+
+impl TreeRows {
+    /// Whether the fill reconstructs Born partner rows.
+    pub fn reconstructs_born(&self) -> bool {
+        self.born_partners.is_some()
+    }
+
+    /// The Born rows whose root closures run (`closure_rows`) and the rows
+    /// reconstructed from them (none without reconstruction).
+    pub fn closure_work(&self) -> (usize, usize) {
+        let executed = self.closure_rows.iter().filter(|&&k| k).count();
+        let reconstructed = self
+            .born_partners
+            .as_ref()
+            .map_or(0, |partners| partners.partners().count());
+        (executed, reconstructed)
+    }
 }
 
 impl TreeProgram {
@@ -167,6 +193,8 @@ impl TreeProgram {
             ct_closure_rows: None,
             born_square_rows: None,
             structural: false,
+            born_partners: None,
+            fallback: None,
         })
     }
 
@@ -235,6 +263,8 @@ impl TreeProgram {
             ct_closure_rows: None,
             born_square_rows: None,
             structural: true,
+            born_partners: None,
+            fallback: None,
         })
     }
 
@@ -246,7 +276,56 @@ impl TreeProgram {
     /// or no counterterms) the counterterm trees, root closures and
     /// interferences run on `ct_half_rows` too (doubled), else on every
     /// structurally live row (and the Born closures with them).
+    ///
+    /// With `partners` (certified Born partner reconstruction), when that
+    /// runs fewer Born closures, the closures run on its representatives alone
+    /// and the fill reconstructs every partner row: the tree liveness is
+    /// then what the read block rows, the representatives' Born closures
+    /// and the counterterm closures read (`needed_split`), and the liveness
+    /// without reconstruction is kept as its fallback.
     pub fn live_rows_parity_split(
+        &self,
+        plan: &LoopProgramV4,
+        live: &LiveRows,
+        scheme: &super::super::parity::ParityScheme,
+        ct_halved: bool,
+        partners: Option<&std::sync::Arc<crate::loop_v2::parity::BornPartners>>,
+    ) -> Option<TreeRows> {
+        let whole = self.live_rows_parity_whole(plan, live, scheme, ct_halved)?;
+        let Some(partners) = partners else {
+            return Some(whole);
+        };
+        let representatives = partners.representatives();
+        // Reconstruction pays only when it runs fewer Born closures than the
+        // fill without it (the families' seeds may already be a half).
+        let count = |rows: &[bool]| rows.iter().filter(|&&k| k).count();
+        let saves = count(representatives) < count(&whole.closure_rows);
+        if representatives.len() != self.rows || !saves {
+            return Some(whole);
+        }
+        let ct_rows = whole
+            .ct_closure_rows
+            .clone()
+            .unwrap_or_else(|| scheme.live_born_rows().to_vec());
+        let restriction = Restriction::reading(plan, representatives.to_vec(), &live.read);
+        let (mut trees, mut counterterms) =
+            self.needed_split(representatives, &ct_rows, &restriction.blocks);
+        Some(TreeRows {
+            trees: liveness(&self.interactions, self.model_offset, &mut trees),
+            counterterms: self.counterterm_trees.as_ref().map(|ct| {
+                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
+            closure_rows: representatives.to_vec(),
+            ct_closure_rows: Some(ct_rows),
+            born_square_rows: whole.born_square_rows.clone(),
+            structural: true,
+            born_partners: Some(partners.clone()),
+            fallback: Some(Box::new(whole)),
+        })
+    }
+
+    /// [`Self::live_rows_parity_split`] without reconstruction.
+    fn live_rows_parity_whole(
         &self,
         plan: &LoopProgramV4,
         live: &LiveRows,
@@ -289,6 +368,8 @@ impl TreeProgram {
             ct_closure_rows: (!whole).then(|| ct_half_rows.to_vec()),
             born_square_rows: Some(ct_half_rows.to_vec()),
             structural: true,
+            born_partners: None,
+            fallback: None,
         })
     }
 
@@ -345,7 +426,7 @@ impl TreeProgram {
 
     /// Variant of [`Self::needed`] allowing Born closures (`born_rows`) and
     /// counterterm closures (`ct_rows`) to keep different helicity row subsets.
-    fn needed_split(
+    pub(super) fn needed_split(
         &self,
         born_rows: &[bool],
         ct_rows: &[bool],
@@ -427,7 +508,7 @@ fn block_slots(
 /// interaction when a kept output reads its accumulator (its current inputs —
 /// plus any momentum or model slots written by an earlier step — are then
 /// needed). `needed` is left as what the kept program reads from outside.
-fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool]) -> Liveness {
+pub(super) fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool]) -> Liveness {
     // Track which state components are written by any step before step `s`, so
     // momentum/model reads keep their producer whenever a step overwrites them,
     // without polluting `needed` with external read-only momentum/model slots.
@@ -485,8 +566,13 @@ fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool
             )
             .collect();
         for (output, _) in step.outputs.iter().zip(&outputs).filter(|(_, kept)| **kept) {
-            let &(_accumulator, _propagator, _momentum, start, dimension, _pole) = output;
-            needed[start..start + dimension].fill(false);
+            let &(_accumulator, _propagator, _momentum, start, dimension, pole) = output;
+            // A pole-only output is skipped by a finite-only fill (one
+            // liveness serves both pole modes): it does not define its
+            // components there, so their earlier producer stays live.
+            if !pole {
+                needed[start..start + dimension].fill(false);
+            }
         }
         for (prop_k, momentum) in prop_reads {
             mark_written_range(needed, prev_written, momentum, 4);

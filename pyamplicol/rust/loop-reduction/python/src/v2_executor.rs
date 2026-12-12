@@ -1247,7 +1247,7 @@ where
     // the rows they reach and the tree program to what those read (schedule
     // B only: `V2Executor::live_rows` forms none for schedules M and F).
     let started = std::time::Instant::now();
-    let (live, tree_rows, liveness, parity_halved) = match &selection.rows {
+    let (live, tree_rows, liveness, parity) = match &selection.rows {
         Some(rows) => py
             .detach(|| {
                 let families = selection.families.as_deref();
@@ -1281,7 +1281,7 @@ where
                 Option<Arc<rusticol_core::loop_v2::plan::LiveRows>>,
                 Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
                 Option<(f64, f64)>,
-                Option<bool>,
+                Option<rusticol_core::loop_v2::parity::ParityExecution>,
             )> = None;
             if inclusive_no_sources
                 && let Some(bound_f64) =
@@ -1304,7 +1304,7 @@ where
                         Some(selection.live),
                         Some(selection.tree_rows),
                         None,
-                        Some(selection.counterterms_halved),
+                        Some(selection.execution),
                     ));
                 }
             }
@@ -1405,11 +1405,10 @@ where
                 &zero,
             )
         })?;
-        if let Some(counterterms_halved) = parity_halved {
-            rusticol_core::loop_v2::parity::double_real_table(&mut native.born_squared);
-            if counterterms_halved {
-                rusticol_core::loop_v2::parity::double_real_table(&mut native.counterterms);
-            }
+        // Double each output that ran on a parity half, once
+        // (`ParityExecution`; reconstructed Born rows are whole amplitudes).
+        if let Some(parity) = parity {
+            parity.double(&mut native.born_squared, &mut native.counterterms);
         }
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {
@@ -1495,6 +1494,17 @@ where
     report
         .counts
         .insert("tree interactions", tree_counts.1 as u64);
+    // Certified Born partner reconstruction: the Born closure rows that ran
+    // and those reconstructed from them (the count above keeps its meaning).
+    if let Some(rows) = filling.rows.as_deref().filter(|rows| rows.reconstructs_born()) {
+        let (executed, reconstructed) = rows.closure_work();
+        report
+            .counts
+            .insert("tree born closure rows executed", executed as u64);
+        report
+            .counts
+            .insert("tree born closure rows reconstructed", reconstructed as u64);
+    }
     if let Some(kept) = &kept {
         for result in &mut results {
             kept.restrict(result);

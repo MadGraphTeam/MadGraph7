@@ -4123,6 +4123,7 @@ impl TreeProgram {
             .push(("trees: programs", started.elapsed().as_secs_f64()));
         let started = std::time::Instant::now();
         // The root closures of every point, lanes of points at a time.
+        let momenta_exact = momenta;
         let momenta: Vec<Vec<[T; 4]>> = incoming
             .iter()
             .map(|point| self.mask_momenta(point, zero))
@@ -4155,6 +4156,48 @@ impl TreeProgram {
             )
         };
         let mut amplitudes = born_closure(states);
+        // Certified Born partner reconstruction (`parity::BornPartners`):
+        // the partners of the representatives the closures ran, by exact
+        // component exchange and negation, before any masking, interference,
+        // squaring or conversion. Only with the physical sources (spin or
+        // loop-side sources need their own proofs) and finite values in the
+        // trees' state and the amplitudes (a nonfinite current the skipped
+        // partner closures would have read; certified Born closures read no
+        // counterterm state): otherwise the fill replays without it.
+        if let Some(rows) = rows
+            && let Some(partners) = rows.born_partners.as_deref()
+        {
+            let fallback = rows
+                .fallback
+                .as_deref()
+                .ok_or_else(|| invalid("a Born reconstruction without its fallback liveness"))?;
+            let finite = |values: &[Complex<T>]| {
+                values
+                    .iter()
+                    .all(|value| value.re.is_finite() && value.im.is_finite())
+            };
+            let replay = sources.is_some()
+                || loop_sources.is_some()
+                || !finite(states.0)
+                || !amplitudes.iter().all(|point| finite(point));
+            if replay {
+                return self.fill_chunk(
+                    runtime,
+                    plan,
+                    batch,
+                    momenta_exact,
+                    constants,
+                    poles,
+                    sources,
+                    loop_sources,
+                    Some(fallback),
+                    zero,
+                );
+            }
+            for point in &mut amplitudes {
+                partners.reconstruct(point, self.components);
+            }
+        }
         // The loop side's Born amplitudes (the external-field insertions'
         // ket), with loop-side sources.
         let mut loop_amplitudes = loop_states.as_ref().map(|_| born_closure(loop_side));
@@ -4751,6 +4794,42 @@ impl TreeProgram {
         out
     }
 
+    /// The Born root closure's execution order (its [`ClosurePlan`], the one
+    /// the fills run): per group in order, a term of the group, the
+    /// contributions (coupling, component, colour weight, sign) the group
+    /// accumulates in order, and whether a row runs it, per row. Per row
+    /// and component the fill accumulates exactly these contributions in
+    /// this order (the parity proof of partner reconstruction compares the
+    /// streams of two rows position by position).
+    pub(super) fn born_closure_order(&self, plan: &LoopProgramV4) -> Vec<ClosureOrderGroup> {
+        let cplan = self
+            .closure_plan
+            .get_or_init(|| ClosurePlan::build(self, &self.terms, None, plan));
+        cplan
+            .groups
+            .iter()
+            .map(|group| {
+                let cs = group.contrib_start as usize;
+                let ce = cs + group.contrib_len as usize;
+                ClosureOrderGroup {
+                    term: group.term as usize,
+                    contributions: cplan.contribs[cs..ce]
+                        .iter()
+                        .map(|c| {
+                            (
+                                c.coupling as usize,
+                                c.component as usize,
+                                c.weight as usize,
+                                c.sign,
+                            )
+                        })
+                        .collect(),
+                    rows: (0..self.rows).map(|row| group.row_mask.contains(row)).collect(),
+                }
+            })
+            .collect()
+    }
+
     /// `Re <bra|M|ket>` per squared Born order across all points of a batch
     /// (divided by the average), streaming the compact colour metric across
     /// panels of live `(point, row)` pairs and skipping zero-Born rows.
@@ -4968,6 +5047,17 @@ impl RowSet {
             }
             _ => unreachable!("RowSet variant mismatch"),
         }
+    }
+
+    /// Whether row `row` is in the set.
+    fn contains(&self, row: usize) -> bool {
+        let words: &[u64] = match self {
+            Self::Bits256(b) => b,
+            Self::Words(w) => w,
+        };
+        words
+            .get(row / 64)
+            .is_some_and(|word| (word >> (row % 64)) & 1 == 1)
     }
 
     fn is_empty(&self) -> bool {
@@ -5409,6 +5499,14 @@ impl CompiledKernel {
     }
 }
 
+/// One group of a root closure's execution order
+/// ([`TreeProgram::born_closure_order`]).
+pub(super) struct ClosureOrderGroup {
+    pub(super) term: usize,
+    pub(super) contributions: Vec<(usize, usize, usize, i8)>,
+    pub(super) rows: Vec<bool>,
+}
+
 #[derive(Clone, Copy)]
 struct GroupContrib {
     coupling: u32,
@@ -5418,6 +5516,9 @@ struct GroupContrib {
 }
 
 struct ClosureGroup {
+    /// The first term merged into the group (its kernel, layout, blocks
+    /// and leg masks are the group's; the parity proof reads them).
+    term: u32,
     compiled: u32,
     block_start: u32,
     block_len: u32,
@@ -5467,6 +5568,7 @@ impl ClosurePlan {
             }
         }
         struct RawGroup {
+            term: u32,
             key: GroupKey,
             mask_ids: Vec<u32>,
             row_mask: RowSet,
@@ -5475,7 +5577,7 @@ impl ClosurePlan {
         }
         let mut index: HashMap<GroupKey, usize> = HashMap::new();
         let mut raw_groups: Vec<RawGroup> = Vec::new();
-        for term in terms {
+        for (term_index, term) in terms.iter().enumerate() {
             if term.contributions.is_empty() {
                 continue;
             }
@@ -5523,6 +5625,7 @@ impl ClosurePlan {
                         .collect();
                     index.insert(key.clone(), id);
                     raw_groups.push(RawGroup {
+                        term: u32::try_from(term_index).expect("term index fits u32"),
                         key,
                         mask_ids,
                         row_mask,
@@ -5580,6 +5683,7 @@ impl ClosurePlan {
             let contrib_len = u32::try_from(g.contribs.len()).expect("contrib len fits u32");
             contribs.extend_from_slice(&g.contribs);
             groups.push(ClosureGroup {
+                term: g.term,
                 compiled: compiled_id,
                 block_start,
                 block_len,

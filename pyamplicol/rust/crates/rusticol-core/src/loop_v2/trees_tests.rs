@@ -1466,3 +1466,215 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
         assert_eq!(bits(&deduplicated), bits(&direct), "{points} points");
     }
 }
+
+/// The row liveness keeping everything of `program` (every interaction and
+/// output of both interaction programs), with the given closure rows.
+fn keep_everything(
+    program: &TreeProgram,
+    closure_rows: Vec<bool>,
+    partners: Option<std::sync::Arc<crate::loop_v2::parity::BornPartners>>,
+    fallback: Option<Box<TreeRows>>,
+) -> TreeRows {
+    let all = |interactions: &Interactions| rows::Liveness {
+        steps: interactions
+            .steps
+            .iter()
+            .map(|step| {
+                (
+                    step.groups
+                        .iter()
+                        .map(|(_, edges)| vec![true; edges.len()])
+                        .collect(),
+                    vec![true; step.outputs.len()],
+                )
+            })
+            .collect(),
+    };
+    TreeRows {
+        ct_closure_rows: Some(vec![true; program.rows]),
+        born_square_rows: None,
+        trees: all(&program.interactions),
+        counterterms: program
+            .counterterm_trees
+            .as_ref()
+            .map(|ct| all(&ct.interactions)),
+        closure_rows,
+        structural: true,
+        born_partners: partners,
+        fallback,
+    }
+}
+
+fn complex_bits(values: &[Vec<Complex<f64>>]) -> Vec<(u64, u64)> {
+    values
+        .iter()
+        .flatten()
+        .map(|z| (z.re.to_bits(), z.im.to_bits()))
+        .collect()
+}
+
+#[test]
+fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let components = program.components;
+    assert!(rows >= 4 && components > 0);
+    // Every pair, alternating directions and units.
+    let pairs: Vec<(usize, usize, usize)> = (0..rows / 2)
+        .map(|h| {
+            if h % 2 == 0 {
+                (h, rows - 1 - h, h % 4)
+            } else {
+                (rows - 1 - h, h, h % 4)
+            }
+        })
+        .collect();
+    let partners = std::sync::Arc::new(crate::loop_v2::parity::BornPartners::for_tests(
+        rows, &pairs,
+    ));
+    let whole = || keep_everything(&program, vec![true; rows], None, None);
+    let reconstructing = keep_everything(
+        &program,
+        partners.representatives().to_vec(),
+        Some(partners.clone()),
+        Some(Box::new(whole())),
+    );
+    let fill = |rows: Option<&TreeRows>, loop_sources: bool, infinite: bool| {
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let mut momenta = stored.incoming(&program);
+        momenta.extend(stored.incoming(&program));
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let mut bound = program
+            .bind(&mut runtime, &values, &scales, &0.0)
+            .unwrap();
+        if infinite {
+            // A nonfinite model value of the second point.
+            bound.trees.model[1][0] = f64::INFINITY;
+        }
+        let empty: Vec<LoopSources<f64>> = vec![Vec::new(); momenta.len()];
+        program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                loop_sources.then_some(empty.as_slice()),
+                0,
+                rows,
+                &0.0,
+            )
+            .unwrap()
+    };
+    let full = fill(None, false, false);
+    let rebuilt = fill(Some(&reconstructing), false, false);
+    for (point, (full, rebuilt)) in full.amplitudes.iter().zip(&rebuilt.amplitudes).enumerate() {
+        for &(rep, partner, unit) in &pairs {
+            for c in 0..components {
+                let z = &full[rep * components + c];
+                // The representatives ran their closures as the full fill.
+                let got = &rebuilt[rep * components + c];
+                assert_eq!((got.re.to_bits(), got.im.to_bits()), (z.re.to_bits(), z.im.to_bits()));
+                let expected = match unit {
+                    0 => (z.re, -z.im),
+                    1 => (-z.re, z.im),
+                    2 => (z.im, z.re),
+                    _ => (-z.im, -z.re),
+                };
+                let got = &rebuilt[partner * components + c];
+                assert_eq!(
+                    (got.re.to_bits(), got.im.to_bits()),
+                    (expected.0.to_bits(), expected.1.to_bits()),
+                    "point {point} pair ({rep}, {partner}) component {c}"
+                );
+            }
+        }
+    }
+    // Loop-side sources (another ket) and nonfinite values replay the fill
+    // with the fallback liveness: bitwise its fill.
+    for (loop_sources, infinite) in [(true, false), (false, true)] {
+        let replayed = fill(Some(&reconstructing), loop_sources, infinite);
+        let fallback = fill(Some(&whole()), loop_sources, infinite);
+        assert_eq!(complex_bits(&replayed.amplitudes), complex_bits(&fallback.amplitudes));
+        assert_eq!(complex_bits(&replayed.block_rows), complex_bits(&fallback.block_rows));
+        assert_eq!(
+            super::compact::tests::fill_bits(&replayed),
+            super::compact::tests::fill_bits(&fallback)
+        );
+    }
+}
+
+#[test]
+fn a_skipped_closure_row_keeps_the_currents_a_read_block_row_needs() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let full = super::compact::tests::fill(&stored, &program, 1, true);
+    let offsets: Vec<usize> = program
+        .block_rows
+        .iter()
+        .scan(0, |offset, &(_, dimension, _)| {
+            let start = *offset;
+            *offset += dimension;
+            Some(start)
+        })
+        .collect();
+    for block in 0..program.block_rows.len() {
+        // Born closures on row 0 only, counterterm closures on none; one
+        // read block row.
+        let mut read = vec![false; program.block_rows.len()];
+        read[block] = true;
+        let mut born_rows = vec![false; rows];
+        born_rows[0] = true;
+        let (mut trees, mut counterterms) =
+            program.needed_split(&born_rows, &vec![false; rows], &read);
+        let liveness = TreeRows {
+            trees: rows::liveness(&program.interactions, program.model_offset, &mut trees),
+            counterterms: program.counterterm_trees.as_ref().map(|ct| {
+                rows::liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
+            closure_rows: born_rows,
+            ct_closure_rows: Some(vec![false; rows]),
+            born_square_rows: None,
+            structural: true,
+            born_partners: None,
+            fallback: None,
+        };
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let momenta = stored.incoming(&program);
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
+        let pruned = program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                None,
+                0,
+                Some(&liveness),
+                &0.0,
+            )
+            .unwrap();
+        let dimension = program.block_rows[block].1;
+        let range = offsets[block]..offsets[block] + dimension;
+        let bits = |values: &[Complex<f64>]| -> Vec<(u64, u64)> {
+            values.iter().map(|z| (z.re.to_bits(), z.im.to_bits())).collect()
+        };
+        assert_eq!(
+            bits(&pruned.block_rows[0][range.clone()]),
+            bits(&full.block_rows[0][range]),
+            "block row {block}"
+        );
+    }
+}

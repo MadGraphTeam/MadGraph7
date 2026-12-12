@@ -434,6 +434,9 @@ pub struct ParityCapabilities {
     /// The shared (non-counterterm) values the proofs read.
     pub snapshot: CertifiedBoundSnapshot,
     pub counterterms: CtHalving,
+    /// Born partner reconstruction, when its ordered proof holds
+    /// ([`certify_born_partners`]): the Born closures run one row per pair.
+    pub born_partners: Option<BornPartners>,
 }
 
 /// Cached outcome of parity certification for one external parameter binding.
@@ -455,10 +458,43 @@ pub struct ParityCertified {
     pub scheme: Arc<ParityScheme>,
     pub snapshot: CertifiedBoundSnapshot,
     pub counterterms: CtHalving,
+    /// Born partner reconstruction (the tree liveness below runs it).
+    pub born_partners: Option<Arc<BornPartners>>,
     /// The tree liveness with halved counterterms (when certified).
     ct_halved: Option<Arc<TreeRows>>,
     /// The tree liveness with counterterms on every row, formed on first use.
     ct_whole: std::sync::OnceLock<Option<Arc<TreeRows>>>,
+}
+
+/// What one call's certified parity execution ran on a parity half
+/// ([`select_parity`]): each output halved is doubled once
+/// ([`ParityExecution::double`]); reconstructed Born rows are complete
+/// amplitudes and are never doubled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParityExecution {
+    /// `|A0|²` ran on the parity half.
+    pub born_square_halved: bool,
+    /// The counterterm outputs ran on the parity half.
+    pub counterterms_halved: bool,
+    /// The Born root closures ran one row per pair, the partners
+    /// reconstructed (`BornPartners`).
+    pub born_reconstructed: bool,
+}
+
+impl ParityExecution {
+    /// Double what ran on the parity half (each once).
+    pub fn double<T: FloatLike>(
+        &self,
+        born_squared: &mut Option<Vec<Vec<T>>>,
+        counterterms: &mut Option<Vec<Vec<T>>>,
+    ) {
+        if self.born_square_halved {
+            double_real_table(born_squared);
+        }
+        if self.counterterms_halved {
+            double_real_table(counterterms);
+        }
+    }
 }
 
 /// One call's certified parity execution ([`select_parity`]).
@@ -466,24 +502,21 @@ pub struct ParitySelection {
     /// The families pruned to their parity halves (numerators folded).
     pub live: Arc<super::plan::LiveRows>,
     /// The tree liveness: Born closures on what the families and the
-    /// counterterms read, `|A0|²` on the parity half.
+    /// counterterms read (one row per pair with Born reconstruction),
+    /// `|A0|²` on the parity half.
     pub tree_rows: Arc<TreeRows>,
-    /// Whether the counterterm outputs ran on the parity half (double them).
-    pub counterterms_halved: bool,
+    /// What ran halved or reconstructed.
+    pub execution: ParityExecution,
 }
 
 impl ParitySelection {
-    /// Double what ran on the parity half: `|A0|²` always, the counterterm
-    /// outputs when they did ([`ParitySelection::counterterms_halved`]).
+    /// [`ParityExecution::double`] of this call.
     pub fn double<T: FloatLike>(
         &self,
         born_squared: &mut Option<Vec<Vec<T>>>,
         counterterms: &mut Option<Vec<Vec<T>>>,
     ) {
-        double_real_table(born_squared);
-        if self.counterterms_halved {
-            double_real_table(counterterms);
-        }
+        self.execution.double(born_squared, counterterms);
     }
 }
 
@@ -529,15 +562,28 @@ pub fn select_parity(
             .ct_whole
             .get_or_init(|| {
                 trees
-                    .live_rows_parity_split(executor.plan(), &live, &certified.scheme, false)
+                    .live_rows_parity_split(
+                        executor.plan(),
+                        &live,
+                        &certified.scheme,
+                        false,
+                        certified.born_partners.as_ref(),
+                    )
                     .map(Arc::new)
             })
             .clone(),
     };
-    Ok(tree_rows.map(|tree_rows| ParitySelection {
-        live,
-        tree_rows,
-        counterterms_halved: halved && certified.ct_halved.is_some(),
+    Ok(tree_rows.map(|tree_rows| {
+        let execution = ParityExecution {
+            born_square_halved: true,
+            counterterms_halved: halved && certified.ct_halved.is_some(),
+            born_reconstructed: tree_rows.reconstructs_born(),
+        };
+        ParitySelection {
+            live,
+            tree_rows,
+            execution,
+        }
     }))
 }
 
@@ -552,12 +598,13 @@ fn certify_verdict(
         return Ok(ParityVerdict::NotSymmetric);
     };
     let scheme = Arc::new(caps.scheme);
+    let born_partners = caps.born_partners.map(Arc::new);
     let Some(live) = executor.live_rows_parity_scheme(&scheme, schedule)? else {
         return Ok(ParityVerdict::NotSymmetric);
     };
     let ct_halved = match caps.counterterms {
         CtHalving::Certified { .. } | CtHalving::Absent => trees
-            .live_rows_parity_split(executor.plan(), &live, &scheme, true)
+            .live_rows_parity_split(executor.plan(), &live, &scheme, true, born_partners.as_ref())
             .map(Arc::new),
         CtHalving::Uncertified => None,
     };
@@ -566,7 +613,7 @@ fn certify_verdict(
         // The liveness every batch of this binding runs: refuse the verdict
         // now when it cannot be formed.
         let whole = trees
-            .live_rows_parity_split(executor.plan(), &live, &scheme, false)
+            .live_rows_parity_split(executor.plan(), &live, &scheme, false, born_partners.as_ref())
             .map(Arc::new);
         if whole.is_none() {
             return Ok(ParityVerdict::NotSymmetric);
@@ -577,6 +624,7 @@ fn certify_verdict(
         scheme,
         snapshot: caps.snapshot,
         counterterms: caps.counterterms,
+        born_partners,
         ct_halved,
         ct_whole,
     })))
@@ -5623,6 +5671,316 @@ fn certify_born_closure(
     Some(eta_full)
 }
 
+/// The certified Born partner reconstruction of a binding
+/// ([`certify_born_partners`]; only that proof constructs one): the Born
+/// root closures run on `representatives` (one row of each structurally
+/// live antipodal pair), and each pair's other row takes
+/// `A_0(partner) = eta * conj(A_0(representative))` component by component.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BornPartners {
+    representatives: Vec<bool>,
+    /// (representative, partner, eta) per live pair, in the order of the
+    /// pair's lower row.
+    pairs: Vec<(u32, u32, GaussUnit)>,
+}
+
+impl BornPartners {
+    /// The rows whose Born root closures run.
+    pub fn representatives(&self) -> &[bool] {
+        &self.representatives
+    }
+
+    /// The rows reconstructed (the partners of the representatives).
+    pub fn partners(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pairs.iter().map(|&(_, partner, _)| partner as usize)
+    }
+
+    /// Fill each partner row of one point's Born amplitudes (`rows x
+    /// components`, row major) from its representative's, by exact
+    /// component exchange and negation (no multiplication: no rounding, and
+    /// an infinity stays an infinity): for `z = x + iy`, `+1: (x, -y)`,
+    /// `-1: (-x, y)`, `+i: (y, x)`, `-i: (-y, -x)`.
+    pub fn reconstruct<T: Clone + std::ops::Neg<Output = T>>(
+        &self,
+        amplitudes: &mut [Complex<T>],
+        components: usize,
+    ) {
+        for &(representative, partner, eta) in &self.pairs {
+            let (representative, partner) = (representative as usize, partner as usize);
+            for c in 0..components {
+                let z = &amplitudes[representative * components + c];
+                let (x, y) = (z.re.clone(), z.im.clone());
+                amplitudes[partner * components + c] = match eta {
+                    GaussUnit::PosOne => Complex::new(x, -y),
+                    GaussUnit::NegOne => Complex::new(-x, y),
+                    GaussUnit::PosI => Complex::new(y, x),
+                    GaussUnit::NegI => Complex::new(-y, -x),
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl BornPartners {
+    /// A reconstruction record without a proof (tests of the fill's
+    /// plumbing): `pairs` of (representative, partner, unit index into
+    /// `+1, -1, +i, -i`).
+    pub(crate) fn for_tests(rows: usize, pairs: &[(usize, usize, usize)]) -> Self {
+        Self {
+            representatives: (0..rows)
+                .map(|row| pairs.iter().any(|&(rep, _, _)| rep == row))
+                .collect(),
+            pairs: pairs
+                .iter()
+                .map(|&(rep, partner, unit)| (rep as u32, partner as u32, GaussUnit::ALL[unit]))
+                .collect(),
+        }
+    }
+}
+
+/// One contribution of a row's ordered Born closure stream for one output
+/// component: the interned kernel polynomial (none: a constant-free kernel
+/// that is exactly zero), the oriented slot signature it is expressed in, and
+/// its exact coefficient (sign, coupling and colour weight).
+type StreamEntry = (Option<usize>, Vec<(usize, u64)>, Sqrt2Coeff);
+
+/// The ordered stream of every component of one Born row: per group of the
+/// execution order ([`TreeProgram::born_closure_order`]) that runs on `row`,
+/// its contributions in order, routed to their components. `transform`:
+/// the row evaluated conjugated in its partner's slots (see
+/// [`closure_term_oriented_key`]), its coefficients conjugated.
+#[allow(clippy::too_many_arguments)]
+fn born_row_stream(
+    plan: &LoopProgramV4,
+    trees: &TreeProgram,
+    order: &[super::trees::ClosureOrderGroup],
+    row: usize,
+    born_certs: &[Option<SlotCert>],
+    ct_certs: &[Option<SlotCert>],
+    constants: &[[Rational; 2]],
+    couplings: &[[Rational; 2]],
+    transform: bool,
+    pool: &mut ClosurePolyPool,
+) -> Option<BTreeMap<usize, Vec<StreamEntry>>> {
+    let mut streams: BTreeMap<usize, Vec<StreamEntry>> = BTreeMap::new();
+    for group in order {
+        if !*group.rows.get(row)? {
+            continue;
+        }
+        let term = trees.terms.get(group.term)?;
+        // The group runs on `row`, so every block of its term is present.
+        let (sig, orig_slots, target_slots, slot_dims, raw_masks) =
+            closure_term_oriented_key(term, row, trees, born_certs, ct_certs, transform)??;
+        let (slot_ids, mask_ids) = intern_sig_vars(&sig, &target_slots, &raw_masks)?;
+        let transforms: Vec<Option<(BasisU, GaussUnit)>> = if transform {
+            orig_slots
+                .iter()
+                .map(|&s| {
+                    match lookup_combined_slot(s, trees.state_size, born_certs, ct_certs)? {
+                        (_, SlotCert::Live { u, phase, .. }) => Some(Some((u, phase))),
+                        _ => None,
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            vec![None; orig_slots.len()]
+        };
+        let key = (
+            term.kernel,
+            term.layout,
+            slot_ids,
+            slot_dims,
+            transforms,
+            mask_ids,
+            transform,
+        );
+        let k_id = match pool.by_key.get(&key) {
+            Some(&id) => id,
+            None => {
+                let computed = eval_closure_kernel_poly(
+                    &plan.kernels.get(key.0)?.outputs[0],
+                    trees.layouts.get(key.1)?,
+                    &key.2,
+                    &key.3,
+                    &key.4,
+                    &key.5,
+                    constants,
+                    transform,
+                )?;
+                let id = pool.polys.len();
+                pool.polys.push(computed);
+                pool.by_key.insert(key, id);
+                id
+            }
+        };
+        let kernel = (!pool.polys[k_id].is_zero()).then_some(k_id);
+        for &(c_slot, comp, w_idx, sign) in &group.contributions {
+            let coupling = couplings.get(c_slot)?;
+            let (ref w_val, w_pow) = *trees.weights.get(w_idx)?;
+            let wc = if transform {
+                cr_mul_checked(&cr_conj(coupling), &cr_conj(w_val))?
+            } else {
+                cr_mul_checked(coupling, w_val)?
+            };
+            let wc = if sign < 0 {
+                [-wc[0].clone(), -wc[1].clone()]
+            } else {
+                wc
+            };
+            let coeff = Sqrt2Coeff::from_scaled_sqrt2(&wc, w_pow)?;
+            streams
+                .entry(comp)
+                .or_default()
+                .push((kernel, sig.clone(), coeff));
+        }
+    }
+    Some(streams)
+}
+
+/// The phase `eta` with `stream(partner) == eta * conj(stream(representative))`
+/// position by position (`rep` is the representative's transformed stream):
+/// the same contributions in the same order per component, each with the
+/// same oriented slot signature, kernel polynomials and coefficients related
+/// by Gaussian units whose product is `eta` at every position. A position
+/// whose coefficients are both exactly zero adds an exact zero on both
+/// sides (no constraint); any other zero (a kernel polynomial or one
+/// coefficient) refuses. `Some(None)`: no position constrains the phase
+/// (every contribution is an exact zero). None: no ordered proof (a
+/// reordered or regrouped stream is refused even when algebraically equal).
+fn ordered_stream_phase(
+    pool: &mut ClosurePolyPool,
+    rep: &BTreeMap<usize, Vec<StreamEntry>>,
+    partner: &BTreeMap<usize, Vec<StreamEntry>>,
+) -> Option<Option<GaussUnit>> {
+    if rep.len() != partner.len() {
+        return None;
+    }
+    let mut eta: Option<GaussUnit> = None;
+    for ((comp_a, a), (comp_b, b)) in rep.iter().zip(partner) {
+        if comp_a != comp_b || a.len() != b.len() {
+            return None;
+        }
+        for ((k_a, sig_a, c_a), (k_b, sig_b, c_b)) in a.iter().zip(b) {
+            if sig_a != sig_b {
+                return None;
+            }
+            match (c_a.is_zero(), c_b.is_zero()) {
+                (true, true) => continue,
+                (false, false) => {}
+                _ => return None,
+            }
+            let (Some(k_a), Some(k_b)) = (*k_a, *k_b) else {
+                return None;
+            };
+            let sigma = pool.poly_ratio(k_a, k_b)?;
+            let g = sigma.mul(c_a.exact_unit_ratio(c_b)?);
+            match eta {
+                None => eta = Some(g),
+                Some(prev) if prev == g => {}
+                Some(_) => return None,
+            }
+        }
+    }
+    Some(eta)
+}
+
+/// Certify Born partner reconstruction (`BornPartners`) on the representative
+/// half `representatives` (one row of each structurally live antipodal
+/// pair): per pair, the ordered contribution streams of the actual closure
+/// execution order ([`TreeProgram::born_closure_order`]) of the two rows
+/// match position by position under the oriented slot transformation
+/// ([`ordered_stream_phase`]; algebraic equality of reordered sums does not
+/// suffice), with a phase that agrees with the algebraic Born certificate
+/// `eta_full` on both rows of the pair (`eta[partner] * conj(eta[rep]) == 1`).
+/// None: no reconstruction (the Born closures then run every needed row).
+#[allow(clippy::too_many_arguments)]
+fn certify_born_partners(
+    plan: &LoopProgramV4,
+    trees: &TreeProgram,
+    representatives: &[bool],
+    live: &[bool],
+    born_certs: &[Option<SlotCert>],
+    ct_certs: &[Option<SlotCert>],
+    constants: &[[Rational; 2]],
+    couplings: &[[Rational; 2]],
+    eta_full: &[Option<GaussUnit>],
+) -> Option<BornPartners> {
+    let rows = trees.rows;
+    if rows < 2
+        || !rows.is_multiple_of(2)
+        || representatives.len() != rows
+        || live.len() != rows
+        || eta_full.len() != rows
+        || trees.components == 0
+        || u32::try_from(rows).is_err()
+    {
+        return None;
+    }
+    // The Born closure reads the trees' state only (a counterterm-program
+    // slot's pole-mode overwrites are not part of this proof).
+    if trees
+        .terms
+        .iter()
+        .flat_map(|term| &term.blocks)
+        .any(|&block| trees.blocks[block].iter().flatten().any(|&s| s >= trees.state_size))
+    {
+        return None;
+    }
+    let half = rows / 2;
+    // One representative per live pair, none of a dead pair.
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for h in 0..half {
+        let h2 = rows - 1 - h;
+        if live[h] != live[h2] {
+            return None;
+        }
+        match (representatives[h], representatives[h2], live[h]) {
+            (true, false, true) => pairs.push((h, h2)),
+            (false, true, true) => pairs.push((h2, h)),
+            (false, false, false) => {}
+            _ => return None,
+        }
+    }
+    if pairs.is_empty() {
+        return None;
+    }
+    let order = trees.born_closure_order(plan);
+    let phases: Option<Vec<GaussUnit>> = pairs
+        .par_iter()
+        .map_init(ClosurePolyPool::default, |pool, &(rep, partner)| {
+            let a = born_row_stream(
+                plan, trees, &order, rep, born_certs, ct_certs, constants, couplings, true, pool,
+            )?;
+            let b = born_row_stream(
+                plan, trees, &order, partner, born_certs, ct_certs, constants, couplings, false,
+                pool,
+            )?;
+            let proven = ordered_stream_phase(pool, &a, &b)?;
+            // The algebraic certificate's phase of the pair, on both rows.
+            let (eta_rep, eta_partner) = (eta_full[rep]?, eta_full[partner]?);
+            if eta_partner.mul(eta_rep.conj()) != GaussUnit::PosOne {
+                return None;
+            }
+            match proven {
+                Some(eta) if eta != eta_rep => None,
+                _ => Some(eta_rep),
+            }
+        })
+        .collect();
+    let phases = phases?;
+    Some(BornPartners {
+        representatives: (0..rows)
+            .map(|row| pairs.iter().any(|&(rep, _)| rep == row))
+            .collect(),
+        pairs: pairs
+            .iter()
+            .zip(phases)
+            .map(|(&(rep, partner), eta)| (rep as u32, partner as u32, eta))
+            .collect(),
+    })
+}
+
 /// Map each oriented target slot and mask in a closure term to deterministic
 /// local indices derived solely from the oriented signature `sig`.
 fn intern_sig_vars(
@@ -7072,6 +7430,19 @@ pub fn certify_capabilities(
     ) else {
         return Ok(None);
     };
+    // Born partner reconstruction on the counterterms' single-leg half (a
+    // non-root leg: it also prunes the tree currents only partners read).
+    let born_partners = certify_born_partners(
+        plan,
+        trees,
+        &scheme.ct_half_rows,
+        &scheme.live_born_rows,
+        &born_certs,
+        ct_certs,
+        &constants,
+        &couplings,
+        &eta_full,
+    );
     let counterterms = match &trees.counterterms {
         None => CtHalving::Absent,
         Some(ct) => {
@@ -7164,6 +7535,7 @@ pub fn certify_capabilities(
         scheme,
         snapshot,
         counterterms,
+        born_partners,
     }))
 }
 
@@ -7290,6 +7662,181 @@ mod tests {
     use super::*;
     use crate::loop_v2::closure::FamilyNumerator;
     use crate::loop_v2::plan::LoopProgramV4;
+
+    #[test]
+    fn born_partners_reconstruct_by_exchange_and_negation_for_every_unit() {
+        // Rows 0..4: representatives 0 and 3 (both directions), units by
+        // index; components 3 per row.
+        let values = [
+            Complex::new(1.5_f64, -2.25),
+            Complex::new(-0.0, 0.0),
+            Complex::new(f64::INFINITY, 1.0),
+        ];
+        let bits = |z: &Complex<f64>| (z.re.to_bits(), z.im.to_bits());
+        for unit in 0..4 {
+            let partners = BornPartners::for_tests(4, &[(0, 3, unit), (2, 1, unit)]);
+            assert_eq!(partners.representatives(), &[true, false, true, false]);
+            assert_eq!(partners.partners().collect::<Vec<_>>(), vec![3, 1]);
+            let mut amplitudes = vec![Complex::new(f64::NAN, f64::NAN); 12];
+            amplitudes[..3].clone_from_slice(&values);
+            amplitudes[6..9].clone_from_slice(&values);
+            partners.reconstruct(&mut amplitudes, 3);
+            for (c, z) in values.iter().enumerate() {
+                let (x, y) = (z.re, z.im);
+                let expected = match unit {
+                    0 => Complex::new(x, -y),
+                    1 => Complex::new(-x, y),
+                    2 => Complex::new(y, x),
+                    _ => Complex::new(-y, -x),
+                };
+                assert_eq!(bits(&amplitudes[9 + c]), bits(&expected), "unit {unit}");
+                assert_eq!(bits(&amplitudes[3 + c]), bits(&expected), "unit {unit}");
+                // Representatives untouched.
+                assert_eq!(bits(&amplitudes[c]), bits(z));
+                // Finite values agree with eta * conj(z) exactly.
+                if x.is_finite() && y.is_finite() {
+                    let eta = [
+                        Complex::new(1.0, 0.0),
+                        Complex::new(-1.0, 0.0),
+                        Complex::new(0.0, 1.0),
+                        Complex::new(0.0, -1.0),
+                    ][unit];
+                    let product = eta * z.conj();
+                    assert_eq!(product.re, expected.re);
+                    assert_eq!(product.im, expected.im);
+                }
+            }
+            // An infinity stays an infinity (a general product gives NaN).
+            let infinite = &amplitudes[9 + 2];
+            assert!(!infinite.re.is_nan() && !infinite.im.is_nan());
+            assert!(infinite.re.is_infinite() || infinite.im.is_infinite());
+        }
+    }
+
+    /// Streams of single-slot linear kernels `coefficient * J_0`.
+    fn stream_entry(
+        pool: &mut ClosurePolyPool,
+        kernel: Option<[i64; 2]>,
+        sig: u64,
+        coefficient: [i64; 2],
+    ) -> StreamEntry {
+        let kernel = kernel.map(|[re, im]| {
+            let constant = ExactPoly::from_const_checked([Rational::from(re), Rational::from(im)])
+                .unwrap();
+            let poly = constant
+                .mul(&ExactPoly::var(SymVar::slot(0, 0).unwrap()))
+                .unwrap();
+            pool.polys.push(poly);
+            pool.polys.len() - 1
+        });
+        let coefficient =
+            Sqrt2Coeff::from_scaled_sqrt2(&[Rational::from(coefficient[0]), Rational::from(coefficient[1])], 0)
+                .unwrap();
+        (kernel, vec![(0, sig)], coefficient)
+    }
+
+    fn streams(entries: Vec<(usize, StreamEntry)>) -> BTreeMap<usize, Vec<StreamEntry>> {
+        let mut out: BTreeMap<usize, Vec<StreamEntry>> = BTreeMap::new();
+        for (component, entry) in entries {
+            out.entry(component).or_default().push(entry);
+        }
+        out
+    }
+
+    #[test]
+    fn ordered_streams_prove_a_phase_only_position_by_position() {
+        let mut pool = ClosurePolyPool::default();
+        // Representative (transformed) side: [2^54, 1, -2^54] in order;
+        // the partner multiplies each by i.
+        let big = 1i64 << 54;
+        let rep = streams(vec![
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [1, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [-big, 0])),
+            (1, stream_entry(&mut pool, Some([0, 1]), 7, [3, 0])),
+        ]);
+        let same_order = streams(vec![
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [0, 1])),
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [-big, 0])),
+            (1, stream_entry(&mut pool, Some([-1, 0]), 7, [3, 0])),
+        ]);
+        assert_eq!(
+            ordered_stream_phase(&mut pool, &rep, &same_order),
+            Some(Some(GaussUnit::PosI))
+        );
+        // The same contributions reordered (an equal exact sum, another
+        // rounding): refused.
+        let reordered = streams(vec![
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [big, 0])),
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [-big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [0, 1])),
+            (1, stream_entry(&mut pool, Some([-1, 0]), 7, [3, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &reordered), None);
+        // A conflicting phase on another component: refused.
+        let conflicting = streams(vec![
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [0, 1])),
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [-big, 0])),
+            (1, stream_entry(&mut pool, Some([1, 0]), 7, [3, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &conflicting), None);
+        // Another oriented slot signature at a position: refused.
+        let other_sig = streams(vec![
+            (0, stream_entry(&mut pool, Some([0, 1]), 8, [big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [0, 1])),
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [-big, 0])),
+            (1, stream_entry(&mut pool, Some([-1, 0]), 7, [3, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &other_sig), None);
+        // A missing contribution or component: refused.
+        let shorter = streams(vec![
+            (0, stream_entry(&mut pool, Some([0, 1]), 7, [big, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 7, [0, 1])),
+            (1, stream_entry(&mut pool, Some([-1, 0]), 7, [3, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &shorter), None);
+        let fewer = streams(vec![(1, stream_entry(&mut pool, Some([-1, 0]), 7, [3, 0]))]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &fewer), None);
+    }
+
+    #[test]
+    fn ordered_streams_skip_only_exact_zero_pairs() {
+        let mut pool = ClosurePolyPool::default();
+        let rep = streams(vec![
+            (0, stream_entry(&mut pool, Some([1, 0]), 1, [0, 0])),
+            (0, stream_entry(&mut pool, Some([1, 0]), 1, [2, 0])),
+        ]);
+        // Both coefficients exactly zero at the first position: no constraint.
+        let partner = streams(vec![
+            (0, stream_entry(&mut pool, Some([5, 0]), 1, [0, 0])),
+            (0, stream_entry(&mut pool, Some([-1, 0]), 1, [2, 0])),
+        ]);
+        assert_eq!(
+            ordered_stream_phase(&mut pool, &rep, &partner),
+            Some(Some(GaussUnit::NegOne))
+        );
+        // One zero coefficient against a nonzero one: refused.
+        let asymmetric = streams(vec![
+            (0, stream_entry(&mut pool, Some([1, 0]), 1, [1, 0])),
+            (0, stream_entry(&mut pool, Some([-1, 0]), 1, [2, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &asymmetric), None);
+        // An exactly zero kernel with a nonzero coefficient (its rounding
+        // residue is not covered): refused.
+        let zero_kernel = streams(vec![
+            (0, stream_entry(&mut pool, Some([5, 0]), 1, [0, 0])),
+            (0, stream_entry(&mut pool, None, 1, [2, 0])),
+        ]);
+        assert_eq!(ordered_stream_phase(&mut pool, &rep, &zero_kernel), None);
+        // Every contribution an exact zero: no phase constraint.
+        let all_zero = streams(vec![(0, stream_entry(&mut pool, Some([1, 0]), 1, [0, 0]))]);
+        assert_eq!(
+            ordered_stream_phase(&mut pool, &all_zero, &all_zero.clone()),
+            Some(None)
+        );
+    }
 
     #[test]
     fn exact_wavefunction_conjugation_laws_match_wavefunctions_rs() {

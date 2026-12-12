@@ -944,7 +944,7 @@ impl Runner {
         Ok(RowLiveness {
             live,
             trees,
-            parity_halved: None,
+            parity: None,
         })
     }
 
@@ -976,7 +976,7 @@ impl Runner {
         Ok(RowLiveness {
             live,
             trees,
-            parity_halved: None,
+            parity: None,
         })
     }
 
@@ -1034,7 +1034,7 @@ impl Runner {
             Some(selection) => RowLiveness {
                 live: Some(selection.live),
                 trees: Some(selection.tree_rows),
-                parity_halved: Some(selection.counterterms_halved),
+                parity: Some(selection.execution),
             },
             None => self.structural_liveness(lanes, options)?,
         };
@@ -1076,11 +1076,10 @@ impl Runner {
                 ),
             }
         })?;
-        if let Some(counterterms_halved) = liveness.parity_halved {
-            parity::double_real_table(&mut inputs.born_squared);
-            if counterterms_halved {
-                parity::double_real_table(&mut inputs.counterterms);
-            }
+        // Double each output that ran on a parity half, once
+        // (`ParityExecution`; reconstructed Born rows are whole amplitudes).
+        if let Some(execution) = liveness.parity {
+            execution.double(&mut inputs.born_squared, &mut inputs.counterterms);
         }
         Ok((bound, inputs, liveness))
     }
@@ -1167,9 +1166,9 @@ impl Runner {
 pub(crate) struct RowLiveness {
     live: Option<Arc<LiveRows>>,
     trees: Option<Arc<TreeRows>>,
-    /// Certified parity halving ran: `|A0|²` doubles, and the counterterm
-    /// outputs with it when this is `Some(true)`.
-    parity_halved: Option<bool>,
+    /// Certified parity execution ran: what it halved (doubled after the
+    /// fill) and whether it reconstructed Born partner rows.
+    parity: Option<rusticol_core::loop_v2::parity::ParityExecution>,
 }
 
 impl RowLiveness {
@@ -1178,7 +1177,7 @@ impl RowLiveness {
         Self {
             live: None,
             trees: None,
-            parity_halved: None,
+            parity: None,
         }
     }
 }
@@ -1221,7 +1220,7 @@ impl Runner {
                 RowLiveness {
                     live,
                     trees,
-                    parity_halved: None,
+                    parity: None,
                 }
             }
             None => RowLiveness::none(),
