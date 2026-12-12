@@ -81,7 +81,16 @@ public:
     }
 
 private:
-    GpuDevice(int index) : _index(index) {}
+    // Default release threshold 0 returns freed memory to the driver at every sync,
+    // so each batch re-maps its large tensors on the host.
+    GpuDevice(int index) : _index(index) {
+        gpuMemPool_t pool;
+        check_error(gpuDeviceGetMemPool(&pool, index));
+        uint64_t release_threshold = UINT64_MAX;
+        check_error(gpuMemPoolSetAttribute(
+            pool, gpuMemPoolAttrReleaseThreshold, &release_threshold
+        ));
+    }
 
     int _index;
 };
