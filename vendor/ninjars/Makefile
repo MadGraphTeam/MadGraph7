@@ -35,7 +35,7 @@ mninjars.o: mninjars.f90 | preflight
 compiler-runtime:
 	@test "$$(uname -s)" = Linux || { echo 'NinjaRS is currently supported on Linux with GNU Fortran'; exit 1; }
 	@$(FC) --version | head -n 1 | grep -q 'GNU Fortran' || { echo 'NinjaRS currently validates compiler-runtime isolation with GNU Fortran on Linux'; exit 1; }
-	@case "$$($(FC) -dumpmachine)" in *-linux-*) ;; *) echo 'NinjaRS compiler-runtime isolation is currently validated on Linux'; exit 1 ;; esac
+	@case "$$($(FC) -dumpmachine)" in *-linux|*-linux-*) ;; *) echo 'NinjaRS compiler-runtime isolation is currently validated on Linux'; exit 1 ;; esac
 	@runtime_archive="$$($(FC) -print-file-name=libgcc.a)"; \
 	  test -f "$$runtime_archive" || { echo 'GNU Fortran did not locate its libgcc.a runtime'; exit 1; }; \
 	  helpers="$$($(NM) -g --defined-only "$$runtime_archive" 2>/dev/null | awk 'NF == 3 && $$3 ~ /^__[a-z]*(tf[0-9]|tf[a-z]i|[a-z]itf|tf[a-z]f2|[a-z]ftf2)$$/ { print "-Wl,--undefined=" $$3 }' | sort -u)"; \
