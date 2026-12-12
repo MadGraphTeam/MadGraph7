@@ -2009,9 +2009,11 @@ impl V2Executor {
     /// the backend's defaults) set its settings: its backend is rebuilt when
     /// they differ from its current ones. `profile` (a measurement:
     /// `v2_tir::TirOptions::profile`, TIRust's own stage profile in the
-    /// report's "reduction: TIR ..." seconds) and `store` (a measurement:
-    /// `v2_tir::TirOptions::store`, TIRust's tensor store shared between the
-    /// families of a point chunk; values unchanged) and `masters_census`
+    /// report's "reduction: TIR ..." seconds) and `store`
+    /// (`v2_tir::TirOptions::store`, TIRust's tensor store shared between the
+    /// families of a point chunk; values unchanged; it makes every call run
+    /// on one worker; None: on, bounded, exactly on a one-thread executor,
+    /// `TirOptions::serial_store`) and `masters_census`
     /// (with `store`: `v2_tir::TirOptions::masters_census`, the bound of a
     /// canonical masters provider; values unchanged) likewise. NinjaRS
     /// refuses them. `unchecked` is the call's unchecked setting (both
@@ -2079,6 +2081,11 @@ impl V2Executor {
                     acceptance,
                     &acceptance_frame,
                 )?
+            };
+            // No store setting: the bounded store on a one-thread executor.
+            let options = match store {
+                Some(_) => options,
+                None => options.serial_store(self.executor.threads()),
             };
             let bits = self.bits()?;
             let slot = &mut taken.slots[reduction as usize];

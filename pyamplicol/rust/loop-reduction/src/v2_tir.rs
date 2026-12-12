@@ -322,6 +322,11 @@ pub struct TirOptions {
     /// lit-cache STEP 3: adopted only at >= 1.3x on the reduction stage,
     /// Q19).
     pub store: bool,
+    /// With [`Self::store`]: the estimated bytes of entries the store takes
+    /// per point chunk (`iregi_rust::TensorStoreOptions::byte_budget`: past
+    /// it no entry is inserted until the next clear; values unchanged).
+    /// `None`: no bound.
+    pub store_budget: Option<u64>,
     /// With [`Self::store`]: the bound of a masters provider over a
     /// canonical cache (m-lit lit-cache STEP 3, PLAN §3.4: pyAmpliCol's
     /// `MasterCache` canonical order). The store gets a provider that
@@ -405,9 +410,34 @@ impl Default for TirOptions {
             rotation_copy: true,
             profile: false,
             store: false,
+            store_budget: None,
             masters_census: false,
             unchecked: crate::reduction_policy::DEFAULT_UNCHECKED,
             verified_last_resort: true,
+        }
+    }
+}
+
+/// The bound of the tensor store a one-worker backend takes by default
+/// ([`TirOptions::serial_store`]): 512 MiB of entries per point chunk.
+pub const SERIAL_STORE_BUDGET: u64 = 512 << 20;
+
+impl TirOptions {
+    /// These options for a backend whose calls run on `workers` workers,
+    /// where the caller asked for no tensor store setting: on one worker,
+    /// the tensor store ([`Self::store`]) bounded by
+    /// [`SERIAL_STORE_BUDGET`] (values bit-identical; the store makes a
+    /// call run on one worker, which it does anyway); on more workers,
+    /// unchanged (the store would make every call serial).
+    pub fn serial_store(self, workers: usize) -> Self {
+        if workers == 1 && !self.store {
+            Self {
+                store: true,
+                store_budget: Some(SERIAL_STORE_BUDGET),
+                ..self
+            }
+        } else {
+            self
         }
     }
 }
@@ -1512,6 +1542,7 @@ impl TirReductionBackend {
                     masters: census
                         .clone()
                         .map(|census| census as std::sync::Arc<dyn MasterProvider>),
+                    byte_budget: options.store_budget,
                     ..Default::default()
                 })
             }),

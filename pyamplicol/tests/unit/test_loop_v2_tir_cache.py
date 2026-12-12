@@ -196,7 +196,7 @@ def test_tirust_tensor_store_keeps_the_values_and_counts_its_reuse(li, loop_nati
     native = executor.native("double", None, 1)
     with pytest.raises(Exception, match="TIRust's settings"):
         native.prepare_reduction("ninjars", store=True)
-    native.prepare_reduction("tirust")
+    native.prepare_reduction("tirust", store=False)
     plain = _native_run(executor, li, name, reduction="tirust")
     native.prepare_reduction("tirust", store=True)
     stored = _native_run(executor, li, name, reduction="tirust")
@@ -221,6 +221,57 @@ def test_tirust_tensor_store_keeps_the_values_and_counts_its_reuse(li, loop_nati
             census[2]["counts"][f"TIR masters census: {family} {count}"]
             for family in families
         )
+
+
+@pytest.mark.loop_physics
+@pytest.mark.parametrize("check", [False, True])
+def test_tirust_store_is_the_default_on_one_thread_only(li, loop_native, check):
+    """Without a store setting (``prepare_reduction("tirust")``, as every
+    evaluation prepares it) a one-thread executor reduces with the bounded
+    tensor store (``TirOptions::serial_store``): its lanes, re-tests and
+    failures are bitwise those of ``store=False`` and its reuse is counted;
+    an executor of two threads takes no store, so its calls keep their
+    workers."""
+
+    from pyamplicol.loops.v2.plan_export import NativeExecutor
+
+    if not loop_native.tirust_available():
+        pytest.skip("the staged native extension is built without TIRust")
+    name = "li_gg_zz"
+
+    from pyamplicol.loops.v2.assemble import Precision
+
+    point, scale, parameters = li.point(name)
+
+    def run(threads, **store):
+        """(the lanes, re-tests and failures, the report's counts)."""
+        executor = NativeExecutor(
+            li.slice(name), forward=False, inputs="native", threads=threads
+        )
+        native = executor.native("double", None, 1)
+        native.prepare_reduction("tirust", **store)
+        evaluations = executor._native_points(
+            [point], [scale], parameters, Precision.double()
+        )
+        output = native.evaluate(
+            executor._inputs(evaluations, "double"),
+            raw_lanes=True,
+            reduction="tirust",
+            check=check,
+        )
+        kept = ("families", "failures", "check", "measures")
+        return {key: output[key] for key in kept if key in output}, output["report"][
+            "counts"
+        ]
+
+    off, off_counts = run(1, store=False)
+    serial, counts = run(1)
+    assert serial == off and off["failures"] == [[]]
+    assert not any(key.startswith("TIR store") for key in off_counts)
+    assert counts["TIR store masters reused"] > 0
+    parallel, counts = run(2)
+    assert parallel == off
+    assert not any(key.startswith("TIR store") for key in counts)
 
 
 @pytest.mark.loop_fast
