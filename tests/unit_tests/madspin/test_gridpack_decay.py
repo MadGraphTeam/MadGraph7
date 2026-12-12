@@ -429,7 +429,7 @@ _LHE_EVENT = """<event>
 <wgt id='2'> +3.1250000e+00 </wgt>
 <wgt id='dim6'> +1.7500000e+00 </wgt>
 </rwgt>
-<beamstrahlung>  1.0000000e+00  7.5000000e-01 </beamstrahlung>
+<beamstrahlung>  1.00000000000000e+00  7.50000000000000e-01 </beamstrahlung>
 </event>
 """
 

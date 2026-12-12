@@ -341,8 +341,8 @@ void LHEEvent::format_to(std::string& buffer) const {
         // streams two doubles -- so this does not reproduce Fortran's E
         // format exactly, only the element and its two values.
         out.text("<beamstrahlung>")
-            .scientific(beamstrahlung->first, 7, 15)
-            .scientific(beamstrahlung->second, 7, 15)
+            .scientific(beamstrahlung->first, 14, 22)
+            .scientific(beamstrahlung->second, 14, 22)
             .text(" </beamstrahlung>\n");
     }
     out.text("</event>\n");
