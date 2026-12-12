@@ -16,6 +16,7 @@
 
 use super::dress::{Carrier, LaneData, Pool, cadd, cmul_into};
 use super::kernels::lane_vector_len;
+use super::parity::InducedPartners;
 use super::plan::{Family, KeyColumns, Step, Support};
 use ninjars::fast::tensor_layout::{monomial_index, monomials, ncoeff};
 use std::sync::Arc;
@@ -34,6 +35,10 @@ pub struct FamilyNumerator<T> {
     /// The stored columns (`None`: every column, in order).
     pub support: Option<Arc<Support>>,
     pub accumulators: Vec<Vec<T>>,
+    /// Certified dressed-row partners whose partner columns this numerator
+    /// holds reconstructed ([`Self::with_partners`]; `DressHalving`): the
+    /// reduction lanes pair each with its representative.
+    pub partners: Option<Arc<InducedPartners>>,
 }
 
 impl<T: Carrier> FamilyNumerator<T> {
@@ -65,6 +70,7 @@ impl<T: Carrier> FamilyNumerator<T> {
             accumulators: (0..plan_family.orders.len())
                 .map(|_| vec![zero.clone(); len])
                 .collect(),
+            partners: None,
         }
     }
 
@@ -87,6 +93,7 @@ impl<T: Carrier> FamilyNumerator<T> {
             accumulators: (0..plan_family.orders.len())
                 .map(|_| pool.take(len))
                 .collect(),
+            partners: None,
         }
     }
 
@@ -192,6 +199,118 @@ impl<T: Carrier> FamilyNumerator<T> {
 
     pub fn reals(&self) -> usize {
         self.accumulators.iter().map(Vec::len).sum()
+    }
+
+    /// The numerator of a family dressed on certified representative rows
+    /// (`DressHalving`) with its partner columns reconstructed: on the
+    /// support of `template` (the plan family: representative and partner
+    /// columns), each partner column `ō` of loop order `ℓ` is
+    /// `η conj(N(o))` of its representative column `o`
+    /// ([`InducedPartners::source`]), formed by sign and component exchange
+    /// only (bitwise, no rounding; a non-finite value stays non-finite), and
+    /// every other column is this numerator's (zero where it stores none).
+    /// A numerator already on the template's support (the induced row
+    /// copies dress on it, `LoopProgramV4::live_rows_induced`) is completed
+    /// in place: its partner columns were never closed into (zero). Any
+    /// other is copied onto it, the buffers from `pool` and this
+    /// numerator's back to it (the pool is locked for those only).
+    pub(crate) fn with_partners<const L: usize>(
+        mut self,
+        template: &Family,
+        partners: &Arc<InducedPartners>,
+        pool: &std::sync::Mutex<Pool<T>>,
+    ) -> Self {
+        let v = lane_vector_len(L);
+        let width = ncoeff(self.rank) * v;
+        let same = match (&self.support, &template.support) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            _ => false,
+        };
+        if same {
+            let stored: Vec<(usize, usize)> = self.stored().collect();
+            for (k, &order) in template.orders.iter().enumerate() {
+                let values = &mut self.accumulators[k];
+                for &(slot, column) in &stored {
+                    let Some((source, phase)) = partners.source(order, column) else {
+                        continue;
+                    };
+                    let from = match &self.support {
+                        None => Some(source),
+                        Some(support) => support
+                            .slots
+                            .get(source)
+                            .copied()
+                            .filter(|&s| s != u32::MAX)
+                            .map(|s| s as usize),
+                    };
+                    let (target, from) = match from {
+                        // A partner column is never its own source.
+                        Some(from) if from < slot => {
+                            let (low, high) = values.split_at_mut(slot * width);
+                            (&mut high[..width], &low[from * width..][..width])
+                        }
+                        Some(from) if from > slot => {
+                            let (low, high) = values.split_at_mut(from * width);
+                            (&mut low[slot * width..][..width], &high[..width])
+                        }
+                        // An unstored representative column is zero.
+                        _ => {
+                            let zero = values[slot * width].zero();
+                            values[slot * width..][..width].fill(zero);
+                            continue;
+                        }
+                    };
+                    for (t, z) in target.chunks_exact_mut(v).zip(from.chunks_exact(v)) {
+                        let (re, im) = t.split_at_mut(L);
+                        for l in 0..L {
+                            (re[l], im[l]) = phase.conj_times(&z[l], &z[L + l]);
+                        }
+                    }
+                }
+            }
+            self.partners = Some(Arc::clone(partners));
+            return self;
+        }
+        let lock = || {
+            pool.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut out = Self::zeros_in::<L>(
+            self.family,
+            template,
+            self.columns,
+            template.support.clone(),
+            &mut lock(),
+        );
+        let stored: Vec<(usize, usize)> = out.stored().collect();
+        for (k, &order) in template.orders.iter().enumerate() {
+            for &(slot, column) in &stored {
+                let target = &mut out.accumulators[k][slot * width..][..width];
+                match partners.source(order, column) {
+                    Some((source, phase)) => {
+                        let Some(from) = self.slot(source) else {
+                            continue;
+                        };
+                        let from = &self.accumulators[k][from * width..][..width];
+                        for (t, z) in target.chunks_exact_mut(v).zip(from.chunks_exact(v)) {
+                            let (re, im) = t.split_at_mut(L);
+                            for l in 0..L {
+                                (re[l], im[l]) = phase.conj_times(&z[l], &z[L + l]);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(from) = self.slot(column) {
+                            target.clone_from_slice(&self.accumulators[k][from * width..][..width]);
+                        }
+                    }
+                }
+            }
+        }
+        out.partners = Some(Arc::clone(partners));
+        self.recycle(&mut lock());
+        out
     }
 
     /// Fold a half-helicity numerator `N(q; h1)` of a certified parity-symmetric
@@ -586,6 +705,127 @@ mod tests {
             (compact.finite::<L>(0), compact.finite::<L>(1)),
             (true, false)
         );
+    }
+
+    /// `DressHalving`'s reconstruction: a numerator dressed on the
+    /// representative rows only, completed with every partner column `phase
+    /// · conj` of its representative's (per loop order, bitwise, non-finite
+    /// values kept), the representative columns copied, and a partner
+    /// column no family closes at an order left zero.
+    #[test]
+    fn partner_columns_are_reconstructed_by_sign_and_exchange() {
+        use crate::loop_v2::parity::{InducedPartners, PartnerPhase};
+        const L: usize = 2;
+        let v = lane_vector_len(L);
+        let family = Family {
+            sequence: vec![(1, 0), (2, 0)],
+            rank: 1,
+            orders: vec![0, 1],
+            leaves: Vec::new(),
+            steps: Vec::new(),
+            factors: Vec::new(),
+            vertices: Vec::new(),
+            currents: Vec::new(),
+            row_traces: Vec::new(),
+            support: None,
+            walk: Default::default(),
+            dependents: crate::loop_v2::plan::DependentsCache::default(),
+        };
+        // Four Born rows (0 <-> 3, 1 <-> 2), basis 2: columns h * 2 + a.
+        let (rows, basis) = (4, 2);
+        let columns = rows * basis;
+        let phases = vec![
+            Some(PartnerPhase::PosI),
+            Some(PartnerPhase::NegOne),
+            None,
+            None,
+            Some(PartnerPhase::PosOne),
+            None,
+            None,
+            None,
+        ];
+        let partners = Arc::new(InducedPartners::for_tests(
+            rows,
+            basis,
+            2,
+            vec![true, true, false, false],
+            vec![3, 2, 1, 0],
+            phases,
+        ));
+        assert_eq!(partners.source(0, 7), Some((1, PartnerPhase::PosI)));
+        assert_eq!(partners.source(0, 4), Some((2, PartnerPhase::NegOne)));
+        assert_eq!(partners.source(1, 6), Some((0, PartnerPhase::PosOne)));
+        assert_eq!(partners.source(1, 5), None);
+        assert_eq!(partners.source(0, 1), None);
+        assert_eq!(partners.phase(0, 2), Some(PartnerPhase::NegOne));
+        // The dressed numerator stores the representative rows' columns.
+        let support = Arc::new(Support {
+            columns: vec![0, 1, 2, 3],
+            slots: vec![0, 1, 2, 3, u32::MAX, u32::MAX, u32::MAX, u32::MAX],
+        });
+        let mut dressed = FamilyNumerator::zeros_on::<L>(0, &family, columns, Some(support), &0.0);
+        let width = ncoeff(1) * v;
+        for order in 0..2 {
+            for slot in 0..4 {
+                for k in 0..width {
+                    dressed.accumulators[order][slot * width + k] =
+                        (order * 100 + slot * 10 + k) as f64 - 7.25;
+                }
+            }
+        }
+        dressed.accumulators[0][3 * width + 1] = f64::INFINITY;
+        dressed.accumulators[1][L] = f64::NAN;
+        let reference = dressed.accumulators.clone();
+        // The same numerator already on the template's (dense) support: its
+        // partner columns zero, completed in place.
+        let mut in_place = FamilyNumerator::zeros_on::<L>(0, &family, columns, None, &0.0);
+        for (k, values) in reference.iter().enumerate() {
+            in_place.accumulators[k][..values.len()].clone_from_slice(values);
+        }
+        let pool = std::sync::Mutex::new(Pool::new(&0.0));
+        let full = dressed.with_partners::<L>(&family, &partners, &pool);
+        let completed = in_place.with_partners::<L>(&family, &partners, &pool);
+        assert!(full.partners.is_some() && completed.partners.is_some());
+        let bits = |x: f64| x.to_bits();
+        let all_bits = |n: &FamilyNumerator<f64>| -> Vec<u64> {
+            let mut out = Vec::new();
+            for k in 0..2 {
+                for o in 0..columns {
+                    for l in 0..L {
+                        for z in n.lane::<L>(k, o, l) {
+                            out.extend([z.re.to_bits(), z.im.to_bits()]);
+                        }
+                    }
+                }
+            }
+            out
+        };
+        assert_eq!(all_bits(&full), all_bits(&completed));
+        for (k, &order) in family.orders.iter().enumerate() {
+            for column in 0..columns {
+                for lane in 0..L {
+                    for (i, z) in full.lane::<L>(k, column, lane).into_iter().enumerate() {
+                        let at = |c: usize| {
+                            let base = c * width + i * v;
+                            (reference[k][base + lane], reference[k][base + L + lane])
+                        };
+                        let expected = match partners.source(order, column) {
+                            Some((source, phase)) => {
+                                let (x, y) = at(source);
+                                phase.conj_times(&x, &y)
+                            }
+                            None if column < 4 => at(column),
+                            None => (0.0, 0.0),
+                        };
+                        assert_eq!(
+                            (bits(z.re), bits(z.im)),
+                            (bits(expected.0), bits(expected.1)),
+                            "order {order} column {column} lane {lane} coefficient {i}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

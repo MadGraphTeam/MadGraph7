@@ -83,6 +83,10 @@ use symjit::backend::{
     Loc as SymjitLoc, MirInstruction as SymjitMirInstr, Reg as SymjitReg,
 };
 
+#[path = "parity_induced.rs"]
+mod induced;
+pub use induced::{InducedPartners, PartnerPhase, certify_induced};
+
 /// Maximum polynomial terms allowed in one exact symbolic expression (guards
 /// against adversarial blow-up; exceeding falls back to unpruned evaluation).
 const MAX_POLY_TERMS: usize = 8192;
@@ -445,6 +449,9 @@ pub enum ParityVerdict {
     /// Algebraically certified parity-symmetric loop families and Born law
     /// ([`ParityCertified`]).
     Certified(Arc<ParityCertified>),
+    /// Certified dressed-row partners of an amplitude-mode (loop-induced)
+    /// plan ([`InducedCertified`]: `DressHalving`).
+    Induced(Arc<InducedCertified>),
     /// Not parity-symmetric (or structurally ineligible) for this binding.
     NotSymmetric,
 }
@@ -585,6 +592,58 @@ pub fn select_parity(
             execution,
         }
     }))
+}
+
+/// A loop-induced binding's dressed-row partner certificate
+/// ([`certify_induced`]) and the shared values its proofs read.
+pub struct InducedCertified {
+    pub partners: Arc<InducedPartners>,
+    pub snapshot: CertifiedBoundSnapshot,
+}
+
+/// The certified `DressHalving` execution of a loop-induced call on binary64
+/// bound parameters `bound` of the external values `values` (the one policy
+/// of the native and Python runtimes): the cached verdict of the binding
+/// (else certified now, on the executor's pool, and cached), then the
+/// batch's check of every point's shared values against the proofs'
+/// snapshot, and the executor's liveness dressing the representative rows
+/// only ([`LiveRows::induced`](super::plan::LiveRows::induced): the partner
+/// columns are reconstructed exactly before the reduction). None: run the
+/// call on every row (another schedule, an uncertified binding, or a batch
+/// outside the proof). Counterterm kets always run on every row.
+pub fn select_induced(
+    executor: &crate::loop_execution::v2::V2Executor,
+    trees: &TreeProgram,
+    cache: &ParityCache,
+    values: &[Rational],
+    bound: &BoundParameters<f64>,
+    schedule: crate::loop_execution::v2::Schedule,
+) -> RusticolResult<Option<Arc<super::plan::LiveRows>>> {
+    if schedule != crate::loop_execution::v2::Schedule::B || !executor.plan().amplitude {
+        return Ok(None);
+    }
+    let verdict = match cache.get(values) {
+        Some(verdict) => verdict,
+        None => {
+            let certified = executor.install(|| certify_induced(executor.plan(), trees, bound))?;
+            let verdict = match certified {
+                Some((partners, snapshot)) => ParityVerdict::Induced(Arc::new(InducedCertified {
+                    partners: Arc::new(partners),
+                    snapshot,
+                })),
+                None => ParityVerdict::NotSymmetric,
+            };
+            cache.set(values.to_vec(), verdict.clone());
+            verdict
+        }
+    };
+    let ParityVerdict::Induced(certified) = verdict else {
+        return Ok(None);
+    };
+    if !bound_matches_certificate(bound, &certified.snapshot) {
+        return Ok(None);
+    }
+    executor.live_rows_induced(&certified.partners, schedule)
 }
 
 /// Certify a binding ([`certify_capabilities`]) and form its liveness.
@@ -7479,53 +7538,10 @@ pub fn certify_capabilities(
     // Stage 4: exact symbolic conjugation over 100% of used loop contents
     // (automatically valid for every real shift `q -> q + P_shift`) and 100%
     // of families.
-    let mut used_contents: BTreeSet<usize> = BTreeSet::new();
-    for family in &plan.families {
-        for step in &family.steps {
-            match &step.split {
-                None => {
-                    for edge in &step.edges {
-                        used_contents.insert(edge.content);
-                    }
-                }
-                Some(split) => {
-                    for part in split.parts.iter().flatten() {
-                        used_contents.insert(part.content);
-                    }
-                }
-            }
-        }
-    }
-    let used_vec: Vec<usize> = used_contents.into_iter().collect();
-    // Contents with equal exact structural keys run the identical proof:
-    // certify one representative per key and share its certificate.
-    let keys: Vec<Vec<u64>> = used_vec
-        .par_iter()
-        .map(|&c_idx| content_cert_key(plan, &plan.contents[c_idx], &block_certs))
-        .collect();
-    let mut class_of_key: HashMap<&[u64], usize> = HashMap::default();
-    let mut representatives: Vec<usize> = Vec::new();
-    let classes: Vec<usize> = used_vec
-        .iter()
-        .zip(&keys)
-        .map(|(&c_idx, key)| {
-            *class_of_key.entry(key.as_slice()).or_insert_with(|| {
-                representatives.push(c_idx);
-                representatives.len() - 1
-            })
-        })
-        .collect();
-    let class_certs: Vec<Option<ContentCert>> = representatives
-        .par_iter()
-        .map(|&c_idx| certify_single_content(plan, &plan.contents[c_idx], &block_certs, &constants))
-        .collect();
-    let mut certs_by_content: Vec<Option<ContentCert>> = vec![None; plan.contents.len()];
-    for (&c_idx, &class) in used_vec.iter().zip(&classes) {
-        let Some(cert) = &class_certs[class] else {
-            return Ok(None);
-        };
-        certs_by_content[c_idx] = Some(cert.clone());
-    }
+    let Some(certs_by_content) = induced::certify_used_contents(plan, &block_certs, &constants)
+    else {
+        return Ok(None);
+    };
 
     if !certify_all_families(plan, &scheme, &eta_full, &certs_by_content) {
         return Ok(None);

@@ -558,6 +558,7 @@ where
             scales: g.scales.iter().map(real).collect(),
             s_matrix: g.s_matrix.iter().map(real).collect(),
             coefficients: g.coefficients.iter().map(complex).collect(),
+            partners: Vec::new(),
         })
         .collect();
     if part.first {

@@ -242,6 +242,7 @@ use rusticol_core::loop_execution::v2::{
     Reduced,
 };
 use rusticol_core::loop_v2::bounds::{Reducer, rank_refusal};
+use rusticol_core::loop_v2::parity::PartnerPhase;
 use rusticol_core::loop_v2::retest::ReductionCheck;
 use rusticol_core::{RusticolError, RusticolResult};
 use std::collections::{BTreeMap, HashMap};
@@ -750,6 +751,9 @@ struct Counters {
     rows: u64,
     lanes: u64,
     shared: u64,
+    /// Partner lanes served by their representative's paired contraction
+    /// (`DressHalving`).
+    paired: u64,
     gate_refusals: u64,
     choice_rows: u64,
     expansion_rows: u64,
@@ -787,6 +791,7 @@ impl Counters {
         self.rows += other.rows;
         self.lanes += other.lanes;
         self.shared += other.shared;
+        self.paired += other.paired;
         self.gate_refusals += other.gate_refusals;
         self.choice_rows += other.choice_rows;
         self.expansion_rows += other.expansion_rows;
@@ -1646,6 +1651,11 @@ impl TirReductionBackend {
                 ("TIR master requests", c.masters),
             ]
             .into_iter()
+            // `DressHalving`'s paired contractions (absent when none ran).
+            .chain(
+                (c.paired > 0)
+                    .then_some((rusticol_core::loop_execution::v2::PAIRED_LANES, c.paired)),
+            )
             // The last resort's count: the unchecked mode's, and the checked
             // mode's verified last resort when it served a row (absent
             // otherwise).
@@ -2140,6 +2150,9 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
     let tolerance = carrier_gate(options.acceptance, prototype.get_precision());
     let width = poles.width();
     let mut shifted = Vec::new();
+    // Per group touched its reconstructed partner lanes (`DressHalving`):
+    // partner lane -> (representative lane, phase).
+    let mut pairs_of: BTreeMap<usize, Vec<Option<(u32, PartnerPhase)>>> = BTreeMap::new();
     // The frames' maps per propagator count, made once per call.
     let mut check_maps: Vec<Option<FrameMap<T>>> = Vec::new();
     let mut acceptance_maps: Vec<Option<FrameMap<T>>> = Vec::new();
@@ -2200,11 +2213,23 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
         // is formed on its own); any other lane's `width` slots, also every
         // lane of the unchecked mode.
         let choice = matches!(&first.moments, Ok(m) if verify && m.choice);
+        // The row's verified partner lanes: each served by its
+        // representative's paired contraction (`contract_pair`'s sums).
+        let pairs = row_pairs(&mut pairs_of, g, row, declared, monomials);
+        let paired = pairs.iter().flatten().count();
         let mut contracted = first.moments.as_ref().map(|m| {
             let slots = if choice { SLOTS } else { width };
             let values = &m.values[..monomials.min(m.values.len())];
-            contract_lanes(values, coefficients, declared, lanes, slots).into_iter()
+            if paired > 0 {
+                contract_paired_row(values, coefficients, declared, lanes, slots, &pairs)
+                    .into_iter()
+            } else {
+                contract_lanes(values, coefficients, declared, lanes, slots).into_iter()
+            }
         });
+        if contracted.is_ok() {
+            counters.paired += paired as u64;
+        }
         // The row's lanes in the check frame: their coefficients re-expanded
         // in it (one buffer for the row), contracted together with the
         // check row's moments and taken back by the frame's undo.
@@ -2446,6 +2471,7 @@ impl TirReductionBackend {
                 scales,
                 s_matrix: values(g.s_matrix)?,
                 coefficients: values(g.coefficients)?,
+                partners: Vec::new(),
             });
         }
         let (direct, again) = self.reduce(&lanes, poles, check)?;
@@ -2613,6 +2639,116 @@ pub(crate) fn contract_pair<T: Carrier>(
     (direct, conjugate)
 }
 
+/// The reconstructed partner lanes of `row` of group `g`
+/// ([`FamilyLanes::partners`], indexed once per group in `pairs_of`): per
+/// lane of the row, its representative's position in the row and the phase,
+/// when both lanes are in the row (a representative is never itself a
+/// partner). Empty when the group has none. A partner's coefficients are
+/// `phase · conj` of its representative's bit for bit by construction (the
+/// executor's exact sign/swap reconstruction of the numerator, then the
+/// lanes' plain copy of its blocks): debug builds compare them value for
+/// value; release builds do not (the comparison would cost as much as the
+/// partner's own contraction).
+fn row_pairs<T: Carrier>(
+    pairs_of: &mut BTreeMap<usize, Vec<Option<(u32, PartnerPhase)>>>,
+    g: &FamilyLanes<T>,
+    row: &Row,
+    declared: usize,
+    monomials: usize,
+) -> Vec<Option<(usize, PartnerPhase)>> {
+    if g.partners.is_empty() {
+        return Vec::new();
+    }
+    let map = pairs_of.entry(row.group).or_insert_with(|| {
+        let mut map = vec![None; g.keys.len()];
+        for pair in &g.partners {
+            if let Some(slot) = map.get_mut(pair.partner as usize) {
+                *slot = Some((pair.representative, pair.phase));
+            }
+        }
+        map
+    });
+    let lane = |l: usize| &g.coefficients[l * declared..l * declared + monomials];
+    (row.start..row.end)
+        .map(|p| {
+            let (r, phase) = map[p]?;
+            let r = r as usize;
+            if !(row.start..row.end).contains(&r) || map[r].is_some() {
+                return None;
+            }
+            debug_assert!(
+                lane(p).iter().zip(lane(r)).all(|(c, z)| {
+                    let (re, im) = phase.conj_times(&z.re, &z.im);
+                    // (A NaN equals nothing, itself included.)
+                    #[allow(clippy::eq_op)]
+                    let nan = z.re != z.re || z.im != z.im;
+                    (c.re == re && c.im == im) || nan
+                }),
+                "a partner lane's coefficients are phase · conj of its representative's"
+            );
+            Some((r - row.start, phase))
+        })
+        .collect()
+}
+
+/// The direct contraction of a row's lanes with verified partners
+/// (`pairs`, [`row_pairs`]): every other lane by
+/// [`contract_lanes_paired`](rusticol_core::loop_v2::contract::contract_lanes_paired)
+/// (`contract_lanes`'s sums bit for bit), a representative also forming
+/// `C = Σ_α conj(c_α) M_α` from the same four products, and its partner
+/// served `phase · C` (its coefficients being `phase · conj(c)`: the
+/// contraction of its own coefficients, the moments and the master
+/// integrals unchanged; Wave B §2.3).
+fn contract_paired_row<T: Carrier + 'static>(
+    moments: &[[Complex<T>; 4]],
+    coefficients: &[Complex<T>],
+    stride: usize,
+    lanes: usize,
+    width: usize,
+    pairs: &[Option<(usize, PartnerPhase)>],
+) -> Vec<Vec<Complex<T>>> {
+    let mut representative = vec![false; lanes];
+    for &(r, _) in pairs.iter().flatten() {
+        representative[r] = true;
+    }
+    let selected: Vec<(usize, bool)> = (0..lanes)
+        .filter(|&l| pairs[l].is_none())
+        .map(|l| (l, representative[l]))
+        .collect();
+    let sums = rusticol_core::loop_v2::contract::contract_lanes_paired(
+        moments,
+        coefficients,
+        stride,
+        &selected,
+        width,
+    );
+    let mut direct: Vec<Option<Vec<Complex<T>>>> = vec![None; lanes];
+    let mut conjugate: Vec<Option<Vec<Complex<T>>>> = vec![None; lanes];
+    for (&(l, _), (r, c)) in selected.iter().zip(sums) {
+        direct[l] = Some(r);
+        conjugate[l] = c;
+    }
+    for (l, pair) in pairs.iter().enumerate() {
+        if let Some((r, phase)) = *pair {
+            let c = conjugate[r]
+                .as_ref()
+                .expect("a representative's conjugate sums");
+            direct[l] = Some(
+                c.iter()
+                    .map(|z| {
+                        let (re, im) = phase.times(&z.re, &z.im);
+                        Complex::new(re, im)
+                    })
+                    .collect(),
+            );
+        }
+    }
+    direct
+        .into_iter()
+        .map(|values| values.expect("every lane contracted"))
+        .collect()
+}
+
 /// A lane's term scale `max_s Σ_α |c_α| |M_α[s]|` over every slot, from the
 /// row's moment magnitudes `|M_α[s]|` (formed once per row).
 fn scale_of<T: Carrier>(magnitudes: &[[f64; SLOTS]], c: &[Complex<T>]) -> f64 {
@@ -2719,7 +2855,9 @@ mod slicing_tests {
 
 #[cfg(test)]
 mod contraction_tests {
-    use super::{SLOTS, contract, contract_lanes, contract_pair};
+    use super::{
+        PartnerPhase, SLOTS, contract, contract_lanes, contract_pair, contract_paired_row,
+    };
     use crate::Complex;
     use symbolica::domains::float::DoubleFloat;
 
@@ -2799,6 +2937,75 @@ mod contraction_tests {
             format!("{conjugate:?}"),
             format!("{:?}", contract(&moments, &conjugated, 3))
         );
+    }
+
+    /// The absorptive counterexample of Wave B §2.3: `c = (1, i)` and `M =
+    /// (1, i)` with `η = 1`. The partner's coefficients are `conj(c) = (1,
+    /// -i)`, so its value is `C = Σ conj(c) M = 2`, not `η conj(R) = conj(1 ·
+    /// 1 + i · i) = 0`: the master integrals are never conjugated.
+    #[test]
+    fn a_partner_is_the_conjugate_sum_not_the_conjugate_value() {
+        let one = Complex::new(1.0, 0.0);
+        let i = Complex::new(0.0, 1.0);
+        let zero = Complex::new(0.0, 0.0);
+        let moments = vec![[one, zero, zero, zero], [i, zero, zero, zero]];
+        let (direct, conjugate) = contract_pair(&moments, &[one, i], 1);
+        assert_eq!(direct[0], zero);
+        assert_eq!(conjugate[0], Complex::new(2.0, 0.0));
+        // The row path: lane 1 is lane 0's partner at phase +1.
+        let coefficients = vec![one, i, one, Complex::new(0.0, -1.0)];
+        let pairs = [None, Some((0, PartnerPhase::PosOne))];
+        let values = contract_paired_row(&moments, &coefficients, 2, 2, 1, &pairs);
+        assert_eq!(values[0][0], zero);
+        assert_eq!(values[1][0], Complex::new(2.0, 0.0));
+        assert_ne!(values[1][0], direct[0].conj());
+    }
+
+    /// A row's paired contraction serves each partner lane the value of the
+    /// direct contraction of its own coefficients `phase · conj(c)`, in
+    /// every phase, and every other lane its own direct contraction bit for
+    /// bit.
+    #[test]
+    fn a_paired_row_is_each_lanes_own_contraction() {
+        let mut seed = 77;
+        let (n, stride) = (35, 37);
+        let moments: Vec<[Complex<f64>; SLOTS]> = (0..n)
+            .map(|_| std::array::from_fn(|_| Complex::new(sample(&mut seed), sample(&mut seed))))
+            .collect();
+        let phases = [
+            PartnerPhase::PosOne,
+            PartnerPhase::NegOne,
+            PartnerPhase::PosI,
+            PartnerPhase::NegI,
+        ];
+        // Lanes: 0..4 representatives, 4..8 their partners (one per phase),
+        // 8 unpaired.
+        let lanes = 9;
+        let mut c: Vec<Complex<f64>> = (0..stride * lanes)
+            .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+            .collect();
+        let mut pairs = vec![None; lanes];
+        for (r, phase) in phases.into_iter().enumerate() {
+            let partner = 4 + r;
+            for k in 0..stride {
+                let z = c[r * stride + k];
+                let (re, im) = phase.conj_times(&z.re, &z.im);
+                c[partner * stride + k] = Complex::new(re, im);
+            }
+            pairs[partner] = Some((r, phase));
+        }
+        for width in 1..=SLOTS {
+            let values = contract_paired_row(&moments, &c, stride, lanes, width, &pairs);
+            for (l, value) in values.iter().enumerate() {
+                let own = contract(&moments, &c[l * stride..l * stride + n], width);
+                if pairs[l].is_none() {
+                    assert_eq!(bits(value), bits(&own), "lane {l}");
+                } else {
+                    // Equal values (a signed zero may differ).
+                    assert_eq!(value, &own, "lane {l}");
+                }
+            }
+        }
     }
 
     /// The lanes of a row contracted together are each lane's own

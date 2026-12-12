@@ -177,6 +177,7 @@ where
         scales: vec![complex(exact(1, 1)?)],
         s_matrix,
         coefficients,
+        partners: Vec::new(),
     })
 }
 

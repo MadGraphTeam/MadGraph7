@@ -250,6 +250,11 @@ pub struct LiveRows {
     /// [`LoopProgramV4::live_rows_parity_families`], preventing cache aliasing
     /// between distinct parity schemes that share the same union `rows`.
     parity_key: Option<(Vec<Vec<bool>>, Vec<usize>)>,
+    /// Certified dressed-row partners (`DressHalving`, built by
+    /// [`LoopProgramV4::live_rows_induced`]): the copies dress the
+    /// representative rows only, and every family numerator's partner
+    /// columns are reconstructed by exact sign/swap before scatter.
+    induced: Option<Arc<crate::loop_v2::parity::InducedPartners>>,
 }
 
 /// The share (numerator, denominator) of its family's row links a kept
@@ -414,6 +419,12 @@ impl LiveRows {
     pub fn reports_counts(&self) -> bool {
         !self.structural
     }
+
+    /// The certified dressed-row partners whose representative rows this
+    /// liveness dresses (`DressHalving`), when it is one.
+    pub fn induced(&self) -> Option<&Arc<crate::loop_v2::parity::InducedPartners>> {
+        self.induced.as_ref()
+    }
 }
 
 impl LoopProgramV4 {
@@ -561,7 +572,44 @@ impl LoopProgramV4 {
             structural: true,
             parity_fold: true,
             parity_key: Some((leg_masks.to_vec(), family_legs.to_vec())),
+            induced: None,
         }))
+    }
+
+    /// The row liveness of certified dressed-row partners (`DressHalving`):
+    /// the families pruned to the representative rows
+    /// ([`InducedPartners::representatives`](crate::loop_v2::parity::InducedPartners::representatives),
+    /// as a helicity selection of them), marked to reconstruct the partner
+    /// columns. Restricted to the crate so that only a certificate enables
+    /// the reconstruction.
+    pub(crate) fn live_rows_induced(
+        &self,
+        partners: &Arc<crate::loop_v2::parity::InducedPartners>,
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        if !self.dressed || !self.amplitude {
+            return Ok(None);
+        }
+        Ok(self
+            .live_rows_with(
+                partners.representatives(),
+                families,
+                Keep::Restriction,
+                true,
+                false,
+            )?
+            .map(|mut live| {
+                // The copies store their template's columns (their own
+                // closures write the representative rows' columns only), so
+                // the partner columns are reconstructed in place.
+                for (&f, copy) in live.listed.iter().zip(&mut live.pruned) {
+                    if let Some(copy) = copy {
+                        copy.support.clone_from(&self.families[f].support);
+                    }
+                }
+                live.induced = Some(Arc::clone(partners));
+                live
+            }))
     }
 
     /// [`Self::live_rows`] keeping a seeded plan's pruned copy only when it
@@ -724,6 +772,7 @@ impl LoopProgramV4 {
             structural,
             parity_fold,
             parity_key: None,
+            induced: None,
         }))
     }
 }

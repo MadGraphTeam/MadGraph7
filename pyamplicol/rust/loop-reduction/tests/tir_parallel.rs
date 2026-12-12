@@ -76,6 +76,7 @@ fn family(
         scales: Vec::new(),
         s_matrix: Vec::new(),
         coefficients: Vec::new(),
+        partners: Vec::new(),
     };
     for (p, shifts) in points.iter().enumerate() {
         for column in 0..columns {
@@ -180,6 +181,7 @@ fn lift<T: Carrier>(groups: &[FamilyLanes<f64>], zero: &T) -> Vec<FamilyLanes<T>
             scales: z(&g.scales),
             s_matrix: z(&g.s_matrix),
             coefficients: z(&g.coefficients),
+            partners: Vec::new(),
         })
         .collect()
 }
@@ -455,6 +457,7 @@ fn a_nearly_degenerate_row_does_not_depend_on_the_rows_before_it() {
                 scales: both.scales[n(1)].to_vec(),
                 s_matrix: both.s_matrix[n(16)].to_vec(),
                 coefficients: both.coefficients[n(ncoeff(rank))].to_vec(),
+                partners: Vec::new(),
             }
         };
         let (exact, near) = (part(0..2), part(2..4));
