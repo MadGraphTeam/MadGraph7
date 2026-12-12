@@ -23,7 +23,7 @@ use super::kernels::{
     split_vertex, split_vertex_row_gathered, trace_row,
 };
 use super::plan::{
-    DiagonalLinks, Edge, Family, LoopProgramV4, RowTrace, Source, SplitStep, Step, Walk,
+    Dependents, DiagonalLinks, Edge, Family, LoopProgramV4, RowTrace, Source, SplitStep, Step, Walk,
 };
 use super::seeds::Seeds;
 use crate::{RusticolError, RusticolResult};
@@ -55,6 +55,7 @@ pub fn run_family<T: Carrier, const L: usize>(
         seeds,
         data,
         &workspaces,
+        None,
     )
 }
 
@@ -98,7 +99,33 @@ pub fn run_family_on<T: Carrier, const L: usize>(
     seeds: &Seeds<T>,
     data: &LaneData<T, L>,
     workspaces: &Workspaces<T>,
+    dependents: Option<&Dependents>,
 ) -> RusticolResult<FamilyRun<T>> {
+    // An evaluation's dependent columns (`dependents`, of the plan family:
+    // they hold for its row-pruned copies) are formed after the reduction
+    // from their pivots' integrals: their accumulators are not closed into
+    // (slot `u32::MAX`, [`close_row`]), per accumulator.
+    let masked: Option<Vec<Vec<u32>>> = dependents
+        .zip(family.support.as_deref())
+        .map(|(dependents, support)| {
+            dependents
+                .dependent
+                .iter()
+                .map(|dependent| {
+                    support
+                        .slots
+                        .iter()
+                        .zip(dependent)
+                        .map(|(&slot, &skip)| if skip { u32::MAX } else { slot })
+                        .collect()
+                })
+                .collect()
+        });
+    let slots_of = |accumulator: usize| -> &[u32] {
+        masked
+            .as_ref()
+            .map_or(slots(family), |masked| masked[accumulator].as_slice())
+    };
     // Objects carry `object_columns` columns per row (one with dressed
     // rows); the accumulators every observable column.
     let columns = plan.object_columns();
@@ -171,7 +198,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
                 inputs,
                 row_trace,
                 &mut numerator.accumulators[accumulator],
-                slots(family),
+                slots_of(accumulator),
                 family.rank,
                 &mut trace,
                 data,
@@ -602,7 +629,7 @@ pub fn run_family_on<T: Carrier, const L: usize>(
                     &row_trace.rows,
                     &trace_rows.closed,
                     &plan.key_columns[row_trace.key as usize],
-                    slots(family),
+                    slots_of(accumulator),
                     &vector,
                     family.rank,
                     zero,

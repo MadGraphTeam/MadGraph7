@@ -23,7 +23,8 @@ use crate::v2_decimal::{
 use rusticol_core::RusticolResult;
 use rusticol_core::loop_v2::dress::parse_rational;
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use symbolica::domains::rational::Rational;
 
 /// A stored loop-induced process's amplitude record
@@ -114,7 +115,7 @@ pub(crate) trait Squaring: Arith {
     #[allow(clippy::too_many_arguments)]
     fn square(
         &self,
-        vectors: &[Option<AmplitudeVector<Self::N>>],
+        vectors: &[Option<&AmplitudeVector<Self::N>>],
         slots: usize,
         rows: usize,
         size: usize,
@@ -154,7 +155,7 @@ impl Squaring for Binary64 {
     }
     fn square(
         &self,
-        vectors: &[Option<AmplitudeVector<f64>>],
+        vectors: &[Option<&AmplitudeVector<f64>>],
         slots: usize,
         rows: usize,
         size: usize,
@@ -164,24 +165,24 @@ impl Squaring for Binary64 {
         average: i64,
     ) -> RusticolResult<Vec<Vec<f64>>> {
         // `induced.native_square`: dense slots (loop order, row, t), zero
-        // where absent, `[re, im]` per Laurent coefficient up to `width`.
-        let zero = vec![Complex::new(0.0, 0.0); width];
-        let mut values = Vec::with_capacity(slots * rows * size);
+        // where absent, `[re, im]` per Laurent coefficient up to `width`,
+        // in one flat buffer (`square_amplitudes_flat`, bitwise
+        // `square_amplitudes`).
+        let mut values = Vec::with_capacity(slots * rows * size * width);
         for vector in vectors {
             for t in 0..size {
                 match vector {
-                    None => values.push(zero.clone()),
-                    Some(vector) => values.push(
+                    None => values.extend(std::iter::repeat_n(Complex::new(0.0, 0.0), width)),
+                    Some(vector) => values.extend(
                         vector[t][..width]
                             .iter()
-                            .map(|z| Complex::new(z.re, z.im))
-                            .collect(),
+                            .map(|z| Complex::new(z.re, z.im)),
                     ),
                 }
             }
         }
         let metric: Vec<Complex<f64>> = metric.iter().map(|z| Complex::new(z.re, z.im)).collect();
-        rusticol_core::loop_v2::interference::square_amplitudes(
+        rusticol_core::loop_v2::interference::square_amplitudes_flat(
             &values,
             slots,
             rows,
@@ -214,7 +215,7 @@ impl Squaring for DecimalArith {
     }
     fn square(
         &self,
-        vectors: &[Option<AmplitudeVector<crate::v2_decimal::Decimal>>],
+        vectors: &[Option<&AmplitudeVector<crate::v2_decimal::Decimal>>],
         _slots: usize,
         rows: usize,
         size: usize,
@@ -242,7 +243,36 @@ pub(crate) struct Induced {
     slots: Vec<Orders>,
     /// Per record sector its loop-order slot pairs, sorted.
     pairs: Vec<Vec<(usize, usize)>>,
+    /// The plan's helicity rows ([`Self::plan_rows`]), formed once.
+    rows: Vec<Row>,
+    /// The key layouts of [`Self::vectors_point`] per (kept rows, width,
+    /// counterterm kets given), formed once each.
+    layouts: std::sync::Mutex<HashMap<LayoutKey, Arc<Layout>>>,
 }
+
+/// What a point's amplitude vectors' keys depend on: the kept rows, the
+/// width and whether counterterm kets are given.
+type LayoutKey = (Option<Vec<bool>>, usize, bool);
+
+/// The keys of one point's amplitude vectors a = a_bare + A^CT in the
+/// Python API's insertion order and where each part lands
+/// ([`Induced::vectors_point`]): the same for every point of a call.
+struct Layout {
+    keys: Arc<Vec<(Orders, Row)>>,
+    index: Arc<KeyIndex>,
+    /// Per bare vector (plan order, kept row, in that order): its
+    /// executor slot `(o, r)` and its vector.
+    bare: Vec<(usize, usize, usize)>,
+    /// Per counterterm ket vector (in the kets' insertion order) its
+    /// vector.
+    kets: Vec<usize>,
+    /// Per counterterm ket component read (kept row, ket-map entry, in that
+    /// order; Laurent index below the width) its ket vector.
+    entries: Vec<(usize, usize, usize)>,
+}
+
+/// Vector positions by (loop order, row), looked up by reference.
+type KeyIndex = BTreeMap<Orders, BTreeMap<Row, usize>>;
 
 impl Induced {
     /// The assembly of a record with the plan's loop orders `plan_orders` and
@@ -293,23 +323,26 @@ impl Induced {
                 found
             })
             .collect();
+        let plan_rows = record
+            .rows
+            .iter()
+            .map(|row| row.iter().copied().enumerate().collect())
+            .collect();
         Ok(Self {
             record,
             metric,
             plan_orders,
             slots,
             pairs,
+            rows: plan_rows,
+            layouts: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
     /// The plan's helicity rows as the Python API's `rx.Row` (per leg, in
     /// order, its 0-based index and helicity): `induced.rows_of`.
     pub(crate) fn plan_rows(&self) -> Vec<Row> {
-        self.record
-            .rows
-            .iter()
-            .map(|row| row.iter().copied().enumerate().collect())
-            .collect()
+        self.rows.clone()
     }
 
     /// The amplitude basis size T.
@@ -346,9 +379,132 @@ impl Induced {
         Complex<T>: symbolica::domains::float::Real + symbolica::evaluate::EvaluationDomain,
         rusticol_core::loop_v2::trees::TreeRuntime<T>: Send,
     {
-        Ok(self
-            .vector_parts(arith, amplitudes, kets, width, bits, rows)?
-            .total)
+        let kept = rows;
+        let size = self.record.size;
+        let rows = &self.rows;
+        let zero = C::new(arith.zero(), arith.zero());
+        let columns = rows.len() * size;
+        if size > 0 && amplitudes.len() != self.plan_orders.len() * columns {
+            return Err(invalid(
+                "the executor's amplitude slots differ from the plan's",
+            ));
+        }
+        let layout = self.layout(kept, width, kets.is_some());
+        // `read_native`'s bare vectors, each added to zero
+        // (`add_amplitudes`): every Laurent coefficient lifted, the first
+        // `width` kept.
+        let mut vectors: Vec<AmplitudeVector<A::N>> = vec![Vec::new(); layout.keys.len()];
+        for &(o, r, at) in &layout.bare {
+            let mut vector = Vec::with_capacity(size);
+            for t in 0..size {
+                let slot = &amplitudes[o * columns + r * size + t];
+                let lifted = slot
+                    .iter()
+                    .map(|z| arith.complex(z, bits))
+                    .collect::<RusticolResult<Vec<_>>>()?;
+                vector.push((0..width).map(|k| cadd(arith, &zero, &lifted[k])).collect());
+            }
+            vectors[at] = vector;
+        }
+        // `native_kets`, then added to the bare vectors (or to zero).
+        if let Some(values) = kets {
+            let components = self.record.ket_map.len();
+            if values.len() != rows.len() * components {
+                return Err(invalid("the counterterm kets differ from the ket map"));
+            }
+            let mut ket_cells: Vec<AmplitudeVector<A::N>> = (0..layout.kets.len())
+                .map(|_| vec![vec![zero.clone(); width]; size])
+                .collect();
+            let mut powers: Vec<Option<A::N>> = vec![None; components];
+            for &(r, j, ket) in &layout.entries {
+                let (t, k, _, nc) = &self.record.ket_map[j];
+                let value = arith.complex(&values[r * components + j], bits)?;
+                let power = powers[j].get_or_insert_with(|| arith.three_power(*nc));
+                let scaled = arith.times_real(&value, power);
+                let cell = &mut ket_cells[ket][*t][*k];
+                *cell = cadd(arith, cell, &scaled);
+            }
+            for (ket, &at) in ket_cells.iter().zip(&layout.kets) {
+                let cells = &mut vectors[at];
+                if cells.len() != size {
+                    *cells = vec![vec![zero.clone(); width]; size];
+                }
+                for t in 0..size {
+                    for k in 0..width {
+                        cells[t][k] = cadd(arith, &cells[t][k], &ket[t][k]);
+                    }
+                }
+            }
+        } else if !self.record.counterterms.is_empty() {
+            // Never a silent loss of the R2/UV part (`induced.assemble`).
+            return Err(invalid(
+                "a loop-induced native point needs the executor's counterterm \
+                 kets (native trees with counterterms)",
+            ));
+        }
+        Ok(Vectors {
+            keys: layout.keys.clone(),
+            index: layout.index.clone(),
+            vectors,
+        })
+    }
+
+    /// The key layout of [`Self::vectors_point`] for the `kept` rows, the
+    /// width and whether counterterm kets are given: bare keys per (plan
+    /// order, kept row), then each new counterterm key in (row, ket-map
+    /// entry) order, as `add_amplitudes` inserts them.
+    fn layout(&self, kept: Option<&[bool]>, width: usize, kets: bool) -> Arc<Layout> {
+        let key: LayoutKey = (kept.map(<[bool]>::to_vec), width, kets);
+        let mut layouts = self
+            .layouts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(found) = layouts.get(&key) {
+            return found.clone();
+        }
+        let keeps = |r: usize| kept.is_none_or(|kept| kept[r]);
+        let mut keys: Vec<(Orders, Row)> = Vec::new();
+        let mut index: KeyIndex = BTreeMap::new();
+        let mut add = |order: &Orders, row: &Row| -> usize {
+            let rows = index.entry(order.clone()).or_default();
+            if let Some(&at) = rows.get(row) {
+                return at;
+            }
+            rows.insert(row.clone(), keys.len());
+            keys.push((order.clone(), row.clone()));
+            keys.len() - 1
+        };
+        let mut bare = Vec::new();
+        for (o, order) in self.plan_orders.iter().enumerate() {
+            for (r, row) in self.rows.iter().enumerate().filter(|&(r, _)| keeps(r)) {
+                bare.push((o, r, add(order, row)));
+            }
+        }
+        let (mut ket_vectors, mut entries) = (Vec::new(), Vec::new());
+        if kets {
+            let mut ket_index: BTreeMap<(&Orders, &Row), usize> = BTreeMap::new();
+            for (r, row) in self.rows.iter().enumerate().filter(|&(r, _)| keeps(r)) {
+                for (j, (_, k, order, _)) in self.record.ket_map.iter().enumerate() {
+                    if *k >= width {
+                        continue;
+                    }
+                    let ket = *ket_index.entry((order, row)).or_insert_with(|| {
+                        ket_vectors.push(add(order, row));
+                        ket_vectors.len() - 1
+                    });
+                    entries.push((r, j, ket));
+                }
+            }
+        }
+        let layout = Arc::new(Layout {
+            keys: Arc::new(keys),
+            index: Arc::new(index),
+            bare,
+            kets: ket_vectors,
+            entries,
+        });
+        layouts.insert(key, layout.clone());
+        layout
     }
 
     /// The sectors' loop orders, sorted (the squaring's slots).
@@ -384,7 +540,7 @@ impl Induced {
         rusticol_core::loop_v2::trees::TreeRuntime<T>: Send,
     {
         let size = self.record.size;
-        let rows = self.plan_rows();
+        let rows = &self.rows;
         let zero = C::new(arith.zero(), arith.zero());
         let columns = rows.len() * size;
         // `read_native`'s bare vectors per (plan order, row): every slot's
@@ -478,11 +634,11 @@ impl Induced {
         width: usize,
         average: i64,
     ) -> RusticolResult<Vec<Vec<A::N>>> {
-        let dense: Vec<Option<AmplitudeVector<A::N>>> = self
+        let dense: Vec<Option<&AmplitudeVector<A::N>>> = self
             .slots
             .iter()
             .flat_map(|order| rows.iter().map(move |row| (order, row)))
-            .map(|(order, row)| vectors.get(&(order.clone(), row.clone())).cloned())
+            .map(|(order, row)| vectors.get_parts(order, row))
             .collect();
         arith.square(
             &dense,
@@ -526,29 +682,49 @@ pub type Exact = (Rational, Rational);
 
 /// Amplitude vectors per (loop order, row) in insertion order, as the
 /// Python API's dicts (`amplitude_vectors`): iteration in insertion order,
-/// lookup by key.
+/// lookup by key (by reference, [`Self::get_parts`]). The keys of the
+/// vectors of one call's points are shared ([`Induced::vectors_point`]).
 #[derive(Clone, Debug)]
 pub struct Vectors<N> {
-    keys: Vec<(Orders, Row)>,
-    values: BTreeMap<(Orders, Row), AmplitudeVector<N>>,
+    keys: Arc<Vec<(Orders, Row)>>,
+    index: Arc<KeyIndex>,
+    vectors: Vec<AmplitudeVector<N>>,
 }
 
 impl<N> Default for Vectors<N> {
     fn default() -> Self {
         Self {
-            keys: Vec::new(),
-            values: BTreeMap::new(),
+            keys: Arc::new(Vec::new()),
+            index: Arc::new(BTreeMap::new()),
+            vectors: Vec::new(),
         }
     }
 }
 
 impl<N> Vectors<N> {
+    /// The position of `(order, row)`.
+    fn position(&self, order: &Orders, row: &Row) -> Option<usize> {
+        self.index.get(order).and_then(|rows| rows.get(row)).copied()
+    }
+    /// Append a new key.
+    fn push(&mut self, key: (Orders, Row), vector: AmplitudeVector<N>) -> usize {
+        let at = self.vectors.len();
+        Arc::make_mut(&mut self.index)
+            .entry(key.0.clone())
+            .or_default()
+            .insert(key.1.clone(), at);
+        Arc::make_mut(&mut self.keys).push(key);
+        self.vectors.push(vector);
+        at
+    }
     /// `out[key] = vector` (a new key appends, an old one keeps its place).
     pub fn insert(&mut self, key: (Orders, Row), vector: AmplitudeVector<N>) {
-        if !self.values.contains_key(&key) {
-            self.keys.push(key.clone());
+        match self.position(&key.0, &key.1) {
+            Some(at) => self.vectors[at] = vector,
+            None => {
+                self.push(key, vector);
+            }
         }
-        self.values.insert(key, vector);
     }
     /// The vector of `key`, made by `make` when absent (`out.get(key)` or
     /// `out[key] = make()`).
@@ -557,23 +733,183 @@ impl<N> Vectors<N> {
         key: (Orders, Row),
         make: impl FnOnce() -> AmplitudeVector<N>,
     ) -> &mut AmplitudeVector<N> {
-        if !self.values.contains_key(&key) {
-            self.keys.push(key.clone());
-            self.values.insert(key.clone(), make());
-        }
-        self.values.get_mut(&key).expect("an entry")
+        let at = match self.position(&key.0, &key.1) {
+            Some(at) => at,
+            None => self.push(key, make()),
+        };
+        &mut self.vectors[at]
     }
     pub fn get(&self, key: &(Orders, Row)) -> Option<&AmplitudeVector<N>> {
-        self.values.get(key)
+        self.get_parts(&key.0, &key.1)
+    }
+    /// The vector of `(order, row)`.
+    pub fn get_parts(&self, order: &Orders, row: &Row) -> Option<&AmplitudeVector<N>> {
+        self.position(order, row).map(|at| &self.vectors[at])
     }
     /// (key, vector) in insertion order.
     pub fn iter(&self) -> impl Iterator<Item = (&(Orders, Row), &AmplitudeVector<N>)> {
-        self.keys.iter().map(|key| (key, &self.values[key]))
+        self.keys.iter().zip(&self.vectors)
     }
     pub fn len(&self) -> usize {
         self.keys.len()
     }
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::v2_decimal::DecimalArith;
+
+    fn orders(parts: &[(&str, i64)]) -> Orders {
+        parts.iter().map(|&(n, p)| (n.to_string(), p)).collect()
+    }
+
+    /// Three basis elements, three rows, two plan orders and a
+    /// counterterm-only order.
+    fn induced() -> Induced {
+        let (a, b, ct) = (
+            orders(&[("QCD", 2)]),
+            orders(&[("QCD", 2), ("QED", 1)]),
+            orders(&[("QED", 2)]),
+        );
+        let one = || ("1".to_string(), "0".to_string());
+        let record = AmplitudeRecord {
+            size: 3,
+            metric: (0..3).map(|_| (0..3).map(|_| one()).collect()).collect(),
+            counterterms: vec![0, 1],
+            ket_map: vec![
+                (0, 0, a.clone(), 0),
+                (1, 1, ct.clone(), -1),
+                (2, 0, a.clone(), 1),
+                (0, 2, ct.clone(), 0),
+                (1, 1, ct.clone(), 2),
+            ],
+            rows: vec![vec![1, -1], vec![1, 1], vec![-1, 1]],
+            colour_zero_orders: Vec::new(),
+            colour_zero: false,
+            correlators: None,
+            fold_zero: None,
+        };
+        let sectors = [(a.clone(), vec![(a.clone(), a.clone())])];
+        Induced::new(record, vec![a, b], &sectors, 3).unwrap()
+    }
+
+    fn sample(seed: &mut u64) -> f64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let r = *seed >> 11;
+        match r % 7 {
+            0 => 0.0,
+            1 => -0.0,
+            _ => ((r >> 4) % 100_000) as f64 / 97.0 - 400.0,
+        }
+    }
+
+    /// The point's vectors formed straight into their cells are the
+    /// Python dicts `vector_parts` forms (keys in insertion order, values
+    /// bit for bit in binary64 and digit for digit in `Decimal`), for every
+    /// row selection, width and with and without counterterm kets; the
+    /// refusals are the same.
+    #[test]
+    fn the_flat_vectors_are_the_python_dicts() {
+        let induced = induced();
+        let mut seed = 1;
+        let amplitudes: Vec<Vec<Complex<f64>>> = (0..2 * 3 * 3)
+            .map(|_| {
+                (0..3)
+                    .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+                    .collect()
+            })
+            .collect();
+        let kets: Vec<Complex<f64>> = (0..3 * 5)
+            .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+            .collect();
+        let selection = [true, false, true];
+        for kept in [None, Some(&selection[..])] {
+            for width in [1, 2, 3] {
+                let fast = induced
+                    .vectors_point(&Binary64, &amplitudes, Some(&kets), width, 53, kept)
+                    .unwrap();
+                let slow = induced
+                    .vector_parts(&Binary64, &amplitudes, Some(&kets), width, 53, kept)
+                    .unwrap()
+                    .total;
+                let bits = |v: &Vectors<f64>| -> Vec<_> {
+                    v.iter()
+                        .map(|(key, vector)| {
+                            let cells: Vec<_> = vector
+                                .iter()
+                                .flatten()
+                                .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+                                .collect();
+                            (key.clone(), cells)
+                        })
+                        .collect()
+                };
+                assert_eq!(bits(&fast), bits(&slow), "{kept:?} width {width}");
+                assert!(fast.len() >= 2 * kept.map_or(3, |_| 2) + usize::from(width > 1));
+                for (key, vector) in slow.iter() {
+                    assert_eq!(format!("{:?}", fast.get(key)), format!("{:?}", Some(vector)));
+                }
+                let arith = DecimalArith::new(32);
+                let fast = induced
+                    .vectors_point(&arith, &amplitudes, Some(&kets), width, 53, kept)
+                    .unwrap();
+                let slow = induced
+                    .vector_parts(&arith, &amplitudes, Some(&kets), width, 53, kept)
+                    .unwrap()
+                    .total;
+                assert_eq!(format!("{:?}", fast.iter().collect::<Vec<_>>()),
+                    format!("{:?}", slow.iter().collect::<Vec<_>>()));
+            }
+        }
+        // Without counterterm kets a process with counterterms is refused,
+        // and kets of the wrong size are refused.
+        let refusal = |r: RusticolResult<Vectors<f64>>| r.err().map(|e| e.message().to_string());
+        assert_eq!(
+            refusal(induced.vectors_point(&Binary64, &amplitudes, None, 3, 53, None)),
+            refusal(
+                induced
+                    .vector_parts(&Binary64, &amplitudes, None, 3, 53, None)
+                    .map(|p| p.total)
+            )
+        );
+        assert!(induced.vectors_point(&Binary64, &amplitudes, None, 3, 53, None).is_err());
+        assert!(
+            induced
+                .vectors_point(&Binary64, &amplitudes, Some(&kets[1..]), 3, 53, None)
+                .is_err()
+        );
+        // The square of the borrowed vectors is the square of clones.
+        let vectors = induced
+            .vectors_point(&Binary64, &amplitudes, Some(&kets), 3, 53, None)
+            .unwrap();
+        let gram = induced.carrier(&Binary64, induced.metric()).unwrap();
+        let rows = induced.plan_rows();
+        let squared = induced
+            .square_vectors(&Binary64, &vectors, &rows, &gram, 3, 4)
+            .unwrap();
+        let dense: Vec<Option<AmplitudeVector<f64>>> = induced
+            .slots()
+            .iter()
+            .flat_map(|order| rows.iter().map(move |row| (order, row)))
+            .map(|(order, row)| vectors.get(&(order.clone(), row.clone())).cloned())
+            .collect();
+        let python = square_amplitudes_python(
+            &Binary64,
+            &dense,
+            rows.len(),
+            3,
+            3,
+            &gram,
+            induced.pairs(),
+            4,
+        );
+        let bits = |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
+        assert_eq!(bits(&squared), bits(&python));
     }
 }

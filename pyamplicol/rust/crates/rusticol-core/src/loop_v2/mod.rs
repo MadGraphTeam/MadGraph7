@@ -18,6 +18,7 @@
 
 pub mod bounds;
 pub mod closure;
+pub mod contract;
 pub mod dag;
 pub mod dipole_correlations;
 pub mod dipole_orbits;

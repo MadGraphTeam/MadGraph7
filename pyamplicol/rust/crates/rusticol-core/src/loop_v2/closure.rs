@@ -336,7 +336,8 @@ crate::loop_v2::kernels::dispatched_avx2! {
     /// The closure of one traced object row of a dressed-row plan into the
     /// observable columns `(o, w)` of its Born row with a non-zero key
     /// weight: `acc[o][m] += u[w] τ[m]` ([`trace_rows_into`]), column `o`
-    /// stored at `slots[o]` (empty: at `o`); `term` is one lane vector of
+    /// stored at `slots[o]` (empty: at `o`; `u32::MAX`: not closed, an
+    /// evaluation's dependent column); `term` is one lane vector of
     /// scratch. Runs in the kernels' vector width up to AVX2 (lit-dress
     /// lever C1, `dispatched_avx2`). The columns of an exactly-zero weight
     /// are skipped: on
@@ -375,7 +376,13 @@ fn close_row_body<T: Carrier, const L: usize>(
             o
         } else {
             slots[o as usize]
-        } as usize;
+        };
+        // A column formed after the reduction (an evaluation's dependent
+        // column, `plan::Dependents`) is not closed into.
+        if slot == u32::MAX {
+            continue;
+        }
+        let slot = slot as usize;
         let target = &mut accumulator[slot * n_family * v..][..n_family * v];
         for (t, c) in target.chunks_exact_mut(v).zip(trace.chunks_exact(v)) {
             let (c_re, c_im) = c.split_at(L);

@@ -1233,6 +1233,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1307,6 +1308,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1357,6 +1359,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(

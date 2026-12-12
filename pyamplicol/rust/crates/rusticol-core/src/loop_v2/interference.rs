@@ -1668,37 +1668,259 @@ pub fn square_amplitudes<T: Real>(
     sectors: &[Vec<(usize, usize)>],
     average: &T,
 ) -> RusticolResult<Vec<Vec<T>>> {
-    if metric.len() != basis * basis {
+    check_square(
+        amplitudes.len(),
+        amplitudes.iter().all(|cell| cell.len() == width),
+        orders,
+        rows,
+        basis,
+        metric.len(),
+        sectors,
+    )?;
+    let cells: Vec<&[Complex<T>]> = amplitudes.iter().map(Vec::as_slice).collect();
+    Ok(square_cells(&cells, rows, basis, width, metric, sectors, average))
+}
+
+/// [`square_amplitudes`] in binary64 on flat cells (`values[cell * width +
+/// k]`, cells in `square_amplitudes`'s order), bitwise the same totals.
+/// With an exactly real, finite metric and finite amplitudes (the
+/// loop-induced colour metric at N_c = 3), each `G b` is formed once per
+/// (pair, row, coefficient) in real arithmetic, `Σ_u G_{tu} Re b_u` and
+/// `Σ_u G_{tu} Im b_u` in the same order (vectorised across `t`, no fused
+/// multiply-add): the complex products' parts differ from the real ones
+/// at most by the sign of a zero, which a sum started at `+0` never keeps.
+/// Rows are squared in parallel when the work outweighs a task, their
+/// totals added in row order.
+#[allow(clippy::too_many_arguments)]
+pub fn square_amplitudes_flat(
+    values: &[Complex<f64>],
+    orders: usize,
+    rows: usize,
+    basis: usize,
+    width: usize,
+    metric: &[Complex<f64>],
+    sectors: &[Vec<(usize, usize)>],
+    average: &f64,
+) -> RusticolResult<Vec<Vec<f64>>> {
+    check_square(
+        if width == 0 {
+            if values.is_empty() { orders * rows * basis } else { usize::MAX }
+        } else if values.len() % width == 0 {
+            values.len() / width
+        } else {
+            usize::MAX
+        },
+        true,
+        orders,
+        rows,
+        basis,
+        metric.len(),
+        sectors,
+    )?;
+    let cells: Vec<&[Complex<f64>]> = if width == 0 {
+        vec![&[][..]; orders * rows * basis]
+    } else {
+        values.chunks_exact(width).collect()
+    };
+    let real = metric.iter().all(|g| g.im == 0.0 && g.re.is_finite())
+        && values.iter().all(|z| z.re.is_finite() && z.im.is_finite());
+    if !real || basis == 0 {
+        return Ok(square_cells(&cells, rows, basis, width, metric, sectors, average));
+    }
+    // G transposed (`gt[u * basis + t] = G_{tu}`): a row of it scales one
+    // `b_u` into every `t`.
+    let mut gt = vec![0.0; basis * basis];
+    for t in 0..basis {
+        for u in 0..basis {
+            gt[u * basis + t] = metric[t * basis + u].re;
+        }
+    }
+    // Per (pair, row) its `width` totals `Re Σ_{i+j=k} Σ_t conj(a_{t,i})
+    // (G b)_{t,j}`.
+    let pair_row = |left: usize, right: usize, h: usize| -> Vec<f64> {
+        let a = &cells[(left * rows + h) * basis..][..basis];
+        let b = &cells[(right * rows + h) * basis..][..basis];
+        let mut re = vec![0.0; width * basis];
+        let mut im = vec![0.0; width * basis];
+        metric_times(&gt, b, basis, width, &mut re, &mut im);
+        (0..width)
+            .map(|k| {
+                let mut total = Complex::new(0.0, 0.0);
+                for i in 0..=k {
+                    let j = k - i;
+                    for (t, left) in a.iter().enumerate() {
+                        let inner = Complex::new(re[j * basis + t], im[j * basis + t]);
+                        total += left[i].conj() * &inner;
+                    }
+                }
+                total.re
+            })
+            .collect()
+    };
+    let parallel = rows > 1
+        && rayon::current_num_threads() > 1
+        && rows * basis * basis * width >= SQUARE_WORK_PER_TASK;
+    let mut out = Vec::with_capacity(sectors.len());
+    for pairs in sectors {
+        let mut totals = vec![0.0; width];
+        for &(left, right) in pairs {
+            let weight = if left == right { 1.0 } else { 2.0 };
+            let per_row: Vec<Vec<f64>> = if parallel {
+                (0..rows)
+                    .into_par_iter()
+                    .map(|h| pair_row(left, right, h))
+                    .collect()
+            } else {
+                (0..rows).map(|h| pair_row(left, right, h)).collect()
+            };
+            for row in per_row {
+                for (slot, total) in totals.iter_mut().zip(row) {
+                    *slot += weight * total;
+                }
+            }
+        }
+        out.push(totals.into_iter().map(|x| x / average).collect());
+    }
+    Ok(out)
+}
+
+/// Multiply-adds (`rows × basis² × width`) of one sector pair from which a
+/// square runs its rows in parallel.
+const SQUARE_WORK_PER_TASK: usize = 1 << 16;
+
+/// `(G b)_{t,j}` for every `t` and Laurent coefficient `j` of one row's
+/// amplitude vector `b` (`re[j * basis + t]`, `im[...]`): `Σ_u G_{tu} b_u`
+/// in `u` order from `+0`, on the widest vector width the CPU reports.
+fn metric_times(
+    gt: &[f64],
+    b: &[&[Complex<f64>]],
+    basis: usize,
+    width: usize,
+    re: &mut [f64],
+    im: &mut [f64],
+) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx512f")]
+        fn avx512(
+            gt: &[f64],
+            b: &[&[Complex<f64>]],
+            basis: usize,
+            width: usize,
+            re: &mut [f64],
+            im: &mut [f64],
+        ) {
+            metric_times_body(gt, b, basis, width, re, im)
+        }
+        #[target_feature(enable = "avx2")]
+        fn avx2(
+            gt: &[f64],
+            b: &[&[Complex<f64>]],
+            basis: usize,
+            width: usize,
+            re: &mut [f64],
+            im: &mut [f64],
+        ) {
+            metric_times_body(gt, b, basis, width, re, im)
+        }
+        if std::arch::is_x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU reports AVX-512F.
+            return unsafe { avx512(gt, b, basis, width, re, im) };
+        }
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: the CPU reports AVX2.
+            return unsafe { avx2(gt, b, basis, width, re, im) };
+        }
+    }
+    metric_times_body(gt, b, basis, width, re, im)
+}
+
+#[inline(always)]
+fn metric_times_body(
+    gt: &[f64],
+    b: &[&[Complex<f64>]],
+    basis: usize,
+    width: usize,
+    re: &mut [f64],
+    im: &mut [f64],
+) {
+    for j in 0..width {
+        let re = &mut re[j * basis..][..basis];
+        let im = &mut im[j * basis..][..basis];
+        re.fill(0.0);
+        im.fill(0.0);
+        for (u, cell) in b.iter().enumerate() {
+            let (x, y) = (cell[j].re, cell[j].im);
+            let g = &gt[u * basis..][..basis];
+            for ((r, i), g) in re.iter_mut().zip(im.iter_mut()).zip(g) {
+                *r += g * x;
+                *i += g * y;
+            }
+        }
+    }
+}
+
+/// The shape checks of a square (`cells` amplitude cells, `widths`: every
+/// cell holds `width` coefficients).
+fn check_square(
+    cells: usize,
+    widths: bool,
+    orders: usize,
+    rows: usize,
+    basis: usize,
+    metric: usize,
+    sectors: &[Vec<(usize, usize)>],
+) -> RusticolResult<()> {
+    if metric != basis * basis {
         return Err(invalid("the amplitude metric is basis x basis"));
     }
-    if amplitudes.len() != orders * rows * basis
-        || amplitudes.iter().any(|cell| cell.len() != width)
-    {
+    if cells != orders * rows * basis || !widths {
         return Err(invalid("amplitudes per (loop order, row, basis element)"));
     }
     if sectors.iter().flatten().any(|&(l, r)| l > r || r >= orders) {
         return Err(invalid("a sector pair outside the amplitude's loop orders"));
     }
+    Ok(())
+}
+
+/// The canonical square of checked cells in the carrier's complex
+/// arithmetic: each `G b` formed once per (pair, row, coefficient) (the
+/// same sums the convolution reads for every `(k, i)`).
+fn square_cells<T: Real>(
+    cells: &[&[Complex<T>]],
+    rows: usize,
+    basis: usize,
+    width: usize,
+    metric: &[Complex<T>],
+    sectors: &[Vec<(usize, usize)>],
+    average: &T,
+) -> Vec<Vec<T>> {
     let zero = average.zero();
     let complex_zero = Complex::new(zero.clone(), zero.clone());
     let mut out = Vec::with_capacity(sectors.len());
+    let mut gb = vec![complex_zero.clone(); basis * width];
     for pairs in sectors {
         let mut totals = vec![zero.clone(); width];
         for &(left, right) in pairs {
             let weight = zero.from_usize(if left == right { 1 } else { 2 });
             for h in 0..rows {
-                let a = &amplitudes[(left * rows + h) * basis..][..basis];
-                let b = &amplitudes[(right * rows + h) * basis..][..basis];
+                let a = &cells[(left * rows + h) * basis..][..basis];
+                let b = &cells[(right * rows + h) * basis..][..basis];
+                for t in 0..basis {
+                    for j in 0..width {
+                        let mut inner = complex_zero.clone();
+                        for (u, right_cell) in b.iter().enumerate() {
+                            inner += metric[t * basis + u].clone() * &right_cell[j];
+                        }
+                        gb[t * width + j] = inner;
+                    }
+                }
                 for (k, slot) in totals.iter_mut().enumerate() {
                     let mut total = complex_zero.clone();
                     for i in 0..=k {
                         let j = k - i;
                         for (t, left_cell) in a.iter().enumerate() {
-                            let mut inner = complex_zero.clone();
-                            for (u, right_cell) in b.iter().enumerate() {
-                                inner += metric[t * basis + u].clone() * &right_cell[j];
-                            }
-                            total += left_cell[i].conj() * &inner;
+                            total += left_cell[i].conj() * &gb[t * width + j];
                         }
                     }
                     *slot += weight.clone() * &total.re;
@@ -1707,7 +1929,7 @@ pub fn square_amplitudes<T: Real>(
         }
         out.push(totals.into_iter().map(|x| x / average).collect());
     }
-    Ok(out)
+    out
 }
 
 #[cfg(test)]
@@ -1742,6 +1964,110 @@ mod tests {
         // An empty basis (an exact colour zero) squares to 0.
         let empty = square_amplitudes::<f64>(&[], 1, 4, 0, 3, &[], &[vec![(0, 0)]], &4.0).unwrap();
         assert_eq!(empty, vec![vec![0.0; 3]]);
+    }
+
+    /// The square as it was first written (every `G b` formed again for
+    /// each `(k, i)`): the reference of the cached and real-metric squares.
+    #[allow(clippy::too_many_arguments)]
+    fn square_reference(
+        amplitudes: &[Vec<Complex<f64>>],
+        rows: usize,
+        basis: usize,
+        width: usize,
+        metric: &[Complex<f64>],
+        sectors: &[Vec<(usize, usize)>],
+        average: f64,
+    ) -> Vec<Vec<f64>> {
+        let zero = Complex::new(0.0, 0.0);
+        let mut out = Vec::new();
+        for pairs in sectors {
+            let mut totals = vec![0.0; width];
+            for &(left, right) in pairs {
+                let weight = if left == right { 1.0 } else { 2.0 };
+                for h in 0..rows {
+                    let a = &amplitudes[(left * rows + h) * basis..][..basis];
+                    let b = &amplitudes[(right * rows + h) * basis..][..basis];
+                    for (k, slot) in totals.iter_mut().enumerate() {
+                        let mut total = zero;
+                        for i in 0..=k {
+                            let j = k - i;
+                            for (t, left_cell) in a.iter().enumerate() {
+                                let mut inner = zero;
+                                for (u, right_cell) in b.iter().enumerate() {
+                                    inner += metric[t * basis + u] * &right_cell[j];
+                                }
+                                total += left_cell[i].conj() * &inner;
+                            }
+                        }
+                        *slot += weight * total.re;
+                    }
+                }
+            }
+            out.push(totals.into_iter().map(|x| x / average).collect());
+        }
+        out
+    }
+
+    /// The cached complex square and the binary64 flat square (real
+    /// metric, vectorised `G b`, rows in parallel) are bitwise the
+    /// reference: a real and a complex metric, signed zeros, a non-finite
+    /// amplitude (the flat square falls back to the complex arithmetic),
+    /// two loop orders with a cross pair, on one and four threads.
+    #[test]
+    fn the_fast_squares_are_bitwise_the_reference() {
+        let mut state = 17u64;
+        let mut random = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let r = state >> 11;
+            match r % 11 {
+                0 => 0.0,
+                1 => -0.0,
+                _ => ((r >> 4) % 1_000_000) as f64 / 7919.0 - 60.0,
+            }
+        };
+        let sectors = vec![vec![(0, 0), (0, 1), (1, 1)], vec![(1, 1)]];
+        for (rows, basis, width) in [(1, 2, 3), (4, 6, 3), (64, 24, 3), (7, 5, 1)] {
+            let cells: Vec<Vec<Complex<f64>>> = (0..2 * rows * basis)
+                .map(|_| (0..width).map(|_| Complex::new(random(), random())).collect())
+                .collect();
+            let mut real = vec![Complex::new(0.0, 0.0); basis * basis];
+            for t in 0..basis {
+                for u in t..basis {
+                    let g = random();
+                    real[t * basis + u] = Complex::new(g, if (t + u) % 3 == 0 { -0.0 } else { 0.0 });
+                    real[u * basis + t] = Complex::new(g, 0.0);
+                }
+            }
+            let complex: Vec<_> = real
+                .iter()
+                .enumerate()
+                .map(|(i, g)| Complex::new(g.re, if i % 4 == 1 { random() } else { 0.0 }))
+                .collect();
+            let mut infinite = cells.clone();
+            infinite[basis.min(1)][0].im = f64::INFINITY;
+            let bits = |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
+            for (cells, metric) in [(&cells, &real), (&cells, &complex), (&infinite, &real)] {
+                let expected = square_reference(cells, rows, basis, width, metric, &sectors, 4.0);
+                let cached =
+                    square_amplitudes(cells, 2, rows, basis, width, metric, &sectors, &4.0).unwrap();
+                assert_eq!(bits(&cached), bits(&expected));
+                let flat: Vec<Complex<f64>> = cells.iter().flatten().copied().collect();
+                for threads in [1, 4] {
+                    let pool = rayon::ThreadPoolBuilder::new()
+                        .num_threads(threads)
+                        .build()
+                        .unwrap();
+                    let got = pool.install(|| {
+                        square_amplitudes_flat(&flat, 2, rows, basis, width, metric, &sectors, &4.0)
+                            .unwrap()
+                    });
+                    assert_eq!(bits(&got), bits(&expected), "{rows} rows, {threads} threads");
+                }
+            }
+        }
+        assert!(square_amplitudes_flat(&[Complex::new(1.0, 0.0)], 1, 1, 1, 2, &[Complex::new(1.0, 0.0)], &[vec![(0, 0)]], &1.0).is_err());
     }
 
     fn r(n: i64) -> Rational {

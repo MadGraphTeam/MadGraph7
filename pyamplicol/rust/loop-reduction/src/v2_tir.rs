@@ -246,6 +246,7 @@ use rusticol_core::loop_v2::retest::ReductionCheck;
 use rusticol_core::{RusticolError, RusticolResult};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
+use std::sync::Arc;
 use symbolica::domains::float::{DoubleFloat, Float};
 use symbolica::evaluate::EvaluationDomain;
 
@@ -568,9 +569,9 @@ pub struct Workspaces {
 /// on first use) and the permutation `position[k]` of NinjaRS monomial `k`
 /// in the plan's basis.
 struct Bin {
-    plan: DirectReductionPlan,
+    plan: Arc<DirectReductionPlan>,
     workspaces: Workspaces,
-    position: Vec<usize>,
+    position: Arc<[usize]>,
 }
 
 impl Bin {
@@ -603,9 +604,9 @@ impl Bin {
             )));
         }
         Ok(Self {
-            plan,
+            plan: Arc::new(plan),
             workspaces: Workspaces::default(),
-            position,
+            position: position.into(),
         })
     }
 
@@ -951,7 +952,7 @@ type Engine = BTreeMap<(usize, usize), Bin>;
 
 /// The plans of a call and their layout permutations, by (propagators,
 /// rank): what a parallel slice's engine builds its workspaces from.
-type Plans = BTreeMap<(usize, usize), (DirectReductionPlan, Vec<usize>)>;
+type Plans = BTreeMap<(usize, usize), (Arc<DirectReductionPlan>, Arc<[usize]>)>;
 
 /// The TIR backend (module docs).
 pub struct TirReductionBackend {
@@ -1189,13 +1190,18 @@ impl Worker<'_> {
         // Per (propagators, rank) the rows' indices and TIRust inputs.
         let mut bins: BTreeMap<(usize, usize), RowInputs<T>> = BTreeMap::new();
         let (mut shifts, mut masses, mut invariants) = (Vec::new(), Vec::new(), Vec::new());
+        // The frame's map per propagator count, made once per call.
+        let mut maps: Vec<Option<FrameMap<T>>> = Vec::new();
         for (index, row) in rows.iter().enumerate() {
             let g = &groups[row.group];
             let n = g.propagators;
             let lane = row.start;
             // The frame at the call's working precision (`prototype`), not a
             // lane's: a rescaled frame's factor and undo (`FrameMap::new`).
-            let map = FrameMap::new(frame, n, prototype);
+            if maps.len() <= n {
+                maps.resize_with(n + 1, || None);
+            }
+            let map = maps[n].get_or_insert_with(|| FrameMap::new(frame, n, prototype));
             shifts.clear();
             masses.clear();
             invariants.clear();
@@ -1807,7 +1813,7 @@ impl TirReductionBackend {
             let bin = self.bin(n, rank)?;
             admitted(&bin.plan, prototype)?;
             costs.insert((n, rank), bin.plan.instruction_counts().1 + 1);
-            plans.insert((n, rank), (bin.plan.clone(), bin.position.clone()));
+            plans.insert((n, rank), (Arc::clone(&bin.plan), Arc::clone(&bin.position)));
         }
         // Contiguous slices of about equal TIRust cost, the most expensive
         // first. A row's cost varies by a large factor between plans (a
@@ -2134,6 +2140,9 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
     let tolerance = carrier_gate(options.acceptance, prototype.get_precision());
     let width = poles.width();
     let mut shifted = Vec::new();
+    // The frames' maps per propagator count, made once per call.
+    let mut check_maps: Vec<Option<FrameMap<T>>> = Vec::new();
+    let mut acceptance_maps: Vec<Option<FrameMap<T>>> = Vec::new();
     for (r, row) in rows.iter().enumerate() {
         let g = &groups[row.group];
         let declared = ncoeff(g.rank);
@@ -2143,9 +2152,11 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
             counters.shared += 1;
         }
         let first = &direct[r];
-        let frame_map =
-            |frame: ReductionFrame| FrameMap::<T>::new(Some(frame), g.propagators, &prototype);
-        let check_map = checked.as_ref().zip(check_frame).map(|(_, f)| frame_map(f));
+        let n = g.propagators;
+        let check_map = match (&checked, check_frame) {
+            (Some(_), Some(f)) => Some(frame_map_of(&mut check_maps, n, f, &prototype)),
+            _ => None,
+        };
         // A method-choice row's acceptance moments taken back to the
         // direct frame once per row (`FrameMap::moments`, the transpose
         // of the lanes' re-expansion, with the frame's undo): each lane
@@ -2155,8 +2166,8 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
                 .moments
                 .as_ref()
                 .map(|m| {
-                    let mut moments =
-                        frame_map(acceptance).moments(&m.values, row.rank, &other.origin);
+                    let map = frame_map_of(&mut acceptance_maps, n, acceptance, &prototype);
+                    let mut moments = map.moments(&m.values, row.rank, &other.origin);
                     if let Some(factor) = &other.undo {
                         for slot in &mut moments {
                             for v in slot.iter_mut() {
@@ -2180,39 +2191,87 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
             ),
             _ => None,
         };
-        for lane in row.start..row.end {
-            let c = &g.coefficients[lane * declared..lane * declared + monomials];
-            // A checked method-choice lane's every slot (its acceptance
-            // compares them all; its value is their first `width`, the
-            // same sums: `contract` forms each slot on its own); any other
-            // lane's `width` slots, also every lane of the unchecked mode.
-            let full = match &first.moments {
-                Ok(m) if verify && m.choice => Some(contract(&m.values, c, SLOTS)),
-                _ => None,
-            };
-            let value = first.moments.as_ref().map(|m| match &full {
-                Some(full) => full[..width].to_vec(),
-                None => contract(&m.values, c, width),
-            });
-            let mut in_frame = |other: &FrameRow<T>,
-                                map: &FrameMap<T>,
-                                width: usize|
-             -> Result<Vec<Complex<T>>, String> {
+        let lanes = row.end - row.start;
+        let coefficients = &g.coefficients[row.start * declared..];
+        // The row's lanes contracted together with its direct moments
+        // (`contract_lanes`, each lane's sums `contract`'s): a checked
+        // method-choice lane's every slot (its acceptance compares them
+        // all; its value is their first `width`, the same sums: each slot
+        // is formed on its own); any other lane's `width` slots, also every
+        // lane of the unchecked mode.
+        let choice = matches!(&first.moments, Ok(m) if verify && m.choice);
+        let mut contracted = first.moments.as_ref().map(|m| {
+            let slots = if choice { SLOTS } else { width };
+            let values = &m.values[..monomials.min(m.values.len())];
+            contract_lanes(values, coefficients, declared, lanes, slots).into_iter()
+        });
+        // The row's lanes in the check frame: their coefficients re-expanded
+        // in it (one buffer for the row), contracted together with the
+        // check row's moments and taken back by the frame's undo.
+        let mut again_values = checked
+            .as_ref()
+            .zip(check_map)
+            .map(|(checked, map)| -> Result<_, String> {
+                let other = &checked[r];
                 let moments = other.moments.as_ref().map_err(Clone::clone)?;
                 shifted.clear();
-                map.coefficients(c, row.rank, &other.origin, &mut shifted);
-                let mut value = contract(&moments.values, &shifted, width);
+                let mut stride = None;
+                let mut regular = true;
+                for lane in 0..lanes {
+                    let start = shifted.len();
+                    let c = &coefficients[lane * declared..lane * declared + monomials];
+                    map.coefficients(c, row.rank, &other.origin, &mut shifted);
+                    let len = shifted.len() - start;
+                    regular &= *stride.get_or_insert(len) == len;
+                }
+                let values = if regular {
+                    let stride = stride.unwrap_or(0);
+                    let m = &moments.values[..stride.min(moments.values.len())];
+                    contract_lanes(m, &shifted, stride, lanes, width)
+                } else {
+                    // Lanes re-expanded to different lengths (never in
+                    // practice): one contraction each, as before.
+                    let mut values = Vec::with_capacity(lanes);
+                    let mut at = 0;
+                    for lane in 0..lanes {
+                        let c = &coefficients[lane * declared..lane * declared + monomials];
+                        let mut own = Vec::new();
+                        map.coefficients(c, row.rank, &other.origin, &mut own);
+                        values.push(contract(&moments.values, &own, width));
+                        at += own.len();
+                    }
+                    debug_assert_eq!(at, shifted.len());
+                    values
+                };
+                let mut values = values;
                 if let Some(factor) = &other.undo {
-                    for v in &mut value {
-                        *v = v.clone() * factor;
+                    for value in &mut values {
+                        for v in value.iter_mut() {
+                            *v = v.clone() * factor;
+                        }
                     }
                 }
-                Ok(value)
-            };
-            let again = checked
-                .as_ref()
-                .zip(check_map.as_ref())
-                .map(|(checked, map)| in_frame(&checked[r], map, width));
+                Ok(values.into_iter())
+            });
+        for lane in row.start..row.end {
+            let c = &g.coefficients[lane * declared..lane * declared + monomials];
+            let (full, value): (Option<Vec<Complex<T>>>, Result<Vec<Complex<T>>, &String>) =
+                match &mut contracted {
+                    Ok(values) => {
+                        let values = values.next().expect("a contracted lane");
+                        if choice {
+                            let value = values[..width].to_vec();
+                            (Some(values), Ok(value))
+                        } else {
+                            (None, Ok(values))
+                        }
+                    }
+                    Err(status) => (None, Err(*status)),
+                };
+            let again = again_values.as_mut().map(|values| match values {
+                Ok(values) => Ok(values.next().expect("a contracted check lane")),
+                Err(status) => Err(status.clone()),
+            });
             counters.lanes += 1;
             // The measure of a refused lane: the acceptance's deviation
             // (below), else the row's conditioning.
@@ -2441,9 +2500,9 @@ fn bin_of<'a>(
         std::collections::btree_map::Entry::Vacant(entry) => {
             let bin = match template.and_then(|t| t.get(&(n, rank))) {
                 Some((plan, position)) => Bin {
-                    plan: plan.clone(),
+                    plan: Arc::clone(plan),
                     workspaces: Workspaces::default(),
-                    position: position.clone(),
+                    position: Arc::clone(position),
                 },
                 None => Bin::new(n, rank)?,
             };
@@ -2478,23 +2537,80 @@ fn permuted<T: Carrier>(values: &[Complex<T>], position: &[usize]) -> Vec<[Compl
         .collect()
 }
 
-/// `Σ_α c_α M_α` in the first `width` slots (finite, 1/ε, 1/ε², UV).
-fn contract<T: Carrier>(
+/// The map of `frame` over `n` propagators, made on first use (one per
+/// propagator count of a call).
+fn frame_map_of<'m, T: Carrier>(
+    maps: &'m mut Vec<Option<FrameMap<T>>>,
+    n: usize,
+    frame: ReductionFrame,
+    prototype: &T,
+) -> &'m FrameMap<T> {
+    if maps.len() <= n {
+        maps.resize_with(n + 1, || None);
+    }
+    maps[n].get_or_insert_with(|| FrameMap::new(Some(frame), n, prototype))
+}
+
+/// `Σ_α c_α M_α` in the first `width` slots (finite, 1/ε, 1/ε², UV):
+/// [`contract_lanes`] of one lane.
+fn contract<T: Carrier + 'static>(
     moments: &[[Complex<T>; 4]],
     c: &[Complex<T>],
     width: usize,
 ) -> Vec<Complex<T>> {
+    contract_lanes(moments, c, c.len(), 1, width)
+        .pop()
+        .expect("one lane")
+}
+
+/// `Σ_α c_α M_α` in the first `width` slots of `lanes` lanes sharing one
+/// row's moments, lane `l`'s coefficients at `coefficients[l * stride..]`
+/// (`rusticol_core::loop_v2::contract::contract_lanes`): each lane's sums
+/// are [`contract`]'s, bit for bit, the moments read once per block of
+/// lanes (binary64 in the widest vector width the CPU reports).
+fn contract_lanes<T: Carrier + 'static>(
+    moments: &[[Complex<T>; 4]],
+    coefficients: &[Complex<T>],
+    stride: usize,
+    lanes: usize,
+    width: usize,
+) -> Vec<Vec<Complex<T>>> {
+    debug_assert!(width <= SLOTS);
+    rusticol_core::loop_v2::contract::contract_lanes(moments, coefficients, stride, lanes, width)
+}
+
+/// The paired contraction of one lane (Wave B's `DressHalving`): `R = Σ_α
+/// c_α M_α` and `C = Σ_α conj(c_α) M_α` in the first `width` slots, from the
+/// four real products `p = a x`, `q = b y`, `r = a y`, `s = b x` of each
+/// `c = a + ib`, `M = x + iy`: `R += (p - q) + i (r + s)`, `C += (p + q) + i
+/// (r - s)`. The monomials run in order, a zero coefficient is skipped, and
+/// every slot is added on its own, so `R` is bitwise [`contract`]'s value and
+/// `C` that of [`contract`] on the conjugated coefficients.
+#[allow(dead_code)]
+pub(crate) fn contract_pair<T: Carrier>(
+    moments: &[[Complex<T>; 4]],
+    c: &[Complex<T>],
+    width: usize,
+) -> (Vec<Complex<T>>, Vec<Complex<T>>) {
     let zero = c.first().map_or_else(|| T::from(0.), |c| c.re.zero());
-    let mut out = vec![Complex::new(zero.clone(), zero); width];
+    let mut direct = vec![Complex::new(zero.clone(), zero.clone()); width];
+    let mut conjugate = direct.clone();
     for (m, c) in moments.iter().zip(c) {
         if c.re.is_zero() && c.im.is_zero() {
             continue;
         }
-        for (slot, value) in out.iter_mut().enumerate() {
-            *value += c.clone() * &m[slot];
+        for ((r_out, c_out), m) in direct.iter_mut().zip(conjugate.iter_mut()).zip(m) {
+            let p = c.re.clone() * &m.re;
+            let q = c.im.clone() * &m.im;
+            let r = c.re.clone() * &m.im;
+            let s = c.im.clone() * &m.re;
+            r_out.re += &(p.clone() - &q);
+            r_out.im += &(r.clone() + &s);
+            c_out.re += &(p + &q);
+            c_out.im += &(r - &s);
         }
     }
-    out
+    (direct, conjugate)
 }
 
 /// A lane's term scale `max_s Σ_α |c_α| |M_α[s]|` over every slot, from the
@@ -2513,7 +2629,7 @@ fn scale_of<T: Carrier>(magnitudes: &[[f64; SLOTS]], c: &[Complex<T>]) -> f64 {
 /// Position `position[k]` of NinjaRS monomial `k` in TIRust's rank-`rank`
 /// basis (the fixed layout permutation, lit-spike-tir T3).
 pub fn layout_positions(rank: usize) -> RusticolResult<Vec<usize>> {
-    Ok(Bin::new(1, rank)?.position)
+    Ok(Bin::new(1, rank)?.position.to_vec())
 }
 
 #[cfg(test)]
@@ -2598,5 +2714,109 @@ mod slicing_tests {
         assert!(cost_slices(&[], 8).is_empty());
         assert_eq!(cost_slices(&[5], 8), vec![0..1]);
         assert_eq!(cost_slices(&[0, 0, 0], 2), vec![0..3]);
+    }
+}
+
+#[cfg(test)]
+mod contraction_tests {
+    use super::{SLOTS, contract, contract_lanes, contract_pair};
+    use crate::Complex;
+    use symbolica::domains::float::DoubleFloat;
+
+    fn sample(seed: &mut u64) -> f64 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let r = *seed >> 11;
+        match r % 8 {
+            0 => 0.0,
+            1 => -0.0,
+            _ => ((r >> 4) % 100_000) as f64 / 313.0 - 160.0,
+        }
+    }
+
+    fn bits(values: &[Complex<f64>]) -> Vec<u64> {
+        values
+            .iter()
+            .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+            .collect()
+    }
+
+    /// `contract_pair`'s `R` is `contract`'s value and its `C` that of
+    /// `contract` on the conjugated coefficients, bit for bit, in every
+    /// width (zero and signed-zero coefficients, real ones, non-finite
+    /// moments).
+    #[test]
+    fn the_paired_contraction_is_bitwise_the_two_direct_ones() {
+        let mut seed = 5;
+        for n in [1, 5, 15, 35, 70] {
+            let mut moments: Vec<[Complex<f64>; SLOTS]> = (0..n)
+                .map(|_| {
+                    std::array::from_fn(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+                })
+                .collect();
+            let mut c: Vec<Complex<f64>> = (0..n)
+                .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+                .collect();
+            if n > 4 {
+                c[1] = Complex::new(2.5, 0.0);
+                c[2] = Complex::new(0.0, -0.0);
+                moments[4][2].re = f64::INFINITY;
+            }
+            let conjugated: Vec<Complex<f64>> = c.iter().map(|z| z.conj()).collect();
+            for width in 1..=SLOTS {
+                let (direct, conjugate) = contract_pair(&moments, &c, width);
+                assert_eq!(bits(&direct), bits(&contract(&moments, &c, width)));
+                assert_eq!(
+                    bits(&conjugate),
+                    bits(&contract(&moments, &conjugated, width))
+                );
+            }
+        }
+    }
+
+    /// The same in double-double.
+    #[test]
+    fn the_paired_contraction_holds_in_double_double() {
+        let mut seed = 9;
+        let d = |x: f64| DoubleFloat::from(x);
+        let n = 15;
+        let moments: Vec<[Complex<DoubleFloat>; SLOTS]> = (0..n)
+            .map(|_| {
+                std::array::from_fn(|_| Complex::new(d(sample(&mut seed)), d(sample(&mut seed))))
+            })
+            .collect();
+        let c: Vec<Complex<DoubleFloat>> = (0..n)
+            .map(|_| Complex::new(d(sample(&mut seed)), d(sample(&mut seed))))
+            .collect();
+        let conjugated: Vec<_> = c.iter().map(|z| z.conj()).collect();
+        let (direct, conjugate) = contract_pair(&moments, &c, 3);
+        assert_eq!(
+            format!("{direct:?}"),
+            format!("{:?}", contract(&moments, &c, 3))
+        );
+        assert_eq!(
+            format!("{conjugate:?}"),
+            format!("{:?}", contract(&moments, &conjugated, 3))
+        );
+    }
+
+    /// The lanes of a row contracted together are each lane's own
+    /// contraction.
+    #[test]
+    fn a_rows_lanes_contract_as_each_alone() {
+        let mut seed = 21;
+        let (n, stride, lanes) = (35, 40, 11);
+        let moments: Vec<[Complex<f64>; SLOTS]> = (0..n)
+            .map(|_| std::array::from_fn(|_| Complex::new(sample(&mut seed), sample(&mut seed))))
+            .collect();
+        let c: Vec<Complex<f64>> = (0..stride * lanes)
+            .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+            .collect();
+        let together = contract_lanes(&moments, &c, stride, lanes, 3);
+        for (l, value) in together.iter().enumerate() {
+            let alone = contract(&moments, &c[l * stride..l * stride + n], 3);
+            assert_eq!(bits(value), bits(&alone));
+        }
     }
 }
