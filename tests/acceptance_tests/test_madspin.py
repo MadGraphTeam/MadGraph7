@@ -321,7 +321,10 @@ class TestMadSpin(unittest.TestCase):
         the octets. Two MadSpin runs in one process (a madevent session with
         several runs) each build their own library of radiative chains: the
         second was answered by the first ('etac_1_1S01 > a a is not in the
-        library of the radiative chains')."""
+        library of the radiative chains'). The second reads a BR line of the
+        onia card, which the singlet and its octets both take; without it the
+        octets take the branching ratio of the singlet, so that MadSpin drops
+        no event to even them out."""
 
         if not misc.default_f2py():
             raise unittest.SkipTest('no f2py')
@@ -340,19 +343,30 @@ class TestMadSpin(unittest.TestCase):
                                'set pdlabel nn23lo1', 'set iseed 17'])
         events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
         shutil.copy(events, pjoin(self.path, 'etac.lhe.gz'))
-        cards = [('card_light', 'define light = g u u~ d d~ s s~\ndecay etac > light light\n'),
-                 ('card_aa', 'decay etac > a a\n')]
-        for name, lines in cards:
+        production = lhe_parser.EventFile(events).cross
+        # the second run with a BR line of etac > a a in the onia card of the
+        # events: the singlet and its octets take it (the singlet took its LO
+        # partial width in a production of both)
+        text = gzip.open(events, 'rt').read()
+        text, n = re.subn(r'(?im)^(\s*DECAY\s+441\s.*)$', r'\1\n   0.001   2   22   22', text, count=1)
+        self.assertEqual(n, 1)
+        with gzip.open(pjoin(self.path, 'etac_br.lhe.gz'), 'wt') as fsock:
+            fsock.write(text)
+        cards = [('card_light', 'etac', 'define light = g u u~ d d~ s s~\ndecay etac > light light\n'),
+                 ('card_aa', 'etac_br', 'decay etac > a a\n')]
+        for name, source, lines in cards:
             with open(pjoin(self.path, name), 'w') as fsock:
-                fsock.write('import etac.lhe.gz\nset spinmode madspin\nset seed 5\n%slaunch\n' % lines)
+                fsock.write('import %s.lhe.gz\nset spinmode madspin\nset seed 5\n%slaunch\n'
+                            % (source, lines))
         # both runs in one python process, as madevent runs MadSpin
         driver = pjoin(self.path, 'two_runs.py')
         with open(driver, 'w') as fsock:
             fsock.write('import sys, shutil\nsys.path.insert(0, %r)\n'
                         'from MadSpin.interface_madspin import MadSpinInterface\n'
-                        'for card, out in (("card_light", "light"), ("card_aa", "aa")):\n'
+                        'for card, source, out in (("card_light", "etac", "light"),\n'
+                        '                          ("card_aa", "etac_br", "aa")):\n'
                         '    MadSpinInterface().import_command_file(card)\n'
-                        '    shutil.move("etac_decayed.lhe.gz", out + ".lhe.gz")\n' % MG5DIR)
+                        '    shutil.move(source + "_decayed.lhe.gz", out + ".lhe.gz")\n' % MG5DIR)
         subprocess.call([sys.executable, driver], cwd=self.path, stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         self.assertTrue(os.path.isdir(pjoin(self.path, 'madspin_me_pw1')))
@@ -374,7 +388,12 @@ class TestMadSpin(unittest.TestCase):
                     soft = [p for p in event if p.mother1 is octet[0] and p.pdg == 21]
                     self.assertEqual(len(soft), 1)
                     self.assertIs(etac[0].mother1, octet[0])
+            # the octets have the branching ratio of the singlet (the LO width
+            # of their chains takes the alpha_s of the decay runs, 2% apart
+            # before): no event is dropped to even them out
             self.assertEqual(n, 200, out)
+        self.assertLess(abs(lhe_parser.EventFile(pjoin(self.path, 'aa.lhe.gz')).cross
+                            / production / 0.001 - 1), 1e-9)
 
     def test_madspin_onium_label_and_card(self):
         """A bound-state label of define ('define psis = Jpsi(1|3S18)

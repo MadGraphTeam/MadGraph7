@@ -15587,6 +15587,73 @@ class TestOniaMultiparticles(unittest.TestCase):
         # the stamp of a reused directory compares the production's own card
         self.assertEqual(banner.onia_card_production, production)
 
+    def test_alpha_s_of_the_decay_runs(self):
+        """The LO widths of the decays of colour octets through their hadron
+        take alpha_s as MadSpin's decay runs do (madevent without PDFs: aS of
+        the param_card, two-loop running with the thresholds 1.42 and 4.7 GeV,
+        at the mass of the decaying state): the decay events of etac (aS =
+        0.13, the default of sm_onia, 2.98 GeV) carry 0.3203074 (AQCDUP)."""
+        om = self.om
+
+        class Block(object):
+            def __init__(self, value):
+                self.value = value
+
+            def get(self, key):
+                return self
+
+        card = {'sminputs': Block(0.13)}
+        self.assertAlmostEqual(om.OniaRegistry.alpha_s(card, 2.98), 0.3203074, places=7)
+        self.assertAlmostEqual(om.OniaRegistry.alpha_s(card, 91.188), 0.13, places=12)
+        # below the b threshold: 4 flavours; above: 5 (not one-loop 4 flavours)
+        self.assertLess(om.OniaRegistry.alpha_s(card, 10.), om.OniaRegistry.alpha_s(card, 4.))
+
+    def test_octets_take_the_branching_ratio_of_their_singlet(self):
+        """p p > etac (the colour singlet and its octets): an octet decays
+        through the singlet and a soft gluon, so its branching ratio is the
+        singlet's, measured on its decay events; MadSpin then drops no event
+        to even them out. With a BR line both already take it."""
+        import logging
+        import MadSpin.onia_radiative as onia_radiative
+        reg = self.registry
+
+        class Entry(object):
+            value = 0.5
+
+        class Table(object):
+            def get(self, key):
+                if key == (2, 21, 21):
+                    return Entry()
+                raise KeyError(key)
+
+        class DecayBlock(object):
+            decay_table = {}
+
+        class Banner(object):
+            param_card = {'decay': DecayBlock()}
+
+        class MS(object):
+            banner = Banner()
+            list_branches = {'etac_1_1S01': ['etac_1_1S01 > g g'], 'etac_1_1S08': ['c1']}
+        ms = MS()
+        term = onia_radiative.Terminal(self.etac, 'etac_1_1S01 > g g', [21, 21])
+        reg.radiative['c1'] = onia_radiative.Chain(self.etac8, self.etac, 'kept', term, 'c1',
+                                                   boson=onia_radiative.GLUON)
+        log = logging.getLogger('test')
+        brs = {441: 0.7995, 9941001: 0.7829, 443: 0.09}
+        reg.align_octet_branching_ratios(ms, brs, log)
+        self.assertEqual(brs, {441: 0.7995, 9941001: 0.7995, 443: 0.09})
+        # the singlet is not produced: nothing to align with
+        brs = {9941001: 0.7829, 443: 0.09}
+        reg.align_octet_branching_ratios(ms, brs, log)
+        self.assertEqual(brs[9941001], 0.7829)
+        # a BR line: the octet's chain is built from it, as the singlet's BR
+        DecayBlock.decay_table = {441: Table()}
+        brs = {441: 0.5, 9941001: 0.5}
+        reg.align_octet_branching_ratios(ms, brs, log)
+        self.assertEqual(brs, {441: 0.5, 9941001: 0.5})
+        DecayBlock.decay_table = {}
+
     def test_drop_chains(self):
         import logging
         import MadSpin.onia_radiative as onia_radiative

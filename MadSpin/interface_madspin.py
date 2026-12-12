@@ -4333,15 +4333,25 @@ class MadSpinInterface(extended_cmd.Cmd):
                     continue
                 pwidth = self._clamped_partial_width(pwidth, totwidth, pdg)
                 onia = getattr(self, 'onia', None)
+                # also in a mixed production (p p > etac, its colour singlet
+                # and octets): the octets take the BR lines too
                 card_br = onia.card_branching_ratio(self, pdg) if (
-                    onia and job['kind'] == 'simple') else None
+                    onia and job['kind'] in ('simple', 'mixed')) else None
                 if card_br is not None:
-                    # a bound state with BR lines in its DECAY block
-                    logger.info('MadSpin: branching ratio of %s from the BR lines of the onia card: %s '
-                                '(the LO partial width would give %s)',
-                                self.model.get_particle(pdg).get_name(), card_br,
-                                pwidth / totwidth)
-                    br *= card_br
+                    # a bound state with BR lines in its DECAY block (the
+                    # chains of colour octets and radiative transitions are
+                    # already built from them: nothing to say)
+                    if abs(pwidth / totwidth - card_br) > 1e-9 * card_br:
+                        fock = onia.by_pdg.get(abs(pdg))
+                        logger.info('MadSpin: branching ratio of %s from the BR lines of the onia '
+                                    'card: %.6g (its LO partial width would give %.6g)',
+                                    fock.get('name') if fock is not None
+                                    else self.model.get_particle(pdg).get_name(),
+                                    card_br, pwidth / totwidth)
+                    if job['kind'] == 'mixed':
+                        mixed_pdgs_br[pdg] = card_br
+                    else:
+                        br *= card_br
                 elif job['kind'] == 'simple':
                     br *= pwidth / totwidth
                 elif job['kind'] == 'mult_cumul':
@@ -4364,6 +4374,10 @@ class MadSpinInterface(extended_cmd.Cmd):
         # the decay loop (below) once the actual number of kept events is
         # known.
         drop_prob_per_pdg = {}
+        if mixed_pdgs_br and getattr(self, 'onia', None):
+            # colour octets decaying through their colour singlet, both in
+            # the events: one branching ratio
+            self.onia.align_octet_branching_ratios(self, mixed_pdgs_br, logger)
         if mixed_pdgs_br:
             max_mixed_br = max(mixed_pdgs_br.values())
             br *= max_mixed_br

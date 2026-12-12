@@ -78,6 +78,16 @@ ANNOUNCEMENT:
          the bound states as they are written (Jpsi(1|3S11), not Jpsi_1_3S11) and the
          soft-gluon transitions of colour octets as chromo-E1, chromo-M1, or "L and S
          kept".
+       - Bug fix: MadSpin dropped events of a production of a quarkonium and its colour
+         octets (p p > etac: "Mixed-pdg production processes have different total BRs",
+         e.g. 0.7829 against 0.7995 for etac > g g). An octet decays through the hadron
+         and a soft gluon, so both have one branching ratio, but the LO width of the
+         octet chain took a one-loop, 4-flavour alpha_s, where the decay events of the
+         hadron take that of MadSpin's decay runs (aS of the param_card, two-loop running,
+         at the mass of the bound state); it now takes the same. The octets also take the
+         branching ratio the hadron gets from its decay events (it differed by the
+         precision of that integration, which was enough to drop events), and the hadron
+         takes the BR lines of the onia card in such a production too, as its octets did.
        - Bug fix: "set onia_card ..." when launching madevent was refused (the merged
          launch question did not offer the onia card).
        - Bug fix: onium production at a hadron collider with the default scale

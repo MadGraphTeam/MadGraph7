@@ -808,14 +808,19 @@ class OniaRegistry(object):
 
     @staticmethod
     def alpha_s(param_card, scale):
-        """alpha_s at scale (one loop, 4 flavours) from aS(m_Z) of the param_card."""
-        import math
+        """alpha_s at scale as MadSpin's decay runs take it (madevent without
+        PDFs for a 1 -> N process): aS(m_Z) of the param_card, two-loop running
+        with the c and b thresholds of alfas_functions.f (1.42, 4.7 GeV), at
+        the mass of the decaying state (their scale). The LO widths of the
+        decays of colour octets through their hadron then match the widths
+        MadSpin measures on the decay events of the hadron itself (with a
+        one-loop, 4-flavour alpha_s they were 2% apart for etac > g g)."""
+        import madgraph.models.model_reader as model_reader
         try:
             a0 = param_card['sminputs'].get((3,)).value
         except Exception:
             a0 = 0.118
-        b0 = (33 - 2 * 4) / (12 * math.pi)
-        return a0 / (1 + a0 * b0 * math.log(scale ** 2 / 91.1876 ** 2))
+        return model_reader.Alphas_Runner(a0, nloop=2, zmass=91.188, cmass=1.42, bmass=4.7)(scale)
 
     # ------------------------------------------- radiative transitions --
     # the total width given to a parent whose width is not measured (chi_bJ,
@@ -903,6 +908,42 @@ class OniaRegistry(object):
             if out:
                 break
         return out
+
+    def align_octet_branching_ratios(self, ms, brs, logger):
+        """A production of a colour singlet and its colour octets (p p >
+        etac): an octet decays through the singlet and a soft gluon, with
+        branching ratio one, so its branching ratio is that of the singlet.
+        MadSpin measures the singlet's on its decay events, the octets' come
+        from the LO partial widths of the onia code: the two agree up to the
+        precision of that measurement, but any difference made MadSpin drop
+        events to even them out. brs ({pdg: BR} of the production of mixed
+        particles) gets the singlet's value for each octet whose chains all
+        end in a decay of the singlet without a BR line (with BR lines, both
+        take them)."""
+        import MadSpin.onia_radiative as onia_radiative
+        decay_block = ms.banner.param_card['decay']
+        for pdg in list(brs):
+            fock = self.by_pdg.get(abs(pdg))
+            if fock is None or fock.get('color') == 1:
+                continue
+            singlet = self.singlet_of(fock)
+            if singlet is None:
+                continue
+            spdg = abs(singlet.get('pdg_code')) * (1 if pdg > 0 else -1)
+            if spdg not in brs or brs[spdg] <= 0:
+                continue
+            chains = [chain for i, text, chain in self.radiative_branches(ms, pdg)]
+            if not chains or not all(onia_radiative.direct_octet(c) for c in chains):
+                continue
+            if any(onia_radiative.table_entry(decay_block, c.terminal().fock.get('pdg_code'),
+                                              c.terminal().products) is not None for c in chains):
+                continue
+            # the precision of the measurement only: said in the debug log
+            say = logger.info if abs(brs[pdg] - brs[spdg]) > 1e-3 * brs[spdg] else logger.debug
+            say('MadSpin: %s decays through %s and a soft gluon: its branching ratio is that of '
+                '%s on its decay events, %.6g (%.6g from the LO partial widths)'
+                % (fock.get('name'), singlet.get('name'), singlet.get('name'), brs[spdg], brs[pdg]))
+            brs[pdg] = brs[spdg]
 
     def radiative_chain_for_event(self, chain, pdg, ms):
         """The chain as the decay events of the bound state pdg carry it: the
@@ -1100,13 +1141,16 @@ class OniaRegistry(object):
             products = dict((abs(q), ms.banner.get('param_card', 'mass', abs(q)).value)
                             for q in term.products if abs(q) not in masses and abs(q) not in (21, 22))
             M = masses[abs(term.fock.get('pdg_code'))]
+            alphas = self.alpha_s(ms.banner.param_card, M)
             width = onia_radiative.lo_width(term, library, M, dict(list(masses.items()) + list(products.items())),
-                                            self.alpha_s(ms.banner.param_card, M))
+                                            alphas)
             self.radiative_lo_widths[term.process] = width
             if width <= 0 and term.optional:
                 continue
-            logger.info('MadSpin: %s, no BR line: its LO partial width, %.4g GeV'
-                        % (self.display(term.process), width))
+            strong = any(abs(q) <= 6 or abs(q) == 21 for q in term.products)
+            logger.info('MadSpin: %s, no BR line: its LO partial width, %.4g GeV%s'
+                        % (self.display(term.process), width,
+                           ' (alpha_s = %.4g at %.4g GeV)' % (alphas, M) if strong else ''))
         # a final state of a multiparticle that vanishes at LO (u u~ from a
         # pseudoscalar, with massless quarks): no events to draw from it
         zero = [text for text, chain in self.radiative.items()
