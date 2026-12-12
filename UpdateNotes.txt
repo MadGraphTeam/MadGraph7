@@ -224,6 +224,29 @@ ANNOUNCEMENT:
        goes from 42 to 30 diagrams, p p > w+ w- j from 70 to 52. Three merged generations keep
        the three cyclic diagonals, and models without mixing are unchanged. A vertex with one
        merged quark next to t or b still has one vertex per flavor.
+   OM: MLM clustering (mg7): a subprocess whose diagrams join the same particles by lines of
+       different kind - a gluon in one diagram and a W, Z, photon or Higgs in another, as when
+       QCD and electroweak production of the same final state are generated together (H + jets
+       with gluon fusion and VBF, p p > j j QED<=2, V + 2 jets with VBF-like diagrams) - was
+       clustered over all diagrams (also by the default clustering_history = "madevent",
+       whenever that history calls as many merging jets as the picked diagram) with the line
+       of whichever diagram came first, and with it that diagram's QCD vertices (alpha_s
+       reweighting), merging jets and resonances, without any warning. The clustering now
+       detects such lines (also a jet against a non-jet, two different resonances) when its
+       state machine is compiled, warns once per subprocess, and clusters that subprocess along
+       one diagram per event (clustering_history = diagram, the diagram picked as
+       clustering_diagram_weight says, for madmatrix and [amplicol]) unless the run card sets
+       clustering_history, in which case it only warns. Subprocesses without such a line are
+       unchanged.
+   OM: MLM clustering (mg7): a diagram merged into a phase-space channel by a permutation of
+       its external legs was clustered with the propagators of the channel's first diagram.
+       With flavour grouping, g q > V g q (W, Z or heft H + 2 jets) has such a diagram with the
+       outgoing g and q swapped, so the t-channel quark between the incoming gluon and the
+       outgoing quark was taken for a gluon (wrong pdf reweighting flavour and jet-vertex
+       bookkeeping). Each diagram now has its own propagators; for p p > e+ ve + 0,1,2 jets
+       (history over all diagrams) this moves the g q > e+ ve g q and g q~ > e+ ve g q~
+       contributions by +0.6% and -0.4% (same seed) and the total by 0.01%; every other
+       subprocess is clustered as before.
    RF: MC@NLO events (also FxFx and MC@NLO-Delta): AQCDUP was the alpha_s left over from the
        last phase-space evaluation (typically a real emission or MC term of another FKS
        sector or fold), not that of the event: for p p > e+ e- [QCD] it was right for 1 of
