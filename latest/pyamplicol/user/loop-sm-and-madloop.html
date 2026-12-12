@@ -770,8 +770,16 @@
 <section class="tex2jax_ignore mathjax_ignore" id="one-loop-qcd-with-loop-sm">
 <h1>One-loop QCD with loop_sm<a class="headerlink" href="#one-loop-qcd-with-loop-sm" title="Link to this heading">¶</a></h1>
 <p>pyAmpliCol ships MadGraph’s one-loop Standard Model <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with all its
-restriction cards, unmodified. A one-loop QCD request runs on it with no
-<code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> table and no color setting. This page gives the recipe, what
+restriction cards, unmodified but for two corrections: the $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\(
+counterterm of the \)</span><span class="math notranslate nohighlight">\(g g G^+ G^-\)</span><span class="math notranslate nohighlight">\( vertex was four times too large, and the
+QCD counterterms of the charged-Goldstone vertices \)</span><span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and
+\)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( were missing, while their partners
+\)</span><span class="math notranslate nohighlight">\(\bar d\, c\, G^-\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar d\, t\, G^-\)</span>$ had them
+(<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
+Both matter only in Feynman gauge: <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s QCD corrections are compiled
+in unitary gauge, so no value of a <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> request changes.
+A one-loop QCD request runs on it with no <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> table and no color
+setting. This page gives the recipe, what
 the model brings, and the restriction cards for the usual flavor schemes; the
 MadLoop syntax in general is on
 <a class="reference internal" href="one-loop.html#madloop-process-syntax"><span class="std std-ref">One-loop matrix elements</span></a>.</p>
@@ -810,11 +818,13 @@ pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/dy_j
 <li><p><strong>Scheme declaration.</strong> A UFO model states its counterterms but not their
 scheme. pyAmpliCol ships <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s declaration: QCD corrections, complete
 UV and $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms, 't Hooft-Veltman, four-dimensional external
-states and \)</span><span class="math notranslate nohighlight">\(\gamma_5\)</span>$, mass-dependent decoupling of heavy quarks, real
-on-shell masses. These are MadLoop’s conventions. The declaration applies to
-the shipped copy, to MadGraph’s own <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code> and to every
-restriction of either; an explicit <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> wins. The dry run shows
-which declaration is used.</p></li>
+states and \)</span><span class="math notranslate nohighlight">\(\gamma_5\)</span><span class="math notranslate nohighlight">\(, mass-dependent decoupling of heavy quarks, real
+on-shell masses. These are MadLoop's conventions. The declaration applies to
+the shipped copy, to MG5_aMC 3.7.0's own `models/loop_sm` (which keeps
+the uncorrected \)</span><span class="math notranslate nohighlight">\(g g G^+ G^-\)</span>$ coupling and lacks the two Goldstone
+counterterms) and to every restriction of either;
+an explicit <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> wins. The dry run shows which declaration is
+used.</p></li>
 <li><p><strong>Color.</strong> A one-loop request is full color by default, as in MadLoop.
 Leading and next-to-leading color (<code class="docutils literal notranslate"><span class="pre">color.accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;nlc&quot;</span></code>) work
 on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with no further setting: pyAmpliCol ships the $<span class="math notranslate nohighlight">\(N_c\)</span>$

@@ -822,14 +822,104 @@ upgrade.</p>
 </ol>
 <section id="after-1-0-4">
 <h2>After 1.0.4<a class="headerlink" href="#after-1-0-4" title="Link to this heading">¶</a></h2>
-<p>The <code class="docutils literal notranslate"><span class="pre">main</span></code> branch differs from 1.0.4 in one point and is not published:
+<p>The <code class="docutils literal notranslate"><span class="pre">main</span></code> branch differs from 1.0.4 in seven points and is not published:
 <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">pyamplicol</span></code> installs 1.0.4.</p>
 <ul class="simple">
 <li><p><strong>The run-card template.</strong> The card written by <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">config</span> <span class="pre">template</span></code>
 no longer states <code class="docutils literal notranslate"><span class="pre">accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code>; the line is there, commented out. A
 one-loop card made from the template is full color, the one-loop default; a
 tree card made from it is leading color, as before.</p></li>
+<li><p>**The $<span class="math notranslate nohighlight">\(g g G^+ G^-\)</span><span class="math notranslate nohighlight">\( coupling of loop_sm.** The shipped `loop_sm` has the
+seven \)</span><span class="math notranslate nohighlight">\(R_2\)</span>$ couplings <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm_*</span></code> divided by 4: MG5_aMC 3.7.0’s file
+makes them four times too large
+(<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
+No value changes on loop_sm’s default route: its QCD corrections are
+compiled in unitary gauge, where the vertex cannot occur, and external
+Goldstones are not admitted. The correction matters to Feynman-gauge uses
+of the model. MG5_aMC 3.7.0’s own <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code> keeps the shipped
+declaration, with its uncorrected coupling.</p></li>
+<li><p><strong>Two charm-down Goldstone parameters of loop_qcd_qed_sm and
+loop_qcd_qed_sm_Gmu.</strong> In the shipped models the axial charm-down
+Goldstone parameters <code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code> take the CKM element
+$<span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\( (`CKM21`), as their vector partners do; UFOmodeldb's files have
+\)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\( (`CKM11`)
+([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
+They enter only the \)</span><span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms of the \)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span><span class="math notranslate nohighlight">\( and
+\)</span><span class="math notranslate nohighlight">\(g g G^- G^+\)</span><span class="math notranslate nohighlight">\( vertices, with the factor \)</span><span class="math notranslate nohighlight">\(y_c + y_d\)</span><span class="math notranslate nohighlight">\(. No value changes
+on any shipped restriction card: all of them have massless charm and down
+quarks. Values change with a massive charm or down quark, as on the
+unrestricted model (`restriction = &quot;none&quot;`). The copies of UFOmodeldb and
+of the MG5_aMC model database keep the shipped declaration, with their
+uncorrected couplings. The tree-level \)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span>$ couplings were
+always right.</p></li>
+<li><p><strong>The quark-Goldstone counterterms of loop_sm.</strong> The shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>
+adds the missing QCD counterterms ($<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( and UV) of the
+\)</span><span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( vertices, as
+\)</span><span class="math notranslate nohighlight">\(\bar c\, s\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span>$ have them
+(<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
+No value changes on loop_sm’s default route, whose QCD corrections are
+compiled in unitary gauge. In Feynman gauge on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction,
+MadLoop with the corrected model gives <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t~</span> <span class="pre">t</span> <span class="pre">[virt=QCD]</span></code> the
+unitary-gauge value; without the correction its single pole was 21 % too
+large.</p></li>
+<li><p><strong>The quark-Goldstone counterterms of loop_qcd_qed_sm and
+loop_qcd_qed_sm_Gmu.</strong> The shipped models add the missing QCD UV
+counterterms of the $<span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and
+\)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span><span class="math notranslate nohighlight">\( vertices, put that of \)</span><span class="math notranslate nohighlight">\(\bar b\, u\, G^-\)</span><span class="math notranslate nohighlight">\( on the
+chirality of its tree coupling, and give the electroweak counterterms of
+\)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span><span class="math notranslate nohighlight">\( the top-mass counterterm
+that their partners have
+([One-loop QCD+QED](electroweak-and-madloop.md)). The Goldstone
+counterterms change values only in electroweak and joint requests, and of
+the restriction cards only on `ckm`; the model without a restriction card
+(`restriction = &quot;none&quot;`), with its non-diagonal CKM matrix, changes too.
+The \)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span>$ counterterm needs a massive charm, which only the
+model without a restriction card has; there it also changes QCD requests
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) wherever the charm Yukawa enters (the finite part of
+<code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">c~</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> by about 20 %). On <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, for
+example, the finite part of the squared order <code class="docutils literal notranslate"><span class="pre">QCD^2,</span> <span class="pre">QED^4</span></code> with
+<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code> changes by about 20 % for <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> and by 0.7 %
+for <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>, and that of <code class="docutils literal notranslate"><span class="pre">QED^6</span></code> with <code class="docutils literal notranslate"><span class="pre">[&quot;QED&quot;]</span></code> by about half for
+<code class="docutils literal notranslate"><span class="pre">b</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>; <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>, refused before with an internal error, is
+served. Every other restriction card
+gives the values it gave before.</p></li>
+<li><p><strong>A typed refusal for a vertex without its partner.</strong> A model whose
+counterterm vertex lacks its Hermitian partner, where the loop engine
+needs to read the vertex through that partner, is refused with the key
+<code class="docutils literal notranslate"><span class="pre">conjugate-vertex</span></code>, which names the vertex, instead of an untyped internal
+error, by <code class="docutils literal notranslate"><span class="pre">generate</span></code> and by <code class="docutils literal notranslate"><span class="pre">check</span></code> alike. The key also covers the other
+cases where such a vertex cannot be read through its partner
+(<a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>), and <code class="docutils literal notranslate"><span class="pre">check</span></code>
+now raises every listed internal refusal with its key, as <code class="docutils literal notranslate"><span class="pre">generate</span></code> does.</p></li>
+<li><p><strong>Yukawa masses on three restriction cards of loop_qcd_qed_sm and
+loop_qcd_qed_sm_Gmu.</strong> The <code class="docutils literal notranslate"><span class="pre">ckm</span></code> cards of both models and the <code class="docutils literal notranslate"><span class="pre">no_widths</span></code>
+card of <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> now set the top and bottom Yukawa masses to the
+pole masses, as every other card does; the published cards have a top
+Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. The
+models’
+electroweak counterterms are written with the pole masses, and their
+Feynman-gauge Goldstone couplings need $<span class="math notranslate nohighlight">\(y_f = \sqrt{2}\, m_f / v\)</span>$, so
+with the published values the Born of an electroweak request was gauge
+dependent and its UV poles did not cancel
+(<a class="reference internal" href="electroweak-and-madloop.html#limits-and-refusals"><span class="std std-ref">One-loop QCD+QED</span></a>).
+Values change on these three cards wherever a top or bottom Yukawa
+coupling enters.</p></li>
 </ul>
+<p>Two limits of the shipped electroweak models are now documented
+(<a class="reference internal" href="electroweak-and-madloop.html#limits-and-refusals"><span class="std std-ref">One-loop QCD+QED</span></a>). They
+renormalise the CKM matrix as the identity, so with a non-diagonal CKM
+matrix (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction, or no restriction card) the electroweak
+corrections of processes whose Born carries $<span class="math notranslate nohighlight">\(V_{ub}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cb}\)</span><span class="math notranslate nohighlight">\(,
+\)</span><span class="math notranslate nohighlight">\(V_{td}\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(V_{ts}\)</span><span class="math notranslate nohighlight">\( keep an uncancelled UV pole of a few \)</span><span class="math notranslate nohighlight">\(10^{-3}\)</span><span class="math notranslate nohighlight">\( of
+the Born and an unreliable finite part, as in MadLoop. Processes on
+\)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{us}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cs}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(V_{tb}\)</span><span class="math notranslate nohighlight">\( keep a residual
+growing with the top Yukawa coupling squared, at most about \)</span><span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( of the Born in
+the cases measured, and \)</span><span class="math notranslate nohighlight">\(2 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( in the order-\)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$
+sector of a joint request (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>); QCD corrections alone
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) are not affected. And without a restriction card, whose
+defaults give the u, d, s and c quarks masses, the models lack the mass
+counterterms of these quarks, so UV poles proportional to their masses do
+not cancel.</p>
 </section>
 <section id="id1">
 <h2>1.0.4<a class="headerlink" href="#id1" title="Link to this heading">¶</a></h2>

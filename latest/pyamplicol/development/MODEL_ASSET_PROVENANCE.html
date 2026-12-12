@@ -806,12 +806,12 @@ used.</p>
 <tr class="row-even"><td><p>loop_sm</p></td>
 <td><p>MadGraph5_aMC&#64;NLO 3.7.0</p></td>
 <td><p>MadGraph5_aMC&#64;NLO license</p></td>
-<td><p>Every UFO module and restriction card byte for byte</p></td>
+<td><p>Every UFO module and restriction card byte for byte, but the seven <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm</span></code> couplings of <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> corrected by a factor 1/4 and the QCD counterterms of the c~ d G+ and t~ d G+ vertices added (<code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code>, <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>)</p></td>
 </tr>
 <tr class="row-odd"><td><p>loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu</p></td>
 <td><p>UFOmodeldb commit <code class="docutils literal notranslate"><span class="pre">6ca4b120</span></code> (QCD+QED loop models by H.-S. Shao)</p></td>
 <td><p>MadGraph5_aMC&#64;NLO license</p></td>
-<td><p>With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3</p></td>
+<td><p>With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; <code class="docutils literal notranslate"><span class="pre">CKM21</span></code> for <code class="docutils literal notranslate"><span class="pre">CKM11</span></code> in the parameters <code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code> of <code class="docutils literal notranslate"><span class="pre">parameters.py</span></code>; the quark-Goldstone counterterm fixes of <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>; Yukawa masses equal to the pole masses on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> cards and loop_qcd_qed_sm’s <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> card</p></td>
 </tr>
 <tr class="row-even"><td><p>Serialized JSON</p></td>
 <td><p>Deterministic <code class="docutils literal notranslate"><span class="pre">ufo-model-loader</span></code> serialization of the corresponding UFO</p></td>
@@ -858,10 +858,50 @@ packaging contract.</p>
 here for the origin of the shipped loop models. File checksums are in
 <code class="docutils literal notranslate"><span class="pre">src/pyamplicol/assets/models/PROVENANCE.toml</span></code>.</p>
 <p><strong>loop_sm.</strong> MG5_aMC 3.7.0’s <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code>, every UFO module and
-restriction card unmodified; MG5_aMC’s license is in
-<code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>. The model’s one source defect (the four-G0
-vertex <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> declared with the three-slot tensor <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>) is repaired at
-model preparation, not in the files.</p>
+restriction card unmodified except <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>;
+MG5_aMC’s license is in <code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>. The model has
+three source defects:</p>
+<ul>
+<li><p>The four-G0 vertex <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> is declared with the three-slot tensor <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>.
+It is repaired at model preparation, not in the files.</p></li>
+<li><p>The R2 counterterm of the g g G+ G- vertex is four times too large. Its
+seven couplings <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm_{ub,cd,cs,cb,td,ts,tb}</span></code> are built from the
+parameters <code class="docutils literal notranslate"><span class="pre">Vector_*Gp</span></code>, <code class="docutils literal notranslate"><span class="pre">Axial_*Gp</span></code>, <code class="docutils literal notranslate"><span class="pre">Vector_*Gm</span></code> and <code class="docutils literal notranslate"><span class="pre">Axial_*Gm</span></code>, which
+are twice the vector and axial couplings of the quark-Goldstone vertices, so
+each coupling is four times the normalisation of the model’s own g g G0 G0
+and g g H H R2 (and of <code class="docutils literal notranslate"><span class="pre">R2_GGGmGp*</span></code> in loop_qcd_qed_sm). The shipped
+<code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> multiplies these seven couplings by <code class="docutils literal notranslate"><span class="pre">(1.0/4.0)</span></code>
+(transformation <code class="docutils literal notranslate"><span class="pre">loop-sm-r2-gggpgm-normalisation-v1</span></code>).</p>
+<p>With the correction, the Goldstone-boson equivalence theorem holds: the
+ratio |M(g g &gt; G+ G-)|^2 / |M(g g &gt; W+_L W-_L)|^2 at 90 degrees goes to
+1.000 at high energy, where it goes to 1.905 without it. This was checked in
+Feynman gauge, with standalone MadLoop and with pyAmpliCol.</p>
+<p>The vertex needs two Goldstone lines. On the default route pyAmpliCol
+compiles loop_sm’s QCD corrections in unitary gauge and admits no external
+Goldstones, so no such process reaches it. In Feynman gauge, as in MadLoop,
+2 -&gt; 4 processes such as g g &gt; W+ W- H H can reach it.</p>
+</li>
+<li><p>The c~ d G+ and t~ d G+ vertices have no QCD counterterms, where every
+other quark-Goldstone vertex with a massive quark has its R2 and UV
+counterterm. The shipped files add them as c~ s G+ and t~ s G+ have them:
+the tree coupling times <code class="docutils literal notranslate"><span class="pre">2*R2MixedFactor</span></code> (R2) or times the Yukawa
+counterterm <code class="docutils literal notranslate"><span class="pre">UV_yuk_c</span></code>, <code class="docutils literal notranslate"><span class="pre">UV_yuk_t</span></code> of the up-type quark (UV), on the tree
+vertex’s chirality (vertices <code class="docutils literal notranslate"><span class="pre">V_R2_1082</span></code>, <code class="docutils literal notranslate"><span class="pre">V_R2_1083</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV_1082</span></code>,
+<code class="docutils literal notranslate"><span class="pre">V_UV_1083</span></code>; transformation <code class="docutils literal notranslate"><span class="pre">loop-sm-goldstone-counterterms-v1</span></code>, which also
+gives two module bindings, <code class="docutils literal notranslate"><span class="pre">UV_4Gt</span></code> and <code class="docutils literal notranslate"><span class="pre">V_UV4G</span></code>, their objects’ names).</p>
+<p>The t~ d G+ coupling needs a non-diagonal CKM matrix (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> and
+<code class="docutils literal notranslate"><span class="pre">zeromass_ckm</span></code> restrictions), and c~ d G+ also a massive charm, which no
+restriction card has together with it. In Feynman gauge, MadLoop on the
+<code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction gives <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t~</span> <span class="pre">t</span></code> [QCD] a single pole of 0.257 times
+the Born at sqrt(s) = 500 GeV without the counterterms and 0.212 with
+them, which is the unitary-gauge value (finite parts equal to 1e-9). On
+pyAmpliCol’s route loop_sm’s QCD corrections are compiled in unitary gauge,
+so no value changes there.</p>
+<p>The shipped declaration (<code class="docutils literal notranslate"><span class="pre">loops.shipped_profiles</span></code>) accepts the corrected
+copy, the copy with the R2_GGGpGm correction alone and MG5_aMC’s directory
+as distributed.</p>
+</li>
+</ul>
 <p><strong>loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu.</strong> H.-S. Shao’s NLO UFO models with
 QCD and QED counterterms (arXiv:1804.10017), as UFOmodeldb ships them at
 commit <code class="docutils literal notranslate"><span class="pre">6ca4b120</span></code>, with all their restriction cards and the model patch of
@@ -898,6 +938,134 @@ database downloads take the same shipped <code class="docutils literal notransla
 downloads differ from UFOmodeldb’s in one coupling, <code class="docutils literal notranslate"><span class="pre">R2_ZZHH</span></code> (UFOmodeldb’s
 fix of the R2 vertices Z Z H H and Z Z G0 G0), so <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>-type processes
 differ between the two.</p>
+<p>The shipped <code class="docutils literal notranslate"><span class="pre">parameters.py</span></code> of both models has one more correction, which
+neither the patch nor UFOmodeldb has (transformation
+<code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-ckm21-goldstone-axial-v1</span></code>). In UFOmodeldb’s files the
+quark-Goldstone parameters <code class="docutils literal notranslate"><span class="pre">VectorGpUx&lt;i&gt;D&lt;j&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">AxialGpUx&lt;i&gt;D&lt;j&gt;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">VectorGmDx&lt;j&gt;U&lt;i&gt;</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx&lt;j&gt;U&lt;i&gt;</span></code> of an up-type quark u_i and a
+down-type quark d_j carry the CKM element V_ij of their pair, except two:
+<code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code>, of the charm-down pair, use <code class="docutils literal notranslate"><span class="pre">CKM11</span></code> where
+their vector partners <code class="docutils literal notranslate"><span class="pre">VectorGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">VectorGmDx1U2</span></code> use <code class="docutils literal notranslate"><span class="pre">CKM21</span></code>. The
+shipped files use <code class="docutils literal notranslate"><span class="pre">CKM21</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span> <span class="pre">=</span> <span class="pre">((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span> <span class="pre">=</span> <span class="pre">(-1./2.)*CKM21*(yc+ydo)</span></code>.</p></li>
+</ul>
+<p>The two parameters enter only the R2 couplings <code class="docutils literal notranslate"><span class="pre">R2_cxdGpA</span></code> and <code class="docutils literal notranslate"><span class="pre">R2_dxcGmA</span></code>
+(the axial parts of the c~ d G+ and d~ c G- vertices) and <code class="docutils literal notranslate"><span class="pre">R2_GGGmGpcd</span></code> (the
+g g G- G+ vertex of a charm-down loop). With the correction, the g g G- G+
+R2 coupling of every quark pair is |V_ij|^2 times the sum of the g g H H R2
+couplings of its two quarks, the SU(2) partner of the models’ own
+g g G0 G0 = g g H H relation; without it the charm-down pair breaks this
+whenever y_c + y_d is nonzero (by a factor 3.1 at the generic unitary CKM
+and Yukawa couplings of the regression test).</p>
+<p>Every restriction card of the two models sets the charm and down Yukawa
+couplings to zero (YUKAWA 1 and 4), so no value changes on any of them. A
+value changes only with a massive charm or down quark, for example on the
+model without a restriction card (<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>), whose defaults
+have ymc = 1.27 and ymdo = 0.00504. None of the MadLoop reference rows of
+the test suite has one.</p>
+<p>The shipped <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code> of both models have the
+quark-Goldstone counterterm fixes, which neither the patch nor UFOmodeldb
+has (transformation <code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-goldstone-counterterms-v1</span></code>):</p>
+<ul class="simple">
+<li><p>the QCD UV counterterms of the c~ d G+ and t~ d G+ vertices are added
+(<code class="docutils literal notranslate"><span class="pre">V_UV_cxdGp</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV_txdGp</span></code>), as c~ s G+ and t~ s G+ have them, and that of
+c~ c H (<code class="docutils literal notranslate"><span class="pre">V_UVHcc</span></code>), as t~ t H has it;</p></li>
+<li><p>the QCD UV counterterm of b~ u G- (<code class="docutils literal notranslate"><span class="pre">V_UV_bxuGm</span></code>) sits on the chirality of
+its tree vertex’s b Yukawa (<code class="docutils literal notranslate"><span class="pre">FFS3</span></code>), not on the other one (<code class="docutils literal notranslate"><span class="pre">FFS1</span></code>);</p></li>
+<li><p>the electroweak UV couplings <code class="docutils literal notranslate"><span class="pre">c_UVtxdGp2EW</span></code> and <code class="docutils literal notranslate"><span class="pre">c_UVtxsGp2EW</span></code> take the
+top mass counterterm <code class="docutils literal notranslate"><span class="pre">2*tMass_UV_EW</span></code> of their top-Yukawa component, as
+<code class="docutils literal notranslate"><span class="pre">c_UVtxbGp2EW</span></code> and the hermitian partners have it; <code class="docutils literal notranslate"><span class="pre">c_UVuxbGp2EW</span></code> and
+<code class="docutils literal notranslate"><span class="pre">c_UVcxbGp2EW</span></code> lose it, because their components are the u and c Yukawas,
+which have no mass counterterm in these models;</p></li>
+<li><p>four record names (<code class="docutils literal notranslate"><span class="pre">R2_sxcGm</span></code>, <code class="docutils literal notranslate"><span class="pre">R2_GBB2Cmu</span></code>, <code class="docutils literal notranslate"><span class="pre">V_sxcGm</span></code>, and <code class="docutils literal notranslate"><span class="pre">V_R2ZGmGp</span></code>,
+which had the photon vertex’s name <code class="docutils literal notranslate"><span class="pre">V_R2AGmGp</span></code>) and three module bindings
+(<code class="docutils literal notranslate"><span class="pre">R2_QQCplv</span></code>, <code class="docutils literal notranslate"><span class="pre">UV_4Ggt</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV1eps4G</span></code>) are made equal to their
+counterparts. No value depends on them.</p></li>
+</ul>
+<p>Each quark-quark-scalar vertex then has a QCD R2 counterterm proportional to
+its tree coupling and a QCD UV counterterm proportional to the c, b and t
+Yukawa components of its tree coupling, and each q q’ G+ electroweak
+counterterm is the hermitian partner of its q’ q G- one;
+<code class="docutils literal notranslate"><span class="pre">tests/unit/test_loop_v2_ew_public_models.py</span></code> checks both at a generic
+complex CKM matrix with every quark massive. The Goldstone couplings involved
+need a non-diagonal CKM matrix (t~ d G+: V_td, t~ s G+: V_ts, b~ u G- and
+u~ b G+: V_ub, c~ d G+: V_cd, c~ b G+: V_cb), and the c~ d G+ and
+u~ b G+ / c~ b G+ mass terms also need a massive u or c quark. So of the
+shipped restriction cards only <code class="docutils literal notranslate"><span class="pre">ckm</span></code> is affected (and the model without a
+restriction card, whose defaults have a non-diagonal CKM matrix and
+ymc = 1.27), and only in electroweak (<code class="docutils literal notranslate"><span class="pre">[&quot;QED&quot;]</span></code>) or joint
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>) requests, which run in Feynman gauge. The c~ c H
+counterterm needs no CKM element but a massive charm, which only the model
+without a restriction card has (every card sets ymc = 0); there it changes
+QCD (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) requests as well, in any gauge: <code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">c~</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> at
+sqrt(s) = mu_R = 125 GeV changes its finite part by -21 %, as twice
+UV_yuk_c times the Born gives. On <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, MadLoop (Feynman gauge) gives <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t~</span> <span class="pre">t</span></code>
+[QCD] a single pole of 0.134 times the Born at sqrt(s) = 500 GeV before the
+fix and 0.0921 after it, equal to its CP conjugate <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>; and gives
+<code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> [QCD] 0.13587 before and 0.13641 after, equal to <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">h</span></code>.
+The shipped declaration (<code class="docutils literal notranslate"><span class="pre">loops.shipped_profiles</span></code>) accepts the corrected
+copies, the copies with the CKM21 correction alone and the copies the patch
+gives.</p>
+<p>Three restriction cards set a Yukawa mass apart from its pole mass in every
+upstream copy (UFOmodeldb, the patch, MG5_aMC’s test copy): the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> card of
+loop_qcd_qed_sm (ymt = 164.5 for MT = 173, ymb = 4.2 for MB = 4.7), its
+<code class="docutils literal notranslate"><span class="pre">no_widths</span></code> card (ymt = 164.5 for MT = 174.3) and the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> card of
+loop_qcd_qed_sm_Gmu (ymb = 4.2 for MB = 4.7). The values are those of
+MG5_aMC’s tree <code class="docutils literal notranslate"><span class="pre">sm</span></code> <code class="docutils literal notranslate"><span class="pre">restrict_no_widths.dat</span></code>. The models’ electroweak
+counterterms are written with MT and MB (the on-shell Yukawa
+renormalisation), and the Feynman-gauge Goldstone couplings need
+y = sqrt(2) m / v, so an electroweak request needs ym = m: with the card
+values the Feynman-gauge Born of <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> on <code class="docutils literal notranslate"><span class="pre">ckm</span></code> was 0.83 times the
+unitary-gauge one, and <code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> [QED] on <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> kept a UV pole
+residual of 9.2e-4 of the Born. The shipped cards set ym = m
+(transformation <code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-yukawa-pole-masses-v1</span></code>), as every other
+card of both models does. Declarations, profiles and certificates do not
+depend on the card values and are unchanged.</p>
+<p>Both models renormalise the CKM matrix as the identity: their
+<code class="docutils literal notranslate"><span class="pre">CT_parameters.py</span></code> has no CKM counterterm, no two-point counterterm vertex
+changes quark flavour, and the diagonal field counterterms are those of a
+unit CKM matrix, while the trees, loops and R2 vertices carry the full
+matrix. On the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction, and on the model without a card (whose
+parameters.py defaults have the same Wolfenstein values), the electroweak
+corrections of a process whose Born carries V_ub, V_cb, V_td or V_ts
+therefore keep a UV single pole of a few 1e-3 of the Born (measured on
+<code class="docutils literal notranslate"><span class="pre">ckm</span></code>, with ym = m and a massless tau: <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> -3.4e-3, of which
+-3.2e-3 is proportional to m_t^2 and -2.0e-4 is the untagged massive-b IR
+term that the poles=’uv’ view books as UV, as on the diagonal <code class="docutils literal notranslate"><span class="pre">with_b_mass</span></code>
+card; <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> +2.9e-3), independent of the CKM parameters, and an
+unreliable finite part. MadLoop gives the same values (to 3e-7 of the Born
+for <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>; for <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> the single pole to 2e-7 and the finite
+part to 6e-7) and MG5_aMC’s own pole check
+fails on <code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">ve</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">b~</span></code> at every point. Processes on V_ud, V_us, V_cs, V_cd
+and V_tb keep the GIM remainder of the missing flavour-changing counterterms,
+proportional to ymt^2 |V_ts V_td|: below 3e-8 of the Born for
+<code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">s</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> and <code class="docutils literal notranslate"><span class="pre">ve</span> <span class="pre">e+</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code>, but 1.2e-6 for the
+four-quark <code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code> (it vanishes at AWS = 0 and scales with ymt^2,
+the top Yukawa coupling (MT^2 at ymt = MT, as on every card), and
+lamWS^4). Pure QCD corrections (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) need no CKM renormalisation,
+but the order-alpha_s sector of a joint request holds mixed W-gluon loops
+and keeps the residual (<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>: -3.5e-3 to -7.7e-3 of the Born, as in
+MadLoop; <code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code>: 2.3e-5). Every restriction card other than <code class="docutils literal notranslate"><span class="pre">ckm</span></code> has
+a diagonal CKM matrix. A fix needs the off-diagonal quark field and CKM counterterms in the
+models (an upstream matter); the limit is documented for users in
+<code class="docutils literal notranslate"><span class="pre">docs/user/electroweak-and-madloop.md</span></code>.</p>
+<p>The counterterms of both models are written for massless u, d, s and c
+quarks: only b and t have QCD mass counterterm vertices (V_UVbMass,
+V_UVtMass) and R2 mass terms (R2_QQb, R2_QQt); cMass_UV is declared but no
+vertex uses it, V_R2CC has no mass term, and the charm’s wave-function and
+gluon/alpha_s counterterms are those of a massless quark (qWcft_UV, the light
+group of G_UVq and GWcft_UV_q). Only c, b and t have Yukawa counterterms
+(UV_yuk_c, UV_yuk_b, UV_yuk_t), so there is no QCD UV counterterm
+proportional to a u, d or s Yukawa; and only t and b have
+electroweak mass counterterms (tMass_UV_EW, dMB_bMass_UV_EW), none u, d, s
+or c (their electroweak two-point counterterms are wave-function terms
+only). Every
+restriction card sets these masses and Yukawas to zero; on the model without
+a card (MU = ymup = 0.00255, MD = ymdo = 0.00504, MS = yms = 0.101,
+MC = ymc = 1.27) UV poles proportional to them stay uncancelled, as in
+MadLoop. The user page states it next to the CKM limit.</p>
 <p>The complex-mass-scheme refusal with a massive b
 (<code class="docutils literal notranslate"><span class="pre">cms-five-flavour-massive-b</span></code>) rests on the models’ author’s statement
 (UFOmodeldb issue 2) and on a measurement: <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code> with electroweak

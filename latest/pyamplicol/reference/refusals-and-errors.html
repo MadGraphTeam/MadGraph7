@@ -1414,7 +1414,11 @@ stops the generation instead of storing a value that could be wrong.</p>
 <td><p>A divergent structure is covered neither by a counterterm nor by a proven zero.</p></td>
 <td><p>Report the request: the model’s completeness does not hold for it.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">loop-induced-probe</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">conjugate-vertex</span></code></p></td>
+<td><p>A vertex is read through its Hermitian partner, and the model has no unique partner at the same coupling orders (for example a counterterm vertex whose partner is missing), or the vertex or its partner has several color structures, or the vertex has a ghost leg, or the partner enters no tree of the process.</p></td>
+<td><p>Report the request; a missing partner must be added to the model.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">loop-induced-probe</span></code></p></td>
 <td><p>With <code class="docutils literal notranslate"><span class="pre">generation.loop_induced_probes</span> <span class="pre">=</span> <span class="pre">true</span></code>, a loop-induced process fails its check of finiteness or gauge invariance.</p></td>
 <td><p>Report the request; <code class="docutils literal notranslate"><span class="pre">generation.allow_failed_probes</span> <span class="pre">=</span> <span class="pre">true</span></code> stores it with the failure recorded.</p></td>
 </tr>

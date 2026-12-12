@@ -20,7 +20,45 @@ Electroweak (`QED`) and joint (`QCD`, `QED`) corrections run on them with no
 recipes for MadLoop runs and the limits of the models; the MadLoop syntax in
 general is on [One-loop matrix elements](one-loop.md#madloop-process-syntax).
 What the patch changes is recorded in
-[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md).
+[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md), with three
+more corrections of the shipped copies:
+
+- **Charm-down Goldstone parameters.** The two axial charm-down Goldstone
+  parameters (`AxialGpUx2D1`, `AxialGmDx1U2`) take the CKM element
+  $$V_{cd}$$, not $$V_{ud}$$. They enter only the $$R_2$$ counterterms of the
+  $$c\,d\,G^\pm$$ and $$g g G^- G^+$$ vertices; the tree-level couplings
+  were always right. No value changes on any of the models' restriction
+  cards, which all have massless charm and down quarks.
+- **Quark-Goldstone counterterms.** Some counterterms of the vertices of a
+  quark pair and a charged Goldstone were missing or wrong, so that a process
+  and its CP conjugate differed. The QCD counterterms of
+  $$\bar t\, d\, G^+$$ and $$\bar c\, d\, G^+$$ were missing, that of
+  $$\bar b\, u\, G^-$$ sat on the wrong chirality, and the electroweak
+  counterterms of $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ lacked the
+  top-mass counterterm. The QCD counterterm of the Higgs vertex
+  $$\bar c\, c\, H$$ was missing too. The Goldstone vertices need a
+  non-diagonal CKM matrix, so of the restriction cards only `ckm` is
+  affected, as is the model without a restriction card
+  (`restriction = "none"`), and only in electroweak and joint requests
+  (`["QED"]`, `["QCD", "QED"]`). The $$\bar c\, c\, H$$ counterterm needs a
+  massive charm, which only the model without a restriction card has; there
+  it also changes QCD requests (`["QCD"]`) wherever the charm Yukawa enters
+  (the finite part of `c c~ > h` by about 20 %). On `ckm`, with
+  `["QCD", "QED"]`, the finite part of the squared order `QCD^2, QED^4`
+  changes by about 20 % for `d b~ > t t~` and by 0.7 % for `u~ b > w- h`;
+  with `["QED"]`, that of `QED^6` drops by about half for `b d~ > t t~`
+  (all three on the published cards' Yukawa masses). After the fix MadLoop
+  gives `d~ b > t~ t` and `u~ b > w- h` the QCD poles of their CP
+  conjugates, and pyAmpliCol serves each of these processes in every order
+  of its legs.
+- **Yukawa masses on the cards.** The `ckm` cards of both models and the
+  `no_widths` card of `loop_qcd_qed_sm` set the top and bottom Yukawa masses
+  to the pole masses ($$m_t$$, $$m_b$$), as every other card does
+  ([Yukawa masses](#limits-and-refusals)); the published cards have a top
+  Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. Values
+  change on these three cards wherever a top or bottom Yukawa coupling
+  enters: processes with a Higgs or Goldstone boson coupled to these quarks,
+  and most electroweak corrections, whose loops contain such couplings.
 
 ## A first request
 
@@ -74,7 +112,14 @@ gigabytes of memory.
   Python 2 code, which MadGraph converts when it imports it and pyAmpliCol
   refuses as it is (`ufo-python2`): use the shipped model or MadGraph's
   imported copy. An unpatched $$G_\mu$$ copy keeps the defects the patch fixes
-  (with a massive b, or on the `ckm` restriction). A modified copy (a massive
+  (with a massive b, or on the `ckm` restriction). Every copy other than the
+  shipped one keeps $$V_{ud}$$ in the two axial charm-down Goldstone
+  parameters (the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
+  $$g g G^- G^+$$ vertices), which matters only with a massive charm or down
+  quark, and keeps the quark-Goldstone counterterm defects above, which
+  matter on the `ckm` restriction. There pyAmpliCol refuses the requests
+  that would read a missing counterterm through its partner
+  (`conjugate-vertex`), and serves the others with the copy's own values. A modified copy (a massive
   muon, edited parameters) needs its own `[loop.model]`.
 - **Gauge.** The Born, the loops and the counterterms of an electroweak
   request are in 't Hooft-Feynman gauge, with explicit Goldstone bosons and
@@ -123,7 +168,7 @@ fix the mass to zero in `fixed_parameters`
 | the parameters of a MadLoop run | the defaults are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: $$m_t = 173.3$$ GeV, also in the Yukawa coupling). Set every parameter your `param_card.dat` sets differently at run time, `model_parameters={"MT": 173, "ymt": 173}` or `--model-parameters`; put it in `fixed_parameters` only to make it a constant of the artifact |
 | tagged external photons ($$\alpha(0)$$) | `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (MadGraph: `import model loop_qcd_qed_sm_Gmu-a0`); `loop_qcd_qed_sm` has no $$\alpha(0)$$ input and refuses them (`external-photon-scheme`), as MadGraph does; untagged photons run on both |
 | massive b quark | `restriction = "with_b_mass"`; `with_b_mass_no_widths` (`loop_qcd_qed_sm`) and `with_b_mass_no_width` (`loop_qcd_qed_sm_Gmu`) set the widths too. All of them also set $$m_t = 174.3$$ GeV and $$m_H = 120$$ GeV. The complex-mass scheme is limited with a massive b ([Limits and refusals](#limits-and-refusals)) |
-| non-diagonal CKM | `restriction = "ckm"` |
+| non-diagonal CKM | `restriction = "ckm"`; for electroweak corrections, see [Limits and refusals](#limits-and-refusals) |
 | resonant W, Z, H, t | `[loop.model.scheme] mass_scheme = "complex-mass"`, without fixing the widths of particles that propagate; external particles need a zero width (`[loop] external_widths = "zero"`) |
 
 ### Tagged photons
@@ -162,6 +207,47 @@ $$
 $$
 
 as in MadLoop. Fix `MTA` and `ymtau` to zero to remove it.
+
+**Yukawa masses.** The electroweak counterterms of both models are written
+with the pole masses, and in 't Hooft-Feynman gauge the Goldstone couplings
+need the Yukawa coupling $$y_f = \sqrt{2}\, m_f / v$$. An electroweak
+correction therefore needs each Yukawa mass equal to its pole mass: every
+shipped restriction card sets them equal. When you change a mass at run
+time, change its Yukawa mass with it (`MT` with `ymt`, `MB` with `ymb`).
+Otherwise the Born of an electroweak request is gauge dependent and its UV
+poles do not cancel, as in MadLoop.
+
+**CKM matrix in electroweak corrections.** Both models renormalise the CKM
+matrix as the identity: they have no CKM counterterm and no counterterms
+that change quark flavour. With a non-diagonal CKM matrix, that is on the
+`ckm` restriction and without a restriction card (`restriction = "none"`),
+an electroweak correction of a process whose Born carries $$V_{ub}$$,
+$$V_{cb}$$, $$V_{td}$$ or $$V_{ts}$$ is therefore not reliable. Its UV single
+pole does not cancel, and is off by a few $$10^{-3}$$ of the Born (measured
+on `ckm`: `u~ b > w- h`: $$-3.4 \times 10^{-3}$$; `d b~ > t t~`:
+$$+2.9 \times 10^{-3}$$), and its finite part is unreliable as well. MadLoop
+gives the same values, and its own pole check fails the same way. A process
+whose Born carries only $$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or
+$$V_{tb}$$ keeps a smaller residual from the same missing counterterms,
+which grows with the top Yukawa coupling squared (the top mass squared
+while `ymt` = `MT`): below $$3 \times 10^{-8}$$ of the
+Born for `u~ d > w- h`, `u~ s > w- h` and `ve e+ > t b~`, but
+$$1.2 \times 10^{-6}$$ for `s d~ > u u~` (on `ckm`). In a joint request
+(`["QCD", "QED"]`) the electroweak loops also enter the order-$$\alpha_s$$
+sector of these processes, which is then affected too (`s d~ > u u~`:
+$$2.3 \times 10^{-5}$$ of the Born). QCD corrections alone (`["QCD"]`) are
+not affected. Every restriction card other than `ckm` has a diagonal CKM
+matrix.
+
+**Light-quark masses.** Without a restriction card (`restriction = "none"`),
+whose default parameters give the u, d, s and c quarks masses, the models
+have no QCD mass or Yukawa counterterm for a massive u, d or s quark, treat
+the c quark as massless in their QCD counterterms (no mass counterterm, no
+R2 mass term), and have no electroweak mass counterterm for u, d, s or c, so
+UV poles proportional to these masses do not cancel. QCD corrections with a
+massive charm line (`g g > c c~`, or `s s~ > w+ w-` through its internal
+charm) fail their pole check there. Every restriction card sets these masses
+to zero.
 
 **Complex-mass scheme with a massive b quark.** The models' author states that
 their electroweak counterterms are not valid with a massive b quark in the
