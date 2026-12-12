@@ -209,7 +209,9 @@ pub fn run_family_on<T: Carrier, const L: usize>(
             }
             continue;
         }
-        let total_rows = step.rows * columns;
+        // Physical object rows: the identity layout's `rows × columns`, or a
+        // row-pruned copy's compact rows (`plan::RowLayout`).
+        let total_rows = step.object_rows(columns);
         let out_row_reals = step.out_row() * v;
         if row_to_slot.len() < total_rows {
             row_to_slot.resize(total_rows, u32::MAX);

@@ -24,7 +24,7 @@ pub mod v2 {
     use crate::loop_v2::closure::FamilyNumerator;
     use crate::loop_v2::dress::{
         Carrier, ChunkInputs, LaneData, Reads, V2Batch, Workspaces, cast, exact_kinematics,
-        exact_value, input_vectors,
+        exact_value, input_vectors, input_vectors_in,
     };
     use crate::loop_v2::forward::{forward_factors, run_forward};
     pub use crate::loop_v2::fourier::SeedFourier;
@@ -758,6 +758,12 @@ pub mod v2 {
     /// Report count of the chunk inputs dropped while still live (rebuilt
     /// when read again, `V2Options::input_budget`).
     pub const INPUTS_DROPPED: &str = "chunk inputs dropped early";
+    /// Report count of the object rows a row liveness's compact step
+    /// layouts do not store (Wave B §3.1).
+    pub const COMPACT_OBJECT_ROWS: &str = "compact layout dropped object rows";
+    /// Report count of the lane vectors (per lane) a row liveness's compact
+    /// factor and current slabs do not store (Wave B §3.2).
+    pub const COMPACT_INPUT_VECTORS: &str = "compact layout dropped input vectors";
 
     /// One point's family numerators: (family, loop orders, rank, per
     /// column the coefficients in the family's trie frame).
@@ -1371,7 +1377,17 @@ pub mod v2 {
     fn numerator_vectors(plan: &LoopProgramV4, family: &Family) -> usize {
         let n = family.propagators();
         let per_column = 2 * ninjars::fast::tensor_layout::ncoeff(family.rank) + 5 * n + 1 + n * n;
-        family.orders.len() * plan.columns * per_column
+        // The stored columns: a dressed-row family's (or row-pruned copy's)
+        // support, else every observable column (`FamilyNumerator`).
+        let stored = family
+            .support
+            .as_ref()
+            .map_or(plan.columns, |support| support.columns.len());
+        family
+            .orders
+            .len()
+            .saturating_mul(stored)
+            .saturating_mul(per_column)
     }
 
     /// Bucket chunks of `families` (ascending) in bucket order: runs of at
@@ -1417,11 +1433,13 @@ pub mod v2 {
                     if !bounded {
                         return 0;
                     }
+                    let compact = live.map(|live| &*live.compact);
                     let mut total = 0usize;
                     for (store, ids) in ids.iter().enumerate() {
                         for &id in ids.iter() {
                             if seen[store][id] != stamp {
-                                total += input_vectors(plan, store, id);
+                                total = total
+                                    .saturating_add(input_vectors_in(plan, compact, store, id));
                             }
                         }
                     }
@@ -2825,8 +2843,7 @@ pub mod v2 {
             // The contraction alone ("seeds" also gathers the lane data).
             report.time(SEED_CONTRACTION, contraction);
             report.time("seeds", start);
-            let mut inputs =
-                ChunkInputs::new(plan).with_rows(live.map(|live| Arc::clone(&live.read)));
+            let mut inputs = ChunkInputs::new(plan).with_live(live);
             let masses: Vec<Complex<T>> = batch
                 .masses
                 .iter()
@@ -2945,6 +2962,28 @@ pub mod v2 {
                 report.count("row-pruned families", live.pruned() as u64);
                 report.count("row-pruned family bytes", live.bytes() as u64);
                 report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
+            }
+            // The compact execution layouts (Wave B §3.1–§3.2): object rows
+            // the copies' steps do not store, and the lane vectors per lane
+            // the compact chunk inputs do not store.
+            if live.compact_object_rows() > 0 {
+                report.count(COMPACT_OBJECT_ROWS, live.compact_object_rows() as u64);
+            }
+            let saved: usize = [(0, &live.compact.factors), (2, &live.compact.currents)]
+                .into_iter()
+                .flat_map(|(store, ids)| {
+                    ids.iter()
+                        .enumerate()
+                        .filter(|(_, rows)| rows.is_some())
+                        .map(move |(id, _)| (store, id))
+                })
+                .map(|(store, id)| {
+                    input_vectors(plan, store, id)
+                        - input_vectors_in(plan, Some(&live.compact), store, id)
+                })
+                .sum();
+            if saved > 0 {
+                report.count(COMPACT_INPUT_VECTORS, saved as u64);
             }
         }
         // The chunk-input budget in reals, and in lane vectors for the

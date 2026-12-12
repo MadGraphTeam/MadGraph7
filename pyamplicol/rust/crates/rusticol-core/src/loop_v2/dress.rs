@@ -24,7 +24,7 @@
 use super::kernels::{
     GatherSchedule, RowLink, clear, dispatched, fused_edge, fused_edge_gathered, lane_vector_len,
 };
-use super::plan::{Content, Family, KernelInput, LoopProgramV4, ReadRows};
+use super::plan::{CompactInputs, Content, Family, KernelInput, LoopProgramV4, ReadRows};
 use super::poly::MonomialProductTable;
 use crate::{RusticolError, RusticolResult};
 use std::collections::HashMap;
@@ -602,6 +602,9 @@ pub struct ChunkInputs<T> {
     /// The factor and current rows an evaluation's row liveness reads
     /// (`plan::LiveRows`; none: the plan's own `read_rows`).
     rows: Option<std::sync::Arc<ReadRows>>,
+    /// The inputs the liveness stores compactly (`plan::CompactInputs`:
+    /// the read rows only, densely; none: every input in full).
+    compact: Option<std::sync::Arc<CompactInputs>>,
 }
 
 impl<T: Carrier> ChunkInputs<T> {
@@ -611,7 +614,20 @@ impl<T: Carrier> ChunkInputs<T> {
             vertices: LaneStore::new(plan.vertex_instances.len()),
             currents: LaneStore::new(plan.currents.len()),
             rows: None,
+            compact: None,
         }
+    }
+
+    /// The chunk inputs of an evaluation's row liveness: its read rows
+    /// ([`Self::with_rows`]) and the inputs it stores compactly, which its
+    /// row-pruned copies' links address by local row (`plan::LiveRows`).
+    pub fn with_live(self, live: Option<&super::plan::LiveRows>) -> Self {
+        let compact = live
+            .map(|live| std::sync::Arc::clone(&live.compact))
+            .filter(|compact| !compact.is_empty());
+        let mut out = self.with_rows(live.map(|live| std::sync::Arc::clone(&live.read)));
+        out.compact = compact;
+        out
     }
 
     /// Build the factor and current rows `rows` reads only (an evaluation's
@@ -632,14 +648,25 @@ impl<T: Carrier> ChunkInputs<T> {
         self.factors.retain(&live.factors);
         self.vertices.retain(&live.vertices);
         self.currents.retain(&live.currents);
+        self.build_needed(plan, data, needed);
+    }
+
+    /// Build the inputs of `needed` not built yet.
+    fn build_needed<const L: usize>(
+        &mut self,
+        plan: &LoopProgramV4,
+        data: &LaneData<T, L>,
+        needed: &Reads,
+    ) {
         let read = self.rows.as_deref().or(plan.read_rows.as_ref());
+        let compact = self.compact.as_deref();
         self.factors.build(&needed.factors, |id| {
-            build_factor::<T, L>(plan, id, data, read)
+            build_factor_in::<T, L>(plan, id, data, read, compact)
         });
         self.vertices
             .build(&needed.vertices, |id| build_vertex::<T, L>(plan, id, data));
         self.currents.build(&needed.currents, |id| {
-            build_current::<T, L>(plan, id, data, read)
+            build_current_in::<T, L>(plan, id, data, read, compact)
         });
     }
 
@@ -706,15 +733,7 @@ impl<T: Carrier> ChunkInputs<T> {
                 dropped += 1;
             }
         }
-        let read = self.rows.as_deref().or(plan.read_rows.as_ref());
-        self.factors.build(&needed.factors, |id| {
-            build_factor::<T, L>(plan, id, data, read)
-        });
-        self.vertices
-            .build(&needed.vertices, |id| build_vertex::<T, L>(plan, id, data));
-        self.currents.build(&needed.currents, |id| {
-            build_current::<T, L>(plan, id, data, read)
-        });
+        self.build_needed(plan, data, needed);
         dropped
     }
 
@@ -722,19 +741,16 @@ impl<T: Carrier> ChunkInputs<T> {
     /// lanes (the lengths `build_factor`, `build_vertex` and `build_current`
     /// give them).
     fn missing(&self, plan: &LoopProgramV4, needed: &Reads, lanes: usize) -> usize {
-        let factors = self
-            .factors
-            .unbuilt(&needed.factors)
-            .map(|id| input_vectors(plan, 0, id));
-        let vertices = self
-            .vertices
-            .unbuilt(&needed.vertices)
-            .map(|id| input_vectors(plan, 1, id));
-        let currents = self
-            .currents
-            .unbuilt(&needed.currents)
-            .map(|id| input_vectors(plan, 2, id));
-        factors.chain(vertices).chain(currents).sum::<usize>() * lane_vector_len(lanes)
+        let compact = self.compact.as_deref();
+        let vectors = |store: usize| move |id: usize| input_vectors_in(plan, compact, store, id);
+        let factors = self.factors.unbuilt(&needed.factors).map(vectors(0));
+        let vertices = self.vertices.unbuilt(&needed.vertices).map(vectors(1));
+        let currents = self.currents.unbuilt(&needed.currents).map(vectors(2));
+        factors
+            .chain(vertices)
+            .chain(currents)
+            .fold(0usize, usize::saturating_add)
+            .saturating_mul(lane_vector_len(lanes))
     }
 }
 
@@ -742,13 +758,34 @@ impl<T: Carrier> ChunkInputs<T> {
 /// split vertex tensor, split current): the lengths `build_factor`,
 /// `build_vertex` and `build_current` give it, per lane vector.
 pub fn input_vectors(plan: &LoopProgramV4, store: usize, id: usize) -> usize {
+    input_vectors_in(plan, None, store, id)
+}
+
+/// [`input_vectors`] in the layouts of `compact` (an evaluation's row
+/// liveness, `plan::CompactInputs`: a compact input holds its read rows
+/// only; none: every input in full).
+pub fn input_vectors_in(
+    plan: &LoopProgramV4,
+    compact: Option<&CompactInputs>,
+    store: usize,
+    id: usize,
+) -> usize {
     match store {
-        0 => plan.factor_len(id),
+        0 => {
+            let content = &plan.contents[plan.factors[id].0];
+            let rows = compact
+                .and_then(|compact| compact.factors[id])
+                .map_or(content.rows, |rows| rows as usize);
+            rows.saturating_mul(content.factor_row())
+        }
         1 => plan.vertices[plan.vertex_instances[id].0].entries.len(),
         _ => {
             let (content, term) = plan.currents[id];
             let term = &plan.contents[content].terms[term];
-            term.rows.len() * term.width()
+            let rows = compact
+                .and_then(|compact| compact.currents[id])
+                .map_or(term.rows.len(), |rows| rows as usize);
+            rows.saturating_mul(term.width())
         }
     }
 }
@@ -861,6 +898,7 @@ fn build_current_rows_body<T: Carrier, const L: usize>(
     term: &super::plan::ContentTerm,
     data: &LaneData<T, L>,
     read: Option<&[bool]>,
+    local: Option<&[u32]>,
     out: &mut [T],
 ) {
     let v = lane_vector_len(L);
@@ -870,15 +908,12 @@ fn build_current_rows_body<T: Carrier, const L: usize>(
     } else {
         Vec::new()
     };
-    for (k, ((_row, blocks), target)) in term
-        .rows
-        .iter()
-        .zip(out.chunks_exact_mut(row_len))
-        .enumerate()
-    {
+    for (k, (_row, blocks)) in term.rows.iter().enumerate() {
         if read.is_some_and(|read| !read[k]) {
             continue;
         }
+        let at = local.map_or(k, |local| local[k] as usize);
+        let target = &mut out[at * row_len..][..row_len];
         block_components_body::<T, L>(term, blocks, data, target, &mut head);
     }
 }
@@ -888,6 +923,7 @@ dispatched! {
         term: &super::plan::ContentTerm,
         data: &LaneData<T, L>,
         read: Option<&[bool]>,
+        local: Option<&[u32]>,
         out: &mut [T],
     ) => build_current_rows_body;
 }
@@ -901,15 +937,47 @@ pub fn build_current<T: Carrier, const L: usize>(
     data: &LaneData<T, L>,
     read: Option<&ReadRows>,
 ) -> Vec<T> {
+    build_current_in::<T, L>(plan, id, data, read, None)
+}
+
+/// [`build_current`] in the layout of `compact`: a compact current holds the
+/// term rows `read` flags only, densely in ascending order (the same
+/// products per row).
+pub fn build_current_in<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    id: usize,
+    data: &LaneData<T, L>,
+    read: Option<&ReadRows>,
+    compact: Option<&CompactInputs>,
+) -> Vec<T> {
     let (content, term) = plan.currents[id];
     let term = &plan.contents[content].terms[term];
     let v = lane_vector_len(L);
     let row_len = term.width() * v;
-    let mut out = vec![data.zero.clone(); term.rows.len() * row_len];
     // The rows schedule B reads (all without the live-row pruning).
     let read = read.map(|rows| rows.currents[id].as_slice());
-    build_current_rows::<T, L>(term, data, read, &mut out);
+    let local = compact_rows(read, compact.and_then(|compact| compact.currents[id]));
+    let rows = local.as_ref().map_or(term.rows.len(), |(_, kept)| *kept);
+    let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
+    let local = local.as_ref().map(|(local, _)| local.as_slice());
+    build_current_rows::<T, L>(term, data, read, local, &mut out);
     out
+}
+
+/// The local row of each read row of a compact input (`kept` rows of the
+/// `read` ones) and their count, or `None` for the full layout. A compact
+/// input is always built on its read rows.
+fn compact_rows(read: Option<&[bool]>, kept: Option<u32>) -> Option<(Vec<u32>, usize)> {
+    let kept = kept? as usize;
+    let read = read.expect("a compact input has its read rows");
+    debug_assert_eq!(read.iter().filter(|&&r| r).count(), kept);
+    Some((CompactInputs::local_rows(read), kept))
+}
+
+/// Reals of `rows` rows of `row_len` reals (checked).
+fn slab_len(rows: usize, row_len: usize) -> usize {
+    rows.checked_mul(row_len)
+        .expect("a chunk input slab exceeds the address space")
 }
 
 #[inline(always)]
@@ -921,16 +989,18 @@ fn contract_split_factor_term_body<T: Carrier, const L: usize>(
     values: &[T],
     data: &LaneData<T, L>,
     read: Option<&[bool]>,
+    local: Option<&[u32]>,
     row_len: usize,
     out: &mut [T],
 ) {
     let v = lane_vector_len(L);
     let reads = |row: usize| read.is_none_or(|read| read[row]);
+    let at = |row: usize| local.map_or(row, |local| local[row] as usize);
     if term.dimensions.len() == 1 {
         let width_len = term.dimensions[0] * v;
         for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
             let comps = &data.block_row(blocks[0] as usize)[..width_len];
-            let target = &mut out[row * row_len..][..row_len];
+            let target = &mut out[at(row) * row_len..][..row_len];
             for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
                 cmac_into::<T, L>(
                     &mut target[f * v..][..v],
@@ -945,7 +1015,7 @@ fn contract_split_factor_term_body<T: Carrier, const L: usize>(
     let mut head = vec![data.zero.clone(); v];
     for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
         block_components_body::<T, L>(term, blocks, data, &mut components, &mut head);
-        let target = &mut out[row * row_len..][..row_len];
+        let target = &mut out[at(row) * row_len..][..row_len];
         for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
             cmac_into::<T, L>(
                 &mut target[f * v..][..v],
@@ -965,6 +1035,7 @@ dispatched! {
         values: &[T],
         data: &LaneData<T, L>,
         read: Option<&[bool]>,
+        local: Option<&[u32]>,
         row_len: usize,
         out: &mut [T],
     ) => contract_split_factor_term_body;
@@ -979,6 +1050,7 @@ fn eval_fused_factor_term_body<T: Carrier, const L: usize>(
     slot_momenta: &[std::sync::Arc<Vec<T>>],
     data: &LaneData<T, L>,
     read: Option<&[bool]>,
+    local: Option<&[u32]>,
     row_len: usize,
     scratch: &mut Scratch<T>,
     out: &mut [T],
@@ -987,7 +1059,8 @@ fn eval_fused_factor_term_body<T: Carrier, const L: usize>(
     let reads = |row: usize| read.is_none_or(|read| read[row]);
     let mut inputs: Vec<Option<&[T]>> = Vec::new();
     for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
-        let target = &mut out[row * row_len..][..row_len];
+        let at = local.map_or(row, |local| local[row] as usize);
+        let target = &mut out[at * row_len..][..row_len];
         for binding in &term.bindings {
             let kernel = &plan.kernels[binding.kernel];
             inputs.clear();
@@ -1014,6 +1087,7 @@ dispatched! {
         slot_momenta: &[std::sync::Arc<Vec<T>>],
         data: &LaneData<T, L>,
         read: Option<&[bool]>,
+        local: Option<&[u32]>,
         row_len: usize,
         scratch: &mut Scratch<T>,
         out: &mut [T],
@@ -1034,9 +1108,24 @@ pub fn build_factor<T: Carrier, const L: usize>(
     data: &LaneData<T, L>,
     read: Option<&ReadRows>,
 ) -> Vec<T> {
+    build_factor_in::<T, L>(plan, id, data, read, None)
+}
+
+/// [`build_factor`] in the layout of `compact`: a compact factor holds the
+/// content rows `read` flags only, densely in ascending order, each formed
+/// by the same terms in the same order (several terms may add into one
+/// content row).
+pub fn build_factor_in<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    id: usize,
+    data: &LaneData<T, L>,
+    read: Option<&ReadRows>,
+    compact: Option<&CompactInputs>,
+) -> Vec<T> {
     let (content_index, shift) = plan.factors[id];
     let read = read.map(|rows| rows.factors[id].as_slice());
-    build_factor_of::<T, L>(plan, content_index, shift, data, read)
+    let local = compact_rows(read, compact.and_then(|compact| compact.factors[id]));
+    build_factor_of::<T, L>(plan, content_index, shift, data, read, local)
 }
 
 /// Build the fused factor `X(J)` for `(content_index, shift)` directly
@@ -1048,11 +1137,14 @@ fn build_factor_of<T: Carrier, const L: usize>(
     shift: u64,
     data: &LaneData<T, L>,
     read: Option<&[bool]>,
+    local: Option<(Vec<u32>, usize)>,
 ) -> Vec<T> {
     let content = &plan.contents[content_index];
     let v = lane_vector_len(L);
     let row_len = content.factor_row() * v;
-    let mut out = vec![data.zero.clone(); content.rows * row_len];
+    let rows = local.as_ref().map_or(content.rows, |(_, kept)| *kept);
+    let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
+    let local = local.as_ref().map(|(local, _)| local.as_slice());
     let loop_momentum = data.momentum(shift);
     let mut scratch = Scratch::<T>::new(&data.zero, v);
     // The content rows schedule B reads (all without the live-row pruning):
@@ -1072,6 +1164,7 @@ fn build_factor_of<T: Carrier, const L: usize>(
                 &values,
                 data,
                 read,
+                local,
                 row_len,
                 &mut out,
             );
@@ -1088,6 +1181,7 @@ fn build_factor_of<T: Carrier, const L: usize>(
             &slot_momenta,
             data,
             read,
+            local,
             row_len,
             &mut scratch,
             &mut out,
@@ -1305,7 +1399,7 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
         .iter()
         .map(|step| {
             step.trace.is_none().then(|| {
-                let mut rows = vec![false; step.rows * columns];
+                let mut rows = vec![false; step.object_rows(columns)];
                 match &step.split {
                     None => {
                         for link in step.edges.iter().flat_map(|edge| &edge.links) {

@@ -51,7 +51,7 @@ mod live;
 mod packed;
 pub use binary::{read_binary, read_binary_with};
 use hash::WordMap;
-pub use live::{KEPT_SHARE, LiveRows};
+pub use live::{KEPT_SHARE, LiveRows, with_compact_layouts};
 use ninjars::fast::tensor_layout::ncoeff;
 pub use packed::{LinkInterner, PackedLinks, SharedLinks};
 use serde::Deserialize;
@@ -913,6 +913,10 @@ pub struct Step {
     pub split: Option<SplitStep>,
     /// Modelled kernel work in the fused and (when it can split) split form.
     pub costs: (StepCost, Option<StepCost>),
+    /// The physical layout of the output's object rows ([`RowLayout`]):
+    /// the identity in a loaded plan, compact in an evaluation's row-pruned
+    /// execution copies (`plan::LiveRows`).
+    pub layout: RowLayout,
 }
 
 impl Step {
@@ -920,6 +924,37 @@ impl Step {
     pub fn out_row(&self) -> usize {
         self.d_alpha * self.d_out * ncoeff(self.rank_out)
     }
+
+    /// The object rows the output stores physically: `rows × columns` for
+    /// the identity layout, the retained rows of a compact one. A compact
+    /// step's retained rows are object indices `row × columns + column`
+    /// that need not form whole rows, so this is never their count divided
+    /// by `columns`.
+    pub fn object_rows(&self, columns: usize) -> usize {
+        match &self.layout {
+            RowLayout::Identity => self.rows * columns,
+            RowLayout::Compact { local_to_original } => local_to_original.len(),
+        }
+    }
+}
+
+/// The physical layout of a step's output object rows (Wave B §3.1).
+///
+/// A loaded plan stores every object row `row × columns + column` of a step
+/// ([`RowLayout::Identity`]). An evaluation's row-pruned execution copy
+/// (`plan::LiveRows`) writes and reads only the rows its kept links reach,
+/// so it stores those rows densely ([`RowLayout::Compact`]): its links'
+/// `output`, its consumers' `input`, its split groups' `targets` and a
+/// dressed trace step's [`RowTrace::rows`] are rewritten into the local
+/// numbering, and `local_to_original` keeps each local row's original
+/// object index (ascending). Leaf inputs stay in the seed numbering. The
+/// kernels see the same rows with the same values in the same order, so the
+/// numerators are bitwise those of the identity layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RowLayout {
+    #[default]
+    Identity,
+    Compact { local_to_original: Box<[u32]> },
 }
 
 /// One family: its trie-frame reading `(leg mask, mass id)`, rank, loop
@@ -2099,6 +2134,46 @@ pub struct ReadRows {
     pub factors: Vec<Vec<bool>>,
     /// Per split current, per term row.
     pub currents: Vec<Vec<bool>>,
+}
+
+/// The compact chunk-input slabs of an evaluation's row liveness (Wave B
+/// §3.2, `plan::LiveRows`): a fused factor or split current that only the
+/// liveness's row-pruned execution copies read is built on the rows they
+/// read only ([`ReadRows`]), stored densely in ascending original order, and
+/// the copies' links address it by that local row (`link.block`). An input
+/// a whole family (the loaded plan's, whose links stay in the original
+/// numbering) also reads keeps the full layout, as does one whose every
+/// row is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompactInputs {
+    /// Per fused factor, its stored content rows when compact (`None`: the
+    /// full layout).
+    pub factors: Vec<Option<u32>>,
+    /// Per split current, its stored term rows when compact.
+    pub currents: Vec<Option<u32>>,
+}
+
+impl CompactInputs {
+    /// Whether no input is compact.
+    pub fn is_empty(&self) -> bool {
+        self.factors.iter().chain(&self.currents).all(Option::is_none)
+    }
+
+    /// The local row of each original row flagged in `read` (`u32::MAX`
+    /// for the others): the rank of the row among the flagged ones.
+    pub fn local_rows(read: &[bool]) -> Vec<u32> {
+        let mut next = 0u32;
+        read.iter()
+            .map(|&kept| {
+                if kept {
+                    next += 1;
+                    next - 1
+                } else {
+                    u32::MAX
+                }
+            })
+            .collect()
+    }
 }
 
 struct Tables {
@@ -3890,6 +3965,7 @@ impl LoopProgramV4 {
                 edges,
                 split,
                 costs,
+                layout: RowLayout::Identity,
             });
         }
         for (index, step) in steps.iter().enumerate() {
@@ -4195,6 +4271,7 @@ impl LoopProgramV4 {
                     edges,
                     split,
                     costs,
+                    layout: RowLayout::Identity,
                 },
                 weights: edge_weights,
                 closure,
