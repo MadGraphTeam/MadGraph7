@@ -115,6 +115,24 @@ def _double_pairs(values: Iterable[Sequence[Any]]) -> list[complex]:
     return [complex(float(re), float(im)) for re, im in values]
 
 
+def _real_parts(
+    keys: Iterable[Any], pairs: Iterable[Sequence[Any]], numbers: Any
+) -> dict[Any, Any]:
+    """``{key: numbers.real(Decimal(str(re)))}`` of a native output's
+    [re, im] pairs. A finite binary64 ``re`` is that value already (its
+    shortest text is exact and converts back to it), so it is kept as is."""
+
+    if numbers.double:
+        return {
+            key: re if type(re) is float and re - re == 0.0 else float(Decimal(str(re)))
+            for key, (re, _im) in zip(keys, pairs, strict=True)
+        }
+    real = numbers.real
+    return {
+        key: real(Decimal(str(re))) for key, (re, _im) in zip(keys, pairs, strict=True)
+    }
+
+
 def _carrier_pairs(numbers: Any) -> Callable[[Iterable[Sequence[Any]]], list[Any]]:
     """A native lane's [re, im] decimal texts in ``numbers``' carrier."""
 
@@ -3467,44 +3485,28 @@ class NativeExecutor:
                     if extra["check"] is not None:
                         scaleless_check = read(extra["check"][index], twin.exported)
                 if output.get("counterterms") is not None:
-                    evaluation.counterterms = {
-                        key: numbers.real(Decimal(str(re)))
-                        for key, (re, _im) in zip(
-                            exported.trees.counterterm_outputs,
-                            output["counterterms"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.counterterms = _real_parts(
+                        exported.trees.counterterm_outputs,
+                        output["counterterms"][index],
+                        numbers,
+                    )
                     evaluation.native_counterterms = True
                 if regulated is not None:
-                    evaluation.counterterms_uv = {
-                        key: numbers.real(Decimal(str(re)))
-                        for key, (re, _im) in zip(
-                            exported.trees.counterterm_outputs,
-                            regulated[index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.counterterms_uv = _real_parts(
+                        exported.trees.counterterm_outputs, regulated[index], numbers
+                    )
                 if output.get("born") is not None:
-                    evaluation.born = {
-                        order: numbers.real(Decimal(str(re)))
-                        for order, (re, _im) in zip(
-                            exported.trees.squared_orders,
-                            output["born"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.born = _real_parts(
+                        exported.trees.squared_orders, output["born"][index], numbers
+                    )
                 if output.get("loop_born") is not None and getattr(
                     evaluation, "loop_sources", None
                 ):
-                    evaluation.loop_born = {
-                        order: numbers.real(Decimal(str(re)))
-                        for order, (re, _im) in zip(
-                            exported.trees.squared_orders,
-                            output["loop_born"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.loop_born = _real_parts(
+                        exported.trees.squared_orders,
+                        output["loop_born"][index],
+                        numbers,
+                    )
                 if exported.amplitude is not None:
                     # Loop-induced: the native amplitude sum per (loop order,
                     # column), its re-test, budget and scale (``induced``).

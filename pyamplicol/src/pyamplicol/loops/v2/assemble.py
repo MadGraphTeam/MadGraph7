@@ -5500,17 +5500,19 @@ class _PointEvaluation:
             # A model with pole regulators: the counterterms' own UV parts.
             counterterms_uv = self._counterterms_uv()
         components: dict[str, dict[Orders, Laurent]] = {name: {} for name in COMPONENTS}
+        counterterms = self.counterterms
+        powers = LAURENT_POWERS[:width]
         for sector, _pairs in slice_.sectors:
             values = {
                 "bare": bare.get(sector, Laurent(*[zero] * width)),
             }
-            for name in ("r2", "uv_local", FIELD_COMPONENT):
-                values[name] = Laurent(
-                    *[
-                        self.counterterms.get((name, sector, power), zero)
-                        for power in LAURENT_POWERS[:width]
-                    ]
-                )
+            local = []
+            for name in LOCAL_COMPONENTS:
+                terms = [
+                    counterterms.get((name, sector, power), zero) for power in powers
+                ]
+                local.append(terms)
+                values[name] = Laurent(*terms)
             if origins is not None:
                 ultraviolet = None
                 if counterterms_uv is not None:
@@ -5534,6 +5536,20 @@ class _PointEvaluation:
                     for name in COMPONENTS:
                         origins[origin][name][sector] = part[name]
                 values = select_sector(parts, self.mode, Laurent)
+            elif len(values["bare"].coefficients) == width:
+                # ``uv_local + field`` and ``bare + uv + r2`` (``Laurent.
+                # __add__``), coefficient by coefficient in the same order.
+                r2_terms, local_terms, field_terms = local
+                uv = [a + b for a, b in zip(local_terms, field_terms, strict=True)]
+                values["uv"] = Laurent(*uv)
+                values["virtual"] = Laurent(
+                    *[
+                        (a + b) + c
+                        for a, b, c in zip(
+                            values["bare"].coefficients, uv, r2_terms, strict=True
+                        )
+                    ]
+                )
             else:
                 values["uv"] = values["uv_local"] + values[FIELD_COMPONENT]
                 values["virtual"] = values["bare"] + values["uv"] + values["r2"]
@@ -5541,16 +5557,9 @@ class _PointEvaluation:
                 components[name][sector] = values[name]
         totals = [sum(self.born.values(), zero)]
         for name in COMPONENTS:
+            columns = [laurent.coefficients for laurent in components[name].values()]
             for k in range(width):
-                totals.append(
-                    sum(
-                        (
-                            laurent.coefficients[k]
-                            for laurent in components[name].values()
-                        ),
-                        zero,
-                    )
-                )
+                totals.append(sum([column[k] for column in columns], zero))
         # Catani's operators are the full-colour pole prediction of QCD and
         # QED corrections (massless and stable massive coloured or charged
         # legs; ``_ir_poles``); in "uv" mode the renormalised virtual has no

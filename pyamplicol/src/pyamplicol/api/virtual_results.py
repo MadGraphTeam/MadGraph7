@@ -1420,6 +1420,11 @@ class VirtualLaneDiagnostic:
 
 
 def _scalar(value: object, correlated: bool, arithmetic: str) -> VirtualScalar:
+    if type(value) is float and arithmetic == "double":
+        # The common binary64 coefficient (``float(value)`` is ``value``).
+        if not math.isfinite(value):
+            raise ValueError("failed lanes must omit values, not return nonfinite data")
+        return value
     if isinstance(value, bool):
         raise TypeError("virtual values must be numerical coefficients")
     if arithmetic != "double" and not isinstance(value, (Decimal, CorrelatedValue)):
@@ -1649,10 +1654,14 @@ def _freeze_axes(
         return LaurentCoefficients(
             _scalar(values[0], correlated, arithmetic), absent, absent
         )
-    frozen = tuple(
-        _freeze_axes(value, dimensions[1:], correlated, arithmetic, laurent, with_poles)
-        for value in values
-    )
+    inner = dimensions[1:]
+    if inner:
+        frozen = tuple(
+            _freeze_axes(value, inner, correlated, arithmetic, laurent, with_poles)
+            for value in values
+        )
+    else:
+        frozen = tuple(_scalar(value, correlated, arithmetic) for value in values)
     # The terminal dimension was checked above and every child has passed the
     # scalar validator; only this validated terminal tuple becomes Laurent data.
     return (
@@ -1723,7 +1732,15 @@ def _orders(
 
 def _scalar_kinds(value: object) -> set[type[object]]:
     if isinstance(value, tuple):
-        return set().union(*(_scalar_kinds(item) for item in value if item is not None))
+        kinds: set[type[object]] = set()
+        for item in value:
+            if item is None:
+                continue
+            if isinstance(item, tuple):
+                kinds |= _scalar_kinds(item)
+            else:
+                kinds.add(type(item))
+        return kinds
     return {type(value)}
 
 
