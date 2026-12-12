@@ -4912,6 +4912,35 @@ enum RowSet {
     Words(Box<[u64]>),
 }
 
+/// Iterator of [`RowSet::intersection`].
+struct RowIntersection<'a> {
+    a: &'a [u64],
+    b: &'a [u64],
+    next_word: usize,
+    words: usize,
+    base: usize,
+    bits: u64,
+}
+
+impl Iterator for RowIntersection<'_> {
+    type Item = usize;
+
+    #[inline(always)]
+    fn next(&mut self) -> Option<usize> {
+        while self.bits == 0 {
+            if self.next_word >= self.words {
+                return None;
+            }
+            self.bits = self.a[self.next_word] & self.b[self.next_word];
+            self.base = self.next_word * 64;
+            self.next_word += 1;
+        }
+        let bit = self.bits.trailing_zeros() as usize;
+        self.bits &= self.bits - 1;
+        Some(self.base + bit)
+    }
+}
+
 impl RowSet {
     fn from_block(block: &[Option<usize>]) -> Self {
         let rows = block.len();
@@ -5112,6 +5141,28 @@ impl RowSet {
                 }
             }
             _ => unreachable!("RowSet variant mismatch"),
+        }
+    }
+
+    /// The rows of [`Self::for_each_intersection`], in the same ascending
+    /// order, as an iterator: a caller's loop body then stays in the caller
+    /// and is compiled with the caller's target features, where a callback
+    /// is a separate function compiled for the baseline.
+    #[inline(always)]
+    fn intersection<'a>(&'a self, other: &'a Self) -> RowIntersection<'a> {
+        let (a, b): (&[u64], &[u64]) = match (self, other) {
+            (Self::Bits256(a), Self::Bits256(b)) => (a, b),
+            (Self::Words(a), Self::Words(b)) => (a, b),
+            _ => unreachable!("RowSet variant mismatch"),
+        };
+        let words = a.len().min(b.len());
+        RowIntersection {
+            a,
+            b,
+            next_word: 0,
+            words,
+            base: 0,
+            bits: 0,
         }
     }
 
@@ -5513,6 +5564,8 @@ struct GroupContrib {
     component: u32,
     weight: u32,
     sign: i8,
+    /// Index of `(coupling, weight)` among the plan's distinct pairs.
+    pair: u32,
 }
 
 struct ClosureGroup {
@@ -5535,6 +5588,8 @@ struct ClosurePlan {
     block_pool: Vec<u32>,
     mask_pool: Vec<u32>,
     contribs: Vec<GroupContrib>,
+    /// Number of distinct `(coupling, weight)` pairs of `contribs`.
+    pairs: usize,
     max_real_regs: usize,
     max_cplx_regs: usize,
 }
@@ -5645,6 +5700,7 @@ impl ClosurePlan {
                     component: u32::try_from(component).expect("component index fits u32"),
                     weight: u32::try_from(weight).expect("weight index fits u32"),
                     sign,
+                    pair: 0,
                 });
             }
         }
@@ -5693,12 +5749,18 @@ impl ClosurePlan {
                 row_mask: g.row_mask,
             });
         }
+        let mut pair_index: HashMap<(u32, u32), u32> = HashMap::new();
+        for contrib in &mut contribs {
+            let next = u32::try_from(pair_index.len()).expect("pair count fits u32");
+            contrib.pair = *pair_index.entry((contrib.coupling, contrib.weight)).or_insert(next);
+        }
         Self {
             compiled,
             groups,
             block_pool,
             mask_pool,
             contribs,
+            pairs: pair_index.len(),
             max_real_regs,
             max_cplx_regs,
         }
@@ -5861,6 +5923,11 @@ struct BandScratch<T, const L: usize> {
     cplx_im: Vec<[T; L]>,
     facs: Vec<(usize, [T; L], [T; L])>,
     starts: Vec<usize>,
+    /// `coupling x weight` per [`ClosurePlan`] pair for the chunk whose
+    /// first point `pair_chunk` holds (`usize::MAX`: none yet).
+    pair_re: Vec<[T; L]>,
+    pair_im: Vec<[T; L]>,
+    pair_chunk: Vec<usize>,
 }
 
 #[inline(always)]
@@ -5871,7 +5938,6 @@ fn eval_closure_points_band_body<T: Carrier, const L: usize>(
     pt0: usize,
     full_chunk: bool,
     lanes: &[usize; L],
-    zero: &T,
     zero_lane: &[T; L],
     scratch: &mut BandScratch<T, L>,
 ) {
@@ -5911,20 +5977,29 @@ fn eval_closure_points_band_body<T: Carrier, const L: usize>(
             if ctx.active.is_some_and(|act| !act[c_idx]) {
                 continue;
             }
-            let w = &ctx.weights[contrib.weight as usize];
-            let neg = contrib.sign < 0;
-            let mut f_re: [T; L] = std::array::from_fn(|_| zero.clone());
-            let mut f_im: [T; L] = std::array::from_fn(|_| zero.clone());
-            for (l, &pt) in lanes.iter().enumerate() {
-                let prod = ctx.couplings[pt][c_idx].clone() * w;
-                if neg {
-                    f_re[l] = -prod.re;
-                    f_im[l] = -prod.im;
-                } else {
-                    f_re[l] = prod.re;
-                    f_im[l] = prod.im;
+            // `coupling x weight` of this chunk's points, computed once per
+            // chunk for every (coupling, weight) pair the groups and bands
+            // share; the sign is applied to the same exact product.
+            let pair = contrib.pair as usize;
+            if scratch.pair_chunk[pair] != pt0 {
+                let w = &ctx.weights[contrib.weight as usize];
+                let (p_re, p_im) = (&mut scratch.pair_re[pair], &mut scratch.pair_im[pair]);
+                for (l, &pt) in lanes.iter().enumerate() {
+                    let prod = ctx.couplings[pt][c_idx].clone() * w;
+                    p_re[l] = prod.re;
+                    p_im[l] = prod.im;
                 }
+                scratch.pair_chunk[pair] = pt0;
             }
+            let (p_re, p_im) = (&scratch.pair_re[pair], &scratch.pair_im[pair]);
+            let (f_re, f_im): ([T; L], [T; L]) = if contrib.sign < 0 {
+                (
+                    std::array::from_fn(|l| -p_re[l].clone()),
+                    std::array::from_fn(|l| -p_im[l].clone()),
+                )
+            } else {
+                (p_re.clone(), p_im.clone())
+            };
             scratch.facs.push((contrib.component as usize, f_re, f_im));
         }
         if scratch.facs.is_empty() {
@@ -5954,8 +6029,10 @@ fn eval_closure_points_band_body<T: Carrier, const L: usize>(
             );
         }
 
-        // Evaluate only live helicity rows of this group in this band.
-        group.row_mask.for_each_intersection(band_mask, |row| {
+        // Evaluate only live helicity rows of this group in this band. A
+        // plain loop, not a row callback: the body must be compiled inside
+        // the target-feature wrapper of `eval_closure_points_band`.
+        for row in group.row_mask.intersection(band_mask) {
             scratch.starts.clear();
             for &b in g_blocks {
                 scratch.starts.push(
@@ -6003,7 +6080,7 @@ fn eval_closure_points_band_body<T: Carrier, const L: usize>(
                 &scratch.cplx_im[out_reg],
                 &scratch.facs,
             );
-        });
+        }
     }
 }
 
@@ -6015,7 +6092,6 @@ super::kernels::dispatched! {
         pt0: usize,
         full_chunk: bool,
         lanes: &[usize; L],
-        zero: &T,
         zero_lane: &[T; L],
         scratch: &mut BandScratch<T, L>,
     ) => eval_closure_points_band_body;
@@ -6396,6 +6472,9 @@ impl<T: Carrier> ClosureCtx<'_, T> {
             cplx_im: vec![zero_lane.clone(); cplan.max_cplx_regs],
             facs: Vec::new(),
             starts: Vec::new(),
+            pair_re: vec![zero_lane.clone(); cplan.pairs],
+            pair_im: vec![zero_lane.clone(); cplan.pairs],
+            pair_chunk: vec![usize::MAX; cplan.pairs],
         };
 
         let eval_band = |chunk: usize, band: &LiveBand, scratch: &mut BandScratch<T, L>| {
@@ -6409,18 +6488,17 @@ impl<T: Carrier> ClosureCtx<'_, T> {
                 pt0,
                 full_chunk,
                 &lanes,
-                zero,
                 &zero_lane,
                 scratch,
             );
         };
 
         if threads == 1 || threads <= chunks {
-            let run_chunk = |(chunk, chunk_out): (usize, &mut [Vec<Complex<T>>])| {
-                let mut scratch = make_scratch();
+            let run_chunk = |scratch: &mut BandScratch<T, L>,
+                             (chunk, chunk_out): (usize, &mut [Vec<Complex<T>>])| {
                 let count = chunk_out.len();
                 for band in &bands {
-                    eval_band(chunk, band, &mut scratch);
+                    eval_band(chunk, band, scratch);
                     for (slot, &row) in band.rows.iter().enumerate() {
                         let src_re = &scratch.b_re[slot * width..(slot + 1) * width];
                         let src_im = &scratch.b_im[slot * width..(slot + 1) * width];
@@ -6435,10 +6513,13 @@ impl<T: Carrier> ClosureCtx<'_, T> {
                 }
             };
             if threads > 1 && chunks > 1 {
-                out.par_chunks_mut(L).enumerate().for_each(run_chunk);
+                out.par_chunks_mut(L)
+                    .enumerate()
+                    .for_each_init(make_scratch, run_chunk);
             } else {
+                let mut scratch = make_scratch();
                 for item in out.chunks_mut(L).enumerate() {
-                    run_chunk(item);
+                    run_chunk(&mut scratch, item);
                 }
             }
         } else {
