@@ -281,6 +281,9 @@ struct Trees {
     /// first use; the executor is shared with Python threads, hence the lock
     /// (and executors of one carrier derived from each other share it).
     runtime: Arc<Mutex<Option<Box<dyn Any + Send>>>>,
+    /// Cached tree liveness for structurally zero Born rows (built once per
+    /// program for inclusive schedule-B evaluations without observable columns).
+    structural_trees: Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
 }
 
 /// What a batch's tree fills share (`Trees::prepare`): the bound
@@ -293,7 +296,7 @@ struct Filling<T> {
     loop_sources: Option<Vec<rusticol_core::loop_v2::trees::LoopSources<T>>>,
     points: usize,
     /// A selection's row liveness of the tree program (`evaluate_with`).
-    rows: Option<rusticol_core::loop_v2::trees::TreeRows>,
+    rows: Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
 }
 
 impl<T: Clone> Filling<T> {
@@ -522,7 +525,7 @@ impl Trees {
                     sources,
                     loop_sources,
                     chunk,
-                    filling.rows.as_ref(),
+                    filling.rows.as_deref(),
                     zero,
                 )
                 .map_err(error)
@@ -1239,7 +1242,8 @@ where
                 let plan_seconds = started.elapsed().as_secs_f64();
                 let tree_rows = live
                     .as_deref()
-                    .and_then(|live| trees.program.live_rows(executor.plan(), live));
+                    .and_then(|live| trees.program.live_rows(executor.plan(), live))
+                    .map(Arc::new);
                 let seconds = live.as_ref().map(|_| {
                     let total = started.elapsed().as_secs_f64();
                     (total, total - plan_seconds)
@@ -1247,7 +1251,44 @@ where
                 Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds))
             })
             .map_err(error)?,
-        None => (None, None, None),
+        None => {
+            let has_loop_sources = inputs
+                .get_item("loop_sources")?
+                .is_some_and(|v| !v.is_none());
+            if selection.families.is_none()
+                && !has_loop_sources
+                && !executor.plan().amplitude
+                && !executor.plan().dressed
+                && !trees.program.has_columns()
+            {
+                if let Some(structural_born) = trees.program.structurally_live_born_rows() {
+                    py.detach(|| {
+                        let live = executor.live_rows_structural(
+                            &structural_born,
+                            None,
+                            options.schedule,
+                        )?;
+                        let tree_rows = live.as_deref().and_then(|live| {
+                            trees
+                                .structural_trees
+                                .get_or_init(|| {
+                                    trees
+                                        .program
+                                        .live_rows_structural(executor.plan(), live)
+                                        .map(Arc::new)
+                                })
+                                .clone()
+                        });
+                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None))
+                    })
+                    .map_err(error)?
+                } else {
+                    (None, None, None)
+                }
+            } else {
+                (None, None, None)
+            }
+        }
     };
     let started = std::time::Instant::now();
     let mut filling = trees.prepare(executor, inputs, &batch.scales, &zero)?;
@@ -1258,7 +1299,7 @@ where
         filling.sources = selection.sources(filling.sources.take(), batch.momenta.len());
     }
     filling.rows = tree_rows;
-    let tree_counts = trees.program.row_counts(filling.rows.as_ref());
+    let tree_counts = trees.program.row_counts(filling.rows.as_deref());
     // An amplitude-mode row selection exports its kept rows only (their
     // amplitude slots and counterterm kets; lit-dress (H)).
     let kept = match (&selection.rows, executor.plan().amplitude) {
@@ -1744,6 +1785,7 @@ impl V2Executor {
                 Ok::<_, rusticol_core::RusticolError>(Trees {
                     program: Arc::new(program),
                     runtime: Arc::new(Mutex::new(None)),
+                    structural_trees: Arc::new(std::sync::OnceLock::new()),
                 })
             })
             .transpose()
@@ -1829,6 +1871,7 @@ impl V2Executor {
                 } else {
                     Arc::new(Mutex::new(None))
                 },
+                structural_trees: shared.structural_trees.clone(),
             }),
             _ => None,
         };

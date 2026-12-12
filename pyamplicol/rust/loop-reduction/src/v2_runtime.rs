@@ -721,6 +721,8 @@ pub(crate) struct Runner {
     threads: Option<usize>,
     executors: BTreeMap<usize, V2Executor>,
     runtimes: HashMap<V2Precision, Box<dyn Any + Send>>,
+    /// Cached tree liveness for structurally zero Born rows.
+    structural_trees: std::sync::OnceLock<Option<Arc<TreeRows>>>,
 }
 
 impl Runner {
@@ -737,6 +739,7 @@ impl Runner {
             threads,
             executors: BTreeMap::new(),
             runtimes: HashMap::new(),
+            structural_trees: std::sync::OnceLock::new(),
         })
     }
 
@@ -933,7 +936,36 @@ impl Runner {
         let live = executor.live_rows(rows, None, options.schedule)?;
         let trees = live
             .as_deref()
-            .and_then(|live| self.trees.live_rows(executor.plan(), live));
+            .and_then(|live| self.trees.live_rows(executor.plan(), live))
+            .map(Arc::new);
+        Ok(RowLiveness { live, trees })
+    }
+
+    /// Cached row liveness from structurally zero Born rows for inclusive
+    /// schedule-B runs (no observable columns, not amplitude/dressed mode).
+    pub(crate) fn structural_liveness(
+        &mut self,
+        lanes: usize,
+        options: &V2Options,
+    ) -> RusticolResult<RowLiveness> {
+        if self.plan.amplitude || self.plan.dressed || self.trees.has_columns() {
+            return Ok(RowLiveness::none());
+        }
+        let Some(structural_born) = self.trees.structurally_live_born_rows() else {
+            return Ok(RowLiveness::none());
+        };
+        self.executor(lanes)?;
+        let executor = &self.executors[&lanes];
+        let live = executor.live_rows_structural(&structural_born, None, options.schedule)?;
+        let trees = live.as_deref().and_then(|live| {
+            self.structural_trees
+                .get_or_init(|| {
+                    self.trees
+                        .live_rows_structural(executor.plan(), live)
+                        .map(Arc::new)
+                })
+                .clone()
+        });
         Ok(RowLiveness { live, trees })
     }
 
@@ -979,7 +1011,7 @@ impl Runner {
                     None,
                     None,
                     chunk,
-                    Some(tree_rows),
+                    Some(tree_rows.as_ref()),
                     zero,
                 )
             },
@@ -1018,7 +1050,7 @@ impl Runner {
 /// ([`Runner::row_liveness`]).
 pub(crate) struct RowLiveness {
     live: Option<Arc<LiveRows>>,
-    trees: Option<TreeRows>,
+    trees: Option<Arc<TreeRows>>,
 }
 
 impl RowLiveness {
@@ -1064,13 +1096,14 @@ impl Runner {
                 let live = executor.live_rows(rows, masks.families.as_deref(), options.schedule)?;
                 let trees = live
                     .as_deref()
-                    .and_then(|live| self.trees.live_rows(executor.plan(), live));
+                    .and_then(|live| self.trees.live_rows(executor.plan(), live))
+                    .map(Arc::new);
                 RowLiveness { live, trees }
             }
             None => RowLiveness::none(),
         };
         let sources = masks.sources::<T>(None, incoming.len());
-        let tree_rows = live.trees.as_ref();
+        let tree_rows = live.trees.as_deref();
         let (bound, mut inputs) = self.bind_and_fill(
             precision,
             lanes,
@@ -2554,10 +2587,19 @@ impl V2Runtime {
         let lanes = precision.lanes(momenta.len());
         let incoming = self.incoming(momenta);
         let values = self.parameter_values()?;
+        let options = V2Options {
+            poles: mode.lanes(),
+            contraction: contraction(&self.artifact.metadata.color_contraction),
+            check,
+            rescue: self.rescue_inputs(),
+            refinement: self.refinement_inputs(),
+            ..V2Options::default()
+        };
+        let structural = self.process.structural_liveness(lanes, &options)?;
         // The tree and closure stages run on the executor's pool (the
         // runtime's `threads` bound), not on the global one.
-        let (bound, inputs) = self.process.fill(
-            precision, lanes, &values, scales, &incoming, poles, None, zero,
+        let (bound, inputs) = self.process.fill_live(
+            precision, lanes, &values, scales, &incoming, poles, &structural, zero,
         )?;
         let born = inputs
             .born_squared
@@ -2572,19 +2614,11 @@ impl V2Runtime {
             inputs.block_rows,
             inputs.born,
         );
-        let options = V2Options {
-            poles: mode.lanes(),
-            contraction: contraction(&self.artifact.metadata.color_contraction),
-            check,
-            rescue: self.rescue_inputs(),
-            refinement: self.refinement_inputs(),
-            ..V2Options::default()
-        };
         self.backend(precision)?;
         let backend = self.backends.get_mut(&precision).expect("the backend");
         let results = self
             .process
-            .evaluate(lanes, &batch, zero, backend, options)?;
+            .evaluate_live(lanes, &batch, zero, backend, options, &structural)?;
         // The companion's seeds take the FFT where certified, never required
         // (`plan_export.NativeExecutor.scaleless`).
         let options = V2Options {
@@ -2600,8 +2634,8 @@ impl V2Runtime {
         let counterterms_uv =
             match (self.regulated_values(&values), mode.split()) {
                 (Some(regulated), true) => {
-                    let (_, inputs) = self.process.fill(
-                        precision, lanes, &regulated, scales, &incoming, true, None, zero,
+                    let (_, inputs) = self.process.fill_live(
+                        precision, lanes, &regulated, scales, &incoming, true, &structural, zero,
                     )?;
                     Some(inputs.counterterms.ok_or_else(|| {
                         invalid("the tree program forms no counterterm components")
@@ -2614,12 +2648,21 @@ impl V2Runtime {
         // residues of its lanes (`plan_export.NativeExecutor.reduce`).
         let twin_results = if mode.split() && self.companion()?.is_some() {
             let twin = self.scaleless.as_mut().expect("the companion is built");
-            let (bound, inputs) = twin.fill(
-                precision, lanes, &values, scales, &incoming, true, None, zero,
+            let twin_structural = twin.structural_liveness(lanes, &options)?;
+            let (bound, inputs) = twin.fill_live(
+                precision,
+                lanes,
+                &values,
+                scales,
+                &incoming,
+                true,
+                &twin_structural,
+                zero,
             )?;
             let batch = v2_batch(incoming, scales, bound, inputs.block_rows, inputs.born);
             let backend = self.backends.get_mut(&precision).expect("the backend");
-            let twin_results = twin.evaluate(lanes, &batch, zero, backend, options)?;
+            let twin_results =
+                twin.evaluate_live(lanes, &batch, zero, backend, options, &twin_structural)?;
             if twin_results.len() != results.len() {
                 return Err(invalid("the companion evaluated another batch"));
             }

@@ -1041,6 +1041,12 @@ impl<T: Carrier> Pool<T> {
         })
     }
 
+    /// A buffer of `len` reals without zeroing a reused held buffer: the
+    /// caller overwrites every element that any later step reads.
+    pub fn take_unzeroed(&mut self, len: usize) -> Vec<T> {
+        self.take_with(len, |_| {})
+    }
+
     /// A buffer of `len` reals: the held buffer of the smallest capacity
     /// that fits (never reallocated), its held values (up to `len`) given
     /// to `zero` and the rest zero, else a new zero one.
@@ -1084,11 +1090,22 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
     let mut written: Vec<Option<Vec<bool>>> = steps
         .iter()
         .map(|step| {
-            (step.split.is_none() && step.trace.is_none()).then(|| {
+            step.trace.is_none().then(|| {
                 let mut rows = vec![false; step.rows * columns];
-                for link in step.edges.iter().flat_map(|edge| &edge.links) {
-                    if let Some(row) = rows.get_mut(link.output as usize) {
-                        *row = true;
+                match &step.split {
+                    None => {
+                        for link in step.edges.iter().flat_map(|edge| &edge.links) {
+                            if let Some(row) = rows.get_mut(link.output as usize) {
+                                *row = true;
+                            }
+                        }
+                    }
+                    Some(split) => {
+                        for &target in split.groups.iter().flat_map(|g| &g.targets) {
+                            if let Some(row) = rows.get_mut(target as usize) {
+                                *row = true;
+                            }
+                        }
                     }
                 }
                 rows

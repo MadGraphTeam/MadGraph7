@@ -1690,6 +1690,21 @@ impl LoopProgramV4 {
         self.gathers.get(content, products, seeded)
     }
 
+    /// The gather schedule of a split vertex `vertex` on products table
+    /// `products` (`None`: the vertex runs [`super::kernels::split_vertex`]).
+    #[inline]
+    pub fn vertex_gather(
+        &self,
+        vertex: usize,
+        products: usize,
+        seeded: bool,
+    ) -> Option<&super::kernels::GatherSchedule> {
+        self.gathers
+            .vertex_gathers
+            .get(&(vertex, products, seeded))
+            .map(|&id| &self.gathers.vertex_schedules[id])
+    }
+
     /// The diagonal schedule of a fused trace step's edge of content
     /// `content` on products table `products` with `d_alpha` cut indices
     /// (lit-dress lever A; `None`: the step forms its whole output).
@@ -1737,10 +1752,14 @@ pub struct Gathers {
     /// [`LoopProgramV4::diagonal`].
     diagonals: BTreeMap<(usize, usize, bool, usize), usize>,
     diagonal_schedules: Vec<super::kernels::DiagonalSchedule>,
+    /// Per `(vertex, products table, seeded)` of a split step's vertex group,
+    /// its index in `vertex_schedules` (ordered for canonical `Debug`).
+    vertex_gathers: BTreeMap<(usize, usize, bool), usize>,
+    vertex_schedules: Vec<super::kernels::GatherSchedule>,
 }
 
 impl Gathers {
-    /// The schedules of every fused edge of `program`.
+    /// The schedules of every fused edge and split vertex of `program`.
     fn build(program: &LoopProgramV4) -> Self {
         let products = program.products.len();
         let mut gathers = Self {
@@ -1749,23 +1768,35 @@ impl Gathers {
             schedules: Vec::new(),
             diagonals: BTreeMap::new(),
             diagonal_schedules: Vec::new(),
+            vertex_gathers: BTreeMap::new(),
+            vertex_schedules: Vec::new(),
         };
         let mut used = BTreeSet::new();
-        let fused = |step: &Step, used: &mut BTreeSet<(usize, usize, bool)>| {
-            if step.split.is_none() {
-                for edge in &step.edges {
-                    used.insert((edge.content, edge.products, step.seeded));
+        let mut used_vertices = BTreeSet::new();
+        let collect_step = |step: &Step,
+                            used: &mut BTreeSet<(usize, usize, bool)>,
+                            used_vertices: &mut BTreeSet<(usize, usize, bool)>| {
+            match &step.split {
+                None => {
+                    for edge in &step.edges {
+                        used.insert((edge.content, edge.products, step.seeded));
+                    }
+                }
+                Some(split) => {
+                    for group in &split.groups {
+                        used_vertices.insert((group.vertex, group.products, step.seeded));
+                    }
                 }
             }
         };
         for family in &program.families {
             for step in &family.steps {
-                fused(step, &mut used);
+                collect_step(step, &mut used, &mut used_vertices);
             }
         }
         if let Some(merged) = &program.merged {
             for state in &merged.states {
-                fused(&state.step, &mut used);
+                collect_step(&state.step, &mut used, &mut used_vertices);
             }
         }
         for state in program.forward.iter().flatten() {
@@ -1783,6 +1814,20 @@ impl Gathers {
                 let slot = gathers.slot(content, table, seeded);
                 gathers.index[slot] =
                     u32::try_from(gathers.schedules.len()).expect("gather schedules exceed u32");
+            }
+        }
+        for (vertex, table, seeded) in used_vertices {
+            let layout = if seeded {
+                &program.vertices[vertex].seeded
+            } else {
+                &program.vertices[vertex].open
+            };
+            let products = &program.products[table];
+            if let Some(schedule) = super::kernels::GatherSchedule::new(layout, products) {
+                gathers
+                    .vertex_gathers
+                    .insert((vertex, table, seeded), gathers.vertex_schedules.len());
+                gathers.vertex_schedules.push(schedule);
             }
         }
         // The diagonals of schedule B's fused trace steps (the row-pruned

@@ -60,6 +60,7 @@
 //! bitwise the baseline's too.
 
 use super::poly::{MonomialProductTable, SegmentEntry, SegmentLayout};
+use super::seeds::SeedSource;
 use ninjars::fast::tensor_layout::{monomials, ncoeff};
 use symbolica::domains::float::FloatLike;
 
@@ -412,6 +413,52 @@ fn cmac<T: FloatLike, const L: usize>(acc: &mut [T], x: &[T], y: &[T]) {
     }
 }
 
+/// `acc += x * y` on complex lane arrays held in registers (separate `re`/`im`
+/// locals so LLVM promotes every accumulator to SIMD registers with zero spills).
+#[inline(always)]
+fn cmac_acc<T: FloatLike, const L: usize>(
+    acc_re: &mut [T; L],
+    acc_im: &mut [T; L],
+    x: &[T],
+    y_re: &[T],
+    y_im: &[T],
+) {
+    let (x_re, x_im) = x[..2 * L].split_at(L);
+    for l in 0..L {
+        acc_re[l] += x_re[l].clone() * &y_re[l] - x_im[l].clone() * &y_im[l];
+        acc_im[l] += x_re[l].clone() * &y_im[l] + x_im[l].clone() * &y_re[l];
+    }
+}
+
+/// Load a complex lane vector into `(re, im)` arrays.
+#[inline(always)]
+fn load_acc<T: FloatLike, const L: usize>(src: &[T], re: &mut [T; L], im: &mut [T; L]) {
+    let (s_re, s_im) = src[..2 * L].split_at(L);
+    for l in 0..L {
+        re[l].clone_from(&s_re[l]);
+        im[l].clone_from(&s_im[l]);
+    }
+}
+
+/// Store `(re, im)` arrays into a complex lane vector.
+#[inline(always)]
+fn store_acc<T: FloatLike, const L: usize>(dst: &mut [T], re: &[T; L], im: &[T; L]) {
+    let (d_re, d_im) = dst[..2 * L].split_at_mut(L);
+    for l in 0..L {
+        d_re[l].clone_from(&re[l]);
+        d_im[l].clone_from(&im[l]);
+    }
+}
+
+/// Clear `(re, im)` arrays to `zero`.
+#[inline(always)]
+fn zero_acc<T: FloatLike, const L: usize>(re: &mut [T; L], im: &mut [T; L], zero: &T) {
+    for l in 0..L {
+        re[l].clone_from(zero);
+        im[l].clone_from(zero);
+    }
+}
+
 /// Sets every value to zero, keeping each value's precision.
 pub fn clear<T: FloatLike>(values: &mut [T]) {
     for value in values {
@@ -618,6 +665,94 @@ fn fused_edge_gathered_body<T: FloatLike, const L: usize>(
     debug_assert_eq!(input.len() % input_row, 0, "input is not whole rows");
     debug_assert_eq!(factor.len() % factor_row, 0, "factor is not whole rows");
     debug_assert_eq!(output.len() % output_row, 0, "output is not whole rows");
+    if segment.cut == 4 && L < 16 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for link in links {
+            let source = &input[link.input as usize * input_row..][..input_row];
+            let (s0, rest) = source.split_at(cut_in);
+            let (s1, rest) = rest.split_at(cut_in);
+            let (s2, s3) = rest.split_at(cut_in);
+            let x = &factor[link.block as usize * factor_row..][..factor_row];
+            let target = &mut output[link.output as usize * output_row..][..output_row];
+            let (t0, rest) = target.split_at_mut(cut_out);
+            let (t1, rest) = rest.split_at_mut(cut_out);
+            let (t2, t3) = rest.split_at_mut(cut_out);
+            let mut start = 0;
+            for (col, ends) in schedule.ends.chunks_exact(schedule.targets).enumerate() {
+                for (t, &end) in ends.iter().enumerate() {
+                    let end = end as usize;
+                    if end == start {
+                        continue;
+                    }
+                    let d_off = (col * m_out + t) * v;
+                    load_acc::<T, L>(&t0[d_off..], &mut a0_re, &mut a0_im);
+                    load_acc::<T, L>(&t1[d_off..], &mut a1_re, &mut a1_im);
+                    load_acc::<T, L>(&t2[d_off..], &mut a2_re, &mut a2_im);
+                    load_acc::<T, L>(&t3[d_off..], &mut a3_re, &mut a3_im);
+                    for &[s, e] in &schedule.terms[start..end] {
+                        let (y_re, y_im) = x[e as usize * v..][..v].split_at(L);
+                        let s_off = s as usize * v;
+                        cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a2_re, &mut a2_im, &s2[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a3_re, &mut a3_im, &s3[s_off..], y_re, y_im);
+                    }
+                    store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                    store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                    store_acc::<T, L>(&mut t2[d_off..], &a2_re, &a2_im);
+                    store_acc::<T, L>(&mut t3[d_off..], &a3_re, &a3_im);
+                    start = end;
+                }
+            }
+        }
+        return;
+    }
+    if segment.cut == 4 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for link in links {
+            let source = &input[link.input as usize * input_row..][..input_row];
+            let x = &factor[link.block as usize * factor_row..][..factor_row];
+            let target = &mut output[link.output as usize * output_row..][..output_row];
+            for pair in 0..2 {
+                let s_pair = &source[pair * 2 * cut_in..(pair + 1) * 2 * cut_in];
+                let (s0, s1) = s_pair.split_at(cut_in);
+                let t_pair = &mut target[pair * 2 * cut_out..(pair + 1) * 2 * cut_out];
+                let (t0, t1) = t_pair.split_at_mut(cut_out);
+                let mut start = 0;
+                for (col, ends) in schedule.ends.chunks_exact(schedule.targets).enumerate() {
+                    for (t, &end) in ends.iter().enumerate() {
+                        let end = end as usize;
+                        if end == start {
+                            continue;
+                        }
+                        let d_off = (col * m_out + t) * v;
+                        load_acc::<T, L>(&t0[d_off..], &mut a0_re, &mut a0_im);
+                        load_acc::<T, L>(&t1[d_off..], &mut a1_re, &mut a1_im);
+                        for &[s, e] in &schedule.terms[start..end] {
+                            let (y_re, y_im) = x[e as usize * v..][..v].split_at(L);
+                            let s_off = s as usize * v;
+                            cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                            cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                        }
+                        store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                        store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                        start = end;
+                    }
+                }
+            }
+        }
+        return;
+    }
     let mut acc_re: [T; L] = std::array::from_fn(|_| zero.clone());
     let mut acc_im: [T; L] = std::array::from_fn(|_| zero.clone());
     for link in links {
@@ -1017,6 +1152,859 @@ fn split_vertex_body<T: FloatLike, const L: usize>(
         .take(rows)
     {
         apply_row::<T, L>(segment, layout, loop_in, source, vertex, target);
+    }
+}
+
+/// Apply one [`GatherSchedule`] to a single row (`source -> target`), blocking
+/// across all four cut indices when `cut == 4` so each `x[e]` entry is loaded
+/// once per 4 cuts. When `overwrite` is true, every element of `target` is
+/// written from zero without reading prior contents.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn apply_row_gathered_inner<T: FloatLike, const L: usize>(
+    cut: usize,
+    cut_in: usize,
+    outgoing: usize,
+    m_out: usize,
+    schedule: &GatherSchedule,
+    source: &[T],
+    x: &[T],
+    target: &mut [T],
+    overwrite: bool,
+    zero: &T,
+) {
+    let v = lane_vector_len(L);
+    let cut_out = outgoing * m_out * v;
+    if cut == 4 && L < 16 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let (s0, rest) = source.split_at(cut_in);
+        let (s1, rest) = rest.split_at(cut_in);
+        let (s2, s3) = rest.split_at(cut_in);
+        let (t0, rest) = target.split_at_mut(cut_out);
+        let (t1, rest) = rest.split_at_mut(cut_out);
+        let (t2, t3) = rest.split_at_mut(cut_out);
+        let mut start = 0;
+        for (col, ends) in schedule.ends.chunks_exact(schedule.targets).enumerate() {
+            for (t, &end) in ends.iter().enumerate() {
+                let end = end as usize;
+                let d_off = (col * m_out + t) * v;
+                if end == start {
+                    if overwrite {
+                        for dst in [
+                            &mut t0[d_off..d_off + v],
+                            &mut t1[d_off..d_off + v],
+                            &mut t2[d_off..d_off + v],
+                            &mut t3[d_off..d_off + v],
+                        ] {
+                            for val in dst.iter_mut() {
+                                val.clone_from(zero);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if overwrite {
+                    zero_acc::<T, L>(&mut a0_re, &mut a0_im, zero);
+                    zero_acc::<T, L>(&mut a1_re, &mut a1_im, zero);
+                    zero_acc::<T, L>(&mut a2_re, &mut a2_im, zero);
+                    zero_acc::<T, L>(&mut a3_re, &mut a3_im, zero);
+                } else {
+                    load_acc::<T, L>(&t0[d_off..], &mut a0_re, &mut a0_im);
+                    load_acc::<T, L>(&t1[d_off..], &mut a1_re, &mut a1_im);
+                    load_acc::<T, L>(&t2[d_off..], &mut a2_re, &mut a2_im);
+                    load_acc::<T, L>(&t3[d_off..], &mut a3_re, &mut a3_im);
+                }
+                for &[s, e] in &schedule.terms[start..end] {
+                    let (y_re, y_im) = x[e as usize * v..][..v].split_at(L);
+                    let s_off = s as usize * v;
+                    cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                    cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                    cmac_acc::<T, L>(&mut a2_re, &mut a2_im, &s2[s_off..], y_re, y_im);
+                    cmac_acc::<T, L>(&mut a3_re, &mut a3_im, &s3[s_off..], y_re, y_im);
+                }
+                store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                store_acc::<T, L>(&mut t2[d_off..], &a2_re, &a2_im);
+                store_acc::<T, L>(&mut t3[d_off..], &a3_re, &a3_im);
+                start = end;
+            }
+            if overwrite && schedule.targets < m_out {
+                let tail_start = (col * m_out + schedule.targets) * v;
+                let tail_end = (col + 1) * m_out * v;
+                for dst in [
+                    &mut t0[tail_start..tail_end],
+                    &mut t1[tail_start..tail_end],
+                    &mut t2[tail_start..tail_end],
+                    &mut t3[tail_start..tail_end],
+                ] {
+                    for val in dst.iter_mut() {
+                        val.clone_from(zero);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if cut == 4 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for pair in 0..2 {
+            let s_pair = &source[pair * 2 * cut_in..(pair + 1) * 2 * cut_in];
+            let (s0, s1) = s_pair.split_at(cut_in);
+            let t_pair = &mut target[pair * 2 * cut_out..(pair + 1) * 2 * cut_out];
+            let (t0, t1) = t_pair.split_at_mut(cut_out);
+            let mut start = 0;
+            for (col, ends) in schedule.ends.chunks_exact(schedule.targets).enumerate() {
+                for (t, &end) in ends.iter().enumerate() {
+                    let end = end as usize;
+                    let d_off = (col * m_out + t) * v;
+                    if end == start {
+                        if overwrite {
+                            for val in &mut t0[d_off..d_off + v] {
+                                val.clone_from(zero);
+                            }
+                            for val in &mut t1[d_off..d_off + v] {
+                                val.clone_from(zero);
+                            }
+                        }
+                        continue;
+                    }
+                    if overwrite {
+                        zero_acc::<T, L>(&mut a0_re, &mut a0_im, zero);
+                        zero_acc::<T, L>(&mut a1_re, &mut a1_im, zero);
+                    } else {
+                        load_acc::<T, L>(&t0[d_off..], &mut a0_re, &mut a0_im);
+                        load_acc::<T, L>(&t1[d_off..], &mut a1_re, &mut a1_im);
+                    }
+                    for &[s, e] in &schedule.terms[start..end] {
+                        let (y_re, y_im) = x[e as usize * v..][..v].split_at(L);
+                        let s_off = s as usize * v;
+                        cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                    }
+                    store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                    store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                    start = end;
+                }
+                if overwrite && schedule.targets < m_out {
+                    let tail_start = (col * m_out + schedule.targets) * v;
+                    let tail_end = (col + 1) * m_out * v;
+                    for val in &mut t0[tail_start..tail_end] {
+                        val.clone_from(zero);
+                    }
+                    for val in &mut t1[tail_start..tail_end] {
+                        val.clone_from(zero);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    let mut acc_re: [T; L] = std::array::from_fn(|_| zero.clone());
+    let mut acc_im: [T; L] = std::array::from_fn(|_| zero.clone());
+    for a in 0..cut {
+        let src = &source[a * cut_in..][..cut_in];
+        let dst = &mut target[a * cut_out..][..cut_out];
+        let mut start = 0;
+        for (column, ends) in dst
+            .chunks_exact_mut(m_out * v)
+            .zip(schedule.ends.chunks_exact(schedule.targets))
+        {
+            for (d, &end) in column.chunks_exact_mut(v).zip(ends) {
+                let end = end as usize;
+                if end == start {
+                    if overwrite {
+                        for val in d.iter_mut() {
+                            val.clone_from(zero);
+                        }
+                    }
+                    continue;
+                }
+                let (d_re, d_im) = d.split_at_mut(L);
+                if overwrite {
+                    for l in 0..L {
+                        acc_re[l].clone_from(zero);
+                        acc_im[l].clone_from(zero);
+                    }
+                } else {
+                    for l in 0..L {
+                        acc_re[l].clone_from(&d_re[l]);
+                        acc_im[l].clone_from(&d_im[l]);
+                    }
+                }
+                for &[s, e] in &schedule.terms[start..end] {
+                    let (o_re, o_im) = src[s as usize * v..][..v].split_at(L);
+                    let (y_re, y_im) = x[e as usize * v..][..v].split_at(L);
+                    for l in 0..L {
+                        acc_re[l] += o_re[l].clone() * &y_re[l] - o_im[l].clone() * &y_im[l];
+                        acc_im[l] += o_re[l].clone() * &y_im[l] + o_im[l].clone() * &y_re[l];
+                    }
+                }
+                for l in 0..L {
+                    d_re[l].clone_from(&acc_re[l]);
+                    d_im[l].clone_from(&acc_im[l]);
+                }
+                start = end;
+            }
+            if overwrite && schedule.targets < m_out {
+                for val in &mut column[schedule.targets * v..] {
+                    val.clone_from(zero);
+                }
+            }
+        }
+    }
+}
+
+dispatched! {
+    /// Output-stationary [`split_vertex`] for a single row using `schedule`
+    /// (with 4-cut blocking and optional overwrite-from-zero). Bitwise equal
+    /// to [`split_vertex`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn split_vertex_row_gathered<T: FloatLike, const L: usize>(
+        segment: &Segment<'_>,
+        schedule: &GatherSchedule,
+        vertex: &[T],
+        source: &[T],
+        target: &mut [T],
+        overwrite: bool,
+        zero: &T,
+    ) => split_vertex_row_gathered_body;
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn split_vertex_row_gathered_body<T: FloatLike, const L: usize>(
+    segment: &Segment<'_>,
+    schedule: &GatherSchedule,
+    vertex: &[T],
+    source: &[T],
+    target: &mut [T],
+    overwrite: bool,
+    zero: &T,
+) {
+    let m_in = ncoeff(segment.rank());
+    let m_out = ncoeff(segment.output_rank);
+    let loop_in = segment.incoming * segment.current;
+    assert!(
+        schedule.loop_in == loop_in
+            && schedule.out == segment.outgoing
+            && schedule.sources == m_in
+            && schedule.targets <= m_out,
+        "a vertex gather schedule does not fit its segment"
+    );
+    let v = lane_vector_len(L);
+    assert_eq!(
+        vertex.len(),
+        schedule.entries * v,
+        "vertex tensor does not match its gather schedule"
+    );
+    let cut_in = loop_in * m_in * v;
+    apply_row_gathered_inner::<T, L>(
+        segment.cut,
+        cut_in,
+        segment.outgoing,
+        m_out,
+        schedule,
+        source,
+        vertex,
+        target,
+        overwrite,
+        zero,
+    );
+}
+
+/// One row-indexed link entry for row-stationary split execution.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SplitRowEntry {
+    pub part_id: u32,
+    pub input: u32,
+    pub block: u32,
+}
+
+/// Metadata of one split part in a seeded split group (direct seed access,
+/// without materialising per-edge leaf buffers).
+pub(super) struct SeededSplitPart<'a, T> {
+    pub seed: SeedSource<'a, T>,
+    pub weight: &'a T,
+    pub current: &'a [T],
+}
+
+impl<T> Clone for SeededSplitPart<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for SeededSplitPart<'_, T> {}
+
+/// Metadata of one split part in an open (non-seeded) split group.
+pub(super) struct OpenSplitPart<'a, T> {
+    pub input: &'a [T],
+    pub current: &'a [T],
+}
+
+impl<T> Clone for OpenSplitPart<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for OpenSplitPart<'_, T> {}
+
+/// Evaluate one leaf row `weight * U0[key][row]` directly into `(re, im)`
+/// register arrays (bitwise identical to [`super::seeds::Seeds::leaf_into`]).
+/// Scalar weights are cloned to local values before the lane loop so LLVM
+/// always broadcasts into SIMD registers without pointer-aliasing guards.
+#[inline(always)]
+fn eval_leaf_row<T: FloatLike, const L: usize>(
+    source: SeedSource<'_, T>,
+    weight: &T,
+    row: usize,
+    zero: &T,
+) -> ([T; L], [T; L]) {
+    let v = lane_vector_len(L);
+    let offset = row * v;
+    let w = weight.clone();
+    match source {
+        SeedSource::Direct(values) => {
+            let (s_re, s_im) = values[offset..offset + v].split_at(L);
+            let out_re: [T; L] = std::array::from_fn(|l| w.clone() * &s_re[l]);
+            let out_im: [T; L] = std::array::from_fn(|l| w.clone() * &s_im[l]);
+            (out_re, out_im)
+        }
+        SeedSource::Sum { classes, terms } => {
+            let mut sum_re: [T; L] = std::array::from_fn(|_| zero.clone());
+            let mut sum_im: [T; L] = std::array::from_fn(|_| zero.clone());
+            for (class, re_ref, im_ref) in terms {
+                let re = re_ref.clone();
+                let im = im_ref.clone();
+                let (c, d) = classes[*class][offset..offset + v].split_at(L);
+                for l in 0..L {
+                    sum_re[l] += re.clone() * &c[l] - im.clone() * &d[l];
+                    sum_im[l] += re.clone() * &d[l] + im.clone() * &c[l];
+                }
+            }
+            let out_re: [T; L] = std::array::from_fn(|l| w.clone() * &sum_re[l]);
+            let out_im: [T; L] = std::array::from_fn(|l| w.clone() * &sum_im[l]);
+            (out_re, out_im)
+        }
+    }
+}
+
+dispatched! {
+    /// Edge-outer seeded split accumulation directly from [`SeedSource`] into
+    /// a small L2-resident `accumulator` (`rows * width * v` reals): avoids
+    /// materialising per-edge leaf buffers, avoids CSR bucketing, and streams
+    /// each edge's seed class(es) sequentially so L3/DRAM prefetchers hit 100%.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn split_seeded_edge<T: FloatLike, const L: usize>(
+        width: usize,
+        source: SeedSource<'_, T>,
+        weight: &T,
+        current: &[T],
+        links: &[RowLink],
+        accumulator: &mut [T],
+        zero: &T,
+    ) => split_seeded_edge_body;
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn split_seeded_edge_body<T: FloatLike, const L: usize>(
+    width: usize,
+    source: SeedSource<'_, T>,
+    weight: &T,
+    current: &[T],
+    links: &[RowLink],
+    accumulator: &mut [T],
+    zero: &T,
+) {
+    let v = lane_vector_len(L);
+    let row_reals = width * v;
+    if width == 4 {
+        for link in links {
+            let (o_re, o_im) = eval_leaf_row::<T, L>(source, weight, link.input as usize, zero);
+            let j_row = &current[link.block as usize * 4 * v..][..4 * v];
+            let dst = &mut accumulator[link.output as usize * 4 * v..][..4 * v];
+            let (j0, jr) = j_row.split_at(v);
+            let (j1, jr) = jr.split_at(v);
+            let (j2, j3) = jr.split_at(v);
+            let (d0, dr) = dst.split_at_mut(v);
+            let (d1, dr) = dr.split_at_mut(v);
+            let (d2, d3) = dr.split_at_mut(v);
+            for (d, j) in [(d0, j0), (d1, j1), (d2, j2), (d3, j3)] {
+                let (d_re, d_im) = d.split_at_mut(L);
+                let (j_re, j_im) = j.split_at(L);
+                for l in 0..L {
+                    d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+                    d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+                }
+            }
+        }
+        return;
+    }
+    for link in links {
+        let (o_re, o_im) = eval_leaf_row::<T, L>(source, weight, link.input as usize, zero);
+        let j_row = &current[link.block as usize * row_reals..][..row_reals];
+        let dst = &mut accumulator[link.output as usize * row_reals..][..row_reals];
+        for (d, j) in dst.chunks_exact_mut(v).zip(j_row.chunks_exact(v)) {
+            let (d_re, d_im) = d.split_at_mut(L);
+            let (j_re, j_im) = j.split_at(L);
+            for l in 0..L {
+                d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+                d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+            }
+        }
+    }
+}
+
+dispatched! {
+    /// Accumulate one output row of a seeded split group directly from
+    /// [`SeedSource`] into `t_row` (`width` lane vectors), keeping all four
+    /// accumulators in separate register arrays when `width == 4`. Bitwise
+    /// equal to `Seeds::leaf_into` followed by [`split_edge`].
+    pub(super) fn split_seeded_row<T: FloatLike, const L: usize>(
+        width: usize,
+        parts: &[SeededSplitPart<'_, T>],
+        entries: &[SplitRowEntry],
+        t_row: &mut [T],
+        zero: &T,
+    ) => split_seeded_row_body;
+}
+
+#[inline(always)]
+fn split_seeded_row_body<T: FloatLike, const L: usize>(
+    width: usize,
+    parts: &[SeededSplitPart<'_, T>],
+    entries: &[SplitRowEntry],
+    t_row: &mut [T],
+    zero: &T,
+) {
+    let v = lane_vector_len(L);
+    debug_assert_eq!(t_row.len(), width * v);
+    if width == 4 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for entry in entries {
+            let part = &parts[entry.part_id as usize];
+            let (o_re, o_im) =
+                eval_leaf_row::<T, L>(part.seed, part.weight, entry.input as usize, zero);
+            let j_row = &part.current[entry.block as usize * 4 * v..][..4 * v];
+            let (j0, rest) = j_row.split_at(v);
+            let (j1, rest) = rest.split_at(v);
+            let (j2, j3) = rest.split_at(v);
+            cmac_acc::<T, L>(&mut a0_re, &mut a0_im, j0, &o_re, &o_im);
+            cmac_acc::<T, L>(&mut a1_re, &mut a1_im, j1, &o_re, &o_im);
+            cmac_acc::<T, L>(&mut a2_re, &mut a2_im, j2, &o_re, &o_im);
+            cmac_acc::<T, L>(&mut a3_re, &mut a3_im, j3, &o_re, &o_im);
+        }
+        let (t0, rest) = t_row.split_at_mut(v);
+        let (t1, rest) = rest.split_at_mut(v);
+        let (t2, t3) = rest.split_at_mut(v);
+        store_acc::<T, L>(t0, &a0_re, &a0_im);
+        store_acc::<T, L>(t1, &a1_re, &a1_im);
+        store_acc::<T, L>(t2, &a2_re, &a2_im);
+        store_acc::<T, L>(t3, &a3_re, &a3_im);
+        return;
+    }
+    for val in t_row.iter_mut() {
+        val.clone_from(zero);
+    }
+    let cur_row = width * v;
+    for entry in entries {
+        let part = &parts[entry.part_id as usize];
+        let (o_re, o_im) =
+            eval_leaf_row::<T, L>(part.seed, part.weight, entry.input as usize, zero);
+        let j_row = &part.current[entry.block as usize * cur_row..][..cur_row];
+        for (dst, j) in t_row.chunks_exact_mut(v).zip(j_row.chunks_exact(v)) {
+            let (d_re, d_im) = dst.split_at_mut(L);
+            let (j_re, j_im) = j.split_at(L);
+            for l in 0..L {
+                d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+                d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+            }
+        }
+    }
+}
+
+dispatched! {
+    /// Accumulate one output row of an open (non-seeded) split group into
+    /// `t_row` (`cut * incoming * width * m_in` lane vectors), keeping all
+    /// four current components in registers when `width == 4`. Bitwise equal
+    /// to [`split_edge`].
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn split_open_row<T: FloatLike, const L: usize>(
+        cut_in: usize,
+        width: usize,
+        m_in: usize,
+        parts: &[OpenSplitPart<'_, T>],
+        entries: &[SplitRowEntry],
+        t_row: &mut [T],
+        zero: &T,
+    ) => split_open_row_body;
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn split_open_row_body<T: FloatLike, const L: usize>(
+    cut_in: usize,
+    width: usize,
+    m_in: usize,
+    parts: &[OpenSplitPart<'_, T>],
+    entries: &[SplitRowEntry],
+    t_row: &mut [T],
+    zero: &T,
+) {
+    let v = lane_vector_len(L);
+    debug_assert_eq!(t_row.len(), cut_in * width * m_in * v);
+    for val in t_row.iter_mut() {
+        val.clone_from(zero);
+    }
+    let in_row = cut_in * m_in * v;
+    let cur_row = width * v;
+    if width == 4 {
+        let mut j_re: [[T; L]; 4] =
+            std::array::from_fn(|_| std::array::from_fn(|_| zero.clone()));
+        let mut j_im: [[T; L]; 4] =
+            std::array::from_fn(|_| std::array::from_fn(|_| zero.clone()));
+        for entry in entries {
+            let part = &parts[entry.part_id as usize];
+            let j_row = &part.current[entry.block as usize * cur_row..][..cur_row];
+            for nu in 0..4 {
+                let (jr, ji) = j_row[nu * v..][..v].split_at(L);
+                for l in 0..L {
+                    j_re[nu][l].clone_from(&jr[l]);
+                    j_im[nu][l].clone_from(&ji[l]);
+                }
+            }
+            let src_row = &part.input[entry.input as usize * in_row..][..in_row];
+            for ab in 0..cut_in {
+                let src_ab = &src_row[ab * m_in * v..][..m_in * v];
+                let dst_ab = &mut t_row[ab * 4 * m_in * v..][..4 * m_in * v];
+                for m in 0..m_in {
+                    let (o_re, o_im) = src_ab[m * v..][..v].split_at(L);
+                    for nu in 0..4 {
+                        let (d_re, d_im) = dst_ab[(nu * m_in + m) * v..][..v].split_at_mut(L);
+                        for l in 0..L {
+                            d_re[l] +=
+                                o_re[l].clone() * &j_re[nu][l] - o_im[l].clone() * &j_im[nu][l];
+                            d_im[l] +=
+                                o_re[l].clone() * &j_im[nu][l] + o_im[l].clone() * &j_re[nu][l];
+                        }
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for entry in entries {
+        let part = &parts[entry.part_id as usize];
+        let j_row = &part.current[entry.block as usize * cur_row..][..cur_row];
+        let src_row = &part.input[entry.input as usize * in_row..][..in_row];
+        for ab in 0..cut_in {
+            let src_ab = &src_row[ab * m_in * v..][..m_in * v];
+            let dst_ab = &mut t_row[ab * width * m_in * v..][..width * m_in * v];
+            for (nu, j) in j_row.chunks_exact(v).enumerate() {
+                let dst = &mut dst_ab[nu * m_in * v..][..m_in * v];
+                for (d, o) in dst.chunks_exact_mut(v).zip(src_ab.chunks_exact(v)) {
+                    cmac::<T, L>(d, o, j);
+                }
+            }
+        }
+    }
+}
+
+/// One link contribution to an output row of a fused step ([`fused_row_gathered`]).
+pub(super) struct FusedTerm<'a, T> {
+    pub input: &'a [T],
+    pub factor: &'a [T],
+    pub schedule: &'a GatherSchedule,
+    pub cut_in: usize,
+}
+
+impl<T> Clone for FusedTerm<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for FusedTerm<'_, T> {}
+
+dispatched! {
+    /// Accumulate one output row of a fused step from zero across all its
+    /// incoming links in edge-then-link order, blocking across all four cut
+    /// indices when `cut == 4`, and write `target` once. Bitwise equal to
+    /// running [`fused_edge_gathered`] over each edge into a zeroed output.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn fused_row_gathered<T: FloatLike, const L: usize>(
+        cut: usize,
+        outgoing: usize,
+        m_out: usize,
+        contributions: &[FusedTerm<'_, T>],
+        target: &mut [T],
+        zero: &T,
+    ) => fused_row_gathered_body;
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn fused_row_gathered_body<T: FloatLike, const L: usize>(
+    cut: usize,
+    outgoing: usize,
+    m_out: usize,
+    contributions: &[FusedTerm<'_, T>],
+    target: &mut [T],
+    zero: &T,
+) {
+    if let [single] = contributions {
+        apply_row_gathered_inner::<T, L>(
+            cut,
+            single.cut_in,
+            outgoing,
+            m_out,
+            single.schedule,
+            single.input,
+            single.factor,
+            target,
+            true,
+            zero,
+        );
+        return;
+    }
+    let v = lane_vector_len(L);
+    let cut_out = outgoing * m_out * v;
+    let max_targets = contributions
+        .iter()
+        .map(|c| c.schedule.targets)
+        .max()
+        .unwrap_or(0);
+    debug_assert!(max_targets <= m_out);
+    if cut == 4 && L < 16 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a2_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a3_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let (t0, rest) = target.split_at_mut(cut_out);
+        let (t1, rest) = rest.split_at_mut(cut_out);
+        let (t2, t3) = rest.split_at_mut(cut_out);
+        for col in 0..outgoing {
+            for t in 0..max_targets {
+                let mut reached = false;
+                for c in contributions {
+                    let schedule = c.schedule;
+                    if t >= schedule.targets {
+                        continue;
+                    }
+                    let slot = col * schedule.targets + t;
+                    let start = if slot == 0 {
+                        0
+                    } else {
+                        schedule.ends[slot - 1] as usize
+                    };
+                    let end = schedule.ends[slot] as usize;
+                    if start == end {
+                        continue;
+                    }
+                    if !reached {
+                        zero_acc::<T, L>(&mut a0_re, &mut a0_im, zero);
+                        zero_acc::<T, L>(&mut a1_re, &mut a1_im, zero);
+                        zero_acc::<T, L>(&mut a2_re, &mut a2_im, zero);
+                        zero_acc::<T, L>(&mut a3_re, &mut a3_im, zero);
+                        reached = true;
+                    }
+                    let (s0, rest) = c.input.split_at(c.cut_in);
+                    let (s1, rest) = rest.split_at(c.cut_in);
+                    let (s2, s3) = rest.split_at(c.cut_in);
+                    for &[s, e] in &schedule.terms[start..end] {
+                        let (y_re, y_im) = c.factor[e as usize * v..][..v].split_at(L);
+                        let s_off = s as usize * v;
+                        cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a2_re, &mut a2_im, &s2[s_off..], y_re, y_im);
+                        cmac_acc::<T, L>(&mut a3_re, &mut a3_im, &s3[s_off..], y_re, y_im);
+                    }
+                }
+                let d_off = (col * m_out + t) * v;
+                if reached {
+                    store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                    store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                    store_acc::<T, L>(&mut t2[d_off..], &a2_re, &a2_im);
+                    store_acc::<T, L>(&mut t3[d_off..], &a3_re, &a3_im);
+                } else {
+                    for dst in [
+                        &mut t0[d_off..d_off + v],
+                        &mut t1[d_off..d_off + v],
+                        &mut t2[d_off..d_off + v],
+                        &mut t3[d_off..d_off + v],
+                    ] {
+                        for val in dst.iter_mut() {
+                            val.clone_from(zero);
+                        }
+                    }
+                }
+            }
+            if max_targets < m_out {
+                let tail_start = (col * m_out + max_targets) * v;
+                let tail_end = (col + 1) * m_out * v;
+                for dst in [
+                    &mut t0[tail_start..tail_end],
+                    &mut t1[tail_start..tail_end],
+                    &mut t2[tail_start..tail_end],
+                    &mut t3[tail_start..tail_end],
+                ] {
+                    for val in dst.iter_mut() {
+                        val.clone_from(zero);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if cut == 4 {
+        let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut a1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for pair in 0..2 {
+            let t_pair = &mut target[pair * 2 * cut_out..(pair + 1) * 2 * cut_out];
+            let (t0, t1) = t_pair.split_at_mut(cut_out);
+            for col in 0..outgoing {
+                for t in 0..max_targets {
+                    let mut reached = false;
+                    for c in contributions {
+                        let schedule = c.schedule;
+                        if t >= schedule.targets {
+                            continue;
+                        }
+                        let slot = col * schedule.targets + t;
+                        let start = if slot == 0 {
+                            0
+                        } else {
+                            schedule.ends[slot - 1] as usize
+                        };
+                        let end = schedule.ends[slot] as usize;
+                        if start == end {
+                            continue;
+                        }
+                        if !reached {
+                            zero_acc::<T, L>(&mut a0_re, &mut a0_im, zero);
+                            zero_acc::<T, L>(&mut a1_re, &mut a1_im, zero);
+                            reached = true;
+                        }
+                        let s_pair = &c.input[pair * 2 * c.cut_in..(pair + 1) * 2 * c.cut_in];
+                        let (s0, s1) = s_pair.split_at(c.cut_in);
+                        for &[s, e] in &schedule.terms[start..end] {
+                            let (y_re, y_im) = c.factor[e as usize * v..][..v].split_at(L);
+                            let s_off = s as usize * v;
+                            cmac_acc::<T, L>(&mut a0_re, &mut a0_im, &s0[s_off..], y_re, y_im);
+                            cmac_acc::<T, L>(&mut a1_re, &mut a1_im, &s1[s_off..], y_re, y_im);
+                        }
+                    }
+                    let d_off = (col * m_out + t) * v;
+                    if reached {
+                        store_acc::<T, L>(&mut t0[d_off..], &a0_re, &a0_im);
+                        store_acc::<T, L>(&mut t1[d_off..], &a1_re, &a1_im);
+                    } else {
+                        for val in &mut t0[d_off..d_off + v] {
+                            val.clone_from(zero);
+                        }
+                        for val in &mut t1[d_off..d_off + v] {
+                            val.clone_from(zero);
+                        }
+                    }
+                }
+                if max_targets < m_out {
+                    let tail_start = (col * m_out + max_targets) * v;
+                    let tail_end = (col + 1) * m_out * v;
+                    for val in &mut t0[tail_start..tail_end] {
+                        val.clone_from(zero);
+                    }
+                    for val in &mut t1[tail_start..tail_end] {
+                        val.clone_from(zero);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    let mut acc_re: [T; L] = std::array::from_fn(|_| zero.clone());
+    let mut acc_im: [T; L] = std::array::from_fn(|_| zero.clone());
+    for a in 0..cut {
+        let dst_cut = &mut target[a * cut_out..][..cut_out];
+        for col in 0..outgoing {
+            let column = &mut dst_cut[col * m_out * v..][..m_out * v];
+            for t in 0..max_targets {
+                let mut reached = false;
+                for c in contributions {
+                    let schedule = c.schedule;
+                    if t >= schedule.targets {
+                        continue;
+                    }
+                    let slot = col * schedule.targets + t;
+                    let start = if slot == 0 {
+                        0
+                    } else {
+                        schedule.ends[slot - 1] as usize
+                    };
+                    let end = schedule.ends[slot] as usize;
+                    if start == end {
+                        continue;
+                    }
+                    if !reached {
+                        for l in 0..L {
+                            acc_re[l].clone_from(zero);
+                            acc_im[l].clone_from(zero);
+                        }
+                        reached = true;
+                    }
+                    let src = &c.input[a * c.cut_in..][..c.cut_in];
+                    for &[s, e] in &schedule.terms[start..end] {
+                        let (o_re, o_im) = src[s as usize * v..][..v].split_at(L);
+                        let (y_re, y_im) = c.factor[e as usize * v..][..v].split_at(L);
+                        for l in 0..L {
+                            acc_re[l] += o_re[l].clone() * &y_re[l] - o_im[l].clone() * &y_im[l];
+                            acc_im[l] += o_re[l].clone() * &y_im[l] + o_im[l].clone() * &y_re[l];
+                        }
+                    }
+                }
+                let d = &mut column[t * v..(t + 1) * v];
+                if reached {
+                    let (d_re, d_im) = d.split_at_mut(L);
+                    for l in 0..L {
+                        d_re[l].clone_from(&acc_re[l]);
+                        d_im[l].clone_from(&acc_im[l]);
+                    }
+                } else {
+                    for val in d.iter_mut() {
+                        val.clone_from(zero);
+                    }
+                }
+            }
+            if max_targets < m_out {
+                for val in &mut column[max_targets * v..] {
+                    val.clone_from(zero);
+                }
+            }
+        }
     }
 }
 

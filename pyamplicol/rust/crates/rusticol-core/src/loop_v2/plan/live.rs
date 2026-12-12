@@ -203,6 +203,9 @@ pub struct LiveRows {
     dressed: usize,
     /// The factor and current rows the dressed links read.
     pub read: Arc<ReadRows>,
+    /// True when constructed internally from structurally zero Born rows rather
+    /// than a caller-requested helicity selection (omits selection report counts).
+    structural: bool,
 }
 
 /// The share (numerator, denominator) of its family's row links a kept
@@ -336,6 +339,17 @@ impl LiveRows {
     pub fn pruned(&self) -> usize {
         self.pruned.iter().flatten().count()
     }
+
+    /// Whether this liveness came from internal structural zero-Born pruning.
+    pub fn structural(&self) -> bool {
+        self.structural
+    }
+
+    /// Whether selection-specific report counters (`live-row links`, etc.)
+    /// should be emitted for this liveness.
+    pub fn reports_counts(&self) -> bool {
+        !self.structural
+    }
 }
 
 impl LoopProgramV4 {
@@ -348,7 +362,18 @@ impl LoopProgramV4 {
     /// drops no row a column seeds (nothing to prune). The families are
     /// pruned on the calling thread.
     pub fn live_rows(&self, rows: &[bool], families: &[usize]) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction)
+        self.live_rows_with(rows, families, Keep::Restriction, false)
+    }
+
+    /// Internal row liveness from structurally zero Born rows: identical
+    /// pruning to [`Self::live_rows`] without emitting caller-selection report
+    /// counters (`LiveRows::reports_counts() == false`).
+    pub fn live_rows_structural(
+        &self,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(rows, families, Keep::Restriction, true)
     }
 
     /// [`Self::live_rows`] keeping a seeded plan's pruned copy only when it
@@ -367,7 +392,7 @@ impl LoopProgramV4 {
         } else {
             Keep::Share(share.0, share.1)
         };
-        self.live_rows_with(rows, families, keep)
+        self.live_rows_with(rows, families, keep, false)
     }
 
     fn live_rows_with(
@@ -375,6 +400,7 @@ impl LoopProgramV4 {
         rows: &[bool],
         families: &[usize],
         keep: Keep,
+        structural: bool,
     ) -> RusticolResult<Option<LiveRows>> {
         super::require(rows.len() == self.rows, "one kept flag per Born row")?;
         super::require(
@@ -502,6 +528,7 @@ impl LoopProgramV4 {
             bytes,
             dressed,
             read,
+            structural,
         }))
     }
 }

@@ -149,6 +149,61 @@ impl PackedLinks {
         (0..self.len).map(|k| self.get(k))
     }
 
+    /// Visit every link's output row in order (touches only the packed output
+    /// column).
+    #[inline]
+    pub fn for_each_output(&self, mut f: impl FnMut(u32)) {
+        let outputs = self.column(0);
+        match self.widths[0] {
+            1 => {
+                for &v in outputs {
+                    f(u32::from(v));
+                }
+            }
+            2 => {
+                for chunk in outputs.chunks_exact(2) {
+                    f(u32::from(u16::from_le_bytes([chunk[0], chunk[1]])));
+                }
+            }
+            _ => {
+                for chunk in outputs.chunks_exact(4) {
+                    f(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                }
+            }
+        }
+    }
+
+    /// Visit every link in order without unpacking into a scratch list.
+    #[inline]
+    pub fn for_each(&self, mut f: impl FnMut(RowLink)) {
+        let outputs = self.column(0);
+        let inputs = self.column(1);
+        let blocks = self.column(2);
+        if self.widths == [1, 1, 1] {
+            for k in 0..self.len {
+                f(RowLink {
+                    output: u32::from(outputs[k]),
+                    input: u32::from(inputs[k]),
+                    block: u32::from(blocks[k]),
+                });
+            }
+            return;
+        }
+        let read = |col: &[u8], w: u8, k: usize| match w {
+            1 => u32::from(col[k]),
+            2 => u32::from(u16::from_le_bytes([col[2 * k], col[2 * k + 1]])),
+            _ => u32::from_le_bytes([col[4 * k], col[4 * k + 1], col[4 * k + 2], col[4 * k + 3]]),
+        };
+        let [wo, wi, wb] = self.widths;
+        for k in 0..self.len {
+            f(RowLink {
+                output: read(outputs, wo, k),
+                input: read(inputs, wi, k),
+                block: read(blocks, wb, k),
+            });
+        }
+    }
+
     /// The links unpacked into `out` (cleared first; its capacity is reused).
     pub fn unpack_into<'a>(&self, out: &'a mut Vec<RowLink>) -> &'a [RowLink] {
         out.clear();

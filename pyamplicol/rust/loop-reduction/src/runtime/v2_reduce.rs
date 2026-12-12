@@ -493,6 +493,26 @@ impl<T: Carrier> BucketInput<T> {
         }
         input
     }
+
+    /// The contiguous slice of lanes `start..end`.
+    fn slice_range(&self, start: usize, end: usize) -> Self {
+        let (n, width) = (self.n, ncoeff(self.rank));
+        Self {
+            n,
+            rank: self.rank,
+            ids: self.ids[start..end].to_vec(),
+            shifts: self.shifts[start * 4 * n..end * 4 * n].to_vec(),
+            masses: self.masses[start * n..end * n].to_vec(),
+            scales: self.scales[start..end].to_vec(),
+            s_matrix: self.s_matrix[start * n * n..end * n * n].to_vec(),
+            coefficients: self.coefficients[start * width..end * width].to_vec(),
+            origins: if self.origins.is_empty() {
+                Vec::new()
+            } else {
+                self.origins[start..end].to_vec()
+            },
+        }
+    }
 }
 
 /// Lanes `(group, row)` per (propagators, true rank), in a fixed order.
@@ -1589,10 +1609,7 @@ impl FastEngine {
         let mut outcomes = Vec::with_capacity(lanes);
         for start in (0..lanes).step_by(chunk) {
             let end = (start + chunk).min(lanes);
-            let keep: Vec<bool> = (0..lanes)
-                .map(|lane| (start..end).contains(&lane))
-                .collect();
-            outcomes.extend(self.reduce_lanes(&input.select(&keep), source)?);
+            outcomes.extend(self.reduce_lanes(&input.slice_range(start, end), source)?);
         }
         Ok(outcomes)
     }

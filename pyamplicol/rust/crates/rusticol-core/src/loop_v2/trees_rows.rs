@@ -103,6 +103,9 @@ pub struct TreeRows {
     pub(super) closure_rows: Vec<bool>,
     pub(super) trees: Liveness,
     pub(super) counterterms: Option<Liveness>,
+    /// True when derived from structurally zero Born rows rather than a
+    /// caller-requested helicity selection.
+    pub(super) structural: bool,
 }
 
 impl TreeProgram {
@@ -154,6 +157,70 @@ impl TreeProgram {
                 .as_ref()
                 .map(|ct| liveness(&ct.interactions, &mut counterterms)),
             closure_rows: restriction.rows,
+            structural: false,
+        })
+    }
+
+    /// Born helicity rows where at least one Born closure term has every block
+    /// present: any other row's Born amplitude is structurally zero for every
+    /// phase-space point, parameter binding, and vector source. Returns `None`
+    /// when every row has a Born term or the program has no Born closure.
+    pub fn structurally_live_born_rows(&self) -> Option<Vec<bool>> {
+        if self.components == 0 || self.rows == 0 || self.terms.is_empty() {
+            return None;
+        }
+        let mut live = vec![false; self.rows];
+        for term in &self.terms {
+            if term.contributions.is_empty() || term.blocks.is_empty() {
+                continue;
+            }
+            for (row, flag) in live.iter_mut().enumerate() {
+                if !*flag && term.blocks.iter().all(|&b| self.blocks[b][row].is_some()) {
+                    *flag = true;
+                }
+            }
+        }
+        if live.iter().all(|&k| k) {
+            None
+        } else {
+            Some(live)
+        }
+    }
+
+    /// Tree-program liveness for structurally zero Born rows (`live` from
+    /// `LoopProgramV4::live_rows_structural`): works without observable columns
+    /// because every dropped row's Born amplitude is identically zero.
+    pub fn live_rows_structural(
+        &self,
+        plan: &LoopProgramV4,
+        live: &LiveRows,
+    ) -> Option<TreeRows> {
+        if plan.amplitude || plan.dressed {
+            return None;
+        }
+        let rows: Vec<bool> = (0..self.rows)
+            .map(|row| {
+                live.rows.get(row).copied().unwrap_or(true)
+                    && self.closure_rows.as_ref().is_none_or(|kept| kept[row])
+            })
+            .collect();
+        if self
+            .closure_rows
+            .as_ref()
+            .map_or(rows.iter().all(|&k| k), |kept| &rows == kept)
+        {
+            return None;
+        }
+        let restriction = Restriction::reading(plan, rows, &live.read);
+        let (mut trees, mut counterterms) = self.needed(&restriction);
+        Some(TreeRows {
+            trees: liveness(&self.interactions, &mut trees),
+            counterterms: self
+                .counterterm_trees
+                .as_ref()
+                .map(|ct| liveness(&ct.interactions, &mut counterterms)),
+            closure_rows: restriction.rows,
+            structural: true,
         })
     }
 
@@ -165,9 +232,9 @@ impl TreeProgram {
     /// ones).
     pub fn row_counts(&self, rows: Option<&TreeRows>) -> (usize, usize) {
         let closure_rows = match (rows, &self.closure_rows) {
-            (Some(rows), _) => rows.closure_rows.iter().filter(|&&k| k).count(),
-            (None, Some(kept)) => kept.iter().filter(|&&k| k).count(),
-            (None, None) => self.rows,
+            (Some(rows), _) if !rows.structural => rows.closure_rows.iter().filter(|&&k| k).count(),
+            (_, Some(kept)) => kept.iter().filter(|&&k| k).count(),
+            (_, None) => self.rows,
         };
         let all = |interactions: &Interactions| -> usize {
             interactions

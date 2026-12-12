@@ -37,35 +37,145 @@ fn case(terms: usize, inputs: usize) -> (Vec<KernelTerm>, Vec<Complex<f64>>, Vec
 #[test]
 fn wide_closure_kernels_are_bitwise_the_baseline() {
     let (kernel, constants, x) = case(72, 24);
-    let baseline = kernel_lanes::<f64, 8>(&kernel, &constants, &x, &0.0);
-    let bits = |(re, im): ([f64; 8], [f64; 8])| (re.map(f64::to_bits), im.map(f64::to_bits));
+    let layout: Vec<TermInput> = (0..24)
+        .map(|i| {
+            if i % 4 == 0 {
+                TermInput::Momentum {
+                    slot: i / 4,
+                    mu: i % 4,
+                }
+            } else {
+                TermInput::Current {
+                    slot: i / 4,
+                    component: i % 4,
+                }
+            }
+        })
+        .collect();
+    let ck = CompiledKernel::build(&kernel, &layout);
+    let out_reg = ck.output.expect("non-empty kernel") as usize;
+    let n_real = ck.real_inputs.len() + ck.real_ops.len();
+    let n_cplx = ck.cplx_inputs.len() + ck.cplx_ops.len();
+    let mut real_regs = vec![[0.0_f64; 8]; n_real];
+    let mut cplx_re_in = vec![[0.0_f64; 8]; n_cplx];
+    let mut cplx_im_in = vec![[0.0_f64; 8]; n_cplx];
+    let mut ri = 0;
+    let mut ci = 0;
+    for (idx, inp) in layout.iter().enumerate() {
+        match inp {
+            TermInput::Momentum { .. } => {
+                for l in 0..8 {
+                    real_regs[ri][l] = x[idx * 16 + l];
+                }
+                ri += 1;
+            }
+            TermInput::Current { .. } => {
+                for l in 0..8 {
+                    cplx_re_in[ci][l] = x[idx * 16 + l];
+                    cplx_im_in[ci][l] = x[idx * 16 + 8 + l];
+                }
+                ci += 1;
+            }
+        }
+    }
+    eval_dag_real::<f64, 8>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+    let run = |mode: super::super::kernels::Simd| -> ([u64; 8], [u64; 8]) {
+        let mut re = cplx_re_in.clone();
+        let mut im = cplx_im_in.clone();
+        dispatch_dag_cplx::<f64, 8>(
+            mode,
+            &ck.cplx_ops,
+            &constants,
+            &real_regs,
+            &mut re,
+            &mut im,
+            ck.cplx_inputs.len(),
+        );
+        (re[out_reg].map(f64::to_bits), im[out_reg].map(f64::to_bits))
+    };
+    let baseline = run(super::super::kernels::Simd::Baseline);
     #[cfg(target_arch = "x86_64")]
     {
         if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: the CPU reports AVX2.
-            let wide = unsafe { kernel_lanes_avx2::<f64, 8>(&kernel, &constants, &x, &0.0) };
-            assert_eq!(bits(wide), bits(baseline));
+            assert_eq!(run(super::super::kernels::Simd::Avx2), baseline);
         }
         if std::arch::is_x86_feature_detected!("avx512f") {
-            // SAFETY: the CPU reports AVX-512F.
-            let wide = unsafe { kernel_lanes_avx512::<f64, 8>(&kernel, &constants, &x, &0.0) };
-            assert_eq!(bits(wide), bits(baseline));
+            assert_eq!(run(super::super::kernels::Simd::Avx512), baseline);
         }
     }
-    // Each lane is the scalar evaluation of `Complex<f64>`.
+    // Each lane agrees with scalar direct polynomial evaluation.
     for lane in 0..8 {
         let mut value = Complex::new(0.0, 0.0);
         for term in &kernel {
             let mut product = constants[term.constant];
             for &(input, power) in &term.monomial {
+                let factor = match layout[input] {
+                    TermInput::Momentum { .. } => Complex::new(x[input * 16 + lane], 0.0),
+                    TermInput::Current { .. } => {
+                        Complex::new(x[input * 16 + lane], x[input * 16 + 8 + lane])
+                    }
+                };
                 for _ in 0..power {
-                    product *= Complex::new(x[input * 16 + lane], x[input * 16 + 8 + lane]);
+                    product *= factor;
                 }
             }
             value += product;
         }
-        assert_eq!(baseline.0[lane].to_bits(), value.re.to_bits());
-        assert_eq!(baseline.1[lane].to_bits(), value.im.to_bits());
+        let got_re = f64::from_bits(baseline.0[lane]);
+        let got_im = f64::from_bits(baseline.1[lane]);
+        let scale = value.re.abs().max(value.im.abs()).max(1e-12);
+        assert!(
+            (got_re - value.re).abs() <= 1e-12 * scale
+                && (got_im - value.im).abs() <= 1e-12 * scale,
+            "lane {lane}: got ({got_re}, {got_im}) vs ({}, {})",
+            value.re,
+            value.im
+        );
+    }
+}
+
+#[test]
+fn squared_metric_dense_and_sparse_match_scalar_and_simd_widths() {
+    let comp = 10usize;
+    let mut entries: Vec<MetricCell> = Vec::new();
+    for l in 0..comp {
+        for r in 0..comp {
+            let v = Rational::from(((l + 1) * (r + 1) % 7) as i64 - 3);
+            if !v.is_zero() {
+                entries.push((0, l, r, [v, Rational::from(0)]));
+            }
+        }
+    }
+    let dense = SquaredMetric::build(1, comp, &entries, &0.0_f64).unwrap();
+    assert!(matches!(dense, SquaredMetric::RealSymmetricDense { .. }));
+    let mut bra = vec![Vec::new(); 3];
+    for p in 0..3 {
+        for r in 0..4 {
+            for c in 0..comp {
+                bra[p].push(Complex::new(
+                    ((p * 17 + r * 5 + c) as f64) * 0.1 - 0.5,
+                    ((p * 11 + r * 3 + c * 2) as f64) * 0.07 - 0.3,
+                ));
+            }
+        }
+    }
+    let live: Vec<(usize, usize)> = (0..3).flat_map(|p| (0..4).map(move |r| (p, r))).collect();
+    let mut got = vec![vec![0.0_f64; 1]; 3];
+    dense.accumulate_batch(&bra, &bra, true, comp, &live, &mut got, &0.0_f64);
+    for p in 0..3 {
+        let mut expected = 0.0_f64;
+        for r in 0..4 {
+            let row = &bra[p][r * comp..(r + 1) * comp];
+            for &(_, l, rr, ref val) in &entries {
+                let m = cast(&0.0_f64, &val[0]);
+                expected += (row[l].conj() * Complex::new(m, 0.0) * row[rr]).re;
+            }
+        }
+        assert!(
+            (got[p][0] - expected).abs() <= 1e-12 * expected.abs().max(1.0),
+            "point {p}: got {} vs {expected}",
+            got[p][0]
+        );
     }
 }
 

@@ -1084,6 +1084,27 @@ pub mod v2 {
             families: Option<&[bool]>,
             schedule: Schedule,
         ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            self.live_rows_inner(rows, families, schedule, false)
+        }
+
+        /// Internal row liveness for structurally zero Born rows (same cache
+        /// and pruning as [`Self::live_rows`], without selection report counts).
+        pub fn live_rows_structural(
+            &self,
+            rows: &[bool],
+            families: Option<&[bool]>,
+            schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            self.live_rows_inner(rows, families, schedule, true)
+        }
+
+        fn live_rows_inner(
+            &self,
+            rows: &[bool],
+            families: Option<&[bool]>,
+            schedule: Schedule,
+            structural: bool,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
             if families.is_some_and(|kept| kept.len() != self.plan.families.len()) {
                 return Err(RusticolError::invalid_argument(
                     "one family flag per plan family",
@@ -1101,7 +1122,11 @@ pub mod v2 {
             let latest = self.live.lock().ok().and_then(|mut latest| {
                 let hit = latest
                     .as_ref()
-                    .filter(|live| live.rows == rows && live.listed() == listed)
+                    .filter(|live| {
+                        live.rows == rows
+                            && live.listed() == listed
+                            && live.structural() == structural
+                    })
                     .cloned();
                 if hit.is_none() {
                     *latest = None;
@@ -1111,7 +1136,12 @@ pub mod v2 {
             if latest.is_some() {
                 return Ok(latest);
             }
-            let live = self.plan.live_rows(rows, &listed)?.map(Arc::new);
+            let live = if structural {
+                self.plan.live_rows_structural(rows, &listed)?
+            } else {
+                self.plan.live_rows(rows, &listed)?
+            }
+            .map(Arc::new);
             if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
                 *latest = Some(live.clone());
             }
@@ -2579,10 +2609,12 @@ pub mod v2 {
                 ));
             }
             b_families = live.families().to_vec();
-            report.count("live-row links", live.links() as u64);
-            report.count("row-pruned families", live.pruned() as u64);
-            report.count("row-pruned family bytes", live.bytes() as u64);
-            report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
+            if live.reports_counts() {
+                report.count("live-row links", live.links() as u64);
+                report.count("row-pruned families", live.pruned() as u64);
+                report.count("row-pruned family bytes", live.bytes() as u64);
+                report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
+            }
         }
         // The chunk-input budget in reals, and in lane vectors for the
         // bucket chunks' own inputs.

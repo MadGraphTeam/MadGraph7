@@ -1041,6 +1041,8 @@ struct Counterterms {
     /// (`TreeProgram::set_columns`): Born components, ket components, ket
     /// vectors and tensors, Born orders, the projection depth.
     layout: InterferenceLayout,
+    /// Deduplicated, factored-DAG closure plan built lazily on first use.
+    closure_plan: std::sync::OnceLock<ClosurePlan>,
 }
 
 struct InterferenceLayout {
@@ -1195,6 +1197,8 @@ pub struct TreeProgram {
     /// The Born rows the root closures evaluate (none: every row; set by
     /// the row restriction, `rows`).
     closure_rows: Option<Vec<bool>>,
+    /// Deduplicated, factored-DAG Born closure plan built lazily on first use.
+    closure_plan: std::sync::OnceLock<ClosurePlan>,
 }
 
 /// The parameter-only inputs of one batch.
@@ -1356,7 +1360,7 @@ struct Wanted {
 struct SharedRuntime<'a, T> {
     columns: &'a [InterferenceRuntime<T>],
     interference: Option<&'a InterferenceRuntime<T>>,
-    metric: Option<&'a [MetricValue<T>]>,
+    metric: Option<&'a SquaredMetric<T>>,
     average: &'a T,
 }
 
@@ -1392,9 +1396,8 @@ pub struct TreeRuntime<T> {
     counterterm_edge_weights: Vec<Complex<T>>,
     /// The closure terms' colour weights.
     weights: Vec<Complex<T>>,
-    /// The Born metric cells (squared order, component, component) with
-    /// their values: one compact stream per Born row (`TreeProgram::squared`).
-    metric: Option<Vec<MetricValue<T>>>,
+    /// The Born colour metric in compact carrier form (`TreeProgram::squared_batch`).
+    metric: Option<SquaredMetric<T>>,
     average: T,
     interference: Option<InterferenceRuntime<T>>,
     /// The metric runtime of each distinct column interference
@@ -2376,6 +2379,7 @@ fn load_counterterms(
             orders,
             depth: file.depth,
         },
+        closure_plan: std::sync::OnceLock::new(),
     })
 }
 
@@ -2756,6 +2760,7 @@ impl TreeProgram {
             columns: None,
             restriction: rows::Restriction::of(plan),
             closure_rows: None,
+            closure_plan: std::sync::OnceLock::new(),
             layouts: layouts.into_iter().map(|(inputs, _)| inputs).collect(),
             weights,
             masks: {
@@ -3251,15 +3256,7 @@ impl TreeProgram {
         let metric = self
             .metric
             .as_ref()
-            .map(|entries| {
-                let index = |i: usize| crate::narrow::checked::<u32>(i, "Born metric index");
-                entries
-                    .iter()
-                    .map(|(s, l, r, [re, im])| {
-                        Ok((index(*s)?, index(*l)?, index(*r)?, complex(re, im)))
-                    })
-                    .collect::<RusticolResult<_>>()
-            })
+            .map(|entries| SquaredMetric::build(self.squared.len(), self.components, entries, zero))
             .transpose()?;
         let columns = self
             .columns
@@ -3418,6 +3415,11 @@ impl TreeProgram {
     /// components.
     pub fn has_counterterms(&self) -> bool {
         self.counterterms.is_some()
+    }
+
+    /// Whether observable columns have been attached (`set_columns`).
+    pub fn has_columns(&self) -> bool {
+        self.columns.is_some()
     }
 
     /// The native inputs of a batch: `momenta` are the plan's all-incoming
@@ -3652,9 +3654,12 @@ impl TreeProgram {
         // A call's row liveness drops rows only its points' sources zero;
         // amplitude mode's Born components are the plan's units, so a
         // dropped row there only loses counterterm kets the call does not
-        // read (`TreeProgram::live_rows`).
+        // read (`TreeProgram::live_rows`). Structural zero-Born liveness drops
+        // only rows whose Born closure is identically zero.
         require(
-            rows.is_none() || (loop_sources.is_none() && (sources.is_some() || plan.amplitude)),
+            rows.is_none()
+                || rows.is_some_and(|rows| rows.structural)
+                || (loop_sources.is_none() && (sources.is_some() || plan.amplitude)),
             "a row liveness needs the selection's sources",
         )?;
         if let Some(sources) = sources {
@@ -3879,8 +3884,10 @@ impl TreeProgram {
         let counterterm_states = (counterterm_states.as_slice(), counterterm_size);
         let closure_rows = rows.map(|rows| rows.closure_rows.as_slice());
         let born_closure = |states| {
-            self.close(
+            self.close_planned(
+                &self.closure_plan,
                 &self.terms,
+                None,
                 &runtime.weights,
                 &vec![batch.couplings.as_slice(); points],
                 None,
@@ -3899,8 +3906,10 @@ impl TreeProgram {
         // ket), with loop-side sources.
         let mut loop_amplitudes = loop_states.as_ref().map(|_| born_closure(loop_side));
         let kets = match (&self.counterterms, &runtime.interference) {
-            (Some(ct), Some(_)) => self.close(
+            (Some(ct), Some(_)) => self.close_planned(
+                &ct.closure_plan,
                 &ct.terms,
+                Some(ct.finite_slot.as_slice()),
                 &runtime.weights,
                 &batch
                     .counterterm_couplings
@@ -3922,6 +3931,27 @@ impl TreeProgram {
         out.seconds
             .push(("trees: closures", started.elapsed().as_secs_f64()));
         let started = std::time::Instant::now();
+        // Zero any per-point dropped rows on Born amplitudes up front so the
+        // batched counterterm interference and Born squaring see masked amplitudes.
+        if let Some(sources) = sources {
+            for (index, src) in sources.iter().enumerate() {
+                if let Some(kept) = src.rows.as_deref() {
+                    for amps in std::iter::once(&mut amplitudes[index])
+                        .chain(loop_amplitudes.as_mut().map(|l| &mut l[index]))
+                    {
+                        for (row, keep) in kept.iter().enumerate() {
+                            if !keep {
+                                for value in
+                                    &mut amps[row * self.components..][..self.components]
+                                {
+                                    *value = czero.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Per point its columns, block rows, counterterm interferences, Born
         // components, kets and |A0|² (`point_inputs`), then pushed in point
         // order: on several threads the points run in parallel (each point's
@@ -3929,7 +3959,7 @@ impl TreeProgram {
         let shared = SharedRuntime {
             columns: &runtime.columns,
             interference: runtime.interference.as_ref(),
-            metric: runtime.metric.as_deref(),
+            metric: runtime.metric.as_ref(),
             average: &runtime.average,
         };
         let wanted = Wanted {
@@ -3939,30 +3969,61 @@ impl TreeProgram {
             born_squared: out.born_squared.is_some(),
             loop_born: out.loop_born.is_some(),
         };
+        let mut batch_counterterms: Option<Vec<Vec<T>>> =
+            if let (Some(ct), Some(interference), true) =
+                (&self.counterterms, shared.interference, wanted.counterterms)
+            {
+                let kept_rows_vec: Option<Vec<Option<&[bool]>>> = sources
+                    .map(|srcs| srcs.iter().map(|s| s.rows.as_deref()).collect());
+                let raw = ct.interference.evaluate_batch(
+                    interference,
+                    &amplitudes,
+                    loop_amplitudes.as_deref(),
+                    self.components,
+                    &kets,
+                    ct.components,
+                    self.rows,
+                    kept_rows_vec.as_deref(),
+                    &batch.counterterm_couplings,
+                    poles,
+                    zero,
+                );
+                Some(
+                    raw.into_iter()
+                        .map(|values| {
+                            values
+                                .into_iter()
+                                .map(|value| value / shared.average.clone())
+                                .collect()
+                        })
+                        .collect(),
+                )
+            } else {
+                None
+            };
+        let mut batch_born_squared: Option<Vec<Vec<T>>> = wanted.born_squared.then(|| {
+            let metric = shared.metric.expect("a runtime Born metric");
+            self.squared_batch(shared.average, metric, &amplitudes, &amplitudes, zero)
+        });
+        let mut batch_loop_born: Option<Vec<Vec<T>>> = match (wanted.loop_born, &loop_amplitudes) {
+            (true, Some(ket)) => {
+                let metric = shared.metric.expect("a runtime Born metric");
+                Some(self.squared_batch(shared.average, metric, &amplitudes, ket, zero))
+            }
+            _ => None,
+        };
         let kets = &kets;
         // The loop side's state value of component `c` at point `index`
         // (slot major).
         let loop_state = loop_side.0;
         let point_inputs = |index: usize,
-                            mut amplitudes: Vec<Complex<T>>,
-                            mut loop_amplitudes: Option<Vec<Complex<T>>>|
+                            amplitudes: Vec<Complex<T>>,
+                            counterterms_out: Option<Vec<T>>,
+                            born_squared: Option<Vec<T>>,
+                            loop_born: Option<Vec<T>>|
          -> PointInputs<T> {
             let kept_rows = sources.and_then(|sources| sources[index].rows.as_deref());
             let kept_basis = sources.and_then(|sources| sources[index].basis.as_deref());
-            if let Some(kept) = kept_rows {
-                // A source leg keeps its fixed row only: the other rows'
-                // Born components vanish (no seeds, no interference).
-                for amplitudes in std::iter::once(&mut amplitudes).chain(loop_amplitudes.as_mut()) {
-                    for (row, keep) in kept.iter().enumerate() {
-                        if !keep {
-                            for value in &mut amplitudes[row * self.components..][..self.components]
-                            {
-                                *value = czero.clone();
-                            }
-                        }
-                    }
-                }
-            }
             let mut columns_out = None;
             if let (Some(columns), true) = (
                 self.columns.as_ref().filter(|c| !c.columns.is_empty()),
@@ -4060,30 +4121,6 @@ impl TreeProgram {
                 }
             }
             let block_rows = rows;
-            let mut counterterms_out = None;
-            if let (Some(ct), Some(interference), true) =
-                (&self.counterterms, shared.interference, wanted.counterterms)
-            {
-                let couplings = &batch.counterterm_couplings[index];
-                let values = ct.interference.evaluate(
-                    interference,
-                    &amplitudes,
-                    loop_amplitudes.as_deref(),
-                    self.components,
-                    &kets[index],
-                    ct.components,
-                    self.rows,
-                    couplings,
-                    poles,
-                    zero,
-                );
-                counterterms_out = Some(
-                    values
-                        .into_iter()
-                        .map(|value| value / shared.average.clone())
-                        .collect(),
-                );
-            }
             let mut born = Vec::with_capacity(self.rows * self.plan_components.len());
             if plan.amplitude {
                 // Amplitude mode (R1): the plan's one unit Born component per
@@ -4100,17 +4137,6 @@ impl TreeProgram {
             let kets_out = wanted
                 .kets
                 .then(|| kets.get(index).cloned().unwrap_or_default());
-            let born_squared = wanted.born_squared.then(|| {
-                let metric = shared.metric.expect("a runtime Born metric");
-                self.squared(shared.average, metric, &amplitudes, &amplitudes, zero)
-            });
-            let loop_born = match (wanted.loop_born, &loop_amplitudes) {
-                (true, Some(ket)) => {
-                    let metric = shared.metric.expect("a runtime Born metric");
-                    Some(self.squared(shared.average, metric, &amplitudes, ket, zero))
-                }
-                _ => None,
-            };
             PointInputs {
                 columns: columns_out,
                 block_rows,
@@ -4122,29 +4148,41 @@ impl TreeProgram {
                 amplitudes,
             }
         };
-        if rayon::current_num_threads() > 1 && points > 1 {
-            let loops: Vec<Option<Vec<Complex<T>>>> = match loop_amplitudes {
-                Some(loop_amplitudes) => loop_amplitudes.into_iter().map(Some).collect(),
-                None => vec![None; points],
-            };
+        let ct_vec: Vec<Option<Vec<T>>> = match batch_counterterms.take() {
+            Some(v) => v.into_iter().map(Some).collect(),
+            None => (0..points).map(|_| None).collect(),
+        };
+        let bs_vec: Vec<Option<Vec<T>>> = match batch_born_squared.take() {
+            Some(v) => v.into_iter().map(Some).collect(),
+            None => (0..points).map(|_| None).collect(),
+        };
+        let lb_vec: Vec<Option<Vec<T>>> = match batch_loop_born.take() {
+            Some(v) => v.into_iter().map(Some).collect(),
+            None => (0..points).map(|_| None).collect(),
+        };
+        if rayon::current_num_threads() > 1 && points > 1 && wanted.columns {
             let records: Vec<PointInputs<T>> = amplitudes
                 .into_par_iter()
-                .zip(loops)
+                .zip(ct_vec)
+                .zip(bs_vec)
+                .zip(lb_vec)
                 .enumerate()
-                .map(|(index, (amplitudes, loop_amplitudes))| {
-                    point_inputs(index, amplitudes, loop_amplitudes)
+                .map(|(index, (((amplitudes, ct), bs), lb))| {
+                    point_inputs(index, amplitudes, ct, bs, lb)
                 })
                 .collect();
             for record in records {
                 out.push_point(record);
             }
         } else {
-            for index in 0..points {
-                let amplitudes = std::mem::take(&mut amplitudes[index]);
-                let loop_amplitudes = loop_amplitudes
-                    .as_mut()
-                    .map(|loop_amplitudes| std::mem::take(&mut loop_amplitudes[index]));
-                out.push_point(point_inputs(index, amplitudes, loop_amplitudes));
+            for (index, (((amplitudes, ct), bs), lb)) in amplitudes
+                .into_iter()
+                .zip(ct_vec)
+                .zip(bs_vec)
+                .zip(lb_vec)
+                .enumerate()
+            {
+                out.push_point(point_inputs(index, amplitudes, ct, bs, lb));
             }
         }
         out.seconds
@@ -4370,15 +4408,25 @@ impl TreeProgram {
     /// weight, accumulated into `width` components per row. `active`: the
     /// coupling slots to evaluate (none: all).
     ///
-    /// Points run in lanes (`Closure::lanes`): every lane performs one point's
-    /// operations in the scalar order, so a point's values do not depend on
-    /// its batch; lanes and Born rows run in parallel. The batch runs in
-    /// lanes of 8 points, its last `points % 8` in one chunk of 1, 2, 4 or
-    /// 8 lanes (`lane_runs`).
+    /// The root closures of a batch's points via the deduplicated, factored-DAG
+    /// [`ClosurePlan`] (built lazily once per Born/counterterm closure):
+    /// - Identical `(kernel, layout, canonical_blocks, leg_masks)` terms are
+    ///   merged into one kinematic group and sorted canonically, preserving
+    ///   exact per-point and per-SIMD-width bitwise determinism across batches,
+    ///   pole modes, thread counts, and pruned vs unpruned programs.
+    /// - Each distinct `(kernel, layout)` polynomial is compiled into a
+    ///   hash-consed factored DAG separating real momentum subexpressions
+    ///   (hoisted once per group) from complex current subexpressions.
+    /// - Batches with `points >= 4` vectorise across `L = 8` (tail `4/2/1`)
+    ///   points per group; small batches (`points < 4`, including `b1`)
+    ///   vectorise across `L = 8/4/2/1` live helicity rows per group with
+    ///   broadcast scalar momenta and couplings.
     #[allow(clippy::too_many_arguments)]
-    fn close<T: Carrier>(
+    fn close_planned<T: Carrier>(
         &self,
+        slot: &std::sync::OnceLock<ClosurePlan>,
         terms: &[Term],
+        finite_slot: Option<&[bool]>,
         weights: &[Complex<T>],
         couplings: &[&[Complex<T>]],
         active: Option<&[bool]>,
@@ -4391,67 +4439,109 @@ impl TreeProgram {
         constants: &[Complex<T>],
         zero: &T,
     ) -> Vec<Vec<Complex<T>>> {
-        let closure = Closure {
+        let points = momenta.len();
+        let czero = Complex::new(zero.clone(), zero.clone());
+        let mut out = vec![vec![czero.clone(); self.rows * width]; points];
+        if points == 0 || width == 0 || self.rows == 0 || terms.is_empty() {
+            return out;
+        }
+        let kept_mask = RowSet::from_kept(self.rows, self.closure_rows.as_deref(), rows);
+        if kept_mask.is_empty() {
+            return out;
+        }
+        let cplan = slot.get_or_init(|| ClosurePlan::build(self, terms, finite_slot, plan));
+        if cplan.groups.is_empty() {
+            return out;
+        }
+        let ctx = ClosureCtx {
             program: self,
-            terms,
+            cplan,
             weights,
             couplings,
             active,
-            rows,
             width,
-            plan,
             momenta,
             states,
             counterterm_states,
             constants,
         };
-        let mut out = Vec::with_capacity(momenta.len());
-        for (first, count, lanes) in lane_runs(momenta.len()) {
-            out.extend(match lanes {
-                8 => closure.lanes::<8>(first, count, zero),
-                4 => closure.lanes::<4>(first, count, zero),
-                2 => closure.lanes::<2>(first, count, zero),
-                _ => closure.lanes::<1>(first, count, zero),
-            });
+        if points >= 4 {
+            let mut cursor = 0;
+            for (first, count, lanes) in lane_runs(points) {
+                let part = match lanes {
+                    8 => ctx.eval_points::<8>(first, count, &kept_mask, zero),
+                    4 => ctx.eval_points::<4>(first, count, &kept_mask, zero),
+                    2 => ctx.eval_points::<2>(first, count, &kept_mask, zero),
+                    _ => ctx.eval_points::<1>(first, count, &kept_mask, zero),
+                };
+                for point_vals in part {
+                    out[cursor] = point_vals;
+                    cursor += 1;
+                }
+            }
+        } else {
+            for (p, target) in out.iter_mut().enumerate() {
+                ctx.eval_single_point_rows(p, &kept_mask, target, zero);
+            }
         }
         out
     }
 
-    /// `Re <bra|M|ket>` per squared Born order of one point (divided by the
-    /// average): the metric over pairs of Born components, `|A0|²` for
-    /// `bra = ket` (the loop-side Born interference otherwise).
-    fn squared<T: Carrier>(
+    /// `Re <bra|M|ket>` per squared Born order across all points of a batch
+    /// (divided by the average), streaming the compact colour metric across
+    /// panels of live `(point, row)` pairs and skipping zero-Born rows.
+    fn squared_batch<T: Carrier>(
         &self,
         average: &T,
-        metric: &[MetricValue<T>],
-        bra: &[Complex<T>],
-        ket: &[Complex<T>],
+        metric: &SquaredMetric<T>,
+        bra: &[Vec<Complex<T>>],
+        ket: &[Vec<Complex<T>>],
         zero: &T,
-    ) -> Vec<T> {
-        let mut out = vec![zero.clone(); self.squared.len()];
-        for (row, ket) in bra
-            .chunks_exact(self.components)
-            .zip(ket.chunks_exact(self.components))
-        {
-            for (squared, left, right, value) in metric {
-                out[*squared as usize] +=
-                    (row[*left as usize].conj() * value.clone() * ket[*right as usize].clone()).re;
+    ) -> Vec<Vec<T>> {
+        let points = bra.len();
+        let orders = self.squared.len();
+        let mut out = vec![vec![zero.clone(); orders]; points];
+        if points == 0 || orders == 0 || self.components == 0 {
+            return out;
+        }
+        let same_bra_ket = std::ptr::eq(bra.as_ptr(), ket.as_ptr()) && bra.len() == ket.len();
+        let comp = self.components;
+        let mut live: Vec<(usize, usize)> = Vec::with_capacity(points * self.rows);
+        for p in 0..points {
+            let b_pt = &bra[p];
+            let k_pt = &ket[p];
+            for r in 0..self.rows {
+                let b_row = &b_pt[r * comp..(r + 1) * comp];
+                let b_nz = b_row.iter().any(|z| !z.re.is_zero() || !z.im.is_zero());
+                if !b_nz {
+                    continue;
+                }
+                if !same_bra_ket {
+                    let k_row = &k_pt[r * comp..(r + 1) * comp];
+                    if !k_row.iter().any(|z| !z.re.is_zero() || !z.im.is_zero()) {
+                        continue;
+                    }
+                }
+                live.push((p, r));
             }
         }
-        out.into_iter()
-            .map(|value| value / average.clone())
-            .collect()
+        if live.is_empty() {
+            return out;
+        }
+        metric.accumulate_batch(bra, ket, same_bra_ket, comp, &live, &mut out, zero);
+        for pt in &mut out {
+            for val in pt.iter_mut() {
+                *val = val.clone() / average.clone();
+            }
+        }
+        out
     }
 }
 
 /// The runs (first point, points, lane width) a batch of `points` points
 /// closes in: lanes of 8 points, then the remaining `points % 8` in one
 /// chunk of the narrowest width that holds them (1, 2, 4 or 8; a chunk's
-/// unused lanes repeat its run's last point and are dropped). A chunk
-/// costs about its instruction count at any width (g g > g g g g full
-/// colour, binary64 closures per chunk of width 8 / 4 / 2 / 1: 487 / 449 /
-/// 350 / 249 ms), so the batch runs in the fewest chunks, its last one as
-/// narrow as it can be.
+/// unused lanes repeat its run's last point and are dropped).
 fn lane_runs(points: usize) -> Vec<(usize, usize, usize)> {
     let full = points / 8 * 8;
     let rest = points - full;
@@ -4465,256 +4555,2210 @@ fn lane_runs(points: usize) -> Vec<(usize, usize, usize)> {
     runs
 }
 
-/// The root closure of a batch (`TreeProgram::close`).
-struct Closure<'a, T> {
+// ------------------------------------------------------------------ closure DAG & plan
+
+/// Compact bitset of Born helicity rows (inline for `rows <= 256`, covering up
+/// to 8-parton full helicity tables without per-group heap allocations).
+#[derive(Clone, Debug)]
+enum RowSet {
+    Bits256([u64; 4]),
+    Words(Box<[u64]>),
+}
+
+impl RowSet {
+    fn from_block(block: &[Option<usize>]) -> Self {
+        let rows = block.len();
+        if rows <= 256 {
+            let mut words = [0u64; 4];
+            for (r, slot) in block.iter().enumerate() {
+                if slot.is_some() {
+                    words[r / 64] |= 1u64 << (r % 64);
+                }
+            }
+            Self::Bits256(words)
+        } else {
+            let mut words = vec![0u64; rows.div_ceil(64)];
+            for (r, slot) in block.iter().enumerate() {
+                if slot.is_some() {
+                    words[r / 64] |= 1u64 << (r % 64);
+                }
+            }
+            Self::Words(words.into_boxed_slice())
+        }
+    }
+
+    fn from_kept(rows: usize, prog_kept: Option<&[bool]>, call_kept: Option<&[bool]>) -> Self {
+        let kept = |r: usize| {
+            prog_kept.is_none_or(|k| k[r]) && call_kept.is_none_or(|k| k[r])
+        };
+        if rows <= 256 {
+            let mut words = [0u64; 4];
+            for r in 0..rows {
+                if kept(r) {
+                    words[r / 64] |= 1u64 << (r % 64);
+                }
+            }
+            Self::Bits256(words)
+        } else {
+            let mut words = vec![0u64; rows.div_ceil(64)];
+            for r in 0..rows {
+                if kept(r) {
+                    words[r / 64] |= 1u64 << (r % 64);
+                }
+            }
+            Self::Words(words.into_boxed_slice())
+        }
+    }
+
+    fn band(&self, start: usize, end: usize) -> Self {
+        match self {
+            Self::Bits256(w) => {
+                let mut out = [0u64; 4];
+                for (wi, &word) in w.iter().enumerate() {
+                    let lo = wi * 64;
+                    let hi = lo + 64;
+                    if hi <= start || lo >= end || word == 0 {
+                        continue;
+                    }
+                    let b0 = start.saturating_sub(lo);
+                    let b1 = (end - lo).min(64);
+                    let mask = if b1 - b0 == 64 {
+                        u64::MAX
+                    } else {
+                        ((1u64 << (b1 - b0)) - 1) << b0
+                    };
+                    out[wi] = word & mask;
+                }
+                Self::Bits256(out)
+            }
+            Self::Words(w) => {
+                let mut out = vec![0u64; w.len()];
+                for (wi, &word) in w.iter().enumerate() {
+                    let lo = wi * 64;
+                    let hi = lo + 64;
+                    if hi <= start || lo >= end || word == 0 {
+                        continue;
+                    }
+                    let b0 = start.saturating_sub(lo);
+                    let b1 = (end - lo).min(64);
+                    let mask = if b1 - b0 == 64 {
+                        u64::MAX
+                    } else {
+                        ((1u64 << (b1 - b0)) - 1) << b0
+                    };
+                    out[wi] = word & mask;
+                }
+                Self::Words(out.into_boxed_slice())
+            }
+        }
+    }
+
+    fn and_assign(&mut self, other: &Self) {
+        match (self, other) {
+            (Self::Bits256(a), Self::Bits256(b)) => {
+                a[0] &= b[0];
+                a[1] &= b[1];
+                a[2] &= b[2];
+                a[3] &= b[3];
+            }
+            (Self::Words(a), Self::Words(b)) => {
+                for (x, &y) in a.iter_mut().zip(b.iter()) {
+                    *x &= y;
+                }
+            }
+            _ => unreachable!("RowSet variant mismatch"),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Bits256(w) => (w[0] | w[1] | w[2] | w[3]) == 0,
+            Self::Words(w) => w.iter().all(|&x| x == 0),
+        }
+    }
+
+    fn count_ones(&self) -> usize {
+        match self {
+            Self::Bits256(w) => {
+                (w[0].count_ones() + w[1].count_ones() + w[2].count_ones() + w[3].count_ones())
+                    as usize
+            }
+            Self::Words(w) => w.iter().map(|x| x.count_ones() as usize).sum(),
+        }
+    }
+
+    #[inline(always)]
+    fn intersects(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Bits256(a), Self::Bits256(b)) => {
+                ((a[0] & b[0]) | (a[1] & b[1]) | (a[2] & b[2]) | (a[3] & b[3])) != 0
+            }
+            (Self::Words(a), Self::Words(b)) => a.iter().zip(b.iter()).any(|(&x, &y)| (x & y) != 0),
+            _ => unreachable!("RowSet variant mismatch"),
+        }
+    }
+
+    #[inline(always)]
+    fn for_each_intersection(&self, other: &Self, mut f: impl FnMut(usize)) {
+        match (self, other) {
+            (Self::Bits256(a), Self::Bits256(b)) => {
+                for wi in 0..4 {
+                    let mut m = a[wi] & b[wi];
+                    while m != 0 {
+                        let bit = m.trailing_zeros() as usize;
+                        f(wi * 64 + bit);
+                        m &= m - 1;
+                    }
+                }
+            }
+            (Self::Words(a), Self::Words(b)) => {
+                for (wi, (&x, &y)) in a.iter().zip(b.iter()).enumerate() {
+                    let mut m = x & y;
+                    while m != 0 {
+                        let bit = m.trailing_zeros() as usize;
+                        f(wi * 64 + bit);
+                        m &= m - 1;
+                    }
+                }
+            }
+            _ => unreachable!("RowSet variant mismatch"),
+        }
+    }
+
+    fn collect_intersection(&self, other: &Self, dst: &mut Vec<usize>) {
+        dst.clear();
+        self.for_each_intersection(other, |r| dst.push(r));
+    }
+}
+
+/// Real-valued DAG operation (depends solely on momentum inputs, evaluated once
+/// per closure group outside the helicity-row loop).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DagRealOp {
+    AddRR(u32, u32),
+    MulRR(u32, u32),
+}
+
+/// Complex-valued DAG operation evaluated per live helicity row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum DagCplxOp {
+    Const(u32),
+    MulConstR(u32, u32),
+    AddCC(u32, u32),
+    MulRC(u32, u32),
+    MulCC(u32, u32),
+    MulConstC(u32, u32),
+}
+
+/// Factored, hash-consed DAG compiled once per distinct `(kernel, layout)`.
+struct CompiledKernel {
+    /// `(slot, mu)` per real momentum input (`real_regs[0..real_inputs.len()]`).
+    real_inputs: Vec<(u16, u8)>,
+    /// `(slot, component)` per complex current input (`cplx[0..cplx_inputs.len()]`).
+    cplx_inputs: Vec<(u16, u16)>,
+    /// Real operations written to `real_regs[real_inputs.len() + i]`.
+    real_ops: Vec<DagRealOp>,
+    /// Complex operations written to `cplx[cplx_inputs.len() + i]`.
+    cplx_ops: Vec<DagCplxOp>,
+    /// Output complex register index (`None` => identically zero).
+    output: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InputRef {
+    Real(u32),
+    Cplx(u32),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PolyVal {
+    ones: u32,
+    real: Option<u32>,
+    cplx: Option<u32>,
+}
+
+struct DagBuilder {
+    n_real_in: u32,
+    n_cplx_in: u32,
+    real_ops: Vec<DagRealOp>,
+    cplx_ops: Vec<DagCplxOp>,
+    real_cse: HashMap<DagRealOp, u32>,
+    cplx_cse: HashMap<DagCplxOp, u32>,
+    inputs: Vec<InputRef>,
+}
+
+impl DagBuilder {
+    fn intern_real(&mut self, op: DagRealOp) -> u32 {
+        let op = match op {
+            DagRealOp::AddRR(a, b) => DagRealOp::AddRR(a.min(b), a.max(b)),
+            DagRealOp::MulRR(a, b) => DagRealOp::MulRR(a.min(b), a.max(b)),
+        };
+        if let Some(&id) = self.real_cse.get(&op) {
+            return id;
+        }
+        let id = self.n_real_in + self.real_ops.len() as u32;
+        self.real_ops.push(op);
+        self.real_cse.insert(op, id);
+        id
+    }
+
+    fn intern_cplx(&mut self, op: DagCplxOp) -> u32 {
+        let op = match op {
+            DagCplxOp::AddCC(a, b) => DagCplxOp::AddCC(a.min(b), a.max(b)),
+            DagCplxOp::MulCC(a, b) => DagCplxOp::MulCC(a.min(b), a.max(b)),
+            other => other,
+        };
+        if let Some(&id) = self.cplx_cse.get(&op) {
+            return id;
+        }
+        let id = self.n_cplx_in + self.cplx_ops.len() as u32;
+        self.cplx_ops.push(op);
+        self.cplx_cse.insert(op, id);
+        id
+    }
+
+    fn add_opt_rr(&mut self, a: Option<u32>, b: Option<u32>) -> Option<u32> {
+        match (a, b) {
+            (None, x) | (x, None) => x,
+            (Some(x), Some(y)) => Some(self.intern_real(DagRealOp::AddRR(x, y))),
+        }
+    }
+
+    fn add_opt_cc(&mut self, a: Option<u32>, b: Option<u32>) -> Option<u32> {
+        match (a, b) {
+            (None, x) | (x, None) => x,
+            (Some(x), Some(y)) => Some(self.intern_cplx(DagCplxOp::AddCC(x, y))),
+        }
+    }
+
+    fn add_pv(&mut self, a: PolyVal, b: PolyVal) -> PolyVal {
+        PolyVal {
+            ones: a.ones + b.ones,
+            real: self.add_opt_rr(a.real, b.real),
+            cplx: self.add_opt_cc(a.cplx, b.cplx),
+        }
+    }
+
+    fn mul_var_pv(&mut self, var: u32, sub: PolyVal) -> PolyVal {
+        match self.inputs[var as usize] {
+            InputRef::Real(r) => {
+                let mut real = sub.real.map(|x| self.intern_real(DagRealOp::MulRR(r, x)));
+                for _ in 0..sub.ones {
+                    real = self.add_opt_rr(real, Some(r));
+                }
+                let cplx = sub.cplx.map(|x| self.intern_cplx(DagCplxOp::MulRC(r, x)));
+                PolyVal {
+                    ones: 0,
+                    real,
+                    cplx,
+                }
+            }
+            InputRef::Cplx(c) => {
+                let mut cplx = sub.cplx.map(|x| self.intern_cplx(DagCplxOp::MulCC(c, x)));
+                if let Some(r) = sub.real {
+                    let rc = self.intern_cplx(DagCplxOp::MulRC(r, c));
+                    cplx = self.add_opt_cc(cplx, Some(rc));
+                }
+                for _ in 0..sub.ones {
+                    cplx = self.add_opt_cc(cplx, Some(c));
+                }
+                PolyVal {
+                    ones: 0,
+                    real: None,
+                    cplx,
+                }
+            }
+        }
+    }
+
+    fn build_monomial(&mut self, mono: &[(u32, u32)]) -> PolyVal {
+        let mut real_acc: Option<u32> = None;
+        let mut cplx_acc: Option<u32> = None;
+        for &(var, exp) in mono {
+            for _ in 0..exp {
+                match self.inputs[var as usize] {
+                    InputRef::Real(r) => {
+                        real_acc = Some(match real_acc {
+                            None => r,
+                            Some(prev) => self.intern_real(DagRealOp::MulRR(prev, r)),
+                        });
+                    }
+                    InputRef::Cplx(c) => {
+                        cplx_acc = Some(match cplx_acc {
+                            None => c,
+                            Some(prev) => self.intern_cplx(DagCplxOp::MulCC(prev, c)),
+                        });
+                    }
+                }
+            }
+        }
+        match (real_acc, cplx_acc) {
+            (None, None) => PolyVal {
+                ones: 1,
+                real: None,
+                cplx: None,
+            },
+            (Some(r), None) => PolyVal {
+                ones: 0,
+                real: Some(r),
+                cplx: None,
+            },
+            (None, Some(c)) => PolyVal {
+                ones: 0,
+                real: None,
+                cplx: Some(c),
+            },
+            (Some(r), Some(c)) => PolyVal {
+                ones: 0,
+                real: None,
+                cplx: Some(self.intern_cplx(DagCplxOp::MulRC(r, c))),
+            },
+        }
+    }
+
+    fn compile_unit(&mut self, monos: &[Vec<(u32, u32)>]) -> PolyVal {
+        if monos.is_empty() {
+            return PolyVal::default();
+        }
+        if monos.len() == 1 {
+            return self.build_monomial(&monos[0]);
+        }
+        let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+        for m in monos {
+            for &(var, _) in m {
+                *counts.entry(var).or_insert(0) += 1;
+            }
+        }
+        let best = counts
+            .into_iter()
+            .max_by(|&(v1, c1), &(v2, c2)| c1.cmp(&c2).then_with(|| v2.cmp(&v1)));
+        let Some((best_var, best_count)) = best else {
+            return PolyVal {
+                ones: monos.len() as u32,
+                real: None,
+                cplx: None,
+            };
+        };
+        if best_count <= 1 {
+            let mut acc = PolyVal::default();
+            for m in monos {
+                let v = self.build_monomial(m);
+                acc = self.add_pv(acc, v);
+            }
+            return acc;
+        }
+        let mut with_x = Vec::with_capacity(best_count);
+        let mut without_x = Vec::with_capacity(monos.len() - best_count);
+        for m in monos {
+            if let Ok(pos) = m.binary_search_by_key(&best_var, |&(v, _)| v) {
+                let mut next = m.clone();
+                if next[pos].1 > 1 {
+                    next[pos].1 -= 1;
+                } else {
+                    next.remove(pos);
+                }
+                with_x.push(next);
+            } else {
+                without_x.push(m.clone());
+            }
+        }
+        let q = self.compile_unit(&with_x);
+        let prod = self.mul_var_pv(best_var, q);
+        let r = self.compile_unit(&without_x);
+        self.add_pv(prod, r)
+    }
+}
+
+impl CompiledKernel {
+    fn build(kernel: &[super::plan::KernelTerm], layout: &[TermInput]) -> Self {
+        let mut real_inputs = Vec::new();
+        let mut cplx_inputs = Vec::new();
+        let mut inputs = Vec::with_capacity(layout.len());
+        for input in layout {
+            match *input {
+                TermInput::Momentum { slot, mu } => {
+                    let id = real_inputs.len() as u32;
+                    real_inputs.push((slot as u16, mu as u8));
+                    inputs.push(InputRef::Real(id));
+                }
+                TermInput::Current { slot, component } => {
+                    let id = cplx_inputs.len() as u32;
+                    cplx_inputs.push((slot as u16, component as u16));
+                    inputs.push(InputRef::Cplx(id));
+                }
+            }
+        }
+        let mut by_const: BTreeMap<u32, Vec<Vec<(u32, u32)>>> = BTreeMap::new();
+        for entry in kernel {
+            let mut mono: Vec<(u32, u32)> = entry
+                .monomial
+                .iter()
+                .filter(|&&(_, e)| e > 0)
+                .map(|&(v, e)| (v as u32, e))
+                .collect();
+            mono.sort_unstable_by_key(|&(v, _)| v);
+            let mut merged: Vec<(u32, u32)> = Vec::with_capacity(mono.len());
+            for (v, e) in mono {
+                if let Some(last) = merged.last_mut().filter(|last| last.0 == v) {
+                    last.1 += e;
+                } else {
+                    merged.push((v, e));
+                }
+            }
+            by_const
+                .entry(entry.constant as u32)
+                .or_default()
+                .push(merged);
+        }
+        let mut builder = DagBuilder {
+            n_real_in: real_inputs.len() as u32,
+            n_cplx_in: cplx_inputs.len() as u32,
+            real_ops: Vec::new(),
+            cplx_ops: Vec::new(),
+            real_cse: HashMap::new(),
+            cplx_cse: HashMap::new(),
+            inputs,
+        };
+        let mut total: Option<u32> = None;
+        for (c, mut monos) in by_const {
+            monos.sort();
+            let pv = builder.compile_unit(&monos);
+            for _ in 0..pv.ones {
+                let cn = builder.intern_cplx(DagCplxOp::Const(c));
+                total = builder.add_opt_cc(total, Some(cn));
+            }
+            if let Some(r) = pv.real {
+                let cr = builder.intern_cplx(DagCplxOp::MulConstR(c, r));
+                total = builder.add_opt_cc(total, Some(cr));
+            }
+            if let Some(x) = pv.cplx {
+                let cx = builder.intern_cplx(DagCplxOp::MulConstC(c, x));
+                total = builder.add_opt_cc(total, Some(cx));
+            }
+        }
+        Self {
+            real_inputs,
+            cplx_inputs,
+            real_ops: builder.real_ops,
+            cplx_ops: builder.cplx_ops,
+            output: total,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GroupContrib {
+    coupling: u32,
+    component: u32,
+    weight: u32,
+    sign: i8,
+}
+
+struct ClosureGroup {
+    compiled: u32,
+    block_start: u32,
+    block_len: u16,
+    has_finite: bool,
+    contrib_start: u32,
+    contrib_len: u32,
+    row_mask: RowSet,
+}
+
+/// Deduplicated, factored-DAG plan for a Born or counterterm root closure.
+struct ClosurePlan {
+    compiled: Vec<CompiledKernel>,
+    groups: Vec<ClosureGroup>,
+    block_pool: Vec<u32>,
+    mask_pool: Vec<u32>,
+    contribs: Vec<GroupContrib>,
+    max_real_regs: usize,
+    max_cplx_regs: usize,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct GroupKey {
+    kernel: u32,
+    layout: u32,
+    canon_blocks: Vec<u32>,
+    raw_masks: Vec<u64>,
+}
+
+impl ClosurePlan {
+    fn build(
+        program: &TreeProgram,
+        terms: &[Term],
+        finite_slot: Option<&[bool]>,
+        plan: &LoopProgramV4,
+    ) -> Self {
+        // Canonicalise identical block row-offset tables so structurally
+        // identical blocks share one group.
+        let mut canon_map: HashMap<&[Option<usize>], u32> = HashMap::with_capacity(program.blocks.len());
+        let mut canon_of: Vec<u32> = Vec::with_capacity(program.blocks.len());
+        let mut block_bits: Vec<Option<RowSet>> = vec![None; program.blocks.len()];
+        for (b, table) in program.blocks.iter().enumerate() {
+            let cid = *canon_map.entry(table.as_slice()).or_insert(b as u32);
+            canon_of.push(cid);
+            if cid as usize == b {
+                block_bits[b] = Some(RowSet::from_block(table));
+            }
+        }
+        struct RawGroup {
+            key: GroupKey,
+            mask_ids: Vec<u32>,
+            row_mask: RowSet,
+            has_finite: bool,
+            contribs: Vec<GroupContrib>,
+        }
+        let mut index: HashMap<GroupKey, usize> = HashMap::new();
+        let mut raw_groups: Vec<RawGroup> = Vec::new();
+        for term in terms {
+            if term.contributions.is_empty() {
+                continue;
+            }
+            let canon_blocks: Vec<u32> = term.blocks.iter().map(|&b| canon_of[b]).collect();
+            let Some(&first_b) = canon_blocks.first() else {
+                continue;
+            };
+            let mut row_mask = block_bits[first_b as usize]
+                .as_ref()
+                .expect("canonical block bits")
+                .clone();
+            for &b in &canon_blocks[1..] {
+                row_mask.and_assign(
+                    block_bits[b as usize]
+                        .as_ref()
+                        .expect("canonical block bits"),
+                );
+                if row_mask.is_empty() {
+                    break;
+                }
+            }
+            if row_mask.is_empty() {
+                continue;
+            }
+            let raw_masks: Vec<u64> = term.masks.iter().map(|&m| program.masks[m]).collect();
+            let key = GroupKey {
+                kernel: term.kernel as u32,
+                layout: term.layout as u32,
+                canon_blocks,
+                raw_masks,
+            };
+            let sign = term.sign as i8;
+            let gid = match index.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let id = raw_groups.len();
+                    let mask_ids: Vec<u32> = term.masks.iter().map(|&m| m as u32).collect();
+                    index.insert(key.clone(), id);
+                    raw_groups.push(RawGroup {
+                        key,
+                        mask_ids,
+                        row_mask,
+                        has_finite: false,
+                        contribs: Vec::new(),
+                    });
+                    id
+                }
+            };
+            let group = &mut raw_groups[gid];
+            for &(coupling, component, weight) in &term.contributions {
+                if finite_slot.is_none_or(|f| f[coupling]) {
+                    group.has_finite = true;
+                }
+                group.contribs.push(GroupContrib {
+                    coupling: coupling as u32,
+                    component: component as u32,
+                    weight: weight as u32,
+                    sign,
+                });
+            }
+        }
+        // Canonical sort by structural key guarantees identical accumulation
+        // order across pruned/unpruned programs, pole modes, batch sizes, and threads.
+        raw_groups.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut compiled_index: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+        let mut compiled: Vec<CompiledKernel> = Vec::new();
+        let mut max_real_regs = 0usize;
+        let mut max_cplx_regs = 0usize;
+        let mut groups = Vec::with_capacity(raw_groups.len());
+        let mut block_pool = Vec::new();
+        let mut mask_pool = Vec::new();
+        let mut contribs = Vec::new();
+        for g in raw_groups {
+            let ck_key = (g.key.kernel, g.key.layout);
+            let compiled_id = *compiled_index.entry(ck_key).or_insert_with(|| {
+                let id = compiled.len() as u32;
+                let ck = CompiledKernel::build(
+                    &plan.kernels[g.key.kernel as usize].outputs[0],
+                    &program.layouts[g.key.layout as usize],
+                );
+                max_real_regs = max_real_regs.max(ck.real_inputs.len() + ck.real_ops.len());
+                max_cplx_regs = max_cplx_regs.max(ck.cplx_inputs.len() + ck.cplx_ops.len());
+                compiled.push(ck);
+                id
+            });
+            if compiled[compiled_id as usize].output.is_none() {
+                continue;
+            }
+            let block_start = block_pool.len() as u32;
+            let block_len = g.key.canon_blocks.len() as u16;
+            block_pool.extend_from_slice(&g.key.canon_blocks);
+            mask_pool.extend_from_slice(&g.mask_ids);
+            let contrib_start = contribs.len() as u32;
+            let contrib_len = g.contribs.len() as u32;
+            contribs.extend_from_slice(&g.contribs);
+            groups.push(ClosureGroup {
+                compiled: compiled_id,
+                block_start,
+                block_len,
+                has_finite: g.has_finite,
+                contrib_start,
+                contrib_len,
+                row_mask: g.row_mask,
+            });
+        }
+        Self {
+            compiled,
+            groups,
+            block_pool,
+            mask_pool,
+            contribs,
+            max_real_regs,
+            max_cplx_regs,
+        }
+    }
+}
+
+#[inline(always)]
+fn eval_dag_real<T: Carrier, const L: usize>(
+    ops: &[DagRealOp],
+    real_regs: &mut [[T; L]],
+    base: usize,
+) {
+    for (idx, &op) in ops.iter().enumerate() {
+        let dst = base + idx;
+        let res: [T; L] = match op {
+            DagRealOp::AddRR(a, b) => {
+                let ra = &real_regs[a as usize];
+                let rb = &real_regs[b as usize];
+                std::array::from_fn(|l| ra[l].clone() + &rb[l])
+            }
+            DagRealOp::MulRR(a, b) => {
+                let ra = &real_regs[a as usize];
+                let rb = &real_regs[b as usize];
+                std::array::from_fn(|l| ra[l].clone() * &rb[l])
+            }
+        };
+        real_regs[dst] = res;
+    }
+}
+
+#[inline(always)]
+fn eval_dag_cplx<T: Carrier, const L: usize>(
+    ops: &[DagCplxOp],
+    constants: &[Complex<T>],
+    real_regs: &[[T; L]],
+    cplx_re: &mut [[T; L]],
+    cplx_im: &mut [[T; L]],
+    base: usize,
+) {
+    for (idx, &op) in ops.iter().enumerate() {
+        let dst = base + idx;
+        let (r_re, r_im): ([T; L], [T; L]) = match op {
+            DagCplxOp::Const(c) => {
+                let val = &constants[c as usize];
+                let re = val.re.clone();
+                let im = val.im.clone();
+                (
+                    std::array::from_fn(|_| re.clone()),
+                    std::array::from_fn(|_| im.clone()),
+                )
+            }
+            DagCplxOp::MulConstR(c, r) => {
+                let val = &constants[c as usize];
+                let c_re = val.re.clone();
+                let c_im = val.im.clone();
+                let rr = &real_regs[r as usize];
+                (
+                    std::array::from_fn(|l| c_re.clone() * &rr[l]),
+                    std::array::from_fn(|l| c_im.clone() * &rr[l]),
+                )
+            }
+            DagCplxOp::AddCC(a, b) => {
+                let a_re = &cplx_re[a as usize];
+                let a_im = &cplx_im[a as usize];
+                let b_re = &cplx_re[b as usize];
+                let b_im = &cplx_im[b as usize];
+                (
+                    std::array::from_fn(|l| a_re[l].clone() + &b_re[l]),
+                    std::array::from_fn(|l| a_im[l].clone() + &b_im[l]),
+                )
+            }
+            DagCplxOp::MulRC(r, a) => {
+                let rr = &real_regs[r as usize];
+                let a_re = &cplx_re[a as usize];
+                let a_im = &cplx_im[a as usize];
+                (
+                    std::array::from_fn(|l| rr[l].clone() * &a_re[l]),
+                    std::array::from_fn(|l| rr[l].clone() * &a_im[l]),
+                )
+            }
+            DagCplxOp::MulCC(a, b) => {
+                let a_re = &cplx_re[a as usize];
+                let a_im = &cplx_im[a as usize];
+                let b_re = &cplx_re[b as usize];
+                let b_im = &cplx_im[b as usize];
+                (
+                    std::array::from_fn(|l| {
+                        a_re[l].clone() * &b_re[l] - a_im[l].clone() * &b_im[l]
+                    }),
+                    std::array::from_fn(|l| {
+                        a_re[l].clone() * &b_im[l] + a_im[l].clone() * &b_re[l]
+                    }),
+                )
+            }
+            DagCplxOp::MulConstC(c, a) => {
+                let val = &constants[c as usize];
+                let c_re = val.re.clone();
+                let c_im = val.im.clone();
+                let a_re = &cplx_re[a as usize];
+                let a_im = &cplx_im[a as usize];
+                (
+                    std::array::from_fn(|l| {
+                        c_re.clone() * &a_re[l] - c_im.clone() * &a_im[l]
+                    }),
+                    std::array::from_fn(|l| {
+                        c_re.clone() * &a_im[l] + c_im.clone() * &a_re[l]
+                    }),
+                )
+            }
+        };
+        cplx_re[dst] = r_re;
+        cplx_im[dst] = r_im;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+fn eval_dag_cplx_avx512<T: Carrier, const L: usize>(
+    ops: &[DagCplxOp],
+    constants: &[Complex<T>],
+    real_regs: &[[T; L]],
+    cplx_re: &mut [[T; L]],
+    cplx_im: &mut [[T; L]],
+    base: usize,
+) {
+    eval_dag_cplx::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn eval_dag_cplx_avx2<T: Carrier, const L: usize>(
+    ops: &[DagCplxOp],
+    constants: &[Complex<T>],
+    real_regs: &[[T; L]],
+    cplx_re: &mut [[T; L]],
+    cplx_im: &mut [[T; L]],
+    base: usize,
+) {
+    eval_dag_cplx::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn eval_dag_cplx_fma<T: Carrier, const L: usize>(
+    ops: &[DagCplxOp],
+    constants: &[Complex<T>],
+    real_regs: &[[T; L]],
+    cplx_re: &mut [[T; L]],
+    cplx_im: &mut [[T; L]],
+    base: usize,
+) {
+    eval_dag_cplx::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+}
+
+#[inline(always)]
+fn dispatch_dag_cplx<T: Carrier, const L: usize>(
+    wide: super::kernels::Simd,
+    ops: &[DagCplxOp],
+    constants: &[Complex<T>],
+    real_regs: &[[T; L]],
+    cplx_re: &mut [[T; L]],
+    cplx_im: &mut [[T; L]],
+    base: usize,
+) {
+    match wide {
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Avx512 => unsafe {
+            eval_dag_cplx_avx512::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+        },
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Avx2 => unsafe {
+            eval_dag_cplx_avx2::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+        },
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Fma => unsafe {
+            eval_dag_cplx_fma::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+        },
+        super::kernels::Simd::Baseline => {
+            eval_dag_cplx::<T, L>(ops, constants, real_regs, cplx_re, cplx_im, base);
+        }
+    }
+}
+
+#[inline(always)]
+fn acc_contribs_lanes<T: Carrier, const L: usize>(
+    target_re: &mut [[T; L]],
+    target_im: &mut [[T; L]],
+    val_re: &[T; L],
+    val_im: &[T; L],
+    facs: &[(usize, [T; L], [T; L])],
+) {
+    for (comp, f_re, f_im) in facs {
+        let dst_re = &mut target_re[*comp];
+        let dst_im = &mut target_im[*comp];
+        for l in 0..L {
+            dst_re[l] += f_re[l].clone() * &val_re[l] - f_im[l].clone() * &val_im[l];
+            dst_im[l] += f_re[l].clone() * &val_im[l] + f_im[l].clone() * &val_re[l];
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+fn acc_contribs_lanes_avx512<T: Carrier, const L: usize>(
+    target_re: &mut [[T; L]],
+    target_im: &mut [[T; L]],
+    val_re: &[T; L],
+    val_im: &[T; L],
+    facs: &[(usize, [T; L], [T; L])],
+) {
+    acc_contribs_lanes::<T, L>(target_re, target_im, val_re, val_im, facs);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn acc_contribs_lanes_avx2<T: Carrier, const L: usize>(
+    target_re: &mut [[T; L]],
+    target_im: &mut [[T; L]],
+    val_re: &[T; L],
+    val_im: &[T; L],
+    facs: &[(usize, [T; L], [T; L])],
+) {
+    acc_contribs_lanes::<T, L>(target_re, target_im, val_re, val_im, facs);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+fn acc_contribs_lanes_fma<T: Carrier, const L: usize>(
+    target_re: &mut [[T; L]],
+    target_im: &mut [[T; L]],
+    val_re: &[T; L],
+    val_im: &[T; L],
+    facs: &[(usize, [T; L], [T; L])],
+) {
+    acc_contribs_lanes::<T, L>(target_re, target_im, val_re, val_im, facs);
+}
+
+#[inline(always)]
+fn dispatch_acc_contribs_lanes<T: Carrier, const L: usize>(
+    wide: super::kernels::Simd,
+    target_re: &mut [[T; L]],
+    target_im: &mut [[T; L]],
+    val_re: &[T; L],
+    val_im: &[T; L],
+    facs: &[(usize, [T; L], [T; L])],
+) {
+    match wide {
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Avx512 => unsafe {
+            acc_contribs_lanes_avx512::<T, L>(target_re, target_im, val_re, val_im, facs);
+        },
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Avx2 => unsafe {
+            acc_contribs_lanes_avx2::<T, L>(target_re, target_im, val_re, val_im, facs);
+        },
+        #[cfg(target_arch = "x86_64")]
+        super::kernels::Simd::Fma => unsafe {
+            acc_contribs_lanes_fma::<T, L>(target_re, target_im, val_re, val_im, facs);
+        },
+        super::kernels::Simd::Baseline => {
+            acc_contribs_lanes::<T, L>(target_re, target_im, val_re, val_im, facs);
+        }
+    }
+}
+
+struct ClosureCtx<'a, T> {
     program: &'a TreeProgram,
-    terms: &'a [Term],
+    cplan: &'a ClosurePlan,
     weights: &'a [Complex<T>],
     couplings: &'a [&'a [Complex<T>]],
     active: Option<&'a [bool]>,
-    /// The Born rows a call's row liveness keeps (`TreeRows`; none: every
-    /// row the program keeps).
-    rows: Option<&'a [bool]>,
     width: usize,
-    plan: &'a LoopProgramV4,
     momenta: &'a [Vec<[T; 4]>],
     states: (&'a [Complex<T>], usize),
     counterterm_states: (&'a [Complex<T>], usize),
     constants: &'a [Complex<T>],
 }
 
-/// `(x_re, x_im) *= y` on complex lanes (`y`: `L` real parts, then `L`
-/// imaginary parts), per lane as `Complex<T>`'s product. The lanes are
-/// arrays, so a product chain stays in registers.
-#[inline(always)]
-fn lane_mul<T: Carrier, const L: usize>(x_re: &mut [T; L], x_im: &mut [T; L], y: &[T]) {
-    let (y_re, y_im) = y[..2 * L].split_at(L);
-    for l in 0..L {
-        let re = x_re[l].clone() * &y_re[l] - x_im[l].clone() * &y_im[l];
-        let im = x_re[l].clone() * &y_im[l] + x_im[l].clone() * &y_re[l];
-        x_re[l] = re;
-        x_im[l] = im;
-    }
-}
-
-/// `Σ_terms constant × Π input^power` of a closure kernel on complex lanes
-/// (`x`: per kernel input `L` real parts, then `L` imaginary parts), per
-/// lane in the scalar order of `Complex<T>`: each term's product from its
-/// constant, the terms summed from zero.
-#[inline(always)]
-fn kernel_lanes<T: Carrier, const L: usize>(
-    kernel: &[super::plan::KernelTerm],
-    constants: &[Complex<T>],
-    x: &[T],
-    zero: &T,
-) -> ([T; L], [T; L]) {
-    let v = 2 * L;
-    let mut value_re: [T; L] = std::array::from_fn(|_| zero.clone());
-    let mut value_im: [T; L] = std::array::from_fn(|_| zero.clone());
-    for entry in kernel {
-        let constant = &constants[entry.constant];
-        let mut re: [T; L] = std::array::from_fn(|_| constant.re.clone());
-        let mut im: [T; L] = std::array::from_fn(|_| constant.im.clone());
-        for &(input, exponent) in &entry.monomial {
-            let factor = &x[input * v..(input + 1) * v];
-            for _ in 0..exponent {
-                lane_mul::<T, L>(&mut re, &mut im, factor);
-            }
-        }
-        for l in 0..L {
-            value_re[l] += &re[l];
-            value_im[l] += &im[l];
-        }
-    }
-    (value_re, value_im)
-}
-
-/// `kernel_lanes` compiled for AVX-512 and AVX2 (wider vectors for the same
-/// operations: the products and sums of a lane are those of `Complex<T>`,
-/// never fused, so the values are bitwise the baseline's).
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f")]
-fn kernel_lanes_avx512<T: Carrier, const L: usize>(
-    kernel: &[super::plan::KernelTerm],
-    constants: &[Complex<T>],
-    x: &[T],
-    zero: &T,
-) -> ([T; L], [T; L]) {
-    kernel_lanes::<T, L>(kernel, constants, x, zero)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-fn kernel_lanes_avx2<T: Carrier, const L: usize>(
-    kernel: &[super::plan::KernelTerm],
-    constants: &[Complex<T>],
-    x: &[T],
-    zero: &T,
-) -> ([T; L], [T; L]) {
-    kernel_lanes::<T, L>(kernel, constants, x, zero)
-}
-
-/// `kernel_lanes` compiled with FMA for double-double (`Simd::Fma`: its
-/// two-product's `mul_add` as the instruction, bitwise the baseline's).
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
-fn kernel_lanes_fma<T: Carrier, const L: usize>(
-    kernel: &[super::plan::KernelTerm],
-    constants: &[Complex<T>],
-    x: &[T],
-    zero: &T,
-) -> ([T; L], [T; L]) {
-    kernel_lanes::<T, L>(kernel, constants, x, zero)
-}
-
-impl<T: Carrier> Closure<'_, T> {
-    /// The closures of points `first .. first + points` in lanes of `L`
-    /// points (the unused lanes of a last chunk repeat the run's last point
-    /// and are dropped): per lane
-    /// chunk and Born row, the terms in order, each lane in the scalar
-    /// operations of `Complex<T>` (the kernel's terms `constant × Π
-    /// input^power` summed from zero, the sign, then per contribution
-    /// `(coupling × weight) × value` added to its component).
-    fn lanes<const L: usize>(&self, first: usize, points: usize, zero: &T) -> Vec<Vec<Complex<T>>> {
+impl<T: Carrier> ClosureCtx<'_, T> {
+    /// Point-vectorized execution (`L` points per chunk), hoisting momenta,
+    /// real DAG ops and pre-multiplied contribution factors once per group
+    /// across all live helicity rows in each thread's disjoint row band.
+    fn eval_points<const L: usize>(
+        &self,
+        first: usize,
+        points: usize,
+        kept_mask: &RowSet,
+        zero: &T,
+    ) -> Vec<Vec<Complex<T>>> {
         let program = self.program;
+        let cplan = self.cplan;
         let rows = program.rows;
         let width = self.width;
         let czero = Complex::new(zero.clone(), zero.clone());
-        let mut out = vec![vec![czero; rows * width]; points];
-        if width == 0 || rows == 0 {
-            return out;
-        }
-        let v = 2 * L;
         let chunks = points.div_ceil(L);
-        let inputs = program.layouts.iter().map(Vec::len).max().unwrap_or(0);
         let (state, size) = self.states;
         let (ct_state, ct_size) = self.counterterm_states;
-        // Points per state (slot major: component `c` of point `p` at
-        // `c * points + p`).
         let state_points = state.len() / size.max(1);
         let ct_points = ct_state.len() / ct_size.max(1);
         let wide = super::kernels::Simd::detect::<T>();
-        // Per (lane chunk, row): `width` complex lane vectors.
-        let mut sums = vec![zero.clone(); chunks * rows * width * v];
-        sums.par_chunks_mut(width * v).enumerate().for_each_init(
-            || (vec![zero.clone(); inputs * v], Vec::new()),
-            |(x, starts), (task, target)| {
-                let (chunk, row) = (task / rows, task % rows);
-                // A row the program's restriction or the call's row liveness
-                // drops stays zero (`rows`).
-                if program.closure_rows.as_ref().is_some_and(|kept| !kept[row])
-                    || self.rows.is_some_and(|kept| !kept[row])
-                {
-                    return;
+
+        let threads = rayon::current_num_threads().max(1);
+        let bands = if threads <= chunks {
+            1
+        } else {
+            (threads / chunks).min(rows).max(1)
+        };
+        let band_size = rows.div_ceil(bands);
+        let mut band_ranges: Vec<(usize, usize)> = Vec::with_capacity(bands);
+        let mut r0 = 0;
+        while r0 < rows {
+            let r1 = (r0 + band_size).min(rows);
+            band_ranges.push((r0, r1));
+            r0 = r1;
+        }
+        let n_bands = band_ranges.len();
+        let zero_lane: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut sums_re = vec![zero_lane.clone(); chunks * rows * width];
+        let mut sums_im = vec![zero_lane.clone(); chunks * rows * width];
+
+        // Build disjoint mutable slices per (chunk, band) task.
+        let mut tasks: Vec<(usize, usize, usize, &mut [[T; L]], &mut [[T; L]])> =
+            Vec::with_capacity(chunks * n_bands);
+        for (chunk, (c_re, c_im)) in sums_re
+            .chunks_exact_mut(rows * width)
+            .zip(sums_im.chunks_exact_mut(rows * width))
+            .enumerate()
+        {
+            let mut rem_re = c_re;
+            let mut rem_im = c_im;
+            for &(start, end) in &band_ranges {
+                let len = (end - start) * width;
+                let (b_re, rest_re) = rem_re.split_at_mut(len);
+                let (b_im, rest_im) = rem_im.split_at_mut(len);
+                tasks.push((chunk, start, end, b_re, b_im));
+                rem_re = rest_re;
+                rem_im = rest_im;
+            }
+        }
+
+        let run_task = |(chunk, start, end, b_re, b_im): (
+            usize,
+            usize,
+            usize,
+            &mut [[T; L]],
+            &mut [[T; L]],
+        )| {
+            let band_mask = kept_mask.band(start, end);
+            if band_mask.is_empty() {
+                return;
+            }
+            let lanes: [usize; L] =
+                std::array::from_fn(|l| first + (chunk * L + l).min(points - 1));
+            let mut real_regs = vec![zero_lane.clone(); cplan.max_real_regs];
+            let mut cplx_re = vec![zero_lane.clone(); cplan.max_cplx_regs];
+            let mut cplx_im = vec![zero_lane.clone(); cplan.max_cplx_regs];
+            let mut facs: Vec<(usize, [T; L], [T; L])> = Vec::new();
+            let mut starts: Vec<usize> = Vec::new();
+
+            for group in &cplan.groups {
+                if self.active.is_some() && !group.has_finite {
+                    continue;
                 }
-                let lanes: [usize; L] =
-                    std::array::from_fn(|l| first + (chunk * L + l).min(points - 1));
-                for term in self.terms {
-                    if self
-                        .active
-                        .is_some_and(|active| term.contributions.iter().all(|(c, ..)| !active[*c]))
-                    {
+                if !group.row_mask.intersects(&band_mask) {
+                    continue;
+                }
+                let cs = group.contrib_start as usize;
+                let ce = cs + group.contrib_len as usize;
+                facs.clear();
+                for contrib in &cplan.contribs[cs..ce] {
+                    let c_idx = contrib.coupling as usize;
+                    if self.active.is_some_and(|act| !act[c_idx]) {
                         continue;
                     }
+                    let w = &self.weights[contrib.weight as usize];
+                    let neg = contrib.sign < 0;
+                    let mut f_re: [T; L] = std::array::from_fn(|_| zero.clone());
+                    let mut f_im: [T; L] = std::array::from_fn(|_| zero.clone());
+                    for (l, &pt) in lanes.iter().enumerate() {
+                        let prod = self.couplings[pt][c_idx].clone() * w;
+                        if neg {
+                            f_re[l] = -prod.re;
+                            f_im[l] = -prod.im;
+                        } else {
+                            f_re[l] = prod.re;
+                            f_im[l] = prod.im;
+                        }
+                    }
+                    facs.push((contrib.component as usize, f_re, f_im));
+                }
+                if facs.is_empty() {
+                    continue;
+                }
+                let ck = &cplan.compiled[group.compiled as usize];
+                let out_reg = ck.output.expect("non-empty compiled kernel") as usize;
+                let bs = group.block_start as usize;
+                let be = bs + group.block_len as usize;
+                let g_blocks = &cplan.block_pool[bs..be];
+                let g_masks = &cplan.mask_pool[bs..be];
+
+                // Hoist all real momentum inputs and real DAG ops ONCE per group.
+                for (ri, &(slot, mu)) in ck.real_inputs.iter().enumerate() {
+                    let mask = g_masks[slot as usize] as usize;
+                    let mu = mu as usize;
+                    let dst = &mut real_regs[ri];
+                    for (l, &pt) in lanes.iter().enumerate() {
+                        dst[l] = self.momenta[pt][mask][mu].clone();
+                    }
+                }
+                if !ck.real_ops.is_empty() {
+                    eval_dag_real::<T, L>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+                }
+
+                // Evaluate only live helicity rows of this group in this band.
+                group.row_mask.for_each_intersection(&band_mask, |row| {
                     starts.clear();
-                    for &block in &term.blocks {
-                        match program.blocks[block][row] {
-                            Some(start) => starts.push(start),
-                            None => break,
+                    for &b in g_blocks {
+                        starts.push(
+                            program.blocks[b as usize][row]
+                                .expect("row_mask guarantees block present"),
+                        );
+                    }
+                    for (ci, &(slot, component)) in ck.cplx_inputs.iter().enumerate() {
+                        let index = starts[slot as usize] + component as usize;
+                        let values = if index < size {
+                            &state[index * state_points..(index + 1) * state_points]
+                        } else {
+                            let idx = index - size;
+                            &ct_state[idx * ct_points..(idx + 1) * ct_points]
+                        };
+                        let dst_re = &mut cplx_re[ci];
+                        let dst_im = &mut cplx_im[ci];
+                        for (l, &pt) in lanes.iter().enumerate() {
+                            let v = &values[pt];
+                            dst_re[l] = v.re.clone();
+                            dst_im[l] = v.im.clone();
                         }
                     }
-                    if starts.len() != term.blocks.len() {
-                        continue;
-                    }
-                    for (input, lane) in program.layouts[term.layout]
-                        .iter()
-                        .zip(x.chunks_exact_mut(v))
-                    {
-                        let (re, im) = lane.split_at_mut(L);
-                        match *input {
-                            TermInput::Current { slot, component } => {
-                                // Slot-major states: the lanes' points are
-                                // consecutive values of the component.
-                                let index = starts[slot] + component;
-                                let values = if index < size {
-                                    &state[index * state_points..(index + 1) * state_points]
-                                } else {
-                                    let index = index - size;
-                                    &ct_state[index * ct_points..(index + 1) * ct_points]
-                                };
-                                for (l, &point) in lanes.iter().enumerate() {
-                                    let value = &values[point];
-                                    re[l] = value.re.clone();
-                                    im[l] = value.im.clone();
-                                }
-                            }
-                            TermInput::Momentum { slot, mu } => {
-                                let mask = term.masks[slot];
-                                for (l, &point) in lanes.iter().enumerate() {
-                                    re[l] = self.momenta[point][mask][mu].clone();
-                                    im[l] = zero.clone();
-                                }
-                            }
-                        }
-                    }
-                    let kernel = &self.plan.kernels[term.kernel].outputs[0];
-                    let (mut value_re, mut value_im) = match wide {
-                        // SAFETY: `wide` holds only the features this CPU
-                        // reports (`Simd::detect`).
-                        #[cfg(target_arch = "x86_64")]
-                        super::kernels::Simd::Avx512 => unsafe {
-                            kernel_lanes_avx512::<T, L>(kernel, self.constants, x, zero)
-                        },
-                        #[cfg(target_arch = "x86_64")]
-                        super::kernels::Simd::Avx2 => unsafe {
-                            kernel_lanes_avx2::<T, L>(kernel, self.constants, x, zero)
-                        },
-                        #[cfg(target_arch = "x86_64")]
-                        super::kernels::Simd::Fma => unsafe {
-                            kernel_lanes_fma::<T, L>(kernel, self.constants, x, zero)
-                        },
-                        super::kernels::Simd::Baseline => {
-                            kernel_lanes::<T, L>(kernel, self.constants, x, zero)
-                        }
-                    };
-                    if term.sign < 0 {
-                        for l in 0..L {
-                            value_re[l] = -value_re[l].clone();
-                            value_im[l] = -value_im[l].clone();
-                        }
-                    }
-                    for &(coupling, component, weight) in &term.contributions {
-                        if self.active.is_some_and(|active| !active[coupling]) {
-                            continue;
-                        }
-                        let weight = &self.weights[weight];
-                        let (re, im) = target[component * v..(component + 1) * v].split_at_mut(L);
-                        for (l, &point) in lanes.iter().enumerate() {
-                            let factor = self.couplings[point][coupling].clone() * weight;
-                            re[l] +=
-                                factor.re.clone() * &value_re[l] - factor.im.clone() * &value_im[l];
-                            im[l] +=
-                                factor.re.clone() * &value_im[l] + factor.im.clone() * &value_re[l];
-                        }
-                    }
-                }
-            },
-        );
-        for (task, target) in sums.chunks_exact(width * v).enumerate() {
-            let (chunk, row) = (task / rows, task % rows);
-            for l in 0..L.min(points - chunk * L) {
-                let values = &mut out[chunk * L + l][row * width..(row + 1) * width];
-                for (component, item) in values.iter_mut().enumerate() {
-                    *item = Complex::new(
-                        target[component * v + l].clone(),
-                        target[component * v + L + l].clone(),
+                    dispatch_dag_cplx::<T, L>(
+                        wide,
+                        &ck.cplx_ops,
+                        self.constants,
+                        &real_regs,
+                        &mut cplx_re,
+                        &mut cplx_im,
+                        ck.cplx_inputs.len(),
                     );
+                    let row_off = (row - start) * width;
+                    dispatch_acc_contribs_lanes::<T, L>(
+                        wide,
+                        &mut b_re[row_off..row_off + width],
+                        &mut b_im[row_off..row_off + width],
+                        &cplx_re[out_reg],
+                        &cplx_im[out_reg],
+                        &facs,
+                    );
+                });
+            }
+        };
+
+        if tasks.len() > 1 && threads > 1 {
+            tasks.into_par_iter().for_each(run_task);
+        } else {
+            for task in tasks {
+                run_task(task);
+            }
+        }
+
+        let mut out = vec![vec![czero; rows * width]; points];
+        for chunk in 0..chunks {
+            let c_re = &sums_re[chunk * rows * width..(chunk + 1) * rows * width];
+            let c_im = &sums_im[chunk * rows * width..(chunk + 1) * rows * width];
+            let count = L.min(points - chunk * L);
+            for l in 0..count {
+                let dst = &mut out[chunk * L + l];
+                for (item, (re, im)) in dst.iter_mut().zip(c_re.iter().zip(c_im.iter())) {
+                    *item = Complex::new(re[l].clone(), im[l].clone());
                 }
             }
         }
         out
     }
+
+    /// Row-vectorized execution for small batches (`points < 4`, including `b1`):
+    /// gathers up to 8 live helicity rows of each group into one AVX-512 DAG
+    /// evaluation while hoisting scalar momenta and contribution factors once
+    /// per group. Bitwise identical per `(point, row)` to [`Self::eval_points`].
+    fn eval_single_point_rows(
+        &self,
+        point: usize,
+        kept_mask: &RowSet,
+        out: &mut [Complex<T>],
+        zero: &T,
+    ) {
+        let program = self.program;
+        let cplan = self.cplan;
+        let rows = program.rows;
+        let width = self.width;
+        let (state, size) = self.states;
+        let (ct_state, ct_size) = self.counterterm_states;
+        let state_points = state.len() / size.max(1);
+        let ct_points = ct_state.len() / ct_size.max(1);
+        let wide = super::kernels::Simd::detect::<T>();
+
+        let threads = rayon::current_num_threads().max(1);
+        let total_kept = kept_mask.count_ones();
+        let bands = if threads <= 1 || total_kept <= 8 {
+            1
+        } else {
+            threads.min(total_kept.div_ceil(8)).max(1)
+        };
+        let band_size = rows.div_ceil(bands);
+        let mut tasks: Vec<(usize, usize, &mut [Complex<T>])> = Vec::with_capacity(bands);
+        let mut rem = out;
+        let mut r0 = 0;
+        while r0 < rows {
+            let r1 = (r0 + band_size).min(rows);
+            let len = (r1 - r0) * width;
+            let (slice, rest) = rem.split_at_mut(len);
+            tasks.push((r0, r1, slice));
+            rem = rest;
+            r0 = r1;
+        }
+
+        let run_band = |(start, end, band_out): (usize, usize, &mut [Complex<T>])| {
+            let band_mask = kept_mask.band(start, end);
+            if band_mask.is_empty() {
+                return;
+            }
+            let z1: [T; 1] = std::array::from_fn(|_| zero.clone());
+            let z2: [T; 2] = std::array::from_fn(|_| zero.clone());
+            let z4: [T; 4] = std::array::from_fn(|_| zero.clone());
+            let z8: [T; 8] = std::array::from_fn(|_| zero.clone());
+            let mut real_1 = vec![z1.clone(); cplan.max_real_regs];
+            let mut real_2 = vec![z2.clone(); cplan.max_real_regs];
+            let mut real_4 = vec![z4.clone(); cplan.max_real_regs];
+            let mut real_8 = vec![z8.clone(); cplan.max_real_regs];
+            let mut cplx_re_1 = vec![z1.clone(); cplan.max_cplx_regs];
+            let mut cplx_im_1 = vec![z1; cplan.max_cplx_regs];
+            let mut cplx_re_2 = vec![z2.clone(); cplan.max_cplx_regs];
+            let mut cplx_im_2 = vec![z2; cplan.max_cplx_regs];
+            let mut cplx_re_4 = vec![z4.clone(); cplan.max_cplx_regs];
+            let mut cplx_im_4 = vec![z4; cplan.max_cplx_regs];
+            let mut cplx_re_8 = vec![z8.clone(); cplan.max_cplx_regs];
+            let mut cplx_im_8 = vec![z8; cplan.max_cplx_regs];
+            let mut live_rows: Vec<usize> = Vec::with_capacity(end - start);
+            let mut facs: Vec<(usize, T, T)> = Vec::new();
+            let pt_momenta = &self.momenta[point];
+            let pt_couplings = self.couplings[point];
+
+            for group in &cplan.groups {
+                if self.active.is_some() && !group.has_finite {
+                    continue;
+                }
+                if !group.row_mask.intersects(&band_mask) {
+                    continue;
+                }
+                let cs = group.contrib_start as usize;
+                let ce = cs + group.contrib_len as usize;
+                facs.clear();
+                for contrib in &cplan.contribs[cs..ce] {
+                    let c_idx = contrib.coupling as usize;
+                    if self.active.is_some_and(|act| !act[c_idx]) {
+                        continue;
+                    }
+                    let prod = pt_couplings[c_idx].clone() * &self.weights[contrib.weight as usize];
+                    if contrib.sign < 0 {
+                        facs.push((contrib.component as usize, -prod.re, -prod.im));
+                    } else {
+                        facs.push((contrib.component as usize, prod.re, prod.im));
+                    }
+                }
+                if facs.is_empty() {
+                    continue;
+                }
+                group
+                    .row_mask
+                    .collect_intersection(&band_mask, &mut live_rows);
+                if live_rows.is_empty() {
+                    continue;
+                }
+                let ck = &cplan.compiled[group.compiled as usize];
+                let out_reg = ck.output.expect("non-empty compiled kernel") as usize;
+                let bs = group.block_start as usize;
+                let be = bs + group.block_len as usize;
+                let g_blocks = &cplan.block_pool[bs..be];
+                let g_masks = &cplan.mask_pool[bs..be];
+                let n_real_tot = ck.real_inputs.len() + ck.real_ops.len();
+
+                // Evaluate scalar real momentum inputs and real DAG ops ONCE per group.
+                for (ri, &(slot, mu)) in ck.real_inputs.iter().enumerate() {
+                    let mask = g_masks[slot as usize] as usize;
+                    real_1[ri][0] = pt_momenta[mask][mu as usize].clone();
+                }
+                if !ck.real_ops.is_empty() {
+                    eval_dag_real::<T, 1>(&ck.real_ops, &mut real_1, ck.real_inputs.len());
+                }
+
+                // Macro-like helper to run a chunk of `<= L` live rows.
+                #[allow(clippy::too_many_arguments)]
+                fn run_row_chunk<T: Carrier, const L: usize>(
+                    wide: super::kernels::Simd,
+                    chunk: &[usize],
+                    start: usize,
+                    width: usize,
+                    ck: &CompiledKernel,
+                    out_reg: usize,
+                    g_blocks: &[u32],
+                    program: &TreeProgram,
+                    state: &[Complex<T>],
+                    size: usize,
+                    state_points: usize,
+                    ct_state: &[Complex<T>],
+                    ct_points: usize,
+                    point: usize,
+                    constants: &[Complex<T>],
+                    real_lanes: &[[T; L]],
+                    cplx_re: &mut [[T; L]],
+                    cplx_im: &mut [[T; L]],
+                    facs: &[(usize, T, T)],
+                    band_out: &mut [Complex<T>],
+                ) {
+                    let count = chunk.len();
+                    let row_lanes: [usize; L] =
+                        std::array::from_fn(|l| chunk[l.min(count - 1)]);
+                    for (ci, &(slot, component)) in ck.cplx_inputs.iter().enumerate() {
+                        let block_table = &program.blocks[g_blocks[slot as usize] as usize];
+                        let comp = component as usize;
+                        let dst_re = &mut cplx_re[ci];
+                        let dst_im = &mut cplx_im[ci];
+                        for l in 0..L {
+                            let idx = block_table[row_lanes[l]]
+                                .expect("row_mask guarantees block present")
+                                + comp;
+                            let v = if idx < size {
+                                &state[idx * state_points + point]
+                            } else {
+                                &ct_state[(idx - size) * ct_points + point]
+                            };
+                            dst_re[l] = v.re.clone();
+                            dst_im[l] = v.im.clone();
+                        }
+                    }
+                    dispatch_dag_cplx::<T, L>(
+                        wide,
+                        &ck.cplx_ops,
+                        constants,
+                        real_lanes,
+                        cplx_re,
+                        cplx_im,
+                        ck.cplx_inputs.len(),
+                    );
+                    let val_re = &cplx_re[out_reg];
+                    let val_im = &cplx_im[out_reg];
+                    for (l, &row) in chunk.iter().enumerate() {
+                        let vr = &val_re[l];
+                        let vi = &val_im[l];
+                        let row_slice = &mut band_out[(row - start) * width..(row - start + 1) * width];
+                        for (comp, f_re, f_im) in facs {
+                            let dst = &mut row_slice[*comp];
+                            dst.re += f_re.clone() * vr - f_im.clone() * vi;
+                            dst.im += f_re.clone() * vi + f_im.clone() * vr;
+                        }
+                    }
+                }
+
+                let mut pos = 0;
+                if live_rows.len() >= 5 {
+                    for ri in 0..n_real_tot {
+                        let v = &real_1[ri][0];
+                        real_8[ri] = std::array::from_fn(|_| v.clone());
+                    }
+                    while pos + 8 <= live_rows.len() {
+                        run_row_chunk::<T, 8>(
+                            wide,
+                            &live_rows[pos..pos + 8],
+                            start,
+                            width,
+                            ck,
+                            out_reg,
+                            g_blocks,
+                            program,
+                            state,
+                            size,
+                            state_points,
+                            ct_state,
+                            ct_points,
+                            point,
+                            self.constants,
+                            &real_8,
+                            &mut cplx_re_8,
+                            &mut cplx_im_8,
+                            &facs,
+                            band_out,
+                        );
+                        pos += 8;
+                    }
+                }
+                let rem_rows = &live_rows[pos..];
+                match rem_rows.len() {
+                    0 => {}
+                    1 => {
+                        run_row_chunk::<T, 1>(
+                            wide,
+                            rem_rows,
+                            start,
+                            width,
+                            ck,
+                            out_reg,
+                            g_blocks,
+                            program,
+                            state,
+                            size,
+                            state_points,
+                            ct_state,
+                            ct_points,
+                            point,
+                            self.constants,
+                            &real_1,
+                            &mut cplx_re_1,
+                            &mut cplx_im_1,
+                            &facs,
+                            band_out,
+                        );
+                    }
+                    2 => {
+                        for ri in 0..n_real_tot {
+                            let v = &real_1[ri][0];
+                            real_2[ri] = [v.clone(), v.clone()];
+                        }
+                        run_row_chunk::<T, 2>(
+                            wide,
+                            rem_rows,
+                            start,
+                            width,
+                            ck,
+                            out_reg,
+                            g_blocks,
+                            program,
+                            state,
+                            size,
+                            state_points,
+                            ct_state,
+                            ct_points,
+                            point,
+                            self.constants,
+                            &real_2,
+                            &mut cplx_re_2,
+                            &mut cplx_im_2,
+                            &facs,
+                            band_out,
+                        );
+                    }
+                    3 | 4 => {
+                        for ri in 0..n_real_tot {
+                            let v = &real_1[ri][0];
+                            real_4[ri] = std::array::from_fn(|_| v.clone());
+                        }
+                        run_row_chunk::<T, 4>(
+                            wide,
+                            rem_rows,
+                            start,
+                            width,
+                            ck,
+                            out_reg,
+                            g_blocks,
+                            program,
+                            state,
+                            size,
+                            state_points,
+                            ct_state,
+                            ct_points,
+                            point,
+                            self.constants,
+                            &real_4,
+                            &mut cplx_re_4,
+                            &mut cplx_im_4,
+                            &facs,
+                            band_out,
+                        );
+                    }
+                    _ => {
+                        if pos == 0 {
+                            for ri in 0..n_real_tot {
+                                let v = &real_1[ri][0];
+                                real_8[ri] = std::array::from_fn(|_| v.clone());
+                            }
+                        }
+                        run_row_chunk::<T, 8>(
+                            wide,
+                            rem_rows,
+                            start,
+                            width,
+                            ck,
+                            out_reg,
+                            g_blocks,
+                            program,
+                            state,
+                            size,
+                            state_points,
+                            ct_state,
+                            ct_points,
+                            point,
+                            self.constants,
+                            &real_8,
+                            &mut cplx_re_8,
+                            &mut cplx_im_8,
+                            &facs,
+                            band_out,
+                        );
+                    }
+                }
+            }
+        };
+
+        if tasks.len() > 1 && threads > 1 {
+            tasks.into_par_iter().for_each(run_band);
+        } else {
+            for task in tasks {
+                run_band(task);
+            }
+        }
+    }
 }
+
+// ------------------------------------------------------------------ Born colour metric
+
+struct RealSymDenseOrder<T> {
+    diag: Vec<T>,
+    upper: Vec<T>,
+    row_offsets: Vec<usize>,
+}
+
+struct RealSymSparseOrder<T> {
+    diag: Vec<(u32, T)>,
+    row_offsets: Vec<usize>,
+    cols: Vec<u32>,
+    vals: Vec<T>,
+}
+
+/// Compact runtime representation of the Born colour metric.
+enum SquaredMetric<T> {
+    RealSymmetricDense {
+        orders: Vec<RealSymDenseOrder<T>>,
+    },
+    RealSymmetricSparse {
+        orders: Vec<RealSymSparseOrder<T>>,
+    },
+    General(Vec<MetricValue<T>>),
+}
+
+impl<T: Carrier> SquaredMetric<T> {
+    fn build(
+        num_orders: usize,
+        comp: usize,
+        entries: &[MetricCell],
+        zero: &T,
+    ) -> RusticolResult<Self> {
+        let all_real = entries.iter().all(|(_, _, _, [_, im])| im.is_zero());
+        if all_real && comp > 0 && num_orders > 0 {
+            let mut per_order: Vec<BTreeMap<(usize, usize), Rational>> =
+                vec![BTreeMap::new(); num_orders];
+            for (s, l, r, [re, _]) in entries {
+                if !re.is_zero() {
+                    let slot = per_order[*s]
+                        .entry((*l, *r))
+                        .or_insert_with(|| Rational::from(0));
+                    *slot = &*slot + re;
+                }
+            }
+            let symmetric = per_order.iter().all(|map| {
+                map.iter().all(|(&(l, r), v)| {
+                    l == r || v.is_zero() || map.get(&(r, l)) == Some(v)
+                })
+            });
+            if symmetric {
+                let tri = comp.saturating_mul(comp.saturating_sub(1)) / 2;
+                let dense_bytes = num_orders
+                    .saturating_mul(tri.saturating_add(comp))
+                    .saturating_mul(std::mem::size_of::<T>());
+                let nnz: usize = per_order.iter().map(BTreeMap::len).sum();
+                let use_dense = comp >= 4
+                    && tri > 0
+                    && dense_bytes <= (256 << 20)
+                    && nnz.saturating_mul(4) >= num_orders.saturating_mul(comp).saturating_mul(comp);
+                if use_dense {
+                    let mut orders = Vec::with_capacity(num_orders);
+                    for map in &per_order {
+                        let mut diag = vec![zero.clone(); comp];
+                        let mut upper = vec![zero.clone(); tri];
+                        let mut row_offsets = Vec::with_capacity(comp + 1);
+                        let mut off = 0usize;
+                        for l in 0..comp {
+                            row_offsets.push(off);
+                            off += comp - 1 - l;
+                        }
+                        row_offsets.push(off);
+                        for (&(l, r), v) in map {
+                            if l == r {
+                                diag[l] = cast(zero, v);
+                            } else if l < r {
+                                upper[row_offsets[l] + (r - l - 1)] = cast(zero, v);
+                            }
+                        }
+                        orders.push(RealSymDenseOrder {
+                            diag,
+                            upper,
+                            row_offsets,
+                        });
+                    }
+                    return Ok(Self::RealSymmetricDense { orders });
+                } else {
+                    let mut orders = Vec::with_capacity(num_orders);
+                    for map in &per_order {
+                        let mut diag = Vec::new();
+                        let mut by_row: Vec<Vec<(u32, T)>> = vec![Vec::new(); comp];
+                        for (&(l, r), v) in map {
+                            if v.is_zero() {
+                                continue;
+                            }
+                            if l == r {
+                                diag.push((l as u32, cast(zero, v)));
+                            } else if l < r {
+                                by_row[l].push((r as u32, cast(zero, v)));
+                            }
+                        }
+                        let mut row_offsets = Vec::with_capacity(comp + 1);
+                        let mut cols = Vec::new();
+                        let mut vals = Vec::new();
+                        for row in by_row {
+                            row_offsets.push(cols.len());
+                            for (c, v) in row {
+                                cols.push(c);
+                                vals.push(v);
+                            }
+                        }
+                        row_offsets.push(cols.len());
+                        orders.push(RealSymSparseOrder {
+                            diag,
+                            row_offsets,
+                            cols,
+                            vals,
+                        });
+                    }
+                    return Ok(Self::RealSymmetricSparse { orders });
+                }
+            }
+        }
+        let index = |i: usize| crate::narrow::checked::<u32>(i, "Born metric index");
+        let general = entries
+            .iter()
+            .map(|(s, l, r, [re, im])| {
+                Ok((
+                    index(*s)?,
+                    index(*l)?,
+                    index(*r)?,
+                    Complex::new(cast(zero, re), cast(zero, im)),
+                ))
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
+        Ok(Self::General(general))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_batch(
+        &self,
+        bra: &[Vec<Complex<T>>],
+        ket: &[Vec<Complex<T>>],
+        same_bra_ket: bool,
+        comp: usize,
+        live: &[(usize, usize)],
+        out: &mut [Vec<T>],
+        zero: &T,
+    ) {
+        let wide = super::kernels::Simd::detect::<T>();
+        match self {
+            Self::RealSymmetricDense { orders } => {
+                let n_orders = orders.len();
+                let stripes: Vec<&[(usize, usize)]> = live.chunks(8).collect();
+                let eval_stripe = |stripe: &&[(usize, usize)]| -> Vec<(usize, Vec<T>)> {
+                    let count = stripe.len();
+                    let w = count.next_power_of_two().min(8);
+                    let mut res: Vec<(usize, Vec<T>)> = stripe
+                        .iter()
+                        .map(|&(p, _)| (p, vec![zero.clone(); n_orders]))
+                        .collect();
+                    macro_rules! run_w {
+                        ($L:literal) => {{
+                            let z: [T; $L] = std::array::from_fn(|_| zero.clone());
+                            let mut a_re = vec![z.clone(); comp];
+                            let mut a_im = vec![z.clone(); comp];
+                            for (lane, &(p, r)) in stripe.iter().enumerate() {
+                                let row = &bra[p][r * comp..(r + 1) * comp];
+                                for c in 0..comp {
+                                    a_re[c][lane] = row[c].re.clone();
+                                    a_im[c][lane] = row[c].im.clone();
+                                }
+                            }
+                            if same_bra_ket {
+                                for (oi, order) in orders.iter().enumerate() {
+                                    let acc = dispatch_sq_dense_sym::<T, $L>(
+                                        wide,
+                                        &order.diag,
+                                        &order.upper,
+                                        &order.row_offsets,
+                                        &a_re,
+                                        &a_im,
+                                        zero,
+                                    );
+                                    for lane in 0..count {
+                                        res[lane].1[oi] = acc[lane].clone();
+                                    }
+                                }
+                            } else {
+                                let mut b_re = vec![z.clone(); comp];
+                                let mut b_im = vec![z; comp];
+                                for (lane, &(p, r)) in stripe.iter().enumerate() {
+                                    let row = &ket[p][r * comp..(r + 1) * comp];
+                                    for c in 0..comp {
+                                        b_re[c][lane] = row[c].re.clone();
+                                        b_im[c][lane] = row[c].im.clone();
+                                    }
+                                }
+                                for (oi, order) in orders.iter().enumerate() {
+                                    let acc = dispatch_sq_dense_bilin::<T, $L>(
+                                        wide,
+                                        &order.diag,
+                                        &order.upper,
+                                        &order.row_offsets,
+                                        &a_re,
+                                        &a_im,
+                                        &b_re,
+                                        &b_im,
+                                        zero,
+                                    );
+                                    for lane in 0..count {
+                                        res[lane].1[oi] = acc[lane].clone();
+                                    }
+                                }
+                            }
+                        }};
+                    }
+                    match w {
+                        8 => run_w!(8),
+                        4 => run_w!(4),
+                        2 => run_w!(2),
+                        _ => run_w!(1),
+                    }
+                    res
+                };
+                let results: Vec<Vec<(usize, Vec<T>)>> =
+                    if stripes.len() > 1 && rayon::current_num_threads() > 1 {
+                        stripes.par_iter().map(eval_stripe).collect()
+                    } else {
+                        stripes.iter().map(eval_stripe).collect()
+                    };
+                for stripe_res in results {
+                    for (p, vals) in stripe_res {
+                        for (dst, v) in out[p].iter_mut().zip(vals) {
+                            *dst += v;
+                        }
+                    }
+                }
+            }
+            Self::RealSymmetricSparse { orders } => {
+                let n_orders = orders.len();
+                let stripes: Vec<&[(usize, usize)]> = live.chunks(8).collect();
+                let eval_stripe = |stripe: &&[(usize, usize)]| -> Vec<(usize, Vec<T>)> {
+                    let count = stripe.len();
+                    let w = count.next_power_of_two().min(8);
+                    let mut res: Vec<(usize, Vec<T>)> = stripe
+                        .iter()
+                        .map(|&(p, _)| (p, vec![zero.clone(); n_orders]))
+                        .collect();
+                    macro_rules! run_sp {
+                        ($L:literal) => {{
+                            let z: [T; $L] = std::array::from_fn(|_| zero.clone());
+                            let mut a_re = vec![z.clone(); comp];
+                            let mut a_im = vec![z.clone(); comp];
+                            for (lane, &(p, r)) in stripe.iter().enumerate() {
+                                let row = &bra[p][r * comp..(r + 1) * comp];
+                                for c in 0..comp {
+                                    a_re[c][lane] = row[c].re.clone();
+                                    a_im[c][lane] = row[c].im.clone();
+                                }
+                            }
+                            if same_bra_ket {
+                                for (oi, order) in orders.iter().enumerate() {
+                                    let acc = dispatch_sq_sparse_sym::<T, $L>(
+                                        wide,
+                                        &order.diag,
+                                        &order.row_offsets,
+                                        &order.cols,
+                                        &order.vals,
+                                        &a_re,
+                                        &a_im,
+                                        zero,
+                                    );
+                                    for lane in 0..count {
+                                        res[lane].1[oi] = acc[lane].clone();
+                                    }
+                                }
+                            } else {
+                                let mut b_re = vec![z.clone(); comp];
+                                let mut b_im = vec![z; comp];
+                                for (lane, &(p, r)) in stripe.iter().enumerate() {
+                                    let row = &ket[p][r * comp..(r + 1) * comp];
+                                    for c in 0..comp {
+                                        b_re[c][lane] = row[c].re.clone();
+                                        b_im[c][lane] = row[c].im.clone();
+                                    }
+                                }
+                                for (oi, order) in orders.iter().enumerate() {
+                                    let acc = dispatch_sq_sparse_bilin::<T, $L>(
+                                        wide,
+                                        &order.diag,
+                                        &order.row_offsets,
+                                        &order.cols,
+                                        &order.vals,
+                                        &a_re,
+                                        &a_im,
+                                        &b_re,
+                                        &b_im,
+                                        zero,
+                                    );
+                                    for lane in 0..count {
+                                        res[lane].1[oi] = acc[lane].clone();
+                                    }
+                                }
+                            }
+                        }};
+                    }
+                    match w {
+                        8 => run_sp!(8),
+                        4 => run_sp!(4),
+                        2 => run_sp!(2),
+                        _ => run_sp!(1),
+                    }
+                    res
+                };
+                let results: Vec<Vec<(usize, Vec<T>)>> =
+                    if stripes.len() > 1 && rayon::current_num_threads() > 1 {
+                        stripes.par_iter().map(eval_stripe).collect()
+                    } else {
+                        stripes.iter().map(eval_stripe).collect()
+                    };
+                for stripe_res in results {
+                    for (p, vals) in stripe_res {
+                        for (dst, v) in out[p].iter_mut().zip(vals) {
+                            *dst += v;
+                        }
+                    }
+                }
+            }
+            Self::General(entries) => {
+                for &(p, r) in live {
+                    let b_row = &bra[p][r * comp..(r + 1) * comp];
+                    let k_row = &ket[p][r * comp..(r + 1) * comp];
+                    for (squared, left, right, value) in entries {
+                        out[p][*squared as usize] += (b_row[*left as usize].conj()
+                            * value.clone()
+                            * k_row[*right as usize].clone())
+                        .re;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 4-row register-blocked upper-triangle real symmetric Born squaring kernel:
+/// keeps 8 ZMM accumulators (`z0_re..z3_im`) live across `L <= 8` lanes so LLVM
+/// emits pure ZMM `vmulpd`/`vaddpd` with zero spills and zero scalar `vmulsd`.
+#[inline(always)]
+fn sq_dense_sym<T: Carrier, const L: usize>(
+    diag: &[T],
+    upper: &[T],
+    row_offsets: &[usize],
+    a_re: &[[T; L]],
+    a_im: &[[T; L]],
+    zero: &T,
+) -> [T; L] {
+    let comp = diag.len();
+    let mut acc: [T; L] = std::array::from_fn(|_| zero.clone());
+    for l in 0..comp {
+        let d = diag[l].clone();
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        for i in 0..L {
+            let n2 = ar[i].clone() * &ar[i] + ai[i].clone() * &ai[i];
+            acc[i] += d.clone() * &n2;
+        }
+    }
+    let mut l0 = 0usize;
+    while l0 + 4 <= comp {
+        let l1 = l0 + 1;
+        let l2 = l0 + 2;
+        let l3 = l0 + 3;
+        let o0 = row_offsets[l0];
+        let o1 = row_offsets[l1];
+        let o2 = row_offsets[l2];
+        let o3 = row_offsets[l3];
+        let mut z0_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z0_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z1_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z1_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z2_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z2_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z3_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut z3_im: [T; L] = std::array::from_fn(|_| zero.clone());
+
+        // 4x4 upper-triangle corner (6 entries).
+        {
+            let m01 = upper[o0].clone();
+            let m02 = upper[o0 + 1].clone();
+            let m03 = upper[o0 + 2].clone();
+            let m12 = upper[o1].clone();
+            let m13 = upper[o1 + 1].clone();
+            let m23 = upper[o2].clone();
+            let r1 = &a_re[l1];
+            let i1 = &a_im[l1];
+            let r2 = &a_re[l2];
+            let i2 = &a_im[l2];
+            let r3 = &a_re[l3];
+            let i3 = &a_im[l3];
+            for i in 0..L {
+                z0_re[i] += m01.clone() * &r1[i];
+                z0_im[i] += m01.clone() * &i1[i];
+                z0_re[i] += m02.clone() * &r2[i];
+                z0_im[i] += m02.clone() * &i2[i];
+                z0_re[i] += m03.clone() * &r3[i];
+                z0_im[i] += m03.clone() * &i3[i];
+                z1_re[i] += m12.clone() * &r2[i];
+                z1_im[i] += m12.clone() * &i2[i];
+                z1_re[i] += m13.clone() * &r3[i];
+                z1_im[i] += m13.clone() * &i3[i];
+                z2_re[i] += m23.clone() * &r3[i];
+                z2_im[i] += m23.clone() * &i3[i];
+            }
+        }
+        // Main shared tail r = (l3 + 1)..comp.
+        let n = comp - 1 - l3;
+        let u0 = &upper[o0 + 3..o0 + 3 + n];
+        let u1 = &upper[o1 + 2..o1 + 2 + n];
+        let u2 = &upper[o2 + 1..o2 + 1 + n];
+        let u3 = &upper[o3..o3 + n];
+        for k in 0..n {
+            let r = l3 + 1 + k;
+            let m0 = u0[k].clone();
+            let m1 = u1[k].clone();
+            let m2 = u2[k].clone();
+            let m3 = u3[k].clone();
+            let br = &a_re[r];
+            let bi = &a_im[r];
+            for i in 0..L {
+                z0_re[i] += m0.clone() * &br[i];
+                z0_im[i] += m0.clone() * &bi[i];
+                z1_re[i] += m1.clone() * &br[i];
+                z1_im[i] += m1.clone() * &bi[i];
+                z2_re[i] += m2.clone() * &br[i];
+                z2_im[i] += m2.clone() * &bi[i];
+                z3_re[i] += m3.clone() * &br[i];
+                z3_im[i] += m3.clone() * &bi[i];
+            }
+        }
+        for (l, (zr, zi)) in [
+            (l0, (&z0_re, &z0_im)),
+            (l1, (&z1_re, &z1_im)),
+            (l2, (&z2_re, &z2_im)),
+            (l3, (&z3_re, &z3_im)),
+        ] {
+            let ar = &a_re[l];
+            let ai = &a_im[l];
+            for i in 0..L {
+                let dot = ar[i].clone() * &zr[i] + ai[i].clone() * &zi[i];
+                acc[i] += dot.clone() + &dot;
+            }
+        }
+        l0 += 4;
+    }
+    for l in l0..comp {
+        let mut zr: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut zi: [T; L] = std::array::from_fn(|_| zero.clone());
+        let row_u = &upper[row_offsets[l]..row_offsets[l + 1]];
+        for (k, m_ref) in row_u.iter().enumerate() {
+            let r = l + 1 + k;
+            let m = m_ref.clone();
+            let br = &a_re[r];
+            let bi = &a_im[r];
+            for i in 0..L {
+                zr[i] += m.clone() * &br[i];
+                zi[i] += m.clone() * &bi[i];
+            }
+        }
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        for i in 0..L {
+            let dot = ar[i].clone() * &zr[i] + ai[i].clone() * &zi[i];
+            acc[i] += dot.clone() + &dot;
+        }
+    }
+    acc
+}
+
+#[inline(always)]
+fn sq_dense_bilin<T: Carrier, const L: usize>(
+    diag: &[T],
+    upper: &[T],
+    row_offsets: &[usize],
+    a_re: &[[T; L]],
+    a_im: &[[T; L]],
+    b_re: &[[T; L]],
+    b_im: &[[T; L]],
+    zero: &T,
+) -> [T; L] {
+    let comp = diag.len();
+    let mut acc: [T; L] = std::array::from_fn(|_| zero.clone());
+    for l in 0..comp {
+        let d = diag[l].clone();
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        let br = &b_re[l];
+        let bi = &b_im[l];
+        for i in 0..L {
+            let dot = ar[i].clone() * &br[i] + ai[i].clone() * &bi[i];
+            acc[i] += d.clone() * &dot;
+        }
+    }
+    for l in 0..comp {
+        let mut zb_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut zb_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut za_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut za_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let row_u = &upper[row_offsets[l]..row_offsets[l + 1]];
+        for (k, m_ref) in row_u.iter().enumerate() {
+            let r = l + 1 + k;
+            let m = m_ref.clone();
+            let br = &b_re[r];
+            let bi = &b_im[r];
+            let ar = &a_re[r];
+            let ai = &a_im[r];
+            for i in 0..L {
+                zb_re[i] += m.clone() * &br[i];
+                zb_im[i] += m.clone() * &bi[i];
+                za_re[i] += m.clone() * &ar[i];
+                za_im[i] += m.clone() * &ai[i];
+            }
+        }
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        let br = &b_re[l];
+        let bi = &b_im[l];
+        for i in 0..L {
+            acc[i] += ar[i].clone() * &zb_re[i] + ai[i].clone() * &zb_im[i];
+            acc[i] += br[i].clone() * &za_re[i] + bi[i].clone() * &za_im[i];
+        }
+    }
+    acc
+}
+
+#[inline(always)]
+fn sq_sparse_sym<T: Carrier, const L: usize>(
+    diag: &[(u32, T)],
+    row_offsets: &[usize],
+    cols: &[u32],
+    vals: &[T],
+    a_re: &[[T; L]],
+    a_im: &[[T; L]],
+    zero: &T,
+) -> [T; L] {
+    let mut acc: [T; L] = std::array::from_fn(|_| zero.clone());
+    for (l, d_ref) in diag {
+        let d = d_ref.clone();
+        let ar = &a_re[*l as usize];
+        let ai = &a_im[*l as usize];
+        for i in 0..L {
+            let n2 = ar[i].clone() * &ar[i] + ai[i].clone() * &ai[i];
+            acc[i] += d.clone() * &n2;
+        }
+    }
+    for l in 0..row_offsets.len().saturating_sub(1) {
+        let s = row_offsets[l];
+        let e = row_offsets[l + 1];
+        if s == e {
+            continue;
+        }
+        let mut zr: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut zi: [T; L] = std::array::from_fn(|_| zero.clone());
+        for idx in s..e {
+            let r = cols[idx] as usize;
+            let m = vals[idx].clone();
+            let br = &a_re[r];
+            let bi = &a_im[r];
+            for i in 0..L {
+                zr[i] += m.clone() * &br[i];
+                zi[i] += m.clone() * &bi[i];
+            }
+        }
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        for i in 0..L {
+            let dot = ar[i].clone() * &zr[i] + ai[i].clone() * &zi[i];
+            acc[i] += dot.clone() + &dot;
+        }
+    }
+    acc
+}
+
+#[inline(always)]
+fn sq_sparse_bilin<T: Carrier, const L: usize>(
+    diag: &[(u32, T)],
+    row_offsets: &[usize],
+    cols: &[u32],
+    vals: &[T],
+    a_re: &[[T; L]],
+    a_im: &[[T; L]],
+    b_re: &[[T; L]],
+    b_im: &[[T; L]],
+    zero: &T,
+) -> [T; L] {
+    let mut acc: [T; L] = std::array::from_fn(|_| zero.clone());
+    for (l, d_ref) in diag {
+        let d = d_ref.clone();
+        let ar = &a_re[*l as usize];
+        let ai = &a_im[*l as usize];
+        let br = &b_re[*l as usize];
+        let bi = &b_im[*l as usize];
+        for i in 0..L {
+            let dot = ar[i].clone() * &br[i] + ai[i].clone() * &bi[i];
+            acc[i] += d.clone() * &dot;
+        }
+    }
+    for l in 0..row_offsets.len().saturating_sub(1) {
+        let s = row_offsets[l];
+        let e = row_offsets[l + 1];
+        if s == e {
+            continue;
+        }
+        let mut zb_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut zb_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut za_re: [T; L] = std::array::from_fn(|_| zero.clone());
+        let mut za_im: [T; L] = std::array::from_fn(|_| zero.clone());
+        for idx in s..e {
+            let r = cols[idx] as usize;
+            let m = vals[idx].clone();
+            let br = &b_re[r];
+            let bi = &b_im[r];
+            let ar = &a_re[r];
+            let ai = &a_im[r];
+            for i in 0..L {
+                zb_re[i] += m.clone() * &br[i];
+                zb_im[i] += m.clone() * &bi[i];
+                za_re[i] += m.clone() * &ar[i];
+                za_im[i] += m.clone() * &ai[i];
+            }
+        }
+        let ar = &a_re[l];
+        let ai = &a_im[l];
+        let br = &b_re[l];
+        let bi = &b_im[l];
+        for i in 0..L {
+            acc[i] += ar[i].clone() * &zb_re[i] + ai[i].clone() * &zb_im[i];
+            acc[i] += br[i].clone() * &za_re[i] + bi[i].clone() * &za_im[i];
+        }
+    }
+    acc
+}
+
+macro_rules! def_sq_dispatch {
+    ($dispatch:ident, $avx512:ident, $avx2:ident, $fma:ident, $base:ident, ($($arg:ident : $ty:ty),*)) => {
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx512f")]
+        #[allow(clippy::too_many_arguments)]
+        fn $avx512<T: Carrier, const L: usize>($($arg : $ty),*) -> [T; L] {
+            $base::<T, L>($($arg),*)
+        }
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2")]
+        #[allow(clippy::too_many_arguments)]
+        fn $avx2<T: Carrier, const L: usize>($($arg : $ty),*) -> [T; L] {
+            $base::<T, L>($($arg),*)
+        }
+        #[cfg(target_arch = "x86_64")]
+        #[target_feature(enable = "avx2,fma")]
+        #[allow(clippy::too_many_arguments)]
+        fn $fma<T: Carrier, const L: usize>($($arg : $ty),*) -> [T; L] {
+            $base::<T, L>($($arg),*)
+        }
+        #[inline(always)]
+        #[allow(clippy::too_many_arguments)]
+        fn $dispatch<T: Carrier, const L: usize>(wide: super::kernels::Simd, $($arg : $ty),*) -> [T; L] {
+            match wide {
+                #[cfg(target_arch = "x86_64")]
+                super::kernels::Simd::Avx512 => unsafe { $avx512::<T, L>($($arg),*) },
+                #[cfg(target_arch = "x86_64")]
+                super::kernels::Simd::Avx2 => unsafe { $avx2::<T, L>($($arg),*) },
+                #[cfg(target_arch = "x86_64")]
+                super::kernels::Simd::Fma => unsafe { $fma::<T, L>($($arg),*) },
+                super::kernels::Simd::Baseline => $base::<T, L>($($arg),*),
+            }
+        }
+    };
+}
+
+def_sq_dispatch!(
+    dispatch_sq_dense_sym,
+    sq_dense_sym_avx512,
+    sq_dense_sym_avx2,
+    sq_dense_sym_fma,
+    sq_dense_sym,
+    (diag: &[T], upper: &[T], row_offsets: &[usize], a_re: &[[T; L]], a_im: &[[T; L]], zero: &T)
+);
+def_sq_dispatch!(
+    dispatch_sq_dense_bilin,
+    sq_dense_bilin_avx512,
+    sq_dense_bilin_avx2,
+    sq_dense_bilin_fma,
+    sq_dense_bilin,
+    (diag: &[T], upper: &[T], row_offsets: &[usize], a_re: &[[T; L]], a_im: &[[T; L]], b_re: &[[T; L]], b_im: &[[T; L]], zero: &T)
+);
+def_sq_dispatch!(
+    dispatch_sq_sparse_sym,
+    sq_sparse_sym_avx512,
+    sq_sparse_sym_avx2,
+    sq_sparse_sym_fma,
+    sq_sparse_sym,
+    (diag: &[(u32, T)], row_offsets: &[usize], cols: &[u32], vals: &[T], a_re: &[[T; L]], a_im: &[[T; L]], zero: &T)
+);
+def_sq_dispatch!(
+    dispatch_sq_sparse_bilin,
+    sq_sparse_bilin_avx512,
+    sq_sparse_bilin_avx2,
+    sq_sparse_bilin_fma,
+    sq_sparse_bilin,
+    (diag: &[(u32, T)], row_offsets: &[usize], cols: &[u32], vals: &[T], a_re: &[[T; L]], a_im: &[[T; L]], b_re: &[[T; L]], b_im: &[[T; L]], zero: &T)
+);
 
 /// The interaction program on the states of a batch: per step, each
 /// vertex kernel runs batched over its interactions and the points,

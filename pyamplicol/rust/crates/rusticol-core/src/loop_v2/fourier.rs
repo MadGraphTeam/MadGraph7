@@ -38,9 +38,9 @@
 //! direct contraction are equal before rounding.
 
 use super::dress::{Carrier, LaneData, cast};
-use super::kernels::lane_vector_len;
+use super::kernels::{dispatched, lane_vector_len};
 use super::plan::{LoopProgramV4, Seed};
-use super::seeds::{Seeds, contract};
+use super::seeds::{Seeds, contract, contract_direct_classes, from_classes, live_born_rows};
 use crate::recurrence::SymmetricGroupFftPlan;
 use crate::recurrence::symmetric_group_fft::SymmetricGroupLevel;
 use crate::{RusticolError, RusticolResult};
@@ -478,7 +478,8 @@ impl<T: Carrier + Real> Factors<T> {
 
 /// Left multiplication of the `d × d` column-major block (`lanes` reals per
 /// entry) by one Young generator.
-fn apply_generator<T: Carrier>(
+#[inline(always)]
+fn apply_generator_body<T: Carrier>(
     dimension: usize,
     actions: &[Action<T>],
     generator: usize,
@@ -505,19 +506,38 @@ fn apply_generator<T: Carrier>(
             continue;
         }
         let partner = &actions[other];
+        let a_diag = &action.diagonal;
+        let a_mix = &action.mixing;
+        let p_mix = &partner.mixing;
+        let p_diag = &partner.diagonal;
         for column in 0..dimension {
             let first_base = (column * dimension + first) * lanes;
             let other_base = (column * dimension + other) * lanes;
+            let (first_slice, other_slice) = if first_base < other_base {
+                let (lo, hi) = block.split_at_mut(other_base);
+                (&mut lo[first_base..first_base + lanes], &mut hi[..lanes])
+            } else {
+                let (lo, hi) = block.split_at_mut(first_base);
+                (&mut hi[..lanes], &mut lo[other_base..other_base + lanes])
+            };
             for lane in 0..lanes {
-                let a = block[first_base + lane].clone();
-                let b = block[other_base + lane].clone();
-                block[first_base + lane] =
-                    action.diagonal.clone() * &a + action.mixing.clone() * &b;
-                block[other_base + lane] =
-                    partner.mixing.clone() * &a + partner.diagonal.clone() * &b;
+                let a = first_slice[lane].clone();
+                let b = other_slice[lane].clone();
+                first_slice[lane] = a_diag.clone() * &a + a_mix.clone() * &b;
+                other_slice[lane] = p_mix.clone() * &a + p_diag.clone() * &b;
             }
         }
     }
+}
+
+dispatched! {
+    fn apply_generator<T: Carrier>(
+        dimension: usize,
+        actions: &[Action<T>],
+        generator: usize,
+        block: &mut [T],
+        lanes: usize,
+    ) => apply_generator_body;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -763,9 +783,75 @@ fn inverse<T: Carrier>(
 /// tower walk over them and keeps every inner loop contiguous.
 const ROWS_PER_TASK: usize = 16;
 
-/// FFT outputs of one (job, block of Born rows): per output its Born row,
-/// seed-class record and lane vector.
-type RowOutputs<T> = Vec<(usize, usize, Vec<T>)>;
+/// Flat FFT outputs of one (job, block of Born rows): one contiguous buffer
+/// holding, per output record, `rows.len()` lane vectors (avoids allocating
+/// a separate `Vec` per (row, record) and lets callers accumulate and drop
+/// chunk by chunk).
+struct TaskOutput<T> {
+    records: Vec<usize>,
+    data: Vec<T>,
+}
+
+/// Complex block matrix multiply `product += source * kernel` over `row_count`
+/// Born rows of `L`-lane complex vectors, dispatched for widest SIMD.
+#[inline(always)]
+fn fourier_block_mul_body<T: Carrier, const L: usize>(
+    fft: &SymmetricGroupFftPlan,
+    source: &[T],
+    kernel: &[T],
+    row_count: usize,
+    product: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let n = row_count * v;
+    for block in fft.blocks() {
+        let d = block.dimension();
+        let offset = block.coefficient_offset();
+        for column in 0..d {
+            for r in 0..d {
+                let target = (offset + column * d + r) * n;
+                for inner in 0..d {
+                    let k = offset + column * d + inner;
+                    let kr = kernel[2 * k].clone();
+                    let ki = kernel[2 * k + 1].clone();
+                    if kr.is_zero() && ki.is_zero() {
+                        continue;
+                    }
+                    let s = (offset + inner * d + r) * n;
+                    if ki.is_zero() {
+                        for b in 0..row_count {
+                            let (fr, fi) = source[s + b * v..][..v].split_at(L);
+                            let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
+                            for lane in 0..L {
+                                pr[lane] += kr.clone() * &fr[lane];
+                                pi[lane] += kr.clone() * &fi[lane];
+                            }
+                        }
+                    } else {
+                        for b in 0..row_count {
+                            let (fr, fi) = source[s + b * v..][..v].split_at(L);
+                            let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
+                            for lane in 0..L {
+                                pr[lane] += kr.clone() * &fr[lane] - ki.clone() * &fi[lane];
+                                pi[lane] += kr.clone() * &fi[lane] + ki.clone() * &fr[lane];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+dispatched! {
+    fn fourier_block_mul<T: Carrier, const L: usize>(
+        fft: &SymmetricGroupFftPlan,
+        source: &[T],
+        kernel: &[T],
+        row_count: usize,
+        product: &mut [T],
+    ) => fourier_block_mul_body;
+}
 
 /// The covered seeds of the Born rows `rows` for one job.
 fn job_rows<T: Carrier, const L: usize>(
@@ -776,7 +862,7 @@ fn job_rows<T: Carrier, const L: usize>(
     kernels: &[Vec<T>],
     data: &LaneData<T, L>,
     rows: &[usize],
-) -> RowOutputs<T> {
+) -> TaskOutput<T> {
     let v = lane_vector_len(L);
     let n = rows.len() * v;
     let group = fourier.fft.order();
@@ -814,7 +900,9 @@ fn job_rows<T: Carrier, const L: usize>(
         );
         born.insert(a, transformed);
     }
-    let mut out = Vec::new();
+    let total_records: usize = job.outputs.iter().map(Vec::len).sum();
+    let mut records = Vec::with_capacity(total_records);
+    let mut out_data = Vec::with_capacity(total_records * n);
     let mut product = vec![zero.clone(); group * n];
     let mut convolution = vec![zero.clone(); group * n];
     for (l, outputs) in job.outputs.iter().enumerate() {
@@ -826,31 +914,7 @@ fn job_rows<T: Carrier, const L: usize>(
             let (pair, kernel) = (&job.pairs[index], &kernels[index]);
             let source = &born[&pair.born];
             // R(r, c) += F(r, i) K(i, c), complex, per block.
-            for block in fourier.fft.blocks() {
-                let d = block.dimension();
-                let offset = block.coefficient_offset();
-                for column in 0..d {
-                    for r in 0..d {
-                        let target = (offset + column * d + r) * n;
-                        for inner in 0..d {
-                            let k = offset + column * d + inner;
-                            let (kr, ki) = (&kernel[2 * k], &kernel[2 * k + 1]);
-                            if kr.is_zero() && ki.is_zero() {
-                                continue;
-                            }
-                            let s = (offset + inner * d + r) * n;
-                            for b in 0..rows.len() {
-                                let (fr, fi) = source[s + b * v..][..v].split_at(L);
-                                let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
-                                for lane in 0..L {
-                                    pr[lane] += kr.clone() * &fr[lane] - ki.clone() * &fi[lane];
-                                    pi[lane] += kr.clone() * &fi[lane] + ki.clone() * &fr[lane];
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            fourier_block_mul::<T, L>(&fourier.fft, source, kernel, rows.len(), &mut product);
         }
         inverse(
             &fourier.fft,
@@ -862,21 +926,19 @@ fn job_rows<T: Carrier, const L: usize>(
             zero,
         );
         for &(record, g, negative) in outputs {
-            for (b, &row) in rows.iter().enumerate() {
-                let lanes = &convolution[g * n + b * v..][..v];
-                out.push((
-                    row,
-                    record,
-                    if negative {
-                        lanes.iter().map(|x| -x.clone()).collect()
-                    } else {
-                        lanes.to_vec()
-                    },
-                ));
+            records.push(record);
+            let slice = &convolution[g * n..(g + 1) * n];
+            if negative {
+                out_data.extend(slice.iter().map(|x| -x.clone()));
+            } else {
+                out_data.extend_from_slice(slice);
             }
         }
     }
-    out
+    TaskOutput {
+        records,
+        data: out_data,
+    }
 }
 
 /// `U0` of every seed key ([`super::seeds::seeds`]) with the certified pairs
@@ -887,7 +949,14 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
     fourier: &SeedFourier,
     data: &LaneData<T, L>,
 ) -> Seeds<T> {
+    if plan.dressed {
+        return contract(plan, &fourier.direct, None, data);
+    }
     let zero = &data.zero;
+    let v = lane_vector_len(L);
+    let columns = plan.columns;
+    let born_live = live_born_rows::<T, L>(plan, data);
+    let mut classes = contract_direct_classes::<T, L>(plan, &fourier.direct, &born_live, data);
     let factors = Factors::new(&fourier.fft, zero);
     let group = fourier.fft.order();
     // Per job and pair the transformed kernel: (re, im) per coefficient.
@@ -919,7 +988,7 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
                 .collect()
         })
         .collect();
-    // Per job its Born rows some column of its weight column keeps, in
+    // Per job its live Born rows some column of its weight column keeps, in
     // blocks of `ROWS_PER_TASK`.
     let tasks: Vec<(usize, Vec<usize>)> = fourier
         .jobs
@@ -928,10 +997,12 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
         .flat_map(|(k, job)| {
             let rows: Vec<usize> = (0..plan.rows)
                 .filter(|&h| {
-                    plan.column_weights
-                        .iter()
-                        .enumerate()
-                        .any(|(o, &w)| w == job.column && plan.column_rows.keeps(h, o))
+                    born_live[h]
+                        && plan
+                            .column_weights
+                            .iter()
+                            .enumerate()
+                            .any(|(o, &w)| w == job.column && plan.column_rows.keeps(h, o))
                 })
                 .collect();
             rows.chunks(ROWS_PER_TASK)
@@ -939,28 +1010,48 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let outputs: Vec<RowOutputs<T>> = tasks
-        .par_iter()
-        .map(|(k, rows)| {
-            job_rows(
-                plan,
-                fourier,
-                &factors,
-                &fourier.jobs[*k],
-                &kernels[*k],
-                data,
-                rows,
-            )
-        })
-        .collect();
-    // Per record: (Born row, weight column, lanes).
-    let mut extra: Vec<Vec<(usize, usize, &[T])>> = vec![Vec::new(); fourier.direct.len()];
-    for ((k, _rows), outputs) in tasks.iter().zip(&outputs) {
-        for (row, record, lanes) in outputs {
-            extra[*record].push((*row, fourier.jobs[*k].column, lanes));
+    // Process tasks in thread-sized batches so peak memory holds `classes`
+    // plus at most one task buffer per worker thread instead of duplicating
+    // every class across all rows simultaneously.
+    let batch_size = rayon::current_num_threads().max(1);
+    for task_batch in tasks.chunks(batch_size) {
+        let outputs: Vec<TaskOutput<T>> = task_batch
+            .par_iter()
+            .map(|(k, rows)| {
+                job_rows(
+                    plan,
+                    fourier,
+                    &factors,
+                    &fourier.jobs[*k],
+                    &kernels[*k],
+                    data,
+                    rows,
+                )
+            })
+            .collect();
+        for ((k, rows), output) in task_batch.iter().zip(outputs) {
+            let w = fourier.jobs[*k].column;
+            let row_count = rows.len();
+            let stride = row_count * v;
+            for (idx, &record) in output.records.iter().enumerate() {
+                let record_data = &output.data[idx * stride..(idx + 1) * stride];
+                let out = &mut classes[record];
+                for (b, &h) in rows.iter().enumerate() {
+                    let lanes = &record_data[b * v..(b + 1) * v];
+                    for (o, &column) in plan.column_weights.iter().enumerate() {
+                        if column != w || !plan.column_rows.keeps(h, o) {
+                            continue;
+                        }
+                        let target = &mut out[(h * columns + o) * v..][..v];
+                        for (t, x) in target.iter_mut().zip(lanes) {
+                            *t += x;
+                        }
+                    }
+                }
+            }
         }
     }
-    contract(plan, &fourier.direct, Some(extra.as_slice()), data)
+    from_classes::<T, L>(plan, classes, data)
 }
 
 #[cfg(test)]

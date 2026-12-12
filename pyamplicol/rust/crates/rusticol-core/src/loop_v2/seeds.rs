@@ -22,7 +22,7 @@
 
 use super::dress::{Carrier, LaneData};
 use super::kernels::{dispatched, lane_vector_len};
-use super::plan::{LoopProgramV4, Seed};
+use super::plan::{LoopProgramV4, Seed, SeedTerm};
 use rayon::prelude::*;
 
 /// Seeds of one chunk: per seed class `U0_c` and per seed key its
@@ -43,7 +43,41 @@ enum Key<T> {
     Sum(Vec<(usize, T, T)>),
 }
 
+/// Direct read view of one seed key for on-the-fly leaf evaluation without
+/// materialising a full seed buffer per leaf edge.
+pub(super) enum SeedSource<'a, T> {
+    Direct(&'a [T]),
+    Sum {
+        classes: &'a [Vec<T>],
+        terms: &'a [(usize, T, T)],
+    },
+}
+
+impl<T> Clone for SeedSource<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for SeedSource<'_, T> {}
+
 impl<T: Carrier> Seeds<T> {
+    /// Direct view of `U0[key]` (materialised value, single class, or class
+    /// linear combination) for on-the-fly row evaluation in split kernels.
+    #[inline]
+    pub(super) fn source(&self, key: usize) -> SeedSource<'_, T> {
+        if let Some(value) = self.values.get(key) {
+            return SeedSource::Direct(value);
+        }
+        match &self.keys[key] {
+            Key::Class(class) => SeedSource::Direct(&self.classes[*class]),
+            Key::Sum(terms) => SeedSource::Sum {
+                classes: &self.classes,
+                terms,
+            },
+        }
+    }
+
     /// Reals in one key's value (`rows × columns` lane vectors of
     /// `2 L` reals each).
     pub fn len(&self) -> usize {
@@ -118,47 +152,81 @@ impl<T: Carrier> Seeds<T> {
     }
 }
 
-/// A seed class's direct sum `U0_c[o][h] = Σ_b K[c, b] conj(A0_b(h))` into
-/// `out` (zero), per Born row and observable column its weight column's
-/// terms in order: `(a + ib)(c - id)` per lane, added in place.
+/// One row/column of a seed class's direct sum
+/// `target = Σ_b K[c, b] conj(A0_b(h))` accumulated in registers and stored
+/// once, using pre-cast `seed_weights`.
 #[inline(always)]
-fn class_sum_body<T: Carrier, const L: usize>(
-    plan: &LoopProgramV4,
-    weights: &[Vec<(usize, T, T)>],
-    born: &[T],
-    out: &mut [T],
+fn class_sum_row_body<T: Carrier, const L: usize>(
+    terms: &[SeedTerm],
+    cast_weights: &[(T, T)],
+    all_real: bool,
+    born_h: &[T],
+    target: &mut [T],
+    zero: &T,
 ) {
     let v = lane_vector_len(L);
-    let columns = plan.columns;
-    for h in 0..plan.rows {
-        for (o, &w) in plan.column_weights.iter().enumerate() {
-            if !plan.column_rows.keeps(h, o) {
-                continue;
-            }
-            let terms = &weights[w];
-            let target = &mut out[(h * columns + o) * v..][..v];
-            for (component, re, im) in terms {
-                let born = &born[(h * plan.born_components + component) * v..][..v];
-                let (target_re, target_im) = target.split_at_mut(L);
-                for l in 0..L {
-                    let (c, d) = (&born[l], &born[L + l]);
-                    target_re[l] += re.clone() * c + im.clone() * d;
-                    target_im[l] += im.clone() * c - re.clone() * d;
-                }
+    let mut acc_re: [T; L] = std::array::from_fn(|_| zero.clone());
+    let mut acc_im: [T; L] = std::array::from_fn(|_| zero.clone());
+    if all_real {
+        for term in terms {
+            let re = cast_weights[term.weight as usize].0.clone();
+            let born = &born_h[term.component as usize * v..][..v];
+            let (c, d) = born.split_at(L);
+            for l in 0..L {
+                acc_re[l] += re.clone() * &c[l];
+                acc_im[l] -= re.clone() * &d[l];
             }
         }
+    } else {
+        for term in terms {
+            let (re_ref, im_ref) = &cast_weights[term.weight as usize];
+            let re = re_ref.clone();
+            let im = im_ref.clone();
+            let born = &born_h[term.component as usize * v..][..v];
+            let (c, d) = born.split_at(L);
+            for l in 0..L {
+                acc_re[l] += re.clone() * &c[l] + im.clone() * &d[l];
+                acc_im[l] += im.clone() * &c[l] - re.clone() * &d[l];
+            }
+        }
+    }
+    let (target_re, target_im) = target.split_at_mut(L);
+    for l in 0..L {
+        target_re[l] = acc_re[l].clone();
+        target_im[l] = acc_im[l].clone();
     }
 }
 
 dispatched! {
-    /// [`class_sum_body`] in the widest vectors the running CPU reports for
+    /// [`class_sum_row_body`] in the widest vectors the running CPU reports for
     /// binary64 ([`super::kernels::Simd`]; the same operations per lane).
-    fn class_sum<T: Carrier, const L: usize>(
-        plan: &LoopProgramV4,
-        weights: &[Vec<(usize, T, T)>],
-        born: &[T],
-        out: &mut [T],
-    ) => class_sum_body;
+    fn class_sum_row<T: Carrier, const L: usize>(
+        terms: &[SeedTerm],
+        cast_weights: &[(T, T)],
+        all_real: bool,
+        born_h: &[T],
+        target: &mut [T],
+        zero: &T,
+    ) => class_sum_row_body;
+}
+
+/// Which Born helicity rows of `data.born` have at least one non-zero value
+/// across the chunk's lanes and Born components.
+pub(super) fn live_born_rows<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    data: &LaneData<T, L>,
+) -> Vec<bool> {
+    let row_len = plan.born_components * lane_vector_len(L);
+    if row_len == 0 {
+        return vec![false; plan.rows];
+    }
+    (0..plan.rows)
+        .map(|h| {
+            data.born[h * row_len..(h + 1) * row_len]
+                .iter()
+                .any(|x| !x.is_zero())
+        })
+        .collect()
 }
 
 /// `out += Σ_c x_c U0_c` over a key's classes in order: `(a + ib)(c + id)`
@@ -245,54 +313,71 @@ pub fn seeds<T: Carrier, const L: usize>(plan: &LoopProgramV4, data: &LaneData<T
 /// the certified orbit pairs, [`super::fourier`]).
 pub type ClassTerms<'a, T> = [Vec<(usize, usize, &'a [T])>];
 
-/// [`seeds`] with the seed classes `classes` (the plan's, or the plan's
-/// without the weights another contraction covers) and that contraction's
-/// `extra` terms per class, added to every observable column of their weight
-/// column that keeps their row.
-pub fn contract<T: Carrier, const L: usize>(
+/// Direct contraction of `classes` into per-class buffers (no FFT terms yet),
+/// pre-casting the plan's distinct seed weights once, skipping zero-Born rows,
+/// and tiling classes per Born row so each row's Born slice stays L2-resident.
+pub(super) fn contract_direct_classes<T: Carrier, const L: usize>(
     plan: &LoopProgramV4,
     classes: &[Seed],
-    extra: Option<&ClassTerms<'_, T>>,
+    born_live: &[bool],
     data: &LaneData<T, L>,
-) -> Seeds<T> {
+) -> Vec<Vec<T>> {
     let v = lane_vector_len(L);
-    if plan.dressed {
-        return constant::<T, L>(plan, data);
-    }
     let columns = plan.columns;
-    let classes: Vec<Vec<T>> = classes
-        .par_iter()
-        .enumerate()
-        .map(|(class, seed)| {
-            let weights: Vec<Vec<(usize, T, T)>> = seed
-                .columns
-                .iter()
-                .map(|terms| {
-                    terms
-                        .iter()
-                        .map(|t| {
-                            let [re, im] = &plan.seed_weights[t.weight as usize];
-                            (t.component as usize, data.cast(re), data.cast(im))
-                        })
-                        .collect()
-                })
+    let cast_weights: Vec<(T, T)> = plan
+        .seed_weights
+        .iter()
+        .map(|[re, im]| (data.cast(re), data.cast(im)))
+        .collect();
+    let all_real = cast_weights.iter().all(|(_, im)| im.is_zero());
+    let live_rows: Vec<usize> = (0..plan.rows).filter(|&h| born_live[h]).collect();
+    let born_row_len = plan.born_components * v;
+    let chunk_size = if classes.len() >= 128 { 64 } else { 1 };
+    let mut out_classes: Vec<Vec<T>> = classes
+        .par_chunks(chunk_size)
+        .flat_map(|chunk| {
+            let mut outs: Vec<Vec<T>> = (0..chunk.len())
+                .map(|_| vec![data.zero.clone(); plan.rows * columns * v])
                 .collect();
-            let mut out = vec![data.zero.clone(); plan.rows * columns * v];
-            class_sum::<T, L>(plan, &weights, &data.born, &mut out);
-            for &(h, w, lanes) in extra.map_or(&[][..], |extra| &extra[class]) {
-                for (o, &column) in plan.column_weights.iter().enumerate() {
-                    if column != w || !plan.column_rows.keeps(h, o) {
-                        continue;
-                    }
-                    let target = &mut out[(h * columns + o) * v..][..v];
-                    for (t, x) in target.iter_mut().zip(lanes) {
-                        *t += x;
+            for &h in &live_rows {
+                let born_h = &data.born[h * born_row_len..(h + 1) * born_row_len];
+                for (seed, out) in chunk.iter().zip(outs.iter_mut()) {
+                    for (o, &w) in plan.column_weights.iter().enumerate() {
+                        if !plan.column_rows.keeps(h, o) {
+                            continue;
+                        }
+                        let terms = &seed.columns[w];
+                        if terms.is_empty() {
+                            continue;
+                        }
+                        let target = &mut out[(h * columns + o) * v..][..v];
+                        class_sum_row::<T, L>(
+                            terms,
+                            &cast_weights,
+                            all_real,
+                            born_h,
+                            target,
+                            &data.zero,
+                        );
                     }
                 }
             }
-            out
+            outs
         })
         .collect();
+    // Ensure length matches even when `classes` is empty.
+    debug_assert_eq!(out_classes.len(), classes.len());
+    out_classes.shrink_to_fit();
+    out_classes
+}
+
+/// Build the key definitions of `plan` in the carrier and pair them with
+/// pre-computed class sums.
+pub(super) fn from_classes<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    classes: Vec<Vec<T>>,
+    data: &LaneData<T, L>,
+) -> Seeds<T> {
     let keys = plan
         .seeds
         .iter()
@@ -316,6 +401,44 @@ pub fn contract<T: Carrier, const L: usize>(
         keys,
         values: Vec::new(),
     }
+}
+
+/// [`seeds`] with the seed classes `classes` (the plan's, or the plan's
+/// without the weights another contraction covers) and that contraction's
+/// `extra` terms per class, added to every observable column of their weight
+/// column that keeps their row.
+pub fn contract<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    classes: &[Seed],
+    extra: Option<&ClassTerms<'_, T>>,
+    data: &LaneData<T, L>,
+) -> Seeds<T> {
+    let v = lane_vector_len(L);
+    if plan.dressed {
+        return constant::<T, L>(plan, data);
+    }
+    let columns = plan.columns;
+    let born_live = live_born_rows::<T, L>(plan, data);
+    let mut classes = contract_direct_classes::<T, L>(plan, classes, &born_live, data);
+    if let Some(extra) = extra {
+        classes
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(class, out)| {
+                for &(h, w, lanes) in &extra[class] {
+                    for (o, &column) in plan.column_weights.iter().enumerate() {
+                        if column != w || !plan.column_rows.keeps(h, o) {
+                            continue;
+                        }
+                        let target = &mut out[(h * columns + o) * v..][..v];
+                        for (t, x) in target.iter_mut().zip(lanes) {
+                            *t += x;
+                        }
+                    }
+                }
+            });
+    }
+    from_classes::<T, L>(plan, classes, data)
 }
 
 /// The constant seeds of a dressed-row plan (route R2, M-LIT LIT-R2): every
