@@ -2535,7 +2535,10 @@ impl V2Executor {
     /// streamed part of a batch with native trees (rounded up to whole lane
     /// chunks; None: block rows and Born components within 3 GiB),
     /// `fill_points` points per tree fill (None: tree states within 4 GiB)
-    /// and `input_budget` bytes of chunk inputs per lane chunk (None: 8 GiB).
+    /// `input_budget` bytes of chunk inputs per lane chunk (None: 8 GiB) and
+    /// `amplitude_budget` bytes of an amplitude-mode plan's family numerators
+    /// and reduction lanes per bucket chunk (None: 1 GiB, or, with an
+    /// `input_budget` given, counted against it with the chunk inputs).
     /// Selection masks (native trees only; None keeps every one; `Selection`):
     /// `rows` the kept Born helicity rows, `basis` the observable columns'
     /// kept bra Born basis elements, `components` the seeds' kept plan Born
@@ -2571,7 +2574,7 @@ impl V2Executor {
     /// false turns the lane rescue off (`evaluation.lane_rescue`).
     /// `dress_halving` false dresses every row of an amplitude-mode call
     /// (the reference of `DressHalving`, on by default where certified).
-    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, dress_halving=true, target=None, best_effort=false, kinematics_improvement=None))]
+    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, amplitude_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, dress_halving=true, target=None, best_effort=false, kinematics_improvement=None))]
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -2591,6 +2594,7 @@ impl V2Executor {
         part_points: Option<usize>,
         fill_points: Option<usize>,
         input_budget: Option<usize>,
+        amplitude_budget: Option<usize>,
         rows: Option<Vec<bool>>,
         basis: Option<Vec<bool>>,
         components: Option<Vec<bool>>,
@@ -2674,6 +2678,10 @@ impl V2Executor {
         }
         if let Some(budget) = input_budget {
             options.input_budget = budget;
+            options.amplitude_budget = None;
+        }
+        if let Some(budget) = amplitude_budget {
+            options.amplitude_budget = Some(budget);
         }
         let bounds = Bounds {
             part_points,

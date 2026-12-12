@@ -9,12 +9,14 @@
   mask is the side not holding that leg in every family (shared
   propagators meet with equal masks, in inclusion order), and
   the value is the default frame's to rounding;
-* the amplitude-mode numerator chunks (``V2Options::input_budget``), end
-  to end: a budget that puts every family in its own bucket chunk leaves
-  every value bitwise and lowers the peak of one chunk's family numerators
-  (the split the numerator term alone causes is the Rust unit test
+* the amplitude-mode numerator chunks (``V2Options::input_budget``, and
+  the numerators' own ``V2Options::amplitude_budget``), end to end: a
+  budget that puts every family in its own bucket chunk leaves every value
+  bitwise and lowers the peak of one chunk's family numerators (the split
+  the numerator term alone causes is the Rust unit tests
   ``loop_execution::v2::tests::
-  amplitude_numerators_count_against_the_chunk_budget``);
+  amplitude_numerators_count_against_the_chunk_budget`` and
+  ``amplitude_numerators_take_their_own_chunk_budget``);
 * TIRust's profile (``V2Executor.prepare_reduction(profile=True)``): its
   stages join the report and the values stay bitwise;
 * TIRust's tensor store (``prepare_reduction(store=True)``, opt-in): the
@@ -145,6 +147,13 @@ def test_amplitude_numerator_chunks_bound_the_peak_bitwise(li, loop_native, redu
     assert whole[0] == alone[0]
     peak = "family numerators (one bucket chunk)"
     assert alone[2]["reals_per_lane"][peak] < whole[2]["reals_per_lane"][peak]
+    # The numerators' own budget (the chunk inputs unbounded) splits the
+    # same way, every family still progressing alone.
+    own = _native_run(
+        executor, li, name, reduction=reduction, input_budget=1 << 62, amplitude_budget=1
+    )
+    assert own[1] == [[]] and own[0] == whole[0]
+    assert own[2]["reals_per_lane"][peak] == alone[2]["reals_per_lane"][peak]
 
 
 @pytest.mark.loop_physics

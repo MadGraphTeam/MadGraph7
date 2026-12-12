@@ -23,8 +23,8 @@ pub struct LoopInputs {
 pub mod v2 {
     use crate::loop_v2::closure::FamilyNumerator;
     use crate::loop_v2::dress::{
-        Carrier, ChunkInputs, LaneData, Reads, V2Batch, Workspaces, cast, exact_kinematics,
-        exact_value, input_vectors, input_vectors_in,
+        Carrier, ChunkInputs, LaneData, RETAINED_POOL_REALS, Reads, V2Batch, Workspaces, cast,
+        exact_kinematics, exact_value, input_vectors, input_vectors_in,
     };
     use crate::loop_v2::forward::{forward_factors, run_forward};
     pub use crate::loop_v2::fourier::SeedFourier;
@@ -52,6 +52,10 @@ pub mod v2 {
     /// and currents) one lane chunk holds where it can
     /// ([`V2Options::input_budget`]).
     pub const DEFAULT_INPUT_BUDGET: usize = 8 << 30;
+    /// Default bytes of family numerators and their reduction lanes one
+    /// bucket chunk of an amplitude-mode plan holds where it can
+    /// ([`V2Options::amplitude_budget`]).
+    pub const DEFAULT_AMPLITUDE_BUDGET: usize = 1 << 30;
     /// Default bytes of lane inputs the lane rescue holds at once where it can
     /// ([`V2Options::rescue_budget`]).
     pub const DEFAULT_RESCUE_BUDGET: usize = 2 << 30;
@@ -116,6 +120,13 @@ pub mod v2 {
         /// when read again (`ChunkInputs::prepare_within`; heap limbs of
         /// arbitrary-precision reals excluded).
         pub input_budget: usize,
+        /// Amplitude-mode plans (loop-induced): bytes of family numerators
+        /// and their reduction lanes ([`numerator_vectors`]) one bucket
+        /// chunk holds where it can, a budget of their own beside
+        /// [`Self::input_budget`]'s chunk inputs; a family alone may take
+        /// more. `None`: they count against `input_budget` with the chunk
+        /// inputs (one budget for both, an explicitly given one's meaning).
+        pub amplitude_budget: Option<usize>,
         /// Amplitude-mode plans (`LoopProgramV4::amplitude`): also return
         /// every raw reduction lane ([`PointResult::families`], and the
         /// re-test's), a diagnostic and oracle; by default a point returns
@@ -169,6 +180,7 @@ pub mod v2 {
                 part_chunks: DEFAULT_PART_CHUNKS,
                 contraction: Contraction::Auto,
                 input_budget: DEFAULT_INPUT_BUDGET,
+                amplitude_budget: Some(DEFAULT_AMPLITUDE_BUDGET),
                 raw_lanes: false,
                 term_scale: false,
                 rescue: RescueInputs::default(),
@@ -1489,16 +1501,20 @@ pub mod v2 {
     /// runs of `size`). In an amplitude-mode plan (loop-induced; decided
     /// once per plan) a family's numerator and reduction lanes count too
     /// ([`numerator_vectors`]): its many columns (rows × colour components)
-    /// make them the largest objects of a chunk, so the one budget bounds
-    /// them; seeded plans keep their chunks.
+    /// make them the largest objects of a chunk. `numerators`: their own
+    /// budget in lane vectors (`Some(usize::MAX)`: none), or `None` to
+    /// count them against `vectors` with the chunk inputs. Seeded plans
+    /// keep their chunks.
     fn bucket_chunks(
         plan: &LoopProgramV4,
         size: usize,
         families: &[usize],
         vectors: usize,
+        numerators: Option<usize>,
         live: Option<&LiveRows>,
     ) -> Vec<BucketChunk> {
         let bounded = vectors < usize::MAX;
+        let counted = plan.amplitude && numerators.map_or(bounded, |cap| cap < usize::MAX);
         let lens = [
             plan.factors.len(),
             plan.vertex_instances.len(),
@@ -1513,7 +1529,9 @@ pub mod v2 {
         let mut parts: Vec<Vec<usize>> = Vec::new();
         for members in plan.buckets().values() {
             let mut current: Vec<usize> = Vec::new();
+            // Lane vectors of the chunk inputs and of the numerators.
             let mut held = 0usize;
+            let mut held_numerators = 0usize;
             stamp += 1;
             for &f in members {
                 if families.binary_search(&f).is_err() {
@@ -1538,19 +1556,29 @@ pub mod v2 {
                     }
                     total
                 };
-                let numerator = if bounded && plan.amplitude {
+                let numerator = if counted {
                     numerator_vectors(plan, family)
                 } else {
                     0
                 };
-                let mut add = new(&seen, stamp) + numerator;
-                if !current.is_empty()
-                    && (current.len() >= size.max(1) || held.saturating_add(add) > vectors)
-                {
+                let over = |add: usize| match numerators {
+                    None => held
+                        .saturating_add(held_numerators)
+                        .saturating_add(add)
+                        .saturating_add(numerator)
+                        > vectors,
+                    Some(cap) => {
+                        held.saturating_add(add) > vectors
+                            || held_numerators.saturating_add(numerator) > cap
+                    }
+                };
+                let mut add = new(&seen, stamp);
+                if !current.is_empty() && (current.len() >= size.max(1) || over(add)) {
                     parts.push(std::mem::take(&mut current));
                     stamp += 1;
                     held = 0;
-                    add = new(&seen, stamp) + numerator;
+                    held_numerators = 0;
+                    add = new(&seen, stamp);
                 }
                 if bounded {
                     for (store, ids) in ids.iter().enumerate() {
@@ -1559,7 +1587,8 @@ pub mod v2 {
                         }
                     }
                 }
-                held += add;
+                held = held.saturating_add(add);
+                held_numerators = held_numerators.saturating_add(numerator);
                 current.push(f);
             }
             if !current.is_empty() {
@@ -3067,6 +3096,10 @@ pub mod v2 {
                 for numerator in numerators {
                     numerator.recycle(&mut pool);
                 }
+                // Bounded retention between bucket chunks: an exceptional
+                // chunk's buffers beyond it are released, not held for the
+                // rest of the evaluation.
+                pool.trim(RETAINED_POOL_REALS);
             }
             if !merged_parts.is_empty() {
                 let stats = run_merged(plan, merged_parts, &mut inputs, &seeds, &data, |done| {
@@ -3165,8 +3198,23 @@ pub mod v2 {
         } else {
             input_budget / crate::loop_v2::kernels::lane_vector_len(lanes)
         };
-        let chunks_of_buckets =
-            bucket_chunks(plan, options.chunk_families, &b_families, vectors, live);
+        // The amplitude-mode numerators' own budget, in lane vectors.
+        let numerators = options.amplitude_budget.map(|bytes| {
+            if bytes == usize::MAX {
+                usize::MAX
+            } else {
+                bytes / std::mem::size_of::<T>().max(1)
+                    / crate::loop_v2::kernels::lane_vector_len(lanes)
+            }
+        });
+        let chunks_of_buckets = bucket_chunks(
+            plan,
+            options.chunk_families,
+            &b_families,
+            vectors,
+            numerators,
+            live,
+        );
         let read_chunks = ReadChunks::of(plan, &chunks_of_buckets);
         let merged_parts = merged
             .map(|merged| parts(merged, options.part_chunks, plan))
@@ -6514,7 +6562,7 @@ pub mod v2 {
             let mut plan = LoopProgramV4::load(text.as_bytes()).unwrap();
             let families = [0usize, 1];
             let chunks = |plan: &LoopProgramV4, vectors: usize| -> Vec<Vec<usize>> {
-                bucket_chunks(plan, usize::MAX, &families, vectors, None)
+                bucket_chunks(plan, usize::MAX, &families, vectors, None, None)
                     .into_iter()
                     .map(|chunk| chunk.families)
                     .collect()
@@ -6544,6 +6592,49 @@ pub mod v2 {
             assert_eq!(chunks(&plan, inputs + numerator), [vec![0], vec![1]]);
             assert_eq!(chunks(&plan, inputs + 2 * numerator), [vec![0, 1]]);
             assert_eq!(chunks(&plan, usize::MAX), [vec![0, 1]]);
+        }
+
+        /// With a budget of their own ([`V2Options::amplitude_budget`]) an
+        /// amplitude-mode plan's numerators bound its bucket chunks apart
+        /// from the chunk inputs: the two families of [`PLAN`] (their chunk
+        /// inputs fitting one chunk) split where both numerators exceed it,
+        /// whatever the input budget, a family alone over it still forms
+        /// its chunk, no budget keeps them together, and a seeded plan
+        /// ignores it.
+        #[test]
+        fn amplitude_numerators_take_their_own_chunk_budget() {
+            let text = std::str::from_utf8(PLAN).unwrap().replace("FAMILY", FAMILY);
+            let mut plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+            let families = [0usize, 1];
+            let chunks = |plan: &LoopProgramV4, vectors: usize, own: usize| -> Vec<Vec<usize>> {
+                bucket_chunks(plan, usize::MAX, &families, vectors, Some(own), None)
+                    .into_iter()
+                    .map(|chunk| chunk.families)
+                    .collect()
+            };
+            let first = &plan.families[0];
+            let inputs: usize = [&first.factors, &first.vertices, &first.currents]
+                .iter()
+                .enumerate()
+                .map(|(store, ids)| {
+                    ids.iter()
+                        .map(|&id| input_vectors(&plan, store, id))
+                        .sum::<usize>()
+                })
+                .sum();
+            assert!(!plan.amplitude);
+            assert_eq!(chunks(&plan, usize::MAX, 0), [vec![0, 1]]);
+            assert_eq!(chunks(&plan, inputs, 0), [vec![0, 1]]);
+            plan.amplitude = true;
+            let numerator = numerator_vectors(&plan, &plan.families[0]);
+            for vectors in [inputs, usize::MAX] {
+                assert_eq!(chunks(&plan, vectors, 2 * numerator), [vec![0, 1]]);
+                assert_eq!(chunks(&plan, vectors, 2 * numerator - 1), [vec![0], vec![1]]);
+                assert_eq!(chunks(&plan, vectors, 0), [vec![0], vec![1]]);
+                assert_eq!(chunks(&plan, vectors, usize::MAX), [vec![0, 1]]);
+            }
+            // The chunk inputs keep their own bound.
+            assert_eq!(chunks(&plan, 0, usize::MAX), [vec![0], vec![1]]);
         }
 
         /// The next bucket chunk reading an input follows the chunks'
