@@ -493,26 +493,6 @@ impl<T: Carrier> BucketInput<T> {
         }
         input
     }
-
-    /// The contiguous slice of lanes `start..end`.
-    fn slice_range(&self, start: usize, end: usize) -> Self {
-        let (n, width) = (self.n, ncoeff(self.rank));
-        Self {
-            n,
-            rank: self.rank,
-            ids: self.ids[start..end].to_vec(),
-            shifts: self.shifts[start * 4 * n..end * 4 * n].to_vec(),
-            masses: self.masses[start * n..end * n].to_vec(),
-            scales: self.scales[start..end].to_vec(),
-            s_matrix: self.s_matrix[start * n * n..end * n * n].to_vec(),
-            coefficients: self.coefficients[start * width..end * width].to_vec(),
-            origins: if self.origins.is_empty() {
-                Vec::new()
-            } else {
-                self.origins[start..end].to_vec()
-            },
-        }
-    }
 }
 
 /// Lanes `(group, row)` per (propagators, true rank), in a fixed order.
@@ -597,10 +577,18 @@ trait BucketEngine<T>: Send + Sized {
     fn absorb(&mut self, copy: &mut Self) {
         let _ = copy;
     }
-    /// Drop the working state a copy grew during a call (its lane-sized
-    /// buffers); what is cheap to keep and costly to build (the master
-    /// provider) stays for the next call ([`retire_copies`]).
+    /// After a parallel call ([`retire_copies`]): drop the working state a
+    /// copy grew during the call that it should not carry to the next one.
+    /// What is cheap to keep and costly to build (the master provider, and
+    /// for the fast engine its workspaces and local master rows while they
+    /// stay below [`WORKER_RETAINED_BYTES`]) stays for the next call.
     fn release(&mut self) {}
+    /// Drop every piece of working state a copy holds (a failed call, or
+    /// memory asked back, [`V2Reducer::release_workspaces`]); the master
+    /// provider stays.
+    fn release_all(&mut self) {
+        self.release();
+    }
     /// `source`: the lanes' rescue-precision kinematics on demand (the
     /// fast engine's cancellation rescue; others ignore it).
     fn reduce(
@@ -888,9 +876,15 @@ fn reduce_sliced<T: Carrier + Send + Sync, E: BucketEngine<T>>(
 
 /// After a parallel call: fold the worker copies' counters into the
 /// reducer's engine and release their working state, then keep them for the
-/// next call (invariant 5: between calls a copy holds no lane-sized buffer,
-/// no template and no master row; a fast engine's copy keeps its master
-/// provider, a few kB of evaluator constants that are costly to rebuild).
+/// next call (invariant 5: between calls a copy holds no template; a fast
+/// engine's copy keeps its master provider, a few kB of evaluator constants
+/// that are costly to rebuild, and its per-lane workspaces and local master
+/// rows while their estimated size stays below [`WORKER_RETAINED_BYTES`]:
+/// the bucket chunks of one chunk of points reuse them instead of growing
+/// them again, and its master rows, keyed by their exact arguments, are
+/// cleared with the reducer's at the next chunk of points,
+/// [`V2Reducer::clear_masters`]; a failed call or
+/// [`V2Reducer::release_workspaces`] drops all of it).
 fn retire_copies<T, E: BucketEngine<T>>(engine: &mut E, mut pool: EnginePool<E>) {
     for copy in pool.engines_mut() {
         engine.absorb(copy);
@@ -1212,6 +1206,13 @@ struct FastEngine {
     vanishing: Option<&'static str>,
     /// The engine's copies of a parallel reduction ([`reduce_sliced`]).
     workers: EnginePool<FastEngine>,
+    /// Per amplitude (its key in `amplitudes`) the most lanes of one call
+    /// since its workspaces were last dropped: the estimate of what a copy
+    /// keeps between calls ([`WORKER_RETAINED_BYTES`]).
+    amplitude_lanes: HashMap<(usize, usize, bool, bool, u64), usize>,
+    /// The binary64 inputs of the last call, kept for the next one (no
+    /// buffer per call).
+    scratch: FastScratch,
     /// During a parallel reduction, the reducer's exact engine shared by
     /// every worker (one at a time: routed lanes are rare), so that no copy
     /// builds its own templates ([`BucketEngine::begin_parallel`]).
@@ -1269,6 +1270,8 @@ impl FastEngine {
             vanishing: None,
             workers: EnginePool::new(),
             shared_exact: None,
+            amplitude_lanes: HashMap::new(),
+            scratch: FastScratch::default(),
         })
     }
 
@@ -1384,22 +1387,34 @@ impl FastEngine {
             let _ = copy.masters.take_statistics();
             copy.exact_lanes = 0;
             copy.rescued_lanes = 0;
-            copy.release();
+            copy.release_all();
+        }
+    }
+
+    /// The estimated bytes of this engine's per-lane workspaces (NinjaRS's
+    /// `FastAmplitude` grows to the largest call it served, about
+    /// [`fast_lane_bytes`] per lane) and its local master rows.
+    fn retained_bytes(&self) -> usize {
+        let workspaces: usize = self
+            .amplitude_lanes
+            .iter()
+            .map(|(&(n, ..), &lanes)| lanes * fast_lane_bytes(n))
+            .sum();
+        workspaces + self.masters.len() * MASTER_ROW_BYTES
+    }
+
+    /// Drop every copy's working state (memory asked back).
+    fn release_workspaces(&mut self) {
+        for copy in self.workers.engines_mut() {
+            copy.release_all();
         }
     }
 
     /// Distinct cached master rows: the shared tier's, else this engine's
-    /// and its copies'.
+    /// (a copy's local rows are copies of the tier's, which this engine
+    /// takes over when it leaves the tier, `MasterCache::share`).
     fn cached_masters(&self) -> usize {
-        if self.masters.shared().is_some() {
-            return self.masters.len();
-        }
         self.masters.len()
-            + self
-                .workers
-                .engines()
-                .map(|c| c.masters.len())
-                .sum::<usize>()
     }
 
     /// Drop every cached master (a new chunk of points), the copies' too.
@@ -1514,13 +1529,28 @@ impl BucketEngine<f64> for FastEngine {
     }
 
     fn release(&mut self) {
+        // The shared exact engine belongs to the call. The workspaces and
+        // the rows looked up in the shared tier stay for the next call while
+        // their estimated size is below the bound (the same points' next
+        // bucket chunk reuses them; every value is the same whether a
+        // workspace is new or reused, and a master row is keyed by its exact
+        // arguments), else everything goes.
+        self.shared_exact = None;
+        if self.retained_bytes() > WORKER_RETAINED_BYTES {
+            self.release_all();
+        }
+    }
+
+    fn release_all(&mut self) {
         // The amplitudes' per-lane workspaces, the numerators' coefficient
-        // buffers, the result buffers and the rows looked up in the shared
-        // master tier: rebuilt by the next call as it needs them.
+        // buffers, the result and input buffers and the rows looked up in
+        // the shared master tier: rebuilt by the next call as it needs them.
         self.amplitudes = HashMap::new();
+        self.amplitude_lanes = HashMap::new();
         self.numerators = HashMap::new();
         self.results = Vec::new();
         self.statuses = Vec::new();
+        self.scratch = FastScratch::default();
         self.masters.release();
         self.shared_exact = None;
     }
@@ -1596,6 +1626,32 @@ impl BucketEngine<f64> for FastEngine {
 /// every value unchanged.
 pub(super) const FAST_CHUNK_LANES: usize = 1024;
 
+/// The most a fast engine's copy keeps between the calls of a parallel
+/// reduction (estimated: its per-lane workspaces and local master rows,
+/// [`FastEngine::retained_bytes`]); beyond it a copy drops them after the
+/// call, as every copy did before.
+pub(super) const WORKER_RETAINED_BYTES: usize = 512 << 20;
+
+/// About what one master row of a local cache takes (its key, value and
+/// look-up entries).
+const MASTER_ROW_BYTES: usize = 512;
+
+/// The estimated per-lane workspace of a NinjaRS `FastAmplitude` of `n`
+/// propagators (about 0.1 MB per lane at seven, growing with the cut count).
+fn fast_lane_bytes(n: usize) -> usize {
+    2048 * n.max(1) * n.max(1)
+}
+
+/// The binary64 inputs of one fast-engine call, kept between calls.
+#[derive(Default)]
+struct FastScratch {
+    shifts: Vec<RMom>,
+    masses: Vec<C64>,
+    scales: Vec<f64>,
+    s_matrix: Vec<f64>,
+    coefficients: Vec<C64>,
+}
+
 impl FastEngine {
     fn reduce_fast(
         &mut self,
@@ -1604,50 +1660,91 @@ impl FastEngine {
     ) -> ExecutionResult<Vec<Outcome<f64>>> {
         let (lanes, chunk) = (input.ids.len(), self.chunk_lanes.max(1));
         if lanes <= chunk {
-            return self.reduce_lanes(input, source);
+            return self.reduce_lanes(input, 0..lanes, source);
         }
         let mut outcomes = Vec::with_capacity(lanes);
         for start in (0..lanes).step_by(chunk) {
             let end = (start + chunk).min(lanes);
-            outcomes.extend(self.reduce_lanes(&input.slice_range(start, end), source)?);
+            outcomes.extend(self.reduce_lanes(input, start..end, source)?);
         }
         Ok(outcomes)
     }
 
+    /// The lanes `range` of `input` in one NinjaRS call (read in place: no
+    /// copy of the range).
     fn reduce_lanes(
         &mut self,
         input: &BucketInput<f64>,
+        range: std::ops::Range<usize>,
         source: Option<&dyn GroupRefinementSource>,
     ) -> ExecutionResult<Vec<Outcome<f64>>> {
-        let (n, rank, lanes) = (input.n, input.rank, input.ids.len());
-        let shifts = input
-            .shifts
-            .chunks_exact(4)
-            .map(|v| -> ExecutionResult<RMom> {
-                Ok([
+        let (n, rank, lanes) = (input.n, input.rank, range.len());
+        let (start, end) = (range.start, range.end);
+        let width = ncoeff(rank);
+        // The binary64 inputs in the engine's kept buffers (the same values
+        // and refusals as when each call collected its own).
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let converted = (|| -> ExecutionResult<()> {
+            scratch.shifts.clear();
+            for v in input.shifts[start * 4 * n..end * 4 * n].chunks_exact(4) {
+                scratch.shifts.push([
                     real(&v[0], "shifts")?,
                     real(&v[1], "shifts")?,
                     real(&v[2], "shifts")?,
                     real(&v[3], "shifts")?,
-                ])
-            })
-            .collect::<ExecutionResult<Vec<_>>>()?;
-        let masses: Vec<_> = input.masses.iter().map(|z| C64::new(z.re, z.im)).collect();
-        let scales = input
-            .scales
-            .iter()
-            .map(|z| real(z, "scales"))
-            .collect::<ExecutionResult<Vec<_>>>()?;
-        let s_matrix = input
-            .s_matrix
-            .iter()
-            .map(|z| real(z, "invariants"))
-            .collect::<ExecutionResult<Vec<_>>>()?;
-        let coefficients: Vec<_> = input
-            .coefficients
-            .iter()
-            .map(|z| C64::new(z.re, z.im))
-            .collect();
+                ]);
+            }
+            scratch.masses.clear();
+            scratch
+                .masses
+                .extend(input.masses[start * n..end * n].iter().map(|z| C64::new(z.re, z.im)));
+            scratch.scales.clear();
+            for z in &input.scales[start..end] {
+                scratch.scales.push(real(z, "scales")?);
+            }
+            scratch.s_matrix.clear();
+            for z in &input.s_matrix[start * n * n..end * n * n] {
+                scratch.s_matrix.push(real(z, "invariants")?);
+            }
+            scratch.coefficients.clear();
+            scratch.coefficients.extend(
+                input.coefficients[start * width..end * width]
+                    .iter()
+                    .map(|z| C64::new(z.re, z.im)),
+            );
+            Ok(())
+        })();
+        if let Err(error) = converted {
+            self.scratch = scratch;
+            return Err(error);
+        }
+        let origins = if input.origins.is_empty() {
+            &[][..]
+        } else {
+            &input.origins[start..end]
+        };
+        let outcome = self.reduce_converted(origins, source, n, rank, lanes, &scratch);
+        self.scratch = scratch;
+        outcome
+    }
+
+    /// [`Self::reduce_lanes`] on its inputs converted to binary64.
+    fn reduce_converted(
+        &mut self,
+        origins: &[(usize, usize)],
+        source: Option<&dyn GroupRefinementSource>,
+        n: usize,
+        rank: usize,
+        lanes: usize,
+        scratch: &FastScratch,
+    ) -> ExecutionResult<Vec<Outcome<f64>>> {
+        let FastScratch {
+            shifts,
+            masses,
+            scales,
+            s_matrix,
+            coefficients,
+        } = scratch;
         let key = (
             n,
             rank,
@@ -1660,6 +1757,8 @@ impl FastEngine {
         } else {
             fast_options_at(self.unchecked, self.lane_target)
         };
+        let high = self.amplitude_lanes.entry(key).or_insert(0);
+        *high = (*high).max(lanes);
         let amplitude = match self.amplitudes.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -1680,9 +1779,9 @@ impl FastEngine {
         // The rescue-precision kinematics on demand (`FastRefinementSource`):
         // NinjaRS asks for the lanes it flags.
         let adapter = source
-            .filter(|_| input.origins.len() == lanes)
+            .filter(|_| origins.len() == lanes)
             .map(|source| RefinementAdapter {
-                origins: &input.origins,
+                origins,
                 source,
             });
         amplitude
@@ -2607,6 +2706,16 @@ impl V2Reducer {
         }
     }
 
+    /// Drop the working state the copies of a parallel reduction keep
+    /// between calls (their per-lane workspaces and local master rows,
+    /// [`WORKER_RETAINED_BYTES`]); values are unchanged, the next call
+    /// grows them again.
+    pub fn release_workspaces(&mut self) {
+        if let Engines::Fast(engine) = &mut self.engines {
+            engine.release_workspaces();
+        }
+    }
+
     /// The carrier of the rescue-precision kinematics this reducer reads
     /// ([`Self::reduce_refined`]): the fast engine's cancellation rescue
     /// (NinjaRS `FastOptions::cancellation_rescue`), on in the checked mode
@@ -3241,6 +3350,66 @@ mod tests {
                 assert_eq!(one[lane].value, chunked[lane].value, "n {n} lane {lane}");
             }
         }
+    }
+
+    /// A copy's workspaces and local master rows kept between calls
+    /// (`release`, below the bound) leave every outcome unchanged, in one
+    /// call and in chunks reading the input in place; beyond the bound, or
+    /// on `release_all`, everything goes.
+    #[test]
+    fn kept_workspaces_leave_values_unchanged() {
+        let n = 2;
+        let lanes = FAST_CHUNK_LANES + 5;
+        let c = |x: f64| Complex::new(x, 0.0);
+        let input = BucketInput {
+            n,
+            rank: 1,
+            ids: (0..lanes as u64).collect(),
+            shifts: (0..lanes)
+                .flat_map(|lane| {
+                    (0..n).flat_map(move |i| {
+                        [0.0, 0.0, 0.0, 250.0 * i as f64 + lane as f64]
+                            .into_iter()
+                            .map(c)
+                    })
+                })
+                .collect(),
+            masses: (0..lanes * n)
+                .map(|k| c(29929.0 + 7.0 * (k % 700) as f64))
+                .collect(),
+            scales: vec![c(1.0e6); lanes],
+            s_matrix: vec![c(0.0); lanes * n * n],
+            coefficients: (0..lanes * ncoeff(1))
+                .map(|k| Complex::new(1.0 + (k % 5) as f64, -0.5 * (k % 3) as f64))
+                .collect(),
+            origins: Vec::new(),
+        };
+        let outcomes = |o: &[Outcome<f64>]| -> Vec<String> {
+            o.iter()
+                .map(|o| format!("{} {:?} {:?}", o.status, o.value, o.uv))
+                .collect()
+        };
+        let mut fresh = FastEngine::new(true).unwrap();
+        let expected = outcomes(&fresh.reduce(&input, None).unwrap());
+        let mut engine = FastEngine::new(true).unwrap();
+        let first = outcomes(&engine.reduce(&input, None).unwrap());
+        engine.release();
+        assert!(!engine.amplitudes.is_empty() && engine.masters.len() > 0);
+        let again = outcomes(&engine.reduce(&input, None).unwrap());
+        assert_eq!(first, expected);
+        assert_eq!(again, expected);
+        engine.release_all();
+        assert!(engine.amplitudes.is_empty() && engine.masters.is_empty());
+        assert!(engine.amplitude_lanes.is_empty() && engine.results.capacity() == 0);
+        // Beyond the bound a release drops everything.
+        engine.reduce(&input, None).unwrap();
+        engine
+            .amplitude_lanes
+            .values_mut()
+            .for_each(|l| *l = WORKER_RETAINED_BYTES);
+        engine.release();
+        assert!(engine.amplitudes.is_empty() && engine.masters.is_empty());
+        assert_eq!(outcomes(&engine.reduce(&input, None).unwrap()), expected);
     }
 
     /// One lane target for both NinjaRS engines: the call's target reaches

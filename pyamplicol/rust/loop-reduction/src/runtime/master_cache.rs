@@ -426,7 +426,7 @@ struct Failures {
 /// canonical key, in shards (each a reader-writer lock) so that the workers
 /// rarely wait for one another.
 pub struct SharedMasters {
-    shards: Vec<RwLock<ExactMap<[[C64; 3]; MAX_OUTPUTS]>>>,
+    shards: Vec<RwLock<Shard>>,
     /// The grouped call open on this tier ([`MasterCache::begin_call`]).
     calls: Arc<Calls>,
     /// The keys the provider failed in the tier's grouped call: each counts
@@ -435,21 +435,69 @@ pub struct SharedMasters {
     failed: Mutex<Failures>,
 }
 
+/// One shard of the shared tier: its rows' outputs packed in one arena
+/// (each row its family's [`FastMaster::outputs`] triples, as the local
+/// cache stores them), by their exact key's offset. A key holds no padded
+/// value: a C0 or D0 row keeps one triple, not the widest family's.
+#[derive(Default)]
+struct Shard {
+    offsets: ExactMap<usize>,
+    values: Vec<[C64; 3]>,
+}
+
+impl Shard {
+    fn len(&self) -> usize {
+        self.offsets.len()
+    }
+
+    fn clear(&mut self) {
+        self.offsets.clear();
+        self.values.clear();
+    }
+
+    /// The outputs stored under `key`.
+    fn get(&self, key: &Key) -> Option<&[[C64; 3]]> {
+        let width = key.family.outputs();
+        self.offsets
+            .get(key)
+            .map(|&offset| &self.values[offset..offset + width])
+    }
+
+    /// Store `value` (the key family's outputs) under `key` unless a value
+    /// is there; whether it was stored.
+    fn insert(&mut self, key: Key, value: &[[C64; 3]]) -> bool {
+        debug_assert_eq!(value.len(), key.family.outputs());
+        match self.offsets.entry(key) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(self.values.len());
+                self.values.extend_from_slice(value);
+                true
+            }
+        }
+    }
+
+    /// Every stored (key, outputs).
+    fn iter(&self) -> impl Iterator<Item = (&Key, &[[C64; 3]])> {
+        self.offsets.iter().map(|(key, &offset)| {
+            (key, &self.values[offset..offset + key.family.outputs()])
+        })
+    }
+}
+
 impl SharedMasters {
     /// A shared tier for `workers` engines.
     pub fn new(workers: usize) -> Self {
         // A few shards per worker: two workers rarely want one at once.
         let shards = (4 * workers.max(1)).next_power_of_two();
         Self {
-            shards: (0..shards)
-                .map(|_| RwLock::new(ExactMap::default()))
-                .collect(),
+            shards: (0..shards).map(|_| RwLock::new(Shard::default())).collect(),
             calls: Arc::default(),
             failed: Mutex::default(),
         }
     }
 
-    fn shard(&self, key: &Key) -> &RwLock<ExactMap<[[C64; 3]; MAX_OUTPUTS]>> {
+    fn shard(&self, key: &Key) -> &RwLock<Shard> {
         // Bits of the hash that a shard's table uses neither for its buckets
         // (the low bits) nor for its tags (the top seven).
         let hash = Digested::default().hash_one(key);
@@ -652,9 +700,8 @@ impl<M: FastMasters> MasterCache<M> {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 for (key, value) in shard.iter() {
                     if !self.entries.contains_key(key) {
-                        let width = key.family.outputs();
                         self.entries.insert(*key, self.values.len());
-                        self.values.extend_from_slice(&value[..width]);
+                        self.values.extend_from_slice(value);
                     }
                 }
             }
@@ -662,13 +709,10 @@ impl<M: FastMasters> MasterCache<M> {
         if let Some(new) = &shared {
             for (key, &offset) in self.entries.iter() {
                 let width = key.family.outputs();
-                let mut value = [[C64::ZERO; 3]; MAX_OUTPUTS];
-                value[..width].copy_from_slice(&self.values[offset..offset + width]);
                 new.shard(key)
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .entry(*key)
-                    .or_insert(value);
+                    .insert(*key, &self.values[offset..offset + width]);
             }
         }
         self.failed.clear();
@@ -915,18 +959,14 @@ impl<M: FastMasters> MasterCache<M> {
             self.entries.insert(*key, offset);
             self.values.extend_from_slice(outputs);
             self.stored.push(Some(offset));
-            if let Some(shared) = shared {
-                let mut value = [[C64::ZERO; 3]; MAX_OUTPUTS];
-                value[..width].copy_from_slice(outputs);
-                if let std::collections::hash_map::Entry::Vacant(entry) = shared
+            if let Some(shared) = shared
+                && shared
                     .shard(key)
                     .write()
                     .expect("shared masters")
-                    .entry(*key)
-                {
-                    entry.insert(value);
-                    evaluated += 1;
-                }
+                    .insert(*key, outputs)
+            {
+                evaluated += 1;
             }
         }
         if shared.is_some() {
@@ -1031,12 +1071,12 @@ impl<M: FastMasters> MasterCache<M> {
             } else if let Some(&miss) = self.pending.get(&key) {
                 Source::Evaluated(miss)
             } else if let Some(found) = shared.and_then(|shared| {
-                shared
-                    .shard(&key)
-                    .read()
-                    .expect("shared masters")
-                    .get(&key)
-                    .copied()
+                let shard = shared.shard(&key).read().expect("shared masters");
+                shard.get(&key).map(|value| {
+                    let mut found = [[C64::ZERO; 3]; MAX_OUTPUTS];
+                    found[..width].copy_from_slice(value);
+                    found
+                })
             }) {
                 let offset = self.values.len();
                 self.entries.insert(key, offset);
@@ -1085,6 +1125,34 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::Barrier;
+
+    /// A shard of the shared tier packs each row's outputs at its family's
+    /// width (no padding to the widest family), keeps the first value of a
+    /// key and drops everything on `clear`.
+    #[test]
+    fn a_shard_packs_each_row_at_its_width() {
+        let triple = |x: f64| [C64::new(x, 0.), C64::new(0., x), C64::new(x, x)];
+        let d0 = Key::new(FastMaster::D0, &[C64::new(1., 0.); 11]);
+        let b4 = Key::new(FastMaster::BubbleRank4, &[C64::new(2., 0.); 4]);
+        let a0 = Key::new(FastMaster::A0, &[C64::new(3., 0.); 2]);
+        let mut shard = Shard::default();
+        assert!(shard.insert(d0, &[triple(1.)]));
+        let bubble: Vec<_> = (0..5).map(|k| triple(10. + k as f64)).collect();
+        assert!(shard.insert(b4, &bubble));
+        assert!(shard.insert(a0, &[triple(3.)]));
+        assert!(!shard.insert(d0, &[triple(7.)]));
+        assert_eq!(shard.len(), 3);
+        assert_eq!(shard.values.len(), 1 + 5 + 1);
+        assert_eq!(shard.get(&d0), Some(&[triple(1.)][..]));
+        assert_eq!(shard.get(&b4), Some(&bubble[..]));
+        assert_eq!(shard.get(&a0), Some(&[triple(3.)][..]));
+        let mut seen: Vec<usize> = shard.iter().map(|(_, value)| value.len()).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [1, 1, 5]);
+        shard.clear();
+        assert_eq!((shard.len(), shard.values.len()), (0, 0));
+        assert!(shard.get(&d0).is_none());
+    }
 
     std::thread_local! {
         /// Barriers a thread waits at between the two steps of its next
