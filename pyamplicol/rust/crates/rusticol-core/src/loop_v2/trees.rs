@@ -1218,6 +1218,11 @@ pub struct TreeProgram {
     closure_rows: Option<Vec<bool>>,
     /// Deduplicated, factored-DAG Born closure plan built lazily on first use.
     closure_plan: std::sync::OnceLock<ClosurePlan>,
+    /// The relabelling of the stored program's state components to the
+    /// compacted states (`compact::SlotMap`; trees, counterterm program),
+    /// for references that arrive later in the stored numbering
+    /// (observable columns' spin-source slots). None: not compacted.
+    slot_maps: Option<(compact::SlotMap, Option<compact::SlotMap>)>,
 }
 
 /// The parameter-only inputs of one batch.
@@ -1432,6 +1437,8 @@ pub struct TreeRuntime<T> {
     /// The exact external values, distinct scales and precision of the
     /// latest batch whose counterterm branch guards held (`TreeProgram::bind`).
     guards_passed: Option<(Vec<Rational>, Vec<Rational>, u32)>,
+    /// The serial interaction steps' buffers, kept across fills.
+    scratch: InteractionScratch<T>,
 }
 
 /// The parameter program's outputs at exact external values, per distinct
@@ -2811,6 +2818,7 @@ impl TreeProgram {
             restriction: rows::Restriction::of(plan),
             closure_rows: None,
             closure_plan: std::sync::OnceLock::new(),
+            slot_maps: None,
             layouts: layouts.into_iter().map(|(inputs, _)| inputs).collect(),
             weights,
             masks: {
@@ -2829,7 +2837,20 @@ impl TreeProgram {
         {
             program.restrict_rows(restriction);
         }
+        // Drop the state components nothing references (`compact`).
+        if COMPACT_STATES.with(std::cell::Cell::get) {
+            program.compact_states();
+        }
         Ok(program)
+    }
+
+    /// The state sizes (trees, counterterm program) a fill allocates per
+    /// point.
+    pub fn state_sizes(&self) -> (usize, Option<usize>) {
+        (
+            self.state_size,
+            self.counterterm_trees.as_ref().map(|ct| ct.layout.size),
+        )
     }
 
     /// The external parameters a batch supplies per point, in order.
@@ -3486,6 +3507,7 @@ impl TreeProgram {
             columns,
             forks: Forks::default(),
             counterterm_forks: Forks::default(),
+            scratch: InteractionScratch::default(),
             parameter_outputs: None,
             guards_passed: None,
         })
@@ -3585,16 +3607,23 @@ impl TreeProgram {
                 basis: flags(&column.basis, basis, "basis element")?,
             });
         }
-        let slots = |records: &[(usize, usize, String, String)], size: usize| {
+        // The records number the stored program's states: relabelled into
+        // the compacted ones (`compact`).
+        let slots = |records: &[(usize, usize, String, String)],
+                     size: usize,
+                     counterterms: bool| {
             let mut out: SourceSlots = BTreeMap::new();
             for (leg, start, re, im) in records {
+                let start = self
+                    .relabelled_source_slot(*start, counterterms)
+                    .ok_or_else(|| invalid("a spin-source slot"))?;
                 require(
                     *leg >= 1 && *leg <= self.legs && start + 4 <= size,
                     "a spin-source slot",
                 )?;
                 out.entry(*leg)
                     .or_default()
-                    .push((*start, [exact(re)?, exact(im)?]));
+                    .push((start, [exact(re)?, exact(im)?]));
             }
             Ok::<_, RusticolError>(out)
         };
@@ -3606,13 +3635,17 @@ impl TreeProgram {
         self.columns = Some(Columns {
             programs,
             columns,
-            trees: slots(&file.trees, self.state_size)?,
-            counterterms: slots(&file.counterterms, counterterm_size)?,
+            trees: slots(&file.trees, self.state_size, false)?,
+            counterterms: slots(&file.counterterms, counterterm_size, true)?,
         });
         // Observable columns of a plan that keeps some Born rows: the
-        // program evaluates what their kept rows read (`rows`).
+        // program evaluates what their kept rows read (`rows`), on states
+        // compacted again.
         if restricts && let Some(restriction) = self.restriction.take() {
             self.restrict_rows(restriction);
+            if self.slot_maps.is_some() {
+                self.compact_states();
+            }
         }
         Ok(())
     }
@@ -4001,7 +4034,7 @@ impl TreeProgram {
             self.scale_photons(states, layout.size, &self.sources, batch)?;
         }
         for states in std::iter::once(&mut states).chain(loop_states.as_mut()) {
-            run_interactions(
+            run_interactions_with(
                 &self.interactions,
                 layout,
                 &mut runtime.kernels,
@@ -4012,6 +4045,7 @@ impl TreeProgram {
                 true,
                 rows.map(|rows| &rows.trees),
                 &czero,
+                &mut runtime.scratch,
             )?;
         }
         // The counterterm program's state of every point (empty without it).
@@ -4048,7 +4082,7 @@ impl TreeProgram {
                     )?;
                 }
                 self.scale_photons(&mut ct_states, ct.layout.size, &ct.sources, batch)?;
-                run_interactions(
+                run_interactions_with(
                     &ct.interactions,
                     ct.layout,
                     &mut runtime.counterterm_kernels,
@@ -4059,6 +4093,7 @@ impl TreeProgram {
                     poles,
                     rows.and_then(|rows| rows.counterterms.as_ref()),
                     &czero,
+                    &mut runtime.scratch,
                 )?;
                 ct_states
             }
@@ -7119,6 +7154,7 @@ def_sq_dispatch!(
 /// at every point, an accumulator component and an output are contiguous
 /// runs of `points` values.
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 fn run_interactions<T: Carrier>(
     program: &Interactions,
     layout: StateLayout,
@@ -7134,13 +7170,72 @@ fn run_interactions<T: Carrier>(
 where
     Complex<T>: Real + EvaluationDomain,
 {
+    run_interactions_with(
+        program,
+        layout,
+        kernels,
+        forks,
+        edge_weights,
+        states,
+        points,
+        poles,
+        live,
+        czero,
+        &mut InteractionScratch::default(),
+    )
+}
+
+/// The serial step's buffers of [`run_interactions_with`], kept by a
+/// [`TreeRuntime`] across steps and fills (their contents are rewritten
+/// before every use; only the capacity carries over).
+pub(super) struct InteractionScratch<T> {
+    sums: Vec<Complex<T>>,
+    parameters: Vec<Complex<T>>,
+    outputs: Vec<Complex<T>>,
+    written: Vec<usize>,
+}
+
+impl<T> Default for InteractionScratch<T> {
+    fn default() -> Self {
+        Self {
+            sums: Vec::new(),
+            parameters: Vec::new(),
+            outputs: Vec::new(),
+            written: Vec::new(),
+        }
+    }
+}
+
+/// [`run_interactions`] on a caller's [`InteractionScratch`].
+#[allow(clippy::too_many_arguments)]
+fn run_interactions_with<T: Carrier>(
+    program: &Interactions,
+    layout: StateLayout,
+    kernels: &mut [Kernel<T>],
+    forks: Option<&mut Forks<T>>,
+    edge_weights: &[Complex<T>],
+    states: &mut [Complex<T>],
+    points: usize,
+    poles: bool,
+    live: Option<&rows::Liveness>,
+    czero: &Complex<T>,
+    scratch: &mut InteractionScratch<T>,
+) -> RusticolResult<()>
+where
+    Complex<T>: Real + EvaluationDomain,
+{
     // Rows (interaction x point) per kernel call. Without `poles` the
     // interactions and outputs of pole-only currents are skipped; no other
     // current reads them, and kernel rows are independent, so every other
     // value is bitwise unchanged. So are those a call's row liveness
     // (`live`, `rows::TreeRows`) drops: nothing it keeps reads them.
-    let mut parameters = Vec::new();
-    let mut outputs = Vec::new();
+    let InteractionScratch {
+        sums,
+        parameters,
+        outputs,
+        written,
+    } = scratch;
+    let mut active: Vec<(&Edge, &Complex<T>)> = Vec::new();
     // The interactions index the program's distinct weights (a row
     // restriction, `rows`, keeps them).
     require(
@@ -7187,16 +7282,19 @@ where
         {
             continue;
         }
-        let mut sums = vec![czero.clone(); points * step.width];
+        sums.clear();
+        sums.resize(points * step.width, czero.clone());
         for (g, (kernel, edges)) in step.groups.iter().enumerate() {
-            let active: Vec<(&Edge, &Complex<T>)> = edges
-                .iter()
-                .enumerate()
-                .filter(|(e, edge)| {
-                    (poles || !edge.pole) && kept.is_none_or(|(groups, _)| groups[g][*e])
-                })
-                .map(|(_, edge)| (edge, &edge_weights[edge.weight as usize]))
-                .collect();
+            active.clear();
+            active.extend(
+                edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(e, edge)| {
+                        (poles || !edge.pole) && kept.is_none_or(|(groups, _)| groups[g][*e])
+                    })
+                    .map(|(_, edge)| (edge, &edge_weights[edge.weight as usize])),
+            );
             if active.is_empty() {
                 continue;
             }
@@ -7210,7 +7308,7 @@ where
                     &active,
                     step.repeats_calls(g),
                     (states, points),
-                    (&mut sums, step.width),
+                    (sums.as_mut_slice(), step.width),
                 )?;
                 continue;
             }
@@ -7219,16 +7317,16 @@ where
             for chunk in active.chunks(per_call) {
                 let rows = chunk.len() * points;
                 parameters.clear();
-                exact_parameters(&mut parameters, layout, models, chunk, states, points);
+                exact_parameters(parameters, layout, models, chunk, states, points);
                 outputs.clear();
                 outputs.resize(rows * width, czero.clone());
                 evaluator
-                    .evaluate_batch(&parameters, &mut outputs, rows)
+                    .evaluate_batch(parameters, outputs, rows)
                     .map_err(|e| invalid(format!("interaction kernel: {e}")))?;
                 for (e, &(edge, weight)) in chunk.iter().enumerate() {
                     let first = edge.accumulator as usize;
                     add_rows(
-                        &mut sums,
+                        sums.as_mut_slice(),
                         points,
                         (first, width.min(step.width.saturating_sub(first))),
                         weight,
@@ -7237,17 +7335,19 @@ where
                 }
             }
         }
-        let written: Vec<usize> = (0..step.outputs.len())
-            .filter(|&o| !((step.outputs[o].5 && !poles) || kept.is_some_and(|(_, out)| !out[o])))
-            .collect();
-        if !step_reads_outputs(program, layout, step, &written) {
+        written.clear();
+        written.extend((0..step.outputs.len()).filter(|&o| {
+            !((step.outputs[o].5 && !poles) || kept.is_some_and(|(_, out)| !out[o]))
+        }));
+        let written: &[usize] = written;
+        if !step_reads_outputs(program, layout, step, written) {
             // Every propagator reads the states as before the step: the
             // outputs sharing a kernel run in one call (`step_values`).
             let (at, flats) = step_values(
                 program,
                 layout,
                 step,
-                &written,
+                written,
                 |o| (sums.as_slice(), step.outputs[o].0),
                 |k, f| f(&mut kernels[k]),
                 (states, points),
@@ -7265,7 +7365,7 @@ where
             }
             continue;
         }
-        for &o in &written {
+        for &o in written {
             let (accumulator, propagator, momentum, start, dimension, _) = step.outputs[o];
             let Some(kernel) = propagator else {
                 states[start * points..(start + dimension) * points].clone_from_slice(
@@ -8378,6 +8478,25 @@ impl TreeCarrier for Float {
 
 #[path = "trees_rows.rs"]
 mod rows;
+
+#[path = "trees_compact.rs"]
+mod compact;
+
+thread_local! {
+    /// Whether `TreeProgram::load` compacts the states (tests load the
+    /// stored numbering to compare against).
+    static COMPACT_STATES: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Run `f` with the state compaction of `TreeProgram::load` on this thread
+/// off (tests: the stored numbering, for bitwise comparisons).
+#[cfg(test)]
+pub(crate) fn without_compaction<R>(f: impl FnOnce() -> R) -> R {
+    let before = COMPACT_STATES.with(|flag| flag.replace(false));
+    let out = f();
+    COMPACT_STATES.with(|flag| flag.set(before));
+    out
+}
 pub use rows::TreeRows;
 
 #[path = "trees_binary.rs"]

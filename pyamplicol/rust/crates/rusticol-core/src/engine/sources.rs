@@ -929,6 +929,51 @@ impl SchemaSources {
             .collect()
     }
 
+    /// The value slots (component start, stop) of every source, in fill
+    /// order.
+    pub(crate) fn value_slots(&self) -> Vec<(usize, usize)> {
+        self.sources
+            .iter()
+            .map(|source| {
+                (
+                    source.value_slot.component_start,
+                    source.value_slot.component_stop,
+                )
+            })
+            .collect()
+    }
+
+    /// Move every source's value slot to the start `relabel(start, stop)`
+    /// gives (its extent unchanged; a current range equal to the value
+    /// slot moves with it). All or nothing: None leaves the sources as
+    /// they were.
+    pub(crate) fn relabel_value_slots(
+        &mut self,
+        mut relabel: impl FnMut(usize, usize) -> Option<usize>,
+    ) -> Option<()> {
+        let starts = self
+            .sources
+            .iter()
+            .map(|source| {
+                let slot = &source.value_slot;
+                relabel(slot.component_start, slot.component_stop)
+            })
+            .collect::<Option<Vec<usize>>>()?;
+        for (source, start) in self.sources.iter_mut().zip(starts) {
+            let slot = &mut source.value_slot;
+            let length = slot.component_stop - slot.component_start;
+            let same = source.current_component_start == slot.component_start
+                && source.current_component_stop == slot.component_stop;
+            slot.component_start = start;
+            slot.component_stop = start + length;
+            if same {
+                source.current_component_start = start;
+                source.current_component_stop = start + length;
+            }
+        }
+        Some(())
+    }
+
     /// The value slots (component start, stop) of every source of the
     /// 1-based leg `leg` (each of its helicities), in fill order.
     pub(crate) fn leg_slots(&self, leg: usize) -> Vec<(usize, usize)> {

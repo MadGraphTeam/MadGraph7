@@ -1262,6 +1262,7 @@ fn closure_small_live_row_counts_with_multi_point_batch_do_not_panic() {
         restriction: None,
         closure_rows: None,
         closure_plan: std::sync::OnceLock::new(),
+        slot_maps: None,
     };
     let weights = [Complex::new(1.0_f64, 0.0)];
     let c0 = [Complex::new(2.5_f64, -1.25_f64)];
