@@ -669,6 +669,59 @@ fn dressed_family_laws(
     Some(laws)
 }
 
+/// The per-`(loop order, Born row)` phases `η = ψ ρ` of every family's
+/// trace laws `laws` (proof steps 5–6; `[order * rows + h]`, `None` where no
+/// law closes the row), or `None` when a pair of partner key weights
+/// refuses ([`key_weight_phase`]), a row's partner seeds no column of a
+/// basis element it seeds, or two laws of one `(order, row)` disagree: over
+/// families, trace steps and basis elements, with each accumulator `k`
+/// read as the plan order `family.orders[k]`.
+fn law_phases(
+    plan: &LoopProgramV4,
+    laws: &[Vec<TraceLaw>],
+    basis: usize,
+) -> Option<Vec<Option<GaussUnit>>> {
+    let rows = plan.rows;
+    let orders = plan.order_count;
+    let mut phases: Vec<Option<GaussUnit>> = vec![None; orders * rows];
+    for (f, family_laws) in laws.iter().enumerate() {
+        let family = plan.families.get(f)?;
+        for &(k, key, h, hb, psi) in family_laws {
+            let order = *family.orders.get(k)?;
+            if order >= orders {
+                return None;
+            }
+            let vector = plan.key_vectors.get(key as usize)?;
+            let (h, hb) = (h as usize, hb as usize);
+            if h >= rows || hb >= rows {
+                return None;
+            }
+            for a in 0..basis {
+                let here = row_column(plan, basis, h, a);
+                let there = row_column(plan, basis, hb, a);
+                let (w, wb) = match (here, there) {
+                    (None, None) => continue,
+                    (Some((_, w)), Some((_, wb))) => (w, wb),
+                    _ => return None,
+                };
+                let Some(rho) = key_weight_phase(vector.get(w)?, vector.get(wb)?)? else {
+                    continue;
+                };
+                let eta = psi.mul(rho);
+                for row in [h, hb] {
+                    let slot = &mut phases[order * rows + row];
+                    match *slot {
+                        None => *slot = Some(eta),
+                        Some(p) if p == eta => {}
+                        Some(_) => return None,
+                    }
+                }
+            }
+        }
+    }
+    Some(phases)
+}
+
 /// Whether the dependent columns of `dependents` are closed under the
 /// column partner map `o(h, a) -> o(h̄, a)`.
 fn dependents_closed(dependents: &Dependents, flip: &[u32], basis: usize) -> bool {
@@ -905,39 +958,7 @@ fn certify_induced_inner(
     // Key weights and the per-(order, row) phases (steps 5–6).
     let rows = plan.rows;
     let orders = plan.order_count;
-    let mut phases: Vec<Option<GaussUnit>> = vec![None; orders * rows];
-    for (f, family_laws) in laws.iter().enumerate() {
-        let family = &plan.families[f];
-        for &(k, key, h, hb, psi) in family_laws {
-            let order = *family.orders.get(k)?;
-            if order >= orders {
-                return None;
-            }
-            let vector = plan.key_vectors.get(key as usize)?;
-            let (h, hb) = (h as usize, hb as usize);
-            for a in 0..basis {
-                let here = row_column(plan, basis, h, a);
-                let there = row_column(plan, basis, hb, a);
-                let (w, wb) = match (here, there) {
-                    (None, None) => continue,
-                    (Some((_, w)), Some((_, wb))) => (w, wb),
-                    _ => return None,
-                };
-                let Some(rho) = key_weight_phase(vector.get(w)?, vector.get(wb)?)? else {
-                    continue;
-                };
-                let eta = psi.mul(rho);
-                for row in [h, hb] {
-                    let slot = &mut phases[order * rows + row];
-                    match *slot {
-                        None => *slot = Some(eta),
-                        Some(p) if p == eta => {}
-                        Some(_) => return None,
-                    }
-                }
-            }
-        }
-    }
+    let phases = law_phases(plan, &laws, basis)?;
 
     // Dependent columns stay eliminated where closed under the partner map.
     let close_all: Vec<bool> = plan
@@ -1069,5 +1090,348 @@ mod tests {
         // w' = w (not a unit times conj(w)) and a scaled conjugate.
         assert_eq!(key_weight_phase(&w, &w), None);
         assert_eq!(key_weight_phase(&w, &[r(3, 1), r(2, 3)]), None);
+    }
+
+    /// A dressed-row amplitude plan of three legs (`g g -> H`-like: two
+    /// helicities on legs 0 and 1, a scalar leg 2; Born rows `h = 2 d0 +
+    /// d1`, partners `0 <-> 3`, `1 <-> 2`) and basis 2: per seed key in
+    /// `keys` (each its class's weights per basis element, `[re, im]`) one
+    /// family dressing leg 0, then leg 1 (four open rows), then closing
+    /// leg 2 in a trace step.
+    fn three_leg(keys: &[[[i64; 2]; 2]]) -> LoopProgramV4 {
+        use serde_json::json;
+        let term = |row: usize, kernel: usize| {
+            json!({"slots": [], "dimensions": [], "vertex": -1, "split": [],
+                   "rows": [[row, []]],
+                   "bindings": [{"kernel": kernel, "inputs": [], "entries": [0]}]})
+        };
+        let leg = |mask: u64| {
+            json!({"d_in": 1, "d_out": 1, "degree": 0, "rows": 2, "mask": mask,
+                   "row_helicities": [[-1], [1]], "fused": [[0, 0, 0, 0, 0, 0]],
+                   "terms": [term(0, 0), term(1, 1)]})
+        };
+        let family = |key: usize| {
+            json!({"sequence": [[1, 0], [2, 0], [4, 0]], "rank": 0, "orders": [0],
+                   "leaves": [{"seed": key, "weight": "3"}],
+                   "steps": [
+                       {"seeded": true, "trace": -1, "out": 6, "d_alpha": 1, "d_out": 1,
+                        "degree": 0, "rank_in": 0,
+                        "edges": [{"leaf": 0, "child": -1, "factor": 0}]},
+                       {"seeded": false, "trace": -1, "out": 4, "d_alpha": 1, "d_out": 1,
+                        "degree": 0, "rank_in": 0,
+                        "edges": [{"leaf": -1, "child": 0, "factor": 1}]},
+                       {"seeded": false, "trace": 0, "out": 0, "d_alpha": 1, "d_out": 1,
+                        "degree": 0, "rank_in": 0,
+                        "edges": [{"leaf": -1, "child": 1, "factor": 2}]}]})
+        };
+        let classes: Vec<_> = keys
+            .iter()
+            .map(|weights| {
+                json!({"columns": weights.map(|[re, im]| json!([[0, re.to_string(), im.to_string()]]))})
+            })
+            .collect();
+        let seeds: Vec<_> = (0..keys.len())
+            .map(|k| json!({"classes": [[k, "1", "0"]]}))
+            .collect();
+        let plan = json!({
+            "schema": 5, "legs": 3, "rows": 4, "helicities": [[-1, 1], [-1, 1], [0]],
+            "columns": 8, "average": 1, "born_components": 1, "constants": 2, "masses": 1,
+            "block_rows": [],
+            "kernels": [{"inputs": [], "outputs": [[[0, []]]]},
+                        {"inputs": [], "outputs": [[[1, []]]]}],
+            "contents": [leg(1), leg(2),
+                {"d_in": 1, "d_out": 1, "degree": 0, "rows": 1, "mask": 4,
+                 "row_helicities": [[0]], "fused": [[0, 0, 0, 0, 0, 0]],
+                 "terms": [term(0, 0)]}],
+            "factors": [[0, 0], [1, 0], [2, 0]],
+            "seed_classes": classes, "seeds": seeds,
+            "families": (0..keys.len()).map(family).collect::<Vec<_>>(),
+            "forward": null, "merged": null,
+            "column_rows": (0..8).map(|o| json!([o / 2])).collect::<Vec<_>>(),
+            "column_weights": (0..8).map(|o| o % 2).collect::<Vec<_>>(), "dressed": true,
+        });
+        LoopProgramV4::load(&serde_json::to_vec(&plan).unwrap()).unwrap()
+    }
+
+    /// Content certificates in the `Id -> Id` basis pair: per content its
+    /// row phases `φ(b)`.
+    fn certs(phases: &[&[GaussUnit]]) -> Vec<Option<ContentCert>> {
+        phases
+            .iter()
+            .map(|rows| {
+                Some(ContentCert {
+                    pairs: [
+                        Some(rows.iter().copied().map(Some).collect()),
+                        None,
+                        None,
+                        None,
+                    ],
+                })
+            })
+            .collect()
+    }
+
+    /// The trace laws of every family, sorted.
+    fn laws(
+        plan: &LoopProgramV4,
+        flip: &[u32],
+        certs: &[Option<ContentCert>],
+    ) -> Option<Vec<TraceLaw>> {
+        let mut out = Vec::new();
+        for f in 0..plan.families.len() {
+            out.extend(dressed_family_laws(plan, f, flip, certs)?);
+        }
+        out.sort_by_key(|&(k, key, h, hb, psi)| (k, key, h, hb, psi as u8));
+        Some(out)
+    }
+
+    /// Wave B §2.4 (three-leg, two-row and four-leg massive-split cases):
+    /// the Born flip reverses every leg's helicity digit in mixed radix and
+    /// is an involution; the split legs are the even legs without a zero
+    /// helicity (a massive vector or a scalar never splits, a massive
+    /// fermion does), and a representative half is the lower half of its
+    /// leg. Asymmetric helicities or rows that are not their product
+    /// refuse.
+    #[test]
+    fn born_flip_and_split_legs_of_three_two_row_and_four_leg_massive_plans() {
+        let mut plan = three_leg(&[[[1, 0], [2, 0]]]);
+        let shape = |plan: &mut LoopProgramV4, helicities: Vec<Vec<i32>>| {
+            plan.legs = helicities.len();
+            plan.rows = helicities.iter().map(Vec::len).product();
+            plan.helicities = helicities;
+            (born_flip(plan), split_legs(plan))
+        };
+        let involution = |flip: &[u32]| {
+            flip.iter()
+                .enumerate()
+                .all(|(h, &hb)| flip[hb as usize] as usize == h)
+        };
+        // Three legs, two rows: one split leg, rows 0 <-> 1.
+        let (flip, legs) = shape(&mut plan, vec![vec![-1, 1], vec![0], vec![0]]);
+        assert_eq!(flip.as_deref(), Some(&[1u32, 0][..]));
+        assert_eq!(legs, [0]);
+        assert_eq!(leg_half(&plan, 0), [true, false]);
+        // Three legs, four rows: both gluon legs split.
+        let (flip, legs) = shape(&mut plan, vec![vec![-1, 1], vec![-1, 1], vec![0]]);
+        assert_eq!(flip.as_deref(), Some(&[3u32, 2, 1, 0][..]));
+        assert_eq!(legs, [0, 1]);
+        assert_eq!(leg_half(&plan, 0), [true, true, false, false]);
+        assert_eq!(leg_half(&plan, 1), [true, false, true, false]);
+        // Four legs, massive vectors and scalars only: no split leg (the
+        // certificate refuses), the flip still exact.
+        let (flip, legs) = shape(
+            &mut plan,
+            vec![vec![-1, 0, 1], vec![-1, 0, 1], vec![0], vec![0]],
+        );
+        let flip = flip.unwrap();
+        assert_eq!(flip.len(), 9);
+        assert_eq!(flip[0], 8);
+        assert_eq!(flip[4], 4);
+        assert!(involution(&flip));
+        assert!(legs.is_empty());
+        // Four legs, a massive fermion and a massless vector beside a
+        // massive vector and a scalar: mixed radix 2 x 3 x 2 x 1.
+        let (flip, legs) = shape(
+            &mut plan,
+            vec![vec![-1, 1], vec![-1, 0, 1], vec![-1, 1], vec![0]],
+        );
+        let flip = flip.unwrap();
+        assert!(involution(&flip));
+        assert_eq!(legs, [0, 2]);
+        for h in 0..12 {
+            let (d0, d1, d2) = (h / 6, h / 2 % 3, h % 2);
+            assert_eq!(flip[h] as usize, (1 - d0) * 6 + (2 - d1) * 2 + (1 - d2));
+        }
+        let half = leg_half(&plan, 2);
+        assert_eq!(half.iter().filter(|&&x| x).count(), 6);
+        for h in 0..12 {
+            assert_eq!(half[h], h % 2 == 0);
+            assert_ne!(half[h], half[flip[h] as usize], "row {h}");
+        }
+        // Asymmetric helicities and rows not their product refuse.
+        assert!(
+            shape(&mut plan, vec![vec![0, 1], vec![0], vec![0]])
+                .0
+                .is_none()
+        );
+        assert!(
+            shape(&mut plan, vec![vec![-2, 1], vec![0], vec![0]])
+                .0
+                .is_none()
+        );
+        shape(&mut plan, vec![vec![-1, 1], vec![0], vec![0]]);
+        plan.rows += 1;
+        assert!(born_flip(&plan).is_none());
+    }
+
+    /// Wave B §2.4 (dressed traces with permuted intermediate rows): the
+    /// partner map of the open rows is derived from the links, never
+    /// assumed to reverse. Relabelling leg 1's open rows (and the trace's)
+    /// leaves the trace laws unchanged and gives the partner map of the new
+    /// labels; a label the trace's Born rows contradict, a link whose
+    /// flipped partner is missing, or content phases that disagree within a
+    /// flip pair refuse.
+    #[test]
+    fn dressed_partners_follow_the_links_of_permuted_rows() {
+        let plan = three_leg(&[[[1, 0], [2, 0]]]);
+        let flip = born_flip(&plan).unwrap();
+        let family = &plan.families[0];
+        assert!(family.steps.iter().all(|step| step.split.is_none()));
+        assert_eq!(
+            family.steps.iter().map(|s| s.rows).collect::<Vec<_>>(),
+            [2, 4, 4]
+        );
+        assert_eq!(family.row_traces[2].as_ref().unwrap().rows, [0, 1, 2, 3]);
+        use GaussUnit::*;
+        let certs = certs(&[&[NegI, NegI], &[NegOne, NegOne], &[PosI]]);
+        let reference = laws(&plan, &flip, &certs).unwrap();
+        // ψ = (-i)(-1)(i) = -1 on every closed row.
+        assert_eq!(
+            reference,
+            [
+                (0, 0, 0, 3, NegOne),
+                (0, 0, 1, 2, NegOne),
+                (0, 0, 2, 1, NegOne),
+                (0, 0, 3, 0, NegOne)
+            ]
+        );
+        // The open rows of leg 1 as derived: (d0, d1) first seen, whose
+        // partners happen to be the reversal.
+        let open = |plan: &LoopProgramV4| {
+            let family = &plan.families[0];
+            let mut u_step = vec![None; 3];
+            let mut proven = vec![DressedRows::default(); 3];
+            u_step[0] = Some(BasisU::Id(1));
+            proven[0] = dressed_step(
+                plan,
+                family,
+                0,
+                BasisU::Id(1),
+                BasisU::Id(1),
+                &u_step,
+                &proven,
+                &certs,
+            )
+            .unwrap();
+            dressed_step(
+                plan,
+                family,
+                1,
+                BasisU::Id(1),
+                BasisU::Id(1),
+                &u_step,
+                &proven,
+                &certs,
+            )
+        };
+        assert_eq!(open(&plan).unwrap().partner, [3, 2, 1, 0]);
+        // Relabel: open row r -> sigma[r], trace row r -> tau[r].
+        let sigma = [0u32, 2, 3, 1];
+        let tau = [2u32, 0, 3, 1];
+        let permuted = || {
+            let mut permuted = three_leg(&[[[1, 0], [2, 0]]]);
+            let family = &mut permuted.families[0];
+            for link in &mut family.steps[1].edges[0].links {
+                link.output = sigma[link.output as usize];
+            }
+            for link in &mut family.steps[2].edges[0].links {
+                link.input = sigma[link.input as usize];
+                link.output = tau[link.output as usize];
+            }
+            let trace = family.row_traces[2].as_mut().unwrap();
+            let mut rows = vec![0; 4];
+            for (r, &born) in trace.rows.iter().enumerate() {
+                rows[tau[r] as usize] = born;
+            }
+            trace.rows = rows;
+            family.walk = Default::default();
+            permuted
+        };
+        // Old partners (0 3) and (1 2) are new (0 1) and (2 3): not the
+        // reversal of the new labels.
+        let partners = open(&permuted()).unwrap();
+        assert_eq!(partners.partner, [1, 0, 3, 2]);
+        assert_eq!(partners.phase, [Some(PosI); 4]);
+        assert_eq!(laws(&permuted(), &flip, &certs).unwrap(), reference);
+        // The trace's Born rows relabelled inconsistently: refused.
+        let mut wrong = permuted();
+        wrong.families[0].row_traces[2]
+            .as_mut()
+            .unwrap()
+            .rows
+            .swap(0, 1);
+        assert!(laws(&wrong, &flip, &certs).is_none());
+        // A link whose flipped partner is not in its edge: refused.
+        let mut missing = permuted();
+        let links = &mut missing.families[0].steps[1].edges[0].links;
+        let at = links
+            .iter()
+            .position(|l| l.input == 1 && l.block == 1)
+            .unwrap();
+        links.remove(at);
+        assert!(open(&missing).is_none());
+        assert!(laws(&missing, &flip, &certs).is_none());
+        // Content phases that disagree within a flip pair: refused.
+        let conflicting = super::tests::certs(&[&[NegI, PosI], &[NegOne, NegOne], &[PosI]]);
+        assert!(laws(&permuted(), &flip, &conflicting).is_none());
+    }
+
+    /// Wave B §2.4 (conflicting family, basis and cross-order phases): `η
+    /// = ψ ρ` must agree per `(loop order, row)` over families, trace steps
+    /// and basis elements, each accumulator read as its plan order. Two
+    /// families agreeing (or closing other orders) certify; a family of
+    /// another phase at the same order, a basis element whose key weight
+    /// is imaginary where the other's is real, or an accumulator mapped to
+    /// an order already holding another phase refuse. Mixed key weights
+    /// give their exact unit ratio.
+    #[test]
+    fn conflicting_family_basis_and_order_phases_refuse() {
+        use GaussUnit::*;
+        // Key 0 real, key 1 real and imaginary, key 2 mixed (1 + i, 2 + 2i).
+        let mut plan = three_leg(&[[[1, 0], [2, 0]], [[1, 0], [0, 3]], [[1, 1], [2, 2]]]);
+        assert_eq!(plan.families.len(), 3);
+        plan.order_count = 2;
+        let law = |k, key, h, hb, psi| (k, key, h, hb, psi);
+        let both = |k, key, psi| vec![law(k, key, 0, 3, psi), law(k, key, 3, 0, psi)];
+        let rows = plan.rows;
+        let at = |phases: &[Option<GaussUnit>], order: usize, h: usize| phases[order * rows + h];
+        // One family: η = ψ on rows 0 and 3 at order 0, nothing elsewhere.
+        let phases = law_phases(&plan, &[both(0, 0, NegOne)], 2).unwrap();
+        assert_eq!(at(&phases, 0, 0), Some(NegOne));
+        assert_eq!(at(&phases, 0, 3), Some(NegOne));
+        assert_eq!(at(&phases, 0, 1), None);
+        assert_eq!(at(&phases, 1, 0), None);
+        // Two families agreeing at order 0, and other rows of another phase.
+        let agree = [
+            both(0, 0, NegOne),
+            [both(0, 0, NegOne), vec![law(0, 0, 1, 2, PosI)]].concat(),
+        ];
+        let phases = law_phases(&plan, &agree, 2).unwrap();
+        assert_eq!(at(&phases, 0, 2), Some(PosI));
+        // A second family of another phase at the same order and row.
+        assert!(law_phases(&plan, &[both(0, 0, NegOne), both(0, 0, PosOne)], 2).is_none());
+        // Another phase at another plan order: kept per order.
+        plan.families[1].orders = vec![1];
+        let phases = law_phases(&plan, &[both(0, 0, NegOne), both(0, 0, PosOne)], 2).unwrap();
+        assert_eq!(at(&phases, 0, 0), Some(NegOne));
+        assert_eq!(at(&phases, 1, 0), Some(PosOne));
+        // Accumulator 1 of family 1 reads order 0: its phase conflicts.
+        plan.families[1].orders = vec![1, 0];
+        assert!(law_phases(&plan, &[both(0, 0, NegOne), both(1, 0, PosOne)], 2).is_none());
+        assert!(law_phases(&plan, &[both(0, 0, NegOne), both(1, 0, NegOne)], 2).is_some());
+        // An order beyond the plan's refuses.
+        plan.families[1].orders = vec![2];
+        assert!(law_phases(&plan, &[Vec::new(), both(0, 0, NegOne)], 2).is_none());
+        // Key 1: basis 0 real (ρ = 1), basis 1 imaginary (ρ = -1): the two
+        // basis elements disagree.
+        assert!(law_phases(&plan, &[both(0, 1, PosOne)], 2).is_none());
+        // ...but each basis alone certifies.
+        assert_eq!(
+            at(&law_phases(&plan, &[both(0, 1, PosOne)], 1).unwrap(), 0, 0),
+            Some(PosOne)
+        );
+        // Key 2: both weights `ρ = (1 + i) / (1 - i) = i`, so η = ψ i.
+        let phases = law_phases(&plan, &[both(0, 2, NegOne)], 2).unwrap();
+        assert_eq!(at(&phases, 0, 0), Some(NegI));
     }
 }

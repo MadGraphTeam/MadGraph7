@@ -6612,5 +6612,408 @@ pub mod v2 {
                 assert_eq!(mine.3, theirs.3);
             }
         }
+
+        /// The certified partners of [`dressed`]'s two Born rows (row 0
+        /// dressed, row 1 its partner at phase `phase` at loop order 0).
+        fn induced(phase: crate::loop_v2::parity::PartnerPhase) -> Arc<InducedPartners> {
+            Arc::new(InducedPartners::for_tests(
+                2,
+                3,
+                1,
+                vec![true, false],
+                vec![1, 0],
+                vec![Some(phase), None],
+            ))
+        }
+
+        /// Two points of [`dressed`] with the content constants `c0` (leg
+        /// 0's helicity row 0 and the leaf content's) and `c1`.
+        fn induced_batch(c0: Complex<f64>, c1: Complex<f64>) -> V2Batch<f64> {
+            let momentum = |e: i64| [e, 0, 0, e, e, 0, 0, -e].map(Rational::from).to_vec();
+            V2Batch {
+                momenta: vec![momentum(1), momentum(2)],
+                scales: vec![Rational::from(1); 2],
+                masses: vec![Rational::from(0)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![c0, c1],
+                block_rows: vec![Vec::new(); 2],
+                born: vec![vec![Complex::new(1.0, 0.5), Complex::new(0.75, -1.0)]; 2],
+            }
+        }
+
+        use crate::loop_v2::parity::{InducedPartners, PartnerPhase};
+
+        /// A received group: its keys, coefficients and partner pairs.
+        type Paired = (Vec<LaneKey>, Vec<Complex<f64>>, Vec<LanePartner>);
+
+        /// `DressHalving` at the executor: serves each lane its first
+        /// coefficient and, with a check, the same; a reconstructed partner
+        /// lane alone (`FamilyLanes::partners`) has its check times `1 +
+        /// 2^-20` (`skew`) or is refused in binary64 (`refuse`, as TIRust's
+        /// acceptance refuses one lane), its lane rescue in double-double
+        /// serving its exact coefficient.
+        #[derive(Default)]
+        struct Partnered {
+            refuse: bool,
+            skew: bool,
+            groups: Vec<Paired>,
+            rescues: Vec<(RescueCarrier, Vec<(LaneKey, [Rational; 2])>)>,
+        }
+
+        impl V2Backend<f64> for Partnered {
+            fn begin(&mut self) {}
+
+            fn reduce(
+                &mut self,
+                groups: &[FamilyLanes<f64>],
+                _poles: Poles,
+                check: Option<ReductionCheck>,
+            ) -> RusticolResult<Reduced<f64>> {
+                let (refuse, skew) = (self.refuse, self.skew);
+                let zero = Complex::new(0.0, 0.0);
+                let serve = |checked: bool| -> Vec<Vec<LaneOutcome<f64>>> {
+                    groups
+                        .iter()
+                        .map(|group| {
+                            let monomials = group.coefficients.len() / group.keys.len().max(1);
+                            let partner = |lane: usize| {
+                                group.partners.iter().any(|p| p.partner as usize == lane)
+                            };
+                            (0..group.keys.len())
+                                .map(|lane| -> LaneOutcome<f64> {
+                                    let z = group.coefficients[lane * monomials];
+                                    match (checked, partner(lane)) {
+                                        (false, true) if refuse => {
+                                            Err("TIRust lane refused by its check".into())
+                                        }
+                                        (true, true) if skew => {
+                                            let f = 1.0 + 2f64.powi(-20);
+                                            Ok(vec![Complex::new(f, 0.0) * z, zero, zero])
+                                        }
+                                        _ => Ok(vec![z, zero, zero]),
+                                    }
+                                })
+                                .collect()
+                        })
+                        .collect()
+                };
+                let outcomes = (serve(false), check.map(|_| serve(true)));
+                self.groups.extend(groups.iter().map(|group| {
+                    (
+                        group.keys.clone(),
+                        group.coefficients.clone(),
+                        group.partners.clone(),
+                    )
+                }));
+                Ok(outcomes)
+            }
+
+            fn rescue_carriers(&self, _zero: &f64) -> Vec<RescueCarrier> {
+                vec![RescueCarrier::DoubleDouble]
+            }
+
+            fn rescue(
+                &mut self,
+                carrier: RescueCarrier,
+                groups: &[ExactLanes],
+                _part: RescuePart,
+                _poles: Poles,
+                _check: Option<ReductionCheck>,
+                zero: &f64,
+            ) -> RusticolResult<RescueOutput<f64>> {
+                self.rescues.push((
+                    carrier,
+                    groups
+                        .iter()
+                        .flat_map(|g| g.keys.iter().copied().zip(g.coefficients.iter().cloned()))
+                        .collect(),
+                ));
+                let direct = groups
+                    .iter()
+                    .map(|g| {
+                        g.coefficients
+                            .iter()
+                            .map(|[re, im]| -> LaneOutcome<f64> {
+                                let z = Complex::new(cast(zero, re), cast(zero, im));
+                                Ok(vec![z, Complex::new(0.0, 0.0), Complex::new(0.0, 0.0)])
+                            })
+                            .collect()
+                    })
+                    .collect();
+                Ok(RescueOutput {
+                    outcomes: (direct, None),
+                    tracked: None,
+                    uncertified: Vec::new(),
+                })
+            }
+        }
+
+        /// The induced run of [`dressed`] on `batch` with `partners`.
+        fn run_induced(
+            batch: &V2Batch<f64>,
+            partners: &Arc<InducedPartners>,
+            backend: &mut Partnered,
+            options: V2Options,
+        ) -> Vec<PointResult<f64>> {
+            let executor = V2Executor::new(
+                Arc::new(dressed([[1, 2, 3], [4, -5, 6]])),
+                DEFAULT_LANES,
+                Some(1),
+            )
+            .unwrap();
+            let live = executor
+                .live_rows_induced(partners, Schedule::B)
+                .unwrap()
+                .expect("an induced liveness");
+            assert!(live.induced().is_some());
+            executor
+                .evaluate_families(batch, &0.0, backend, options, None, Some(&live))
+                .unwrap()
+                .0
+        }
+
+        /// Wave B §2.4 (explicit negative-phase counterterm contribution
+        /// interfering with a bare loop amplitude): the partner's amplitude
+        /// carries `i / (16 π²)` once, so `A(h̄) = -η conj(A(h))` per basis
+        /// element (not `η conj(A(h))`) for `η = -1` and `η = i`; where row 1
+        /// is the dressing's own partner (constants `1 + i`), the induced
+        /// amplitudes are those of every row dressed. A counterterm ket of
+        /// the physical phase `κ(h̄) = -η conj(κ(h))` then interferes alike
+        /// on both rows: the ket `κ(h) = -A(h)` cancels the bare amplitude
+        /// exactly on the partner too, which the opposite sign would double.
+        #[test]
+        fn a_negative_partner_phase_meets_its_counterterm_once() {
+            let c = Complex::new;
+            let options = || V2Options {
+                raw_lanes: true,
+                ..V2Options::default()
+            };
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            for (phase, minus_eta) in [
+                (PartnerPhase::NegOne, c(1.0, 0.0)),
+                (PartnerPhase::PosI, c(0.0, -1.0)),
+            ] {
+                let mut backend = Partnered::default();
+                let results = run_induced(&batch, &induced(phase), &mut backend, options());
+                // Every partner lane is phase · conj of its representative,
+                // bit for bit, and declared to the backend.
+                let mut pairs = 0;
+                for (keys, coefficients, partners) in &backend.groups {
+                    for pair in partners {
+                        let (r, p) = (pair.representative as usize, pair.partner as usize);
+                        assert_eq!(pair.phase, phase);
+                        assert_eq!(
+                            (keys[r].column + 3, keys[r].family),
+                            (keys[p].column, keys[p].family)
+                        );
+                        let z = coefficients[r];
+                        let (re, im) = phase.conj_times(&z.re, &z.im);
+                        assert_eq!(
+                            (coefficients[p].re.to_bits(), coefficients[p].im.to_bits()),
+                            (re.to_bits(), im.to_bits())
+                        );
+                        pairs += 1;
+                    }
+                }
+                // Two points and two families, each family's pivot column
+                // (its other basis columns are exact multiples, formed from
+                // it after the reduction).
+                assert_eq!(pairs, 2 * 2);
+                for result in &results {
+                    assert!(result.failures.is_empty(), "{:?}", result.failures);
+                    for a in 0..3 {
+                        let (here, there) = (&result.amplitudes[a], &result.amplitudes[3 + a]);
+                        assert_ne!(here[0], c(0.0, 0.0));
+                        for (z, zb) in here.iter().zip(there) {
+                            assert_eq!(*zb, minus_eta * z.conj(), "{phase:?} basis {a}");
+                        }
+                        // The opposite convention differs.
+                        assert_ne!(there[0], -(minus_eta * here[0].conj()));
+                        // A counterterm of the physical ket phase cancelling
+                        // the bare amplitude of row h cancels row h̄'s.
+                        let ket = -here[0];
+                        let ket_partner = minus_eta * ket.conj();
+                        assert_eq!(here[0] + ket, c(0.0, 0.0));
+                        assert_eq!(there[0] + ket_partner, c(0.0, 0.0));
+                        assert_ne!(-(minus_eta * here[0].conj()) + ket_partner, c(0.0, 0.0));
+                        // Any other ket: both rows' totals keep the relation.
+                        let ket = c(0.375, -1.25) * here[0];
+                        let total = here[0] + ket;
+                        let total_partner = there[0] + minus_eta * ket.conj();
+                        assert_eq!(total_partner, minus_eta * total.conj());
+                    }
+                }
+            }
+            // Row 1 the dressing's own partner at η = -1: c0 = c1 = 1 + i,
+            // so N(1, a) = 3 c1² k_a = -conj(3 c0 c1 k_a).
+            let batch = induced_batch(c(1.0, 1.0), c(1.0, 1.0));
+            let mut backend = Partnered::default();
+            let halved = run_induced(
+                &batch,
+                &induced(PartnerPhase::NegOne),
+                &mut backend,
+                options(),
+            );
+            let executor = V2Executor::new(
+                Arc::new(dressed([[1, 2, 3], [4, -5, 6]])),
+                DEFAULT_LANES,
+                Some(1),
+            )
+            .unwrap();
+            let (full, _) = executor
+                .evaluate(&batch, &0.0, &mut Partnered::default(), options())
+                .unwrap();
+            for (halved, full) in halved.iter().zip(&full) {
+                assert!(full.failures.is_empty(), "{:?}", full.failures);
+                assert_eq!(halved.amplitudes, full.amplitudes);
+            }
+        }
+
+        /// Wave B §2.4 (partner-only non-finite value, acceptance failure
+        /// and double-double rescue): a reconstructed partner lane the
+        /// backend refuses on its own (its acceptance) reaches the ordinary
+        /// lane rescue alone, with its own exact coefficients (`phase ·
+        /// conj` of the representative's, materialized), while its
+        /// representative is served in binary64; the rescued amplitudes are
+        /// those of a run that refused nothing. A partner whose
+        /// reconstructed coefficients are non-finite (its representative's
+        /// numerator) fails its point as the representative's does.
+        #[test]
+        fn a_refused_partner_lane_is_rescued_alone_with_its_own_coefficients() {
+            let c = Complex::new;
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            let partners = induced(PartnerPhase::NegI);
+            let options = || V2Options {
+                raw_lanes: true,
+                rescue: RescueInputs::Exact,
+                ..V2Options::default()
+            };
+            let mut plain = Partnered::default();
+            let served = run_induced(&batch, &partners, &mut plain, options());
+            assert!(plain.rescues.is_empty());
+            let mut backend = Partnered {
+                refuse: true,
+                ..Partnered::default()
+            };
+            let rescued = run_induced(&batch, &partners, &mut backend, options());
+            // The representatives' binary64 coefficients, by (family, column).
+            let mut representative = BTreeMap::new();
+            for (keys, coefficients, partners) in &backend.groups {
+                for pair in partners {
+                    let key = keys[pair.representative as usize];
+                    representative.insert(
+                        (key.family, key.column),
+                        coefficients[pair.representative as usize],
+                    );
+                }
+            }
+            assert_eq!(backend.rescues.len(), 1);
+            let (carrier, lanes) = &backend.rescues[0];
+            assert_eq!(*carrier, RescueCarrier::DoubleDouble);
+            assert_eq!(lanes.len(), 2 * 2, "the partner pivot lanes only");
+            for (key, [re, im]) in lanes {
+                assert!(key.column >= 3, "{key:?}");
+                let z = representative[&(key.family, key.column - 3)];
+                let (x, y) = PartnerPhase::NegI.conj_times(&z.re, &z.im);
+                assert_eq!((cast(&0.0, re), cast(&0.0, im)), (x, y), "{key:?}");
+            }
+            for (point, (rescued, served)) in rescued.iter().zip(&served).enumerate() {
+                assert!(rescued.failures.is_empty(), "{:?}", rescued.failures);
+                assert_eq!(rescued.rescued.len(), 2, "point {point}");
+                assert!(rescued.rescued.iter().all(|(key, carrier)| {
+                    key.column >= 3 && *carrier == RescueCarrier::DoubleDouble
+                }));
+                assert_eq!(rescued.amplitudes, served.amplitudes, "point {point}");
+                assert_eq!(rescued.families, served.families, "point {point}");
+            }
+            // Without the rescue the refusal fails the point, partner alone.
+            let mut backend = Partnered {
+                refuse: true,
+                ..Partnered::default()
+            };
+            let failed = run_induced(
+                &batch,
+                &partners,
+                &mut backend,
+                V2Options {
+                    rescue: RescueInputs::Off,
+                    ..options()
+                },
+            );
+            for result in &failed {
+                assert!(!result.failures.is_empty());
+                assert!(
+                    result
+                        .failures
+                        .iter()
+                        .all(|f| f.contains("refused by its check"))
+                );
+            }
+            // A non-finite representative numerator: its reconstructed
+            // partner is non-finite as well, and the point fails before any
+            // reduction.
+            let infinite = induced_batch(c(f64::INFINITY, 0.25), c(-0.5, 2.0));
+            let mut backend = Partnered::default();
+            let failed = run_induced(&infinite, &partners, &mut backend, options());
+            for result in &failed {
+                assert!(
+                    result
+                        .failures
+                        .iter()
+                        .any(|f| f.contains("non-finite numerator")),
+                    "{:?}",
+                    result.failures
+                );
+            }
+        }
+
+        /// Wave B §2.4 (direct/check frame disagreement limited to the
+        /// omitted partner): a check that disagrees on the reconstructed
+        /// partner lanes alone leaves the representative columns' check
+        /// equal to their amplitudes and their budget zero; the partner
+        /// columns carry their own deviation (acceptance and budget are
+        /// per physical lane, never inferred from the representative).
+        #[test]
+        fn a_check_disagreeing_on_the_partner_stays_on_its_columns() {
+            let c = Complex::new;
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            let mut backend = Partnered {
+                skew: true,
+                ..Partnered::default()
+            };
+            let options = V2Options {
+                raw_lanes: true,
+                check: Some(ReductionCheck::default()),
+                ..V2Options::default()
+            };
+            let results = run_induced(
+                &batch,
+                &induced(PartnerPhase::PosOne),
+                &mut backend,
+                options,
+            );
+            for result in &results {
+                assert!(result.failures.is_empty(), "{:?}", result.failures);
+                let check = result.amplitude_check.as_ref().unwrap();
+                let budget = result.amplitude_budget.as_ref().unwrap();
+                for a in 0..3 {
+                    assert_eq!(check[a], result.amplitudes[a], "basis {a}");
+                    assert_eq!(budget[a][0], 0.0, "basis {a}");
+                    assert_ne!(check[3 + a][0], result.amplitudes[3 + a][0], "basis {a}");
+                    assert!(budget[3 + a][0] > 0.0, "basis {a}");
+                }
+                let lanes: BTreeMap<LaneKey, Complex<f64>> =
+                    result.families.iter().map(|(k, v)| (*k, v[0])).collect();
+                for (key, value) in result.check.as_ref().unwrap() {
+                    let factor = if key.column >= 3 {
+                        1.0 + 2f64.powi(-20)
+                    } else {
+                        1.0
+                    };
+                    assert_eq!(value[0], c(factor, 0.0) * lanes[key], "{key:?}");
+                }
+            }
+        }
     }
 }

@@ -3027,3 +3027,267 @@ mod contraction_tests {
         }
     }
 }
+
+/// `DressHalving` in TIRust (Wave B §2.3–§2.4): a reconstructed partner
+/// lane is served from its representative's paired contraction, while its
+/// check frame, acceptance and refusal remain its own.
+#[cfg(test)]
+mod partner_tests {
+    use super::{
+        PartnerPhase, SLOTS, TirOptions, TirReductionBackend, contract, contract_paired_row,
+    };
+    use crate::Complex;
+    use rusticol_core::loop_execution::v2::{
+        FamilyLanes, LaneKey, LaneOutcome, LanePartner, PAIRED_LANES, Poles,
+    };
+    use rusticol_core::loop_v2::retest::ReductionCheck;
+    use symbolica::domains::float::{Float, RealLike};
+
+    type C = Complex<f64>;
+
+    /// The integration tests' rotation-blind row: one kinematic point of a
+    /// box whose lanes the default acceptance partly refuses.
+    fn blind_row() -> FamilyLanes<f64> {
+        let data: serde_json::Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/tir_rotation_blind_row.json"
+        ))
+        .unwrap();
+        let number = |v: &serde_json::Value| v.as_str().unwrap().parse::<f64>().unwrap();
+        let pair = |v: &serde_json::Value| C::new(number(&v[0]), number(&v[1]));
+        let shifts: Vec<[f64; 4]> = data["shifts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| std::array::from_fn(|mu| number(&v[mu])))
+            .collect();
+        let n = shifts.len();
+        let masses: Vec<C> = data["masses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(pair)
+            .collect();
+        let mu2 = number(&data["mu2"]);
+        let exact = |x: f64| Float::with_val(256, x);
+        let mut s_matrix = Vec::with_capacity(n * n);
+        for i in 0..n {
+            for j in 0..n {
+                let d = |mu: usize| exact(shifts[i][mu]) - &exact(shifts[j][mu]);
+                let square = |mu: usize| d(mu) * &d(mu);
+                let x = square(0) - &square(1) - &square(2) - &square(3);
+                s_matrix.push(C::new(x.to_f64(), 0.));
+            }
+        }
+        let mut group = FamilyLanes {
+            family: 0,
+            propagators: n,
+            rank: data["rank"].as_u64().unwrap() as usize,
+            points: Vec::new(),
+            keys: Vec::new(),
+            shifts: Vec::new(),
+            masses: Vec::new(),
+            scales: Vec::new(),
+            s_matrix: Vec::new(),
+            coefficients: Vec::new(),
+            partners: Vec::new(),
+        };
+        for (column, lane) in data["lanes"].as_array().unwrap().iter().enumerate() {
+            group.points.push(0);
+            group.keys.push(LaneKey {
+                family: 0,
+                order: 0,
+                column,
+            });
+            for v in &shifts {
+                group.shifts.extend(v.iter().map(|&x| C::new(x, 0.)));
+            }
+            group.masses.extend(masses.iter().copied());
+            group.scales.push(C::new(mu2, 0.));
+            group.s_matrix.extend(s_matrix.iter().copied());
+            let coefficients = lane["coefficients"].as_array().unwrap();
+            group.coefficients.extend(coefficients.iter().map(pair));
+        }
+        group
+    }
+
+    /// Each lane `l` of `row` followed by its partner `phase · conj(c_l)`
+    /// (lanes `2l`, `2l + 1`, columns `l` and `l + lanes`), the pairs
+    /// declared when `declared`.
+    fn paired(row: &FamilyLanes<f64>, phase: PartnerPhase, declared: bool) -> FamilyLanes<f64> {
+        let lanes = row.keys.len();
+        let n = row.propagators;
+        let width = row.coefficients.len() / lanes;
+        let mut out = FamilyLanes {
+            family: row.family,
+            propagators: n,
+            rank: row.rank,
+            points: Vec::new(),
+            keys: Vec::new(),
+            shifts: Vec::new(),
+            masses: Vec::new(),
+            scales: Vec::new(),
+            s_matrix: Vec::new(),
+            coefficients: Vec::new(),
+            partners: Vec::new(),
+        };
+        for l in 0..lanes {
+            for partner in [false, true] {
+                out.points.push(row.points[l]);
+                let mut key = row.keys[l];
+                if partner {
+                    key.column += lanes;
+                }
+                out.keys.push(key);
+                out.shifts
+                    .extend_from_slice(&row.shifts[l * 4 * n..][..4 * n]);
+                out.masses.extend_from_slice(&row.masses[l * n..][..n]);
+                out.scales.push(row.scales[l]);
+                out.s_matrix
+                    .extend_from_slice(&row.s_matrix[l * n * n..][..n * n]);
+                for z in &row.coefficients[l * width..][..width] {
+                    out.coefficients.push(if partner {
+                        let (re, im) = phase.conj_times(&z.re, &z.im);
+                        C::new(re, im)
+                    } else {
+                        *z
+                    });
+                }
+            }
+            if declared {
+                out.partners.push(LanePartner {
+                    representative: 2 * l as u32,
+                    partner: 2 * l as u32 + 1,
+                    phase,
+                });
+            }
+        }
+        out
+    }
+
+    fn same(a: &LaneOutcome<f64>, b: &LaneOutcome<f64>) -> bool {
+        match (a, b) {
+            (Ok(a), Ok(b)) => a == b,
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Wave B §2.4 (partner acceptance failure; direct/check frame values
+    /// of the partner its own): on the
+    /// rotation-blind row, each lane paired with its conjugate partner (in
+    /// two phases, unchecked and in the reversed check frame), the declared
+    /// pairs are served by the paired contraction, and every lane's direct
+    /// value, refusal reason (its acceptance deviation of its own
+    /// coefficients) and check value are those of the same lanes reduced
+    /// without pairs; the acceptance refuses partner lanes of this row
+    /// with their own reasons. (Here a lane and its conjugate share their
+    /// verdict; a refusal of one partner alone and its double-double
+    /// rescue are the executor's test
+    /// `a_refused_partner_lane_is_rescued_alone_with_its_own_coefficients`.)
+    #[test]
+    fn a_partners_check_and_acceptance_are_its_own() {
+        let row = blind_row();
+        let lanes = row.keys.len();
+        let mut refused: Vec<usize> = Vec::new();
+        for phase in [PartnerPhase::PosOne, PartnerPhase::NegI] {
+            for check in [None, Some(ReductionCheck::REVERSED)] {
+                let run = |declared: bool| {
+                    let mut backend = TirReductionBackend::new(TirOptions::default());
+                    backend.begin();
+                    let group = paired(&row, phase, declared);
+                    let out = backend.reduce(&[group], Poles::All, check).unwrap();
+                    let statistics = backend.take_statistics();
+                    let count = statistics
+                        .counts
+                        .iter()
+                        .find(|(name, _)| *name == PAIRED_LANES)
+                        .map_or(0, |(_, value)| *value);
+                    (out, count)
+                };
+                let ((direct, again), served) = run(true);
+                let ((plain, plain_again), none) = run(false);
+                assert_eq!((served, none), (lanes as u64, 0), "{phase:?} {check:?}");
+                for l in 0..2 * lanes {
+                    assert!(
+                        same(&direct[0][l], &plain[0][l]),
+                        "{phase:?} {check:?} lane {l}"
+                    );
+                }
+                match (again, plain_again) {
+                    (Some(again), Some(plain_again)) => {
+                        for l in 0..2 * lanes {
+                            assert!(same(&again[0][l], &plain_again[0][l]), "check lane {l}");
+                        }
+                    }
+                    (None, None) => assert!(check.is_none()),
+                    _ => panic!("a check on one run only"),
+                }
+                if check.is_none() {
+                    for l in 0..lanes {
+                        if let Err(reason) = &direct[0][2 * l + 1] {
+                            assert!(reason.contains("refused by its check"), "{reason}");
+                            refused.push(2 * l + 1);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!refused.is_empty(), "no partner lane refused");
+    }
+
+    /// Wave B §2.4 (partner-only non-finite value): `c = 2^512 (1, i)`
+    /// with `M = 2^511 (1, i)` gives the representative `R = 2^1023 -
+    /// 2^1023 = 0` while its conjugate partner's `C = 2^1023 + 2^1023`
+    /// overflows. The paired row
+    /// serves the partner that non-finite value, its own contraction's
+    /// (so its own checks refuse it), and the representative its finite
+    /// one.
+    #[test]
+    fn a_partner_only_overflow_stays_on_the_partner() {
+        let (big, moment) = (2f64.powi(512), 2f64.powi(511));
+        let zero = C::new(0., 0.);
+        let moments = vec![
+            [C::new(moment, 0.), zero, zero, zero],
+            [C::new(0., moment), zero, zero, zero],
+        ];
+        for phase in [
+            PartnerPhase::PosOne,
+            PartnerPhase::NegOne,
+            PartnerPhase::PosI,
+        ] {
+            let c = [C::new(big, 0.), C::new(0., big)];
+            let mut coefficients = c.to_vec();
+            for z in c {
+                let (re, im) = phase.conj_times(&z.re, &z.im);
+                coefficients.push(C::new(re, im));
+            }
+            let pairs = [None, Some((0, phase))];
+            let values = contract_paired_row(&moments, &coefficients, 2, 2, SLOTS, &pairs);
+            assert_eq!(values[0][0], zero, "{phase:?}");
+            assert!(
+                values[0]
+                    .iter()
+                    .all(|z| z.re.is_finite() && z.im.is_finite())
+            );
+            let own = contract(&moments, &coefficients[2..], SLOTS);
+            let finite = |z: &C| (z.re.is_finite(), z.im.is_finite());
+            assert!(
+                !values[1][0].re.is_finite() || !values[1][0].im.is_finite(),
+                "{phase:?}"
+            );
+            assert_eq!(
+                values[1].iter().map(finite).collect::<Vec<_>>(),
+                own.iter().map(finite).collect::<Vec<_>>(),
+                "{phase:?}"
+            );
+            for (a, b) in values[1].iter().zip(&own) {
+                if a.re.is_finite() {
+                    assert_eq!(a.re, b.re);
+                }
+                if a.im.is_finite() {
+                    assert_eq!(a.im, b.im);
+                }
+            }
+        }
+    }
+}

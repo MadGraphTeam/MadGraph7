@@ -1609,6 +1609,139 @@ fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
     }
 }
 
+/// Wave B §1.5 (signed zeros, subnormals, NaNs; single and multiple
+/// points; one and several workers): with a NaN model value of point 1 the
+/// whole fill replays without the reconstruction (bitwise its fallback's
+/// fill), and a fill chunked per point replays point 1 alone, the other
+/// points keeping the reconstruction of the clean fill; a subnormal model
+/// value is finite and reconstructed by exact exchange and negation; the
+/// reconstructing fill is bitwise the same on one and on four workers.
+#[test]
+fn born_partner_fills_replay_nans_per_chunk_and_keep_subnormals_on_any_workers() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let components = program.components;
+    let pairs: Vec<(usize, usize, usize)> = (0..rows / 2)
+        .map(|h| (h, rows - 1 - h, (h + 1) % 4))
+        .collect();
+    let partners = std::sync::Arc::new(crate::loop_v2::parity::BornPartners::for_tests(
+        rows, &pairs,
+    ));
+    let whole = || keep_everything(&program, vec![true; rows], None, None);
+    let reconstructing = keep_everything(
+        &program,
+        partners.representatives().to_vec(),
+        Some(partners.clone()),
+        Some(Box::new(whole())),
+    );
+    // Three equal points; `model` replaces point 1's first model value.
+    let fill = |rows: Option<&TreeRows>, model: Option<f64>, chunk: usize| {
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let mut momenta = stored.incoming(&program);
+        for _ in 0..2 {
+            momenta.extend(stored.incoming(&program));
+        }
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let mut bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
+        if let Some(value) = model {
+            bound.trees.model[1][0] = value;
+        }
+        program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                None,
+                chunk,
+                rows,
+                &0.0,
+            )
+            .unwrap()
+    };
+    let point_bits =
+        |values: &[Vec<Complex<f64>>], point: usize| complex_bits(&values[point..=point]);
+    let clean = fill(Some(&reconstructing), None, 0);
+    // A NaN: the whole fill replays.
+    let replayed = fill(Some(&reconstructing), Some(f64::NAN), 0);
+    let fallback = fill(Some(&whole()), Some(f64::NAN), 0);
+    assert_eq!(
+        super::compact::tests::fill_bits(&replayed),
+        super::compact::tests::fill_bits(&fallback)
+    );
+    // (The test pairs are no physical partners: a reconstructed point
+    // differs from its full fill, so the equality above is a replay.)
+    assert_ne!(
+        point_bits(&clean.amplitudes, 0),
+        point_bits(&fallback.amplitudes, 0)
+    );
+    // Per point: point 1 replays alone.
+    let chunked = fill(Some(&reconstructing), Some(f64::NAN), 1);
+    for point in [0, 2] {
+        assert_eq!(
+            point_bits(&chunked.amplitudes, point),
+            point_bits(&clean.amplitudes, point),
+            "point {point}"
+        );
+    }
+    assert_eq!(
+        point_bits(&chunked.amplitudes, 1),
+        point_bits(&fallback.amplitudes, 1)
+    );
+    // A subnormal (and a negative zero): finite, reconstructed exactly.
+    for value in [f64::MIN_POSITIVE / 1024.0, -0.0] {
+        assert!(!value.is_normal());
+        let full = fill(None, Some(value), 0);
+        let rebuilt = fill(Some(&reconstructing), Some(value), 0);
+        for (point, (full, rebuilt)) in full.amplitudes.iter().zip(&rebuilt.amplitudes).enumerate()
+        {
+            for &(rep, partner, unit) in &pairs {
+                for c in 0..components {
+                    let z = &full[rep * components + c];
+                    let got = &rebuilt[rep * components + c];
+                    assert_eq!(
+                        (got.re.to_bits(), got.im.to_bits()),
+                        (z.re.to_bits(), z.im.to_bits())
+                    );
+                    let expected = match unit {
+                        0 => (z.re, -z.im),
+                        1 => (-z.re, z.im),
+                        2 => (z.im, z.re),
+                        _ => (-z.im, -z.re),
+                    };
+                    let got = &rebuilt[partner * components + c];
+                    assert_eq!(
+                        (got.re.to_bits(), got.im.to_bits()),
+                        (expected.0.to_bits(), expected.1.to_bits()),
+                        "{value:e} point {point} pair ({rep}, {partner}) component {c}"
+                    );
+                }
+            }
+        }
+    }
+    // One and four workers, whole and per point.
+    let on = |threads: usize, chunk: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| fill(Some(&reconstructing), None, chunk))
+    };
+    let one = super::compact::tests::fill_bits(&on(1, 0));
+    assert_eq!(one, super::compact::tests::fill_bits(&clean));
+    assert_eq!(one, super::compact::tests::fill_bits(&on(4, 0)));
+    assert_eq!(
+        complex_bits(&on(4, 1).amplitudes),
+        complex_bits(&clean.amplitudes)
+    );
+}
+
 #[test]
 fn a_skipped_closure_row_keeps_the_currents_a_read_block_row_needs() {
     use super::compact::tests::{selftest, stored};
