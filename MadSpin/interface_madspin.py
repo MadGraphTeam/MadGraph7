@@ -1446,13 +1446,20 @@ class MadSpinInterface(extended_cmd.Cmd):
         if "=" in decaybranch and self.options['spinmode'] in ['full', 'madspin_v1']:
             logger.warning("Note that coupling order restriction are not associated to specific Branching Ratio. The total cross-section might therefore use the wrong branching ratio.")
         if getattr(self, 'onia', None):
+            # a label of several hadrons ('define psis = Jpsi psi(2S)', 'decay
+            # psis > mu+ mu-'): the same decay for each
+            lines = self.onia.split_parent_label(decaybranch)
+            if len(lines) > 1:
+                for line in lines:
+                    self.do_decay(line)
+                return
             # a radiative transition between bound states ('decay chic1 > Jpsi
             # a, Jpsi > mu+ mu-'): an E1 or M1 chain of onia_radiative, kept
             # out of the generator, which has no such decay
             radiative = self.onia.parse_radiative(self, decaybranch)
             if radiative:
-                name, text = radiative
-                self.list_branches.setdefault(name, []).append(text)
+                name, texts = radiative
+                self.list_branches.setdefault(name, []).extend(texts)
                 return
             # a bound state: 'decay Jpsi > mu+ mu-' or 'decay Jpsi(1|3S11) >
             # mu+ mu-' is the decay of the colour-singlet Fock state of the
@@ -3394,7 +3401,10 @@ class MadSpinInterface(extended_cmd.Cmd):
         # bound states: the decays (their partial widths, measured with the
         # onia card of the events) also depend on the LDMEs and masses of
         # the onia card, which the stamp records as blocks onia_<name>
-        onia_text = dict.get(self.banner, 'mgoniacard')
+        # (the card of the production: not the entries MadSpin added for the
+        # decayed events, OniaRegistry.set_banner_card)
+        onia_text = self.banner.__dict__.get('onia_card_production') or \
+            dict.get(self.banner, 'mgoniacard')
         if onia_text:
             current = self._stamp_with_onia_card(current, onia_text)
         if reusing and os.path.exists(stamp):
@@ -12293,6 +12303,21 @@ class MadSpinInterface(extended_cmd.Cmd):
         self._set_f2py_bwcutoff(mymod, prod_or_decay)
 
 
+    def _with_pwave_libraries(self, module, sp_path, menum):
+        """module, or with the libraries of the same side for other numbers of
+        P-wave bound states (decay.output_fortran_by_pwave: trees <tree>_pw<n>,
+        MENUM 10 x menum + n) the onia_madspin.PwaveLibraries that answers for
+        all of them."""
+        tree = os.path.dirname(sp_path)
+        groups = onia_madspin.pwave_trees(tree)
+        if not groups:
+            return module
+        parts = [(sp_path, module)]
+        for n, other in groups:
+            sp = pjoin(other, 'SubProcesses')
+            parts.append((sp, self._load_f2py_matrix_module(sp, menum=10 * menum + n)))
+        return onia_madspin.PwaveLibraries(parts)
+
     def create_f2py_module(self, sp_path, prod_or_decay, all_prefix, all_pdg, all_procid):
         """ Load the density-matrix f2py extensions and build the pdg -> prefix
             map, once. Both the matrix-element evaluation and get_density / get_pdir
@@ -12327,6 +12352,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             # their f2py modules / dependent libraries don't clash in-process
             # (see decay_all_events_onshell.compile).
             mymod = self._load_f2py_matrix_module(sp_path, menum=menum)
+            mymod = self._with_pwave_libraries(mymod, sp_path, menum)
         self.f2py_module[i] = mymod
 
         all_prefix[i] = self.f2py_module[i].get_prefix()
@@ -12356,6 +12382,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         sp_path_unc = pjoin(self.path_me, self.ms_me_subdir + '_unc', 'SubProcesses')
         if getattr(self, 'onia', None) and os.path.isdir(sp_path_unc):
             mod = self._load_f2py_matrix_module(sp_path_unc, menum=3)
+            mod = self._with_pwave_libraries(mod, sp_path_unc, 3)
             with misc.chdir(sp_path_unc):
                 mod.initialise(self.me_param_card(self.ms_me_subdir + '_unc'))
                 self.onia.set_reshuffling(self.banner, mod)

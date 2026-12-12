@@ -1003,3 +1003,45 @@ class TestFockStateInBrackets(unittest.TestCase):
         self.assertEqual(process_type('g g > etac(1|1S01) [virt=QCD]'), ('NLO', 'virt', ['QCD']))
         self.assertEqual(process_type('g g > etac(1|1S01) [LOonly]'), ('NLO', 'LOonly', ['QCD']))
         self.assertEqual(process_type('g g > etac(1|1S01)'), ('tree', None, []))
+
+
+class TestBoundStateDefine(unittest.TestCase):
+    """'define' with bound states: a label of Fock states, as the hadron
+    labels Jpsi and chic1 are, which the process lines expand ('define psis
+    = Jpsi(1|3S11) psi(2|3S11)'); it was refused as 'No particle jpsi(1 in
+    model'. A multiparticle holds particles, a label Fock states: mixing them
+    is an error that says so."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cmd = MGCmd.MasterCmd()
+        cls.cmd.no_notification()
+        cls.cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cls.cmd.exec_cmd('import model sm_onia-c_mass')
+
+    def test_label_of_fock_states(self):
+        import madgraph
+        cmd = self.cmd
+        cmd.exec_cmd('define psis = Jpsi(1|3S11) psi(2|3S11)')
+        self.assertEqual(cmd._boundstates['psis'], ['Jpsi(1|3S11)', 'psi(2|3S11)'])
+        self.assertNotIn('psis', cmd._multiparticles)
+        cmd.exec_cmd('generate p p > psis QCD=0 / z h')
+        onia = sorted(set(leg['onium']['name'] for amp in cmd._curr_amps
+                          for leg in amp['process']['legs'] if leg.get('onium')))
+        self.assertEqual(onia, ['Jpsi(1|3S11)', 'psi(2|3S11)'])
+        # hadron labels, ignoring case, and '/' to remove Fock states
+        cmd.exec_cmd('define cc = JPSI chic1 / Jpsi(1|3PJ8)')
+        self.assertEqual(cmd._boundstates['cc'],
+                         [s for s in cmd._boundstates['Jpsi'] if '3P' not in s] +
+                         cmd._boundstates['chic1'])
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.exec_cmd('define bad = Jpsi mu+')
+        self.assertIn('mu+ is no bound state', str(error.exception))
+        self.assertNotIn('bad', cmd._boundstates)
+        # the same label as a multiparticle is no longer a bound-state label
+        cmd.exec_cmd('define psis = mu+ mu-')
+        self.assertNotIn('psis', cmd._boundstates)
+        self.assertIn('psis', cmd._multiparticles)
+        # ordinary multiparticles are unchanged
+        cmd.exec_cmd('define ll = e+ mu+')
+        self.assertEqual(sorted(cmd._multiparticles['ll']), [-13, -11])

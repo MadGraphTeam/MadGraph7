@@ -4679,6 +4679,10 @@ This implies that with decay chains:
         if not self._curr_model:
             self.do_import('model sm')
             self.history.append('define %s' % line)
+        # bound states: a label of Fock states, as Jpsi is (before the line is
+        # lowercased and split at '|', which Fock-state names contain)
+        if self.define_boundstate_label(line, log):
+            return
         if not self._curr_model['case_sensitive']:
             # Particle names lowercase
             line = line.lower()
@@ -4706,9 +4710,80 @@ This implies that with decay chains:
 
         self.optimize_order(pdg_list)
         self._multiparticles[label] = pdg_list
+        if label in self._boundstates and label in getattr(self, '_user_boundstates', {}):
+            # a label is one or the other
+            del self._boundstates[label]
+            del self._user_boundstates[label]
         if log:
             logger.info("Defined multiparticle %s" % \
                                              self.multiparticle_string(label))
+
+    def define_boundstate_label(self, line, log=True):
+        """'define psis = Jpsi psi(2S)' or 'define X = Jpsi(1|3S11)
+        Jpsi(1|3S18)': a bound-state label (as the hadron labels Jpsi, chic1
+        are), whose Fock states the process lines expand; the members are
+        bound-state labels or Fock states, matched ignoring case, and '/'
+        removes some ('define X = Jpsi / Jpsi(1|3PJ8)'). False when no member
+        is a bound state (an ordinary multiparticle); an error when bound
+        states and particles are mixed, since a multiparticle holds particles
+        of the model and a label Fock states."""
+        if not getattr(self, '_fockstates', None):
+            return False
+        tokens = line.split()
+        if not tokens:
+            return False
+        label, members = tokens[0], [t for t in tokens[1:] if t != '=']
+        if '=' in label:
+            label, first = label.split('=', 1)
+            members = ([first] if first else []) + members
+        removed = []
+        if '/' in members:
+            k = members.index('/')
+            members, removed = members[:k], members[k + 1:]
+        labels = dict((k.lower(), k) for k in self._boundstates)
+        names = dict((f.get('name').lower(), f.get('name')) for f in self._fockstates)
+
+        def focks(token):
+            key = token.lower()
+            if key in labels:
+                return list(self._boundstates[labels[key]])
+            if key in names:
+                return [names[key]]
+            return None
+
+        resolved = [(t, focks(t)) for t in members]
+        if not any(f is not None for _, f in resolved):
+            return False
+        others = [t for t, f in resolved if f is None]
+        if others:
+            raise self.InvalidCmd(
+                "define %s: %s %s no bound state, while %s %s. A multiparticle holds particles of "
+                "the model and a bound-state label Fock states: define them apart."
+                % (label, ', '.join(others), 'is' if len(others) == 1 else 'are',
+                   ', '.join(t for t, f in resolved if f is not None),
+                   'is one' if len(members) - len(others) == 1 else 'are'))
+        if self._curr_model['particles'].find_name(label) or label.lower() in names:
+            raise self.InvalidCmd("define %s: %s is a particle or a Fock state of this model, "
+                                  "not a new label" % (label, label))
+        drop = set()
+        for t in removed:
+            f = focks(t)
+            if f is None:
+                raise self.InvalidCmd("define %s: %s, after '/', is no bound state" % (label, t))
+            drop.update(f)
+        states = []
+        for _, f in resolved:
+            states += [s for s in f if s not in states and s not in drop]
+        if not states:
+            raise self.InvalidCmd("define %s: no Fock state is left" % label)
+        self._multiparticles.pop(label, None)
+        self._boundstates[label] = states
+        if not hasattr(self, '_user_boundstates'):
+            self._user_boundstates = {}
+        self._user_boundstates[label] = states
+        if log:
+            logger.info("Defined bound-state label %s" % self.boundstate_string(label))
+        return True
 
     # Display
     def do_display(self, line, output=sys.stdout):

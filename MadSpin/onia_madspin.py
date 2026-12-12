@@ -31,6 +31,7 @@ state of the hadron, at the onium_mass of the production run.
 """
 from __future__ import absolute_import
 import copy
+import itertools
 import re
 
 import madgraph.core.base_objects as base_objects
@@ -174,6 +175,7 @@ class OniaRegistry(object):
     """The Fock states of the generator, by name, alias and pdg code."""
 
     def __init__(self, mg5cmd):
+        self.mg5cmd = mg5cmd
         self.fockstates = list(getattr(mg5cmd, '_fockstates', []) or [])
         self.labels = dict(getattr(mg5cmd, '_boundstates', {}) or {})
         self.by_name = {}
@@ -239,10 +241,19 @@ class OniaRegistry(object):
                 return g
         return None
 
+    def sync_labels(self):
+        """The labels of the generator defined since (the define lines of the
+        production, which MadSpin replays after it made this registry)."""
+        for label, states in (getattr(self.mg5cmd, '_boundstates', {}) or {}).items():
+            if label not in self.labels:
+                self.labels[label] = list(states)
+                self.labels_lower.setdefault(label.lower(), label)
+
     def fock_of_name(self, name):
         """A Fock state from a decay-line name: a Fock-state name or alias, or
         a hadron label of the generator ('Jpsi': its colour-singlet state),
         matched exactly, else ignoring case ('jpsi', 'JPSI(1|3S11)')."""
+        self.sync_labels()
         if name in self.by_name:
             return self.by_name[name]
         if name in self.by_alias:
@@ -258,6 +269,122 @@ class OniaRegistry(object):
             if singlets:
                 return singlets[0]
         return None
+
+    # ------------------------------------------------------------ messages --
+    def display(self, text):
+        """A decay line as the user writes it, for messages: the aliases of
+        the bound states ('Jpsi_1_3S11') back to their names ('Jpsi(1|3S11)'),
+        spaces normalised."""
+        text = ' '.join(str(text).split()).replace(' ,', ',')
+        return re.sub(r'[^\s,]+', lambda m: self.by_alias[m.group(0)].get('name')
+                      if m.group(0) in self.by_alias else m.group(0), text)
+
+    @staticmethod
+    def chain_kind(chain):
+        """The steps of a chain in words: 'E1', 'M1' (photon), or for the soft
+        gluon of a colour octet 'soft gluon, chromo-E1', '... chromo-M1', or
+        '... L and S kept'."""
+        import MadSpin.onia_radiative as onia_radiative
+        words = []
+        for step in chain.steps():
+            if step.boson == onia_radiative.GLUON:
+                words.append('soft gluon, %s' % {'E1': 'chromo-E1', 'M1': 'chromo-M1',
+                                                 'kept': 'L and S kept'}.get(step.kind, step.kind))
+            else:
+                words.append(step.kind)
+        return ' then '.join(words)
+
+    # ---------------------------------------------- multiparticle products --
+    @staticmethod
+    def multiparticles(ms):
+        """{label: [pdg]} of the multiparticles of MadSpin (its define lines,
+        and those of the production)."""
+        out = {}
+        for key, pdgs in (getattr(ms.mg5cmd, '_multiparticles', {}) or {}).items():
+            flat = []
+            for pdg in pdgs:
+                flat.extend(pdg if isinstance(pdg, (list, tuple)) else [pdg])
+            out[key] = [int(p) for p in flat]
+        return out
+
+    def final_states(self, ms, names):
+        """The final states of the products of a decay line, whose names are
+        particles of the model or multiparticles: one list of pdg codes per
+        final state (each multiset once, in the order of the line). None if a
+        name is neither."""
+        name2pdg = ms._bookkeeping_model().get('name2pdg')
+        multi = self.multiparticles(ms)
+        lower = dict((k.lower(), k) for k in multi)
+        choices = []
+        for name in names:
+            pdg = model_pdg(name2pdg, name)
+            if pdg is not None:
+                choices.append([pdg])
+                continue
+            key = name if name in multi else lower.get(name.lower())
+            if key is None:
+                return None
+            choices.append(list(dict.fromkeys(multi[key])))
+        out, seen = [], set()
+        for combo in itertools.product(*choices):
+            key = tuple(sorted(combo))
+            if key not in seen:
+                seen.add(key)
+                out.append(list(combo))
+        return out
+
+    @staticmethod
+    def particle_name(ms, pdg):
+        """The name of the particle pdg (an antiparticle for pdg < 0) in
+        MadSpin's bookkeeping model."""
+        part = ms._bookkeeping_model().get_particle(pdg)
+        return part.get_name() if part is not None else str(pdg)
+
+    def expand_line(self, ms, line):
+        """A decay line with multiparticles among its products, as the lines
+        of its final states: every multiparticle token of every step is
+        replaced by its particles, each multiset of a step once. [line] when
+        it has no multiparticle (a bound state, a particle or a syntax token
+        is kept as it is)."""
+        name2pdg = ms._bookkeeping_model().get('name2pdg')
+        multi = self.multiparticles(ms)
+        lower = dict((k.lower(), k) for k in multi)
+        steps = []
+        expanded = False
+        for part in line.split(','):
+            if '>' not in part:
+                steps.append([part.strip()])
+                continue
+            lhs, rhs = part.split('>', 1)
+            tokens = rhs.split()
+            if not any((t in multi or t.lower() in lower) and model_pdg(name2pdg, t) is None
+                       and self.fock_of_name(t) is None for t in tokens):
+                steps.append([part.strip()])
+                continue
+            products = [t for t in tokens if model_pdg(name2pdg, t) is not None
+                        or t in multi or t.lower() in lower or self.fock_of_name(t) is not None]
+            if len(products) != len(tokens):
+                # coupling orders, '/', '$': kept on a line of its own
+                steps.append([part.strip()])
+                continue
+            choices = []
+            for t in tokens:
+                key = t if t in multi else lower.get(t.lower())
+                if key is not None and model_pdg(name2pdg, t) is None and self.fock_of_name(t) is None:
+                    choices.append([self.particle_name(ms, p) for p in dict.fromkeys(multi[key])])
+                else:
+                    choices.append([t])
+            texts, seen = [], set()
+            for combo in itertools.product(*choices):
+                key = tuple(sorted(combo))
+                if key not in seen:
+                    seen.add(key)
+                    texts.append('%s > %s' % (lhs.strip(), ' '.join(combo)))
+            steps.append(texts)
+            expanded = True
+        if not expanded:
+            return [line]
+        return [', '.join(combo) for combo in itertools.product(*steps)]
 
     def octets_of(self, singlet):
         """The colour-octet Fock states of the hadron of a colour singlet."""
@@ -446,9 +573,47 @@ class OniaRegistry(object):
         return '%s > %s' % (alias(singlet.get('name')), rest.strip())
 
     def register_aliases(self, mg5cmd):
-        """Make every alias a bound-state label of the generator."""
+        """Make every alias a bound-state label of the generator, and keep the
+        labels of define lines ('define psis = Jpsi psi(2S)') over the model
+        imports of MadSpin."""
         for f in self.fockstates:
             mg5cmd._boundstates.setdefault(alias(f.get('name')), [f.get('name')])
+        known = set(f.get('name') for f in self.fockstates)
+        for label, states in (getattr(mg5cmd, '_user_boundstates', {}) or {}).items():
+            if all(s in known for s in states):
+                mg5cmd._boundstates[label] = list(states)
+                self.labels[label] = list(states)
+                self.labels_lower.setdefault(label.lower(), label)
+
+    def singlets_of_name(self, name):
+        """The colour-singlet Fock states a decay-line name stands for: that
+        of a Fock state or hadron, or for a label of several hadrons ('define
+        psis = Jpsi psi(2S)') that of each, in order. [] if it is no bound
+        state."""
+        self.sync_labels()
+        label = name if name in self.labels else self.labels_lower.get(name.lower())
+        if name in self.by_name or name in self.by_alias or label is None:
+            fock = self.fock_of_name(name)
+            return [self.singlet_of(fock)] if fock is not None and self.singlet_of(fock) else []
+        out = []
+        for state in self.labels[label]:
+            fock = self.by_name.get(state)
+            singlet = self.singlet_of(fock) if fock is not None else None
+            if singlet is not None and singlet not in out:
+                out.append(singlet)
+        return out
+
+    def split_parent_label(self, line):
+        """A decay line whose parent is a label of several hadrons, as one
+        line per hadron (the parent under the alias of its colour singlet);
+        [line] otherwise."""
+        parent, sep, rest = line.strip().partition('>')
+        if not sep:
+            return [line]
+        singlets = self.singlets_of_name(parent.strip())
+        if len(singlets) < 2:
+            return [line]
+        return ['%s > %s' % (alias(s.get('name')), rest.strip()) for s in singlets]
 
     # ---------------------------------------------------- the model copy --
     def pseudo_particle(self, fock):
@@ -607,25 +772,38 @@ class OniaRegistry(object):
         uncoupled = self.needs_uncoupled(octet)
         name2pdg = ms._bookkeeping_model().get('name2pdg')
         texts = []
-        for branch in ms.list_branches.get(alias(singlet.get('name')), []):
-            if branch in self.radiative:
-                sub = self.radiative[branch]
-            else:
-                process = ms._split_group_tag(branch)[0] if hasattr(ms, '_split_group_tag') else branch
-                rhs = process.split('>', 1)[1]
-                names = rhs.split()
-                bad = [n for n in names if model_pdg(name2pdg, n) is None]
-                if bad or ',' in rhs:
-                    raise ms.InvalidCmd(
-                        "MadSpin: %s is produced as a colour octet, which decays through its hadron "
-                        "and a soft gluon; the decay of the hadron then takes particles of the model "
-                        "only, one final state per decay line (not '%s')" % (singlet.get('name'), branch))
-                sub = onia_radiative.Terminal(singlet, process.strip(),
-                                              [model_pdg(name2pdg, n) for n in names])
-            text = '%s > %s g, %s' % (alias(octet.get('name')), alias(singlet.get('name')), branch)
+
+        def add(text, sub):
             self.radiative[text] = onia_radiative.Chain(octet, singlet, kind, sub, text,
                                                         boson=onia_radiative.GLUON, uncoupled=uncoupled)
             texts.append(text)
+
+        head = '%s > %s g' % (alias(octet.get('name')), alias(singlet.get('name')))
+        for branch in ms.list_branches.get(alias(singlet.get('name')), []):
+            if branch in self.radiative:
+                add('%s, %s' % (head, branch.strip()), self.radiative[branch])
+                continue
+            process, tag = ms._split_group_tag(branch) if hasattr(ms, '_split_group_tag') else (branch, None)
+            lhs, rhs = process.split('>', 1)
+            names = rhs.split()
+            finals = None if ',' in rhs else self.final_states(ms, names)
+            if not finals:
+                raise ms.InvalidCmd(
+                    "MadSpin: the colour octets of %s (%s here) turn into it by emitting a soft gluon, "
+                    "then decay as it does; each of its decay lines then needs one final state of "
+                    "particles of the model or multiparticles of them, without decays of its products "
+                    "(not '%s')" % (singlet.get('name'), octet.get('name'), self.display(branch)))
+            if len(finals) == 1 and all(model_pdg(name2pdg, n) is not None for n in names):
+                # the line as it is (the decay events of the singlet carry it)
+                add('%s, %s' % (head, branch.strip()),
+                    onia_radiative.Terminal(singlet, process.strip(), finals[0]))
+                continue
+            # a multiparticle: one chain per final state (those without
+            # diagrams or LO width are dropped once the library is built)
+            for ids in finals:
+                proc = '%s > %s' % (lhs.strip(), ' '.join(self.particle_name(ms, i) for i in ids))
+                add('%s, %s%s' % (head, proc, ' @%s' % tag if tag else ''),
+                    onia_radiative.Terminal(singlet, proc, ids, optional=True))
         ms.list_branches[alias(octet.get('name'))] = texts
 
     @staticmethod
@@ -680,25 +858,36 @@ class OniaRegistry(object):
     def parse_radiative(self, ms, line):
         """A decay line whose first step is a radiative transition between
         bound states ('chic1 > Jpsi a, Jpsi > mu+ mu-', onia_radiative): its
-        Chain is stored and the text MadSpin keeps for it returned (the parent
-        under the alias of its colour singlet); None for any other line."""
+        Chains are stored and (the parent under the alias of its colour
+        singlet, [the texts MadSpin keeps for them]) returned: one text, or
+        one per final state when the decay that ends the chain has
+        multiparticles ('Jpsi > l+ l-'); None for any other line."""
         import MadSpin.onia_radiative as onia_radiative
+        name2pdg = ms._bookkeeping_model().get('name2pdg')
+        lines = self.expand_line(ms, line)
         try:
-            chain = onia_radiative.parse_chain(self, line, ms._bookkeeping_model().get('name2pdg'))
+            chains = [onia_radiative.parse_chain(self, lines[0], name2pdg)]
+            if chains[0] is None:
+                return None
+            chains += [onia_radiative.parse_chain(self, other, name2pdg) for other in lines[1:]]
         except ValueError as error:
-            raise ms.InvalidCmd(str(error))
-        if chain is None:
-            return None
-        parts = []
-        c = chain
-        while isinstance(c, onia_radiative.Chain):
-            parts.append('%s > %s a' % (alias(c.parent.get('name')), alias(c.daughter.get('name'))))
-            c = c.sub
-        if isinstance(c, onia_radiative.Terminal):
-            parts.append(c.process)
-        text = ', '.join(parts)
-        self.radiative[text] = chain
-        return alias(chain.parent.get('name')), text
+            raise ms.InvalidCmd(self.display(str(error)))
+        texts = []
+        for chain in chains:
+            if len(chains) > 1 and isinstance(chain.terminal(), onia_radiative.Terminal):
+                # a final state of a multiparticle (dropped without diagrams)
+                chain.terminal().optional = True
+            parts = []
+            c = chain
+            while isinstance(c, onia_radiative.Chain):
+                parts.append('%s > %s a' % (alias(c.parent.get('name')), alias(c.daughter.get('name'))))
+                c = c.sub
+            if isinstance(c, onia_radiative.Terminal):
+                parts.append(c.process)
+            text = ', '.join(parts)
+            self.radiative[text] = chain
+            texts.append(text)
+        return alias(chains[0].parent.get('name')), texts
 
     def radiative_branches(self, ms, pdg):
         """[(index, text, Chain)] of the decay lines of the bound state pdg
@@ -733,6 +922,76 @@ class OniaRegistry(object):
                 part = model.get_particle(q)
                 return q if part is None or part.get('self_antipart') else -q
         return chain.with_parent_pdg(pdg, conj)
+
+    def drop_chains(self, ms, texts, reason, logger):
+        """Remove the chains texts (final states of multiparticles) from the
+        decay lines; an error if a bound state is left without any."""
+        if not texts:
+            return
+        texts = set(texts)
+        finals = sorted(set(self.display(self.radiative[t].terminal().process) for t in texts
+                            if t in self.radiative and self.radiative[t].terminal() is not None))
+        shown = ', '.join(finals[:8]) + (', ...' if len(finals) > 8 else '')
+        logger.info('MadSpin: final states of multiparticles with %s, dropped from the decays of '
+                    'colour octets and radiative chains: %s' % (reason, shown))
+        for text in texts:
+            self.radiative.pop(text, None)
+        for name, branches in list(ms.list_branches.items()):
+            kept = [b for b in branches if b not in texts]
+            if branches and not kept:
+                fock = self.by_alias.get(name)
+                raise ms.InvalidCmd(
+                    "MadSpin: no decay of %s is left: every final state of its decay lines has %s"
+                    % (fock.get('name') if fock else name, reason))
+            ms.list_branches[name] = kept
+
+    def complete_onia_card(self, ms, masses):
+        """The onia card of the banner, which the decayed events carry, with
+        the masses and widths MadSpin used for the bound states of its chains
+        that the production card lacks (the daughters of radiative
+        transitions, the hadrons of decayed colour octets): Block onium_mass
+        entries and DECAY blocks, appended."""
+        text = dict.get(ms.banner, 'mgoniacard', '') or ''
+        if not text:
+            return
+        have_mass = self.onia_masses(text)
+        states = {}
+        for chain in self.radiative.values():
+            for step in chain.steps():
+                for f in (step.parent, step.daughter):
+                    states[abs(f.get('pdg_code'))] = f
+            term = chain.terminal()
+            if term is not None and hasattr(term, 'fock'):
+                states[abs(term.fock.get('pdg_code'))] = term.fock
+        rows = []
+        for pdg in sorted(states):
+            if pdg not in have_mass and pdg in masses:
+                rows.append('   %d  %r   # mass for %s' % (pdg, float(masses[pdg]), states[pdg].get('name')))
+        decays = []
+        decay_block = ms.banner.param_card['decay']
+        for pdg in sorted(states):
+            if states[pdg].get('color') != 1:
+                continue
+            try:
+                width = decay_block.get((pdg,)).value
+            except Exception:
+                continue
+            decays.append('DECAY %d %r   # %s' % (pdg, float(width), states[pdg].get('name')))
+        defaults = (['Block onium_mass'] + rows if rows else []) + decays
+        if defaults:
+            merged = self.merge_onia_cards(text, '\n'.join(defaults) + '\n',
+                                           note='added by MadSpin: used by its decays')
+            if merged != text:
+                self.set_banner_card(ms.banner, merged)
+
+    @staticmethod
+    def set_banner_card(banner, text):
+        """The onia card of the banner (of the decayed events) set to text;
+        the production's own card is kept as banner.onia_card_production,
+        which the parameter stamp of a reused MadSpin directory compares."""
+        if 'onia_card_production' not in banner.__dict__:
+            banner.__dict__['onia_card_production'] = dict.get(banner, 'mgoniacard')
+        banner['mgoniacard'] = text
 
     def check_radiative(self, ms, decaying):
         """The checks and the density library of the radiative chains, at
@@ -803,14 +1062,24 @@ class OniaRegistry(object):
                 "MadSpin: the radiative decay lines '%s' and '%s' have the same final state and "
                 "intermediate states of the same mass: their decays cannot be told apart. Give the "
                 "bound states their physical masses (Block onium_mass of the onia card, or MASS "
-                "lines of the param_card)." % (a.text, b.text))
+                "lines of the param_card)." % (self.display(a.text), self.display(b.text)))
         terminals = [c.terminal() for c in self.radiative.values()
                      if isinstance(c.terminal(), onia_radiative.Terminal)]
+        # a directory of its own per MadSpin run of this process (as
+        # madspin_me): the loader would answer a rebuilt library at the same
+        # path with the one of the previous run (several runs of one madevent
+        # session, each with its MadSpin)
+        run_id = getattr(ms, '_ms_run_id', 1)
         path = os.path.join(os.path.realpath(ms.options['ms_dir'] or ms.options['curr_dir']),
-                            'madspin_radiative')
-        library = onia_radiative.build_library(
+                            'madspin_radiative' if run_id == 1 else 'madspin_radiative_%d' % run_id)
+        library, failed = onia_radiative.build_library(
             ms.mg5cmd, terminals, path, ms.banner['slha'], masses,
             nb_core=ms.mg5cmd.options.get('nb_core') or 1, banner=ms.banner)
+        if failed:
+            self.drop_chains(ms, [text for text, chain in self.radiative.items()
+                                  if isinstance(chain.terminal(), onia_radiative.Terminal)
+                                  and chain.terminal().process in failed],
+                             'no diagrams or no phase space', logger)
         self.radiative_evaluator = onia_radiative.Evaluator(library, masses)
         self.radiative_masses = masses
         # the ordinary decay that ends the chain of a colour octet: without a
@@ -834,18 +1103,31 @@ class OniaRegistry(object):
             width = onia_radiative.lo_width(term, library, M, dict(list(masses.items()) + list(products.items())),
                                             self.alpha_s(ms.banner.param_card, M))
             self.radiative_lo_widths[term.process] = width
-            logger.info('MadSpin: %s, no BR line: its LO partial width, %.4g GeV' % (term.process, width))
+            if width <= 0 and term.optional:
+                continue
+            logger.info('MadSpin: %s, no BR line: its LO partial width, %.4g GeV'
+                        % (self.display(term.process), width))
+        # a final state of a multiparticle that vanishes at LO (u u~ from a
+        # pseudoscalar, with massless quarks): no events to draw from it
+        zero = [text for text, chain in self.radiative.items()
+                if onia_radiative.direct_octet(chain) and chain.terminal().optional
+                and self.radiative_lo_widths.get(chain.terminal().process, 1) <= 0
+                and onia_radiative.table_entry(decay_block, chain.terminal().fock.get('pdg_code'),
+                                               chain.terminal().products) is None]
+        if zero:
+            self.drop_chains(ms, zero, 'a vanishing LO width', logger)
         for text, chain in self.radiative.items():
             used = []
             onia_radiative.branching_ratio(chain, decay_block, self.default_decays, used,
                                            self.radiative_lo_widths)
             for what, value in used:
                 logger.info('MadSpin: no BR line for %s in the onia card: %g, the PDG 2026 value'
-                            % (what, value))
-            logger.info('MadSpin: %s, a chain (%s), branching ratio %.4g', text,
-                        ' then '.join(s.kind for s in chain.steps()),
+                            % (self.display(what), value))
+            logger.info('MadSpin: %s: a chain (%s), branching ratio %.4g', self.display(text),
+                        self.chain_kind(chain),
                         onia_radiative.branching_ratio(chain, decay_block, self.default_decays,
                                                        lo_widths=self.radiative_lo_widths))
+        self.complete_onia_card(ms, masses)
 
     def radiative_events(self, ms, pdg, nb_event, cumul, output_width, run_name, restrict_file):
         """MadSpin's generate_events for a bound state decaying by radiative
@@ -1156,24 +1438,32 @@ class OniaRegistry(object):
         production run. The entries the production card lacks (e.g. the
         colour singlet that decays when only octets were produced, or a card
         written before Block ldme_decay was always there) are those of the
-        card of that directory's own output, its defaults."""
+        card of that directory's own output, its defaults.
+        The entries it adds are also added to the onia card of the banner,
+        which the decayed events carry: a state that only MadSpin brings into
+        the events (the colour singlet of a decayed octet, the onium of a
+        decay) is then described there with the inputs its decay used."""
         import os
         text = dict.get(banner, 'mgoniacard') if banner is not None else None
         if text and os.path.isdir(cards_dir):
             for name in ('onia_card_default.dat', 'onia_card.dat'):
                 path = os.path.join(cards_dir, name)
                 if os.path.exists(path):
-                    text = OniaRegistry.merge_onia_cards(text, open(path).read())
+                    merged = OniaRegistry.merge_onia_cards(
+                        text, open(path).read(), note='added by MadSpin: default of its decay output')
+                    if merged != text:
+                        OniaRegistry.set_banner_card(banner, merged)
+                    text = merged
                     break
             with open(os.path.join(cards_dir, 'onia_card.dat'), 'w') as fsock:
                 fsock.write(text)
 
     @staticmethod
-    def merge_onia_cards(text, defaults_text):
+    def merge_onia_cards(text, defaults_text, note='default of the decay output'):
         """The onia card text with the entries of defaults_text that it does
         not have appended (block entries, whole blocks, DECAY blocks with their
-        BR lines). The text itself is kept as it is, so that no value of the
-        production is rewritten or rounded."""
+        BR lines), commented with note. The text itself is kept as it is, so
+        that no value of the production is rewritten or rounded."""
         import madgraph.models.check_param_card as check_param_card
         try:
             text = check_param_card.keep_last_decays(text)[0]
@@ -1189,9 +1479,9 @@ class OniaRegistry(object):
             missing = [p for p in block if not card.has_param(name, p.lhacode)]
             if not missing:
                 continue
-            rows = ['   %s  %r   # %s (default of the decay output)' % (
+            rows = ['   %s  %r   # %s (%s)' % (
                         '  '.join(str(i) for i in p.lhacode), float(p.value),
-                        p.comment.strip()) for p in missing]
+                        p.comment.strip(), note) for p in missing]
             header = [i for i, line in enumerate(lines)
                       if re.match(r'\s*block\s+%s(\s|#|$)' % re.escape(name), line, re.I)]
             if header:
@@ -1204,8 +1494,8 @@ class OniaRegistry(object):
                 pdg = p.lhacode[0]
                 if have is not None and have.get((pdg,), default='absent').value != 'absent':
                     continue
-                added.append('DECAY %d %r   # %s (default of the decay output)' % (
-                    pdg, float(p.value), p.comment.strip()))
+                added.append('DECAY %d %r   # %s (%s)' % (
+                    pdg, float(p.value), p.comment.strip(), note))
                 table = defaults['decay'].decay_table.get(pdg)
                 for br in (table or []):
                     added.append('   %r  %s' % (float(br.value),
@@ -1255,3 +1545,143 @@ class OniaRegistry(object):
             if abs(value - hqss) > 1e-6 * max(abs(hqss), abs(value)):
                 out.append((f.get('name'), value, hqss))
         return out
+
+
+# ------------------------------------------- libraries by number of P waves --
+def pwave_count(amplitude):
+    """The number of P-wave bound states of an amplitude (its processes and
+    those of its decay chains): the n of the HELAS library DHELAS<n> its
+    matrix element needs (HelasMatrixElement.get_npwave)."""
+    try:
+        amplitudes = amplitude.get_amplitudes()
+    except Exception:
+        amplitudes = [amplitude]
+    count = 0
+    for amp in amplitudes:
+        try:
+            legs = amp.get('process').get('legs')
+        except Exception:
+            continue
+        count += len(set(leg.get('onium').get('index') for leg in legs
+                         if leg.get('onium') and leg.get('onium').get('L') == 1))
+    return count
+
+
+def pwave_groups(amplitudes):
+    """{n: [amplitudes with n P-wave bound states]}: an f2py library links
+    one HELAS library (DHELAS, or the dual numbers DHELAS<n>), so MadSpin
+    writes one output per n."""
+    groups = {}
+    for amp in amplitudes:
+        groups.setdefault(pwave_count(amp), []).append(amp)
+    return groups
+
+
+class PwaveLibraries(object):
+    """The density libraries of one side of MadSpin (production, decays,
+    uncoupled production) whose processes have bound states with different
+    numbers of P waves: one f2py library per number (pwave_groups), which
+    answer as one. A call with pdg codes goes to the library that has the
+    process; any other call (initialise, the settings) to every library, from
+    its own SubProcesses directory. parts: [(SubProcesses path, module)]."""
+
+    def __init__(self, parts):
+        import numpy
+        self._parts = list(parts)
+        self._owner = {}
+        rows, procids, prefixes = [], [], []
+        width = 0
+        for k, (sp, mod) in enumerate(self._parts):
+            pdgs, procid = mod.get_pdg_order()
+            prefix = mod.get_prefix()
+            for j, row in enumerate(pdgs):
+                key = tuple(int(x) for x in row if int(x) != 0)
+                self._owner.setdefault(key, k)
+                rows.append([int(x) for x in row])
+                procids.append(int(procid[j]))
+                prefixes.append(prefix[j])
+                width = max(width, len(row))
+        self._pdgs = numpy.zeros((len(rows), width), dtype=int)
+        for j, row in enumerate(rows):
+            self._pdgs[j, :len(row)] = row
+        self._procids = numpy.array(procids, dtype=int)
+        self._prefixes = prefixes
+
+    def owner(self, pdgs):
+        """The index of the library of the process with these pdg codes."""
+        key = tuple(int(x) for x in pdgs if int(x) != 0)
+        try:
+            return self._owner[key]
+        except KeyError:
+            raise KeyError('MadSpin: no density library has the process %s' % (key,))
+
+    def module(self, pdgs):
+        return self._parts[self.owner(pdgs)][1]
+
+    def get_pdg_order(self):
+        return self._pdgs, self._procids
+
+    def get_prefix(self):
+        return self._prefixes
+
+    def get_idens(self):
+        import numpy
+        return numpy.concatenate([numpy.atleast_1d(mod.get_idens()) for _, mod in self._parts])
+
+    def py_get_density(self, pdgs, procid, p, pos, allow_hel, alphas, scale2):
+        return self.module(pdgs).py_get_density(pdgs=pdgs, procid=procid, p=p, pos=pos,
+                                                allow_hel=allow_hel, alphas=alphas, scale2=scale2)
+
+    def py_get_density_batch(self, pdgs, procid, p, pos, allow_hel, alphas, scale2, nbatch, next):
+        import numpy
+        pdgs = numpy.asarray(pdgs)
+        p = numpy.asarray(p)
+        alphas = numpy.asarray(alphas)
+        scale2 = numpy.asarray(scale2)
+        columns = {}
+        for c in range(nbatch):
+            columns.setdefault(self.owner(pdgs[:, c]), []).append(c)
+        out = None
+        for k, cols in columns.items():
+            sub = self._parts[k][1].py_get_density_batch(
+                pdgs=numpy.asfortranarray(pdgs[:, cols]), procid=procid,
+                p=numpy.asfortranarray(p[:, :, cols]), pos=pos, allow_hel=allow_hel,
+                alphas=alphas[cols], scale2=scale2[cols], nbatch=len(cols), next=next)
+            sub = numpy.asarray(sub)
+            if out is None:
+                out = numpy.zeros((sub.shape[0], nbatch), dtype=sub.dtype)
+            out[:, cols] = sub
+        return out
+
+    def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel):
+        return self.module(pdgs).smatrixhel(pdgs, procid, p, alphas, scale2, nhel)
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        functions = [getattr(mod, name) for _, mod in self._parts]
+        if not callable(functions[0]):
+            return functions[0]
+        import madgraph.various.misc as misc
+
+        def every(*args, **opts):
+            out = None
+            for (sp, _), function in zip(self._parts, functions):
+                with misc.chdir(sp):
+                    value = function(*args, **opts)
+                if out is None:
+                    out = value
+            return out
+        return every
+
+
+def pwave_trees(tree):
+    """[(n, path)] of the outputs tree_pw<n> of a density tree (its processes
+    with n P-wave bound states, MadSpin's decay.output_fortran_by_pwave)."""
+    import glob
+    out = []
+    for path in glob.glob(tree + '_pw*'):
+        suffix = path[len(tree) + 3:]
+        if suffix.isdigit():
+            out.append((int(suffix), path))
+    return sorted(out)

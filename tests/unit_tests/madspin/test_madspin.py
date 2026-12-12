@@ -7251,6 +7251,8 @@ class TestDensityOutputFallback(unittest.TestCase):
         stub.mscmd = type('MSCmd', (), {'_ms_run_id': 3})()
         stub.density_libtag = \
             madspin.decay_all_events_onshell.density_libtag.__get__(stub)
+        stub.output_fortran_by_pwave = \
+            madspin.decay_all_events_onshell.output_fortran_by_pwave.__get__(stub)
 
         def fake_compile(args, **opts):
             builds.append((list(args), opts.get('cwd')))
@@ -15379,6 +15381,231 @@ class TestOniaSpinTransfer(unittest.TestCase):
         self.assertEqual([o[0] for o in out], ['Jpsi(1|3P28)'])
         self.assertAlmostEqual(out[0][2], 5 * 0.0343, 14)
         self.assertEqual(reg.onia_masses(card % '0.2'), {9943003: 3.3})
+
+
+class TestOniaMultiparticles(unittest.TestCase):
+    """Multiparticles with bound states in MadSpin (MadSpin/onia_madspin.py):
+    the products of a decay line ('decay etac > light light') expanded into
+    final states for the chains of colour octets and radiative transitions,
+    labels of several hadrons ('define psis = Jpsi psi(2S)'), the messages in
+    Fock-state names, the libraries by number of P waves, and the onia card
+    of the decayed events."""
+
+    class F(dict):
+        def get(self, key, default=None):
+            return dict.get(self, key, default)
+
+    def setUp(self):
+        import MadSpin.onia_madspin as onia_madspin
+        self.om = onia_madspin
+        F = self.F
+        self.etac = F(name='etac(1|1S01)', pdg_code=441, spin=1, orbital=0, J=0, color=1,
+                      principal=1, charge=0)
+        self.etac8 = F(name='etac(1|1S08)', pdg_code=9941001, spin=1, orbital=0, J=0, color=8,
+                       principal=1, charge=0)
+        self.jpsi = F(name='Jpsi(1|3S11)', pdg_code=443, spin=3, orbital=0, J=1, color=1,
+                      principal=1, charge=0)
+        self.psi2 = F(name='psi(2|3S11)', pdg_code=100443, spin=3, orbital=0, J=1, color=1,
+                      principal=2, charge=0)
+        names = {21: 'g', 22: 'a', 2: 'u', -2: 'u~', 1: 'd', -1: 'd~', 13: 'mu-', -13: 'mu+',
+                 11: 'e-', -11: 'e+'}
+
+        class Particle(object):
+            def __init__(self, name):
+                self.name = name
+
+            def get_name(self):
+                return self.name
+
+        class Model(dict):
+            def get_particle(self, pdg):
+                return Particle(names[pdg]) if pdg in names else None
+
+        class Cmd(object):
+            pass
+        cmd = Cmd()
+        cmd._fockstates = [self.etac, self.etac8, self.jpsi, self.psi2]
+        cmd._boundstates = {'etac': ['etac(1|1S01)', 'etac(1|1S08)'], 'Jpsi': ['Jpsi(1|3S11)'],
+                            'psi(2S)': ['psi(2|3S11)']}
+        cmd._multiparticles = {'light': [21, 2, -2, 1, -1], 'l+': [-11, -13], 'l-': [11, 13]}
+        cmd._user_boundstates = {'psis': ['Jpsi(1|3S11)', 'psi(2|3S11)']}
+        self.cmd = cmd
+        model = Model(name2pdg=dict((v, k) for k, v in names.items()))
+
+        class MS(object):
+            mg5cmd = cmd
+            list_branches = {}
+
+            def _bookkeeping_model(self):
+                return model
+        self.ms = MS()
+        self.registry = onia_madspin.OniaRegistry(cmd)
+
+    def test_display(self):
+        reg = self.registry
+        self.assertEqual(reg.display('Jpsi_1_3S11 > mu+ mu-  , a'), 'Jpsi(1|3S11) > mu+ mu-, a')
+        self.assertEqual(reg.display('etac_1_1S08 > etac_1_1S01 g, etac_1_1S01 > a a '),
+                         'etac(1|1S08) > etac(1|1S01) g, etac(1|1S01) > a a')
+
+    def test_final_states(self):
+        reg = self.registry
+        finals = reg.final_states(self.ms, ['light', 'light'])
+        # each multiset once: 5 x 6 / 2
+        self.assertEqual(len(finals), 15)
+        self.assertIn([21, 21], finals)
+        self.assertEqual(len(set(tuple(sorted(f)) for f in finals)), 15)
+        self.assertEqual(reg.final_states(self.ms, ['a', 'a']), [[22, 22]])
+        self.assertEqual(reg.final_states(self.ms, ['L+', 'l-']),
+                         [[-11, 11], [-11, 13], [-13, 11], [-13, 13]])
+        self.assertIsNone(reg.final_states(self.ms, ['a', 'nothing']))
+
+    def test_expand_line(self):
+        reg = self.registry
+        self.assertEqual(reg.expand_line(self.ms, 'chic1 > Jpsi a, Jpsi > mu+ mu-'),
+                         ['chic1 > Jpsi a, Jpsi > mu+ mu-'])
+        self.assertEqual(reg.expand_line(self.ms, 'chic1 > Jpsi a, Jpsi > l+ l-'),
+                         ['chic1 > Jpsi a, Jpsi > e+ e-', 'chic1 > Jpsi a, Jpsi > e+ mu-',
+                          'chic1 > Jpsi a, Jpsi > mu+ e-', 'chic1 > Jpsi a, Jpsi > mu+ mu-'])
+        # a step with a syntax token is kept as it is
+        self.assertEqual(reg.expand_line(self.ms, 'Jpsi > l+ l- QED=2'), ['Jpsi > l+ l- QED=2'])
+
+    def test_labels_of_several_hadrons(self):
+        reg = self.registry
+        cmd = self.cmd
+        reg.register_aliases(cmd)
+        self.assertEqual(cmd._boundstates['psis'], ['Jpsi(1|3S11)', 'psi(2|3S11)'])
+        self.assertEqual([f['name'] for f in reg.singlets_of_name('PSIS')],
+                         ['Jpsi(1|3S11)', 'psi(2|3S11)'])
+        self.assertEqual([f['name'] for f in reg.singlets_of_name('etac')], ['etac(1|1S01)'])
+        self.assertEqual([f['name'] for f in reg.singlets_of_name('etac(1|1S08)')], ['etac(1|1S01)'])
+        self.assertEqual(reg.singlets_of_name('mu+'), [])
+        self.assertEqual(reg.split_parent_label('psis > mu+ mu-'),
+                         ['Jpsi_1_3S11 > mu+ mu-', 'psi_2_3S11 > mu+ mu-'])
+        self.assertEqual(reg.split_parent_label('Jpsi > mu+ mu-'), ['Jpsi > mu+ mu-'])
+        # a label whose Fock states the model lost is not restored
+        cmd._user_boundstates['gone'] = ['nothing(1|1S01)']
+        reg.register_aliases(cmd)
+        self.assertNotIn('gone', cmd._boundstates)
+
+    def test_pwave_groups(self):
+        om = self.om
+
+        class Leg(dict):
+            def get(self, key, default=None):
+                return dict.get(self, key, default)
+
+        class Amp(object):
+            def __init__(self, onia):
+                legs = [Leg(id=21, onium={}), Leg(id=21, onium={})]
+                for index, L in onia:
+                    legs += [Leg(id=4, onium={'index': index, 'L': L}),
+                             Leg(id=-4, onium={'index': index, 'L': L})]
+                self.process = Leg(legs=legs)
+
+            def get(self, key):
+                return self.process if key == 'process' else None
+
+            def get_amplitudes(self):
+                return [self]
+        s_wave, p_wave, two_p = Amp([(1, 0)]), Amp([(1, 1)]), Amp([(1, 1), (2, 1)])
+        self.assertEqual([om.pwave_count(a) for a in (s_wave, p_wave, two_p)], [0, 1, 2])
+        groups = om.pwave_groups([s_wave, p_wave, two_p, Amp([(1, 0), (2, 1)])])
+        self.assertEqual(sorted((n, len(g)) for n, g in groups.items()), [(0, 1), (1, 2), (2, 1)])
+
+    def test_pwave_libraries(self):
+        import numpy
+        import tempfile
+        om = self.om
+        calls = []
+
+        class Module(object):
+            def __init__(self, tag, rows):
+                self.tag, self.rows = tag, rows
+
+            def get_pdg_order(self):
+                return numpy.array(self.rows), numpy.arange(len(self.rows))
+
+            def get_prefix(self):
+                return [b'M%d_' % j for j in range(len(self.rows))]
+
+            def get_idens(self):
+                return numpy.array([256] * len(self.rows))
+
+            def py_get_density(self, pdgs, procid, p, pos, allow_hel, alphas, scale2):
+                return self.tag
+
+            def py_get_density_batch(self, pdgs, procid, p, pos, allow_hel, alphas, scale2,
+                                     nbatch, next):
+                return numpy.full((1, nbatch), self.tag, dtype=complex)
+
+            def smatrixhel(self, pdgs, procid, p, alphas, scale2, nhel):
+                return self.tag
+
+            def initialise(self, card):
+                calls.append((self.tag, os.getcwd()))
+        here = [tempfile.mkdtemp(), tempfile.mkdtemp()]
+        s_wave = Module(1, [[21, 21, 441]])
+        p_wave = Module(2, [[21, 21, 9946001, 0]])
+        lib = om.PwaveLibraries([(here[0], s_wave), (here[1], p_wave)])
+        pdgs, procids = lib.get_pdg_order()
+        self.assertEqual(pdgs.tolist(), [[21, 21, 441, 0], [21, 21, 9946001, 0]])
+        self.assertEqual(len(lib.get_prefix()), 2)
+        self.assertEqual(lib.get_idens().tolist(), [256, 256])
+        self.assertEqual(lib.py_get_density(pdgs=[21, 21, 9946001], procid=-1, p=None, pos=None,
+                                            allow_hel=None, alphas=None, scale2=None), 2)
+        self.assertEqual(lib.smatrixhel([21, 21, 441], 0, None, 0.1, 0, -1), 1)
+        batch = lib.py_get_density_batch(
+            pdgs=numpy.array([[21, 21], [21, 21], [9946001, 441]]), procid=-1,
+            p=numpy.zeros((4, 3, 2)), pos=[3], allow_hel=[0], alphas=numpy.zeros(2),
+            scale2=numpy.zeros(2), nbatch=2, next=3)
+        self.assertEqual(batch.real.tolist(), [[2.0, 1.0]])
+        # any other call goes to every library, from its own directory
+        lib.initialise('param_card.dat')
+        self.assertEqual([(t, os.path.realpath(d)) for t, d in calls],
+                         [(1, os.path.realpath(here[0])), (2, os.path.realpath(here[1]))])
+        self.assertFalse(hasattr(lib, 'py_set_mom_resh_type'))
+        self.assertRaises(KeyError, lib.smatrixhel, [21, 21, 443], 0, None, 0.1, 0, -1)
+        for d in here:
+            os.rmdir(d)
+
+    def test_onia_card_of_the_decayed_events(self):
+        om = self.om
+        production = 'Block onium_mass\n   9942003  3.3   # mass for Jpsi(1|3S18)\nDECAY 443 9.26e-05\n'
+        defaults = ('Block onium_mass\n   443  3.1   # mass for Jpsi(1|3S11)\n'
+                    'Block ldme\n   443  1.16   # LDME for Jpsi(1|3S11)\n')
+        merged = om.OniaRegistry.merge_onia_cards(production, defaults, note='used by MadSpin')
+        self.assertIn('443  3.1   # mass for jpsi(1|3s11) (used by madspin)', merged.lower())
+        self.assertIn('Block ldme', merged)
+        self.assertTrue(all(line in merged for line in production.splitlines()))
+
+        class Banner(dict):
+            pass
+        banner = Banner(mgoniacard=production)
+        om.OniaRegistry.set_banner_card(banner, merged)
+        om.OniaRegistry.set_banner_card(banner, merged + '# again\n')
+        self.assertEqual(banner['mgoniacard'], merged + '# again\n')
+        # the stamp of a reused directory compares the production's own card
+        self.assertEqual(banner.onia_card_production, production)
+
+    def test_drop_chains(self):
+        import logging
+        import MadSpin.onia_radiative as onia_radiative
+        reg = self.registry
+
+        class MS(object):
+            class InvalidCmd(Exception):
+                pass
+        ms = MS()
+        ms.list_branches = {'etac_1_1S08': ['c1', 'c2'], 'etac_1_1S01': ['etac_1_1S01 > light light']}
+        for text, ids in (('c1', [21, 21]), ('c2', [2, -2])):
+            term = onia_radiative.Terminal(self.etac, 'etac_1_1S01 > %s' % text, ids, optional=True)
+            reg.radiative[text] = onia_radiative.Chain(self.etac8, self.etac, 'kept', term, text,
+                                                       boson=onia_radiative.GLUON)
+        reg.drop_chains(ms, ['c2'], 'a vanishing LO width', logging.getLogger('test'))
+        self.assertEqual(ms.list_branches['etac_1_1S08'], ['c1'])
+        self.assertNotIn('c2', reg.radiative)
+        self.assertRaises(MS.InvalidCmd, reg.drop_chains, ms, ['c1'], 'no diagrams',
+                          logging.getLogger('test'))
 
 
 class TestOniaRadiative(unittest.TestCase):

@@ -312,17 +312,20 @@ class Terminal(object):
     pdg codes of its final state; order, the leg order of the library
     (the decaying state first), is set when the library is built."""
 
-    def __init__(self, fock, process, products):
+    def __init__(self, fock, process, products, optional=False):
         self.fock = fock
         self.process = process
         self.products = list(products)
         self.order = None
+        # a final state of a multiparticle: dropped when the model gives it
+        # no diagram or no LO width (build_library, check_radiative)
+        self.optional = optional
 
     def final_pdgs(self):
         return list(self.order[1:]) if self.order else list(self.products)
 
     def conjugate(self, conj):
-        out = Terminal(self.fock, self.process, [conj(p) for p in self.products])
+        out = Terminal(self.fock, self.process, [conj(p) for p in self.products], self.optional)
         out.order = tuple(conj(p) for p in self.order) if self.order else None
         out.particle = self
         return out
@@ -966,26 +969,56 @@ def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_
     partial widths of the decays that end the chains of colour octets are
     those of the madevent decays of the colour singlets), completed by the
     output's own (the decaying states the production lacks), at the masses
-    of the chains. Returns the module (None without terminal decays)."""
+    of the chains. Returns (module, failed): the module (None without
+    terminal decays) and the processes that have no diagrams (the final
+    states of a multiparticle that the model does not connect to the bound
+    state), whose terminals keep order None.
+
+    path must be new to this process: the dynamic loader keeps a library it
+    has loaded under its path and name, so a second build there would be
+    answered by the first (MadSpin's run counter gives each run its own)."""
     import os
     import glob
+    import shutil
     import importlib.util
     import madgraph.various.misc as misc
+    import logging
+    logger_drop = logging.getLogger('decay.stdout')
     procs = []
     for t in terminals:
         if t.process not in procs:
             procs.append(t.process)
     if not procs:
-        return None
+        return None, []
+    # the processes of final states of multiparticles (Terminal.optional)
+    optional = set(t.process for t in terminals if getattr(t, 'optional', False))
+    optional -= set(t.process for t in terminals if not getattr(t, 'optional', False))
+    if os.path.exists(path):
+        shutil.rmtree(path)
     # ungrouped, as MadSpin's density outputs; the options are put back for
     # the madevent decays that may follow
     saved = dict((key, mg5cmd.options.get(key)) for key in ('group_subprocesses', 'apply_flavor_grouping'))
     mg5cmd.exec_cmd('set group_subprocesses False', printcmd=False, precmd=True)
     mg5cmd.exec_cmd('set apply_flavor_grouping False', printcmd=False, precmd=True)
+    failed, generated = [], []
     try:
-        mg5cmd.exec_cmd('generate %s' % procs[0], printcmd=False, precmd=True)
-        for proc in procs[1:]:
-            mg5cmd.exec_cmd('add process %s' % proc, printcmd=False, precmd=True)
+        for proc in procs:
+            # one process at a time: a final state without diagrams (from a
+            # multiparticle) is dropped, not fatal
+            try:
+                mg5cmd.exec_cmd('%s %s' % ('add process' if generated else 'generate', proc),
+                                printcmd=False, precmd=True)
+            except Exception as error:
+                # only a final state of a multiparticle may be dropped: one the
+                # card names is an error (no diagrams, no phase space...)
+                if proc not in optional:
+                    raise
+                failed.append(proc)
+                logger_drop.debug('MadSpin: %s dropped (%s)', proc, str(error).strip().split('\n')[0])
+                continue
+            generated.append(proc)
+        if not generated:
+            return None, failed
         mg5cmd.exec_cmd('output standalone_fortran %s --prefix=int --density=1 -f' % path,
                         printcmd=False, precmd=True)
     finally:
@@ -1015,6 +1048,8 @@ def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_
     pdg_orders, _ = mod.get_pdg_order()
     orders = [tuple(int(x) for x in row if int(x) != 0) for row in pdg_orders]
     for t in terminals:
+        if t.process in failed:
+            continue
         for order in orders:
             if order[0] == t.fock.get('pdg_code') and sorted(order[1:]) == sorted(t.products):
                 t.order = order
@@ -1022,4 +1057,4 @@ def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_
         else:
             raise RuntimeError('MadSpin: %s is not in the library of the radiative chains (%s)'
                                % (t.process, orders))
-    return mod
+    return mod, failed

@@ -5495,6 +5495,11 @@ class decay_all_events_onshell(decay_all_events):
             shutil.rmtree(pjoin(path_me, ms_me_subdir))
         except Exception:
             pass
+        for base in (ms_me_subdir, ms_me_decay_subdir, ms_me_subdir + '_unc'):
+            # the outputs by number of P waves of an earlier run (onia)
+            for _, tree in onia_madspin.pwave_trees(pjoin(path_me, base)):
+                shutil.rmtree(tree, ignore_errors=True)
+        self._density_mes = None
         try:
             shutil.rmtree(pjoin(path_me, ms_me_decay_subdir))
         except Exception:
@@ -5572,7 +5577,12 @@ class decay_all_events_onshell(decay_all_events):
                         legs.append((l.get('id'), l.get('state')))
                 return legs
 
-            for matrix_element in mgcmd._curr_matrix_elements.get_matrix_elements():
+            # those of every output of the side (output_fortran_by_pwave)
+            matrix_elements = getattr(self, '_density_mes', None)
+            if matrix_elements is None:
+                matrix_elements = mgcmd._curr_matrix_elements.get_matrix_elements()
+            self._density_mes = None
+            for matrix_element in matrix_elements:
                 me_string = matrix_element.get('processes')[0].shell_string()
                 for me in matrix_element.get('processes'):
                     # get the original order:
@@ -5615,11 +5625,9 @@ class decay_all_events_onshell(decay_all_events):
                     self.mscmd, [proc for amp in mgcmd._curr_amps for proc in [amp.get('process')]]):
                 # a hadron produced as a 3P colour octet: the production with
                 # its P waves in L_z x S_z as well (onia_madspin.spin_transfer)
-                commandline = ('output standalone_fortran %s --prefix=int --density=1 '
-                               '--onia_uncoupled=True --zerowidth_tchannel=True -f'
-                               % pjoin(path_me, ms_me_subdir + '_unc'))
-                logger.info(commandline)
-                mgcmd.exec_cmd(commandline, precmd=True)
+                self.output_fortran_by_pwave(
+                    pjoin(path_me, ms_me_subdir + '_unc'),
+                    '--density=1 --onia_uncoupled=True --zerowidth_tchannel=True', record=False)
 
             # store information about the production matrix elements
             fill_all_me(self, "production")
@@ -5716,11 +5724,58 @@ class decay_all_events_onshell(decay_all_events):
                 logger.debug('madmatrix failure: %s', error)
                 if os.path.exists(path):
                     shutil.rmtree(path)
-        commandline = 'output standalone_fortran %s --prefix=int --density=1 %s -f' % (
-                                                        path, fortran_options)
-        logger.info(commandline)
-        self.mgcmd.exec_cmd(commandline, precmd=True)
+        self.output_fortran_by_pwave(path, '--density=1 %s' % fortran_options)
         return 'fortran'
+
+    def output_fortran_by_pwave(self, path, options, record=True):
+        """output standalone_fortran --prefix=int <options> of the current
+        processes to path. An f2py library links one HELAS library (DHELAS,
+        or the dual numbers DHELAS<n> of n P-wave bound states): processes of
+        bound states with different numbers of P waves (p p > etac, with its
+        1P1[8] state) are written to one output per number, path for the
+        fewest and path_pw<n> for the others, which compile and
+        MadSpinInterface.create_f2py_module load as one library
+        (onia_madspin.PwaveLibraries). The matrix elements of all outputs are
+        kept for fill_all_me (record)."""
+        import madgraph.core.diagram_generation as diagram_generation
+        import madgraph.core.helas_objects as helas_objects
+        mgcmd = self.mgcmd
+        for _, tree in onia_madspin.pwave_trees(path):
+            shutil.rmtree(tree, ignore_errors=True)
+        amps = getattr(mgcmd, '_curr_amps', None) or []
+        groups = onia_madspin.pwave_groups(amps) if getattr(self.mscmd, 'onia', None) else {}
+        if len(groups) <= 1:
+            commandline = 'output standalone_fortran %s --prefix=int %s -f' % (path, options)
+            logger.info(commandline)
+            mgcmd.exec_cmd(commandline, precmd=True)
+            current = getattr(mgcmd, '_curr_matrix_elements', None)
+            mes = list(current.get_matrix_elements()) if current is not None else None
+        else:
+            numbers = sorted(groups)
+            logger.info('MadSpin: bound states with %s P waves, one library for each number '
+                        '(the HELAS library of P waves is another)'
+                        % ' and '.join(str(n) for n in numbers))
+            mes = []
+            # the HELAS libraries an output writes: aloha.npwave, which the
+            # generation of all the processes filled
+            npwave = list(aloha.npwave)
+            try:
+                for n in numbers:
+                    mgcmd._curr_amps = diagram_generation.AmplitudeList(groups[n])
+                    mgcmd._curr_matrix_elements = helas_objects.HelasMultiProcess()
+                    aloha.npwave = sorted(set([0, n]))
+                    target = path if n == numbers[0] else '%s_pw%d' % (path, n)
+                    commandline = 'output standalone_fortran %s --prefix=int %s -f' % (target, options)
+                    logger.info(commandline)
+                    mgcmd.exec_cmd(commandline, precmd=True)
+                    mes.extend(mgcmd._curr_matrix_elements.get_matrix_elements())
+            finally:
+                mgcmd._curr_amps = amps
+                mgcmd._curr_matrix_elements = helas_objects.HelasMultiProcess()
+                aloha.npwave = npwave
+        if record:
+            self._density_mes = mes
+        return mes
 
     @misc.mute_logger()
     def handle_model(self):
@@ -5899,7 +5954,11 @@ class decay_all_events_onshell(decay_all_events):
             return
         ms_me_subdir = getattr(self.mscmd, 'ms_me_subdir', 'madspin_me')
         ms_me_decay_subdir = getattr(self.mscmd, 'ms_me_decay_subdir', 'madspin_decay')
-        for subdir in (ms_me_subdir, ms_me_decay_subdir, ms_me_subdir + '_unc'):
+        subdirs = [ms_me_subdir, ms_me_decay_subdir, ms_me_subdir + '_unc']
+        for base in list(subdirs):
+            subdirs += [os.path.basename(tree) for _, tree in
+                        onia_madspin.pwave_trees(pjoin(self.path_me, base))]
+        for subdir in subdirs:
             cards = pjoin(self.path_me, subdir, 'Cards')
             if not os.path.isdir(cards):
                 continue
@@ -5957,6 +6016,16 @@ class decay_all_events_onshell(decay_all_events):
             if ms_run_id > 1:
                 unc_args.insert(0, 'PROCNAME=_ms%d' % ms_run_id)
             trees.append((ms_me_subdir + '_unc', unc_args, 'u'))
+        # the outputs by number of P waves (output_fortran_by_pwave): a module
+        # name all_matrix<MENUM>py of their own, MENUM = 10 x that of their
+        # side + the number
+        for base, menum, side in ((ms_me_subdir, 2, 'p'), (ms_me_decay_subdir, 1, 'd'),
+                                  (ms_me_subdir + '_unc', 3, 'u')):
+            for n, tree in onia_madspin.pwave_trees(pjoin(self.path_me, base)):
+                group_args = ['MENUM=%d' % (10 * menum + n), 'all_matrix%dpy.so' % (10 * menum + n)]
+                if ms_run_id > 1:
+                    group_args.insert(0, 'PROCNAME=_ms%d' % ms_run_id)
+                trees.append((os.path.basename(tree), group_args, side))
         for subdir, fortran_args, side in trees:
             tree = pjoin(self.path_me, subdir)
             if madmatrix_density.is_output(tree):

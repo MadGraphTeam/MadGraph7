@@ -310,6 +310,132 @@ class TestMadSpin(unittest.TestCase):
         br = 4 * (2. / 3) ** 2 * alpha ** 2 * r2 / M ** 2 / 9.26e-05
         self.assertLess(abs(cross / production / br - 1), 1e-3, (cross, production, br))
 
+    def test_madspin_onium_multiparticles(self):
+        """Multiparticles in the decay lines of bound states, and P waves in
+        the production: p p > etac has the 1P1[8] state (one P wave) besides
+        S waves, whose density matrix elements need another HELAS library and
+        are written to an output of their own (madspin_me_pw1). 'decay etac >
+        light light' (light = g u u~ d d~ s s~) decays the etac to g g only,
+        directly or after its colour octets emitted a soft gluon: the final
+        states without diagrams or LO width are dropped from the chains of
+        the octets. Two MadSpin runs in one process (a madevent session with
+        several runs) each build their own library of radiative chains: the
+        second was answered by the first ('etac_1_1S01 > a a is not in the
+        library of the radiative chains')."""
+
+        if not misc.default_f2py():
+            raise unittest.SkipTest('no f2py')
+
+        def madgraph(name, lines):
+            script = pjoin(self.path, name)
+            with open(script, 'w') as fsock:
+                fsock.write('set automatic_html_opening False\n' + '\n'.join(lines) + '\n')
+            subprocess.call([pjoin(MG5DIR, 'bin', 'madgraph'), script], cwd=self.path,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL)
+
+        madgraph('output.mg', ['import model sm_onia-c_mass', 'generate p p > etac',
+                               'output madevent %s -f -nojpeg' % self.run_dir])
+        madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 200',
+                               'set pdlabel nn23lo1', 'set iseed 17'])
+        events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
+        shutil.copy(events, pjoin(self.path, 'etac.lhe.gz'))
+        cards = [('card_light', 'define light = g u u~ d d~ s s~\ndecay etac > light light\n'),
+                 ('card_aa', 'decay etac > a a\n')]
+        for name, lines in cards:
+            with open(pjoin(self.path, name), 'w') as fsock:
+                fsock.write('import etac.lhe.gz\nset spinmode madspin\nset seed 5\n%slaunch\n' % lines)
+        # both runs in one python process, as madevent runs MadSpin
+        driver = pjoin(self.path, 'two_runs.py')
+        with open(driver, 'w') as fsock:
+            fsock.write('import sys, shutil\nsys.path.insert(0, %r)\n'
+                        'from MadSpin.interface_madspin import MadSpinInterface\n'
+                        'for card, out in (("card_light", "light"), ("card_aa", "aa")):\n'
+                        '    MadSpinInterface().import_command_file(card)\n'
+                        '    shutil.move("etac_decayed.lhe.gz", out + ".lhe.gz")\n' % MG5DIR)
+        subprocess.call([sys.executable, driver], cwd=self.path, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        self.assertTrue(os.path.isdir(pjoin(self.path, 'madspin_me_pw1')))
+        self.assertTrue(os.path.isdir(pjoin(self.path, 'madspin_radiative_2')))
+        octets = (9941001, 9940001, 9946001)
+        for out, product in (('light', 21), ('aa', 22)):
+            path = pjoin(self.path, '%s.lhe.gz' % out)
+            self.assertTrue(os.path.exists(path), out)
+            n = 0
+            for event in lhe_parser.EventFile(path):
+                n += 1
+                etac = [p for p in event if p.pdg == 441]
+                octet = [p for p in event if p.pdg in octets]
+                self.assertEqual(len(etac), 1)
+                self.assertEqual(etac[0].status, 2)
+                daughters = [p for p in event if p.mother1 is etac[0]]
+                self.assertEqual(sorted(p.pdg for p in daughters), [product, product], out)
+                if octet:
+                    soft = [p for p in event if p.mother1 is octet[0] and p.pdg == 21]
+                    self.assertEqual(len(soft), 1)
+                    self.assertIs(etac[0].mother1, octet[0])
+            self.assertEqual(n, 200, out)
+
+    def test_madspin_onium_label_and_card(self):
+        """A bound-state label of define ('define psis = Jpsi(1|3S18)
+        psi(2|3S11)', which 'define' refused) in the production and in a
+        decay line ('decay psis > l+ l-': each hadron decays, its colour octet
+        through it and a soft gluon, into e+ e- or mu+ mu-, the mixed final
+        states having no diagrams). The J/psi, which the production lacks (only
+        its octet is produced), gets its onium_mass and LDME in the onia card
+        of the decayed events, as its decay used them."""
+
+        if not misc.default_f2py():
+            raise unittest.SkipTest('no f2py')
+
+        def madgraph(name, lines):
+            script = pjoin(self.path, name)
+            with open(script, 'w') as fsock:
+                fsock.write('set automatic_html_opening False\n' + '\n'.join(lines) + '\n')
+            subprocess.call([pjoin(MG5DIR, 'bin', 'madgraph'), script], cwd=self.path,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL)
+
+        madgraph('output.mg', ['import model sm_onia-c_mass',
+                               'define psis = Jpsi(1|3S18) psi(2|3S11)',
+                               'generate p p > psis / z h',
+                               'output madevent %s -f -nojpeg' % self.run_dir])
+        madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 200',
+                               'set onia_card decay 443 9.26e-05',
+                               'set pdlabel nn23lo1', 'set iseed 29'])
+        events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
+        shutil.copy(events, pjoin(self.path, 'psis.lhe.gz'))
+        production = gzip.open(events, 'rt').read().split('</header>')[0]
+        self.assertNotRegex(production.split('<MGOniaCard>')[1].split('</MGOniaCard>')[0],
+                            r'(?m)^\s*443\s')
+        script = pjoin(self.path, 'ms_psis')
+        with open(script, 'w') as fsock:
+            fsock.write('import psis.lhe.gz\nset spinmode madspin\nset seed 5\n'
+                        'decay psis > l+ l-\nlaunch\n')
+        subprocess.call([pjoin(MG5DIR, 'MadSpin', 'madspin'), script], cwd=self.path,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL)
+        out = pjoin(self.path, 'psis_decayed.lhe.gz')
+        self.assertTrue(os.path.exists(out))
+        seen = set()
+        for event in lhe_parser.EventFile(out):
+            hadron = [p for p in event if p.pdg in (443, 100443)]
+            self.assertEqual(len(hadron), 1)
+            leptons = sorted(p.pdg for p in event if p.mother1 is hadron[0] and p.status == 1)
+            self.assertIn(leptons, [[-11, 11], [-13, 13]])
+            seen.add((hadron[0].pdg, leptons[1]))
+            if hadron[0].pdg == 443:
+                octet = [p for p in event if p.pdg == 9940003]
+                self.assertEqual(len(octet), 1)
+                self.assertIs(hadron[0].mother1, octet[0])
+        self.assertIn((443, 11), seen)
+        self.assertIn((443, 13), seen)
+        card = gzip.open(out, 'rt').read().split('</header>')[0]
+        card = card.split('<MGOniaCard>')[1].split('</MGOniaCard>')[0]
+        # the onium_mass (3.1) and the LDME (1.16) of the J/psi its decay used
+        self.assertRegex(card, r'(?im)^\s*443\s+3\.1\s+#.*added by madspin')
+        self.assertRegex(card, r'(?im)^\s*443\s+1\.16\s+#.*added by madspin')
+
     def test_madspin_onium_radiative(self):
         """Radiative transitions of bound states (MadSpin/onia_radiative.py):
         q q~ > gamma* > psi(2S), transverse along the beam, decayed through

@@ -49,6 +49,35 @@ ANNOUNCEMENT:
        - a Fock state in brackets ("jpsi jpsi > chib0[3P0(1)]") was read as NLO
          orders ("The model ... cannot handle loop processes"); the error now says
          how a Fock state is written (chib0(1|3P01)).
+       - 'define' takes bound states: "define psis = Jpsi psi(2S)" or "define X =
+         Jpsi(1|3S11) Jpsi(1|3S18)" is a bound-state label (as Jpsi is), whose Fock
+         states the process lines expand, and "/" removes some ("define X = Jpsi /
+         Jpsi(1|3PJ8)"); it was refused ("No particle jpsi(1 in model"). Bound states
+         and particles cannot be mixed in one define (the error says so). In MadSpin,
+         "decay psis > mu+ mu-" decays each hadron of the label.
+       - MadSpin: multiparticles among the products of the decay of a bound state
+         ("define light = g u u~ d d~ s s~", "decay etac > light light"; "decay chic1 >
+         Jpsi a, Jpsi > l+ l-"): the colour octets, which decay through their hadron and
+         a soft gluon, and the radiative chains take one decay per final state, those
+         without diagrams, phase space or LO width dropped (it stopped with "etac(1|1S01)
+         is produced as a colour octet ... (not 'etac_1_1S01 > light light')").
+       - Bug fix: MadSpin stopped ("The python (f2py) library of this output would mix
+         matrix elements with 0 and 1 P-wave bound states") when the production or the
+         decays had bound states with different numbers of P waves (p p > etac, with
+         its 1P1[8] state): it now writes one density library per number
+         (madspin_me_pw<n>), which answer as one.
+       - Bug fix: a second MadSpin run in one process (several runs of one madevent
+         session, each with MadSpin) used the library of radiative chains and decays of
+         colour octets of the first ("etac_1_1S01 > a a is not in the library of the
+         radiative chains"): each run builds its own (madspin_radiative_<n>), as for the
+         production and decay libraries.
+       - MadSpin: the onia card of the decayed events also has the entries of the bound
+         states that only MadSpin brought into them (the hadron of a decayed colour
+         octet, the daughter of a radiative transition): the onium_mass, LDMEs and
+         width their decays used, marked "added by MadSpin". MadSpin's messages name
+         the bound states as they are written (Jpsi(1|3S11), not Jpsi_1_3S11) and the
+         soft-gluon transitions of colour octets as chromo-E1, chromo-M1, or "L and S
+         kept".
        - Bug fix: "set onia_card ..." when launching madevent was refused (the merged
          launch question did not offer the onia card).
        - Bug fix: onium production at a hadron collider with the default scale
