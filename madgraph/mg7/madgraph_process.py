@@ -45,7 +45,10 @@ from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
 )
-from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data
+from madgraph.mg7.subprocess_madmatrix import (
+    MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
+    check_unique_channel_names,
+)
 
 # From this many subprocess directories to compile, the standard headers are
 # precompiled once ('make PCH=1', see madmatrix.mk): each file of a small process
@@ -2229,6 +2232,16 @@ class MadgraphProcess:
             )
 
     def build_event_generator(self, phasespaces: list[PhaseSpace]) -> ms.EventGenerator:
+        # the full names given to the channels below, over all subprocesses
+        # (a PhaseSpace only checks the names within its subprocess)
+        check_unique_channel_names(
+            (
+                f"{subproc.subproc_id}.{channel.name}"
+                for subproc, phasespace in zip(self.subprocesses, phasespaces)
+                for channel in phasespace.channels
+            ),
+            "of the process",
+        )
         channel_generators = []
         subprocess_channels = [[] for _ in self.subprocesses]
         for position, (subproc, phasespace) in enumerate(zip(self.subprocesses, phasespaces)):
