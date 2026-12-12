@@ -516,7 +516,12 @@ def test_inferred_reading_is_decided_by_the_contents(models, tmp_path):
         alias.metadata["function_bindings"]["reglogx"]
         == (alias.metadata["function_bindings"]["reglogm"])
     )
-    assert source_declarations_digest(alias) == source_declarations_digest(raw)
+    # The alias is metadata: the copy keeps the declarations digest of the
+    # shipped model (not the reference copy's ``raw``: the shipped one has
+    # the CKM21 fix, loop-qcd-qed-sm-ckm21-goldstone-axial-v1).
+    shipped = _raw(_recorded_copy(tmp_path / "shipped"), "with_b_mass")
+    assert source_declarations_digest(alias) == source_declarations_digest(shipped)
+    assert real_mass_logarithms(shipped) == "principal"
     assert real_mass_logarithms(alias) == "source"
 
     # The tampered counterterm, with every stored entry kept.

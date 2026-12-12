@@ -130,6 +130,7 @@ from .conventions import (
 )
 from .ct_sites import (
     LAURENT_POWERS,
+    ConjugateVertexError,
     ConjugateVertices,
     CountertermSites,
     SiteClosure,
@@ -6509,7 +6510,8 @@ def _conjugate_site_entries(sites, conjugates: ConjugateVertices, program):
 
     The production program reads such a root site through its conjugate
     rule, so that rule must be lowered: a conjugate rule the program records
-    as inert (its vertex enters no tree inside a current) is refused.
+    as inert (its vertex enters no tree inside a current) is refused
+    (``ct_sites.ConjugateVertexError``, the listed key conjugate-vertex).
     """
 
     inert = {} if program is None else program.recursion.inert
@@ -6519,7 +6521,7 @@ def _conjugate_site_entries(sites, conjugates: ConjugateVertices, program):
             continue
         name, entries = conjugates.named(site.rule.entries)
         if name in inert:
-            raise NotImplementedError(
+            raise ConjugateVertexError(
                 f"counterterm root site {site.rule_name} is read through its "
                 f"conjugate rule {name}, which the program leaves inert "
                 f"({inert[name]})"

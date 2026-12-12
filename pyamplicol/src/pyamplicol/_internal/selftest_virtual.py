@@ -3,7 +3,8 @@
 
 ``pyamplicol self-test`` generates u u~ > e- e+ with QCD corrections and the
 Z vetoed (MG5_aMC: ``u u~ > e- e+ / z QCD=0 QED=2 [virt=QCD]``) on the
-shipped MG5_aMC 3.7.0 loop_sm, restriction no_b_mass, through the public
+shipped loop_sm (MG5_aMC 3.7.0's with the R2_GGGpGm normalisation fix, which
+no unitary-gauge QCD process reaches), restriction no_b_mass, through the public
 route (``model.source = "loop_sm"``: the shipped ``[loop.model]`` profile,
 full colour by default, v2), in a temporary directory, and evaluates it in
 binary64 at MadLoop's three exact points at mu_R = 1000 GeV. Born, finite
