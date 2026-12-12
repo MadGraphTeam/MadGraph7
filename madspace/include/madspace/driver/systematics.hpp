@@ -4,8 +4,6 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
-#include <unordered_map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -226,10 +224,11 @@ public:
      * Thread-safe.
      */
     void compute(EventBuffer& buffer, std::vector<double>& weights) const;
-    /// Let `thread_count` threads, indexed by ThreadPool::thread_index(), call
+    /// Let the threads of `pool`, indexed by ThreadPool::thread_index(), call
     /// @ref compute concurrently: grows the context's per-thread matrix
-    /// element instances. Not thread-safe.
-    void reserve_threads(std::size_t thread_count);
+    /// element instances and builds every thread's runtimes on `pool`, which
+    /// must be idle. Not thread-safe.
+    void reserve_threads(ThreadPool& pool);
     /// The reweighting inputs of one event of `buffer`.
     LOReweightInfo reweight_info(EventBuffer& buffer, std::size_t event_index) const;
     /// Accumulate the cross sections of every variation over `buffer`'s
@@ -297,13 +296,12 @@ private:
     std::optional<PdfEvaluator> _nominal_pdf2; // second beam, if its set differs
     std::vector<PdfEvaluator> _member_pdfs;    // one per member
     std::vector<std::optional<MatrixElementData>> _matrix_elements;
-    // PDF, alpha_s and matrix element functions. Each calling thread builds its own
+    // PDF, alpha_s and matrix element functions. Each thread runs its own
     // runtimes, so concurrent combine threads do not serialize on shared ones.
     std::vector<Function> _functions;
     std::vector<std::size_t> _alpha_s_functions; // index 0: nominal set
-    mutable std::mutex _thread_runtimes_mutex;
-    mutable std::unordered_map<std::thread::id, std::vector<RuntimePtr>>
-        _thread_runtimes;
+    // Per ThreadPool::thread_index(), built upfront by reserve_threads.
+    std::vector<std::vector<RuntimePtr>> _thread_runtimes;
 
     mutable std::mutex _accumulate_mutex;
     double _nominal_sum = 0.;
