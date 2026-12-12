@@ -4969,7 +4969,7 @@ mod momentum;
 use momentum::*;
 mod sources;
 #[cfg(feature = "symbolica-runtime")]
-pub(crate) use sources::SchemaSources;
+pub(crate) use sources::{SchemaSources, SourceParityInfo, SourceWaveKind};
 #[cfg(feature = "symbolica-runtime")]
 use sources::{CarrierMasses, masses_at_precision};
 
@@ -5108,6 +5108,8 @@ pub(crate) use evaluator::symjit_eager_direct;
 pub(crate) use evaluator::symjit_plane::{
     PlaneDescriptor, SymjitPlaneKernel, SymjitPlaneLayout, symjit_host_cpu_supported,
 };
+#[cfg(feature = "loop-v2")]
+pub(crate) use evaluator::symjit_plane::decode_plane_application_mir;
 #[cfg(all(
     feature = "symbolica-runtime",
     any(test, feature = "python-generation-bridge")
@@ -5131,6 +5133,11 @@ pub(crate) use evaluator::{canonical_saved_evaluator, decode_exact_evaluator_sta
 mod wavefunctions;
 #[cfg(feature = "symbolica-runtime")]
 pub(crate) use wavefunctions::massless_dirac_batch;
+#[cfg(test)]
+pub(crate) use wavefunctions::{
+    ext_antiquark_dirac_massive, ext_antiquark_weyl_array, ext_gluon, ext_massive_vector,
+    ext_quark_dirac_massive, ext_quark_weyl_array,
+};
 use wavefunctions::*;
 
 #[cfg(test)]

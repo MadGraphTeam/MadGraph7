@@ -723,6 +723,8 @@ pub(crate) struct Runner {
     runtimes: HashMap<V2Precision, Box<dyn Any + Send>>,
     /// Cached tree liveness for structurally zero Born rows.
     structural_trees: std::sync::OnceLock<Option<Arc<TreeRows>>>,
+    /// Cached runtime parity (`h <-> -h`) certification per external parameter binding.
+    parity_cache: rusticol_core::loop_v2::parity::ParityCache,
 }
 
 impl Runner {
@@ -740,6 +742,7 @@ impl Runner {
             executors: BTreeMap::new(),
             runtimes: HashMap::new(),
             structural_trees: std::sync::OnceLock::new(),
+            parity_cache: rusticol_core::loop_v2::parity::ParityCache::default(),
         })
     }
 
@@ -938,7 +941,11 @@ impl Runner {
             .as_deref()
             .and_then(|live| self.trees.live_rows(executor.plan(), live))
             .map(Arc::new);
-        Ok(RowLiveness { live, trees })
+        Ok(RowLiveness {
+            live,
+            trees,
+            parity_halved: false,
+        })
     }
 
     /// Cached row liveness from structurally zero Born rows for inclusive
@@ -966,7 +973,160 @@ impl Runner {
                 })
                 .clone()
         });
-        Ok(RowLiveness { live, trees })
+        Ok(RowLiveness {
+            live,
+            trees,
+            parity_halved: false,
+        })
+    }
+
+    /// Inclusive schedule-B bind + tree fill with certified parity halving
+    /// (matching Python's `v2_executor.rs::evaluate_with` bitwise) and
+    /// automatic fallback to structural zero-Born liveness.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_inclusive<T: Native>(
+        &mut self,
+        precision: V2Precision,
+        lanes: usize,
+        values: &[Rational],
+        scales: &[Rational],
+        incoming: &[Vec<Rational>],
+        poles: bool,
+        options: &V2Options,
+        zero: &T,
+    ) -> RusticolResult<(BoundParameters<T>, TreeInputs<T>, RowLiveness)>
+    where
+        Complex<T>: Real + EvaluationDomain,
+        TreeRuntime<T>: Send,
+    {
+        use rusticol_core::loop_v2::parity::{self, ParityVerdict};
+        self.executor(lanes)?;
+        if !self.runtimes.contains_key(&precision) {
+            let runtime = self.trees.runtime(zero)?;
+            self.runtimes.insert(precision, Box::new(runtime));
+        }
+        let bound = {
+            let runtime = self
+                .runtimes
+                .get_mut(&precision)
+                .and_then(|rt| rt.downcast_mut::<TreeRuntime<T>>())
+                .ok_or_else(|| invalid("a tree runtime of another carrier"))?;
+            let executor = &self.executors[&lanes];
+            let trees = &self.trees;
+            executor.install(|| trees.bind(runtime, values, scales, zero))?
+        };
+        // Check or certify parity verdict BEFORE structural_liveness so
+        // `executor.live` never thrashes and certification depends solely on
+        // `(plan, trees, values)` (never on batch momenta or scales).
+        let verdict = if options.schedule == rusticol_core::loop_execution::v2::Schedule::B
+            && let Some(bound_f64) =
+                (&bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
+        {
+            match self.parity_cache.get(values) {
+                Some(v) => Some(v),
+                None => {
+                    let executor = &self.executors[&lanes];
+                    let trees = &self.trees;
+                    let cert = executor.install(|| {
+                        parity::certify_binding(executor.plan(), trees, bound_f64)
+                    })?;
+                    let v = if let Some((scheme, ct_phases, bound_snapshot)) = cert {
+                        let scheme = Arc::new(scheme);
+                        let live =
+                            executor.live_rows_parity_scheme(&scheme, options.schedule)?;
+                        let ht = live.as_deref().and_then(|l| {
+                            trees
+                                .live_rows_parity_split(executor.plan(), l, &scheme)
+                                .map(Arc::new)
+                        });
+                        if let (Some(_), Some(ht)) = (&live, ht) {
+                            ParityVerdict::Certified {
+                                scheme,
+                                tree_rows: ht,
+                                ct_slot_phases: ct_phases.into(),
+                                bound_snapshot: Arc::new(bound_snapshot),
+                            }
+                        } else {
+                            ParityVerdict::NotSymmetric
+                        }
+                    } else {
+                        ParityVerdict::NotSymmetric
+                    };
+                    self.parity_cache.set(values.to_vec(), v.clone());
+                    Some(v)
+                }
+            }
+        } else {
+            None
+        };
+        let liveness = match verdict {
+            Some(ParityVerdict::Certified {
+                scheme,
+                tree_rows,
+                ct_slot_phases,
+                bound_snapshot,
+            }) if (&bound as &dyn Any)
+                .downcast_ref::<BoundParameters<f64>>()
+                .is_some_and(|b| {
+                    parity::bound_matches_certificate(b, &bound_snapshot, &ct_slot_phases)
+                }) =>
+            {
+                let executor = &self.executors[&lanes];
+                if let Some(live) = executor.live_rows_parity_scheme(&scheme, options.schedule)? {
+                    RowLiveness {
+                        live: Some(live),
+                        trees: Some(tree_rows),
+                        parity_halved: true,
+                    }
+                } else {
+                    self.structural_liveness(lanes, options)?
+                }
+            }
+            _ => self.structural_liveness(lanes, options)?,
+        };
+        let runtime = self
+            .runtimes
+            .get_mut(&precision)
+            .and_then(|rt| rt.downcast_mut::<TreeRuntime<T>>())
+            .ok_or_else(|| invalid("a tree runtime of another carrier"))?;
+        let executor = &self.executors[&lanes];
+        let trees = &self.trees;
+
+        let mut inputs = executor.install(|| -> RusticolResult<TreeInputs<T>> {
+            match liveness.trees.as_deref() {
+                Some(tree_rows) => {
+                    let chunk = trees.fill_points::<T>(incoming.len(), false, TREE_FILL_BUDGET);
+                    trees.inputs_chunked(
+                        runtime,
+                        executor.plan(),
+                        &bound.trees,
+                        incoming,
+                        &bound.constants,
+                        poles,
+                        None,
+                        None,
+                        chunk,
+                        Some(tree_rows),
+                        zero,
+                    )
+                }
+                None => trees.inputs_with(
+                    runtime,
+                    executor.plan(),
+                    &bound.trees,
+                    incoming,
+                    &bound.constants,
+                    poles,
+                    None,
+                    zero,
+                ),
+            }
+        })?;
+        if liveness.parity_halved {
+            parity::double_real_table(&mut inputs.born_squared);
+            parity::double_real_table(&mut inputs.counterterms);
+        }
+        Ok((bound, inputs, liveness))
     }
 
     /// [`Runner::fill`] of a call with a row liveness (the Python binding's
@@ -1051,6 +1211,7 @@ impl Runner {
 pub(crate) struct RowLiveness {
     live: Option<Arc<LiveRows>>,
     trees: Option<Arc<TreeRows>>,
+    parity_halved: bool,
 }
 
 impl RowLiveness {
@@ -1059,6 +1220,7 @@ impl RowLiveness {
         Self {
             live: None,
             trees: None,
+            parity_halved: false,
         }
     }
 }
@@ -1098,7 +1260,11 @@ impl Runner {
                     .as_deref()
                     .and_then(|live| self.trees.live_rows(executor.plan(), live))
                     .map(Arc::new);
-                RowLiveness { live, trees }
+                RowLiveness {
+                    live,
+                    trees,
+                    parity_halved: false,
+                }
             }
             None => RowLiveness::none(),
         };
@@ -2595,11 +2761,10 @@ impl V2Runtime {
             refinement: self.refinement_inputs(),
             ..V2Options::default()
         };
-        let structural = self.process.structural_liveness(lanes, &options)?;
         // The tree and closure stages run on the executor's pool (the
         // runtime's `threads` bound), not on the global one.
-        let (bound, inputs) = self.process.fill_live(
-            precision, lanes, &values, scales, &incoming, poles, &structural, zero,
+        let (bound, inputs, liveness) = self.process.fill_inclusive(
+            precision, lanes, &values, scales, &incoming, poles, &options, zero,
         )?;
         let born = inputs
             .born_squared
@@ -2618,7 +2783,7 @@ impl V2Runtime {
         let backend = self.backends.get_mut(&precision).expect("the backend");
         let results = self
             .process
-            .evaluate_live(lanes, &batch, zero, backend, options, &structural)?;
+            .evaluate_live(lanes, &batch, zero, backend, options, &liveness)?;
         // The companion's seeds take the FFT where certified, never required
         // (`plan_export.NativeExecutor.scaleless`).
         let options = V2Options {
@@ -2631,11 +2796,20 @@ impl V2Runtime {
         // A model with pole regulators: the split selections also form the
         // counterterm and field components with the IR regulator at 0, the
         // counterterms' UV parts (`plan_export.NativeExecutor.reduce`).
+        // Match Python's `tree_inputs` (never parity-halved, and avoids
+        // evicting `executor.live`'s cached parity liveness).
         let counterterms_uv =
             match (self.regulated_values(&values), mode.split()) {
                 (Some(regulated), true) => {
                     let (_, inputs) = self.process.fill_live(
-                        precision, lanes, &regulated, scales, &incoming, true, &structural, zero,
+                        precision,
+                        lanes,
+                        &regulated,
+                        scales,
+                        &incoming,
+                        true,
+                        &RowLiveness::none(),
+                        zero,
                     )?;
                     Some(inputs.counterterms.ok_or_else(|| {
                         invalid("the tree program forms no counterterm components")
@@ -2648,21 +2822,20 @@ impl V2Runtime {
         // residues of its lanes (`plan_export.NativeExecutor.reduce`).
         let twin_results = if mode.split() && self.companion()?.is_some() {
             let twin = self.scaleless.as_mut().expect("the companion is built");
-            let twin_structural = twin.structural_liveness(lanes, &options)?;
-            let (bound, inputs) = twin.fill_live(
+            let (bound, inputs, twin_liveness) = twin.fill_inclusive(
                 precision,
                 lanes,
                 &values,
                 scales,
                 &incoming,
                 true,
-                &twin_structural,
+                &options,
                 zero,
             )?;
             let batch = v2_batch(incoming, scales, bound, inputs.block_rows, inputs.born);
             let backend = self.backends.get_mut(&precision).expect("the backend");
             let twin_results =
-                twin.evaluate_live(lanes, &batch, zero, backend, options, &twin_structural)?;
+                twin.evaluate_live(lanes, &batch, zero, backend, options, &twin_liveness)?;
             if twin_results.len() != results.len() {
                 return Err(invalid("the companion evaluated another batch"));
             }

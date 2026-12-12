@@ -21,7 +21,7 @@ use super::dress::{Carrier, cast};
 use super::kernels::dispatched;
 use crate::{RusticolError, RusticolResult};
 use rayon::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 use symbolica::domains::float::{Complex, Real};
 use symbolica::domains::rational::Rational;
@@ -94,6 +94,48 @@ pub struct Interference {
     keys: [OnceLock<Keys>; 2],
 }
 
+/// Lookup map `tensor -> active slot` in `0..active_tensors.len()`, using a
+/// dense table when the largest active tensor index is compact and falling back
+/// to a hash map when sparse ket tensors have huge indices (avoiding OOM on
+/// large declared `tensors` with only a few active cells).
+enum TensorSlotMap {
+    Dense(Vec<usize>),
+    Sparse(HashMap<usize, usize>),
+}
+
+impl TensorSlotMap {
+    fn build(active_tensors: &[usize]) -> Self {
+        let Some(&max_t) = active_tensors.last() else {
+            return Self::Dense(Vec::new());
+        };
+        let dense_len = max_t.checked_add(1);
+        let max_dense = active_tensors.len().saturating_mul(8).max(65_536);
+        if let Some(len) = dense_len
+            && len <= max_dense
+        {
+            let mut table = vec![usize::MAX; len];
+            for (slot, &t) in active_tensors.iter().enumerate() {
+                table[t] = slot;
+            }
+            Self::Dense(table)
+        } else {
+            let mut map = HashMap::with_capacity(active_tensors.len());
+            for (slot, &t) in active_tensors.iter().enumerate() {
+                map.insert(t, slot);
+            }
+            Self::Sparse(map)
+        }
+    }
+
+    #[inline(always)]
+    fn get(&self, t: usize) -> Option<usize> {
+        match self {
+            Self::Dense(table) => table.get(t).copied().filter(|&s| s != usize::MAX),
+            Self::Sparse(map) => map.get(&t).copied(),
+        }
+    }
+}
+
 /// One deduplicated z-sum key of [`Interference::keys`]: its `(bra order, bra
 /// group, metric class)`, the sorted ket tensors actually read by kets using
 /// this key (never computing unreferenced ket tensors in `0..limit`), and the
@@ -103,7 +145,7 @@ struct KeyInfo {
     group: usize,
     class: usize,
     active_tensors: Vec<usize>,
-    tensor_slot: Vec<usize>,
+    tensor_slot: TensorSlotMap,
 }
 
 /// The z-sum keys of [`Interference::keys`]: per key its [`KeyInfo`], and per
@@ -137,9 +179,9 @@ enum MetricClass<T> {
     /// Dense real matrix row-major `[b * stride + t]` (`0` for absent cells).
     RealDense { values: Vec<T>, stride: usize },
     /// Sparse real rows `rows[b] = [(t, m_re), ...]`, ascending in `t`.
-    RealSparse { rows: Vec<Vec<(u32, T)>> },
+    RealSparse { rows: Vec<Vec<(usize, T)>> },
     /// General sparse complex rows `rows[b] = [(t, m), ...]`, ascending in `t`.
-    ComplexSparse { rows: Vec<Vec<(u32, Complex<T>)>> },
+    ComplexSparse { rows: Vec<Vec<(usize, Complex<T>)>> },
 }
 
 /// The metric classes of an interference program in a carrier.
@@ -185,11 +227,11 @@ impl<T: Carrier> InterferenceRuntime<T> {
             }
             MetricClass::RealSparse { rows } => rows[b]
                 .iter()
-                .map(|(t, v)| (*t as usize, Complex::new(v.clone(), v.zero())))
+                .map(|(t, v)| (*t, Complex::new(v.clone(), v.zero())))
                 .collect(),
             MetricClass::ComplexSparse { rows } => rows[b]
                 .iter()
-                .map(|(t, v)| (*t as usize, v.clone()))
+                .map(|(t, v)| (*t, v.clone()))
                 .collect(),
         }
     }
@@ -440,36 +482,65 @@ dispatched! {
 #[inline(always)]
 fn z_sums_real_sparse_body<T: Carrier, const R: usize>(
     bras: &[(usize, usize)],
-    metric: &[Vec<(u32, T)>],
+    metric: &[Vec<(usize, T)>],
     keep_bra: Option<&[bool]>,
-    tensor_slot: &[usize],
+    tensor_slot: &TensorSlotMap,
     x_re: &[T],
     x_im: &[T],
     z_re: &mut [T],
     z_im: &mut [T],
 ) {
-    let limit = tensor_slot.len();
-    for &(b, j) in bras {
-        if keep_bra.is_some_and(|keep| !keep[b]) {
-            continue;
+    match tensor_slot {
+        TensorSlotMap::Dense(table) => {
+            let limit = table.len();
+            for &(b, j) in bras {
+                if keep_bra.is_some_and(|keep| !keep[b]) {
+                    continue;
+                }
+                let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
+                let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
+                for (t, m_ref) in &metric[b] {
+                    let t = *t;
+                    if t >= limit {
+                        break;
+                    }
+                    let slot = table[t];
+                    if slot == usize::MAX {
+                        continue;
+                    }
+                    let m = m_ref.clone();
+                    let zr: &mut [T; R] =
+                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
+                    let zi: &mut [T; R] =
+                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    for lane in 0..R {
+                        zr[lane] += xr[lane].clone() * &m;
+                        zi[lane] += xi[lane].clone() * &m;
+                    }
+                }
+            }
         }
-        let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
-        let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
-        for (t, m_ref) in &metric[b] {
-            let t = *t as usize;
-            if t >= limit {
-                break;
-            }
-            let slot = tensor_slot[t];
-            if slot == usize::MAX {
-                continue;
-            }
-            let m = m_ref.clone();
-            let zr: &mut [T; R] = (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-            let zi: &mut [T; R] = (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
-            for lane in 0..R {
-                zr[lane] += xr[lane].clone() * &m;
-                zi[lane] += xi[lane].clone() * &m;
+        TensorSlotMap::Sparse(map) => {
+            for &(b, j) in bras {
+                if keep_bra.is_some_and(|keep| !keep[b]) {
+                    continue;
+                }
+                let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
+                let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
+                for (t, m_ref) in &metric[b] {
+                    let Some(&slot) = map.get(t) else {
+                        continue;
+                    };
+                    let m = m_ref.clone();
+                    let zr: &mut [T; R] =
+                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
+                    let zi: &mut [T; R] =
+                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    for lane in 0..R {
+                        zr[lane] += xr[lane].clone() * &m;
+                        zi[lane] += xi[lane].clone() * &m;
+                    }
+                }
             }
         }
     }
@@ -479,9 +550,9 @@ dispatched! {
     #[allow(clippy::too_many_arguments)]
     fn z_sums_real_sparse<T: Carrier, const R: usize>(
         bras: &[(usize, usize)],
-        metric: &[Vec<(u32, T)>],
+        metric: &[Vec<(usize, T)>],
         keep_bra: Option<&[bool]>,
-        tensor_slot: &[usize],
+        tensor_slot: &TensorSlotMap,
         x_re: &[T],
         x_im: &[T],
         z_re: &mut [T],
@@ -494,37 +565,67 @@ dispatched! {
 #[inline(always)]
 fn z_sums_complex_sparse_body<T: Carrier, const R: usize>(
     bras: &[(usize, usize)],
-    metric: &[Vec<(u32, Complex<T>)>],
+    metric: &[Vec<(usize, Complex<T>)>],
     keep_bra: Option<&[bool]>,
-    tensor_slot: &[usize],
+    tensor_slot: &TensorSlotMap,
     x_re: &[T],
     x_im: &[T],
     z_re: &mut [T],
     z_im: &mut [T],
 ) {
-    let limit = tensor_slot.len();
-    for &(b, j) in bras {
-        if keep_bra.is_some_and(|keep| !keep[b]) {
-            continue;
+    match tensor_slot {
+        TensorSlotMap::Dense(table) => {
+            let limit = table.len();
+            for &(b, j) in bras {
+                if keep_bra.is_some_and(|keep| !keep[b]) {
+                    continue;
+                }
+                let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
+                let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
+                for (t, m) in &metric[b] {
+                    let t = *t;
+                    if t >= limit {
+                        break;
+                    }
+                    let slot = table[t];
+                    if slot == usize::MAX {
+                        continue;
+                    }
+                    let mr = m.re.clone();
+                    let mi = m.im.clone();
+                    let zr: &mut [T; R] =
+                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
+                    let zi: &mut [T; R] =
+                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    for lane in 0..R {
+                        zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
+                        zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
+                    }
+                }
+            }
         }
-        let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
-        let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
-        for (t, m) in &metric[b] {
-            let t = *t as usize;
-            if t >= limit {
-                break;
-            }
-            let slot = tensor_slot[t];
-            if slot == usize::MAX {
-                continue;
-            }
-            let mr = m.re.clone();
-            let mi = m.im.clone();
-            let zr: &mut [T; R] = (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-            let zi: &mut [T; R] = (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
-            for lane in 0..R {
-                zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
-                zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
+        TensorSlotMap::Sparse(map) => {
+            for &(b, j) in bras {
+                if keep_bra.is_some_and(|keep| !keep[b]) {
+                    continue;
+                }
+                let xr: &[T; R] = x_re[j * R..][..R].try_into().expect("a lane block");
+                let xi: &[T; R] = x_im[j * R..][..R].try_into().expect("a lane block");
+                for (t, m) in &metric[b] {
+                    let Some(&slot) = map.get(t) else {
+                        continue;
+                    };
+                    let mr = m.re.clone();
+                    let mi = m.im.clone();
+                    let zr: &mut [T; R] =
+                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
+                    let zi: &mut [T; R] =
+                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    for lane in 0..R {
+                        zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
+                        zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
+                    }
+                }
             }
         }
     }
@@ -534,9 +635,9 @@ dispatched! {
     #[allow(clippy::too_many_arguments)]
     fn z_sums_complex_sparse<T: Carrier, const R: usize>(
         bras: &[(usize, usize)],
-        metric: &[Vec<(u32, Complex<T>)>],
+        metric: &[Vec<(usize, Complex<T>)>],
         keep_bra: Option<&[bool]>,
-        tensor_slot: &[usize],
+        tensor_slot: &TensorSlotMap,
         x_re: &[T],
         x_im: &[T],
         z_re: &mut [T],
@@ -606,7 +707,7 @@ fn compute_z_stripe<T: Carrier, const R: usize>(
     class: usize,
     keep_bra: Option<&[bool]>,
     active_tensors: &[usize],
-    tensor_slot: &[usize],
+    tensor_slot: &TensorSlotMap,
     x_re: &[T],
     x_im: &[T],
     z_re: &mut [T],
@@ -892,6 +993,38 @@ impl Interference {
         &self.outputs
     }
 
+    /// Whether every exact colour-metric cell in this interference program is
+    /// strictly real (`im == 0`).
+    pub(crate) fn is_real_metric(&self) -> bool {
+        match &self.cells {
+            MetricCells::List(cells) => cells.iter().all(|(_, _, _, v)| v[1].is_zero()),
+            MetricCells::Table { values, .. } => values
+                .iter()
+                .all(|terms| terms.iter().all(|(_, v)| v[1].is_zero())),
+        }
+    }
+
+    /// Coupling slots referenced by `Ket::Born` (external-field insertion)
+    /// entries, along with whether any `Ket::Vector` entry carries an explicit
+    /// coupling multiplier.
+    pub(crate) fn coupling_entry_constraints(&self) -> (Vec<usize>, Vec<usize>) {
+        let mut born_slots = Vec::new();
+        let mut vector_slots = Vec::new();
+        for entry in &self.entries {
+            if let Some(slot) = entry.coupling {
+                match entry.ket {
+                    Ket::Born(_) => born_slots.push(slot),
+                    Ket::Vector(_) => vector_slots.push(slot),
+                }
+            }
+        }
+        born_slots.sort_unstable();
+        born_slots.dedup();
+        vector_slots.sort_unstable();
+        vector_slots.dedup();
+        (born_slots, vector_slots)
+    }
+
     /// The metric classes in carrier `T`: per class, the exact sum of each
     /// (b, t) cell's kept powers times `3^e`, cast once. Table metrics share
     /// one transposed `u16`/`u32` cell-id array across all classes (saving
@@ -987,7 +1120,7 @@ impl Interference {
                                 .map(|row| {
                                     row.into_iter()
                                         .filter_map(|(t, [re, _])| {
-                                            (!re.is_zero()).then(|| (t as u32, cast(zero, &re)))
+                                            (!re.is_zero()).then(|| (t, cast(zero, &re)))
                                         })
                                         .collect()
                                 })
@@ -1000,7 +1133,7 @@ impl Interference {
                                     row.into_iter()
                                         .filter_map(|(t, [re, im])| {
                                             (!re.is_zero() || !im.is_zero()).then(|| {
-                                                (t as u32, Complex::new(cast(zero, &re), cast(zero, &im)))
+                                                (t, Complex::new(cast(zero, &re), cast(zero, &im)))
                                             })
                                         })
                                         .collect()
@@ -1284,7 +1417,7 @@ impl Interference {
                                     let (z_re, z_im) = &zs[key_id][s];
                                     let slots = &keys[key_id].tensor_slot;
                                     for &(t, c) in components {
-                                        let slot = slots[t];
+                                        let slot = slots.get(t).expect("active ket tensor");
                                         let z = Complex::new(
                                             z_re[slot * lanes + lane].clone(),
                                             z_im[slot * lanes + lane].clone(),
@@ -1325,7 +1458,7 @@ impl Interference {
 
     fn build_keys(&self, poles: bool) -> Keys {
         let mut index: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
-        let mut used_tensors: Vec<Vec<bool>> = Vec::new();
+        let mut used_tensors: Vec<BTreeSet<usize>> = Vec::new();
         let mut per_entry = Vec::with_capacity(self.entries.len());
         for (entry, classes) in self.entries.iter().zip(&self.classes) {
             if !poles && self.outputs[entry.output] != 0 {
@@ -1346,11 +1479,11 @@ impl Interference {
                             let next = index.len();
                             let key = *index.entry((entry.bra, g, class)).or_insert(next);
                             if key == used_tensors.len() {
-                                used_tensors.push(vec![false; self.tensors]);
+                                used_tensors.push(BTreeSet::new());
                             }
-                            let flags = &mut used_tensors[key];
+                            let set = &mut used_tensors[key];
                             for &(t, _) in components {
-                                flags[t] = true;
+                                set.insert(t);
                             }
                             key
                         })
@@ -1365,21 +1498,12 @@ impl Interference {
                 group: 0,
                 class: 0,
                 active_tensors: Vec::new(),
-                tensor_slot: Vec::new(),
+                tensor_slot: TensorSlotMap::Dense(Vec::new()),
             })
             .collect();
         for ((bra, group, class), at) in index {
-            let flags = &used_tensors[at];
-            let active_tensors: Vec<usize> = flags
-                .iter()
-                .enumerate()
-                .filter_map(|(t, &used)| used.then_some(t))
-                .collect();
-            let max_t = active_tensors.last().map_or(0, |&t| t + 1);
-            let mut tensor_slot = vec![usize::MAX; max_t];
-            for (slot, &t) in active_tensors.iter().enumerate() {
-                tensor_slot[t] = slot;
-            }
+            let active_tensors: Vec<usize> = used_tensors[at].iter().copied().collect();
+            let tensor_slot = TensorSlotMap::build(&active_tensors);
             keys[at] = KeyInfo {
                 bra,
                 group,
@@ -1486,7 +1610,7 @@ impl Interference {
                                         let (z_re, z_im) = &zs[key_id][s];
                                         let slots = &keys[key_id].tensor_slot;
                                         for &(t, c) in components {
-                                            let slot = slots[t];
+                                            let slot = slots.get(t).expect("active ket tensor");
                                             let z = Complex::new(
                                                 z_re[slot * lanes + lane].clone(),
                                                 z_im[slot * lanes + lane].clone(),
@@ -2065,5 +2189,66 @@ mod tests {
         assert!(new(table(vec![vec![0, 0]; 2])).is_err());
         assert!(new(table(vec![vec![0]; 3])).is_err());
         assert!(new(table(vec![vec![0, 1]; 3])).is_err());
+    }
+
+    #[test]
+    fn sparse_metric_handles_huge_declared_tensors_without_truncation_or_oom() {
+        // Large declared `tensors = usize::MAX` with only tensor 0 active must not OOM.
+        let huge = Interference::new(
+            1,
+            1,
+            usize::MAX,
+            MetricCells::List(vec![(0, 0, 0, [r(3), r(0)])]),
+            &[(0, 0, 0)],
+            &[(0, 0, 0)],
+            1,
+            vec![Entry {
+                bra: 0,
+                ket: Ket::Vector(0),
+                coupling: None,
+                grade: 0,
+                degree: None,
+                output: 0,
+            }],
+            vec![0],
+            0,
+            None,
+        )
+        .unwrap();
+        let rt = huge.runtime(&0.0);
+        let born = [Complex::new(2.0, 0.0)];
+        let ket = [Complex::new(5.0, 0.0)];
+        let out = huge.evaluate(&rt, &born, None, 1, &ket, 1, 1, &[], true, &0.0);
+        assert_eq!(out, vec![60.0]);
+
+        // Tensor index `2^32` must not truncate to `0` on 64-bit targets.
+        #[cfg(target_pointer_width = "64")]
+        {
+            let high_t: usize = 1usize << 32;
+            let wide = Interference::new(
+                1,
+                1,
+                high_t + 1,
+                MetricCells::List(vec![(0, high_t, 0, [r(7), r(0)])]),
+                &[(0, 0, 0)],
+                &[(high_t, 0, 0)],
+                1,
+                vec![Entry {
+                    bra: 0,
+                    ket: Ket::Vector(0),
+                    coupling: None,
+                    grade: 0,
+                    degree: None,
+                    output: 0,
+                }],
+                vec![0],
+                0,
+                None,
+            )
+            .unwrap();
+            let rt_w = wide.runtime(&0.0);
+            let out_w = wide.evaluate(&rt_w, &born, None, 1, &ket, 1, 1, &[], true, &0.0);
+            assert_eq!(out_w, vec![140.0]);
+        }
     }
 }

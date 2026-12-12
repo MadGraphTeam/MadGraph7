@@ -193,6 +193,29 @@ impl<T: Carrier> FamilyNumerator<T> {
     pub fn reals(&self) -> usize {
         self.accumulators.iter().map(Vec::len).sum()
     }
+
+    /// Fold a half-helicity numerator `N(q; h1)` of a certified parity-symmetric
+    /// process into the full helicity sum
+    /// `N(q; h1) + N(q; -h1) = N(q; h1) - conj(N(q; h1)) = 2i * Im(N(q; h1))`
+    /// in place. Non-finite real parts are propagated to the imaginary slot so
+    /// [`Self::finite_lanes`] never masks a `NaN` or `±∞`.
+    pub(crate) fn parity_fold_imag_double<const L: usize>(&mut self, zero: &T) {
+        let v = lane_vector_len(L);
+        for values in &mut self.accumulators {
+            for z in values.chunks_exact_mut(v) {
+                let (re, im) = z.split_at_mut(L);
+                for l in 0..L {
+                    if !re[l].is_finite() {
+                        im[l] = re[l].clone();
+                    } else {
+                        let doubled = im[l].clone() + &im[l];
+                        im[l] = doubled;
+                    }
+                    re[l].clone_from(zero);
+                }
+            }
+        }
+    }
 }
 
 /// The trace `τ[m] = Σ_α row[α][α][m]` of one output row of a trace step

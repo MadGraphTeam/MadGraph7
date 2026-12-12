@@ -643,6 +643,11 @@ pub struct Content {
     pub d_out: usize,
     pub degree: usize,
     pub rows: usize,
+    /// Bitmask of external legs dressed by this content.
+    pub mask: u64,
+    /// For each content row `r`, the index of its negated-helicity partner
+    /// row (`-row_helicities[r]`), or `u32::MAX` when absent.
+    pub flip_row: Arc<Vec<u32>>,
     pub terms: Vec<ContentTerm>,
     /// `(d_in, d_out)` layout for open-loop inputs (shared by the contents
     /// of one fused list and dimensions).
@@ -1335,6 +1340,9 @@ pub struct LoopProgramV4 {
     pub legs: usize,
     /// Born helicity rows (seed rows).
     pub rows: usize,
+    /// Per leg its sorted helicities: the Born rows are their Cartesian product
+    /// (last leg fastest).
+    pub helicities: Vec<Vec<i32>>,
     /// Observable columns (per squared-order sector and observable).
     pub columns: usize,
     /// The Born helicity rows each column seeds.
@@ -2745,6 +2753,17 @@ impl LoopProgramV4 {
                                     monomial.iter().all(|&(p, _)| p < k.inputs.len()),
                                     "kernel monomial input index",
                                 )?;
+                                // Reject duplicate input exponents whose combined power overflows `u32`.
+                                let mut totals: Vec<(usize, u32)> = Vec::new();
+                                for &(p, e) in monomial {
+                                    if let Some(slot) = totals.iter_mut().find(|(v, _)| *v == p) {
+                                        slot.1 = slot.1.checked_add(e).ok_or_else(|| {
+                                            invalid("kernel monomial exponent overflow")
+                                        })?;
+                                    } else {
+                                        totals.push((p, e));
+                                    }
+                                }
                                 Ok(KernelTerm {
                                     constant: *constant,
                                     monomial: monomial.clone(),
@@ -2765,8 +2784,45 @@ impl LoopProgramV4 {
         // decoded) and dimensions: the contents of one key share them.
         type Layouts = (Arc<SegmentLayout>, Arc<SegmentLayout>);
         let mut layouts_of: WordMap<(usize, usize, usize), Layouts> = WordMap::default();
+        let mut flip_of: WordMap<usize, Arc<Vec<u32>>> = WordMap::default();
         for index in 0..file.contents.len() {
             let c = &file.contents[index];
+            let flip_key = Arc::as_ptr(&c.row_helicities) as usize;
+            let flip_row = match flip_of.get(&flip_key) {
+                Some(found) => Arc::clone(found),
+                None => {
+                    let hels = c.row_helicities.as_slice();
+                    let mut by_hel: HashMap<&[i32], u32> = HashMap::with_capacity(hels.len());
+                    for (r, h) in hels.iter().enumerate() {
+                        if let Ok(r32) = u32::try_from(r) {
+                            by_hel.insert(h.as_slice(), r32);
+                        }
+                    }
+                    let mut neg = Vec::new();
+                    let mut flip = Vec::with_capacity(hels.len());
+                    for h in hels {
+                        neg.clear();
+                        let mut valid = true;
+                        for &v in h {
+                            match v.checked_neg() {
+                                Some(nv) => neg.push(nv),
+                                None => {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if valid {
+                            flip.push(by_hel.get(neg.as_slice()).copied().unwrap_or(u32::MAX));
+                        } else {
+                            flip.push(u32::MAX);
+                        }
+                    }
+                    let made = Arc::new(flip);
+                    flip_of.insert(flip_key, Arc::clone(&made));
+                    made
+                }
+            };
             let key = (Arc::as_ptr(&c.fused) as usize, c.d_in, c.d_out);
             let (open, seeded) = match layouts_of.get(&key) {
                 Some((open, seeded)) => (Arc::clone(open), Arc::clone(seeded)),
@@ -2927,7 +2983,7 @@ impl LoopProgramV4 {
                     rows: TermRows::default(),
                 });
             }
-            let (d_in, d_out, degree, rows) = (c.d_in, c.d_out, c.degree, c.rows);
+            let (d_in, d_out, degree, rows, mask) = (c.d_in, c.d_out, c.degree, c.rows, c.mask);
             // The file's term rows are read only here: the program takes them.
             for (term, from) in terms.iter_mut().zip(&mut file.contents[index].terms) {
                 term.rows = std::mem::take(&mut from.rows);
@@ -2937,6 +2993,8 @@ impl LoopProgramV4 {
                 d_out,
                 degree,
                 rows,
+                mask,
+                flip_row,
                 terms,
                 open,
                 seeded,
@@ -3119,6 +3177,7 @@ impl LoopProgramV4 {
         let mut program = Self {
             legs: file.legs,
             rows: file.rows,
+            helicities: file.helicities,
             columns,
             column_rows: ColumnRows::new(file.rows, columns, file.column_rows.as_deref())?,
             column_weights,

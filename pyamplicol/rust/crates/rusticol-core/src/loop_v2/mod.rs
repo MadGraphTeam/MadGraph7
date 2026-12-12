@@ -29,6 +29,7 @@ pub mod interference;
 pub mod kernels;
 pub mod merged;
 pub mod observables;
+pub mod parity;
 pub mod plan;
 pub mod poly;
 pub mod prime;

@@ -1098,6 +1098,52 @@ pub mod v2 {
             self.live_rows_inner(rows, families, schedule, true)
         }
 
+        /// Internal per-family optimal parity halving: caches a `LiveRows`
+        /// pruned per family to that family's last-dressed eligible leg, with
+        /// `structural: true` and `parity_fold: true`.
+        pub fn live_rows_parity_scheme(
+            &self,
+            scheme: &crate::loop_v2::parity::ParityScheme,
+            schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            if schedule != Schedule::B || !scheme.is_certified() {
+                return Ok(None);
+            }
+            let listed = b_families(&self.plan, None);
+            let latest = self.live.lock().ok().and_then(|mut latest| {
+                let hit = latest
+                    .as_ref()
+                    .filter(|live| {
+                        live.rows == scheme.born_rows()
+                            && live.listed() == listed
+                            && live.structural()
+                            && live.parity_fold()
+                            && live.parity_matches(scheme.leg_masks(), scheme.family_legs())
+                    })
+                    .cloned();
+                if hit.is_none() {
+                    *latest = None;
+                }
+                hit
+            });
+            if latest.is_some() {
+                return Ok(latest);
+            }
+            let live = self
+                .plan
+                .live_rows_parity_families(
+                    scheme.born_rows(),
+                    scheme.leg_masks(),
+                    scheme.family_legs(),
+                    &listed,
+                )?
+                .map(Arc::new);
+            if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
+                *latest = Some(live.clone());
+            }
+            Ok(live)
+        }
+
         fn live_rows_inner(
             &self,
             rows: &[bool],
@@ -1126,6 +1172,7 @@ pub mod v2 {
                         live.rows == rows
                             && live.listed() == listed
                             && live.structural() == structural
+                            && !live.parity_fold()
                     })
                     .cloned();
                 if hit.is_none() {
@@ -1500,7 +1547,12 @@ pub mod v2 {
             steps().filter(|s| s.split.is_some()).count() as u64,
         );
         report.count(DRESSING_WORK, modelled_work(steps()));
-        let numerators: Vec<_> = runs.into_iter().map(|run| run.numerator).collect();
+        let mut numerators: Vec<_> = runs.into_iter().map(|run| run.numerator).collect();
+        if live.is_some_and(LiveRows::parity_fold) {
+            for numerator in &mut numerators {
+                numerator.parity_fold_imag_double::<L>(&data.zero);
+            }
+        }
         report.peak(
             "family numerators (one bucket chunk)",
             numerators.iter().map(FamilyNumerator::reals).sum(),

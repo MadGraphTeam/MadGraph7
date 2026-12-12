@@ -101,6 +101,11 @@ pub(super) struct Liveness {
 /// interaction programs it keeps.
 pub struct TreeRows {
     pub(super) closure_rows: Vec<bool>,
+    /// Optional separate kept rows for counterterm closures, counterterm
+    /// interferences, and Born squaring (used by split per-family parity
+    /// halving: Born trees keep `closure_rows` for per-family leg masks while
+    /// counterterms and `|A0|^2` run only on the single optimal parity half).
+    pub(super) ct_closure_rows: Option<Vec<bool>>,
     pub(super) trees: Liveness,
     pub(super) counterterms: Option<Liveness>,
     /// True when derived from structurally zero Born rows rather than a
@@ -115,9 +120,9 @@ impl TreeProgram {
     /// follow its interactions).
     pub(super) fn restrict_rows(&mut self, restriction: Restriction) {
         let (mut trees, mut counterterms) = self.needed(&restriction);
-        prune(&mut self.interactions, &mut trees);
+        prune(&mut self.interactions, self.model_offset, &mut trees);
         if let Some(ct) = &mut self.counterterm_trees {
-            prune(&mut ct.interactions, &mut counterterms);
+            prune(&mut ct.interactions, ct.layout.model_offset, &mut counterterms);
         }
         self.closure_rows = Some(restriction.rows);
     }
@@ -151,12 +156,12 @@ impl TreeProgram {
         let restriction = Restriction::reading(plan, rows, &live.read);
         let (mut trees, mut counterterms) = self.needed(&restriction);
         Some(TreeRows {
-            trees: liveness(&self.interactions, &mut trees),
-            counterterms: self
-                .counterterm_trees
-                .as_ref()
-                .map(|ct| liveness(&ct.interactions, &mut counterterms)),
+            trees: liveness(&self.interactions, self.model_offset, &mut trees),
+            counterterms: self.counterterm_trees.as_ref().map(|ct| {
+                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
             closure_rows: restriction.rows,
+            ct_closure_rows: None,
             structural: false,
         })
     }
@@ -171,8 +176,12 @@ impl TreeProgram {
         }
         let mut live = vec![false; self.rows];
         for term in &self.terms {
-            if term.contributions.is_empty() || term.blocks.is_empty() {
+            if term.contributions.is_empty() {
                 continue;
+            }
+            // A constant Born closure term with no blocks is active on every row.
+            if term.blocks.is_empty() {
+                return None;
             }
             for (row, flag) in live.iter_mut().enumerate() {
                 if !*flag && term.blocks.iter().all(|&b| self.blocks[b][row].is_some()) {
@@ -214,12 +223,50 @@ impl TreeProgram {
         let restriction = Restriction::reading(plan, rows, &live.read);
         let (mut trees, mut counterterms) = self.needed(&restriction);
         Some(TreeRows {
-            trees: liveness(&self.interactions, &mut trees),
-            counterterms: self
-                .counterterm_trees
-                .as_ref()
-                .map(|ct| liveness(&ct.interactions, &mut counterterms)),
+            trees: liveness(&self.interactions, self.model_offset, &mut trees),
+            counterterms: self.counterterm_trees.as_ref().map(|ct| {
+                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
             closure_rows: restriction.rows,
+            ct_closure_rows: None,
+            structural: true,
+        })
+    }
+
+    /// Tree-program liveness for certified per-family parity halving: Born
+    /// trees and Born root closures keep `born_rows` (plus block rows read by
+    /// `live.read`), while counterterm trees, counterterm root closures,
+    /// counterterm interferences, and Born squaring run only on `ct_half_rows`
+    /// (doubled after fill).
+    pub fn live_rows_parity_split(
+        &self,
+        plan: &LoopProgramV4,
+        live: &LiveRows,
+        scheme: &super::super::parity::ParityScheme,
+    ) -> Option<TreeRows> {
+        if plan.amplitude
+            || plan.dressed
+            || self.closure_rows.is_some()
+            || !live.parity_fold()
+            || !scheme.is_certified()
+        {
+            return None;
+        }
+        let born_rows = scheme.born_rows();
+        let ct_half_rows = scheme.ct_half_rows();
+        if born_rows.len() != self.rows || ct_half_rows.len() != self.rows {
+            return None;
+        }
+        let restriction = Restriction::reading(plan, born_rows.to_vec(), &live.read);
+        let (mut trees, mut counterterms) =
+            self.needed_split(born_rows, ct_half_rows, &restriction.blocks);
+        Some(TreeRows {
+            trees: liveness(&self.interactions, self.model_offset, &mut trees),
+            counterterms: self.counterterm_trees.as_ref().map(|ct| {
+                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
+            closure_rows: born_rows.to_vec(),
+            ct_closure_rows: Some(ct_half_rows.to_vec()),
             structural: true,
         })
     }
@@ -231,6 +278,9 @@ impl TreeProgram {
     /// liveness and a plan restricting the same rows at load run the same
     /// ones).
     pub fn row_counts(&self, rows: Option<&TreeRows>) -> (usize, usize) {
+        // Internal structural/parity pruning preserves the unselected full
+        // `tree closure rows` report count expected by caller-selection tests,
+        // while `tree interactions` reflects the actual executed interactions.
         let closure_rows = match (rows, &self.closure_rows) {
             (Some(rows), _) if !rows.structural => rows.closure_rows.iter().filter(|&&k| k).count(),
             (_, Some(kept)) => kept.iter().filter(|&&k| k).count(),
@@ -269,6 +319,17 @@ impl TreeProgram {
     /// The tree and counterterm state components `restriction` reads: the
     /// read block rows' slots and the closure terms' inputs on the kept rows.
     fn needed(&self, restriction: &Restriction) -> (Vec<bool>, Vec<bool>) {
+        self.needed_split(&restriction.rows, &restriction.rows, &restriction.blocks)
+    }
+
+    /// Variant of [`Self::needed`] allowing Born closures (`born_rows`) and
+    /// counterterm closures (`ct_rows`) to keep different helicity row subsets.
+    fn needed_split(
+        &self,
+        born_rows: &[bool],
+        ct_rows: &[bool],
+        blocks: &[bool],
+    ) -> (Vec<bool>, Vec<bool>) {
         let size = self.state_size;
         let counterterm_size = self
             .counterterm_trees
@@ -277,16 +338,13 @@ impl TreeProgram {
         let mut trees = block_slots(
             &self.block_rows,
             &self.block_row_terms,
-            &restriction.blocks,
+            blocks,
             size,
         );
         let mut counterterms = vec![false; counterterm_size];
-        // The state components the closure terms read on the kept rows: a
-        // term input below the trees' state size is a tree slot, any other
-        // a counterterm-program slot.
-        let mut closures = |terms: &[Term]| {
+        let mut closures = |terms: &[Term], rows: &[bool]| {
             for term in terms {
-                for row in (0..restriction.rows.len()).filter(|&row| restriction.rows[row]) {
+                for row in (0..rows.len()).filter(|&row| rows[row]) {
                     let starts: Option<Vec<usize>> = term
                         .blocks
                         .iter()
@@ -308,9 +366,9 @@ impl TreeProgram {
                 }
             }
         };
-        closures(&self.terms);
+        closures(&self.terms, born_rows);
         if let Some(ct) = &self.counterterms {
-            closures(&ct.terms);
+            closures(&ct.terms, ct_rows);
         }
         (trees, counterterms)
     }
@@ -345,20 +403,61 @@ fn block_slots(
 /// `needed` (after the program) depend on, as flags over the program's own
 /// (the program left whole): backward over the steps, an output is kept
 /// when it writes a needed component (which it then defines), an
-/// interaction when a kept output reads its accumulator (its inputs are then
+/// interaction when a kept output reads its accumulator (its current inputs —
+/// plus any momentum or model slots written by an earlier step — are then
 /// needed). `needed` is left as what the kept program reads from outside.
-fn liveness(interactions: &Interactions, needed: &mut [bool]) -> Liveness {
+fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool]) -> Liveness {
+    // Track which state components are written by any step before step `s`, so
+    // momentum/model reads keep their producer whenever a step overwrites them,
+    // without polluting `needed` with external read-only momentum/model slots.
+    let mut written_before: Vec<Vec<bool>> = Vec::with_capacity(interactions.steps.len());
+    let mut running = vec![false; needed.len()];
+    for step in &interactions.steps {
+        written_before.push(running.clone());
+        for &(_acc, _prop, _mom, start, dimension, _pole) in &step.outputs {
+            let end = start.saturating_add(dimension).min(running.len());
+            if start < end {
+                running[start..end].fill(true);
+            }
+        }
+    }
+    let mark_written_range = |needed: &mut [bool], written: &[bool], start: usize, len: usize| {
+        let end = start.saturating_add(len).min(needed.len());
+        for idx in start..end {
+            if written[idx] {
+                needed[idx] = true;
+            }
+        }
+    };
+    let mark_written_models =
+        |needed: &mut [bool], written: &[bool], kernel: usize| {
+            if let Some(models) = interactions.models.get(kernel) {
+                for &m in models {
+                    if let Some(idx) = model_offset.checked_add(m)
+                        && idx < needed.len()
+                        && written[idx]
+                    {
+                        needed[idx] = true;
+                    }
+                }
+            }
+        };
+
     let mut steps = Vec::with_capacity(interactions.steps.len());
-    for step in interactions.steps.iter().rev() {
+    for (step, prev_written) in interactions.steps.iter().zip(&written_before).rev() {
         let mut read = vec![false; step.width];
+        let mut prop_reads: Vec<(usize, usize)> = Vec::new();
         let outputs: Vec<bool> = step
             .outputs
             .iter()
             .map(
-                |&(accumulator, _propagator, _momentum, start, dimension, _pole)| {
+                |&(accumulator, propagator, momentum, start, dimension, _pole)| {
                     let kept = needed[start..start + dimension].iter().any(|&n| n);
                     if kept {
                         read[accumulator] = true;
+                        if let Some(prop_k) = propagator {
+                            prop_reads.push((prop_k, momentum));
+                        }
                     }
                     kept
                 },
@@ -368,10 +467,14 @@ fn liveness(interactions: &Interactions, needed: &mut [bool]) -> Liveness {
             let &(_accumulator, _propagator, _momentum, start, dimension, _pole) = output;
             needed[start..start + dimension].fill(false);
         }
+        for (prop_k, momentum) in prop_reads {
+            mark_written_range(needed, prev_written, momentum, 4);
+            mark_written_models(needed, prev_written, prop_k);
+        }
         let groups = step
             .groups
             .iter()
-            .map(|(_kernel, edges)| {
+            .map(|(kernel, edges)| {
                 edges
                     .iter()
                     .map(|edge| {
@@ -380,6 +483,14 @@ fn liveness(interactions: &Interactions, needed: &mut [bool]) -> Liveness {
                             let (left, right) = (edge.left as usize, edge.right as usize);
                             needed[left..left + edge.left_dimension as usize].fill(true);
                             needed[right..right + edge.right_dimension as usize].fill(true);
+                            mark_written_range(needed, prev_written, edge.left_momentum as usize, 4);
+                            mark_written_range(
+                                needed,
+                                prev_written,
+                                edge.right_momentum as usize,
+                                4,
+                            );
+                            mark_written_models(needed, prev_written, *kernel);
                         }
                         kept
                     })
@@ -395,8 +506,8 @@ fn liveness(interactions: &Interactions, needed: &mut [bool]) -> Liveness {
 /// Keep the interactions and outputs of `interactions` that the state
 /// components `needed` depend on ([`liveness`]'s flags), and drop the
 /// kernel groups left without one.
-fn prune(interactions: &mut Interactions, needed: &mut [bool]) {
-    let live = liveness(interactions, needed);
+fn prune(interactions: &mut Interactions, model_offset: usize, needed: &mut [bool]) {
+    let live = liveness(interactions, model_offset, needed);
     for (step, (groups, outputs)) in interactions.steps.iter_mut().zip(live.steps) {
         let mut kept = outputs.iter();
         step.outputs
@@ -509,7 +620,7 @@ mod tests {
         // Slot 8 reads slot 5 (step 0's kernel-0 interaction) and slot 0.
         let mut one = program();
         let mut needed = needed_of(&[8]);
-        prune(&mut one, &mut needed);
+        prune(&mut one, 14, &mut needed);
         assert_eq!(
             kept(&one),
             [(vec![(0, 0)], vec![5]), (vec![(0, 5)], vec![8])]
@@ -519,7 +630,7 @@ mod tests {
         // Slots 9 and 1: slot 1 is an input, slot 9 reads 6 (kernel 1).
         let mut other = program();
         let mut needed = needed_of(&[9, 1]);
-        prune(&mut other, &mut needed);
+        prune(&mut other, 14, &mut needed);
         assert_eq!(
             kept(&other),
             [(vec![(1, 2)], vec![6]), (vec![(0, 6)], vec![9])]
@@ -527,11 +638,11 @@ mod tests {
         assert_eq!(needed, needed_of(&[1, 2, 3, 4]));
         // Every output read: the program is whole.
         let mut whole = program();
-        prune(&mut whole, &mut needed_of(&[8, 9]));
+        prune(&mut whole, 14, &mut needed_of(&[8, 9]));
         assert_eq!(kept(&whole), kept(&program()));
         // Nothing read: no interaction is left.
         let mut none = program();
-        prune(&mut none, &mut needed_of(&[]));
+        prune(&mut none, 14, &mut needed_of(&[]));
         assert!(
             kept(&none)
                 .iter()
@@ -551,10 +662,10 @@ mod tests {
             };
             let mut pruned = program();
             let mut after_prune = needed_of();
-            prune(&mut pruned, &mut after_prune);
+            prune(&mut pruned, 14, &mut after_prune);
             let whole = program();
             let mut after_flags = needed_of();
-            let flags = liveness(&whole, &mut after_flags);
+            let flags = liveness(&whole, 14, &mut after_flags);
             assert_eq!(after_flags, after_prune, "{slots:?}");
             let flagged: Vec<(Vec<(usize, usize)>, Vec<usize>)> = whole
                 .steps
@@ -585,5 +696,21 @@ mod tests {
                 .collect();
             assert_eq!(flagged, kept(&pruned), "{slots:?}");
         }
+    }
+
+    /// An earlier step writing a slot read via `left_momentum` by a kept later
+    /// step must not be pruned by backward liveness.
+    #[test]
+    fn liveness_keeps_producer_read_as_momentum() {
+        let mut p = program();
+        // Step 0 writes slot 10 (the momentum slot read by step 1's edges).
+        p.steps[0].outputs.push((1, None, 10, 10, 1, false));
+        let mut needed = vec![false; 14];
+        needed[8] = true;
+        prune(&mut p, 14, &mut needed);
+        // Output writing slot 10 in step 0 must survive because step 1 reads
+        // `left_momentum = 10` for kept slot 8.
+        let step0_outs: Vec<usize> = p.steps[0].outputs.iter().map(|o| o.3).collect();
+        assert!(step0_outs.contains(&10), "producer of slot 10 must be kept");
     }
 }

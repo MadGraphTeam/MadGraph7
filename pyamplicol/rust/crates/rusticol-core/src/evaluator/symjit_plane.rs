@@ -2135,6 +2135,105 @@ fn validate_application(
     Ok(optimization_level)
 }
 
+/// Decodes and validates a storage-v4 SymJIT plane application's pre-complexifier
+/// MIR without compiling native machine code (for exact algebraic verification
+/// of the executed binary64 plane kernel alongside its saved exact state).
+#[cfg(feature = "loop-v2")]
+pub(crate) fn decode_plane_application_mir(
+    bytes: &[u8],
+    layout: SymjitPlaneLayout,
+) -> RusticolResult<(
+    symjit::Program,
+    std::collections::HashSet<symjit::backend::Loc>,
+    symjit::backend::Mir,
+)> {
+    let display_path = Path::new("<loop v2 tree plane kernel>");
+    authenticate_storage_v4(bytes, display_path)?;
+    let mut loader_config = explicit_loader_config()?;
+    loader_config.set_defuns(scalar_primitive_defuns()?);
+    let stored = crate::symjit_huge_pages::without_huge_pages(bytes);
+    let mut input = stored.as_ref();
+    let (prog, reals, mir) = guard_symjit_panic(
+        || Application::read_sjb(&mut input, &loader_config),
+        || format!("read plane application MIR {}", display_path.display()),
+    )?
+    .map_err(|error| {
+        RusticolError::compatibility(format!(
+            "could not decode SymJIT storage-v4 plane application {}: {error}",
+            display_path.display()
+        ))
+    })?;
+    if !input.is_empty() {
+        return Err(RusticolError::integrity(format!(
+            "SymJIT plane application {} has {} unauthenticated trailing bytes",
+            display_path.display(),
+            input.len()
+        )));
+    }
+    let config = prog.config();
+    if config.is_enabled_simd512() {
+        return Err(RusticolError::compatibility(
+            "SymJIT plane application enables unsupported SIMD512 code generation",
+        ));
+    }
+    canonical_plane_optimization_level(config, display_path, layout)?;
+    if !config.symbolica()
+        || !config.direct_arena()
+        || config.direct()
+        || config.direct_arena_operation() != 0
+        || !config.direct_arena_identity_output()
+        || config.is_complex() != layout.is_complex()
+    {
+        return Err(RusticolError::integrity(
+            "SymJIT plane application config does not match canonical direct-arena layout",
+        ));
+    }
+    if prog.count_states != layout.input_plane_count()?
+        || prog.count_obs != layout.output_plane_count()?
+        || prog.count_params != 0
+        || prog.count_diffs != 0
+        || prog.count_loops != 0
+        || mir.code.is_complexified
+    {
+        return Err(RusticolError::integrity(
+            "SymJIT plane application counts or MIR form do not match binding layout",
+        ));
+    }
+    let complexified = guard_symjit_panic(
+        || symjit::backend::Complexifier::new(&reals, config.clone()).complexify(&mir),
+        || format!("complexify plane application MIR {}", display_path.display()),
+    )?
+    .map_err(|error| {
+        RusticolError::integrity(format!(
+            "SymJIT plane application {} failed complexification: {error}",
+            display_path.display()
+        ))
+    })?;
+    // Match `symjit::Application::with_mir`: native compilation uses
+    // `prog.builder.consts` unless complexification appended more constants.
+    let effective_consts = if complexified.consts.len() > prog.builder.consts.len() {
+        &complexified.consts
+    } else {
+        &prog.builder.consts
+    };
+    let prefix_ok = complexified.consts.len() >= mir.consts.len()
+        && complexified.consts[..mir.consts.len()]
+            .iter()
+            .zip(&mir.consts)
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+    let effective_ok = effective_consts.len() == complexified.consts.len()
+        && effective_consts
+            .iter()
+            .zip(&complexified.consts)
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+    if !prefix_ok || !effective_ok {
+        return Err(RusticolError::integrity(
+            "SymJIT plane application builder and MIR constant tables diverge",
+        ));
+    }
+    Ok((prog, reals, mir))
+}
+
 fn canonical_plane_optimization_level(
     config: &Config,
     display_path: &Path,

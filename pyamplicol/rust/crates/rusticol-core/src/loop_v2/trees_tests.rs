@@ -79,18 +79,67 @@ fn wide_closure_kernels_are_bitwise_the_baseline() {
         }
     }
     eval_dag_real::<f64, 8>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn eval_avx512(
+        ops: &[DagCplxOp],
+        constants: &[Complex<f64>],
+        real_regs: &[[f64; 8]],
+        re: &mut [[f64; 8]],
+        im: &mut [[f64; 8]],
+        base: usize,
+    ) {
+        eval_dag_cplx::<f64, 8>(ops, constants, real_regs, re, im, base);
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn eval_avx2(
+        ops: &[DagCplxOp],
+        constants: &[Complex<f64>],
+        real_regs: &[[f64; 8]],
+        re: &mut [[f64; 8]],
+        im: &mut [[f64; 8]],
+        base: usize,
+    ) {
+        eval_dag_cplx::<f64, 8>(ops, constants, real_regs, re, im, base);
+    }
     let run = |mode: super::super::kernels::Simd| -> ([u64; 8], [u64; 8]) {
         let mut re = cplx_re_in.clone();
         let mut im = cplx_im_in.clone();
-        dispatch_dag_cplx::<f64, 8>(
-            mode,
-            &ck.cplx_ops,
-            &constants,
-            &real_regs,
-            &mut re,
-            &mut im,
-            ck.cplx_inputs.len(),
-        );
+        match mode {
+            #[cfg(target_arch = "x86_64")]
+            super::super::kernels::Simd::Avx512 => unsafe {
+                eval_avx512(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            },
+            #[cfg(target_arch = "x86_64")]
+            super::super::kernels::Simd::Avx2 => unsafe {
+                eval_avx2(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            },
+            _ => {
+                eval_dag_cplx::<f64, 8>(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            }
+        }
         (re[out_reg].map(f64::to_bits), im[out_reg].map(f64::to_bits))
     };
     let baseline = run(super::super::kernels::Simd::Baseline);
@@ -1057,4 +1106,244 @@ fn wide_carrier_fills_on_several_workers_copy_no_evaluator() {
     }
     check(DoubleFloat::from(0.0));
     check(Float::new(200));
+}
+
+/// Regression tests for `CompiledKernel::build` stack-overflow safety on huge
+/// shared exponents (`x^1_000_000 + x^1_000_001`) and deep power series
+/// (`sum_{k=1}^{128} x^k`), plus `RowSet::all` constant closure coverage.
+#[test]
+fn compiled_kernel_handles_large_exponents_and_deep_power_series() {
+    let layout = [TermInput::Momentum { slot: 0, mu: 0 }];
+    // Two monomials sharing exponent 1_000_000 previously recursed 1M times.
+    let huge = vec![
+        KernelTerm {
+            constant: 0,
+            monomial: vec![(0, 1_000_000)],
+        },
+        KernelTerm {
+            constant: 0,
+            monomial: vec![(0, 1_000_001)],
+        },
+    ];
+    let ck = CompiledKernel::build(&huge, &layout);
+    let out_reg = ck.output.expect("non-empty kernel") as usize;
+    let constants = [Complex::new(1.0_f64, 0.0)];
+    let mut real_regs = vec![[1.0_f64; 1]; ck.real_inputs.len() + ck.real_ops.len()];
+    let mut cplx_re = vec![[0.0_f64; 1]; ck.cplx_inputs.len() + ck.cplx_ops.len()];
+    let mut cplx_im = vec![[0.0_f64; 1]; ck.cplx_inputs.len() + ck.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+    eval_dag_cplx::<f64, 1>(
+        &ck.cplx_ops,
+        &constants,
+        &real_regs,
+        &mut cplx_re,
+        &mut cplx_im,
+        ck.cplx_inputs.len(),
+    );
+    assert!((cplx_re[out_reg][0] - 2.0).abs() < 1e-12);
+    assert!(cplx_im[out_reg][0].abs() < 1e-12);
+
+    // 128 distinct powers `sum_{k=1}^{128} x^k` at `x = 0.5` -> `1 - 2^-128`.
+    let series: Vec<KernelTerm> = (1..=128)
+        .map(|k| KernelTerm {
+            constant: 0,
+            monomial: vec![(0, k)],
+        })
+        .collect();
+    let ck_s = CompiledKernel::build(&series, &layout);
+    let out_s = ck_s.output.expect("non-empty series kernel") as usize;
+    let mut real_s = vec![[0.5_f64; 1]; ck_s.real_inputs.len() + ck_s.real_ops.len()];
+    let mut cplx_re_s = vec![[0.0_f64; 1]; ck_s.cplx_inputs.len() + ck_s.cplx_ops.len()];
+    let mut cplx_im_s = vec![[0.0_f64; 1]; ck_s.cplx_inputs.len() + ck_s.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck_s.real_ops, &mut real_s, ck_s.real_inputs.len());
+    eval_dag_cplx::<f64, 1>(
+        &ck_s.cplx_ops,
+        &constants,
+        &real_s,
+        &mut cplx_re_s,
+        &mut cplx_im_s,
+        ck_s.cplx_inputs.len(),
+    );
+    assert!((cplx_re_s[out_s][0] - 1.0).abs() < 1e-12);
+    assert!(cplx_im_s[out_s][0].abs() < 1e-12);
+
+    // RowSet::all sets every bit in 0..rows (including multi-word rows > 64)
+    // and leaves trailing bits clear.
+    for rows in [1usize, 3, 64, 65, 130] {
+        let all = RowSet::all(rows);
+        let mut out = Vec::new();
+        all.collect_intersection(&all, &mut out);
+        assert_eq!(out, (0..rows).collect::<Vec<_>>());
+    }
+}
+
+/// Regression test for Finding #1 (small live_count 1..=3 with points >= 4
+/// previously panicked on `.clamp(4, live_count)`).
+#[test]
+fn closure_small_live_row_counts_with_multi_point_batch_do_not_panic() {
+    let plan_json = br#"{"schema":4,"legs":2,"rows":4,"helicities":[[-1,1],[-1,1]],"columns":1,
+        "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
+        "kernels":[{"inputs":[],"outputs":[[[0,[]]]]}],
+        "contents":[],
+        "factors":[],
+        "seed_classes":[],
+        "seeds":[],
+        "families":[],
+        "forward":null,"merged":null,"column_rows":null}"#;
+    let plan = LoopProgramV4::load(plan_json).unwrap();
+    // Constant empty-block closure term (Finding #7) evaluated on 4 points
+    // with 1, 2, 3, and 4 live rows (Finding #1).
+    let term = Term {
+        blocks: Vec::new(),
+        masks: Vec::new(),
+        kernel: 0,
+        layout: 0,
+        sign: 1,
+        contributions: vec![(0, 0, 0)],
+    };
+    let program = TreeProgram {
+        legs: 2,
+        rows: 4,
+        initial: vec![true, false],
+        state_size: 0,
+        model_offset: 0,
+        model_count: 0,
+        couplings: 1,
+        components: 1,
+        plan_components: vec![Some(0)],
+        squared: vec![Vec::new()],
+        metric: None,
+        average: Rational::from(1),
+        sources: SchemaSources::from_value(&serde_json::json!({"source_count": 0, "sources": []}))
+            .unwrap(),
+        momentum_slots: Vec::new(),
+        interactions: Interactions {
+            steps: Vec::new(),
+            saved: Vec::new(),
+            planes: None,
+            shapes: Vec::new(),
+            weights: Vec::new(),
+            models: Vec::new(),
+        },
+        blocks: Vec::new(),
+        block_rows: Vec::new(),
+        block_row_terms: Vec::new(),
+        block_row_offsets: Vec::new(),
+        masks: Vec::new(),
+        layouts: vec![Vec::new()],
+        weights: vec![([Rational::from(1), Rational::from(0)], 0)],
+        terms: vec![term],
+        parameters: Parameters {
+            names: Vec::new(),
+            defaults: Vec::new(),
+            outputs: 0,
+            saved: Vec::new(),
+            plane: None,
+            model: Vec::new(),
+            counterterm_model: Vec::new(),
+            couplings: Vec::new(),
+            counterterm_couplings: Vec::new(),
+            finite: Vec::new(),
+            constants: Vec::new(),
+            positive: Vec::new(),
+            masses: Vec::new(),
+            derived_masses: Vec::new(),
+            plan_masses: Vec::new(),
+            scale: None,
+            scale_outputs: None,
+            photons: None,
+            guards: None,
+        },
+        counterterm_trees: None,
+        counterterms: None,
+        columns: None,
+        restriction: None,
+        closure_rows: None,
+        closure_plan: std::sync::OnceLock::new(),
+    };
+    let weights = [Complex::new(1.0_f64, 0.0)];
+    let c0 = [Complex::new(2.5_f64, -1.25_f64)];
+    let couplings = vec![c0.as_slice(); 4];
+    let constants = [Complex::new(3.0_f64, 0.0)];
+    let momenta = vec![Vec::new(); 4];
+    for live_count in 1..=4usize {
+        let mut flags = vec![false; 4];
+        for flag in flags.iter_mut().take(live_count) {
+            *flag = true;
+        }
+        let out = program.close_planned(
+            &program.closure_plan,
+            &program.terms,
+            None,
+            &weights,
+            &couplings,
+            None,
+            Some(&flags),
+            1,
+            &plan,
+            &momenta,
+            (&[], 0),
+            (&[], 0),
+            &constants,
+            &0.0_f64,
+        );
+        assert_eq!(out.len(), 4);
+        for pt in &out {
+            assert_eq!(pt.len(), 4);
+            for (r, z) in pt.iter().enumerate() {
+                if r < live_count {
+                    assert!((z.re - 7.5).abs() < 1e-12 && (z.im + 3.75).abs() < 1e-12);
+                } else {
+                    assert_eq!(z.re, 0.0);
+                    assert_eq!(z.im, 0.0);
+                }
+            }
+        }
+    }
+}
+
+/// Regression tests for Astra Round 5 Finding #9:
+/// - `CompiledKernel::build` must preserve distinct constant summation order
+///   (`[2^54, -2^54, 1] -> 1.0`, not `(2^54 + 1) - 2^54 = 0.0`).
+/// - Born metric diagonal squaring must multiply by `d` before squaring
+///   (`a = 1e200`, `d = 1e-200` -> `1e200`, not `+inf`).
+#[test]
+fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
+    let m = (1u64 << 54) as f64;
+    let constants = [
+        Complex::new(m, 0.0),
+        Complex::new(1.0, 0.0),
+        Complex::new(-m, 0.0),
+    ];
+    let terms = vec![
+        KernelTerm {
+            constant: 0,
+            monomial: Vec::new(),
+        },
+        KernelTerm {
+            constant: 2,
+            monomial: Vec::new(),
+        },
+        KernelTerm {
+            constant: 1,
+            monomial: Vec::new(),
+        },
+    ];
+    let ck = CompiledKernel::build(&terms, &[]);
+    let out_reg = ck.output.expect("non-empty constant kernel") as usize;
+    let mut real_regs: Vec<[f64; 1]> = Vec::new();
+    let mut cplx_re = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
+    let mut cplx_im = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck.real_ops, &mut real_regs, 0);
+    eval_dag_cplx::<f64, 1>(&ck.cplx_ops, &constants, &real_regs, &mut cplx_re, &mut cplx_im, 0);
+    assert_eq!(cplx_re[out_reg][0], 1.0);
+    assert_eq!(cplx_im[out_reg][0], 0.0);
+
+    // Born metric scaling: `a = 1e200`, `diag = 1e-200` -> `1e200` (finite!).
+    let a_re = [[1e200_f64; 1]];
+    let a_im = [[0.0_f64; 1]];
+    let dense_out = sq_dense_sym(&[1e-200_f64], &[], &[0, 0], &a_re, &a_im, &0.0_f64);
+    assert!(dense_out[0].is_finite() && (dense_out[0] - 1e200).abs() < 1e188);
+    let sparse_out = sq_sparse_sym(&[(0, 1e-200_f64)], &[0, 0], &[], &[], &a_re, &a_im, &0.0_f64);
+    assert!(sparse_out[0].is_finite() && (sparse_out[0] - 1e200).abs() < 1e188);
 }

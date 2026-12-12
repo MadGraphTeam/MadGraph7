@@ -665,7 +665,7 @@ fn fused_edge_gathered_body<T: FloatLike, const L: usize>(
     debug_assert_eq!(input.len() % input_row, 0, "input is not whole rows");
     debug_assert_eq!(factor.len() % factor_row, 0, "factor is not whole rows");
     debug_assert_eq!(output.len() % output_row, 0, "output is not whole rows");
-    if segment.cut == 4 && L < 16 {
+    if segment.cut == 4 && L < 4 {
         let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
@@ -1175,7 +1175,7 @@ fn apply_row_gathered_inner<T: FloatLike, const L: usize>(
 ) {
     let v = lane_vector_len(L);
     let cut_out = outgoing * m_out * v;
-    if cut == 4 && L < 16 {
+    if cut == 4 && L < 4 {
         let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());
@@ -1517,6 +1517,38 @@ dispatched! {
     ) => split_seeded_edge_body;
 }
 
+#[inline(always)]
+fn cmac_dst_by_arr<T: FloatLike, const L: usize>(
+    dst: &mut [T],
+    j: &[T],
+    o_re: &[T; L],
+    o_im: &[T; L],
+) {
+    let (d_re, d_im) = dst[..2 * L].split_at_mut(L);
+    let (j_re, j_im) = j[..2 * L].split_at(L);
+    for l in 0..L {
+        d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+        d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+    }
+}
+
+#[inline(always)]
+fn cmac_dst_slices<T: FloatLike, const L: usize>(
+    dst: &mut [T],
+    o_re: &[T; L],
+    o_im: &[T; L],
+    j_re: &[T; L],
+    j_im: &[T; L],
+) {
+    let (d_re, d_im) = dst[..2 * L].split_at_mut(L);
+    let d_re: &mut [T; L] = d_re.try_into().expect("lane real slice");
+    let d_im: &mut [T; L] = d_im.try_into().expect("lane imag slice");
+    for l in 0..L {
+        d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+        d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn split_seeded_edge_body<T: FloatLike, const L: usize>(
@@ -1541,14 +1573,10 @@ fn split_seeded_edge_body<T: FloatLike, const L: usize>(
             let (d0, dr) = dst.split_at_mut(v);
             let (d1, dr) = dr.split_at_mut(v);
             let (d2, d3) = dr.split_at_mut(v);
-            for (d, j) in [(d0, j0), (d1, j1), (d2, j2), (d3, j3)] {
-                let (d_re, d_im) = d.split_at_mut(L);
-                let (j_re, j_im) = j.split_at(L);
-                for l in 0..L {
-                    d_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
-                    d_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
-                }
-            }
+            cmac_dst_by_arr::<T, L>(d0, j0, &o_re, &o_im);
+            cmac_dst_by_arr::<T, L>(d1, j1, &o_re, &o_im);
+            cmac_dst_by_arr::<T, L>(d2, j2, &o_re, &o_im);
+            cmac_dst_by_arr::<T, L>(d3, j3, &o_re, &o_im);
         }
         return;
     }
@@ -1678,35 +1706,41 @@ fn split_open_row_body<T: FloatLike, const L: usize>(
     let in_row = cut_in * m_in * v;
     let cur_row = width * v;
     if width == 4 {
-        let mut j_re: [[T; L]; 4] =
-            std::array::from_fn(|_| std::array::from_fn(|_| zero.clone()));
-        let mut j_im: [[T; L]; 4] =
-            std::array::from_fn(|_| std::array::from_fn(|_| zero.clone()));
+        let block_reals = m_in * v;
         for entry in entries {
             let part = &parts[entry.part_id as usize];
             let j_row = &part.current[entry.block as usize * cur_row..][..cur_row];
-            for nu in 0..4 {
-                let (jr, ji) = j_row[nu * v..][..v].split_at(L);
-                for l in 0..L {
-                    j_re[nu][l].clone_from(&jr[l]);
-                    j_im[nu][l].clone_from(&ji[l]);
-                }
-            }
+            let (j0, jr) = j_row.split_at(v);
+            let (j1, jr) = jr.split_at(v);
+            let (j2, j3) = jr.split_at(v);
+            let (j0_re, j0_im) = j0.split_at(L);
+            let (j1_re, j1_im) = j1.split_at(L);
+            let (j2_re, j2_im) = j2.split_at(L);
+            let (j3_re, j3_im) = j3.split_at(L);
+            let j0_re: &[T; L] = j0_re.try_into().expect("lane slice");
+            let j0_im: &[T; L] = j0_im.try_into().expect("lane slice");
+            let j1_re: &[T; L] = j1_re.try_into().expect("lane slice");
+            let j1_im: &[T; L] = j1_im.try_into().expect("lane slice");
+            let j2_re: &[T; L] = j2_re.try_into().expect("lane slice");
+            let j2_im: &[T; L] = j2_im.try_into().expect("lane slice");
+            let j3_re: &[T; L] = j3_re.try_into().expect("lane slice");
+            let j3_im: &[T; L] = j3_im.try_into().expect("lane slice");
             let src_row = &part.input[entry.input as usize * in_row..][..in_row];
             for ab in 0..cut_in {
-                let src_ab = &src_row[ab * m_in * v..][..m_in * v];
-                let dst_ab = &mut t_row[ab * 4 * m_in * v..][..4 * m_in * v];
+                let src_ab = &src_row[ab * block_reals..][..block_reals];
+                let dst_ab = &mut t_row[ab * 4 * block_reals..][..4 * block_reals];
+                let (d0, dr) = dst_ab.split_at_mut(block_reals);
+                let (d1, dr) = dr.split_at_mut(block_reals);
+                let (d2, d3) = dr.split_at_mut(block_reals);
                 for m in 0..m_in {
-                    let (o_re, o_im) = src_ab[m * v..][..v].split_at(L);
-                    for nu in 0..4 {
-                        let (d_re, d_im) = dst_ab[(nu * m_in + m) * v..][..v].split_at_mut(L);
-                        for l in 0..L {
-                            d_re[l] +=
-                                o_re[l].clone() * &j_re[nu][l] - o_im[l].clone() * &j_im[nu][l];
-                            d_im[l] +=
-                                o_re[l].clone() * &j_im[nu][l] + o_im[l].clone() * &j_re[nu][l];
-                        }
-                    }
+                    let off = m * v;
+                    let (o_re, o_im) = src_ab[off..off + v].split_at(L);
+                    let o_re: &[T; L] = o_re.try_into().expect("lane slice");
+                    let o_im: &[T; L] = o_im.try_into().expect("lane slice");
+                    cmac_dst_slices::<T, L>(&mut d0[off..off + v], o_re, o_im, j0_re, j0_im);
+                    cmac_dst_slices::<T, L>(&mut d1[off..off + v], o_re, o_im, j1_re, j1_im);
+                    cmac_dst_slices::<T, L>(&mut d2[off..off + v], o_re, o_im, j2_re, j2_im);
+                    cmac_dst_slices::<T, L>(&mut d3[off..off + v], o_re, o_im, j3_re, j3_im);
                 }
             }
         }
@@ -1794,7 +1828,7 @@ fn fused_row_gathered_body<T: FloatLike, const L: usize>(
         .max()
         .unwrap_or(0);
     debug_assert!(max_targets <= m_out);
-    if cut == 4 && L < 16 {
+    if cut == 4 && L < 4 {
         let mut a0_re: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a0_im: [T; L] = std::array::from_fn(|_| zero.clone());
         let mut a1_re: [T; L] = std::array::from_fn(|_| zero.clone());

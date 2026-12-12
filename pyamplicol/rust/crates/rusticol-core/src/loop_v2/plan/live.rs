@@ -206,6 +206,14 @@ pub struct LiveRows {
     /// True when constructed internally from structurally zero Born rows rather
     /// than a caller-requested helicity selection (omits selection report counts).
     structural: bool,
+    /// True when this liveness keeps only a certified antipodal parity half
+    /// per family; family numerators must be folded to `2i * Im(N(q; H_1))`
+    /// before scatter/reduction.
+    parity_fold: bool,
+    /// Exact `(leg_masks, family_legs)` assignment when built by
+    /// [`LoopProgramV4::live_rows_parity_families`], preventing cache aliasing
+    /// between distinct parity schemes that share the same union `rows`.
+    parity_key: Option<(Vec<Vec<bool>>, Vec<usize>)>,
 }
 
 /// The share (numerator, denominator) of its family's row links a kept
@@ -345,6 +353,20 @@ impl LiveRows {
         self.structural
     }
 
+    /// Whether this liveness keeps only a certified antipodal parity half and
+    /// requires folding family numerators to `2i * Im(N(q; H_1))`.
+    pub fn parity_fold(&self) -> bool {
+        self.parity_fold
+    }
+
+    /// Whether this liveness matches the exact per-family parity assignment
+    /// `(leg_masks, family_legs)`.
+    pub fn parity_matches(&self, leg_masks: &[Vec<bool>], family_legs: &[usize]) -> bool {
+        self.parity_key
+            .as_ref()
+            .is_some_and(|(masks, legs)| masks.as_slice() == leg_masks && legs.as_slice() == family_legs)
+    }
+
     /// Whether selection-specific report counters (`live-row links`, etc.)
     /// should be emitted for this liveness.
     pub fn reports_counts(&self) -> bool {
@@ -362,7 +384,7 @@ impl LoopProgramV4 {
     /// drops no row a column seeds (nothing to prune). The families are
     /// pruned on the calling thread.
     pub fn live_rows(&self, rows: &[bool], families: &[usize]) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction, false)
+        self.live_rows_with(rows, families, Keep::Restriction, false, false)
     }
 
     /// Internal row liveness from structurally zero Born rows: identical
@@ -373,7 +395,127 @@ impl LoopProgramV4 {
         rows: &[bool],
         families: &[usize],
     ) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction, true)
+        self.live_rows_with(rows, families, Keep::Restriction, true, false)
+    }
+
+    /// Internal per-family optimal parity halving: each family `f` is pruned to
+    /// its own antipodal half-helicity mask `leg_masks[family_legs[f]]` (fixing
+    /// the leg dressed LAST in family `f` so every step of the family is cut by
+    /// an exact factor of 2). `born_rows` records the union of kept Born rows
+    /// across families. Marks `structural: true` and `parity_fold: true`.
+    /// Restricted to `pub(crate)` so external callers cannot enable folding
+    /// without a certified `ParityScheme`.
+    pub(crate) fn live_rows_parity_families(
+        &self,
+        born_rows: &[bool],
+        leg_masks: &[Vec<bool>],
+        family_legs: &[usize],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        if self.dressed || self.amplitude || leg_masks.is_empty() || !self.rows.is_multiple_of(2) {
+            return Ok(None);
+        }
+        super::require(born_rows.len() == self.rows, "one kept flag per Born row")?;
+        super::require(
+            family_legs.len() == self.families.len(),
+            "one parity leg index per plan family",
+        )?;
+        super::require(
+            family_legs.iter().all(|&idx| idx < leg_masks.len()),
+            "parity leg index out of range",
+        )?;
+        super::require(
+            families.windows(2).all(|pair| pair[0] < pair[1])
+                && families.last().is_none_or(|&f| f < self.families.len()),
+            "ascending plan families",
+        )?;
+        let half = self.rows / 2;
+        for mask in leg_masks {
+            super::require(mask.len() == self.rows, "one kept flag per Born row")?;
+            super::require(
+                (0..half).all(|h| !(mask[h] && mask[self.rows - 1 - h])),
+                "parity leg mask may not keep both antipodal rows",
+            )?;
+        }
+        let columns = self.columns;
+        let keeps = |row: usize| self.column_rows.keeps(row / columns, row % columns);
+        let seeded_per_leg: Vec<Vec<bool>> = leg_masks
+            .iter()
+            .map(|mask| {
+                super::require(mask.len() == self.rows, "one kept flag per Born row")?;
+                Ok((0..self.rows * columns)
+                    .map(|row| mask[row / columns] && keeps(row))
+                    .collect())
+            })
+            .collect::<RusticolResult<_>>()?;
+        let mut interner = LinkInterner::default();
+        let pruned: Vec<(Option<Family>, usize, usize)> = families
+            .iter()
+            .map(|&f| {
+                let template = &self.families[f];
+                let seeded = &seeded_per_leg[family_legs[f]];
+                let (mut copy, lists) = prune_family(
+                    template,
+                    seeded,
+                    columns,
+                    &self.contents,
+                    &self.vertices,
+                    &mut interner,
+                    None,
+                );
+                copy.support = self.support_of(&copy);
+                let (links, whole) = (family_links(&copy), family_links(template));
+                if copy.steps.is_empty() || links < whole {
+                    let bytes = own_bytes(&copy) + steps_bytes(&copy) + lists;
+                    (Some(copy), links, bytes)
+                } else {
+                    (None, whole, 0)
+                }
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        let dressed: usize = families
+            .iter()
+            .map(|&f| {
+                let family = &self.families[f];
+                own_bytes(family) + steps_bytes(family) + list_bytes(family, &mut seen)
+            })
+            .sum();
+        fn dressed_family<'a>(
+            template: &'a [Family],
+            (&f, (copy, ..)): (&usize, &'a (Option<Family>, usize, usize)),
+        ) -> &'a Family {
+            copy.as_ref().unwrap_or(&template[f])
+        }
+        let live = families
+            .iter()
+            .zip(&pruned)
+            .filter(|&pair| !dressed_family(&self.families, pair).steps.is_empty())
+            .map(|(&f, _)| f)
+            .collect();
+        let read = Arc::new(
+            self.rows_read_by(
+                families
+                    .iter()
+                    .zip(&pruned)
+                    .map(|pair| dressed_family(&self.families, pair)),
+            ),
+        );
+        let links = pruned.iter().map(|&(_, links, _)| links).sum();
+        let bytes = pruned.iter().map(|&(.., bytes)| bytes).sum();
+        Ok(Some(LiveRows {
+            rows: born_rows.to_vec(),
+            listed: families.to_vec(),
+            pruned: pruned.into_iter().map(|(copy, ..)| copy).collect(),
+            live,
+            links,
+            bytes,
+            dressed,
+            read,
+            structural: true,
+            parity_fold: true,
+            parity_key: Some((leg_masks.to_vec(), family_legs.to_vec())),
+        }))
     }
 
     /// [`Self::live_rows`] keeping a seeded plan's pruned copy only when it
@@ -392,7 +534,7 @@ impl LoopProgramV4 {
         } else {
             Keep::Share(share.0, share.1)
         };
-        self.live_rows_with(rows, families, keep, false)
+        self.live_rows_with(rows, families, keep, false, false)
     }
 
     fn live_rows_with(
@@ -401,6 +543,7 @@ impl LoopProgramV4 {
         families: &[usize],
         keep: Keep,
         structural: bool,
+        parity_fold: bool,
     ) -> RusticolResult<Option<LiveRows>> {
         super::require(rows.len() == self.rows, "one kept flag per Born row")?;
         super::require(
@@ -529,6 +672,8 @@ impl LoopProgramV4 {
             dressed,
             read,
             structural,
+            parity_fold,
+            parity_key: None,
         }))
     }
 }

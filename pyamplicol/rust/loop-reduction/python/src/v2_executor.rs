@@ -284,6 +284,8 @@ struct Trees {
     /// Cached tree liveness for structurally zero Born rows (built once per
     /// program for inclusive schedule-B evaluations without observable columns).
     structural_trees: Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
+    /// Cached runtime parity (`h <-> -h`) certification per external parameter binding.
+    parity_cache: Arc<rusticol_core::loop_v2::parity::ParityCache>,
 }
 
 /// What a batch's tree fills share (`Trees::prepare`): the bound
@@ -291,6 +293,7 @@ struct Trees {
 /// they hold one entry per point (else the batch fills at once, which
 /// refuses them).
 struct Filling<T> {
+    values: Vec<Rational>,
     bound: BoundParameters<T>,
     sources: Option<Vec<rusticol_core::loop_v2::trees::PointSources<T>>>,
     loop_sources: Option<Vec<rusticol_core::loop_v2::trees::LoopSources<T>>>,
@@ -450,6 +453,7 @@ impl Trees {
             Ok(Self::bind(program, slot, &values, scales, zero)?.1)
         })?;
         Ok(Filling {
+            values,
             bound,
             sources,
             loop_sources,
@@ -1230,11 +1234,20 @@ where
         options.poles,
         rusticol_core::loop_execution::v2::Poles::None
     );
+    let started_prepare = std::time::Instant::now();
+    let mut filling = trees.prepare(executor, inputs, &batch.scales, &zero)?;
+    // Amplitude mode: the kept rows restrict the dressing and the tree fill
+    // (`live_rows`: the kept rows' trees and counterterm kets); its trees
+    // have no observable columns whose sources read them per point.
+    if !executor.plan().amplitude {
+        filling.sources = selection.sources(filling.sources.take(), batch.momenta.len());
+    }
+    let mut tree_seconds = started_prepare.elapsed().as_secs_f64();
     // The kept rows' liveness (DESIGN §8.5): the dressed families pruned to
     // the rows they reach and the tree program to what those read (schedule
     // B only: `V2Executor::live_rows` forms none for schedules M and F).
     let started = std::time::Instant::now();
-    let (live, tree_rows, liveness) = match &selection.rows {
+    let (live, tree_rows, liveness, parity_halved) = match &selection.rows {
         Some(rows) => py
             .detach(|| {
                 let families = selection.families.as_deref();
@@ -1248,15 +1261,96 @@ where
                     let total = started.elapsed().as_secs_f64();
                     (total, total - plan_seconds)
                 });
-                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds))
+                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds, false))
             })
             .map_err(error)?,
         None => {
-            let has_loop_sources = inputs
-                .get_item("loop_sources")?
-                .is_some_and(|v| !v.is_none());
-            if selection.families.is_none()
-                && !has_loop_sources
+            let inclusive_no_sources = selection.is_empty()
+                && filling.sources.is_none()
+                && filling.loop_sources.is_none()
+                && dipoles.is_none()
+                && !executor.plan().amplitude
+                && !executor.plan().dressed
+                && !trees.program.has_columns();
+            // Certify or look up parity verdict BEFORE building structural
+            // liveness so `executor.live` never thrashes between structural and
+            // parity-halved pruned families, and so the verdict depends solely
+            // on `(plan, trees, filling.values)` (never on batch momenta/scales).
+            let mut chosen: Option<(
+                Option<Arc<rusticol_core::loop_v2::plan::LiveRows>>,
+                Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
+                Option<(f64, f64)>,
+                bool,
+            )> = None;
+            if inclusive_no_sources
+                && options.schedule == Schedule::B
+                && let Some(bound_f64) =
+                    (&filling.bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
+            {
+                use rusticol_core::loop_v2::parity::{self, ParityVerdict};
+                let verdict = match trees.parity_cache.get(&filling.values) {
+                    Some(v) => v,
+                    None => py
+                        .detach(|| -> rusticol_core::RusticolResult<ParityVerdict> {
+                            let cert = executor.install(|| {
+                                parity::certify_binding(
+                                    executor.plan(),
+                                    &trees.program,
+                                    bound_f64,
+                                )
+                            })?;
+                            let v = if let Some((scheme, ct_phases, bound_snapshot)) = cert {
+                                let scheme = Arc::new(scheme);
+                                let live = executor
+                                    .live_rows_parity_scheme(&scheme, options.schedule)?;
+                                let ht = live.as_deref().and_then(|l| {
+                                    trees
+                                        .program
+                                        .live_rows_parity_split(executor.plan(), l, &scheme)
+                                        .map(Arc::new)
+                                });
+                                if let (Some(_), Some(ht)) = (&live, ht) {
+                                    ParityVerdict::Certified {
+                                        scheme,
+                                        tree_rows: ht,
+                                        ct_slot_phases: ct_phases.into(),
+                                        bound_snapshot: Arc::new(bound_snapshot),
+                                    }
+                                } else {
+                                    ParityVerdict::NotSymmetric
+                                }
+                            } else {
+                                ParityVerdict::NotSymmetric
+                            };
+                            trees.parity_cache.set(filling.values.clone(), v.clone());
+                            Ok(v)
+                        })
+                        .map_err(error)?,
+                };
+                if let ParityVerdict::Certified {
+                    scheme,
+                    tree_rows,
+                    ct_slot_phases,
+                    bound_snapshot,
+                } = verdict
+                    && parity::bound_matches_certificate(
+                        bound_f64,
+                        &bound_snapshot,
+                        &ct_slot_phases,
+                    )
+                {
+                    let live = py
+                        .detach(|| executor.live_rows_parity_scheme(&scheme, options.schedule))
+                        .map_err(error)?;
+                    if live.is_some() {
+                        chosen = Some((live, Some(tree_rows), None, true));
+                    }
+                }
+            }
+            if let Some(hit) = chosen {
+                hit
+            } else if selection.families.is_none()
+                && filling.loop_sources.is_none()
                 && !executor.plan().amplitude
                 && !executor.plan().dressed
                 && !trees.program.has_columns()
@@ -1279,25 +1373,17 @@ where
                                 })
                                 .clone()
                         });
-                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None))
+                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None, false))
                     })
                     .map_err(error)?
                 } else {
-                    (None, None, None)
+                    (None, None, None, false)
                 }
             } else {
-                (None, None, None)
+                (None, None, None, false)
             }
         }
     };
-    let started = std::time::Instant::now();
-    let mut filling = trees.prepare(executor, inputs, &batch.scales, &zero)?;
-    // Amplitude mode: the kept rows restrict the dressing and the tree fill
-    // (`live_rows`: the kept rows' trees and counterterm kets); its trees
-    // have no observable columns whose sources read them per point.
-    if !executor.plan().amplitude {
-        filling.sources = selection.sources(filling.sources.take(), batch.momenta.len());
-    }
     filling.rows = tree_rows;
     let tree_counts = trees.program.row_counts(filling.rows.as_deref());
     // An amplitude-mode row selection exports its kept rows only (their
@@ -1308,7 +1394,6 @@ where
     };
     // The report's "trees" stage: the whole native input fill, then its
     // parts (`TreeInputs::seconds`).
-    let mut tree_seconds = started.elapsed().as_secs_f64();
     let mut tree_parts: Vec<(&'static str, f64)> = Vec::new();
     let points = batch.momenta.len();
     let lanes = executor.lanes().max(1);
@@ -1348,7 +1433,7 @@ where
         };
         let started = std::time::Instant::now();
         let fill_points = bounds.fill_points;
-        let native = py.detach(|| {
+        let mut native = py.detach(|| {
             trees.fill_part(
                 executor,
                 &filling,
@@ -1359,6 +1444,10 @@ where
                 &zero,
             )
         })?;
+        if parity_halved {
+            rusticol_core::loop_v2::parity::double_real_table(&mut native.born_squared);
+            rusticol_core::loop_v2::parity::double_real_table(&mut native.counterterms);
+        }
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {
             match tree_parts.iter_mut().find(|(name, _)| name == stage) {
@@ -1786,6 +1875,7 @@ impl V2Executor {
                     program: Arc::new(program),
                     runtime: Arc::new(Mutex::new(None)),
                     structural_trees: Arc::new(std::sync::OnceLock::new()),
+                    parity_cache: Arc::new(rusticol_core::loop_v2::parity::ParityCache::default()),
                 })
             })
             .transpose()
@@ -1872,6 +1962,7 @@ impl V2Executor {
                     Arc::new(Mutex::new(None))
                 },
                 structural_trees: shared.structural_trees.clone(),
+                parity_cache: shared.parity_cache.clone(),
             }),
             _ => None,
         };

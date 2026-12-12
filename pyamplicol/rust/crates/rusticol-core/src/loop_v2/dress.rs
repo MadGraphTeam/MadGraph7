@@ -22,7 +22,7 @@
 //! product is that of the Python reference executor.
 
 use super::kernels::{
-    GatherSchedule, RowLink, clear, fused_edge, fused_edge_gathered, lane_vector_len,
+    GatherSchedule, RowLink, clear, dispatched, fused_edge, fused_edge_gathered, lane_vector_len,
 };
 use super::plan::{Content, Family, KernelInput, LoopProgramV4, ReadRows};
 use super::poly::MonomialProductTable;
@@ -165,21 +165,39 @@ impl<T: Carrier> V2Batch<T> {
 // --------------------------------------------------------------- lane algebra
 
 /// `out = a * b` on complex lane vectors.
-#[inline]
+#[inline(always)]
 pub(super) fn cmul_into<T: Carrier, const L: usize>(out: &mut [T], a: &[T], b: &[T]) {
+    let (a_re, a_im) = a[..2 * L].split_at(L);
+    let (b_re, b_im) = b[..2 * L].split_at(L);
+    let (o_re, o_im) = out[..2 * L].split_at_mut(L);
     for l in 0..L {
-        let re = a[l].clone() * &b[l] - a[L + l].clone() * &b[L + l];
-        let im = a[l].clone() * &b[L + l] + a[L + l].clone() * &b[l];
-        out[l] = re;
-        out[L + l] = im;
+        o_re[l] = a_re[l].clone() * &b_re[l] - a_im[l].clone() * &b_im[l];
+        o_im[l] = a_re[l].clone() * &b_im[l] + a_im[l].clone() * &b_re[l];
     }
 }
 
 /// `acc += a` on complex lane vectors.
-#[inline]
+#[inline(always)]
 pub(super) fn cadd<T: Carrier, const L: usize>(acc: &mut [T], a: &[T]) {
-    for (x, y) in acc[..2 * L].iter_mut().zip(&a[..2 * L]) {
-        *x += y;
+    let acc = &mut acc[..2 * L];
+    let a = &a[..2 * L];
+    for l in 0..2 * L {
+        acc[l] += &a[l];
+    }
+}
+
+/// `acc += a * b` on complex lane vectors (no FMA contraction; bitwise
+/// identical to [`cmul_into`] followed by [`cadd`]).
+#[inline(always)]
+fn cmac_into<T: Carrier, const L: usize>(acc: &mut [T], a: &[T], b: &[T]) {
+    let (a_re, a_im) = a[..2 * L].split_at(L);
+    let (b_re, b_im) = b[..2 * L].split_at(L);
+    let (o_re, o_im) = acc[..2 * L].split_at_mut(L);
+    for l in 0..L {
+        let re = a_re[l].clone() * &b_re[l] - a_im[l].clone() * &b_im[l];
+        let im = a_re[l].clone() * &b_im[l] + a_im[l].clone() * &b_re[l];
+        o_re[l] += &re;
+        o_im[l] += &im;
     }
 }
 
@@ -454,6 +472,11 @@ impl<T: Carrier, const L: usize> LaneData<T, L> {
     pub fn block_component(&self, row: usize, k: usize) -> &[T] {
         let v = lane_vector_len(L);
         &self.block_rows[row][k * v..][..v]
+    }
+
+    /// All components of block row `row` as consecutive lane vectors.
+    pub fn block_row(&self, row: usize) -> &[T] {
+        &self.block_rows[row]
     }
 }
 
@@ -751,6 +774,47 @@ fn kernel_input<'a, T: Carrier, const L: usize>(
     }
 }
 
+#[inline(always)]
+fn eval_vertex_bindings_body<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    vertex: &super::plan::Vertex,
+    loop_momentum: &[T],
+    slot_momenta: &[std::sync::Arc<Vec<T>>],
+    data: &LaneData<T, L>,
+    scratch: &mut Scratch<T>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let mut inputs: Vec<Option<&[T]>> = Vec::new();
+    for binding in &vertex.bindings {
+        let kernel = &plan.kernels[binding.kernel];
+        inputs.clear();
+        inputs.extend(
+            binding
+                .inputs
+                .iter()
+                .map(|&i| kernel_input(i, loop_momentum, slot_momenta, None, data)),
+        );
+        for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
+            scratch.evaluate::<L>(terms, &inputs, data);
+            cadd::<T, L>(&mut out[entry * v..][..v], &scratch.total);
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn eval_vertex_bindings<T: Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        vertex: &super::plan::Vertex,
+        loop_momentum: &[T],
+        slot_momenta: &[std::sync::Arc<Vec<T>>],
+        data: &LaneData<T, L>,
+        scratch: &mut Scratch<T>,
+        out: &mut [T],
+    ) => eval_vertex_bindings_body;
+}
+
 /// `V` of vertex `vertex` at frame shift `shift`: one lane vector per vertex
 /// entry, the sum of its kernels' outputs.
 fn vertex_values<T: Carrier, const L: usize>(
@@ -769,18 +833,15 @@ fn vertex_values<T: Carrier, const L: usize>(
         .map(|&mask| data.momentum(mask))
         .collect();
     let mut out = vec![data.zero.clone(); vertex.entries.len() * v];
-    for binding in &vertex.bindings {
-        let kernel = &plan.kernels[binding.kernel];
-        let inputs: Vec<Option<&[T]>> = binding
-            .inputs
-            .iter()
-            .map(|&i| kernel_input(i, &loop_momentum, &slot_momenta, None, data))
-            .collect();
-        for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
-            scratch.evaluate::<L>(terms, &inputs, data);
-            cadd::<T, L>(&mut out[entry * v..][..v], &scratch.total);
-        }
-    }
+    eval_vertex_bindings::<T, L>(
+        plan,
+        vertex,
+        &loop_momentum,
+        &slot_momenta,
+        data,
+        scratch,
+        &mut out,
+    );
     out
 }
 
@@ -793,6 +854,42 @@ pub fn build_vertex<T: Carrier, const L: usize>(
     let (vertex, shift) = plan.vertex_instances[id];
     let mut scratch = Scratch::<T>::new(&data.zero, lane_vector_len(L));
     vertex_values(plan, vertex, shift, data, &mut scratch)
+}
+
+#[inline(always)]
+fn build_current_rows_body<T: Carrier, const L: usize>(
+    term: &super::plan::ContentTerm,
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let row_len = term.width() * v;
+    let mut head = if term.dimensions.len() > 1 {
+        vec![data.zero.clone(); v]
+    } else {
+        Vec::new()
+    };
+    for (k, ((_row, blocks), target)) in term
+        .rows
+        .iter()
+        .zip(out.chunks_exact_mut(row_len))
+        .enumerate()
+    {
+        if read.is_some_and(|read| !read[k]) {
+            continue;
+        }
+        block_components_body::<T, L>(term, blocks, data, target, &mut head);
+    }
+}
+
+dispatched! {
+    fn build_current_rows<T: Carrier, const L: usize>(
+        term: &super::plan::ContentTerm,
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        out: &mut [T],
+    ) => build_current_rows_body;
 }
 
 /// Split current `id` of the plan: per term row, the `width` products `J[ν]`
@@ -809,21 +906,118 @@ pub fn build_current<T: Carrier, const L: usize>(
     let v = lane_vector_len(L);
     let row_len = term.width() * v;
     let mut out = vec![data.zero.clone(); term.rows.len() * row_len];
-    let mut scratch = vec![data.zero.clone(); v];
     // The rows schedule B reads (all without the live-row pruning).
     let read = read.map(|rows| rows.currents[id].as_slice());
-    for (k, ((_row, blocks), target)) in term
-        .rows
-        .iter()
-        .zip(out.chunks_exact_mut(row_len))
-        .enumerate()
-    {
-        if read.is_some_and(|read| !read[k]) {
-            continue;
-        }
-        block_components::<T, L>(term, blocks, data, target, &mut scratch);
-    }
+    build_current_rows::<T, L>(term, data, read, &mut out);
     out
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn contract_split_factor_term_body<T: Carrier, const L: usize>(
+    term: &super::plan::ContentTerm,
+    entries: &[super::plan::VertexEntry],
+    fused: &[usize],
+    values: &[T],
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    row_len: usize,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let reads = |row: usize| read.is_none_or(|read| read[row]);
+    if term.dimensions.len() == 1 {
+        let width_len = term.dimensions[0] * v;
+        for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+            let comps = &data.block_row(blocks[0] as usize)[..width_len];
+            let target = &mut out[row * row_len..][..row_len];
+            for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
+                cmac_into::<T, L>(
+                    &mut target[f * v..][..v],
+                    &values[e * v..][..v],
+                    &comps[nu * v..][..v],
+                );
+            }
+        }
+        return;
+    }
+    let mut components = vec![data.zero.clone(); term.width() * v];
+    let mut head = vec![data.zero.clone(); v];
+    for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+        block_components_body::<T, L>(term, blocks, data, &mut components, &mut head);
+        let target = &mut out[row * row_len..][..row_len];
+        for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
+            cmac_into::<T, L>(
+                &mut target[f * v..][..v],
+                &values[e * v..][..v],
+                &components[nu * v..][..v],
+            );
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn contract_split_factor_term<T: Carrier, const L: usize>(
+        term: &super::plan::ContentTerm,
+        entries: &[super::plan::VertexEntry],
+        fused: &[usize],
+        values: &[T],
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        row_len: usize,
+        out: &mut [T],
+    ) => contract_split_factor_term_body;
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn eval_fused_factor_term_body<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    term: &super::plan::ContentTerm,
+    loop_momentum: &[T],
+    slot_momenta: &[std::sync::Arc<Vec<T>>],
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    row_len: usize,
+    scratch: &mut Scratch<T>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let reads = |row: usize| read.is_none_or(|read| read[row]);
+    let mut inputs: Vec<Option<&[T]>> = Vec::new();
+    for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+        let target = &mut out[row * row_len..][..row_len];
+        for binding in &term.bindings {
+            let kernel = &plan.kernels[binding.kernel];
+            inputs.clear();
+            inputs.extend(
+                binding
+                    .inputs
+                    .iter()
+                    .map(|&i| kernel_input(i, loop_momentum, slot_momenta, Some(blocks), data)),
+            );
+            for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
+                scratch.evaluate::<L>(terms, &inputs, data);
+                cadd::<T, L>(&mut target[entry * v..][..v], &scratch.total);
+            }
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn eval_fused_factor_term<T: Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        term: &super::plan::ContentTerm,
+        loop_momentum: &[T],
+        slot_momenta: &[std::sync::Arc<Vec<T>>],
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        row_len: usize,
+        scratch: &mut Scratch<T>,
+        out: &mut [T],
+    ) => eval_fused_factor_term_body;
 }
 
 /// `X(J)` of factor `id`: per content row, one lane vector per fused entry.
@@ -841,6 +1035,20 @@ pub fn build_factor<T: Carrier, const L: usize>(
     read: Option<&ReadRows>,
 ) -> Vec<T> {
     let (content_index, shift) = plan.factors[id];
+    let read = read.map(|rows| rows.factors[id].as_slice());
+    build_factor_of::<T, L>(plan, content_index, shift, data, read)
+}
+
+/// Build the fused factor `X(J)` for `(content_index, shift)` directly
+/// (independent of whether `(content_index, shift)` appears in `plan.factors`
+/// or only in a split step's `(part.content, group.shift)`).
+fn build_factor_of<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    content_index: usize,
+    shift: u64,
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+) -> Vec<T> {
     let content = &plan.contents[content_index];
     let v = lane_vector_len(L);
     let row_len = content.factor_row() * v;
@@ -849,7 +1057,6 @@ pub fn build_factor<T: Carrier, const L: usize>(
     let mut scratch = Scratch::<T>::new(&data.zero, v);
     // The content rows schedule B reads (all without the live-row pruning):
     // the others stay zero.
-    let read = read.map(|rows| rows.factors[id].as_slice());
     let reads = |row: usize| read.is_none_or(|read| read[row]);
     for term in &content.terms {
         if let Some(split) = &term.vertex {
@@ -858,73 +1065,73 @@ pub fn build_factor<T: Carrier, const L: usize>(
             }
             let vertex = &plan.vertices[split.id];
             let values = vertex_values(plan, split.id, shift, data, &mut scratch);
-            let mut components = vec![data.zero.clone(); term.width() * v];
-            let mut product = vec![data.zero.clone(); v];
-            for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
-                block_components::<T, L>(term, blocks, data, &mut components, &mut product);
-                let target = &mut out[row * row_len..][..row_len];
-                for (e, (&(_b, nu, _bp, _exponents), &fused)) in
-                    vertex.entries.iter().zip(&split.fused).enumerate()
-                {
-                    cmul_into::<T, L>(
-                        &mut product,
-                        &values[e * v..][..v],
-                        &components[nu * v..][..v],
-                    );
-                    cadd::<T, L>(&mut target[fused * v..][..v], &product);
-                }
-            }
+            contract_split_factor_term::<T, L>(
+                term,
+                &vertex.entries,
+                &split.fused,
+                &values,
+                data,
+                read,
+                row_len,
+                &mut out,
+            );
+            continue;
+        }
+        if !term.rows.iter().any(|(row, _)| reads(row)) {
             continue;
         }
         let slot_momenta: Vec<_> = term.slots.iter().map(|&mask| data.momentum(mask)).collect();
-        for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
-            let target = &mut out[row * row_len..][..row_len];
-            for binding in &term.bindings {
-                let kernel = &plan.kernels[binding.kernel];
-                let inputs: Vec<Option<&[T]>> = binding
-                    .inputs
-                    .iter()
-                    .map(|&i| kernel_input(i, &loop_momentum, &slot_momenta, Some(blocks), data))
-                    .collect();
-                for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
-                    scratch.evaluate::<L>(terms, &inputs, data);
-                    cadd::<T, L>(&mut target[entry * v..][..v], &scratch.total);
-                }
-            }
-        }
+        eval_fused_factor_term::<T, L>(
+            plan,
+            term,
+            &loop_momentum,
+            &slot_momenta,
+            data,
+            read,
+            row_len,
+            &mut scratch,
+            &mut out,
+        );
     }
     out
 }
 
 /// `J[nu]`: the products of the slots' block components of one row, flat
 /// over the slots with the first slot slowest.
-fn block_components<T: Carrier, const L: usize>(
+#[inline(always)]
+fn block_components_body<T: Carrier, const L: usize>(
     term: &super::plan::ContentTerm,
     blocks: &[u32],
     data: &LaneData<T, L>,
     out: &mut [T],
-    scratch: &mut [T],
+    head: &mut [T],
 ) {
     let v = lane_vector_len(L);
-    let mut filled = 1;
-    for x in &mut out[..v] {
-        *x = data.zero.clone();
+    if term.dimensions.is_empty() {
+        for x in &mut out[..L] {
+            *x = data.zero.one();
+        }
+        for x in &mut out[L..v] {
+            *x = data.zero.clone();
+        }
+        return;
     }
-    for x in &mut out[..L] {
-        *x = data.zero.one();
-    }
-    let mut head = vec![data.zero.clone(); v];
-    for (slot, &dimension) in term.dimensions.iter().enumerate() {
+    let d0 = term.dimensions[0];
+    let first_row = &data.block_row(blocks[0] as usize)[..d0 * v];
+    out[..d0 * v].clone_from_slice(first_row);
+    let mut filled = d0;
+    for (slot, &dimension) in term.dimensions.iter().enumerate().skip(1) {
+        let block_id = blocks[slot] as usize;
         // Expand in place from the back: nu = previous * dimension + k.
         for previous in (0..filled).rev() {
-            head.clone_from_slice(&out[previous * v..][..v]);
+            head[..v].clone_from_slice(&out[previous * v..][..v]);
             for k in (0..dimension).rev() {
+                let dst_off = (previous * dimension + k) * v;
                 cmul_into::<T, L>(
-                    scratch,
-                    &head,
-                    data.block_component(blocks[slot] as usize, k),
+                    &mut out[dst_off..dst_off + v],
+                    &head[..v],
+                    data.block_component(block_id, k),
                 );
-                out[(previous * dimension + k) * v..][..v].clone_from_slice(scratch);
             }
         }
         filled *= dimension;
@@ -947,10 +1154,14 @@ impl<T: Carrier> Scratch<T> {
         }
     }
 
-    fn total_clear(&mut self) {
-        clear(&mut self.total);
+    #[inline(always)]
+    fn total_clear(&mut self, zero: &T) {
+        for x in &mut self.total {
+            *x = zero.clone();
+        }
     }
 
+    #[inline(always)]
     fn value_set(&mut self, constant: &Complex<T>) {
         let half = self.value.len() / 2;
         for l in 0..half {
@@ -959,24 +1170,27 @@ impl<T: Carrier> Scratch<T> {
         }
     }
 
+    #[inline(always)]
     fn value_mul<const L: usize>(&mut self, factor: &[T]) {
         cmul_into::<T, L>(&mut self.product, &self.value, factor);
         std::mem::swap(&mut self.value, &mut self.product);
     }
 
+    #[inline(always)]
     fn total_add<const L: usize>(&mut self) {
         cadd::<T, L>(&mut self.total, &self.value);
     }
 
     /// `total = Σ_terms constant Π input^power` (the reference executor's
     /// `ExactKernel.evaluate` order).
+    #[inline(always)]
     fn evaluate<const L: usize>(
         &mut self,
         terms: &[super::plan::KernelTerm],
         inputs: &[Option<&[T]>],
         data: &LaneData<T, L>,
     ) {
-        self.total_clear();
+        self.total_clear(&data.zero);
         for term in terms {
             self.value_set(data.constant(term.constant));
             for &(position, power) in &term.monomial {
