@@ -14,7 +14,8 @@
 ################################################################################
 """The electroweak channel reduction of a madmatrix subprocess: the channels it
 keeps, the merging of channels into a representative and the resonance keys
-the MadNIS channel dropping protects, on hand-built channel metadata."""
+the MadNIS channel dropping protects, on hand-built channel metadata. Also the
+names of the sub-channels of a channel with several topologies."""
 
 import types
 import unittest
@@ -154,6 +155,72 @@ class EWChannelReductionTest(unittest.TestCase):
             keys = smm.resonance_keys([topo], mcdata.permutations[0],
                                       mcdata.active_flavors[0])
             self.assertEqual({pdg for _, pdg, _ in keys}, pdgs)
+
+
+def cascade_and_photon_meta():
+    """cascade_meta with a second channel through photons, which has a single
+    topology (a massless propagator cannot be on shell)."""
+    meta = cascade_meta()
+    vertices = meta["channels"][0]["vertices"]
+    meta["diagram_count"] = 2
+    meta["channels"].append(channel([22, 22], vertices, [], [(1, [0], 5)]))
+    meta["flavors"] = [{"options": [[2, -2, -11, 11, -11]], "mirror": False}]
+    return meta
+
+
+@unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
+                     'madspace is not installed')
+class SubchannelNameTest(unittest.TestCase):
+    """A channel's name gives its event files and its key in the channels.json
+    of a gridpack, so the sub-channels of a channel with several topologies
+    need names of their own."""
+
+    def subprocess(self, meta):
+        import madgraph.various.banner as banner_mod
+        from madgraph.mg7 import subprocess_madmatrix as smm
+        run_card = banner_mod.RunCardMG7()
+        run_card["vegas"]["enable"] = False
+        process = types.SimpleNamespace(
+            run_card=run_card,
+            get_mass=lambda pid: MASSES.get(abs(pid), 0.),
+            get_width=lambda pid: WIDTHS.get(abs(pid), 0.),
+            e_cm=13000.,
+            beam_rapidity=0.,
+            leptonic=False,
+            lepton_density=None,
+            upc_flux=None,
+        )
+        subproc = object.__new__(smm.MadgraphSubprocess)
+        subproc.meta = meta
+        subproc.process = process
+        subproc.unmerged_meta = None
+        subproc.subproc_id = 0
+        subproc.multi_channel_data = None
+        subproc.cuts = None
+        subproc.mirror_beams = False
+        return subproc
+
+    def test_subchannels_have_their_own_names(self):
+        subproc = self.subprocess(cascade_and_photon_meta())
+        phasespace = subproc.build_multichannel_phasespace()
+        # the cascade (channel 0) has a sub-channel for the W and one for the
+        # Z; the photon channel keeps the plain name
+        self.assertEqual([channel.name for channel in phasespace.channels],
+                         ["0.0", "0.1", "1"])
+
+    def test_shared_name_is_refused(self):
+        from madgraph.mg7 import subprocess_madmatrix as smm
+        channels = [
+            smm.Channel(
+                phasespace_mapping=None, adaptive_mapping=None,
+                discrete_sym=None, discrete_flavor=None,
+                channel_weight_indices=[index], name=name, active_flavors=[0],
+            )
+            for index, name in enumerate(["0", "1", "1"])
+        ]
+        with self.assertRaisesRegex(ValueError, "'1'"):
+            smm.PhaseSpace(mode="multichannel", channels=channels,
+                           symfact=[None] * 3)
 
 
 if __name__ == "__main__":
