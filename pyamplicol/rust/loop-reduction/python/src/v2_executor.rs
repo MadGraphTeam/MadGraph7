@@ -325,6 +325,9 @@ const ROW_BUDGET: usize = 3 << 30;
 struct Bounds {
     part_points: Option<usize>,
     fill_points: Option<usize>,
+    /// Whether an amplitude-mode call keeping every row may dress one row of
+    /// each certified helicity pair (`parity::select_induced`).
+    dress_halving: bool,
 }
 
 /// Build the carrier's tree runtime of `trees` now unless it is built
@@ -1306,6 +1309,37 @@ where
                         None,
                         Some(selection.execution),
                     ));
+                }
+            }
+            // An amplitude-mode call dressing every row: `DressHalving`
+            // where the binding's dressed-row partner certificate holds (the
+            // representative rows dressed, their partners reconstructed
+            // after the dressing; the tree fill and the counterterm kets
+            // keep every row). Binary64 only, the native runtime's policy.
+            if chosen.is_none()
+                && bounds.dress_halving
+                && executor.plan().amplitude
+                && selection.is_empty()
+                && filling.sources.is_none()
+                && filling.loop_sources.is_none()
+                && dipoles.is_none()
+                && let Some(bound_f64) =
+                    (&filling.bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
+            {
+                let live = py
+                    .detach(|| {
+                        rusticol_core::loop_v2::parity::select_induced(
+                            executor,
+                            &trees.program,
+                            &trees.parity_cache,
+                            &filling.values,
+                            bound_f64,
+                            options.schedule,
+                        )
+                    })
+                    .map_err(error)?;
+                if live.is_some() {
+                    chosen = Some((live, None, None, None));
                 }
             }
             if let Some(hit) = chosen {
@@ -2535,7 +2569,9 @@ impl V2Executor {
     /// the point improved in the rescue carrier (`RescueInputs::Improved`);
     /// without it they are the given point's exact inputs. `lane_rescue`
     /// false turns the lane rescue off (`evaluation.lane_rescue`).
-    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, target=None, best_effort=false, kinematics_improvement=None))]
+    /// `dress_halving` false dresses every row of an amplitude-mode call
+    /// (the reference of `DressHalving`, on by default where certified).
+    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, dress_halving=true, target=None, best_effort=false, kinematics_improvement=None))]
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -2566,6 +2602,7 @@ impl V2Executor {
         unchecked: bool,
         initial_states: Option<usize>,
         lane_rescue: bool,
+        dress_halving: bool,
         target: Option<f64>,
         best_effort: bool,
         kinematics_improvement: Option<&str>,
@@ -2641,6 +2678,7 @@ impl V2Executor {
         let bounds = Bounds {
             part_points,
             fill_points,
+            dress_halving,
         };
         let selection = Selection {
             rows,

@@ -1341,17 +1341,27 @@ impl V2Runtime {
                 precision, lanes, &values, scales, &incoming, poles, liveness, zero,
             )?,
         };
+        // A call dressing every row: `DressHalving` where its certificate
+        // holds (the representative rows dressed, the partners
+        // reconstructed; the trees and kets above keep every row).
+        let halving = match &liveness {
+            None if self.dress_halving() => Some(
+                self.process
+                    .induced_liveness(lanes, &values, &bound, &options)?,
+            ),
+            _ => None,
+        };
         let kets = inputs.kets;
         let batch = v2_batch(incoming, scales, bound, inputs.block_rows, inputs.born);
         self.backend(precision)?;
         let backend = self.backends.get_mut(&precision).expect("the backend");
-        let results = match &liveness {
-            None => self
-                .process
-                .evaluate(lanes, &batch, zero, backend, options)?,
-            Some(liveness) => self
+        let results = match (&liveness, &halving) {
+            (Some(liveness), _) | (None, Some(liveness)) => self
                 .process
                 .evaluate_live(lanes, &batch, zero, backend, options, liveness)?,
+            (None, None) => self
+                .process
+                .evaluate(lanes, &batch, zero, backend, options)?,
         };
         // Which points the lane rescue served (`V2Runtime::rescued_last`).
         self.rescued_last = results

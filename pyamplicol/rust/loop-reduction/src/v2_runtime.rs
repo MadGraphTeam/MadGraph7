@@ -1084,6 +1084,43 @@ impl Runner {
         Ok((bound, inputs, liveness))
     }
 
+    /// The `DressHalving` liveness of a loop-induced call dressing every row
+    /// on the bound parameters `bound` of `values`
+    /// (`parity::select_induced`, the Python binding's policy): the
+    /// families pruned to the certified representative rows, their partner
+    /// columns reconstructed after the dressing; the tree fill and the
+    /// counterterm kets keep every row. None (every row dressed) outside
+    /// binary64 or the proof.
+    pub(crate) fn induced_liveness<T: Native>(
+        &mut self,
+        lanes: usize,
+        values: &[Rational],
+        bound: &BoundParameters<T>,
+        options: &V2Options,
+    ) -> RusticolResult<RowLiveness>
+    where
+        Complex<T>: Real + EvaluationDomain,
+        TreeRuntime<T>: Send,
+    {
+        let Some(bound) = (bound as &dyn Any).downcast_ref::<BoundParameters<f64>>() else {
+            return Ok(RowLiveness::none());
+        };
+        self.executor(lanes)?;
+        let live = rusticol_core::loop_v2::parity::select_induced(
+            &self.executors[&lanes],
+            &self.trees,
+            &self.parity_cache,
+            values,
+            bound,
+            options.schedule,
+        )?;
+        Ok(RowLiveness {
+            live,
+            trees: None,
+            parity: None,
+        })
+    }
+
     /// [`Runner::fill`] of a call with a row liveness (the Python binding's
     /// `Trees::fill_part` with `filling.rows`): the tree fill of
     /// `TreeProgram::inputs_with`, restricted to the live tree rows.
@@ -1417,6 +1454,8 @@ pub struct V2Runtime {
     rescue_kinematics: Option<kinematics_improvement::Variant>,
     /// The lane rescue of every evaluation ([`V2Runtime::set_lane_rescue`]).
     lane_rescue: bool,
+    /// [`V2Runtime::set_dress_halving`].
+    dress_halving: bool,
     /// Per point of the last executor call of a batch, whether the lane
     /// rescue served one of its lanes (`PointResult::rescued`; read by the
     /// stability monitor, `monitor::rescued_estimates`).
@@ -1695,6 +1734,7 @@ impl V2Runtime {
             best_effort_pass: false,
             rescue_kinematics: Some(kinematics_improvement::DEFAULT_VARIANT),
             lane_rescue: crate::reduction_policy::DEFAULT_LANE_RESCUE,
+            dress_halving: true,
             rescued_last: Vec::new(),
             uncertified: Vec::new(),
             backends,
@@ -2669,6 +2709,22 @@ impl V2Runtime {
     /// The lane rescue of the following evaluations.
     pub fn lane_rescue(&self) -> bool {
         self.lane_rescue
+    }
+
+    /// Whether a loop-induced evaluation keeping every row may dress only
+    /// one row of each certified helicity pair (`DressHalving`, on by
+    /// default): the binding's exact dressed-row partner certificate
+    /// (`parity::select_induced`, binary64 only) lets the executor dress the
+    /// representative rows and reconstruct the partner columns exactly
+    /// before the reduction; every physical row is still reduced, checked,
+    /// rescued and squared. Off, every row is dressed (the reference).
+    pub fn set_dress_halving(&mut self, on: bool) {
+        self.dress_halving = on;
+    }
+
+    /// Whether `DressHalving` may run ([`Self::set_dress_halving`]).
+    pub fn dress_halving(&self) -> bool {
+        self.dress_halving
     }
 
     /// One batch through the tree program, the executor and the assembly in
