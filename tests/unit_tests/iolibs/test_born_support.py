@@ -214,7 +214,7 @@ class TestBornRegistry(unittest.TestCase):
             TestBornLibrary.run_command([
                 'gfortran', '-fcheck=all', '-ffixed-line-length-none', '-ffunction-sections',
                 '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
-                '-ffree-line-length-none', str(types), *trace_modules, 'mc_native_context.f90',
+                '-ffree-line-length-none', str(types.parent/'mc_finite.f90'), str(types), *trace_modules, 'mc_native_context.f90',
                 'real_me_chooser.f', 'native_real_me_chooser.f', 'check.f',
                 '-o', 'check'], tmp)
             TestBornLibrary.run_command(['./check'], tmp)
@@ -654,7 +654,7 @@ end""".splitlines()
                 support.model_aware_helicity_filter(routine)+optional)
             types = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport/mc_born_types.f90'
             TestBornLibrary.run_command(['gfortran','-fcheck=all','-ffixed-line-length-none',
-                str(types),'check.f','-o','check'],source)
+                str(types.parent/'mc_finite.f90'),str(types),'check.f','-o','check'],source)
             TestBornLibrary.run_command(['./check'],source)
 
     @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
@@ -712,7 +712,7 @@ end""".splitlines()
             support.write_fortran(root/'check.f',program)
             types = Path(support.__file__).resolve().parents[2]/'Template/NLO/Source/BornSupport/mc_born_types.f90'
             TestBornLibrary.run_command(['gfortran','-fcheck=all','-ffixed-line-length-none',
-                '-ffree-line-length-none',str(types),*trace_modules,'mc_native_context.f90',
+                '-ffree-line-length-none',str(types.parent/'mc_finite.f90'),str(types),*trace_modules,'mc_native_context.f90',
                 'real_me_chooser.f','check.f','-o','check'],tmp)
             TestBornLibrary.run_command(['./check'],tmp)
 
@@ -1376,7 +1376,8 @@ class TestBornLibrary(unittest.TestCase):
         if os.name == 'posix' and shutil.which('nm') and (output/'lib/libmc_born_support.so').exists():
             symbols = self.run_command(['nm','-D','--defined-only',str(output/'lib/libmc_born_support.so')],directory)
             for line in symbols.splitlines():
-                self.assertTrue(line.split()[-1].startswith(('__mc_born_support_MOD_','__mc_born_types_MOD_')),line)
+                self.assertTrue(line.split()[-1].startswith(('__mc_born_support_MOD_','__mc_born_types_MOD_',
+                                                             '__mc_finite_MOD_')),line)
 
     def test_z_relocation(self):
         original = self.outputs['ttbar']

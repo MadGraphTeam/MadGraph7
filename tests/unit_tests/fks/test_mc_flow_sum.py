@@ -86,6 +86,7 @@ class TestMCFlowSum(unittest.TestCase):
                 shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
                 '-ffixed-line-length-none', '-I', str(work),
                 str(TEMPLATE / 'FKSParams.f90'), str(TEMPLATE / 'mc_point_state.f'),
+                str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'),
                 str(ROOT / 'tests/input_files/check_mc_flow_sum.f90'),
                 str(work / 'weights.f'), '-o', str(executable)],
                 cwd=work, capture_output=True, text=True)
