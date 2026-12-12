@@ -70,7 +70,10 @@ use crate::engine::{
     decode_exact_evaluator_state, decode_plane_application_mir,
 };
 use rayon::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+// Probe-only tables keyed by small integers and slot lists: the deterministic
+// word hasher instead of SipHash (no proof result depends on map order).
+use super::plan::hash::WordMap as HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use symbolica::domains::float::{Complex, FloatLike};
 use symbolica::domains::integer::Integer;
@@ -666,6 +669,18 @@ impl GaussUnit {
     }
 }
 
+/// Allocation-free `g.scale_cplx(z) == w`.
+#[inline]
+fn gauss_scaled_eq(g: GaussUnit, z: &[Rational; 2], w: &[Rational; 2]) -> bool {
+    let neg_eq = |a: &Rational, b: &Rational| -> bool { -a.clone() == *b };
+    match g {
+        GaussUnit::PosOne => z[0] == w[0] && z[1] == w[1],
+        GaussUnit::NegOne => neg_eq(&z[0], &w[0]) && neg_eq(&z[1], &w[1]),
+        GaussUnit::PosI => neg_eq(&z[1], &w[0]) && z[0] == w[1],
+        GaussUnit::NegI => z[1] == w[0] && neg_eq(&z[0], &w[1]),
+    }
+}
+
 #[inline]
 fn check_rat(r: &Rational) -> Option<()> {
     if r.numerator().significant_bits() <= MAX_COEFF_BITS
@@ -962,10 +977,29 @@ impl ExactPoly {
 
     fn add(&self, other: &Self) -> Option<Self> {
         let mut out = self.clone();
-        for (m, c) in &other.terms {
-            out.add_assign_term(m.clone(), c.clone())?;
-        }
+        out.add_assign(other)?;
         Some(out)
+    }
+
+    /// In-place `self += other`, term by term in `other`'s order: the same
+    /// canonical result and the same budget refusals as [`Self::add`], without
+    /// cloning `self`. On refusal `self` is left partially updated, so callers
+    /// must propagate the refusal.
+    fn add_assign(&mut self, other: &Self) -> Option<()> {
+        for (m, c) in &other.terms {
+            self.add_assign_term(m.clone(), c.clone())?;
+        }
+        Some(())
+    }
+
+    /// Allocation-free `self.scale_gauss(g) == *other`.
+    fn equals_scaled(&self, g: GaussUnit, other: &Self) -> bool {
+        self.terms.len() == other.terms.len()
+            && self
+                .terms
+                .iter()
+                .zip(&other.terms)
+                .all(|((m1, c1), (m2, c2))| m1 == m2 && gauss_scaled_eq(g, c1, c2))
     }
 
     #[cfg(test)]
@@ -1687,9 +1721,9 @@ impl Sqrt2Poly {
         check_cr(&coeff)?;
         let scaled = poly.scale_const_checked(&coeff)?;
         if r == 0 {
-            self.even = self.even.add(&scaled)?;
+            self.even.add_assign(&scaled)?;
         } else {
-            self.odd = self.odd.add(&scaled)?;
+            self.odd.add_assign(&scaled)?;
         }
         Some(())
     }
@@ -2899,7 +2933,7 @@ impl PlaneKernelCode {
         // `Complexifier::save_stack` writes `(re, im)` to `(idx, idx + 1)` and
         // marks the saved stack slot complex. Adjacent overlapping indices are
         // invalidated on every write so `Stack(8)` / `Stack(9)` aliasing cannot pass.
-        let mut stack: HashMap<u32, ExactFrac> = HashMap::new();
+        let mut stack: HashMap<u32, ExactFrac> = HashMap::default();
 
         let exact_f64_sqrt = |v: &ExactFrac, require_nonneg: bool| -> Option<(ExactFrac, bool)> {
             let re = v.as_real_rational_const()?;
@@ -3604,7 +3638,7 @@ fn certify_interactions(
     );
     type EvalWithDivs = (Vec<ExactFrac>, BTreeSet<ExactPoly>, bool);
     type DualEval = (EvalWithDivs, Option<EvalWithDivs>);
-    let mut vertex_eval_cache: HashMap<VertexEvalKey, Option<DualEval>> = HashMap::new();
+    let mut vertex_eval_cache: HashMap<VertexEvalKey, Option<DualEval>> = HashMap::default();
     type VertexKey = (
         usize,
         usize,
@@ -3615,7 +3649,7 @@ fn certify_interactions(
         GaussUnit,
         BasisU,
     );
-    let mut vertex_cache: HashMap<VertexKey, Option<Option<GaussUnit>>> = HashMap::new();
+    let mut vertex_cache: HashMap<VertexKey, Option<Option<GaussUnit>>> = HashMap::default();
     type MultiEdgeKey = (
         Vec<(usize, bool, u32)>,
         Vec<(usize, bool, u32)>,
@@ -3627,9 +3661,9 @@ fn certify_interactions(
         GaussUnit,
         BasisU,
     );
-    let mut multi_edge_cache: HashMap<MultiEdgeKey, Option<Option<GaussUnit>>> = HashMap::new();
+    let mut multi_edge_cache: HashMap<MultiEdgeKey, Option<Option<GaussUnit>>> = HashMap::default();
     type PropKey = (usize, usize, BasisU, GaussUnit, BasisU);
-    let mut prop_cache: HashMap<PropKey, Option<Option<GaussUnit>>> = HashMap::new();
+    let mut prop_cache: HashMap<PropKey, Option<Option<GaussUnit>>> = HashMap::default();
 
     let eval_vertex_cached = |cache: &mut HashMap<VertexEvalKey, Option<DualEval>>,
                               k: usize,
@@ -3889,7 +3923,7 @@ fn certify_interactions(
     for step in &interactions.steps {
         // Group edges by accumulator; conservatively refuse zero-weight or
         // zero-input edges rather than assuming homogeneity or 0 * NaN safety.
-        let mut by_acc: HashMap<usize, Vec<(usize, &Edge)>> = HashMap::new();
+        let mut by_acc: HashMap<usize, Vec<(usize, &Edge)>> = HashMap::default();
         for &(k, ref edges) in &step.groups {
             for e in edges {
                 if cr_is_zero(&interactions.weights[e.weight as usize]) {
@@ -3912,7 +3946,7 @@ fn certify_interactions(
             if a <= b { (a, b) } else { (b, a) }
         };
         let mut outputs_by_key: HashMap<(EdgeSlotPair, usize, usize, bool), Vec<usize>> =
-            HashMap::new();
+            HashMap::default();
         for (o_idx, &(acc, _prop, mom, _start, dim, pole)) in step.outputs.iter().enumerate() {
             if pole && !include_poles {
                 continue;
@@ -4742,7 +4776,7 @@ fn certify_block_rows(
         terms_of.get_mut(row)?.push((start, sign));
     }
     // Index block rows by their first state slot for O(1) partner lookup.
-    let mut by_first_slot: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut by_first_slot: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (b, list) in terms_of.iter().enumerate() {
         let dim = trees.block_rows[b].1;
         if let Some(&(first_start, _)) = list.first() {
@@ -4954,7 +4988,7 @@ fn eval_closure_kernel_poly(
                 }
             }
         }
-        total = total.add(&prod)?;
+        total.add_assign(&prod)?;
     }
     // Reject catastrophic constant cancellation inside a single closure kernel.
     let cancel_bound = Rational::from(16);
@@ -5140,7 +5174,7 @@ impl ClosurePolyPool {
         } else {
             GaussUnit::ALL
                 .into_iter()
-                .find(|&g| p1.scale_gauss(g) == *p2)
+                .find(|&g| p1.equals_scaled(g, p2))
         };
         self.rel_cache.insert((k1, k2), res);
         res
@@ -5311,7 +5345,7 @@ fn group_closure_terms_for_row(
     transform: bool,
     pool: &mut ClosurePolyPool,
 ) -> Option<HashMap<Vec<(usize, u64)>, Vec<(usize, usize)>>> {
-    let mut by_sig: HashMap<Vec<(usize, u64)>, Vec<(usize, usize)>> = HashMap::new();
+    let mut by_sig: HashMap<Vec<(usize, u64)>, Vec<(usize, usize)>> = HashMap::default();
     for &t_idx in exec_order {
         let term = &terms[t_idx];
         if term.contributions.is_empty() {
@@ -5401,7 +5435,7 @@ fn certify_born_closure(
         prod_chi.push(p);
     }
 
-    let mut born_contrib_intern: HashMap<&[(usize, usize, usize)], usize> = HashMap::new();
+    let mut born_contrib_intern: HashMap<&[(usize, usize, usize)], usize> = HashMap::default();
     let mut born_contrib_id: Vec<usize> = Vec::with_capacity(trees.terms.len());
     for term in &trees.terms {
         let next = born_contrib_intern.len();
@@ -5475,8 +5509,8 @@ fn certify_born_closure(
                 }
             };
 
-            let mut c1: HashMap<usize, Vec<(usize, Sqrt2Coeff)>> = HashMap::new();
-            let mut c2: HashMap<usize, Vec<(usize, Sqrt2Coeff)>> = HashMap::new();
+            let mut c1: HashMap<usize, Vec<(usize, Sqrt2Coeff)>> = HashMap::default();
+            let mut c2: HashMap<usize, Vec<(usize, Sqrt2Coeff)>> = HashMap::default();
             for sig in all_sigs {
                 let l1 = by_sig_h.get(sig).map(Vec::as_slice).unwrap_or(&[]);
                 let l2 = by_sig_h2.get(sig).map(Vec::as_slice).unwrap_or(&[]);
@@ -5646,7 +5680,7 @@ fn certify_counterterm_slots(
         })
         .collect();
 
-    let mut ct_contrib_intern: HashMap<&[(usize, usize, usize)], usize> = HashMap::new();
+    let mut ct_contrib_intern: HashMap<&[(usize, usize, usize)], usize> = HashMap::default();
     let mut ct_contrib_id: Vec<usize> = Vec::with_capacity(ct.terms.len());
     for term in &ct.terms {
         let next = ct_contrib_intern.len();
@@ -5722,8 +5756,8 @@ fn certify_counterterm_slots(
             let all_sigs: BTreeSet<&Vec<(usize, u64)>> =
                 by_sig_h.keys().chain(by_sig_h2.keys()).collect();
 
-            let mut c1: HashMap<(usize, usize), Vec<(usize, Sqrt2Coeff)>> = HashMap::new();
-            let mut c2: HashMap<(usize, usize), Vec<(usize, Sqrt2Coeff)>> = HashMap::new();
+            let mut c1: HashMap<(usize, usize), Vec<(usize, Sqrt2Coeff)>> = HashMap::default();
+            let mut c2: HashMap<(usize, usize), Vec<(usize, Sqrt2Coeff)>> = HashMap::default();
             let mut fast_reqs: Vec<(usize, CtSlotPhase)> = Vec::new();
             for sig in all_sigs {
                 let l1 = by_sig_h.get(sig).map(Vec::as_slice).unwrap_or(&[]);
@@ -5990,7 +6024,7 @@ fn precompute_content_vertices(
                             }
                         }
                     }
-                    acc = acc.add(&prod)?;
+                    acc.add_assign(&prod)?;
                 }
                 let bound = Rational::from(16);
                 for (m, (cnt, l1)) in &l1_by_mono {
@@ -6016,7 +6050,7 @@ fn precompute_content_vertices(
                         }
                     }
                 }
-                v_polys[e_idx] = v_polys[e_idx].add(&acc)?;
+                v_polys[e_idx].add_assign(&acc)?;
             }
         }
         // Also reject cancellation across repeated split bindings writing the same entry.
@@ -6213,7 +6247,7 @@ fn build_content_row_symbolic(
                         }
                     }
                 }
-                acc = acc.add(&prod)?;
+                acc.add_assign(&prod)?;
             }
             let bound = Rational::from(16);
             for (m, (cnt, l1)) in &l1_by_mono {
@@ -6243,7 +6277,7 @@ fn build_content_row_symbolic(
                     }
                 }
             }
-            mat[li][lo] = mat[li][lo].add(term_p)?;
+            mat[li][lo].add_assign(term_p)?;
             Some(())
         };
 
@@ -6328,6 +6362,125 @@ fn build_content_row_symbolic(
         }
     }
     Some((mat, active_terms))
+}
+
+/// Exact structural key of everything [`certify_single_content`] reads: the
+/// content's dimensions, flip rows and fused entries, every term and split
+/// vertex with masks and blocks renumbered in the same sorted order the proof
+/// uses for its symbolic variables, and the referenced block certificates.
+/// Two contents with equal keys run the identical exact computation (same
+/// variables, same operation order, same budgets), so they share one result.
+fn content_cert_key(plan: &LoopProgramV4, content: &Content, block_certs: &[BlockCert]) -> Vec<u64> {
+    let mut block_ids: BTreeSet<usize> = BTreeSet::new();
+    let mut masks: BTreeSet<u64> = BTreeSet::new();
+    for term in &content.terms {
+        masks.extend(term.slots.iter().copied());
+        if let Some(tv) = &term.vertex {
+            if let Some(vertex) = plan.vertices.get(tv.id) {
+                masks.extend(vertex.slots.iter().copied());
+            }
+        }
+        for (_, blocks) in term.rows.iter() {
+            for &b_raw in blocks {
+                let b = b_raw as usize;
+                if let Some(BlockCert::Live { flip_block, .. }) = block_certs.get(b) {
+                    block_ids.insert(b);
+                    block_ids.insert(*flip_block);
+                }
+            }
+        }
+    }
+    let block_id = |b: usize| -> u64 {
+        block_ids
+            .iter()
+            .position(|&x| x == b)
+            .map_or(u64::MAX, |i| i as u64)
+    };
+    let mask_id = |m: u64| -> u64 { masks.range(..m).count() as u64 };
+    let basis = |u: BasisU| -> [u64; 2] {
+        match u {
+            BasisU::Id(d) => [0, d as u64],
+            BasisU::Weyl2 => [1, 0],
+            BasisU::Dirac4 => [2, 0],
+        }
+    };
+    let input = |key: &mut Vec<u64>, inp: &KernelInput| match *inp {
+        KernelInput::Loop(mu) => key.extend([0, mu as u64, 0]),
+        KernelInput::Current { slot, component } => key.extend([1, slot as u64, component as u64]),
+        KernelInput::Momentum { slot, mu } => key.extend([2, slot as u64, mu as u64]),
+        KernelInput::Parameter => key.extend([3, 0, 0]),
+    };
+    let bindings = |key: &mut Vec<u64>, list: &[super::plan::Binding]| {
+        key.push(list.len() as u64);
+        for binding in list {
+            key.push(binding.kernel as u64);
+            key.push(binding.inputs.len() as u64);
+            for inp in &binding.inputs {
+                input(key, inp);
+            }
+            key.push(binding.entries.len() as u64);
+            key.extend(binding.entries.iter().map(|&e| e as u64));
+        }
+    };
+    let mut key = vec![content.d_in as u64, content.d_out as u64, content.rows as u64];
+    key.push(content.flip_row.len() as u64);
+    key.extend(content.flip_row.iter().map(|&r| u64::from(r)));
+    let entries = content.open.entries();
+    key.push(entries.len() as u64);
+    for fe in entries {
+        key.extend([fe.loop_in as u64, fe.out as u64]);
+        key.extend(fe.exponents.iter().map(|&e| u64::from(e)));
+    }
+    key.push(content.terms.len() as u64);
+    for term in &content.terms {
+        key.push(term.slots.len() as u64);
+        key.extend(term.slots.iter().map(|&m| mask_id(m)));
+        key.push(term.dimensions.len() as u64);
+        key.extend(term.dimensions.iter().map(|&d| d as u64));
+        bindings(&mut key, &term.bindings);
+        match &term.vertex {
+            None => key.push(0),
+            Some(tv) => match plan.vertices.get(tv.id) {
+                None => key.push(1),
+                Some(vertex) => {
+                    key.extend([2, vertex.width as u64, vertex.d_in as u64, vertex.d_out as u64]);
+                    key.push(vertex.slots.len() as u64);
+                    key.extend(vertex.slots.iter().map(|&m| mask_id(m)));
+                    bindings(&mut key, &vertex.bindings);
+                    key.push(vertex.entries.len() as u64);
+                    for &(b, nu, bp, exps) in &vertex.entries {
+                        key.extend([b as u64, nu as u64, bp as u64]);
+                        key.extend(exps.iter().map(|&e| u64::from(e)));
+                    }
+                    key.push(tv.fused.len() as u64);
+                    key.extend(tv.fused.iter().map(|&f| f as u64));
+                }
+            },
+        }
+        key.push(term.rows.len() as u64);
+        for (r, blocks) in term.rows.iter() {
+            key.push(r as u64);
+            key.push(blocks.len() as u64);
+            for &b_raw in blocks {
+                let b = b_raw as usize;
+                match block_certs.get(b) {
+                    None => key.push(0),
+                    Some(BlockCert::Zero { dim }) => key.extend([1, *dim as u64]),
+                    Some(BlockCert::Live {
+                        flip_block,
+                        dim,
+                        u,
+                        phase,
+                    }) => {
+                        key.extend([2, block_id(b), block_id(*flip_block), *dim as u64]);
+                        key.extend(basis(*u));
+                        key.push(*phase as u64);
+                    }
+                }
+            }
+        }
+    }
+    key
 }
 
 /// Exact algebraic conjugation proof for one `Content` across all rows and all
@@ -6460,7 +6613,7 @@ fn certify_single_content(
                                 break;
                             };
                             let g = phi.mul(GaussUnit::from_sign(si * sj));
-                            if mat_r_conj[pi][pj].scale_gauss(g) != mat_rb[i][j] {
+                            if !mat_r_conj[pi][pj].equals_scaled(g, &mat_rb[i][j]) {
                                 entry_ok = false;
                                 break;
                             }
@@ -6973,20 +7126,34 @@ pub fn certify_capabilities(
         }
     }
     let used_vec: Vec<usize> = used_contents.into_iter().collect();
-    let content_results: Vec<(usize, Option<ContentCert>)> = used_vec
+    // Contents with equal exact structural keys run the identical proof:
+    // certify one representative per key and share its certificate.
+    let keys: Vec<Vec<u64>> = used_vec
         .par_iter()
-        .map(|&c_idx| {
-            let cert =
-                certify_single_content(plan, &plan.contents[c_idx], &block_certs, &constants);
-            (c_idx, cert)
+        .map(|&c_idx| content_cert_key(plan, &plan.contents[c_idx], &block_certs))
+        .collect();
+    let mut class_of_key: HashMap<&[u64], usize> = HashMap::default();
+    let mut representatives: Vec<usize> = Vec::new();
+    let classes: Vec<usize> = used_vec
+        .iter()
+        .zip(&keys)
+        .map(|(&c_idx, key)| {
+            *class_of_key.entry(key.as_slice()).or_insert_with(|| {
+                representatives.push(c_idx);
+                representatives.len() - 1
+            })
         })
         .collect();
+    let class_certs: Vec<Option<ContentCert>> = representatives
+        .par_iter()
+        .map(|&c_idx| certify_single_content(plan, &plan.contents[c_idx], &block_certs, &constants))
+        .collect();
     let mut certs_by_content: Vec<Option<ContentCert>> = vec![None; plan.contents.len()];
-    for (c_idx, cert) in content_results {
-        let Some(cert) = cert else {
+    for (&c_idx, &class) in used_vec.iter().zip(&classes) {
+        let Some(cert) = &class_certs[class] else {
             return Ok(None);
         };
-        certs_by_content[c_idx] = Some(cert);
+        certs_by_content[c_idx] = Some(cert.clone());
     }
 
     if !certify_all_families(plan, &scheme, &eta_full, &certs_by_content) {
@@ -7027,26 +7194,37 @@ fn certify_counterterm_trees(
         .iter()
         .any(|s| s.outputs.iter().any(|o| o.5));
     let ct_source_finite = has_pole_outputs.then(|| ct_source_certs.clone());
-    let certs = certify_interactions(
-        &ct_trees.interactions,
-        ct_trees.layout,
-        &ct_trees.momentum_slots,
-        ct_source_certs,
-        model,
-        true,
-    )?;
-    let finite = match ct_source_finite {
-        Some(source) => Some(certify_interactions(
-            &ct_trees.interactions,
-            ct_trees.layout,
-            &ct_trees.momentum_slots,
-            source,
-            model,
-            false,
-        )?),
+    // The pole-inclusive and finite-only proofs are independent: run them
+    // side by side.
+    let (certs, finite) = rayon::join(
+        || {
+            certify_interactions(
+                &ct_trees.interactions,
+                ct_trees.layout,
+                &ct_trees.momentum_slots,
+                ct_source_certs,
+                model,
+                true,
+            )
+        },
+        || {
+            ct_source_finite.map(|source| {
+                certify_interactions(
+                    &ct_trees.interactions,
+                    ct_trees.layout,
+                    &ct_trees.momentum_slots,
+                    source,
+                    model,
+                    false,
+                )
+            })
+        },
+    );
+    let finite = match finite {
+        Some(f) => Some(f?),
         None => None,
     };
-    Some((certs, finite))
+    Some((certs?, finite))
 }
 
 /// The counterterm slot phases of both pole modes (`certify_counterterm_slots`
@@ -7064,13 +7242,23 @@ fn certify_counterterm_phases(
     eta_full: &[Option<GaussUnit>],
     constants: &[[Rational; 2]],
 ) -> Option<Vec<CtSlotPhase>> {
-    let mut phases = certify_counterterm_slots(
-        plan, trees, ct, scheme, born_certs, ct_certs, eta_full, constants, false,
-    )?;
-    if let Some(cf) = ct_certs_finite {
-        let finite_phases = certify_counterterm_slots(
-            plan, trees, ct, scheme, born_certs, cf, eta_full, constants, true,
-        )?;
+    let (phases, finite_phases) = rayon::join(
+        || {
+            certify_counterterm_slots(
+                plan, trees, ct, scheme, born_certs, ct_certs, eta_full, constants, false,
+            )
+        },
+        || {
+            ct_certs_finite.map(|cf| {
+                certify_counterterm_slots(
+                    plan, trees, ct, scheme, born_certs, cf, eta_full, constants, true,
+                )
+            })
+        },
+    );
+    let mut phases = phases?;
+    if let Some(finite_phases) = finite_phases {
+        let finite_phases = finite_phases?;
         for (slot, (p, fp)) in phases.iter_mut().zip(finite_phases).enumerate() {
             if ct.finite_slot[slot] {
                 *p = match (*p, fp) {
@@ -7697,6 +7885,20 @@ mod tests {
                 .is_some(),
             "A=1+J vs B=1-iJ with χ=i must certify"
         );
+        // The certificate cache key: the rejected and the certified content
+        // differ (their constants), equal inputs give equal keys, and a block
+        // certificate with another phase is another key.
+        let key = |c: usize, blocks: &[BlockCert]| content_cert_key(&plan_f2, &plan_f2.contents[c], blocks);
+        assert_eq!(key(1, &blocks_f2), key(1, &blocks_f2));
+        assert_ne!(key(0, &blocks_f2), key(1, &blocks_f2));
+        let other_phase = vec![BlockCert::Live {
+            flip_block: 0,
+            dim: 1,
+            u: BasisU::Id(1),
+            phase: GaussUnit::NegI,
+        }];
+        assert_ne!(key(1, &blocks_f2), key(1, &other_phase));
+        assert_ne!(key(1, &blocks_f2), key(1, &[BlockCert::Zero { dim: 1 }]));
 
         // Finding 2b: Weyl2 has `U_W^2 = -I`, so `U_W^T = -U_W`:
         // `(U_W^T J')_0 = -J'_1`, while `(U_W J')_0 = +J'_1`.
@@ -8238,5 +8440,39 @@ mod tests {
                 .is_err(),
             "all-true parity mask must be rejected"
         );
+    }
+
+    #[test]
+    fn in_place_sums_and_scaled_comparisons_match_the_allocating_forms() {
+        let q = |i: usize| ExactPoly::var(SymVar::loop_q(i).unwrap());
+        let c = |re: i64, im: i64| [Rational::from(re), Rational::from(im)];
+        let a = q(0)
+            .mul(&q(1))
+            .unwrap()
+            .scale_const_checked(&c(3, -2))
+            .unwrap()
+            .add(&ExactPoly::from_const(c(-1, 5)))
+            .unwrap();
+        let b = q(1)
+            .scale_const_checked(&c(0, 7))
+            .unwrap()
+            .add(&a.scale_const_checked(&c(-1, 0)).unwrap())
+            .unwrap();
+        let mut in_place = a.clone();
+        in_place.add_assign(&b).unwrap();
+        assert_eq!(in_place, a.add(&b).unwrap());
+        // `a + (-a)` cancels to the canonical zero in place too.
+        let mut zero = a.clone();
+        zero.add_assign(&a.scale_gauss(GaussUnit::NegOne)).unwrap();
+        assert!(zero.is_zero());
+        for g in GaussUnit::ALL {
+            let scaled = a.scale_gauss(g);
+            for h in GaussUnit::ALL {
+                assert_eq!(a.equals_scaled(h, &scaled), a.scale_gauss(h) == scaled, "{g:?} {h:?}");
+            }
+            assert!(!a.equals_scaled(g, &b));
+        }
+        assert!(ExactPoly::zero().equals_scaled(GaussUnit::PosI, &ExactPoly::zero()));
+        assert!(!a.equals_scaled(GaussUnit::PosOne, &ExactPoly::zero()));
     }
 }

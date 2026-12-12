@@ -45,7 +45,7 @@ use super::poly::{MonomialProductTable, SegmentEntry, SegmentLayout};
 use crate::{RusticolError, RusticolResult};
 
 pub mod binary;
-mod hash;
+pub(crate) mod hash;
 mod links;
 mod live;
 mod packed;
