@@ -86,6 +86,62 @@ fn source<T: Carrier, const L: usize>(
     }
 }
 
+/// The source objects of `edges` ([`source`]). On a failure the objects
+/// already taken go back to `pool` before it returns: a failed walk holds
+/// no buffer the pool counts live.
+fn sources_of<T: Carrier, const L: usize>(
+    edges: &[Edge],
+    family: &Family,
+    seeds: &Seeds<T>,
+    weights: &[T],
+    outputs: &mut [Option<Vec<T>>],
+    pool: &mut Pool<T>,
+) -> RusticolResult<Vec<Vec<T>>> {
+    let mut sources = Vec::with_capacity(edges.len());
+    for edge in edges {
+        match source::<T, L>(edge, family, seeds, weights, outputs, pool) {
+            Ok(input) => sources.push(input),
+            Err(error) => {
+                for input in sources {
+                    pool.give(input);
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(sources)
+}
+
+/// The child objects of a non-seeded step's `edges` (taken; `leaf` is the
+/// refusal of a leaf edge). On a failure the objects already taken go back
+/// to `pool` before it returns.
+fn children_of<T: Carrier>(
+    edges: &[Edge],
+    outputs: &mut [Option<Vec<T>>],
+    pool: &mut Pool<T>,
+    leaf: &'static str,
+) -> RusticolResult<Vec<Vec<T>>> {
+    let mut sources = Vec::with_capacity(edges.len());
+    for edge in edges {
+        let taken = match edge.source {
+            Source::Step(child) => outputs[child]
+                .take()
+                .ok_or_else(|| RusticolError::internal("a trie object is consumed twice")),
+            Source::Leaf(_) => Err(RusticolError::internal(leaf)),
+        };
+        match taken {
+            Ok(input) => sources.push(input),
+            Err(error) => {
+                for input in sources {
+                    pool.give(input);
+                }
+                return Err(error);
+            }
+        }
+    }
+    Ok(sources)
+}
+
 /// [`run_family`] on `family`: plan family `index` or its copy pruned to an
 /// evaluation's live rows (`plan::LiveRows`).
 /// The walk takes its buffers from the calling thread's pool of
@@ -142,8 +198,9 @@ pub fn run_family_on<T: Carrier, const L: usize>(
         )
     };
     // The walk's owned buffers come from the worker's scratch (Wave B
-    // §3.4), kept across the evaluation's walks; an early exit leaves it
-    // dirty and the next walk resets it.
+    // §3.4), kept across the evaluation's walks; a failed walk gives every
+    // buffer back, and one that never ends (a panic) leaves the scratch
+    // dirty for the next walk to reset.
     let mut guard = workspaces.objects();
     let scratch = &mut *guard;
     scratch.begin_walk(family.steps.len());
@@ -222,11 +279,7 @@ fn walk<'s, T: Carrier, const L: usize>(
         if let (Some(accumulator), Some(trace_rows)) = (step.trace, traced)
             && let Some(diagonal) = &trace_rows.diagonal
         {
-            let sources = step
-                .edges
-                .iter()
-                .map(|edge| source::<T, L>(edge, family, seeds, weights, outputs, pool))
-                .collect::<RusticolResult<Vec<_>>>()?;
+            let sources = sources_of::<T, L>(&step.edges, family, seeds, weights, outputs, pool)?;
             let mut trace = pool.take(ncoeff(step.rank_out) * v);
             let row_trace = family.row_traces.get(s).and_then(Option::as_ref);
             closures += close_diagonal::<T, L>(
@@ -270,18 +323,18 @@ fn walk<'s, T: Carrier, const L: usize>(
                     } else {
                         pool.take(total_rows * out_row_reals)
                     };
-                    let step_sources = step
-                        .edges
-                        .iter()
-                        .map(|edge| match edge.source {
-                            Source::Step(child) => outputs[child].take().ok_or_else(|| {
-                                RusticolError::internal("a trie object is consumed twice")
-                            }),
-                            Source::Leaf(_) => Err(RusticolError::internal(
-                                "leaf edge in non-seeded fused step",
-                            )),
-                        })
-                        .collect::<RusticolResult<Vec<_>>>()?;
+                    let step_sources = match children_of(
+                        &step.edges,
+                        outputs,
+                        pool,
+                        "leaf edge in non-seeded fused step",
+                    ) {
+                        Ok(sources) => sources,
+                        Err(error) => {
+                            pool.give(out);
+                            return Err(error);
+                        }
+                    };
                     fused_rows.clear();
                     starts.clear();
                     starts.push(0);
@@ -375,7 +428,14 @@ fn walk<'s, T: Carrier, const L: usize>(
                         None => pool.take(total_rows * out_row_reals),
                     };
                     for edge in &step.edges {
-                        let input = source::<T, L>(edge, family, seeds, weights, outputs, pool)?;
+                        let input =
+                            match source::<T, L>(edge, family, seeds, weights, outputs, pool) {
+                                Ok(input) => input,
+                                Err(error) => {
+                                    pool.give(out);
+                                    return Err(error);
+                                }
+                            };
                         dress_edge::<T, L>(
                             &plan.contents[edge.content],
                             step.seeded,
@@ -421,17 +481,18 @@ fn walk<'s, T: Carrier, const L: usize>(
                 let step_sources: Vec<Vec<T>> = if step.seeded {
                     Vec::new()
                 } else {
-                    step.edges
-                        .iter()
-                        .map(|edge| match edge.source {
-                            Source::Step(child) => outputs[child].take().ok_or_else(|| {
-                                RusticolError::internal("a trie object is consumed twice")
-                            }),
-                            Source::Leaf(_) => Err(RusticolError::internal(
-                                "leaf edge in non-seeded split step",
-                            )),
-                        })
-                        .collect::<RusticolResult<Vec<_>>>()?
+                    match children_of(
+                        &step.edges,
+                        outputs,
+                        pool,
+                        "leaf edge in non-seeded split step",
+                    ) {
+                        Ok(sources) => sources,
+                        Err(error) => {
+                            pool.give(out);
+                            return Err(error);
+                        }
+                    }
                 };
                 if parts_by_group.len() < split.groups.len() {
                     parts_by_group.resize_with(split.groups.len(), Vec::new);

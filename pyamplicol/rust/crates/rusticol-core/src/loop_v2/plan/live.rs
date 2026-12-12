@@ -2069,6 +2069,60 @@ mod tests {
         assert!(shared.walks() >= 11);
     }
 
+    /// Wave B §3.4: a failed walk gives every buffer it took back to the
+    /// worker's pool (none is counted live after it, and the pool holds
+    /// them for reuse), so the next walk's peak is a fresh workspace's; a
+    /// walk that never ended (a panic dropping a buffer it took) is no
+    /// longer counted live once the next walk resets the scratch.
+    #[test]
+    fn a_failed_walk_gives_every_buffer_back() {
+        const L: usize = 2;
+        let zero = Rational::from(0);
+        let plan = plan("[null,[0]]", 2);
+        let batch = batch(false);
+        let data = LaneData::<Rational, L>::new(&plan, &batch, &[0, 1], &zero).unwrap();
+        let seeds = seeds(&plan, &data);
+        let mut inputs = ChunkInputs::new(&plan);
+        let reads = Reads::of(&plan, &[0, 1]);
+        inputs.prepare(&plan, &data, &reads, &reads);
+        let run = |family: &crate::loop_v2::plan::Family, workspaces: &Workspaces<Rational>| {
+            run_family_on::<Rational, L>(&plan, 0, family, &inputs, &seeds, &data, workspaces, None)
+        };
+        let live = |workspaces: &Workspaces<Rational>| workspaces.objects().objects.live();
+        let fresh = run(&plan.families[0], &Workspaces::new(1, &zero)).unwrap();
+        // Every step of family 0 failing in turn: a step reading its child
+        // twice (the second read fails after the step took its output and
+        // its first source).
+        for s in 1..plan.families[0].steps.len() {
+            let mut broken = plan.families[0].clone();
+            let edge = broken.steps[s].edges[0].clone();
+            broken.steps[s].edges.push(edge);
+            broken.walk = Default::default();
+            let shared = Workspaces::new(1, &zero);
+            assert!(run(&broken, &shared).is_err(), "step {s}");
+            assert!(!shared.objects().is_dirty());
+            assert_eq!(live(&shared), 0, "step {s}");
+            assert!(shared.objects().objects.held() > 0, "step {s}");
+            let again = run(&plan.families[0], &shared).unwrap();
+            assert_eq!(again.peak_reals, fresh.peak_reals, "step {s}");
+            assert_eq!(again.numerator.accumulators, fresh.numerator.accumulators);
+            assert_eq!(live(&shared), 0);
+        }
+        // A walk that never ended, a buffer it took dropped by the unwind.
+        let shared = Workspaces::new(1, &zero);
+        {
+            let mut guard = shared.objects();
+            guard.begin_walk(3);
+            drop(guard.objects.take(7));
+            let held = guard.objects.take(5);
+            guard.outputs[1] = Some(held);
+        }
+        assert_eq!(live(&shared), 12);
+        let again = run(&plan.families[0], &shared).unwrap();
+        assert_eq!(again.peak_reals, fresh.peak_reals);
+        assert_eq!(live(&shared), 0);
+    }
+
     /// Wave B §3.4: an executor's numerators (schedule B, cost-ordered
     /// dispatch) are bitwise the same on one and on several workers, and
     /// alternating calls on one executor repeat them.

@@ -1387,6 +1387,11 @@ impl<T: Carrier> Pool<T> {
         self.free.push(buffer);
     }
 
+    /// Reals of the buffers handed out and not given back.
+    pub fn live(&self) -> usize {
+        self.live
+    }
+
     /// Drop held buffers, largest first, until those kept hold at most
     /// `reals` (bounded retention between walks; a later walk allocates
     /// what it needs again).
@@ -1424,10 +1429,12 @@ pub const RETAINED_SCRATCH_BYTES: usize = 8 << 20;
 /// Borrowed views (`FusedTerm`, `SeededSplitPart`, the evaluator slices)
 /// stay walk-local. Every walk starts from the same logical state: empty
 /// lists, `row_to_slot` all `u32::MAX` (a walk resets the entries it sets),
-/// no step output held. A walk that ends early (an error or a panic) leaves
-/// the scratch dirty, and the next walk resets it whole
-/// ([`Self::begin_walk`]); [`Self::end_walk`] gives the outputs still held
-/// back to the pool and releases oversized buffers.
+/// no step output held. A walk that fails gives every buffer it holds back
+/// to the pool before it returns ([`Self::end_walk`] the step outputs still
+/// held), so its live reals return to their value at the walk's start. A
+/// walk that never ends (a panic) leaves the scratch dirty, and the next
+/// walk resets it whole ([`Self::begin_walk`]): the buffers the panic
+/// dropped are no longer counted live.
 pub struct WorkerScratch<T> {
     pub objects: Pool<T>,
     pub(super) outputs: Vec<Option<Vec<T>>>,
@@ -1445,6 +1452,9 @@ pub struct WorkerScratch<T> {
     pub(super) parts_by_group: Vec<Vec<(usize, usize)>>,
     /// A walk began and has not ended through [`Self::end_walk`].
     dirty: bool,
+    /// The pool's live reals when the current walk began: every buffer a
+    /// walk takes is given back or dropped by its end.
+    base: usize,
     /// Walks begun on this scratch (diagnostics and tests).
     walks: usize,
 }
@@ -1467,6 +1477,7 @@ impl<T: Carrier> WorkerScratch<T> {
             t_seeded: Vec::new(),
             parts_by_group: Vec::new(),
             dirty: false,
+            base: 0,
             walks: 0,
         }
     }
@@ -1479,6 +1490,7 @@ impl<T: Carrier> WorkerScratch<T> {
         }
         self.dirty = true;
         self.walks += 1;
+        self.base = self.objects.live;
         self.objects.begin();
         self.outputs.clear();
         self.outputs.resize_with(steps, || None);
@@ -1488,7 +1500,8 @@ impl<T: Carrier> WorkerScratch<T> {
     /// End a walk: the outputs still held go back to the pool, the
     /// row map is reset whole after a walk that failed (it may have stopped
     /// between setting and resetting entries), and buffers beyond the
-    /// retention bounds are released.
+    /// retention bounds are released. Every buffer the walk took is then
+    /// back in the pool: its live reals are those at its start.
     pub(super) fn end_walk(&mut self, completed: bool) {
         for out in self.outputs.drain(..).flatten() {
             self.objects.give(out);
@@ -1496,15 +1509,22 @@ impl<T: Carrier> WorkerScratch<T> {
         if !completed {
             self.row_to_slot.fill(u32::MAX);
         }
+        debug_assert_eq!(
+            self.objects.live, self.base,
+            "a family walk gives back every buffer it takes"
+        );
         self.release_oversized();
         self.dirty = false;
     }
 
-    /// Back to the logical start state (after a walk that never ended).
+    /// Back to the logical start state (after a walk that never ended):
+    /// the step outputs still held go back to the pool, and the buffers the
+    /// walk dropped (unwinding) are no longer counted live.
     fn reset(&mut self) {
         for out in self.outputs.drain(..).flatten() {
             self.objects.give(out);
         }
+        self.objects.live = self.base;
         self.row_to_slot.fill(u32::MAX);
         self.starts.clear();
         self.write_pos.clear();
