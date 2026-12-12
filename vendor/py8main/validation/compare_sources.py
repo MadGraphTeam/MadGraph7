@@ -53,8 +53,8 @@ font_legend = font_manager.FontProperties(size=9)
 
 E_CM = 240.0
 # Below this a beam counts as not having radiated. It is set by the *file*,
-# not by the physics. Files written before the tag was widened to 14
-# significant digits (Fortran E22.14 / "%22.14e") carry it from MadEvent as
+# not by the physics. Files written before the tag was widened to 15
+# significant digits (Fortran 1P,E22.14 / "%22.14e") carry it from MadEvent as
 # E15.7, i.e. 7 significant digits, so any 1-x_BS below ~5e-8 is stored as
 # exactly 1 -- there is a hard edge at that value, 0 MadEvent beams against
 # 74 mg7 ones in 1e-8..5e-8 -- while mg7 wrote "%15.7e", 8 significant

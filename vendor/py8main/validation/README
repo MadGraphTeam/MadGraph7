@@ -60,8 +60,8 @@ Two things the script encodes that are easy to get wrong:
     mg7's resolution against MadEvent's truncation and invents an 8%
     excess. E15.7 also rounded 1-x_BS to multiples of 1e-7, which put a
     spurious pattern into log-binned x_BS spectra at 1e-7..1e-6. All
-    writers now use 14 significant digits (Fortran E22.14, "%22.14e",
-    "{:22.14e}"), which resolves 1-x_BS down to ~1e-13; the 1e-7
+    writers now use 15 significant digits (Fortran 1P,E22.14, "%22.14e",
+    "{:22.14e}"), which resolves 1-x_BS down to ~1e-14; the 1e-7
     threshold is kept so that older files still compare. Nothing
     physical is at stake either way -- 5e-8 of a 120 GeV beam is 6
     micro-eV.

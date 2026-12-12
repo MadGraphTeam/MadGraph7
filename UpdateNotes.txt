@@ -8,8 +8,8 @@ ANNOUNCEMENT:
    OM: beamstrahlung split of dressed-lepton beams (<beamstrahlung> in the LHE): madevent
        drew it from the unseeded, single-precision ran1, which biased x_BS (6.57% instead
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
-       generator, seeded per job from the run seed. The element is written with 14
-       significant digits (was 7) by madevent, mg7 and MadSpin.
+       generator, seeded per job from the run seed. The element is written with 15
+       significant digits by madevent, mg7 and MadSpin (was 7 for madevent, 8 for the others).
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
