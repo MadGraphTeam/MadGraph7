@@ -6,6 +6,8 @@
 
 #include "color_sum.h"
 
+#include <utility>
+
 #include "MadMatrixConfig.h"
 
 #include "ColorData.h" // P1-generated: colorMatrix/colorDenom
@@ -64,6 +66,125 @@ namespace madmatrix
 #endif
 
   //--------------------------------------------------------------------------
+
+  // Lower triangle in column panels: only a panel's jamps live in registers, rows stream past.
+  // Per panel: packed diagonal triangle, then rows below. No padding, no conversions (L40S FP64 bound).
+  constexpr int colorPanelWidth = ncolor < 32 ? ncolor : 32;
+  constexpr int colorPanels = ( ncolor + colorPanelWidth - 1 ) / colorPanelWidth;
+
+  constexpr __host__ __device__ int colorPanelColumns( int ipanel )
+  {
+    return ncolor - ipanel * colorPanelWidth < colorPanelWidth ? ncolor - ipanel * colorPanelWidth : colorPanelWidth;
+  }
+
+  constexpr __host__ __device__ int colorPanelOffset( int ipanel )
+  {
+    int offset = 0;
+    for( int p = 0; p < ipanel; p++ )
+    {
+      const int ncols = colorPanelColumns( p );
+      offset += ncols * ( ncols + 1 ) / 2 + ( ncolor - p * colorPanelWidth - ncols ) * ncols;
+    }
+    return offset;
+  }
+
+  // Below 24 colors the old loop is already in registers and the panels lose 1-3% (H100).
+  constexpr bool usePanelledColorSum = nampso == 1 && ncolor >= 24;
+  // 48 KB is the static shared memory limit; ttggg in FP64 (58 KB) reads the table from global memory.
+  constexpr bool colorTriangleInShared = colorPanelOffset( colorPanels ) * sizeof( fptype_colour ) <= 48 * 1024;
+
+  struct TriangularColorMatrix
+  {
+    static constexpr int size = usePanelledColorSum ? colorPanelOffset( colorPanels ) : 1;
+    constexpr TriangularColorMatrix()
+      : value()
+    {
+      if( !usePanelledColorSum ) return;
+      int ientry = 0;
+      for( int p = 0; p < colorPanels; p++ )
+      {
+        const int col0 = p * colorPanelWidth;
+        const int ncols = colorPanelColumns( p );
+        for( int icol = col0; icol < ncolor; icol++ )
+          for( int jcol = col0; jcol < col0 + ncols && jcol <= icol; jcol++ )
+            value[ientry++] = fptype_colour( ( jcol < icol ? 2 : 1 ) * ( colorMatrix[icol][jcol] / colorDenom[icol] ) );
+      }
+    }
+    fptype_colour value[size];
+  };
+  static __device__ const TriangularColorMatrix s_triangularColorMatrix{};
+
+  template<int ipanel>
+  __device__ __forceinline__ fptype
+  colorSumPanel( const fptype_amp* allJamps, const int nGoodHel, const fptype_colour* __restrict__ matrix )
+  {
+    using J_ACCESS = DeviceAccessJamp;
+    constexpr int ihel0 = 0;
+    constexpr int col0 = ipanel * colorPanelWidth;
+    constexpr int ncols = colorPanelColumns( ipanel );
+    fptype_colour jampR[ncols];
+    fptype_colour jampI[ncols];
+#pragma unroll
+    for( int k = 0; k < ncols; k++ )
+    {
+      const cxtype_amp jamp = J_ACCESS::kernelAccessIcolIhelNhelConst( allJamps, col0 + k, ihel0, nGoodHel );
+      jampR[k] = jamp.real();
+      jampI[k] = jamp.imag();
+    }
+    const fptype_colour* triangle = matrix + colorPanelOffset( ipanel );
+    fptype deltaMEs = 0;
+#pragma unroll
+    for( int r = 0; r < ncols; r++ )
+    {
+      fptype_colour ztempR = 0, ztempI = 0;
+#pragma unroll
+      for( int k = 0; k <= r; k++ )
+      {
+        ztempR += triangle[r * ( r + 1 ) / 2 + k] * jampR[k];
+        ztempI += triangle[r * ( r + 1 ) / 2 + k] * jampI[k];
+      }
+      deltaMEs += ztempR * jampR[r] + ztempI * jampI[r];
+    }
+    const fptype_colour* rows = triangle + ncols * ( ncols + 1 ) / 2;
+#pragma unroll 2
+    for( int icol = col0 + ncols; icol < ncolor; icol++ )
+    {
+      const fptype_colour* row = rows + ( icol - col0 - ncols ) * ncols;
+      // Two partial sums per component for ILP.
+      fptype_colour ztempR0 = 0, ztempR1 = 0, ztempI0 = 0, ztempI1 = 0;
+#pragma unroll
+      for( int k = 0; k + 1 < ncols; k += 2 )
+      {
+        ztempR0 += row[k] * jampR[k];
+        ztempI0 += row[k] * jampI[k];
+        ztempR1 += row[k + 1] * jampR[k + 1];
+        ztempI1 += row[k + 1] * jampI[k + 1];
+      }
+      if constexpr( ncols % 2 )
+      {
+        ztempR0 += row[ncols - 1] * jampR[ncols - 1];
+        ztempI0 += row[ncols - 1] * jampI[ncols - 1];
+      }
+      const cxtype_amp jampi = J_ACCESS::kernelAccessIcolIhelNhelConst( allJamps, icol, ihel0, nGoodHel );
+      deltaMEs += ( ztempR0 + ztempR1 ) * fptype_colour( jampi.real() ) + ( ztempI0 + ztempI1 ) * fptype_colour( jampi.imag() );
+    }
+    return deltaMEs;
+  }
+
+  template<int... ipanels>
+  __device__ fptype
+  colorSumPanelled( std::integer_sequence<int, ipanels...>, const fptype_amp* allJamps, const int nGoodHel )
+  {
+    const fptype_colour* matrix = s_triangularColorMatrix.value;
+    if constexpr( colorTriangleInShared )
+    {
+      __shared__ fptype_colour sMatrix[TriangularColorMatrix::size];
+      for( int ientry = threadIdx.x; ientry < TriangularColorMatrix::size; ientry += blockDim.x ) sMatrix[ientry] = matrix[ientry];
+      __syncthreads();
+      matrix = sMatrix;
+    }
+    return ( fptype( 0 ) + ... + colorSumPanel<ipanels>( allJamps, nGoodHel, matrix ) );
+  }
 
   //--------------------------------------------------------------------------
 
@@ -127,6 +248,10 @@ namespace madmatrix
           }
         }
       }
+    }
+    else if constexpr( usePanelledColorSum )
+    {
+      deltaMEs = colorSumPanelled( std::make_integer_sequence<int, colorPanels>{}, allJamps, nGoodHel );
     }
     else // one amplitude split order (an else, not a return: no unreachable code for nvcc)
     {
