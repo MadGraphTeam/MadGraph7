@@ -696,6 +696,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(6, 64),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
+                repeats: std::sync::OnceLock::new(),
             },
             Step {
                 groups: vec![(0, second)],
@@ -703,6 +704,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(4, 76),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
+                repeats: std::sync::OnceLock::new(),
             },
         ],
         weights: vec![[Rational::from(1), Rational::from(0)]; 3],
@@ -1346,4 +1348,120 @@ fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
     assert!(dense_out[0].is_finite() && (dense_out[0] - 1e200).abs() < 1e188);
     let sparse_out = sq_sparse_sym(&[(0, 1e-200_f64)], &[0, 0], &[], &[], &a_re, &a_im, &0.0_f64);
     assert!(sparse_out[0].is_finite() && (sparse_out[0] - 1e200).abs() < 1e188);
+}
+
+#[test]
+fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
+    // Repeated kernel calls of a group (same currents and momenta) evaluate
+    // once on the plane path (`plane_interactions`, `Step::repeats`); every
+    // interaction still adds its call's row with its own weight, into its
+    // own accumulator, in the original order. The sums must be bitwise the
+    // ones of a row per interaction, signed zeros, subnormals, infinities
+    // and NaNs included, for one point and for lane tails.
+    use symbolica::atom::AtomCore;
+    let _unlock = crate::licence::unlock();
+    let names = [
+        "l", "r", "p0", "p1", "p2", "p3", "q0", "q1", "q2", "q3",
+    ];
+    let vars: Vec<_> = names
+        .iter()
+        .map(|n| symbolica::parse!(&format!("pyamplicol_trees_tests::dd_{n}")))
+        .collect();
+    let v = |n: &str| format!("pyamplicol_trees_tests::dd_{n}");
+    let exprs = [
+        symbolica::parse!(&format!(
+            "{}*{} + {}^2/{} - {}",
+            v("l"), v("r"), v("p0"), v("l"), v("q3")
+        )),
+        symbolica::parse!(&format!("{} - {}*{} + {}*{}", v("l"), v("r"), v("q1"), v("p2"), v("q0"))),
+    ];
+    let evaluator = symbolica::atom::Atom::evaluator_multiple(&exprs, &vars)
+        .build()
+        .expect("an evaluator");
+    let binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+    let (bytes, inputs, outputs) =
+        crate::engine::compile_symbolica_evaluator_to_plane_application_bytes(&binary64, 2, false)
+            .expect("a plane application");
+    assert_eq!((inputs, outputs), (10, 2));
+    let mut plane = BinaryPlane::load(&bytes, (inputs, outputs)).expect("loads");
+    // State: components 0..6 are currents (dimension 1), 6..14 two momenta.
+    let specials = [
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE / 8.0,
+        -1.5,
+        2.25,
+        f64::INFINITY,
+        f64::NAN,
+        1e300,
+    ];
+    let layout = StateLayout {
+        size: 14,
+        model_offset: 14,
+        model_block: 0,
+    };
+    let edge = |left: u32, right: u32, momentum: u32, accumulator: u32, weight: u32| Edge {
+        left,
+        left_dimension: 1,
+        right,
+        right_dimension: 1,
+        left_momentum: 6 + 4 * momentum,
+        right_momentum: 6 + 4 * (1 - momentum),
+        accumulator,
+        weight,
+        pole: false,
+    };
+    // Duplicates with differing weights and accumulators, interleaved.
+    let edges = [
+        edge(0, 1, 0, 0, 0),
+        edge(2, 3, 1, 1, 1),
+        edge(0, 1, 0, 2, 2),
+        edge(4, 5, 0, 0, 3),
+        edge(2, 3, 1, 0, 0),
+        edge(0, 1, 0, 1, 4),
+        edge(4, 5, 0, 3, 1),
+    ];
+    let weights = [
+        Complex::new(1.0, 0.0),
+        Complex::new(-0.0, 1.0),
+        Complex::new(-1.0, -0.0),
+        Complex::new(0.5, -2.0),
+        Complex::new(0.0, 0.0),
+    ];
+    let bits = |sums: &[Complex<f64>]| -> Vec<(u64, u64)> {
+        sums.iter().map(|z| (z.re.to_bits(), z.im.to_bits())).collect()
+    };
+    for points in [1usize, 3, 9] {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64 ^ points as u64;
+        let mut pick = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            specials[(seed % specials.len() as u64) as usize]
+        };
+        let states: Vec<Complex<f64>> = (0..layout.size * points)
+            .map(|_| Complex::new(pick(), pick()))
+            .collect();
+        let active: Vec<(&Edge, &Complex<f64>)> = edges
+            .iter()
+            .map(|e| (e, &weights[e.weight as usize]))
+            .collect();
+        let width = 4;
+        let mut run = |repeats: bool| {
+            let mut sums = vec![Complex::new(0.0, 0.0); points * width];
+            plane_interactions(
+                &mut plane,
+                layout,
+                &[],
+                &active,
+                repeats,
+                (&states, points),
+                (&mut sums, width),
+            )
+            .expect("runs");
+            sums
+        };
+        let (deduplicated, direct) = (run(true), run(false));
+        assert_eq!(bits(&deduplicated), bits(&direct), "{points} points");
+    }
 }

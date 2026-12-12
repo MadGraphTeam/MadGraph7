@@ -106,6 +106,9 @@ pub struct TreeRows {
     /// halving: Born trees keep `closure_rows` for per-family leg masks while
     /// counterterms and `|A0|^2` run only on the single optimal parity half).
     pub(super) ct_closure_rows: Option<Vec<bool>>,
+    /// Optional separate kept rows for Born squaring (`|A0|^2` on a certified
+    /// parity half, doubled after fill), independent of the counterterms'.
+    pub(super) born_square_rows: Option<Vec<bool>>,
     pub(super) trees: Liveness,
     pub(super) counterterms: Option<Liveness>,
     /// True when derived from structurally zero Born rows rather than a
@@ -162,6 +165,7 @@ impl TreeProgram {
             }),
             closure_rows: restriction.rows,
             ct_closure_rows: None,
+            born_square_rows: None,
             structural: false,
         })
     }
@@ -229,20 +233,25 @@ impl TreeProgram {
             }),
             closure_rows: restriction.rows,
             ct_closure_rows: None,
+            born_square_rows: None,
             structural: true,
         })
     }
 
     /// Tree-program liveness for certified per-family parity halving: Born
-    /// trees and Born root closures keep `born_rows` (plus block rows read by
-    /// `live.read`), while counterterm trees, counterterm root closures,
-    /// counterterm interferences, and Born squaring run only on `ct_half_rows`
-    /// (doubled after fill).
+    /// trees and Born root closures keep the families' leg halves
+    /// (`scheme.born_rows`, plus block rows read by `live.read`) and the rows
+    /// the counterterms read; Born squaring runs only on `ct_half_rows`
+    /// (doubled after fill). With `ct_halved` (counterterm halving certified,
+    /// or no counterterms) the counterterm trees, root closures and
+    /// interferences run on `ct_half_rows` too (doubled), else on every
+    /// structurally live row (and the Born closures with them).
     pub fn live_rows_parity_split(
         &self,
         plan: &LoopProgramV4,
         live: &LiveRows,
         scheme: &super::super::parity::ParityScheme,
+        ct_halved: bool,
     ) -> Option<TreeRows> {
         if plan.amplitude
             || plan.dressed
@@ -252,21 +261,33 @@ impl TreeProgram {
         {
             return None;
         }
-        let born_rows = scheme.born_rows();
         let ct_half_rows = scheme.ct_half_rows();
-        if born_rows.len() != self.rows || ct_half_rows.len() != self.rows {
+        let live_born_rows = scheme.live_born_rows();
+        if scheme.born_rows().len() != self.rows
+            || ct_half_rows.len() != self.rows
+            || live_born_rows.len() != self.rows
+        {
             return None;
         }
-        let restriction = Restriction::reading(plan, born_rows.to_vec(), &live.read);
+        let whole = !ct_halved && self.counterterms.is_some();
+        let ct_rows = if whole { live_born_rows } else { ct_half_rows };
+        let born_rows: Vec<bool> = scheme
+            .born_rows()
+            .iter()
+            .zip(ct_rows)
+            .map(|(&born, &ct)| born || ct)
+            .collect();
+        let restriction = Restriction::reading(plan, born_rows.clone(), &live.read);
         let (mut trees, mut counterterms) =
-            self.needed_split(born_rows, ct_half_rows, &restriction.blocks);
+            self.needed_split(&born_rows, ct_rows, &restriction.blocks);
         Some(TreeRows {
             trees: liveness(&self.interactions, self.model_offset, &mut trees),
             counterterms: self.counterterm_trees.as_ref().map(|ct| {
                 liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
             }),
-            closure_rows: born_rows.to_vec(),
-            ct_closure_rows: Some(ct_half_rows.to_vec()),
+            closure_rows: born_rows,
+            ct_closure_rows: (!whole).then(|| ct_half_rows.to_vec()),
+            born_square_rows: Some(ct_half_rows.to_vec()),
             structural: true,
         })
     }
@@ -557,6 +578,7 @@ mod tests {
                     outputs: vec![output(0, 5), output(1, 6)],
                     index: std::sync::OnceLock::new(),
                     own_reads: std::sync::OnceLock::new(),
+                    repeats: std::sync::OnceLock::new(),
                 },
                 Step {
                     groups: vec![(0, vec![edge(5, 0, 0), edge(6, 4, 1)])],
@@ -564,6 +586,7 @@ mod tests {
                     outputs: vec![output(0, 8), output(1, 9)],
                     index: std::sync::OnceLock::new(),
                     own_reads: std::sync::OnceLock::new(),
+                    repeats: std::sync::OnceLock::new(),
                 },
             ],
             weights: vec![[Rational::from(1), Rational::from(0)]],

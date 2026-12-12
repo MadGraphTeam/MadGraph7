@@ -1261,7 +1261,7 @@ where
                     let total = started.elapsed().as_secs_f64();
                     (total, total - plan_seconds)
                 });
-                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds, false))
+                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds, None))
             })
             .map_err(error)?,
         None => {
@@ -1272,79 +1272,40 @@ where
                 && !executor.plan().amplitude
                 && !executor.plan().dressed
                 && !trees.program.has_columns();
-            // Certify or look up parity verdict BEFORE building structural
+            // Certify or look up the parity verdict BEFORE building structural
             // liveness so `executor.live` never thrashes between structural and
             // parity-halved pruned families, and so the verdict depends solely
-            // on `(plan, trees, filling.values)` (never on batch momenta/scales).
+            // on `(plan, trees, filling.values)` (never on batch momenta/scales);
+            // the policy is the native runtime's (`parity::select_parity`).
             let mut chosen: Option<(
                 Option<Arc<rusticol_core::loop_v2::plan::LiveRows>>,
                 Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
                 Option<(f64, f64)>,
-                bool,
+                Option<bool>,
             )> = None;
             if inclusive_no_sources
-                && options.schedule == Schedule::B
                 && let Some(bound_f64) =
                     (&filling.bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
             {
-                use rusticol_core::loop_v2::parity::{self, ParityVerdict};
-                let verdict = match trees.parity_cache.get(&filling.values) {
-                    Some(v) => v,
-                    None => py
-                        .detach(|| -> rusticol_core::RusticolResult<ParityVerdict> {
-                            let cert = executor.install(|| {
-                                parity::certify_binding(
-                                    executor.plan(),
-                                    &trees.program,
-                                    bound_f64,
-                                )
-                            })?;
-                            let v = if let Some((scheme, ct_phases, bound_snapshot)) = cert {
-                                let scheme = Arc::new(scheme);
-                                let live = executor
-                                    .live_rows_parity_scheme(&scheme, options.schedule)?;
-                                let ht = live.as_deref().and_then(|l| {
-                                    trees
-                                        .program
-                                        .live_rows_parity_split(executor.plan(), l, &scheme)
-                                        .map(Arc::new)
-                                });
-                                if let (Some(_), Some(ht)) = (&live, ht) {
-                                    ParityVerdict::Certified {
-                                        scheme,
-                                        tree_rows: ht,
-                                        ct_slot_phases: ct_phases.into(),
-                                        bound_snapshot: Arc::new(bound_snapshot),
-                                    }
-                                } else {
-                                    ParityVerdict::NotSymmetric
-                                }
-                            } else {
-                                ParityVerdict::NotSymmetric
-                            };
-                            trees.parity_cache.set(filling.values.clone(), v.clone());
-                            Ok(v)
-                        })
-                        .map_err(error)?,
-                };
-                if let ParityVerdict::Certified {
-                    scheme,
-                    tree_rows,
-                    ct_slot_phases,
-                    bound_snapshot,
-                } = verdict
-                    && parity::bound_matches_certificate(
-                        bound_f64,
-                        &bound_snapshot,
-                        &ct_slot_phases,
-                    )
-                {
-                    let live = py
-                        .detach(|| executor.live_rows_parity_scheme(&scheme, options.schedule))
-                        .map_err(error)?;
-                    if live.is_some() {
-                        chosen = Some((live, Some(tree_rows), None, true));
-                    }
+                let selection = py
+                    .detach(|| {
+                        rusticol_core::loop_v2::parity::select_parity(
+                            executor,
+                            &trees.program,
+                            &trees.parity_cache,
+                            &filling.values,
+                            bound_f64,
+                            options.schedule,
+                        )
+                    })
+                    .map_err(error)?;
+                if let Some(selection) = selection {
+                    chosen = Some((
+                        Some(selection.live),
+                        Some(selection.tree_rows),
+                        None,
+                        Some(selection.counterterms_halved),
+                    ));
                 }
             }
             if let Some(hit) = chosen {
@@ -1373,14 +1334,14 @@ where
                                 })
                                 .clone()
                         });
-                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None, false))
+                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None, None))
                     })
                     .map_err(error)?
                 } else {
-                    (None, None, None, false)
+                    (None, None, None, None)
                 }
             } else {
-                (None, None, None, false)
+                (None, None, None, None)
             }
         }
     };
@@ -1444,9 +1405,11 @@ where
                 &zero,
             )
         })?;
-        if parity_halved {
+        if let Some(counterterms_halved) = parity_halved {
             rusticol_core::loop_v2::parity::double_real_table(&mut native.born_squared);
-            rusticol_core::loop_v2::parity::double_real_table(&mut native.counterterms);
+            if counterterms_halved {
+                rusticol_core::loop_v2::parity::double_real_table(&mut native.counterterms);
+            }
         }
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {

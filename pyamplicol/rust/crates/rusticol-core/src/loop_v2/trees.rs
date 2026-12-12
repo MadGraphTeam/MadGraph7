@@ -844,6 +844,25 @@ pub(super) struct Step {
     /// first use: false lets every subset of its outputs run their
     /// propagators before any output is written.
     own_reads: std::sync::OnceLock<bool>,
+    /// Per kernel group whether two of its interactions make the same kernel
+    /// call (`CallKey`), formed on first use: the plane path then evaluates
+    /// each distinct call once (`plane_interactions`).
+    repeats: std::sync::OnceLock<Vec<bool>>,
+}
+
+impl Step {
+    /// Whether kernel group `g` repeats a kernel call (`Step::repeats`).
+    fn repeats_calls(&self, g: usize) -> bool {
+        self.repeats.get_or_init(|| {
+            self.groups
+                .iter()
+                .map(|(_, edges)| {
+                    let mut seen = std::collections::HashSet::with_capacity(edges.len());
+                    !edges.iter().all(|edge| seen.insert(CallKey::of(edge)))
+                })
+                .collect()
+        })[g]
+    }
 }
 
 /// A step's interactions by the accumulator they add to (`parallel_step`):
@@ -1407,6 +1426,21 @@ pub struct TreeRuntime<T> {
     /// kernels (a fill on several threads; kept for later fills).
     forks: Forks<T>,
     counterterm_forks: Forks<T>,
+    /// The parameter program's outputs of the latest binding
+    /// (`TreeProgram::bind`), reused when it recurs.
+    parameter_outputs: Option<ParameterOutputs<T>>,
+    /// The exact external values, distinct scales and precision of the
+    /// latest batch whose counterterm branch guards held (`TreeProgram::bind`).
+    guards_passed: Option<(Vec<Rational>, Vec<Rational>, u32)>,
+}
+
+/// The parameter program's outputs at exact external values, per distinct
+/// scale (first-seen order), in a carrier of `precision` bits.
+struct ParameterOutputs<T> {
+    values: Vec<Rational>,
+    scales: Vec<Rational>,
+    precision: u32,
+    outputs: Vec<Complex<T>>,
 }
 
 /// Per worker of the pool a tree fill runs on, its own copies of one
@@ -1760,13 +1794,28 @@ impl PlaneRows<f64> for BinaryPlane {
             let last = plane[rows - 1];
             plane[rows..padded].fill(last);
         }
-        let descriptors = planes
+        let descriptors: Vec<PlaneDescriptor<'_>> = planes
             .chunks_exact_mut(stride)
             .map(|plane| PlaneDescriptor::from_slice(&mut plane[..padded]))
             .collect();
-        let mut table = self.kernel.build_raw_table(descriptors)?;
-        self.kernel.execute_table(&mut table, 0, padded)?;
-        drop(table);
+        // The planes are `chunks_exact_mut` of one buffer, each `padded <
+        // stride` values long: one per kernel plane, of equal lengths and
+        // pairwise disjoint (no input/output alias), which is the cold
+        // validation's verdict (`validate_raw_descriptors`, rechecked in
+        // debug builds) for every call: the SIMD kernel runs, as a validated
+        // table of disjoint planes runs it.
+        debug_assert_eq!(
+            self.kernel.validate_raw_descriptors(&descriptors).ok(),
+            Some(padded)
+        );
+        // SAFETY: every descriptor borrows its plane exclusively for this
+        // call (`from_slice`), covers `0..padded`, and the planes are
+        // pairwise disjoint (above).
+        unsafe {
+            self.kernel
+                .execute_raw_descriptors_unchecked(&descriptors, 0, padded)?;
+        }
+        drop(descriptors);
         Ok(&self.planes[..total])
     }
 
@@ -1959,6 +2008,7 @@ fn load_interactions(
             outputs,
             index: std::sync::OnceLock::new(),
             own_reads: std::sync::OnceLock::new(),
+            repeats: std::sync::OnceLock::new(),
         })
     };
     let mut steps = Vec::new();
@@ -2873,6 +2923,19 @@ impl TreeProgram {
         born_dep || ct_dep || photon_or_mass_dep
     }
 
+    /// [`Self::model_depends_on_scale`] without the counterterm program's
+    /// kernels: the Born program's kernels, the photons' scale or a mass.
+    pub fn born_model_depends_on_scale(&self) -> bool {
+        let (born_dep, _, photon_or_mass_dep) = self.scale_model_usage();
+        born_dep || photon_or_mass_dep
+    }
+
+    /// Whether a counterterm program kernel reads a model parameter that
+    /// depends on the renormalisation scale ([`Self::model_depends_on_scale`]).
+    pub fn counterterm_model_depends_on_scale(&self) -> bool {
+        self.scale_model_usage().1
+    }
+
     /// Detailed breakdown `(born_kernel_reads_scale, ct_kernel_reads_scale, photon_or_mass_reads_scale)`.
     fn scale_model_usage(&self) -> (bool, bool, bool) {
         let Some(scale_idx) = self.parameters.scale else {
@@ -3044,44 +3107,108 @@ impl TreeProgram {
                     "mu_R^2 must be positive",
                 )?;
             }
-            guards.check_points(
-                &program.names,
-                values,
-                scales,
-                program.scale,
-                zero.get_precision(),
-            )?;
+            // A check that passed at the same exact values, distinct scales
+            // and precision passes again (the guards are exact functions of
+            // them); a refusal is never cached.
+            let precision = zero.get_precision();
+            let passed = runtime.guards_passed.as_ref().is_some_and(|(seen, seen_scales, bits)| {
+                *bits == precision
+                    && seen.as_slice() == values
+                    && scales.iter().all(|scale| seen_scales.contains(scale))
+            });
+            if !passed {
+                guards.check_points(&program.names, values, scales, program.scale, precision)?;
+                let mut distinct: Vec<Rational> = Vec::new();
+                for scale in scales {
+                    if !distinct.contains(scale) {
+                        distinct.push(scale.clone());
+                    }
+                }
+                runtime.guards_passed = Some((values.to_vec(), distinct, precision));
+            }
         }
         let czero = Complex::new(zero.clone(), zero.clone());
         let shared: Vec<T> = values.iter().map(|value| cast(zero, value)).collect();
-        let mut rows_in = Vec::with_capacity(points);
+        // The parameter program runs once per distinct exact scale of the
+        // batch (first-seen order; once without a scale parameter): its rows
+        // are independent (a plane application pads every call to whole
+        // SIMD blocks), so each point's outputs are bitwise those of a
+        // per-point row. The outputs of the runtime's previous binding are
+        // reused when its exact values, distinct scales and precision recur.
+        let mut distinct: Vec<&Rational> = Vec::new();
+        let mut of_point: Vec<usize> = Vec::with_capacity(points);
         for scale in scales {
-            let mut point = shared.clone();
-            if let Some(index) = program.scale {
-                require(
-                    !scale.is_zero() && !scale.is_negative(),
-                    "mu_R^2 must be positive",
-                )?;
-                point[index] = cast(zero, scale).sqrt();
+            if program.scale.is_none() {
+                if distinct.is_empty() {
+                    distinct.push(scale);
+                }
+                of_point.push(0);
+                continue;
             }
-            rows_in.push(point);
+            require(
+                !scale.is_zero() && !scale.is_negative(),
+                "mu_R^2 must be positive",
+            )?;
+            let at = match distinct.iter().position(|seen| *seen == scale) {
+                Some(at) => at,
+                None => {
+                    distinct.push(scale);
+                    distinct.len() - 1
+                }
+            };
+            of_point.push(at);
         }
-        let inputs: Vec<Complex<T>> = rows_in
+        let distinct_rows_in: Vec<Vec<T>> = distinct
             .iter()
-            .flatten()
-            .map(|value| Complex::new(value.clone(), zero.clone()))
+            .map(|scale| {
+                let mut point = shared.clone();
+                if let Some(index) = program.scale {
+                    point[index] = cast(zero, scale).sqrt();
+                }
+                point
+            })
             .collect();
-        let mut outputs = vec![czero; points * program.outputs];
-        runtime
-            .parameters
-            .evaluate_batch(&inputs, &mut outputs, points)
-            .map_err(|e| invalid(format!("parameter program: {e}")))?;
+        let precision = zero.get_precision();
+        let cached = runtime.parameter_outputs.as_ref().is_some_and(|cache| {
+            cache.precision == precision
+                && cache.values.as_slice() == values
+                && cache.scales.len() == distinct.len()
+                && cache.scales.iter().zip(&distinct).all(|(a, b)| a == *b)
+        });
+        if !cached {
+            let inputs: Vec<Complex<T>> = distinct_rows_in
+                .iter()
+                .flatten()
+                .map(|value| Complex::new(value.clone(), zero.clone()))
+                .collect();
+            let mut outputs = vec![czero; distinct.len() * program.outputs];
+            // A failed run leaves no cache behind.
+            runtime.parameter_outputs = None;
+            runtime
+                .parameters
+                .evaluate_batch(&inputs, &mut outputs, distinct.len())
+                .map_err(|e| invalid(format!("parameter program: {e}")))?;
+            runtime.parameter_outputs = Some(ParameterOutputs {
+                values: values.to_vec(),
+                scales: distinct.iter().map(|scale| (*scale).clone()).collect(),
+                precision,
+                outputs,
+            });
+        }
+        let outputs = &runtime
+            .parameter_outputs
+            .as_ref()
+            .expect("the binding's parameter outputs")
+            .outputs;
+        let rows_in: Vec<&Vec<T>> = of_point.iter().map(|&at| &distinct_rows_in[at]).collect();
         // (A program without outputs, e.g. an exact colour zero's tree
         // program with no coupling, has one empty row per point.)
         let rows: Vec<&[Complex<T>]> = if program.outputs == 0 {
             vec![&[]; points]
         } else {
-            outputs.chunks_exact(program.outputs).collect()
+            let distinct_rows: Vec<&[Complex<T>]> =
+                outputs.chunks_exact(program.outputs).collect();
+            of_point.iter().map(|&at| distinct_rows[at]).collect()
         };
         // Values a batch shares (Born couplings, kernel constants, masses):
         // equal at every point unless they depend on the scale, which a
@@ -3359,6 +3486,8 @@ impl TreeProgram {
             columns,
             forks: Forks::default(),
             counterterm_forks: Forks::default(),
+            parameter_outputs: None,
+            guards_passed: None,
         })
     }
 
@@ -4094,6 +4223,9 @@ impl TreeProgram {
             } else {
                 None
             };
+        // Born squaring keeps its own rows (a certified parity half), else
+        // the counterterms'.
+        let square_mask = rows.and_then(|r| r.born_square_rows.as_deref().or(r.ct_closure_rows.as_deref()));
         let mut batch_born_squared: Option<Vec<Vec<T>>> = wanted.born_squared.then(|| {
             let metric = shared.metric.expect("a runtime Born metric");
             self.squared_batch(
@@ -4101,14 +4233,14 @@ impl TreeProgram {
                 metric,
                 &amplitudes,
                 &amplitudes,
-                ct_mask,
+                square_mask,
                 zero,
             )
         });
         let mut batch_loop_born: Option<Vec<Vec<T>>> = match (wanted.loop_born, &loop_amplitudes) {
             (true, Some(ket)) => {
                 let metric = shared.metric.expect("a runtime Born metric");
-                Some(self.squared_batch(shared.average, metric, &amplitudes, ket, ct_mask, zero))
+                Some(self.squared_batch(shared.average, metric, &amplitudes, ket, square_mask, zero))
             }
             _ => None,
         };
@@ -4566,17 +4698,14 @@ impl TreeProgram {
             constants,
         };
         if points >= 4 {
-            let mut cursor = 0;
+            // Each lane run writes its points' zeroed rows in place.
             for (first, count, lanes) in lane_runs(points) {
-                let part = match lanes {
-                    8 => ctx.eval_points::<8>(first, count, &kept_mask, zero),
-                    4 => ctx.eval_points::<4>(first, count, &kept_mask, zero),
-                    2 => ctx.eval_points::<2>(first, count, &kept_mask, zero),
-                    _ => ctx.eval_points::<1>(first, count, &kept_mask, zero),
-                };
-                for point_vals in part {
-                    out[cursor] = point_vals;
-                    cursor += 1;
+                let part = &mut out[first..first + count];
+                match lanes {
+                    8 => ctx.eval_points::<8>(first, part, &kept_mask, zero),
+                    4 => ctx.eval_points::<4>(first, part, &kept_mask, zero),
+                    2 => ctx.eval_points::<2>(first, part, &kept_mask, zero),
+                    _ => ctx.eval_points::<1>(first, part, &kept_mask, zero),
                 }
             }
         } else {
@@ -6065,23 +6194,25 @@ impl<T: Carrier> ClosureCtx<'_, T> {
     /// Point-vectorized execution (`L` points per chunk), hoisting momenta,
     /// real DAG ops and pre-multiplied contribution factors once per group
     /// across densely packed live helicity rows in each L3-resident row band.
+    /// `out`: the zeroed rows (`rows × width`) of the points `first..first +
+    /// out.len()`, written in place.
     fn eval_points<const L: usize>(
         &self,
         first: usize,
-        points: usize,
+        out: &mut [Vec<Complex<T>>],
         kept_mask: &RowSet,
         zero: &T,
-    ) -> Vec<Vec<Complex<T>>> {
+    ) {
         let rows = self.program.rows;
         let cplan = self.cplan;
         let width = self.width;
-        let czero = Complex::new(zero.clone(), zero.clone());
-        let mut out = vec![vec![czero.clone(); rows * width]; points];
+        let points = out.len();
+        debug_assert!(out.iter().all(|point| point.len() == rows * width));
 
         let mut all_live = Vec::with_capacity(kept_mask.count_ones());
         kept_mask.for_each_intersection(kept_mask, |r| all_live.push(r));
         if all_live.is_empty() {
-            return out;
+            return;
         }
 
         let chunks = points.div_ceil(L);
@@ -6207,7 +6338,6 @@ impl<T: Carrier> ClosureCtx<'_, T> {
                 }
             }
         }
-        out
     }
 
     /// Row-vectorized execution for small batches (`points < 4`, including `b1`):
@@ -7078,6 +7208,7 @@ where
                     layout,
                     models,
                     &active,
+                    step.repeats_calls(g),
                     (states, points),
                     (&mut sums, step.width),
                 )?;
@@ -7527,10 +7658,12 @@ fn add_plane_components<T: Carrier>(
 super::kernels::dispatched! {
     /// Accumulate a whole chunk of plane interactions into `sums` under a
     /// single SIMD dispatch (zero per-edge dispatch overhead). Bitwise equal
-    /// to [`add_rows`].
+    /// to [`add_rows`]. Interaction `e` reads plane row `rows[e]` (its
+    /// distinct call, `plane_interactions`), else row `e`.
     #[allow(clippy::too_many_arguments)]
     fn accumulate_plane_chunk<T: Carrier>(
         chunk: &[(&Edge, &Complex<T>)],
+        rows: Option<&[u32]>,
         sums: &mut [Complex<T>],
         sum_width: usize,
         width: usize,
@@ -7545,6 +7678,7 @@ super::kernels::dispatched! {
 #[inline(always)]
 fn accumulate_plane_chunk_body<T: Carrier>(
     chunk: &[(&Edge, &Complex<T>)],
+    rows: Option<&[u32]>,
     sums: &mut [Complex<T>],
     sum_width: usize,
     width: usize,
@@ -7553,14 +7687,16 @@ fn accumulate_plane_chunk_body<T: Carrier>(
     base: usize,
     stride: usize,
 ) {
+    let row_of = |e: usize| rows.map_or(e, |rows| rows[e] as usize);
     if points == 1 {
         for (e, &(edge, weight)) in chunk.iter().enumerate() {
             let first = edge.accumulator as usize;
             let components = width.min(sum_width.saturating_sub(first));
             let w_re = weight.re.clone();
             let w_im = weight.im.clone();
+            let row = row_of(e);
             for c in 0..components {
-                let at = base + 2 * c * stride + e;
+                let at = base + 2 * c * stride + row;
                 let r = &planes[at];
                 let i = &planes[at + stride];
                 let pr = w_re.clone() * r - w_im.clone() * i;
@@ -7573,7 +7709,7 @@ fn accumulate_plane_chunk_body<T: Carrier>(
         return;
     }
     for (e, &(edge, weight)) in chunk.iter().enumerate() {
-        let row = e * points;
+        let row = row_of(e) * points;
         let first = edge.accumulator as usize;
         let components = width.min(sum_width.saturating_sub(first));
         for c in 0..components {
@@ -8008,6 +8144,31 @@ fn fill_planes<T: Clone>(
     Ok(())
 }
 
+/// The inputs of one interaction's kernel call within a kernel group (whose
+/// kernel and model inputs are shared): its currents and momenta.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct CallKey {
+    left: u32,
+    left_dimension: u32,
+    right: u32,
+    right_dimension: u32,
+    left_momentum: u32,
+    right_momentum: u32,
+}
+
+impl CallKey {
+    fn of(edge: &Edge) -> Self {
+        Self {
+            left: edge.left,
+            left_dimension: edge.left_dimension,
+            right: edge.right,
+            right_dimension: edge.right_dimension,
+            left_momentum: edge.left_momentum,
+            right_momentum: edge.right_momentum,
+        }
+    }
+}
+
 /// One kernel group of a step on a plane kernel (`run_interactions`): the
 /// input planes filled from the slot-major states, without row-major rows
 /// (the model inputs are the kernel's `models`, state components
@@ -8019,6 +8180,7 @@ fn plane_interactions<T: Carrier>(
     layout: StateLayout,
     models: &[usize],
     active: &[(&Edge, &Complex<T>)],
+    repeats: bool,
     (states, points): (&[Complex<T>], usize),
     (sums, sum_width): (&mut [Complex<T>], usize),
 ) -> RusticolResult<()>
@@ -8029,15 +8191,40 @@ where
         return Ok(());
     }
     let (inputs, width) = (plane.input_len(), plane.output_len());
+    let mut distinct: Vec<(&Edge, &Complex<T>)> = Vec::new();
+    let mut row_of: Vec<u32> = Vec::new();
+    let mut seen: HashMap<CallKey, u32> = HashMap::new();
     for chunk in active.chunks((PLANE_ROWS / points).max(1)) {
-        let rows = chunk.len() * points;
+        // The chunk's distinct calls (the kernel and its models are the
+        // group's: a call is its current and momentum inputs), each
+        // evaluated once: a plane row's value does not depend on its
+        // position, and every interaction adds its call's row in the
+        // original order, so the sums are bitwise those of a row per
+        // interaction.
+        distinct.clear();
+        row_of.clear();
+        seen.clear();
+        for &(edge, weight) in chunk.iter().filter(|_| repeats) {
+            let next = u32::try_from(distinct.len()).expect("a chunk's calls fit u32");
+            let row = *seen.entry(CallKey::of(edge)).or_insert(next);
+            if row == next {
+                distinct.push((edge, weight));
+            }
+            row_of.push(row);
+        }
+        let (calls, rows_map) = if !repeats || distinct.len() == chunk.len() {
+            (chunk, None)
+        } else {
+            (distinct.as_slice(), Some(row_of.as_slice()))
+        };
+        let rows = calls.len() * points;
         let (planes, stride) = plane.planes(rows);
         fill_planes(
             planes,
             stride,
             layout,
             models,
-            chunk,
+            calls,
             (states, points),
             inputs,
         )?;
@@ -8045,7 +8232,9 @@ where
             .run(rows)
             .map_err(|e| invalid(format!("interaction kernel: {}", e.message())))?;
         let base = 2 * inputs * stride;
-        accumulate_plane_chunk(chunk, sums, sum_width, width, points, planes, base, stride);
+        accumulate_plane_chunk(
+            chunk, rows_map, sums, sum_width, width, points, planes, base, stride,
+        );
     }
     Ok(())
 }

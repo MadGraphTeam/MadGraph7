@@ -124,11 +124,17 @@ pub struct ParityScheme {
     /// Exact rational conjugation sign (`+1` real, `-1` purely imaginary, `0`
     /// zero) for every `(seed_key, column)` pair.
     seed_signs: Vec<i8>,
-    /// Set `true` exclusively by `certify_binding` after all proof stages pass.
+    /// Set `true` exclusively by `certify_capabilities` after the loop and Born
+    /// proof stages pass.
     certified: bool,
 }
 
 impl ParityScheme {
+    /// The structurally live Born rows.
+    pub fn live_born_rows(&self) -> &[bool] {
+        &self.live_born_rows
+    }
+
     pub fn born_rows(&self) -> &[bool] {
         &self.born_rows
     }
@@ -203,25 +209,54 @@ pub fn ct_couplings_match_phases(
 }
 
 /// Exact snapshot of every proof-relevant non-counterterm bound parameter value
-/// verified by [`certify_binding`]. Checked bit-for-bit on every point of every
-/// runtime batch (including cache hits and mixed-scale batches) so omitted or
-/// malformed `scale_outputs` metadata can never leak an uncertified model change.
+/// verified by [`certify_capabilities`]. Checked bit-for-bit on every point of
+/// every runtime batch (including cache hits and mixed-scale batches) so
+/// omitted or malformed `scale_outputs` metadata can never leak an uncertified
+/// model change. The counterterm program's model values are a separate
+/// snapshot ([`CtHalving::Certified`]): they only gate counterterm halving.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CertifiedBoundSnapshot {
     constants: Vec<(u64, u64)>,
     couplings: Vec<(u64, u64)>,
     model: Vec<u64>,
-    counterterm_model: Vec<u64>,
     masses: BTreeMap<i32, Rational>,
     derived_masses: Vec<(i32, u64)>,
     plan_masses: Vec<Rational>,
+    /// The complex-mass scheme's imaginary parts: empty, or every one
+    /// exactly zero (a real binding of a complex-mass program).
+    masses_imaginary: Vec<Rational>,
     leg_masses: Vec<Option<Rational>>,
     photon_scale: Option<u64>,
 }
 
+/// Bit patterns of real values, or None when one is not finite.
+fn encode_real_bits(slice: &[f64]) -> Option<Vec<u64>> {
+    slice
+        .iter()
+        .map(|&v| if v.is_finite() { Some(v.to_bits()) } else { None })
+        .collect()
+}
+
+/// Whether every per-point row equals the bit patterns `expected`.
+fn real_rows_match(rows: &[Vec<f64>], expected: &[u64]) -> bool {
+    rows.iter().all(|row| {
+        row.len() == expected.len()
+            && row
+                .iter()
+                .zip(expected)
+                .all(|(&v, &b)| v.to_bits() == b)
+    })
+}
+
+/// Whether a binding's complex-mass imaginary parts are absent or exactly
+/// zero (exact rationals: a rounded binary64 zero never stands in for one).
+fn masses_imaginary_real(bound: &BoundParameters<f64>) -> bool {
+    bound.masses_imaginary.iter().all(Rational::is_zero)
+}
+
 impl CertifiedBoundSnapshot {
     fn from_bound(bound: &BoundParameters<f64>) -> Option<Self> {
-        if !bound.masses_imaginary.is_empty() || bound.trees.model.is_empty() {
+        if !masses_imaginary_real(bound) || bound.trees.model.is_empty() {
             return None;
         }
         let encode_cplx = |slice: &[Complex<f64>]| -> Option<Vec<(u64, u64)>> {
@@ -236,19 +271,9 @@ impl CertifiedBoundSnapshot {
                 })
                 .collect()
         };
-        let encode_real = |slice: &[f64]| -> Option<Vec<u64>> {
-            slice
-                .iter()
-                .map(|&v| if v.is_finite() { Some(v.to_bits()) } else { None })
-                .collect()
-        };
         let constants = encode_cplx(&bound.constants)?;
         let couplings = encode_cplx(&bound.trees.couplings)?;
-        let model = encode_real(&bound.trees.model[0])?;
-        let counterterm_model = match bound.trees.counterterm_model.first() {
-            Some(row) => encode_real(row)?,
-            None => Vec::new(),
-        };
+        let model = encode_real_bits(&bound.trees.model[0])?;
         let derived_masses = bound
             .trees
             .derived_masses
@@ -275,10 +300,10 @@ impl CertifiedBoundSnapshot {
             constants,
             couplings,
             model,
-            counterterm_model,
             masses: bound.trees.masses.clone(),
             derived_masses,
             plan_masses: bound.masses.clone(),
+            masses_imaginary: bound.masses_imaginary.clone(),
             leg_masses: bound.leg_masses.clone(),
             photon_scale,
         };
@@ -290,7 +315,7 @@ impl CertifiedBoundSnapshot {
     }
 
     fn matches_non_ct(&self, bound: &BoundParameters<f64>) -> bool {
-        if !bound.masses_imaginary.is_empty() || bound.trees.model.is_empty() {
+        if !masses_imaginary_real(bound) || bound.trees.model.is_empty() {
             return false;
         }
         let cplx_eq = |slice: &[Complex<f64>], expected: &[(u64, u64)]| {
@@ -300,17 +325,11 @@ impl CertifiedBoundSnapshot {
                     .zip(expected)
                     .all(|(z, &(rb, ib))| z.re.to_bits() == rb && z.im.to_bits() == ib)
         };
-        let real_eq = |slice: &[f64], expected: &[u64]| {
-            slice.len() == expected.len()
-                && slice
-                    .iter()
-                    .zip(expected)
-                    .all(|(&v, &b)| v.to_bits() == b)
-        };
         if !cplx_eq(&bound.constants, &self.constants)
             || !cplx_eq(&bound.trees.couplings, &self.couplings)
             || bound.trees.masses != self.masses
             || bound.masses != self.plan_masses
+            || bound.masses_imaginary != self.masses_imaginary
             || bound.leg_masses != self.leg_masses
         {
             return false;
@@ -325,30 +344,7 @@ impl CertifiedBoundSnapshot {
         {
             return false;
         }
-        if !bound
-            .trees
-            .model
-            .iter()
-            .all(|row| real_eq(row, &self.model))
-        {
-            return false;
-        }
-        if self.counterterm_model.is_empty() {
-            if !bound
-                .trees
-                .counterterm_model
-                .iter()
-                .all(Vec::is_empty)
-            {
-                return false;
-            }
-        } else if bound.trees.counterterm_model.is_empty()
-            || !bound
-                .trees
-                .counterterm_model
-                .iter()
-                .all(|row| real_eq(row, &self.counterterm_model))
-        {
+        if !real_rows_match(&bound.trees.model, &self.model) {
             return false;
         }
         match self.photon_scale {
@@ -374,33 +370,213 @@ impl CertifiedBoundSnapshot {
 }
 
 /// Verify that every point's non-counterterm bound parameters match the
-/// certified snapshot bit-for-bit AND every point's counterterm couplings
-/// satisfy their algebraically proven per-slot phase constraints.
+/// certified snapshot bit-for-bit (the loop folding and Born-square halving
+/// it certifies then hold for the batch).
 pub fn bound_matches_certificate(
     bound: &BoundParameters<f64>,
     snapshot: &CertifiedBoundSnapshot,
-    ct_slot_phases: &[CtSlotPhase],
 ) -> bool {
     snapshot.matches_non_ct(bound)
-        && ct_couplings_match_phases(&bound.trees.counterterm_couplings, ct_slot_phases)
+}
+
+/// Whether counterterm halving was proven for a binding
+/// ([`certify_capabilities`]), independently of the loop and Born proofs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CtHalving {
+    /// The program has no counterterm closure (nothing to halve).
+    Absent,
+    /// Proven: the per-slot coupling phases every point's counterterm
+    /// couplings must satisfy and the counterterm program's model values
+    /// (bit patterns; empty without a counterterm tree program) every point
+    /// must take.
+    Certified {
+        phases: Vec<CtSlotPhase>,
+        model: Vec<u64>,
+    },
+    /// Not proven (a failed or exhausted proof, a non-real interference
+    /// metric, scale-reading branch guards): counterterms run on every row.
+    Uncertified,
+}
+
+impl CtHalving {
+    /// Whether a batch's counterterm values satisfy the proof: its couplings
+    /// the slot phases and its counterterm model values the snapshot, at
+    /// every point.
+    pub fn holds_for(&self, bound: &BoundParameters<f64>) -> bool {
+        match self {
+            CtHalving::Certified { phases, model } => {
+                ct_couplings_match_phases(&bound.trees.counterterm_couplings, phases)
+                    && if model.is_empty() {
+                        bound.trees.counterterm_model.iter().all(Vec::is_empty)
+                    } else {
+                        !bound.trees.counterterm_model.is_empty()
+                            && real_rows_match(&bound.trees.counterterm_model, model)
+                    }
+            }
+            // Nothing to halve: the counterterm outputs are absent.
+            CtHalving::Absent => true,
+            CtHalving::Uncertified => false,
+        }
+    }
+}
+
+/// The independently proven parity capabilities of one binding
+/// ([`certify_capabilities`]): the loop folding and Born-square halving of a
+/// certified scheme, and counterterm halving when separately proven (an
+/// uncertified or scale-dependent counterterm never withdraws the others).
+pub struct ParityCapabilities {
+    /// The certified scheme: families folded to their leg halves, the Born
+    /// law and the Born squares on `ct_half_rows`.
+    pub scheme: ParityScheme,
+    /// The shared (non-counterterm) values the proofs read.
+    pub snapshot: CertifiedBoundSnapshot,
+    pub counterterms: CtHalving,
 }
 
 /// Cached outcome of parity certification for one external parameter binding.
 #[derive(Clone)]
 pub enum ParityVerdict {
-    /// Algebraically certified parity-symmetric: prune each family `f` to
-    /// `scheme.leg_masks[scheme.family_legs[f]]`, fold numerators to
-    /// `2i * Im(N_f(q; H_1(f)))`, evaluate counterterms and `|A_0|²` on
-    /// `scheme.ct_half_rows` (`tree_rows`), and double them whenever
-    /// [`bound_matches_certificate`] holds for the batch.
-    Certified {
-        scheme: Arc<ParityScheme>,
-        tree_rows: Arc<TreeRows>,
-        ct_slot_phases: Arc<[CtSlotPhase]>,
-        bound_snapshot: Arc<CertifiedBoundSnapshot>,
-    },
+    /// Algebraically certified parity-symmetric loop families and Born law
+    /// ([`ParityCertified`]).
+    Certified(Arc<ParityCertified>),
     /// Not parity-symmetric (or structurally ineligible) for this binding.
     NotSymmetric,
+}
+
+/// A certified binding's proofs and the liveness each execution mode runs:
+/// prune each family `f` to `scheme.leg_masks[scheme.family_legs[f]]`, fold
+/// numerators to `2i * Im(N_f(q; H_1(f)))`, square the Born amplitudes on
+/// `scheme.ct_half_rows` (doubled) and, where [`CtHalving::holds_for`] the
+/// batch, run the counterterms there too (doubled), else on every row.
+pub struct ParityCertified {
+    pub scheme: Arc<ParityScheme>,
+    pub snapshot: CertifiedBoundSnapshot,
+    pub counterterms: CtHalving,
+    /// The tree liveness with halved counterterms (when certified).
+    ct_halved: Option<Arc<TreeRows>>,
+    /// The tree liveness with counterterms on every row, formed on first use.
+    ct_whole: std::sync::OnceLock<Option<Arc<TreeRows>>>,
+}
+
+/// One call's certified parity execution ([`select_parity`]).
+pub struct ParitySelection {
+    /// The families pruned to their parity halves (numerators folded).
+    pub live: Arc<super::plan::LiveRows>,
+    /// The tree liveness: Born closures on what the families and the
+    /// counterterms read, `|A0|²` on the parity half.
+    pub tree_rows: Arc<TreeRows>,
+    /// Whether the counterterm outputs ran on the parity half (double them).
+    pub counterterms_halved: bool,
+}
+
+impl ParitySelection {
+    /// Double what ran on the parity half: `|A0|²` always, the counterterm
+    /// outputs when they did ([`ParitySelection::counterterms_halved`]).
+    pub fn double<T: FloatLike>(
+        &self,
+        born_squared: &mut Option<Vec<Vec<T>>>,
+        counterterms: &mut Option<Vec<Vec<T>>>,
+    ) {
+        double_real_table(born_squared);
+        if self.counterterms_halved {
+            double_real_table(counterterms);
+        }
+    }
+}
+
+/// The certified parity execution of an inclusive schedule-B call on binary64
+/// bound parameters `bound` of the external values `values` (the one policy of
+/// the native and Python runtimes): the cached verdict of the binding (else
+/// certified now, on the executor's pool, and cached), then the batch's checks
+/// (every point's shared values against the proofs' snapshot; counterterm
+/// halving where its own proof holds for the batch). None: run the call
+/// without parity halving.
+pub fn select_parity(
+    executor: &crate::loop_execution::v2::V2Executor,
+    trees: &TreeProgram,
+    cache: &ParityCache,
+    values: &[Rational],
+    bound: &BoundParameters<f64>,
+    schedule: crate::loop_execution::v2::Schedule,
+) -> RusticolResult<Option<ParitySelection>> {
+    if schedule != crate::loop_execution::v2::Schedule::B {
+        return Ok(None);
+    }
+    let verdict = match cache.get(values) {
+        Some(verdict) => verdict,
+        None => {
+            let verdict = executor.install(|| certify_verdict(executor, trees, bound, schedule))?;
+            cache.set(values.to_vec(), verdict.clone());
+            verdict
+        }
+    };
+    let ParityVerdict::Certified(certified) = verdict else {
+        return Ok(None);
+    };
+    if !bound_matches_certificate(bound, &certified.snapshot) {
+        return Ok(None);
+    }
+    let Some(live) = executor.live_rows_parity_scheme(&certified.scheme, schedule)? else {
+        return Ok(None);
+    };
+    let halved = certified.counterterms.holds_for(bound);
+    let tree_rows = match (&certified.ct_halved, halved) {
+        (Some(rows), true) => Some(rows.clone()),
+        _ => certified
+            .ct_whole
+            .get_or_init(|| {
+                trees
+                    .live_rows_parity_split(executor.plan(), &live, &certified.scheme, false)
+                    .map(Arc::new)
+            })
+            .clone(),
+    };
+    Ok(tree_rows.map(|tree_rows| ParitySelection {
+        live,
+        tree_rows,
+        counterterms_halved: halved && certified.ct_halved.is_some(),
+    }))
+}
+
+/// Certify a binding ([`certify_capabilities`]) and form its liveness.
+fn certify_verdict(
+    executor: &crate::loop_execution::v2::V2Executor,
+    trees: &TreeProgram,
+    bound: &BoundParameters<f64>,
+    schedule: crate::loop_execution::v2::Schedule,
+) -> RusticolResult<ParityVerdict> {
+    let Some(caps) = certify_capabilities(executor.plan(), trees, bound)? else {
+        return Ok(ParityVerdict::NotSymmetric);
+    };
+    let scheme = Arc::new(caps.scheme);
+    let Some(live) = executor.live_rows_parity_scheme(&scheme, schedule)? else {
+        return Ok(ParityVerdict::NotSymmetric);
+    };
+    let ct_halved = match caps.counterterms {
+        CtHalving::Certified { .. } | CtHalving::Absent => trees
+            .live_rows_parity_split(executor.plan(), &live, &scheme, true)
+            .map(Arc::new),
+        CtHalving::Uncertified => None,
+    };
+    let ct_whole = std::sync::OnceLock::new();
+    if ct_halved.is_none() {
+        // The liveness every batch of this binding runs: refuse the verdict
+        // now when it cannot be formed.
+        let whole = trees
+            .live_rows_parity_split(executor.plan(), &live, &scheme, false)
+            .map(Arc::new);
+        if whole.is_none() {
+            return Ok(ParityVerdict::NotSymmetric);
+        }
+        let _ = ct_whole.set(whole);
+    }
+    Ok(ParityVerdict::Certified(Arc::new(ParityCertified {
+        scheme,
+        snapshot: caps.snapshot,
+        counterterms: caps.counterterms,
+        ct_halved,
+        ct_whole,
+    })))
 }
 
 /// Thread-safe cache of the latest external parameter binding's parity verdict.
@@ -1729,11 +1905,12 @@ pub(crate) fn parity_eligible_scheme(
     {
         return None;
     }
-    // Scale-safety guards: reject scale-dependent counterterm branch guards,
-    // scale-dependent shared Born/kernel/mass outputs, and scale-dependent
-    // Born/CT tree interaction model inputs or photon scales so `mu_R` enters
-    // strictly linearly via `counterterm_couplings`.
-    if trees.counterterm_guards_read_scale() || trees.model_depends_on_scale() {
+    // Scale-safety guards: reject scale-dependent shared Born/kernel/mass
+    // outputs and scale-dependent Born tree interaction model inputs or photon
+    // scales. The counterterm program's own scale dependence (its branch
+    // guards and kernel model inputs) only withholds counterterm halving
+    // (`certify_capabilities`): the loop and Born proofs never read it.
+    if trees.born_model_depends_on_scale() {
         return None;
     }
     if trees.scale_parameter().is_some()
@@ -1749,13 +1926,10 @@ pub(crate) fn parity_eligible_scheme(
     {
         return None;
     }
-    if let Some(ct) = &trees.counterterms
-        && !ct.interference.is_real_metric()
-    {
-        return None;
-    }
     let rows = plan.rows;
-    if plan.legs < 4 || rows < 4 || !rows.is_multiple_of(2) || trees.rows != rows {
+    // Three or more legs (a two-row process is valid): the split leg's
+    // Cartesian product and involution are checked below.
+    if plan.legs < 3 || rows < 2 || !rows.is_multiple_of(2) || trees.rows != rows {
         return None;
     }
     if plan.helicities.len() != plan.legs || plan.columns == 0 {
@@ -6631,13 +6805,14 @@ fn solve_subtree(
 /// binding (zero phase-space probes, zero floating-point tolerances,
 /// 100% independent of batch momenta and call order).
 ///
-/// Returns `Ok(Some((ct_slot_phases, bound_snapshot)))` when certified,
-/// `Ok(None)` otherwise.
-pub fn certify_binding(
+/// Returns the independently proven capabilities when the loop families and
+/// the Born law are certified (counterterm halving separately:
+/// [`ParityCapabilities::counterterms`]), `Ok(None)` otherwise.
+pub fn certify_capabilities(
     plan: &LoopProgramV4,
     trees: &TreeProgram,
     bound: &BoundParameters<f64>,
-) -> RusticolResult<Option<(ParityScheme, Vec<CtSlotPhase>, CertifiedBoundSnapshot)>> {
+) -> RusticolResult<Option<ParityCapabilities>> {
     let Some(mut scheme) = parity_eligible_scheme(plan, trees) else {
         return Ok(None);
     };
@@ -6716,58 +6891,16 @@ pub fn certify_binding(
         return Ok(None);
     };
 
-    // Stage 1 + Stage 2 (Counterterm tree interactions, if present).
-    // When any CT step output is marked `pole`, certify BOTH `poles = true`
-    // and `poles = false` so finite-only runs cannot observe uncertified
+    // Stage 1 + Stage 2 (Counterterm tree interactions, if present): only
+    // counterterm halving reads them, so a failure here leaves the loop and
+    // Born proofs (which then see no counterterm slot laws) in force. When
+    // any CT step output is marked `pole`, certify BOTH `poles = true` and
+    // `poles = false` so finite-only runs cannot observe uncertified
     // pre-overwrite state slots.
-    let (ct_certs, ct_certs_finite) = match &trees.counterterm_trees {
-        Some(ct_trees) => {
-            if bound.trees.counterterm_model.is_empty() {
-                return Ok(None);
-            }
-            let Some((ct_source_certs, _)) = certify_sources(
-                &ct_trees.sources,
-                trees.legs,
-                &plan.helicities,
-                &exact_masses,
-                ct_trees.layout,
-            ) else {
-                return Ok(None);
-            };
-            let has_pole_outputs = ct_trees
-                .interactions
-                .steps
-                .iter()
-                .any(|s| s.outputs.iter().any(|o| o.5));
-            let ct_source_finite = has_pole_outputs.then(|| ct_source_certs.clone());
-            let Some(certs) = certify_interactions(
-                &ct_trees.interactions,
-                ct_trees.layout,
-                &ct_trees.momentum_slots,
-                ct_source_certs,
-                &bound.trees.counterterm_model[0],
-                true,
-            ) else {
-                return Ok(None);
-            };
-            let certs_finite = if let Some(src_fin) = ct_source_finite {
-                let Some(cf) = certify_interactions(
-                    &ct_trees.interactions,
-                    ct_trees.layout,
-                    &ct_trees.momentum_slots,
-                    src_fin,
-                    &bound.trees.counterterm_model[0],
-                    false,
-                ) else {
-                    return Ok(None);
-                };
-                Some(cf)
-            } else {
-                None
-            };
-            (certs, certs_finite)
-        }
-        None => (Vec::new(), None),
+    let ct_trees_certs = certify_counterterm_trees(plan, trees, bound, &exact_masses);
+    let (ct_certs, ct_certs_finite) = match &ct_trees_certs {
+        Some((certs, finite)) => (certs.as_slice(), finite.as_deref()),
+        None => (&[][..], None),
     };
 
     // Stage 3: exact algebraic block rows, Born closure, and CT slot laws.
@@ -6779,55 +6912,44 @@ pub fn certify_binding(
         trees,
         &scheme,
         &born_certs,
-        &ct_certs,
+        ct_certs,
         &leg_chi,
         &constants,
         &couplings,
     ) else {
         return Ok(None);
     };
-    let ct_slot_phases = match &trees.counterterms {
+    let counterterms = match &trees.counterterms {
+        None => CtHalving::Absent,
         Some(ct) => {
-            let Some(mut phases) = certify_counterterm_slots(
-                plan,
-                trees,
-                ct,
-                &scheme,
-                &born_certs,
-                &ct_certs,
-                &eta_full,
-                &constants,
-                false,
-            ) else {
-                return Ok(None);
+            // Branch guards reading the scale need no exclusion: every batch
+            // checks its own counterterm couplings' phases and counterterm
+            // model values against the proof (`CtHalving::holds_for`), and
+            // `bind` keeps refusing a point on another branch.
+            let eligible = ct_trees_certs.is_some() && ct.interference.is_real_metric();
+            let model = match bound.trees.counterterm_model.first() {
+                Some(row) => encode_real_bits(row),
+                None => Some(Vec::new()),
             };
-            if let Some(cf) = &ct_certs_finite {
-                let Some(finite_phases) = certify_counterterm_slots(
+            match (eligible, model) {
+                (true, Some(model)) => certify_counterterm_phases(
                     plan,
                     trees,
                     ct,
                     &scheme,
                     &born_certs,
-                    cf,
+                    ct_certs,
+                    ct_certs_finite,
                     &eta_full,
                     &constants,
-                    true,
-                ) else {
-                    return Ok(None);
-                };
-                for (slot, (p, fp)) in phases.iter_mut().zip(finite_phases).enumerate() {
-                    if ct.finite_slot[slot] {
-                        *p = match (*p, fp) {
-                            (CtSlotPhase::Any, x) | (x, CtSlotPhase::Any) => x,
-                            (a, b) if a == b => a,
-                            _ => CtSlotPhase::Zero,
-                        };
-                    }
-                }
+                )
+                .map_or(CtHalving::Uncertified, |phases| CtHalving::Certified {
+                    phases,
+                    model,
+                }),
+                _ => CtHalving::Uncertified,
             }
-            phases
         }
-        None => Vec::new(),
     };
 
     // Stage 4: exact symbolic conjugation over 100% of used loop contents
@@ -6871,7 +6993,95 @@ pub fn certify_binding(
         return Ok(None);
     }
     scheme.certified = true;
-    Ok(Some((scheme, ct_slot_phases, snapshot)))
+    Ok(Some(ParityCapabilities {
+        scheme,
+        snapshot,
+        counterterms,
+    }))
+}
+
+/// Stage 1 + 2 of the counterterm tree program (sources and interactions,
+/// for both pole modes when a step output is pole-only): its slot laws, or
+/// None when the program is absent from the batch or a proof fails.
+#[allow(clippy::type_complexity)]
+fn certify_counterterm_trees(
+    plan: &LoopProgramV4,
+    trees: &TreeProgram,
+    bound: &BoundParameters<f64>,
+    exact_masses: &BTreeMap<i32, Rational>,
+) -> Option<(Vec<Option<SlotCert>>, Option<Vec<Option<SlotCert>>>)> {
+    let Some(ct_trees) = &trees.counterterm_trees else {
+        return Some((Vec::new(), None));
+    };
+    let model = bound.trees.counterterm_model.first()?;
+    let (ct_source_certs, _) = certify_sources(
+        &ct_trees.sources,
+        trees.legs,
+        &plan.helicities,
+        exact_masses,
+        ct_trees.layout,
+    )?;
+    let has_pole_outputs = ct_trees
+        .interactions
+        .steps
+        .iter()
+        .any(|s| s.outputs.iter().any(|o| o.5));
+    let ct_source_finite = has_pole_outputs.then(|| ct_source_certs.clone());
+    let certs = certify_interactions(
+        &ct_trees.interactions,
+        ct_trees.layout,
+        &ct_trees.momentum_slots,
+        ct_source_certs,
+        model,
+        true,
+    )?;
+    let finite = match ct_source_finite {
+        Some(source) => Some(certify_interactions(
+            &ct_trees.interactions,
+            ct_trees.layout,
+            &ct_trees.momentum_slots,
+            source,
+            model,
+            false,
+        )?),
+        None => None,
+    };
+    Some((certs, finite))
+}
+
+/// The counterterm slot phases of both pole modes (`certify_counterterm_slots`
+/// on the pole-inclusive laws, then the finite-only ones where they differ),
+/// or None when a proof fails.
+#[allow(clippy::too_many_arguments)]
+fn certify_counterterm_phases(
+    plan: &LoopProgramV4,
+    trees: &TreeProgram,
+    ct: &Counterterms,
+    scheme: &ParityScheme,
+    born_certs: &[Option<SlotCert>],
+    ct_certs: &[Option<SlotCert>],
+    ct_certs_finite: Option<&[Option<SlotCert>]>,
+    eta_full: &[Option<GaussUnit>],
+    constants: &[[Rational; 2]],
+) -> Option<Vec<CtSlotPhase>> {
+    let mut phases = certify_counterterm_slots(
+        plan, trees, ct, scheme, born_certs, ct_certs, eta_full, constants, false,
+    )?;
+    if let Some(cf) = ct_certs_finite {
+        let finite_phases = certify_counterterm_slots(
+            plan, trees, ct, scheme, born_certs, cf, eta_full, constants, true,
+        )?;
+        for (slot, (p, fp)) in phases.iter_mut().zip(finite_phases).enumerate() {
+            if ct.finite_slot[slot] {
+                *p = match (*p, fp) {
+                    (CtSlotPhase::Any, x) | (x, CtSlotPhase::Any) => x,
+                    (a, b) if a == b => a,
+                    _ => CtSlotPhase::Zero,
+                };
+            }
+        }
+    }
+    Some(phases)
 }
 
 /// Double every real value in a nested per-point output table (`born_squared`
@@ -7570,6 +7780,65 @@ mod tests {
     }
 
     #[test]
+    fn capabilities_snapshot_and_counterterm_halving_are_independent() {
+        let mk_bound = |imag: Vec<Rational>, ct: Vec<Vec<Complex<f64>>>, ct_model: Vec<Vec<f64>>| {
+            BoundParameters {
+                trees: super::super::trees::TreeBatch {
+                    model: vec![vec![1.0]; ct.len()],
+                    masses: BTreeMap::new(),
+                    derived_masses: BTreeMap::new(),
+                    couplings: vec![Complex::new(1.0, 0.0)],
+                    counterterm_couplings: ct,
+                    counterterm_model: ct_model,
+                    photon_scales: vec![],
+                },
+                constants: vec![Complex::new(1.0, 0.0)],
+                masses: vec![Rational::from(4), Rational::from(9)],
+                masses_imaginary: imag,
+                leg_masses: vec![],
+            }
+        };
+        let real = |re: f64| Complex::new(re, 0.0);
+        // A complex-mass binding whose imaginary parts are exactly zero is
+        // real; one exact nonzero imaginary part is not (and never matches a
+        // real snapshot).
+        let zero_imag = vec![Rational::from(0), Rational::from(0)];
+        let cms = mk_bound(zero_imag.clone(), vec![vec![real(1.0)]], vec![vec![2.0]]);
+        let snap = CertifiedBoundSnapshot::from_bound(&cms).expect("all-zero CMS widths are real");
+        assert!(bound_matches_certificate(&cms, &snap));
+        let width = vec![Rational::from(0), Rational::new(-1, 3)];
+        let complex = mk_bound(width, vec![vec![real(1.0)]], vec![vec![2.0]]);
+        assert!(CertifiedBoundSnapshot::from_bound(&complex).is_none());
+        assert!(!bound_matches_certificate(&complex, &snap));
+        // The real (non-CMS) binding of the same values is another snapshot.
+        let plain = mk_bound(vec![], vec![vec![real(1.0)]], vec![vec![2.0]]);
+        assert!(!bound_matches_certificate(&plain, &snap));
+
+        // Counterterm halving checks its own coupling phases and model values
+        // per point; neither touches the shared snapshot.
+        let ct = CtHalving::Certified {
+            phases: vec![CtSlotPhase::Real],
+            model: vec![2.0_f64.to_bits()],
+        };
+        assert!(ct.holds_for(&cms));
+        let imag_coupling = mk_bound(
+            zero_imag.clone(),
+            vec![vec![real(1.0)], vec![Complex::new(1.0, 1e-300)]],
+            vec![vec![2.0], vec![2.0]],
+        );
+        assert!(!ct.holds_for(&imag_coupling));
+        let other_scale = mk_bound(
+            zero_imag.clone(),
+            vec![vec![real(1.0)], vec![real(3.0)]],
+            vec![vec![2.0], vec![2.5]],
+        );
+        assert!(!ct.holds_for(&other_scale));
+        assert!(bound_matches_certificate(&other_scale, &snap));
+        assert!(!CtHalving::Uncertified.holds_for(&cms));
+        assert!(CtHalving::Absent.holds_for(&cms));
+    }
+
+    #[test]
     fn round5_bounds_overflow_cancellation_and_snapshot_guards() {
         // Finding 5: `CertifiedBoundSnapshot` rejects mixed-scale model rows and
         // model drift on cache hits.
@@ -7592,8 +7861,8 @@ mod tests {
         let b1 = mk_bound(vec![vec![1.0]]);
         let b2 = mk_bound(vec![vec![2.0]]);
         let snap = CertifiedBoundSnapshot::from_bound(&b1).unwrap();
-        assert!(bound_matches_certificate(&b1, &snap, &[CtSlotPhase::Real]));
-        assert!(!bound_matches_certificate(&b2, &snap, &[CtSlotPhase::Real]));
+        assert!(bound_matches_certificate(&b1, &snap));
+        assert!(!bound_matches_certificate(&b2, &snap));
 
         // Finding 6: partial overwrite of a 4-component live slot invalidates
         // BOTH the slot and its partner.

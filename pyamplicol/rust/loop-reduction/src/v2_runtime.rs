@@ -944,7 +944,7 @@ impl Runner {
         Ok(RowLiveness {
             live,
             trees,
-            parity_halved: false,
+            parity_halved: None,
         })
     }
 
@@ -976,7 +976,7 @@ impl Runner {
         Ok(RowLiveness {
             live,
             trees,
-            parity_halved: false,
+            parity_halved: None,
         })
     }
 
@@ -999,7 +999,7 @@ impl Runner {
         Complex<T>: Real + EvaluationDomain,
         TreeRuntime<T>: Send,
     {
-        use rusticol_core::loop_v2::parity::{self, ParityVerdict};
+        use rusticol_core::loop_v2::parity;
         self.executor(lanes)?;
         if !self.runtimes.contains_key(&precision) {
             let runtime = self.trees.runtime(zero)?;
@@ -1015,74 +1015,28 @@ impl Runner {
             let trees = &self.trees;
             executor.install(|| trees.bind(runtime, values, scales, zero))?
         };
-        // Check or certify parity verdict BEFORE structural_liveness so
+        // Check or certify the parity verdict BEFORE structural_liveness so
         // `executor.live` never thrashes and certification depends solely on
-        // `(plan, trees, values)` (never on batch momenta or scales).
-        let verdict = if options.schedule == rusticol_core::loop_execution::v2::Schedule::B
-            && let Some(bound_f64) =
-                (&bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
-        {
-            match self.parity_cache.get(values) {
-                Some(v) => Some(v),
-                None => {
-                    let executor = &self.executors[&lanes];
-                    let trees = &self.trees;
-                    let cert = executor.install(|| {
-                        parity::certify_binding(executor.plan(), trees, bound_f64)
-                    })?;
-                    let v = if let Some((scheme, ct_phases, bound_snapshot)) = cert {
-                        let scheme = Arc::new(scheme);
-                        let live =
-                            executor.live_rows_parity_scheme(&scheme, options.schedule)?;
-                        let ht = live.as_deref().and_then(|l| {
-                            trees
-                                .live_rows_parity_split(executor.plan(), l, &scheme)
-                                .map(Arc::new)
-                        });
-                        if let (Some(_), Some(ht)) = (&live, ht) {
-                            ParityVerdict::Certified {
-                                scheme,
-                                tree_rows: ht,
-                                ct_slot_phases: ct_phases.into(),
-                                bound_snapshot: Arc::new(bound_snapshot),
-                            }
-                        } else {
-                            ParityVerdict::NotSymmetric
-                        }
-                    } else {
-                        ParityVerdict::NotSymmetric
-                    };
-                    self.parity_cache.set(values.to_vec(), v.clone());
-                    Some(v)
-                }
-            }
-        } else {
-            None
+        // `(plan, trees, values)` (never on batch momenta or scales); the
+        // policy is the Python binding's (`parity::select_parity`).
+        let selection = match (&bound as &dyn Any).downcast_ref::<BoundParameters<f64>>() {
+            Some(bound_f64) => parity::select_parity(
+                &self.executors[&lanes],
+                &self.trees,
+                &self.parity_cache,
+                values,
+                bound_f64,
+                options.schedule,
+            )?,
+            None => None,
         };
-        let liveness = match verdict {
-            Some(ParityVerdict::Certified {
-                scheme,
-                tree_rows,
-                ct_slot_phases,
-                bound_snapshot,
-            }) if (&bound as &dyn Any)
-                .downcast_ref::<BoundParameters<f64>>()
-                .is_some_and(|b| {
-                    parity::bound_matches_certificate(b, &bound_snapshot, &ct_slot_phases)
-                }) =>
-            {
-                let executor = &self.executors[&lanes];
-                if let Some(live) = executor.live_rows_parity_scheme(&scheme, options.schedule)? {
-                    RowLiveness {
-                        live: Some(live),
-                        trees: Some(tree_rows),
-                        parity_halved: true,
-                    }
-                } else {
-                    self.structural_liveness(lanes, options)?
-                }
-            }
-            _ => self.structural_liveness(lanes, options)?,
+        let liveness = match selection {
+            Some(selection) => RowLiveness {
+                live: Some(selection.live),
+                trees: Some(selection.tree_rows),
+                parity_halved: Some(selection.counterterms_halved),
+            },
+            None => self.structural_liveness(lanes, options)?,
         };
         let runtime = self
             .runtimes
@@ -1122,9 +1076,11 @@ impl Runner {
                 ),
             }
         })?;
-        if liveness.parity_halved {
+        if let Some(counterterms_halved) = liveness.parity_halved {
             parity::double_real_table(&mut inputs.born_squared);
-            parity::double_real_table(&mut inputs.counterterms);
+            if counterterms_halved {
+                parity::double_real_table(&mut inputs.counterterms);
+            }
         }
         Ok((bound, inputs, liveness))
     }
@@ -1211,7 +1167,9 @@ impl Runner {
 pub(crate) struct RowLiveness {
     live: Option<Arc<LiveRows>>,
     trees: Option<Arc<TreeRows>>,
-    parity_halved: bool,
+    /// Certified parity halving ran: `|A0|²` doubles, and the counterterm
+    /// outputs with it when this is `Some(true)`.
+    parity_halved: Option<bool>,
 }
 
 impl RowLiveness {
@@ -1220,7 +1178,7 @@ impl RowLiveness {
         Self {
             live: None,
             trees: None,
-            parity_halved: false,
+            parity_halved: None,
         }
     }
 }
@@ -1263,7 +1221,7 @@ impl Runner {
                 RowLiveness {
                     live,
                     trees,
-                    parity_halved: false,
+                    parity_halved: None,
                 }
             }
             None => RowLiveness::none(),
