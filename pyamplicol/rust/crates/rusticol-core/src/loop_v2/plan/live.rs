@@ -1208,8 +1208,15 @@ fn prune_family(
                 let mut renumbered: Vec<Option<usize>> = vec![None; split.groups.len()];
                 let mut groups = Vec::new();
                 for (g, (group, members)) in split.groups.iter().zip(&members).enumerate() {
-                    let links = || members.iter().flat_map(|&(e, p)| parts[e][p].links.iter());
-                    links().for_each(|link| written[link.output as usize] = true);
+                    // Output rows only: the packed output columns.
+                    let mark = |written: &mut [bool], value: bool| {
+                        for &(e, p) in members {
+                            parts[e][p]
+                                .links
+                                .for_each_output(|output| written[output as usize] = value);
+                        }
+                    };
+                    mark(&mut written, true);
                     let targets = exact(
                         group
                             .targets
@@ -1217,7 +1224,7 @@ fn prune_family(
                             .copied()
                             .filter(|&t| written[t as usize]),
                     );
-                    links().for_each(|link| written[link.output as usize] = false);
+                    mark(&mut written, false);
                     if !targets.is_empty() {
                         renumbered[g] = Some(groups.len());
                         groups.push(SplitGroup {
