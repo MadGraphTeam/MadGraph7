@@ -40,7 +40,7 @@ namespace madmatrix
     int nGoodHel = 0;          // the good helicities: goodHel[0..nGoodHel) index the helicity table
     int goodHel[ProcessData::ncomb] = {};
     int nGoodHelRows = 0;      // the good rows before the C-parity reduction (madmatrix_good_helicity_count)
-    bool csymOk = false;       // cpu/simd: the good helicities are the C-parity representatives, each counted twice
+    bool csymOk = false;       // the good helicities are the C-parity representatives, each counted twice
 #ifndef MADMATRIX_GPUIMPL
     // cpu/simd: the good helicities of each flavor (the flavor id modulo nmaxflavor,
     // every crossing of it together), as Fortran's GOODHEL(NCOMB,NFLAV): bit ighel of
