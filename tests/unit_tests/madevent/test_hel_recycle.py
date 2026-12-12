@@ -1766,6 +1766,10 @@ class TestRecyclingMakeArguments(unittest.TestCase):
             # each FPTYPE has its own build directory, hence its own record
             self.assertFalse(changed(tmpdir, 'simd_128', 'd', '0:'))     # never built
             self.assertFalse(changed(tmpdir, 'cuda', 'v', '0:'))           # gpu: plain anyway
+            os.mkdir(os.path.join(tmpdir, 'build.simd_128_dd'))
+            with open(os.path.join(tmpdir, 'build.simd_128_dd', '.hrflags'), 'w') as fsock:
+                fsock.write(':\n')
+            self.assertFalse(changed(tmpdir, 'simd_128', 'dd', '0:'))    # dd: plain anyway
         finally:
             shutil.rmtree(tmpdir)
 

@@ -305,7 +305,7 @@ private:
     mutable std::unordered_map<std::thread::id, std::vector<RuntimePtr>>
         _thread_runtimes;
 
-    std::mutex _accumulate_mutex;
+    mutable std::mutex _accumulate_mutex;
     double _nominal_sum = 0.;
     std::vector<double> _variation_sums;
     std::size_t _event_count = 0;

@@ -574,11 +574,11 @@ class CmdExtended(cmd.Cmd):
     }
 
     debug_output = 'MG5_debug'
-    error_debug = 'Please report this bug on https://bugs.launchpad.net/mg5amcnlo\n'
+    error_debug = 'Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n'
     error_debug += 'More information is found in \'%(debug)s\'.\n'
     error_debug += 'Please attach this file to your report.'
 
-    config_debug = 'If you need help with this issue please contact us on https://answers.launchpad.net/mg5amcnlo\n'
+    config_debug = 'If you need help with this issue please open an issue on https://github.com/MadGraphTeam/MadGraph7/issues\n'
 
     keyboard_stop_msg = """stopping all operation
             in order to quit mg5 please enter exit"""
@@ -1110,12 +1110,14 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Example: check crossing g u > g u",'$MG:color:GREEN')
         logger.info("   Example: check crossing g u > g u --exporter=standalone --simd=simd_256 --precision=d",'$MG:color:GREEN')
         logger.info("o precision:",'$MG:color:GREEN')
-        logger.info("   syntax: check precision m|f|v [m|f|v ...] process_definition [--nb_event=X] [--energy=] [--backend=]")
+        logger.info("   syntax: check precision MODE [MODE ...] | process_definition [--nb_event=X] [--energy=] [--backend=]")
+        logger.info("   with MODE one of m, f, v, d ('|' may be left out without d).")
         logger.info("   Evaluate the madmatrix standalone output built in each of the given")
         logger.info("   floating point modes (m: colour algebra in single precision,")
         logger.info("   f: single precision everywhere, v: single precision amplitudes")
         logger.info("   with double precision momenta and denominators) against its")
         logger.info("   double precision build, on the same X RAMBO phase-space points")
+        logger.info("   (d: the double precision build itself, against the double-double one)")
         logger.info("   (default 10^6). Reports the mean and maximum relative error and")
         logger.info("   the rate of events with an error above 1%, the time spent in the")
         logger.info("   matrix element by each of the two builds (and the speed-up), and")
@@ -1123,7 +1125,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   Several modes share one double precision reference and one plot.")
         logger.info("   --backend selects the madmatrix BACKEND of every build (default auto:")
         logger.info("   the widest SIMD flavour of the host): %s." % '|'.join(process_checks.PRECISION_BACKENDS))
-        logger.info("   Example: check precision f m v g g > t t~ g --nb_event=100000",'$MG:color:GREEN')
+        logger.info("   Example: check precision f m v d | g g > t t~ g --nb_event=100000",'$MG:color:GREEN')
         logger.info("o cms:",'$MG:color:GREEN')
         logger.info("   Check the complex mass scheme consistency by comparing")
         logger.info("   it to the narrow width approximation in the off-shell")
@@ -1833,16 +1835,28 @@ class CheckValidForCmd(cmd.CheckCmd):
                                         not args[0].lower().endswith('options'):
             args.insert(0, 'full')
 
-        # check precision takes one or more floating point modes first
+        # check precision takes one or more floating point modes first, ended by
+        # '|'. Without it the leading m, f and v are the modes: d is a quark too.
         precision_mode = None
         if args[0] == 'precision':
-            modes = []
-            while len(args) > 1 and args[1] in process_checks.PRECISION_MODES:
-                modes.append(args.pop(1))
+            words = ' '.join(args[1:])
+            if '|' in words:
+                mode_part, process_part = words.split('|', 1)
+                modes = mode_part.split()
+                args[1:] = process_part.split()
+                unknown = [m for m in modes if m not in process_checks.PRECISION_MODES]
+                if unknown:
+                    raise self.InvalidCmd("\"check precision\": unknown precision mode %s "
+                            "(%s)" % (', '.join(unknown), ', '.join(process_checks.PRECISION_MODES)))
+            else:
+                modes = []
+                while len(args) > 1 and args[1] in process_checks.PRECISION_MODES \
+                        and args[1] not in process_checks.PRECISION_REFERENCE:
+                    modes.append(args.pop(1))
             if not modes or len(args) < 2:
                 self.help_check()
                 raise self.InvalidCmd("\"check precision\" requires at least one precision "
-                        "mode (%s) and a process." % '|'.join(process_checks.PRECISION_MODES))
+                        "mode (%s), '|' and a process." % ', '.join(process_checks.PRECISION_MODES))
             # one token, and no ',' which would read as a decay chain below
             precision_mode = ':'.join(misc.make_unique(modes))
 
@@ -2105,7 +2119,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #    nothing here is an NLO-specific hazard, and no NLO-specific
             #    restriction applies -- massive or not, whatever the orders.
             #    Verified at runtime on g g > z{0} z{0} [noborn=QCD]: see
-            #    docs/nlo_polarisation_boost_plan.md, M6.
+            #    dev/plans/nlo_polarisation_boost_plan.md, M6.
             loop_induced = nlo_mode in ('noborn', 'sqrvirt')
 
             # 3. The subtracted modes. Here the frame comes from me_frame in
@@ -2133,7 +2147,7 @@ class CheckValidForCmd(cmd.CheckCmd):
             #     initial leg being a spectator find_reals never splits.
             # (b) FINAL state coloured: refused if MASSLESS (untested, and no
             #     daughter carries the mother's identity); massive is measured.
-            # Evidence and caveats: docs/nlo_polarisation_massive_colour.md.
+            # Evidence and caveats: dev/notes/nlo_polarisation_massive_colour.md.
             if subtracted_boost_ok:
                 # A 1 -> N decay: the single particle before the '>' is the
                 # decaying one, never an FKS initial-state splitter.
@@ -3411,6 +3425,8 @@ class CompleteForCmd(cmd.CompleteCmd):
         if len(args) >= 2 and args[1] == 'precision' and \
                 all(a in process_checks.PRECISION_MODES for a in args[2:]):
             remaining = [m for m in process_checks.PRECISION_MODES if m not in args[2:]]
+            if len(args) > 2:
+                remaining.append('|')
             if len(args) == 2:
                 return self.list_completion(text, remaining)
             return self.deal_multiple_categories(

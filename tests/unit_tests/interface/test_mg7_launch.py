@@ -250,8 +250,34 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(self.built[-1].commands, ['', 'quit'])
 
-    @unittest.skipUnless(__debug__, 'error_handling only consults '
-                         'crash_on_error for Ctrl-C in debug mode')
+    def test_keyboard_interrupt_is_not_reported_as_a_bug(self):
+        """Ctrl-C is the user's choice: no bug report and no debug file."""
+        self.interrupted_launch()
+        with self.assertLogs(level='DEBUG') as logs:
+            self.cmd.do_launch(self.me_dir)
+        text = '\n'.join(logs.output)
+        self.assertNotIn('report this bug', text)
+        self.assertFalse(any(r.levelno >= logging.CRITICAL for r in logs.records))
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir.name, 'debug')))
+
+    def test_keyboard_interrupt_moves_back_to_the_start_directory(self):
+        """A command interrupted after a chdir must not leave the shell
+        there, or the next command resolves relative paths wrongly."""
+        start = os.getcwd()
+        cmd = FakeMG7Cmd(self.me_dir)
+        cmd.stop_on_keyboard_stop = lambda: None
+        subdir = os.path.join(self.tmpdir.name, 'sub')
+        os.mkdir(subdir)
+
+        def interrupted(line):
+            os.chdir(subdir)
+            raise KeyboardInterrupt()
+
+        cmd.do_generate_events = interrupted
+        with self.assertLogs(level='DEBUG'):
+            cmd.onecmd('generate_events')
+        self.assertEqual(os.getcwd(), start)
+
     def test_keyboard_interrupt_with_crash_on_error_stops_mg5(self):
         """With crash_on_error = True the interrupt ends MG5, after the run
         has had its stop_on_keyboard_stop."""
@@ -788,6 +814,17 @@ class MG7CmdTest(unittest.TestCase):
         self.assertEqual(dict(obj.run_card['cuts']['sqrt_s']), {'min': 500.0})
         self.assertEqual(dict(obj.run_card['histograms']['sqrt_s']),
                          {'min': 0., 'max': 2000., 'bin_count': 50})
+        self.generic_do_set.assert_not_called()
+
+    def test_set_madevent_gridpack_raises_train_batches(self):
+        """set gridpack true (madevent name of save_gridpack) acts like
+        set save_gridpack true"""
+        obj = self.cut_selector()
+        obj.do_set('gridpack true')
+        self.assertTrue(obj.run_card['gridpack.save_gridpack'])
+        self.assertEqual(obj.run_card['madnis.train_batches'], 10000)
+        obj.do_set('gridpack false')
+        self.assertEqual(obj.run_card['madnis.train_batches'], 1000)
         self.generic_do_set.assert_not_called()
 
     def test_set_madevent_cut_name_rejects_non_numbers(self):

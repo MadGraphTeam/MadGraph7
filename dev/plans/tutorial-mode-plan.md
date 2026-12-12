@@ -549,7 +549,7 @@ moved to MG7 yet.
 
 ### 3.5 `standalone` — standalone output and linking  *(request 5)*
 
-Source material already exists: `docs/standalone_flavor_python.md`.
+Source material already exists: `docs/source/standalone_python.md`.
 
 1. Why standalone: a matrix element as a callable, no MadEvent around it.
 2. The formats actually available from `output`: `standalone`,
@@ -776,7 +776,7 @@ command.
 
 **M4 — `model` and `bsm`. [DONE]** Share a helper for the `check`/validation steps.
 
-**M5 — `standalone`. [DONE]** Content lifted from `docs/standalone_flavor_python.md`;
+**M5 — `standalone`. [DONE]** Content lifted from `docs/source/standalone_python.md`;
 add a runnable example script under the tutorial package.
 
 **M6 — `mg7`. [DONE]** Tuning and MadNIS. Needs no new engine work either — see

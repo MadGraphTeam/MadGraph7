@@ -5157,6 +5157,7 @@ class RunCardLO(RunCard):
         self.add_param('max_overweight_truncation', -1.0, hidden=True, comment="refine: fraction of the cross-section carried by the events heavier than the maximum weight (they keep their weight), as [generation] max_overweight_truncation in mg7. Negative (default): the maximum weight is the 99% quantile of the event weights of the iteration that decides the last one.")
         self.add_param('enforce_overweight_limit', False, hidden=True, include=False, comment="refine: enforce max_overweight_truncation on all the events of the channels (see overweight_limit_mode), adding refine jobs to the channels whose maximum weight had to rise (needs max_overweight_truncation > 0)")
         self.add_param('overweight_limit_min_events', -1, hidden=True, include=False, comment="enforce_overweight_limit: a channel's overweight budget is max_overweight_truncation times max(its share of nevents, this value). Negative (default): the average share, nevents / number of channels")
+        self.add_param('overweight_limit_max_rounds', 4, hidden=True, include=False, comment="enforce_overweight_limit: rounds of additional refine jobs for the channels left below their share of events. 0: no additional job, the budget is met by raising the maximum weights only (unbiased for every observable, fewer events than requested when a maximum rose)")
         self.add_param('overweight_limit_mode', 'channel', hidden=True, include=False, allowed=['channel', 'process'], comment="enforce_overweight_limit: 'channel' applies the budget to each channel (as mg7), 'process' shares max_overweight_truncation of the cross-section among all channels (fewer additional refine jobs, no bound per channel)")
         self.add_param('small_width_treatment', 1e-6, hidden=True, comment="generation where the width is below VALUE times mass will be replace by VALUE times mass for the computation. The cross-section will be corrected assuming NWA. Not used for loop-induced process")
         #hel recycling
@@ -6895,7 +6896,7 @@ class RunCardNLO(RunCard):
         FKS momenta come in made the result depend on the subtraction
         partition: +9.5(4)% on p p > w+{0} j [QCD] and +11.3(4)% on
         p p > z{0} j [QCD] when only fks_b changes
-        (docs/nlo_polarisation_boost_plan.md, B13).
+        (dev/plans/nlo_polarisation_boost_plan.md, B13).
 
         Raises InvalidRunCard when the frame contains a leg that an infrared
         limit moves by a finite amount (me_frame_unsafe_legs): a massless
@@ -7257,7 +7258,7 @@ DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
 
 
 # the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
-VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'e', 'v')
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'doubledouble', 'd', 'f', 'm', 'v', 'dd')
 
 
 def split_validation(value):
@@ -7538,8 +7539,8 @@ class RunCardMG7(RunCard):
             execution=True,
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
         self.add_toml_param('run', 'precision', "denom64", gridpack=True,
-            allowed=['all64', 'all32', 'color32', 'denom64'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum) or denom64 (FP64 momenta and propagator denominators)")
+            allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu, cuda and hip)")
         # The precision check (madgraph/mg7/precision_check.py): a fraction of
         # the events evaluated again in all64, for a precision other than all64.
         # Off by default: it builds every subprocess a second time (in all64);
@@ -8046,12 +8047,15 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        # colour-ordered mapping of the [amplicol] subprocesses, for tests
+        self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
+            comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
         self.hide_toml_params('phasespace', [
             'subprocess_selection', 'mode', 't_channel', 'flat_mode',
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling'])
+            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample
@@ -9762,9 +9766,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():

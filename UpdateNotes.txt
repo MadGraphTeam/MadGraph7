@@ -10,6 +10,49 @@ ANNOUNCEMENT:
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
        generator, seeded per job from the run seed. The element is written with 14
        significant digits (was 7) by madevent, mg7 and MadSpin.
+   VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
+       too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
+       divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
+       charged Goldstones on a quark loop can see it (e.g. g g > w+ w- h h [noborn=QCD]); the
+       Goldstone equivalence of g g > G+ G- and g g > W+_L W-_L is restored (ratio 1.905 ->
+       1.000). The same fix in the test model loop_smgrav, and the CKM element V_cd (CKM21,
+       not CKM11) in the axial charm-down Goldstone parameters of the test model
+       LoopSMEWTest (as in the corrected loop_qcd_qed_sm of pyAmpliCol; no effect while the
+       charm and down quarks are massless).
+       loop_sm: the QCD R2 and UV counterterm vertices of c~ d G+ and t~ d G+ were missing
+       (their partners d~ c G- and d~ t G- exist) and are added, as those of c~ s G+ and
+       t~ s G+. t~ d G+ is non-zero on restrict_ckm and restrict_zeromass_ckm in Feynman
+       gauge: the missing R2 was a silent finite error (-0.050 x the tree vertex), the
+       missing UV an uncancelled pole. The same in the test model loop_smgrav, whose
+       g g H H R2 of the charm loop (R2_GGHHc) also lacked the factor 4 of its b and t
+       partners, as did that of the test model LoopSMTest. In the test model LoopSMEWTest:
+       the QCD UV counterterms of c~ d G+, t~ d G+ and c~ c H, the b~ u G- UV counterterm on
+       the chirality of the b Yukawa, the top mass counterterm in the EW UV of t~ d G+ and
+       t~ s G+, no top mass counterterm in the u and c Yukawa parts of u~ b G+ and c~ b G+,
+       and a coupling name used twice (R2_GCC2Cms).
+       loop_sm: the new counterterms are placed, and the Goldstone flag spelled
+       (GoldstoneBoson), as in pyAmpliCol's shipped loop_sm, so pyAmpliCol recognises
+       models/loop_sm as its shipped model: a [QCD] request on it (model.source = the
+       directory) needs no [loop.model] declaration. MadGraph7 reads either spelling.
+       pyAmpliCol re-synced with upstream main.
+   OM: madevent enforce_overweight_limit: a channel that got top-up jobs now keeps its
+       first-pass cross-section (its events rescaled to it). Top-up jobs go to the channels
+       whose first pass fluctuated up, so pooling their estimates biased the cross-section
+       low: -0.16% for p p > 4j at 1e5 events per run (-0.33% at 1e4). The reported
+       error of such a channel is larger, as it no longer dilutes its large weights.
+   OM: madevent enforce_overweight_limit: new hidden run-card parameter overweight_limit_max_rounds
+       (default 4). With 0 no top-up job is run: the overweight budget is met by raising the
+       maximum weights only, unbiased for every observable (the top-ups dilute the large
+       weights of the hard tail), at the price of fewer events than requested in the channels
+       whose maximum rose (warned).
+   TH: madspace colour-ordered mapping ([amplicol]): the first step of a side of three or more
+       particles (or of a single chain) sampled (beam - rest)^2, a non-adjacent invariant,
+       instead of the colour-adjacent (beam - p1)^2, which it now samples. In pp > 4j/5j/6j
+       the efficiency improves x4-10 with VEGAS and up to about x1.7 with MadNIS, MadNIS
+       training is about 25% cheaper, and the 3-quark-line flavours are no longer
+       undersampled. ColorOrderedMapping.Options(mass_invariant_power=...) (hidden run-card
+       option phasespace.color_ordered_mass_invariant_power) sets the sampling of the
+       composite and rest masses (unset: flat in the mass).
    OM: madevent unweighting: the accept/reject numbers came from a generator that was never
        seeded (same sequence in every job and run), which biased the polar angle of
        e+ e- > z h by 0.3%. They now come from the seeded phase-space generator.

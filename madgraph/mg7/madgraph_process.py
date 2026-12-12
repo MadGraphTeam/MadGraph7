@@ -18,6 +18,7 @@ from madgraph.various import misc
 from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
 from madgraph.models.model_reader import Alphas_Runner
+from madgraph.iolibs import amplicol_generation
 from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
@@ -1986,8 +1987,8 @@ class MadgraphProcess:
         log_path = os.path.join(self.run_path, "compile_subprocesses.log")
         # --hel_recycling: the build of a recycled subprocess is for the good
         # helicities and vanishing amplitudes at the parameters of this run
-        # (a CPU build: a cuda/hip one ignores them, see below)
-        if any(not b.startswith(("cuda", "hip")) for b in resolved):
+        # (a CPU build: a cuda/hip one ignores them, see below; so does dd)
+        if fptype != "dd" and any(not b.startswith(("cuda", "hip")) for b in resolved):
             self.update_hel_recycling(madmatrix_data, nb_core)
         # --hel_recycling is a CPU build: on a cuda/hip device the same output
         # compiles the plain matrix element (see backend/gpu/SigmaKin.cc)
@@ -2058,9 +2059,10 @@ class MadgraphProcess:
     def precision_check_enabled(self, fptype: str) -> bool:
         """Whether this run checks the precision of its matrix elements on a
         fraction of its events (see precision_check.py). A card without the
-        entry checks nothing."""
+        entry checks nothing. dd is more precise than its all64 reference,
+        so it checks nothing either."""
         return (
-            fptype != "d"
+            fptype not in ("d", "dd")
             and float(self.run_card["run"].get("precision_check", 0)) > 0
             and not self.run_card["run"]["dummy_matrix_element"]
             and self.gridpack_run_mode == "regular"
@@ -2186,7 +2188,7 @@ class MadgraphProcess:
         """Whether a --hel_recycling subprocess was built for this backend and
         FPTYPE with other recycling settings than hr_flags (see .hrflags in
         madmatrix.mk)."""
-        if backend.startswith(("cuda", "hip")):
+        if backend.startswith(("cuda", "hip")) or fptype == "dd":
             return False
         if not os.path.isfile(os.path.join(proc_path, "HelRecycling.inc")):
             return False
@@ -3237,7 +3239,9 @@ class MadgraphProcess:
             os.path.dirname(meta["artifact"])
             for meta in subprocess_data if is_amplicol(meta)
         }):
-            for name in ("lc", "full"):
+            for name in amplicol_generation.ARTIFACTS:
+                if not os.path.isdir(os.path.join(artifact_dir, name)):
+                    continue  # lc_all_flows is missing in outputs made before it
                 shutil.copytree(
                     os.path.join(artifact_dir, name),
                     os.path.join(gridpack_path, artifact_dir, name),

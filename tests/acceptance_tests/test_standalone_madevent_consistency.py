@@ -806,7 +806,10 @@ class StandaloneMadeventMatrixElementConsistency(unittest.TestCase):
         (-e), so the same seeded point is used as for the fortran backends; the
         base flavors are the extended ids 0..nflav-1.
         """
-        nevt = 8
+        # whole SIMD pages on any vector width: with AVX-512 in float or
+        # mixed precision neppM is 16 (32 for a mixed pair), and check_sa.exe
+        # aborts on a partial page ("nevt should be a multiple of neppM").
+        nevt = 32
         lhe = pjoin(pdir, 'seeded.lhe')
         self._write_lhe_events(lhe, phase_space, nevt)
 

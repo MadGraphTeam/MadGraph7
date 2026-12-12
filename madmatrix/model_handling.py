@@ -95,9 +95,6 @@ def running_propagator_parameters(model):
     return result
 
 
-# Emit the MADARITH_DOUBLEEXPANSION (FPTYPE=e) code paths only when explicitly requested
-arith_doubleexpansion = os.environ.get('MADMATRIX_DOUBLEEXPANSION', '').lower() in ('1', 'true', 'yes', 'on')
-
 def custom_propagator_parameters(ufo_model):
     """The model parameters each custom propagator of a UFO model reads, by
     propagator name, in the order the HelAmps routine takes them as arguments
@@ -1184,37 +1181,6 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 # Qualified: the local variable is also called denom. Without coupling (one): 1 / ( P^2 - m^2 ).
                 coup_args = '%s, %s, ' % (ccoeff, coup_vertex) if has_coup else ''
                 propagator = lambda mass, fn='denom': 'madmatrix::%s( %sdP%s, %s )' % (fn, coup_args, self.outgoing, mass)
-                def write_doubleexpansion():
-                    # MADARITH_DOUBLEEXPANSION (FPTYPE=e): P^2 - Re(m^2) in
-                    # double-word arithmetic, the width as the imaginary part.
-                    # With a complex mass (complex-mass scheme) m^2 = M*M is
-                    # complex and carries the width: P^2 - m^2 =
-                    # ( P^2 - Re(m^2) ) - i Im(m^2).
-                    out.write('#endif\n')
-                    out.write('#ifdef MADARITH_DOUBLEEXPANSION\n')
-                    wtype = self.particles[self.outgoing - 1]
-                    coeff_vertex = ('%(pre_coup)s%(coup)s%(post_coup)s' % mydict).replace('fptype_denom', 'fptype_amp')
-                    fmt = {'i': self.outgoing, 'w': wtype, 's': denomsuffix}
-                    out.write('    const MG_ARITHM::Double<fptype_amp> P{i}d{s}[4] = {{ static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[0]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[1]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[2]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[3]) }};\n'.format(**fmt))
-                    if aloha.complex_mass:
-                        out.write('    const cxtype M2c{i}{s} = M{i} * M{i};\n'.format(**fmt))
-                        out.write('    const MG_ARITHM::Double<fptype_amp> M2d{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M2c{i}{s}.real());\n'.format(**fmt))
-                        m2 = 'M2d{i}{s}'.format(**fmt)
-                        width = '-M2c{i}{s}.imag()'.format(**fmt)
-                    else:
-                        out.write('    const MG_ARITHM::Double<fptype_amp> Md{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M{i});\n'.format(**fmt))
-                        m2 = '( Md{i}{s} * Md{i}{s} )'.format(**fmt)
-                        if aloha.t_channel_width:
-                            width = 'M{i} * W{i}'.format(**fmt)
-                        else:
-                            # no width for a spacelike propagator
-                            width = 'fpternary( PmM2{s} + M{i} * M{i} > 0, fptype_amp( M{i} * W{i} ), fptype_amp( 0 ) )'.format(**fmt)
-                    out.write('    const fptype_amp_sv PmM2{s} = static_cast<fptype_amp_sv>(( P{i}d{s}[0] * P{i}d{s}[0] ) - ( P{i}d{s}[1] * P{i}d{s}[1] ) - ( P{i}d{s}[2] * P{i}d{s}[2] ) - ( P{i}d{s}[3] * P{i}d{s}[3] ) - {m2} );\n'.format(m2=m2, **fmt))
-                    out.write('    const fptype_amp_sv iMW{s} = {width};\n'.format(width=width, **fmt))
-                    out.write('    const cxtype_amp_sv denden{s} = cxmake( PmM2{s}, iMW{s} );\n'.format(**fmt))
-                    out.write('    const cxtype_amp_sv %s = %s / denden%s;\n' % (denomname, coeff_vertex, denomsuffix))
-                    out.write('#endif\n')
-
                 # a propagator is the same with a complex mass, as long as it
                 # does not use the width
                 if aloha.complex_mass:
@@ -1239,12 +1205,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                             narrowed = 'fpamp_of_mom( %s )' % promoted
                         out.write('    %s = %s / %s;\n' % (mydict['declnamedenom'], prop_coup, narrowed))
                 else:
-                    if arith_doubleexpansion:
-                        out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
                     # complex-mass scheme: M is complex and carries the width
                     mass = 'M%(i)s' % mydict if aloha.complex_mass else 'dM%(i)s, dW%(i)s' % mydict
-                    if (not arith_doubleexpansion and not aloha.loop_mode
-                            and not fd_gauge and not aloha.complex_mass
+                    if (not aloha.loop_mode and not fd_gauge and not aloha.complex_mass
                             and tuple(self.routine.spins) == (3, 3, 3)):
                         expression = self.stable_vector_denominator()
                         expression = expression.replace('virtuality_sum2( ', 'denom_sum2( ' + coup_args, 1)
@@ -1259,8 +1222,6 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # lane, as in the Fortran ALOHA routines
                         # (aloha.t_channel_width False)
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], propagator(mass, 'denom_timelike')))
-                    if arith_doubleexpansion:
-                        write_doubleexpansion()
                 ###self.declaration.add(('complex','denom')) # AV moved earlier (or simply removed)
                 if aloha.loop_mode: ptype = 'list_complex'
                 else: ptype = 'list_double'
@@ -1689,7 +1650,7 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         # correctly (single-merged-leg vertices, e.g. MSSM
         # gluino/chargino-squark-quark; event-by-event flavored couplings) with
         # a clear message rather than crashing or emitting wrong/uncompilable
-        # code. See docs/mg7_merged_flavor_mssm_design.md.
+        # code.
         self._assert_flv_couplings_supported(params)
 
         from madgraph.core import base_objects
@@ -2162,12 +2123,6 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         file_h = '\n'.join( file_h_lines[:-3]) # skip the trailing '//---'
         file_h += file_cc # append the contents of HelAmps_sm.cc directly to HelAmps_sm.h!
         file_h = file_h[:-1] # skip the trailing empty line
-        # Add Arithmetics include guarded by MADARITH_DOUBLEEXPANSION (only when that path is generated)
-        if arith_doubleexpansion:
-            file_h = file_h.replace(
-                '#include "MadMatrixConfig.h"',
-                '#include "MadMatrixConfig.h"\n#ifdef MADARITH_DOUBLEEXPANSION\n#include "Arithmetics/Double.h"\n#endif'
-            )
         if suffix:
             # its own include guard, and its own namespace inside madmatrix:
             # the routines and ALOHAOBJ differ from those of the session
