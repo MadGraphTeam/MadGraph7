@@ -16,8 +16,8 @@
 #include <thrust/iterator/constant_iterator.h>
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/sequence.h>
-#include <thrust/tuple.h> // CUDA 13 (CCCL 3): no longer included by zip_iterator.h
 #include <thrust/sort.h>
+#include <thrust/tuple.h> // CUDA 13 (CCCL 3): no longer included by zip_iterator.h
 
 #include "../kernels/kernels.hpp"
 #include "../kernels/operations.hpp"
@@ -31,6 +31,16 @@ using namespace madspace::gpu;
 using namespace madspace::kernels;
 
 namespace {
+
+// Kernels whose backward is only generated for the CPU stop the gradient here
+bool has_backward_kernel(int opcode) {
+    switch (opcode) {
+#include "runtime_no_backward.inc"
+        return false;
+    default:
+        return true;
+    }
+}
 
 void op_matrix_element(
     const GpuRuntime::Instruction& instruction,
@@ -75,9 +85,14 @@ void op_matrix_element(
         );
         output_ptrs[i] = output.data();
         if (me_index != 0xBADCAFE && output_keys[i] == UMAMI_OUT_SQUARED_ORDERS &&
-            (shape.size() != 2 || static_cast<std::size_t>(shape[1]) !=
-                instruction.runtime.context().matrix_element(me_index).squared_order_count())) {
-            throw std::invalid_argument("squared order output extent differs from the provider");
+            (shape.size() != 2 ||
+             static_cast<std::size_t>(shape[1]) !=
+                 instruction.runtime.context()
+                     .matrix_element(me_index)
+                     .squared_order_count())) {
+            throw std::invalid_argument(
+                "squared order output extent differs from the provider"
+            );
         }
         if (me_index == 0xBADCAFE) {
             // flat dummy matrix element for testing
@@ -2084,7 +2099,8 @@ GpuRuntime::GpuRuntime(const Function& function_arg, ContextPtr context) :
             output_shapes,
             batch_size_index,
             *this,
-            instr.instruction->differentiable(),
+            instr.instruction->differentiable() &&
+                has_backward_kernel(instr.instruction->opcode()),
             instr.stream_index,
             wait_events,
             -1,

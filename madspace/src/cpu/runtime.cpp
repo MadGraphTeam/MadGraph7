@@ -10,6 +10,7 @@
 #include "../kernels/kernels.hpp"
 #include "../kernels/operations.hpp"
 #include "device.hpp"
+#include "kernelgen.hpp"
 #include "madspace/compgraphs/optimizer.hpp"
 #include "madspace/util.hpp"
 
@@ -130,6 +131,19 @@ using namespace madspace::kernels;
 #include "kernel_checks.inc"
 #endif
 
+// kernels generated from kernelgen/ for the level of this build, see kernelgen.hpp
+#if defined(USE_SIMD_NEON)
+#include "kernelgen_neon.inc"
+#elif defined(USE_SIMD_AVX512)
+#include "kernelgen_avx512.inc"
+#elif defined(USE_SIMD_AVX512Y)
+#include "kernelgen_avx512y.inc"
+#elif defined(USE_SIMD_AVX2)
+#include "kernelgen_avx2.inc"
+#else
+#include "kernelgen_scalar.inc"
+#endif
+
 namespace {
 
 // Copy tensors with batch stride other than one (e.g. external numpy or torch
@@ -187,9 +201,14 @@ void op_matrix_element(
         output = Tensor(instruction.output_dtypes[i], shape, device);
         output_ptrs[i] = output.data();
         if (me_index != 0xBADCAFE && output_keys[i] == UMAMI_OUT_SQUARED_ORDERS &&
-            (shape.size() != 2 || static_cast<std::size_t>(shape[1]) !=
-                instruction.runtime.context().matrix_element(me_index).squared_order_count())) {
-            throw std::invalid_argument("squared order output extent differs from the provider");
+            (shape.size() != 2 ||
+             static_cast<std::size_t>(shape[1]) !=
+                 instruction.runtime.context()
+                     .matrix_element(me_index)
+                     .squared_order_count())) {
+            throw std::invalid_argument(
+                "squared order output extent differs from the provider"
+            );
         }
         if (me_index == 0xBADCAFE) {
             // flat dummy matrix element for testing

@@ -10,7 +10,10 @@ KERNELSPEC void kernel_vegas_forward(
     FIn<T, 0> input, FSIn<T, 1> grid, FOut<T, 0> output, FOut<T, 0> det
 ) {
     FVal<T> bin_count_f(grid.size() - 1);
-    FVal<T> bin_index_f(input * bin_count_f);
+    // clamped: input 1 (or NaN) must not read past the last bin
+    FVal<T> bin_index_f(
+        min(max(input * bin_count_f, FVal<T>(0.)), bin_count_f - FVal<T>(1.))
+    );
     IVal<T> bin_index(bin_index_f);
     FVal<T> bin_index_rounded(bin_index);
     auto left_edge = grid.gather(bin_index);

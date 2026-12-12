@@ -1,0 +1,79 @@
+# kernelgen
+
+Kernels written in a subset of Python, compiled to C++ without templates.
+Experimental: every per-event kernel is ported (167 of the 217 instructions;
+not the runtime operations, BLAS matrix products, sorting and the clustering
+of merging scales). The generated forward kernels run behind the
+`MADSPACE_KERNELGEN=1` environment variable (CPU only); without it the
+hand-written kernels in `src/kernels/` run as before. Kernels marked
+`differentiable: generated` in the yaml always use the generated backward on
+the CPU and stop the gradient on GPUs.
+
+## Writing a kernel
+
+```python
+from ..dsl import EPS, PI, Float, kernel, max, sqrt, where
+
+@kernel
+def two_body_decay_com(
+    r_phi: Float, r_cos_theta: Float, m0: Float, m1: Float, m2: Float
+) -> dict(p1=Float[4], p2=Float[4], det=Float):
+    p1, det = two_body_decay_values(r_phi, r_cos_theta, m0, m1, m2)
+    return p1, [max(m0 - p1[0], 0.0), -p1[1], -p1[2], -p1[3]], det
+```
+
+* The annotations give the signature: `Float` a float per event, `Float[4]` a
+  four-vector per event, `SingleFloat` a single float (one value for the whole
+  batch), `Int` and `SingleInt` integers, `Float32` single precision and
+  `Size[k]` a count that sets the run-time dimension k of the outputs.
+  It has to match the instruction in `instruction_set.yaml`.
+* `Float[..., 4]` (`[float, ..., 4]` in the yaml) has extra dimensions between the
+  batch and the event dimensions, the same for every batched argument. The body
+  sees one entry; the generator writes a version for 0 to 3 extra dimensions
+  with loops around the batch loop, and the runtime merges the leading
+  dimensions that are contiguous in every argument into the batch first.
+* The function is *traced*: it runs once on proxy values and records every
+  operation. Plain Python is the metaprogramming layer: helper functions are
+  inlined, loops over Python ints unrolled, four-vectors are lists.
+* A per-event value can not steer Python control flow (`if x > 0:` raises);
+  use `where(cond, a, b)`, as the SIMD kernels already do.
+* `max`/`min` have the C++ semantics `a > b ? a : b`. `stop_gradient(x)` is the
+  identity with a zero derivative.
+* A port of a C++ kernel keeps the comments of the C++ code, at the same places.
+
+## Pieces
+
+| file | |
+|---|---|
+| `ir.py` | SSA graph, constant folding, exact identities, CSE |
+| `dsl.py` | argument types, math functions, `@kernel`, tracing |
+| `autodiff.py` | reverse mode: a backward `Trace` that recomputes the forward pass |
+| `backend_numpy.py` | interpreter on numpy arrays, for debugging and tests |
+| `backend_c.py` | C++ emitter: scalar, vector intrinsics (NEON, AVX2, AVX-512 on 256 and 512 bits; transcendental functions written per target and vector math policy by `vector_math_prelude`), CUDA |
+| `standalone.py` | compile scalar kernels into a shared library, call through ctypes; vector kernels of any ISA in an executable fed through stdin (x86 under Rosetta on Macs) |
+| `generate.py` | writes one file per CPU level that the build has, `kernelgen_<level>.inc` (scalar, neon, avx2, avx512y, avx512), with the scalar and vector functions and dispatch tables of that level; `kernelgen_cuda.inc` for CUDA builds (run by `generate_headers.py`) |
+| `kernels/` | the ported kernels |
+
+The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
+(pointer, batch stride, vector step, inner strides, strides and sizes of the
+extra dimensions) and runs the generated scalar or vector function over the
+thread-pool jobs. The CUDA output is
+written to `generated/gpu/kernelgen_cuda.inc` in CUDA builds but not compiled yet.
+
+Code generation fixes everything that differs between levels, without macros:
+`runtime.cpp` only selects the file of its level. FMA is used in the vector
+levels and in the scalar level of platforms whose baseline has it (ARM64), in
+the scalar and vector functions of a level alike. The vector math of
+`KERNELGEN_VECTOR_MATH` (auto: Apple's on Apple ARM, libm on other ARM, sleef on
+x86) is resolved by CMake.
+
+## Tests and benchmarks
+
+* `tests/test_kernelgen.py`: numpy ports vs the C++ kernels, generated vs
+  hand-written in the runtime, backward vs finite differences and vs the
+  hand-written backward kernels, standalone C++ vs numpy, the vector intrinsics
+  of each ISA vs numpy (AVX-512 is skipped where it cannot run).
+* `tests/kernelgen_benchmark.py`: ns/event of both versions, per SIMD mode.
+
+The kernelgen package itself needs only the Python standard library; numpy is
+needed for the numpy backend and the tests.
