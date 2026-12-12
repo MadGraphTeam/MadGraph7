@@ -71,6 +71,22 @@ class SurveyEstimate:
 if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
+
+def check_unique_channel_names(names, where: str) -> None:
+    """Refuse channel names that occur more than once in ``names``: a channel's
+    name gives its event files and its entry in the channels.json of a
+    gridpack, so two channels with one name would overwrite each other."""
+    counts = collections.Counter(names)
+    shared = [name for name, count in counts.items() if count > 1]
+    if shared:
+        raise ValueError(
+            f"several channels {where} have the name "
+            + ", ".join(repr(name) for name in shared)
+            + ": they would write the same event files and overwrite each "
+            "other in a gridpack"
+        )
+
+
 @dataclass
 class Channel:
     phasespace_mapping: ms.PhaseSpaceMapping
@@ -103,15 +119,9 @@ class PhaseSpace:
     mapping_chan_weights: ms.MappingChannelWeights | None = None
 
     def __post_init__(self):
-        counts = collections.Counter(channel.name for channel in self.channels)
-        shared = [name for name, count in counts.items() if count > 1]
-        if shared:
-            raise ValueError(
-                "several channels of one subprocess have the name "
-                + ", ".join(repr(name) for name in shared)
-                + ": they would write the same event files and overwrite each "
-                "other in a gridpack"
-            )
+        check_unique_channel_names(
+            (channel.name for channel in self.channels), "of one subprocess"
+        )
 
 
 class MultiChannelData(NamedTuple):

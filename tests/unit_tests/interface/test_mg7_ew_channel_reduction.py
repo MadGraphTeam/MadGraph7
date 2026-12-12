@@ -222,6 +222,23 @@ class SubchannelNameTest(unittest.TestCase):
             smm.PhaseSpace(mode="multichannel", channels=channels,
                            symfact=[None] * 3)
 
+    def test_shared_full_name_is_refused(self):
+        """The event files and the channels.json key of a channel go by its
+        name prefixed with the index of its subprocess, which a PhaseSpace
+        does not see: two subprocesses with one index are refused before any
+        channel is built."""
+        from madgraph.mg7 import madgraph_process
+        subprocess = types.SimpleNamespace(subproc_id=3)
+        process = types.SimpleNamespace(subprocesses=[subprocess, subprocess])
+        phasespaces = [
+            types.SimpleNamespace(channels=[types.SimpleNamespace(name=name)
+                                            for name in names])
+            for names in (["0", "1"], ["1"])
+        ]
+        with self.assertRaisesRegex(ValueError, "'3.1'"):
+            madgraph_process.MadgraphProcess.build_event_generator(
+                process, phasespaces)
+
 
 if __name__ == "__main__":
     unittest.main()

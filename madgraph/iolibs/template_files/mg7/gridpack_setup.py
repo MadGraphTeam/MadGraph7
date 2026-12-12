@@ -3,6 +3,7 @@ madspace, reading the cards and data files, and building the contexts, channels,
 LHE completer and systematics of the gridpack. Paths are resolved relative to
 the gridpack directory, so nothing depends on the current directory."""
 
+import collections
 import json
 import os
 import subprocess
@@ -160,12 +161,33 @@ def load_context_data(contexts, backends, madspace_data: dict, precision: str) -
             )
 
 
+def _refuse_repeated_keys(pairs):
+    """object_pairs_hook of json.load: the object as a dict, refusing a key
+    listed twice, of which json.load would silently keep the last value."""
+    obj = dict(pairs)
+    if len(obj) < len(pairs):
+        counts = collections.Counter(key for key, _ in pairs)
+        repeated = ", ".join(repr(key) for key, count in counts.items() if count > 1)
+        raise RuntimeError(
+            f"data/channels.json lists {repeated} more than once: a run would "
+            "keep the last entry only and miss the cross section of the others. "
+            "Make the gridpack again, with a version of MG7 that gives the "
+            "sub-channels of a multi-topology channel names of their own."
+        )
+    return obj
+
+
+def read_channels() -> dict:
+    """data/channels.json as {channel name: channel}."""
+    with open(gridpack_path("data", "channels.json")) as f:
+        return json.load(f, object_pairs_hook=_refuse_repeated_keys)
+
+
 def load_channels(contexts, config, file_dir=None):
     """The channel generators stored in data/channels.json. With `file_dir`,
     their temporary event files are written there; without, events are only
     kept in memory."""
-    with open(gridpack_path("data", "channels.json")) as f:
-        channels = json.load(f)
+    channels = read_channels()
     return [
         ms.ChannelEventGenerator.load_json(
             json.dumps(channel),
