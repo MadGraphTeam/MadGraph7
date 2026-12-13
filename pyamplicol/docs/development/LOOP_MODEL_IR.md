@@ -465,9 +465,11 @@ is another model and is read as written, for example a `value_overrides` of
 an internal expression, in any spelling. All 18 shipped cards keep the
 certificate, loaded, restricted with simplification off and on, and
 repaired. The recorded certificates, one per copy, are those of the shipped
-copies of the two models, UFOmodeldb 60ee58bb and 6ca4b120, and MG5_aMC's
-downloads. When upstream repairs the model text, the certificate changes and
-the reading no longer applies.
+copies of the two models, of the same copies without their CKM21 fix
+(`loop-qcd-qed-sm-ckm21-goldstone-axial-v1`, which changes two
+quark-Goldstone parameters and no closed form), of UFOmodeldb 60ee58bb and
+6ca4b120, and of MG5_aMC's downloads. When upstream repairs the model text,
+the certificate changes and the reading no longer applies.
 
 A user model declares the reading with a top-level attribute of its UFO
 package, read from the loaded package object at capture (`getattr`, in the

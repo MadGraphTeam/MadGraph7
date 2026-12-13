@@ -262,6 +262,28 @@ jobs:
           assert bootstrap.check_pyamplicol_source_hash()
           print("pyamplicol library key accepted; source hash matches")
           EOF
+      - name: pyAmpliCol recognises MadGraph7's models/loop_sm as its shipped loop_sm
+        # models/loop_sm must keep the declarations digest of pyAmpliCol's
+        # shipped loop_sm (the first of its profile), so that a [QCD] request
+        # on it needs no [loop.model]. A re-sync that reorders or respells the
+        # declarations changes the digest. Checked here, where pyamplicol is
+        # installed, rather than in the unit suite, where it would be skipped.
+        env:
+          PYTHONPATH: ${{ github.workspace }}/pyamplicol/install
+        run: |
+          python - <<'EOF'
+          import os
+          from pyamplicol.loops.shipped_profiles import (
+              shipped_loop_profile, source_declarations_digest)
+          from pyamplicol.models.loop_import import load_raw_loop_model
+          path = os.path.join(os.environ["GITHUB_WORKSPACE"], "models", "loop_sm")
+          raw = load_raw_loop_model(path, restriction="default")
+          digest = source_declarations_digest(raw)
+          profile = shipped_loop_profile(raw)
+          assert profile is not None, f"models/loop_sm (digest {digest}) has no shipped pyAmpliCol profile"
+          assert digest == profile.source_digests[0], (digest, profile.source_digests)
+          print(f"models/loop_sm is pyAmpliCol's shipped loop_sm (digest {digest})")
+          EOF
       - name: Warn before the library key expires
         run: |
           expiry=$(grep -o 'SU-[0-9]*-pyamplicol-[0-9.]*' pyamplicol/src/pyamplicol/__init__.py \
