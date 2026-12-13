@@ -290,6 +290,25 @@ Tensor Context::define_global(
     return tensor;
 }
 
+void Context::adopt_global(const std::string& name, Tensor tensor, bool requires_grad) {
+    if (_globals.contains(name)) {
+        throw std::invalid_argument(
+            std::format("Context already contains a global named {}", name)
+        );
+    }
+    if (tensor.device() != _device) {
+        throw std::invalid_argument(
+            std::format("Global {}: tensor is not on the context device", name)
+        );
+    }
+    if (tensor.shape().size() == 0 || tensor.size(0) != 1 || !tensor.is_contiguous()) {
+        throw std::invalid_argument(
+            std::format("Global {}: expected a contiguous tensor with batch size 1", name)
+        );
+    }
+    _globals[name] = {tensor, requires_grad};
+}
+
 Tensor Context::global(const std::string& name) {
     if (auto search = _globals.find(name); search != _globals.end()) {
         return search->second.first;
