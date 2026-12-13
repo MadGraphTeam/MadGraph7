@@ -110,8 +110,16 @@ def _inputs(native: NativeExecutor, points, scales, precision, wards=None):
     return native._inputs(evaluations, arithmetic)
 
 
-# Report counts that follow the bucket chunking (inputs read per chunk).
-CHUNKED = {DROPPED, "factors", "vertex tensors"}
+# Report counts that follow the bucket chunking (inputs read per chunk), and
+# the compact layouts' dropped rows and vectors, which every streamed part
+# reports again for its own pass (layout sizes, not work).
+CHUNKED = {
+    DROPPED,
+    "factors",
+    "vertex tensors",
+    "compact layout dropped object rows",
+    "compact layout dropped input vectors",
+}
 
 
 def _values(output, counts: bool = True) -> str:
