@@ -7,9 +7,12 @@
 //! [`tensor_layout`](ninjars::fast::tensor_layout) order (`binomial(R+4, 4)`
 //! coefficients, no symmetry factors), lane-major beside the family's real
 //! shifts, complex squared masses, scale and exact invariant matrix
-//! `S[i,j] = (V_i - V_j)²`. The binary64 engine copies the coefficients
-//! straight into upstream [`TensorNumerator`] lanes; no expression is built
-//! per call.
+//! `S[i,j] = (V_i - V_j)²`. The binary64 engine reads the coefficients
+//! in place through an upstream [`TensorView`] (an owned
+//! [`TensorNumerator`] only for the rare lane a frame lowers, see
+//! [`FastEngine::reduce_converted`]), and hands NinjaRS one kinematic row
+//! per run of consecutive lanes with bitwise identical kinematics
+//! ([`FastGroupedInput`]); no expression is built per call.
 //!
 //! **Buckets.** Lanes are (family, point, sector, column) channels. Every lane
 //! is reduced at its true rank: the highest degree with any coefficient that is
@@ -102,8 +105,8 @@ use crate::lane_slices::{self, EnginePool};
 use ninjars::fast::TensorUvResidues;
 use ninjars::fast::tensor_layout::{block_offset, monomials, ncoeff};
 use ninjars::fast::{
-    C64, FastAmplitude, FastInput, FastOptions, FastRefinementSource, FastResult, FastStatus, RMom,
-    TensorNumerator,
+    C64, FastAmplitude, FastGroupedInput, FastOptions, FastRefinementSource, FastResult,
+    FastStatus, RMom, TensorNumerator, TensorScratch, TensorView,
 };
 use ninjars_symbolica::OneLoopNativeMasters;
 pub use ninjars_symbolica::PoleSelection;
@@ -1183,7 +1186,9 @@ struct FastEngine {
     best_effort: bool,
     /// The unchecked mode of the following reductions ([`fast_options`]).
     unchecked: bool,
-    numerators: HashMap<usize, TensorNumerator>,
+    /// The workspaces of the calls' [`TensorView`]s (allocations only: no
+    /// setting passes from one call to the next).
+    tensor_scratch: TensorScratch,
     masters: MasterCache<OneLoopNativeMasters>,
     results: Vec<FastResult>,
     statuses: Vec<FastStatus>,
@@ -1254,7 +1259,7 @@ impl FastEngine {
         Ok(Self {
             amplitudes: HashMap::new(),
             unchecked: crate::reduction_policy::DEFAULT_UNCHECKED,
-            numerators: HashMap::new(),
+            tensor_scratch: TensorScratch::default(),
             masters: MasterCache::new(OneLoopNativeMasters::new().map_err(error)?, cache_masters),
             results: Vec::new(),
             statuses: Vec::new(),
@@ -1425,20 +1430,82 @@ impl FastEngine {
         }
     }
 
-    /// Whether each lane of `input` reaches the fast path's thresholds.
+    /// Whether each lane of `input` reaches the fast path's thresholds (a
+    /// lane whose squared masses and invariants are bitwise those of the
+    /// lane before it takes that lane's answer: the test reads nothing
+    /// else).
     fn routed(&self, input: &BucketInput<f64>) -> Vec<bool> {
         let n = input.n;
-        (0..input.ids.len())
-            .map(|lane| {
-                reaches_fast_threshold(
-                    n,
-                    &input.masses[lane * n..(lane + 1) * n],
-                    &input.s_matrix[lane * n * n..(lane + 1) * n * n],
-                    self.threshold,
-                )
-            })
-            .collect()
+        let masses = |lane: usize| &input.masses[lane * n..(lane + 1) * n];
+        let s_matrix = |lane: usize| &input.s_matrix[lane * n * n..(lane + 1) * n * n];
+        let mut routed: Vec<bool> = Vec::with_capacity(input.ids.len());
+        for lane in 0..input.ids.len() {
+            let reaches = match routed.last() {
+                Some(&previous)
+                    if same_bits(masses(lane - 1), masses(lane))
+                        && same_bits(s_matrix(lane - 1), s_matrix(lane)) =>
+                {
+                    previous
+                }
+                _ => reaches_fast_threshold(n, masses(lane), s_matrix(lane), self.threshold),
+            };
+            routed.push(reaches);
+        }
+        routed
     }
+}
+
+/// Whether `a` and `b` hold bitwise the same values.
+fn same_bits(a: &[Complex<f64>], b: &[Complex<f64>]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.re.to_bits() == b.re.to_bits() && a.im.to_bits() == b.im.to_bits()
+        })
+}
+
+/// Whether lanes `a` and `b` of `input` have bitwise the same kinematics
+/// (shifts, squared masses, squared scale and invariants): one kinematic
+/// row of a [`FastGroupedInput`].
+fn same_kinematics(input: &BucketInput<f64>, a: usize, b: usize) -> bool {
+    let n = input.n;
+    same_bits(&input.scales[a..a + 1], &input.scales[b..b + 1])
+        && same_bits(&input.masses[a * n..(a + 1) * n], &input.masses[b * n..(b + 1) * n])
+        && same_bits(
+            &input.shifts[a * 4 * n..(a + 1) * 4 * n],
+            &input.shifts[b * 4 * n..(b + 1) * 4 * n],
+        )
+        && same_bits(
+            &input.s_matrix[a * n * n..(a + 1) * n * n],
+            &input.s_matrix[b * n * n..(b + 1) * n * n],
+        )
+}
+
+/// The lanes of each fast-engine call of `input`, in order: at most `chunk`
+/// lanes each ([`FAST_CHUNK_LANES`]), cut between two runs of consecutive
+/// lanes with identical kinematics where the chunk holds the start of the
+/// run it would cut (a run longer than the chunk is cut inside), so that
+/// a point's lanes of one family reach NinjaRS together and share its
+/// per-point work. Every lane's value is the same however the calls cut
+/// the lanes.
+fn fast_chunks(input: &BucketInput<f64>, chunk: usize) -> Vec<std::ops::Range<usize>> {
+    let (lanes, chunk) = (input.ids.len(), chunk.max(1));
+    let mut chunks = Vec::with_capacity(lanes.div_ceil(chunk));
+    let mut start = 0;
+    while start < lanes {
+        let mut end = (start + chunk).min(lanes);
+        if end < lanes {
+            let mut cut = end;
+            while cut > start && same_kinematics(input, cut - 1, cut) {
+                cut -= 1;
+            }
+            if cut > start {
+                end = cut;
+            }
+        }
+        chunks.push(start..end);
+        start = end;
+    }
+    chunks
 }
 
 fn real(value: &Complex<f64>, name: &str) -> ExecutionResult<f64> {
@@ -1542,12 +1609,12 @@ impl BucketEngine<f64> for FastEngine {
     }
 
     fn release_all(&mut self) {
-        // The amplitudes' per-lane workspaces, the numerators' coefficient
-        // buffers, the result and input buffers and the rows looked up in
-        // the shared master tier: rebuilt by the next call as it needs them.
+        // The amplitudes' per-lane workspaces, the tensor views' workspaces,
+        // the result and input buffers and the rows looked up in the shared
+        // master tier: rebuilt by the next call as it needs them.
         self.amplitudes = HashMap::new();
         self.amplitude_lanes = HashMap::new();
-        self.numerators = HashMap::new();
+        self.tensor_scratch = TensorScratch::default();
         self.results = Vec::new();
         self.statuses = Vec::new();
         self.scratch = FastScratch::default();
@@ -1621,9 +1688,11 @@ impl BucketEngine<f64> for FastEngine {
 /// per lane at seven propagators) grows to the largest call and stays with
 /// the executor between evaluations: a bucket chunk of 512 families is
 /// 8,192 lanes per point chunk, about 1 GiB kept. Buckets are reduced in
-/// calls of this many lanes; lanes are independent (the shared master cache
-/// returns a key's value whichever call evaluated it), so chunking leaves
-/// every value unchanged.
+/// calls of at most this many lanes, cut between runs of lanes with
+/// identical kinematics where possible ([`fast_chunks`]); lanes are
+/// independent (the shared master cache returns a key's value whichever call
+/// evaluated it, and NinjaRS shares a run's per-point work bitwise), so
+/// chunking leaves every value unchanged.
 pub(super) const FAST_CHUNK_LANES: usize = 1024;
 
 /// The most a fast engine's copy keeps between the calls of a parallel
@@ -1642,13 +1711,18 @@ fn fast_lane_bytes(n: usize) -> usize {
     2048 * n.max(1) * n.max(1)
 }
 
-/// The binary64 inputs of one fast-engine call, kept between calls.
+/// The binary64 inputs of one fast-engine call, kept between calls: one
+/// kinematic row per run of consecutive lanes with bitwise identical
+/// kinematics (a [`FastGroupedInput`]), and every lane's coefficients.
 #[derive(Default)]
 struct FastScratch {
     shifts: Vec<RMom>,
     masses: Vec<C64>,
     scales: Vec<f64>,
     s_matrix: Vec<f64>,
+    /// Row `r`'s lanes are `row_lane_offsets[r]..row_lane_offsets[r + 1]`
+    /// (from 0 to the call's lanes).
+    row_lane_offsets: Vec<usize>,
     coefficients: Vec<C64>,
 }
 
@@ -1663,9 +1737,8 @@ impl FastEngine {
             return self.reduce_lanes(input, 0..lanes, source);
         }
         let mut outcomes = Vec::with_capacity(lanes);
-        for start in (0..lanes).step_by(chunk) {
-            let end = (start + chunk).min(lanes);
-            outcomes.extend(self.reduce_lanes(input, start..end, source)?);
+        for range in fast_chunks(input, chunk) {
+            outcomes.extend(self.reduce_lanes(input, range, source)?);
         }
         Ok(outcomes)
     }
@@ -1682,29 +1755,56 @@ impl FastEngine {
         let (start, end) = (range.start, range.end);
         let width = ncoeff(rank);
         // The binary64 inputs in the engine's kept buffers (the same values
-        // and refusals as when each call collected its own).
+        // and refusals as when each call collected its own): one kinematic
+        // row per run of lanes with bitwise identical kinematics, converted
+        // from its first lane. The lanes of a run hold the same bits, so
+        // their imaginary parts are refused exactly when the first lane's
+        // are, in the same order (shifts, then scales, then invariants).
         let mut scratch = std::mem::take(&mut self.scratch);
         let converted = (|| -> ExecutionResult<()> {
+            let offsets = &mut scratch.row_lane_offsets;
+            offsets.clear();
+            offsets.push(0);
+            for lane in start + 1..end {
+                if !same_kinematics(input, lane - 1, lane) {
+                    offsets.push(lane - start);
+                }
+            }
+            if lanes > 0 {
+                offsets.push(lanes);
+            }
+            let heads = &scratch.row_lane_offsets[..scratch.row_lane_offsets.len() - 1];
             scratch.shifts.clear();
-            for v in input.shifts[start * 4 * n..end * 4 * n].chunks_exact(4) {
-                scratch.shifts.push([
-                    real(&v[0], "shifts")?,
-                    real(&v[1], "shifts")?,
-                    real(&v[2], "shifts")?,
-                    real(&v[3], "shifts")?,
-                ]);
+            for &head in heads {
+                let lane = start + head;
+                for v in input.shifts[lane * 4 * n..(lane + 1) * 4 * n].chunks_exact(4) {
+                    scratch.shifts.push([
+                        real(&v[0], "shifts")?,
+                        real(&v[1], "shifts")?,
+                        real(&v[2], "shifts")?,
+                        real(&v[3], "shifts")?,
+                    ]);
+                }
             }
             scratch.masses.clear();
-            scratch
-                .masses
-                .extend(input.masses[start * n..end * n].iter().map(|z| C64::new(z.re, z.im)));
+            for &head in heads {
+                let lane = start + head;
+                scratch.masses.extend(
+                    input.masses[lane * n..(lane + 1) * n]
+                        .iter()
+                        .map(|z| C64::new(z.re, z.im)),
+                );
+            }
             scratch.scales.clear();
-            for z in &input.scales[start..end] {
-                scratch.scales.push(real(z, "scales")?);
+            for &head in heads {
+                scratch.scales.push(real(&input.scales[start + head], "scales")?);
             }
             scratch.s_matrix.clear();
-            for z in &input.s_matrix[start * n * n..end * n * n] {
-                scratch.s_matrix.push(real(z, "invariants")?);
+            for &head in heads {
+                let lane = start + head;
+                for z in &input.s_matrix[lane * n * n..(lane + 1) * n * n] {
+                    scratch.s_matrix.push(real(z, "invariants")?);
+                }
             }
             scratch.coefficients.clear();
             scratch.coefficients.extend(
@@ -1743,6 +1843,7 @@ impl FastEngine {
             masses,
             scales,
             s_matrix,
+            row_lane_offsets,
             coefficients,
         } = scratch;
         let key = (
@@ -1765,13 +1866,37 @@ impl FastEngine {
                 entry.insert(FastAmplitude::new(n, rank, options).map_err(error)?)
             }
         };
-        let numerator = self
-            .numerators
-            .entry(rank)
-            .or_insert_with(|| TensorNumerator::new(rank, 0));
-        numerator
-            .set_coefficients(lanes, &coefficients)
-            .map_err(error)?;
+        // The coefficients in place (`TensorView`), unless the call is at a
+        // declared rank n+2 with a lane of a lower rank: NinjaRS reduces such
+        // a lane at its own rank (`FastNumerator::lane_rank`), which only an
+        // owned numerator reports. The buckets are by true rank, so this is a
+        // lane whose top-degree coefficients a frame's map took to exact
+        // zeros; it takes the owned numerator, as every lane did before.
+        let lowered = rank == n + 2
+            && coefficients.chunks_exact(ncoeff(rank)).any(|lane| {
+                lane[block_offset(rank)..].iter().all(|z| *z == C64::ZERO)
+            });
+        let mut owned = None;
+        if lowered {
+            let mut numerator = TensorNumerator::new(rank, 0);
+            numerator
+                .set_coefficients(lanes, coefficients)
+                .map_err(error)?;
+            owned = Some(numerator);
+        }
+        let mut view;
+        let numerator: &mut dyn ninjars::fast::FastNumerator = match &mut owned {
+            Some(numerator) => numerator,
+            None => {
+                // Shared-monomial contraction stays off (its default): every
+                // lane is swept on its own, bitwise as by an owned numerator,
+                // whatever lanes share its call (a parallel reduction's
+                // slices cut the calls by the thread count).
+                view = TensorView::new(rank, lanes, coefficients, &mut self.tensor_scratch)
+                    .map_err(error)?;
+                &mut view
+            }
+        };
         self.results.clear();
         self.results.resize(lanes, FastResult::default());
         self.statuses.clear();
@@ -1784,14 +1909,17 @@ impl FastEngine {
                 origins,
                 source,
             });
+        // One kinematic row per run of identical lanes: NinjaRS shares its cut
+        // geometry, stability verdicts and masters between the run's lanes,
+        // bitwise as on the per-lane layout.
         amplitude
-            .evaluate_refined_with(
-                &FastInput {
-                    lanes,
-                    shifts: &shifts,
-                    masses_squared: &masses,
-                    scales_squared: &scales,
-                    s_matrix: Some(&s_matrix),
+            .evaluate_grouped(
+                &FastGroupedInput {
+                    shifts,
+                    masses_squared: masses,
+                    scales_squared: scales,
+                    s_matrix: Some(s_matrix),
+                    row_lane_offsets,
                 },
                 adapter.as_ref().map(|a| a as &dyn FastRefinementSource),
                 numerator,
@@ -3304,6 +3432,137 @@ mod tests {
             origins: Vec::new(),
         };
         (engine, input)
+    }
+
+    /// Bubble lanes (`n = 2`) of rank `rank` in runs of consecutive lanes
+    /// with identical kinematics (`runs[k]` lanes at point `k`), each lane
+    /// with its own coefficients; with `lowered`, the top-degree
+    /// coefficients of lane 1 are zero.
+    fn bubble_runs(runs: &[usize], rank: usize, lowered: bool) -> BucketInput<f64> {
+        let n = 2;
+        let c = |x: f64| Complex::new(x, 0.0);
+        let points: Vec<usize> = runs
+            .iter()
+            .enumerate()
+            .flat_map(|(point, &lanes)| std::iter::repeat_n(point, lanes))
+            .collect();
+        let lanes = points.len();
+        let width = ncoeff(rank);
+        let mut coefficients: Vec<Complex<f64>> = (0..lanes * width)
+            .map(|k| Complex::new(1.0 + (k % 7) as f64 * 0.25, -0.125 * (k % 3) as f64))
+            .collect();
+        if lowered {
+            coefficients[width + block_offset(rank)..2 * width].fill(c(0.0));
+        }
+        BucketInput {
+            n,
+            rank,
+            ids: (0..lanes as u64).collect(),
+            shifts: points
+                .iter()
+                .flat_map(|&p| {
+                    (0..n).flat_map(move |i| {
+                        [0.0, 0.0, 0.0, 250.0 * i as f64 + 3.0 * p as f64]
+                            .into_iter()
+                            .map(c)
+                    })
+                })
+                .collect(),
+            masses: points
+                .iter()
+                .flat_map(|&p| (0..n).map(move |i| c(29929.0 + 7.0 * (2 * p + i) as f64)))
+                .collect(),
+            scales: vec![c(1.0e6); lanes],
+            s_matrix: vec![c(0.0); lanes * n * n],
+            coefficients,
+            origins: Vec::new(),
+        }
+    }
+
+    /// A fast engine's calls of a bucket: at most the chunk's lanes, cut
+    /// between runs of identical kinematics unless one run fills the chunk.
+    #[test]
+    fn fast_chunks_cut_between_runs_of_identical_kinematics() {
+        let input = bubble_runs(&[3, 3, 1, 6, 2], 1, false);
+        assert_eq!(fast_chunks(&input, 5), [0..3, 3..7, 7..12, 12..15]);
+        assert_eq!(fast_chunks(&input, 1), (0..15).map(|l| l..l + 1).collect::<Vec<_>>());
+        assert_eq!(fast_chunks(&input, 15), [0..15]);
+        assert_eq!(fast_chunks(&input, 7), [0..7, 7..13, 13..15]);
+        assert!(fast_chunks(&bubble_runs(&[], 1, false), 5).is_empty());
+    }
+
+    /// The fast engine's grouped call on coefficients read in place
+    /// (`TensorView`, one kinematic row per run of identical lanes) gives
+    /// bitwise the statuses and values of NinjaRS's per-lane call on an owned
+    /// `TensorNumerator`, at a rank below n+2 and at the declared rank n+2,
+    /// with and without a lane of a lower rank there, checked and unchecked,
+    /// in one call and in run-cut chunks.
+    #[test]
+    fn grouped_view_matches_the_owned_numerator() {
+        for (rank, lowered) in [(1, false), (3, false), (4, false), (4, true)] {
+            for unchecked in [true, false] {
+                let input = bubble_runs(&[3, 1, 5, 2], rank, lowered);
+                let (n, lanes) = (input.n, input.ids.len());
+                let target = crate::reduction_policy::rescue_lane_target(
+                    crate::reduction_policy::DEFAULT_TARGET,
+                );
+                let mut amplitude =
+                    FastAmplitude::new(n, rank, fast_options_at(unchecked, target)).unwrap();
+                let mut numerator = TensorNumerator::new(rank, 0);
+                let coefficients: Vec<C64> = input
+                    .coefficients
+                    .iter()
+                    .map(|z| C64::new(z.re, z.im))
+                    .collect();
+                numerator.set_coefficients(lanes, &coefficients).unwrap();
+                let shifts: Vec<RMom> = input
+                    .shifts
+                    .chunks_exact(4)
+                    .map(|v| [v[0].re, v[1].re, v[2].re, v[3].re])
+                    .collect();
+                let masses: Vec<C64> = input.masses.iter().map(|z| C64::new(z.re, z.im)).collect();
+                let scales: Vec<f64> = input.scales.iter().map(|z| z.re).collect();
+                let s_matrix: Vec<f64> = input.s_matrix.iter().map(|z| z.re).collect();
+                let mut masters =
+                    MasterCache::new(OneLoopNativeMasters::new().unwrap(), true);
+                let mut results = vec![FastResult::default(); lanes];
+                let mut statuses = vec![FastStatus::NotEvaluated; lanes];
+                amplitude
+                    .evaluate(
+                        &ninjars::fast::FastInput {
+                            lanes,
+                            shifts: &shifts,
+                            masses_squared: &masses,
+                            scales_squared: &scales,
+                            s_matrix: Some(&s_matrix),
+                        },
+                        &mut numerator,
+                        &mut masters,
+                        &mut results,
+                        &mut statuses,
+                    )
+                    .unwrap();
+                assert!(statuses.iter().all(|s| *s == FastStatus::Success));
+                for chunk in [usize::MAX, 4] {
+                    let mut engine = FastEngine::new(true).unwrap();
+                    engine.unchecked = unchecked;
+                    engine.chunk_lanes = chunk;
+                    let outcomes = engine.reduce(&input, None).unwrap();
+                    assert_eq!(engine.exact_lanes, 0);
+                    assert_eq!(engine.amplitudes.len(), 1);
+                    for lane in 0..lanes {
+                        let at = format!("rank {rank} lowered {lowered} unchecked {unchecked} chunk {chunk} lane {lane}");
+                        let expected = (statuses[lane] == FastStatus::Success)
+                            .then(|| results[lane].laurent.map(|z| Complex::new(z.re, z.im)));
+                        let value = outcomes[lane].value.as_ref().map(|v| {
+                            v.clone().map(|z| (z.re.to_bits(), z.im.to_bits()))
+                        });
+                        let expected = expected.map(|v| v.map(|z| (z.re.to_bits(), z.im.to_bits())));
+                        assert_eq!(value, expected, "{at}");
+                    }
+                }
+            }
+        }
     }
 
     /// A bucket reduced in calls of `FAST_CHUNK_LANES` lanes gives the values
