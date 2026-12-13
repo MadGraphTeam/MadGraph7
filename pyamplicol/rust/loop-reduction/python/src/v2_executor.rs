@@ -20,7 +20,8 @@
 use super::*;
 use crate::v2_colour::NativeDipoleCorrelator;
 use pyo3::IntoPyObject;
-use pyo3::types::PyDict;
+use pyo3::pyclass::CompareOp;
+use pyo3::types::{PyBool, PyDict, PyIterator, PyList, PySlice};
 use rusticol_core::loop_execution::v2::{
     Contraction, PointNumerators, PointResult, Report, Schedule, V2Executor as Executor, V2Options,
 };
@@ -65,6 +66,18 @@ trait Exchanged: V2Carrier {
     fn magnitude_texts(_values: &[Self]) -> Option<Vec<String>> {
         None
     }
+    /// An empty store of `total` exported lane values (`V2Lanes`).
+    fn lane_values(total: usize) -> LaneValues {
+        LaneValues::Text(Vec::with_capacity(total))
+    }
+    /// Appends `export(values, bits)` to `store` (of `lane_values`).
+    fn export_into(values: &[Complex<Self>], bits: u32, store: &mut LaneValues) {
+        match (Self::export(values, bits), store) {
+            (Values::Float(v), LaneValues::Float(s)) => s.extend(v),
+            (Values::Text(v), LaneValues::Text(s)) => s.extend(v),
+            _ => unreachable!("a carrier exports one kind of value"),
+        }
+    }
 }
 
 /// A real's binary64 value (`Real::to_f64`).
@@ -103,6 +116,15 @@ impl Exchanged for f64 {
     }
     fn export(values: &[Complex<Self>], _bits: u32) -> Values {
         Values::Float(values.iter().map(|z| [z.re, z.im]).collect())
+    }
+    fn lane_values(total: usize) -> LaneValues {
+        LaneValues::Float(Vec::with_capacity(total))
+    }
+    fn export_into(values: &[Complex<Self>], _bits: u32, store: &mut LaneValues) {
+        match store {
+            LaneValues::Float(s) => s.extend(values.iter().map(|z| [z.re, z.im])),
+            LaneValues::Text(_) => unreachable!("binary64 lanes are stored as binary64"),
+        }
     }
 }
 
@@ -657,7 +679,215 @@ fn export_numerators<T: Exchanged>(
         .collect()
 }
 
-type Lanes = Vec<((usize, usize, usize), Values)>;
+/// The lane values of one point, in lane order: binary64 pairs, or decimal
+/// text pairs (`Values`).
+enum LaneValues {
+    Float(Vec<[f64; 2]>),
+    Text(Vec<[String; 2]>),
+}
+
+impl LaneValues {
+    fn len(&self) -> usize {
+        match self {
+            Self::Float(v) => v.len(),
+            Self::Text(v) => v.len(),
+        }
+    }
+
+    /// Values `range` as the list of `[re, im]` pairs `Values` exports.
+    fn pairs<'py>(
+        &self,
+        py: Python<'py>,
+        range: std::ops::Range<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match self {
+            Self::Float(v) => v[range].into_pyobject(py)?.into_any(),
+            Self::Text(v) => v[range].into_pyobject(py)?.into_any(),
+        })
+    }
+
+    /// Python's `==` of the formed values (binary64 by `==`: a NaN never
+    /// equals itself, -0.0 equals 0.0).
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Float(a), Self::Float(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// A position of a native sequence (`V2Lanes`): `index` as
+/// Python reads it (a negative one from the end), checked against `count`.
+fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
+    let position: isize = index.extract()?;
+    let count = count as isize;
+    let found = if position < 0 {
+        position + count
+    } else {
+        position
+    };
+    if !(0..count).contains(&found) {
+        return Err(pyo3::exceptions::PyIndexError::new_err(
+            "sequence index out of range",
+        ));
+    }
+    Ok(found as usize)
+}
+
+/// The items `slice` selects of a native sequence of `count` items, formed
+/// by `item` (only the selected ones), as the list Python's slicing gives.
+fn sequence_slice<'py>(
+    py: Python<'py>,
+    slice: &Bound<'py, PySlice>,
+    count: usize,
+    item: impl Fn(usize) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let found = slice.indices(count as isize)?;
+    let items = (0..found.slicelength)
+        .map(|k| item((found.start + k as isize * found.step) as usize))
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyList::new(py, items)?.into_any())
+}
+
+/// One point's reduction lanes, owned natively: per lane `((family, order,
+/// column), values)` with `values` its `[re, im]` pairs, as a read-only
+/// sequence of exactly the tuples the executor exported before (`Values`).
+/// A lane's tuple is formed only when it is read (indexed or iterated):
+/// assemblies that read the executor's lane sums (`Evaluation::lane_sums`)
+/// never form one. Equal to another sequence of the same tuples; copies
+/// and pickles are plain lists of them.
+#[pyclass(name = "V2Lanes", frozen, sequence)]
+struct V2Lanes {
+    keys: Vec<(usize, usize, usize)>,
+    /// Lane `i`'s values are `values[offsets[i]..offsets[i + 1]]`.
+    offsets: Vec<usize>,
+    values: LaneValues,
+}
+
+impl Default for V2Lanes {
+    /// No lanes (a point without a re-test).
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            offsets: vec![0],
+            values: LaneValues::Float(Vec::new()),
+        }
+    }
+}
+
+impl V2Lanes {
+    fn new<T: Exchanged>(
+        lanes: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)],
+        bits: u32,
+    ) -> Self {
+        let mut keys = Vec::with_capacity(lanes.len());
+        let mut offsets = Vec::with_capacity(lanes.len() + 1);
+        offsets.push(0);
+        let total = lanes.iter().map(|(_, value)| value.len()).sum();
+        let mut values = T::lane_values(total);
+        for (key, value) in lanes {
+            keys.push((key.family, key.order, key.column));
+            T::export_into(value, bits, &mut values);
+            offsets.push(values.len());
+        }
+        Self {
+            keys,
+            offsets,
+            values,
+        }
+    }
+
+    fn lane<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        let values = self
+            .values
+            .pairs(py, self.offsets[index]..self.offsets[index + 1])?;
+        Ok((self.keys[index], values).into_pyobject(py)?.into_any())
+    }
+
+    fn list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let items = (0..self.keys.len())
+            .map(|index| self.lane(py, index))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyList::new(py, items)
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        // Python's comparison of the formed tuples.
+        self.keys == other.keys
+            && self.offsets == other.offsets
+            && self.values.same(&other.values)
+    }
+}
+
+#[pymethods]
+impl V2Lanes {
+    fn __len__(&self) -> usize {
+        self.keys.len()
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        index: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if let Ok(slice) = index.cast::<PySlice>() {
+            return sequence_slice(py, slice, self.keys.len(), |i| self.lane(py, i));
+        }
+        self.lane(py, sequence_index(index, self.keys.len())?)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        self.list(py)?.as_any().try_iter()
+    }
+
+    fn __richcmp__<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, PyAny>,
+        op: CompareOp,
+    ) -> PyResult<Py<PyAny>> {
+        let equal = match op {
+            CompareOp::Eq | CompareOp::Ne => {
+                if let Ok(other) = other.cast::<V2Lanes>() {
+                    self.same(other.get())
+                } else {
+                    self.list(py)?.as_any().eq(other)?
+                }
+            }
+            _ => return Ok(py.NotImplemented()),
+        };
+        Ok(PyBool::new(py, equal == matches!(op, CompareOp::Eq))
+            .to_owned()
+            .into_any()
+            .unbind())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(self.list(py)?.repr()?.to_string())
+    }
+
+    /// Copies and pickles are the plain list of the lane tuples.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let list = self.list(py)?;
+        (py.get_type::<PyList>(), (list,))
+            .into_pyobject(py)
+            .map(Bound::into_any)
+    }
+
+    /// `__reduce__`'s list (fresh tuples), for `copy.deepcopy` too.
+    fn __deepcopy__<'py>(
+        &self,
+        py: Python<'py>,
+        _memo: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.list(py)
+    }
+
+    fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.list(py)
+    }
+}
 
 /// Python form of an evaluation.
 #[derive(IntoPyObject)]
@@ -679,8 +909,8 @@ struct Evaluation {
     /// the Born vectors (`Correlator::evaluate`: per sandwich the `c × c`
     /// values, flattened), else None.
     dipoles: Option<Vec<Values>>,
-    families: Vec<Lanes>,
-    check: Option<Vec<Lanes>>,
+    families: Vec<V2Lanes>,
+    check: Option<Vec<V2Lanes>>,
     /// Per point and numerator column that has lanes, `(column, lanes,
     /// sums)`: the column's lane integrals summed per Laurent coefficient in
     /// lane order (`families`' order, from zero), the sums the Python
@@ -798,10 +1028,7 @@ fn export_evaluation<T: Exchanged + Real>(
     columns: Option<Vec<Vec<Values>>>,
 ) -> Evaluation {
     let lanes = |values: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)]| {
-        values
-            .iter()
-            .map(|(key, value)| ((key.family, key.order, key.column), T::export(value, bits)))
-            .collect::<Lanes>()
+        V2Lanes::new(values, bits)
     };
     let checked = results.iter().any(|r| r.check.is_some());
     let amplitude = results.iter().any(|r| !r.amplitudes.is_empty());
@@ -3625,6 +3852,7 @@ fn resolved_subset(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<V2Executor>()?;
+    module.add_class::<V2Lanes>()?;
     module.add_class::<PySelectionTemplate>()?;
     module.add_function(wrap_pyfunction!(selection_template, module)?)?;
     module.add_function(wrap_pyfunction!(resolved_subset, module)?)?;
