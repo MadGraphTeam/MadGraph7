@@ -251,7 +251,9 @@ def test_an_append_cannot_take_a_served_member_id_for_another_process(
     card, stored = grouped_artifact
     artifact = _copy(stored, tmp_path)
     before, born = _digest(artifact), _born(artifact, "first")
-    assert born[0] == 5.540289417365958
+    # The served Born to rounding: the halved helicity sum may move its last
+    # bit; the append below must keep it bitwise.
+    assert born[0] == pytest.approx(5.540289417365958, rel=1e-14, abs=0.0)
     with pytest.raises(ProcessIdCollisionError, match="'first'"):
         Generator(resolve_config(card)).generate(
             ProcessRequest.parse("u u~ > g g", name="first"), artifact, mode="append"
