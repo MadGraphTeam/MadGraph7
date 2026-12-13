@@ -1240,13 +1240,12 @@ impl Worker<'_> {
             shifts.clear();
             masses.clear();
             invariants.clear();
-            let origin = map.shifts(&g.shifts[lane * 4 * n..(lane + 1) * 4 * n], &mut shifts);
-            map.masses(&g.masses[lane * n..(lane + 1) * n], &mut masses);
-            map.s_matrix(
-                &g.s_matrix[lane * n * n..(lane + 1) * n * n],
-                &mut invariants,
-            );
-            let scale = map.squared(&g.scales[lane]);
+            // The row's kinematics (its lanes share them; module docs
+            // 'Rows'), in either layout of the group.
+            let origin = map.shifts(g.lane_shifts(lane), &mut shifts);
+            map.masses(g.lane_masses(lane), &mut masses);
+            map.s_matrix(g.lane_s_matrix(lane), &mut invariants);
+            let scale = map.squared(g.lane_scale(lane));
             out.push(FrameRow {
                 moments: Err(String::new()),
                 origin,
@@ -2503,6 +2502,7 @@ impl TirReductionBackend {
                 s_matrix: values(g.s_matrix)?,
                 coefficients: values(g.coefficients)?,
                 partners: Vec::new(),
+                kinematics: Vec::new(),
             });
         }
         let (direct, again) = self.reduce(&lanes, poles, check)?;
@@ -3121,6 +3121,7 @@ mod partner_tests {
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         for (column, lane) in data["lanes"].as_array().unwrap().iter().enumerate() {
             group.points.push(0);
@@ -3160,6 +3161,7 @@ mod partner_tests {
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         for l in 0..lanes {
             for partner in [false, true] {

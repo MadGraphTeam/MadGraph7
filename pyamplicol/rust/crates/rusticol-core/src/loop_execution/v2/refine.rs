@@ -236,7 +236,7 @@ fn refine_row<T: Carrier, R: Carrier>(
     let real = |x: T| Complex::new(x, zero.zero());
     let mut shifts = Vec::with_capacity(4 * n);
     for (k, &mask) in masks.iter().enumerate() {
-        let hi: Vec<T> = group.shifts[(row * n + k) * 4..(row * n + k + 1) * 4]
+        let hi: Vec<T> = group.lane_shifts(row)[k * 4..(k + 1) * 4]
             .iter()
             .map(|z| z.re.clone())
             .collect();
@@ -247,7 +247,7 @@ fn refine_row<T: Carrier, R: Carrier>(
     let mut s_matrix = Vec::with_capacity(n * n);
     for (i, &a) in masks.iter().enumerate() {
         for (j, &b) in masks.iter().enumerate() {
-            let hi = &group.s_matrix[row * n * n + i * n + j].re;
+            let hi = &group.lane_s_matrix(row)[i * n + j].re;
             s_matrix.push(real(state.square_low(a ^ b, hi, onshell, high, zero)));
         }
     }
@@ -261,7 +261,7 @@ fn refine_row<T: Carrier, R: Carrier>(
         .iter()
         .enumerate()
         .map(|(k, &(_, mass))| {
-            let hi = &group.masses[row * n + k];
+            let hi = &group.lane_masses(row)[k];
             let im = batch
                 .masses_imaginary
                 .get(mass)
@@ -327,7 +327,8 @@ pub(crate) fn refine_groups<T: Carrier>(
                 match lane.masses {
                     Some(m) => masses.extend(m),
                     None => masses.extend(
-                        group.masses[row * group.propagators..(row + 1) * group.propagators]
+                        group
+                            .lane_masses(row)
                             .iter()
                             .map(|_| Complex::new(zero.zero(), zero.zero())),
                     ),
@@ -385,7 +386,7 @@ pub fn refinement_residuals<T: Carrier>(
         .map(|k| {
             std::array::from_fn(|mu| {
                 let index = (row * n + k) * 4 + mu;
-                at(&group.shifts[index].re, &refinement.shifts[index].re)
+                at(&group.lane_shifts(row)[k * 4 + mu].re, &refinement.shifts[index].re)
             })
         })
         .collect();
@@ -394,7 +395,10 @@ pub fn refinement_residuals<T: Carrier>(
     for i in 0..n {
         for j in 0..n {
             let index = row * n * n + i * n + j;
-            let s = at(&group.s_matrix[index].re, &refinement.s_matrix[index].re);
+            let s = at(
+                &group.lane_s_matrix(row)[i * n + j].re,
+                &refinement.s_matrix[index].re,
+            );
             let d: [Float; 4] = std::array::from_fn(|mu| shift[i][mu].clone() - &shift[j][mu]);
             let square = d[0].clone() * &d[0]
                 - d[1].clone() * &d[1]

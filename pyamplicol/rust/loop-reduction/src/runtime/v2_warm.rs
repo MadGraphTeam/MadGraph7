@@ -178,6 +178,7 @@ where
         s_matrix,
         coefficients,
         partners: Vec::new(),
+        kinematics: Vec::new(),
     })
 }
 

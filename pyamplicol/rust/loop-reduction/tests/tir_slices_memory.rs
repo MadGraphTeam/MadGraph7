@@ -108,6 +108,7 @@ fn group(
             .map(|_| C::new(rng.next(), rng.next()))
             .collect(),
         partners: Vec::new(),
+        kinematics: Vec::new(),
     }
 }
 
@@ -183,6 +184,7 @@ fn peak(
             s_matrix: g.s_matrix.clone(),
             coefficients: g.coefficients.clone(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         })
         .collect();
     pool.install(|| backend.reduce(&hexagon, Poles::All, check).unwrap());

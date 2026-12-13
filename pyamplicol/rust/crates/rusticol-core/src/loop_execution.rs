@@ -360,10 +360,14 @@ pub mod v2 {
         pub column: usize,
     }
 
-    /// The reduction lanes of one family, lane-major: `shifts` has `4N`
-    /// values per lane, `masses` `N`, `scales` one, `s_matrix` `N²` and
-    /// `coefficients` `C(R+4, 4)` at the family rank (the NinjaRS adapter's
-    /// `FamilyGroup`).
+    /// The reduction lanes of one family, lane-major: `coefficients` has
+    /// `C(R+4, 4)` values per lane at the family rank (the NinjaRS adapter's
+    /// `FamilyGroup`). The kinematics are per kinematic row: `shifts` has
+    /// `4N` values per row, `masses` `N`, `scales` one and `s_matrix` `N²`;
+    /// with `kinematics` empty every lane is a row of its own (the per-lane
+    /// layout), else lane `i` reads row `kinematics[i]` (the shared layout:
+    /// one row per family point, [`FamilyLanes::lane_shifts`] and its
+    /// siblings read either).
     pub struct FamilyLanes<T> {
         pub family: usize,
         pub propagators: usize,
@@ -382,6 +386,9 @@ pub mod v2 {
         /// (TIRust) after verifying that relation; every other path reduces
         /// it as an ordinary lane.
         pub partners: Vec<LanePartner>,
+        /// Per lane its kinematic row in the shared layout; empty in the
+        /// per-lane layout (lane `i` is row `i`).
+        pub kinematics: Vec<u32>,
     }
 
     /// One reconstructed partner lane of a group ([`FamilyLanes::partners`]).
@@ -392,7 +399,91 @@ pub mod v2 {
         pub phase: crate::loop_v2::parity::PartnerPhase,
     }
 
+    impl<T> FamilyLanes<T> {
+        /// Whether the lanes read shared kinematic rows (`kinematics`).
+        pub fn shares_kinematics(&self) -> bool {
+            !self.kinematics.is_empty()
+        }
+
+        /// The kinematic row of lane `lane`.
+        #[inline]
+        pub fn kinematic_row(&self, lane: usize) -> usize {
+            if self.kinematics.is_empty() {
+                lane
+            } else {
+                self.kinematics[lane] as usize
+            }
+        }
+
+        /// The `4N` shifts of lane `lane`.
+        #[inline]
+        pub fn lane_shifts(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.shifts[row * 4 * n..(row + 1) * 4 * n]
+        }
+
+        /// The `N` squared masses of lane `lane`.
+        #[inline]
+        pub fn lane_masses(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.masses[row * n..(row + 1) * n]
+        }
+
+        /// The squared scale of lane `lane`.
+        #[inline]
+        pub fn lane_scale(&self, lane: usize) -> &Complex<T> {
+            &self.scales[self.kinematic_row(lane)]
+        }
+
+        /// The `N²` invariants of lane `lane`.
+        #[inline]
+        pub fn lane_s_matrix(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.s_matrix[row * n * n..(row + 1) * n * n]
+        }
+    }
+
+    /// The kinematics of a group in the per-lane layout (`shifts`,
+    /// `masses`, `scales`, `s_matrix`), borrowed when it has that layout.
+    pub type LaneKinematics<'a, T> = (
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+    );
+
     impl<T: Clone> FamilyLanes<T> {
+        /// The kinematics in the per-lane layout (each lane's row copied,
+        /// value for value, for an interface that reads one row per lane).
+        pub fn per_lane_kinematics(&self) -> LaneKinematics<'_, T> {
+            use std::borrow::Cow;
+            if !self.shares_kinematics() {
+                return (
+                    Cow::Borrowed(&self.shifts),
+                    Cow::Borrowed(&self.masses),
+                    Cow::Borrowed(&self.scales),
+                    Cow::Borrowed(&self.s_matrix),
+                );
+            }
+            let (n, lanes) = (self.propagators, self.keys.len());
+            let mut shifts = Vec::with_capacity(lanes * 4 * n);
+            let mut masses = Vec::with_capacity(lanes * n);
+            let mut scales = Vec::with_capacity(lanes);
+            let mut s_matrix = Vec::with_capacity(lanes * n * n);
+            for lane in 0..lanes {
+                shifts.extend_from_slice(self.lane_shifts(lane));
+                masses.extend_from_slice(self.lane_masses(lane));
+                scales.push(self.lane_scale(lane).clone());
+                s_matrix.extend_from_slice(self.lane_s_matrix(lane));
+            }
+            (
+                Cow::Owned(shifts),
+                Cow::Owned(masses),
+                Cow::Owned(scales),
+                Cow::Owned(s_matrix),
+            )
+        }
+
         /// Keep the lanes of the points `keep` keeps (in order).
         fn retain_points(&mut self, keep: impl Fn(usize) -> bool) {
             let lanes = self.keys.len();
@@ -428,12 +519,35 @@ pub mod v2 {
                     keep
                 });
             }
+            // The kinematic rows of kept lanes (a shared row's lanes are of
+            // one point: kept or dropped together), renumbered.
+            let rows = if self.kinematics.is_empty() {
+                kept.clone()
+            } else {
+                let mut rows = vec![false; self.scales.len()];
+                for (&row, &k) in self.kinematics.iter().zip(&kept) {
+                    rows[row as usize] |= k;
+                }
+                let mut index = vec![u32::MAX; rows.len()];
+                let mut next = 0u32;
+                for (row, &k) in rows.iter().enumerate() {
+                    if k {
+                        index[row] = next;
+                        next += 1;
+                    }
+                }
+                for row in &mut self.kinematics {
+                    *row = index[*row as usize];
+                }
+                retain(&mut self.kinematics, &kept);
+                rows
+            };
             retain(&mut self.points, &kept);
             retain(&mut self.keys, &kept);
-            retain(&mut self.shifts, &kept);
-            retain(&mut self.masses, &kept);
-            retain(&mut self.scales, &kept);
-            retain(&mut self.s_matrix, &kept);
+            retain(&mut self.shifts, &rows);
+            retain(&mut self.masses, &rows);
+            retain(&mut self.scales, &rows);
+            retain(&mut self.s_matrix, &rows);
             retain(&mut self.coefficients, &kept);
         }
     }
@@ -508,6 +622,13 @@ pub mod v2 {
             poles: Poles,
             check: Option<ReductionCheck>,
         ) -> RusticolResult<Reduced<T>>;
+        /// Whether [`Self::reduce`] reads the shared kinematic layout of
+        /// [`FamilyLanes`] (one kinematic row per family point,
+        /// `FamilyLanes::kinematics`); by default it is handed the per-lane
+        /// layout.
+        fn shared_kinematics(&self) -> bool {
+            false
+        }
         /// The counters collected since the last call (none by default).
         fn take_statistics(&mut self) -> BackendStatistics {
             BackendStatistics::default()
@@ -1831,6 +1952,7 @@ pub mod v2 {
         scales: &[Complex<T>],
         numerator: &FamilyNumerator<T>,
         data: &LaneData<T, L>,
+        shared: bool,
         failures: &mut [Vec<String>],
     ) -> FamilyLanes<T> {
         lanes_with(
@@ -1839,6 +1961,7 @@ pub mod v2 {
             scales,
             numerator,
             data,
+            shared,
             failures,
             |failures, point| !failures[point].is_empty(),
             |failures, point, failure| failures[point].push(failure),
@@ -1852,10 +1975,13 @@ pub mod v2 {
     /// The lanes are emitted lane by lane (then loop orders, then stored
     /// columns), the accumulators read in their own order: one pass over
     /// each stored block finds the lanes it is non-zero on, a second
-    /// transposes it into those lanes' coefficient slabs. Every output
-    /// vector is sized exactly before it is filled, and a lane's kinematics
-    /// (`4N` shifts, `N²` invariants) and the family's masses are cast once
-    /// and copied into each of its lanes.
+    /// transposes it into those lanes' coefficient slabs, each slab value
+    /// written exactly once (no zero fill: every block has exactly the
+    /// family's monomials). Every output vector is sized exactly before it
+    /// is filled, and a lane's kinematics (`4N` shifts, `N²` invariants) and
+    /// the family's masses are cast once: with `shared` stored once per
+    /// lane with lanes as one kinematic row (`FamilyLanes::kinematics`),
+    /// else copied into each of its lanes.
     #[allow(clippy::too_many_arguments)]
     fn lanes_with<T: Carrier, S: ?Sized, const L: usize>(
         plan: &LoopProgramV4,
@@ -1863,6 +1989,7 @@ pub mod v2 {
         scales: &[Complex<T>],
         numerator: &FamilyNumerator<T>,
         data: &LaneData<T, L>,
+        shared: bool,
         state: &mut S,
         failed: impl Fn(&S, usize) -> bool,
         mut fail: impl FnMut(&mut S, usize, String),
@@ -1882,6 +2009,7 @@ pub mod v2 {
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         // The lanes that take part, with the failures recorded in lane
         // order (a non-finite numerator fails its point here).
@@ -1973,12 +2101,21 @@ pub mod v2 {
             };
         let mut emitted = vec![u32::MAX; if pairing.is_empty() { 0 } else { entries.len() }];
         let monomials = ninjars::fast::tensor_layout::ncoeff(family.rank);
+        // One kinematic row per lane with lanes (shared), else per lane.
+        let rows = if shared {
+            counts.iter().filter(|&&c| c > 0).count()
+        } else {
+            total
+        };
         lanes.points.reserve_exact(total);
         lanes.keys.reserve_exact(total);
-        lanes.shifts.reserve_exact(total * 4 * n);
-        lanes.masses.reserve_exact(total * n);
-        lanes.scales.reserve_exact(total);
-        lanes.s_matrix.reserve_exact(total * n * n);
+        if shared {
+            lanes.kinematics.reserve_exact(total);
+        }
+        lanes.shifts.reserve_exact(rows * 4 * n);
+        lanes.masses.reserve_exact(rows * n);
+        lanes.scales.reserve_exact(rows);
+        lanes.s_matrix.reserve_exact(rows * n * n);
         // The kinematics, cast once: the family's masses, and per lane with
         // lanes its shifts and invariants.
         let real = |x: &T| Complex::new(x.clone(), data.zero.clone());
@@ -2013,6 +2150,13 @@ pub mod v2 {
             lane_squares.clear();
             lane_squares.extend(squares.iter().map(|square| real(&square[lane])));
             emitted.fill(u32::MAX);
+            let row = u32::try_from(lanes.scales.len()).expect("kinematic rows exceed u32");
+            if shared {
+                lanes.shifts.extend_from_slice(&lane_shifts);
+                lanes.masses.extend_from_slice(&family_masses);
+                lanes.scales.push(scales[lane].clone());
+                lanes.s_matrix.extend_from_slice(&lane_squares);
+            }
             for (e, &(_, order, _, column, nonzero)) in entries.iter().enumerate() {
                 if !nonzero[lane] {
                     continue;
@@ -2026,10 +2170,14 @@ pub mod v2 {
                     order,
                     column,
                 });
-                lanes.shifts.extend_from_slice(&lane_shifts);
-                lanes.masses.extend_from_slice(&family_masses);
-                lanes.scales.push(scales[lane].clone());
-                lanes.s_matrix.extend_from_slice(&lane_squares);
+                if shared {
+                    lanes.kinematics.push(row);
+                } else {
+                    lanes.shifts.extend_from_slice(&lane_shifts);
+                    lanes.masses.extend_from_slice(&family_masses);
+                    lanes.scales.push(scales[lane].clone());
+                    lanes.s_matrix.extend_from_slice(&lane_squares);
+                }
             }
             for (e, pair) in pairing.iter().enumerate() {
                 if let Some((r, phase)) = *pair
@@ -2045,27 +2193,40 @@ pub mod v2 {
             }
         }
         // The coefficients: each block read once, in its own order, into the
-        // slabs of the lanes it is non-zero on.
-        let zero = Complex::new(data.zero.clone(), data.zero.clone());
-        lanes.coefficients = vec![zero; total * monomials];
-        for &(k, _, slot, _, nonzero) in &entries {
-            let block = numerator.block::<L>(k, slot);
-            let out = &mut lanes.coefficients;
-            for (a, z) in block.chunks_exact(v).enumerate() {
+        // slabs of the lanes it is non-zero on. Lane `l`'s slab is
+        // `[next[l], next[l] + counts[l] * monomials)` (disjoint, covering
+        // `0..total * monomials` in lane order), and each of its `counts[l]`
+        // entries writes the next `monomials` values of it: every value is
+        // written exactly once.
+        let mut coefficients: Vec<Complex<T>> = Vec::with_capacity(total * monomials);
+        {
+            let out = &mut coefficients.spare_capacity_mut()[..total * monomials];
+            for &(k, _, slot, _, nonzero) in &entries {
+                let block = numerator.block::<L>(k, slot);
+                assert_eq!(
+                    block.len(),
+                    monomials * v,
+                    "a stored block has the family's monomials"
+                );
+                for (a, z) in block.chunks_exact(v).enumerate() {
+                    for l in 0..L {
+                        if nonzero[l] {
+                            out[next[l] + a].write(Complex::new(z[l].clone(), z[L + l].clone()));
+                        }
+                    }
+                }
                 for l in 0..L {
                     if nonzero[l] {
-                        let target = &mut out[next[l] + a];
-                        target.re.clone_from(&z[l]);
-                        target.im.clone_from(&z[L + l]);
+                        next[l] += monomials;
                     }
                 }
             }
-            for l in 0..L {
-                if nonzero[l] {
-                    next[l] += monomials;
-                }
-            }
         }
+        // SAFETY: the `total * monomials` values were each written above
+        // (see the slab layout); a panic before this point leaks the written
+        // values, never exposes an unwritten one.
+        unsafe { coefficients.set_len(total * monomials) };
+        lanes.coefficients = coefficients;
         lanes
     }
 
@@ -2106,6 +2267,7 @@ pub mod v2 {
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         // One pass over the accumulators gives every lane's finiteness; the
         // stored columns (a dressed-row family's support, lit-dress lever D)
@@ -2179,18 +2341,23 @@ pub mod v2 {
     /// failures at entry, and are merged in numerator order: a point a
     /// numerator fails loses the later numerators' lanes and failures, as
     /// in turn, so the groups and failures do not depend on the count.
+    /// `shared`: the lanes read shared kinematic rows
+    /// ([`V2Backend::shared_kinematics`]).
     fn scatter_lanes<T: Carrier, const L: usize>(
         plan: &LoopProgramV4,
         masses: &[Complex<T>],
         scales: &[Complex<T>],
         numerators: &[FamilyNumerator<T>],
         data: &LaneData<T, L>,
+        shared: bool,
         failures: &mut [Vec<String>],
     ) -> Vec<FamilyLanes<T>> {
         if numerators.len() < 2 || rayon::current_num_threads() < 2 {
             return numerators
                 .iter()
-                .map(|numerator| lanes_of(plan, masses, scales, numerator, data, failures))
+                .map(|numerator| {
+                    lanes_of(plan, masses, scales, numerator, data, shared, failures)
+                })
                 .filter(|group| !group.keys.is_empty())
                 .collect();
         }
@@ -2207,6 +2374,7 @@ pub mod v2 {
                     scales,
                     numerator,
                     data,
+                    shared,
                     &mut new,
                     |_, point| !entry[point].is_empty(),
                     |new: &mut Vec<(usize, String)>, point, failure| new.push((point, failure)),
@@ -2510,6 +2678,7 @@ pub mod v2 {
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
             partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         for lane in 0..lanes {
             let point = group.points[lane];
@@ -2523,16 +2692,10 @@ pub mod v2 {
                     order: 0,
                     column: alpha,
                 });
-                units
-                    .shifts
-                    .extend_from_slice(&group.shifts[lane * 4 * n..(lane + 1) * 4 * n]);
-                units
-                    .masses
-                    .extend_from_slice(&group.masses[lane * n..(lane + 1) * n]);
-                units.scales.push(group.scales[lane].clone());
-                units
-                    .s_matrix
-                    .extend_from_slice(&group.s_matrix[lane * n * n..(lane + 1) * n * n]);
+                units.shifts.extend_from_slice(group.lane_shifts(lane));
+                units.masses.extend_from_slice(group.lane_masses(lane));
+                units.scales.push(group.lane_scale(lane).clone());
+                units.s_matrix.extend_from_slice(group.lane_s_matrix(lane));
                 units.coefficients.extend(
                     (0..monomials).map(|m| if m == alpha { one.clone() } else { nil.clone() }),
                 );
@@ -2577,6 +2740,7 @@ pub mod v2 {
                 self.scales,
                 numerators,
                 self.data,
+                self.backend.shared_kinematics(),
                 &mut self.sink.failures,
             );
             report.time("scatter", start);
@@ -4283,18 +4447,14 @@ pub mod v2 {
                     .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
                     .collect::<Vec<_>>()
             };
+            // Either kinematic layout, read per lane.
+            let (shifts, masses, scales, s_matrix) = group.per_lane_kinematics();
             (
                 group.points.clone(),
                 group.keys.clone(),
-                [
-                    &group.shifts,
-                    &group.masses,
-                    &group.scales,
-                    &group.s_matrix,
-                    &group.coefficients,
-                ]
-                .map(|v| bits(v))
-                .to_vec(),
+                [&shifts, &masses, &scales, &s_matrix, &group.coefficients[..]]
+                    .map(|v| bits(v))
+                    .to_vec(),
             )
         }
 
@@ -4374,7 +4534,8 @@ pub mod v2 {
                 .map(|l| Complex::new(1.5 + l as f64, 0.0))
                 .collect();
             let masses = vec![Complex::new(0.75, -0.25)];
-            let run = |reference: bool| {
+            // None: the reference; else `lanes_with` with `shared`.
+            let run = |mode: Option<bool>| {
                 let mut failures: Vec<Vec<String>> = vec![Vec::new(); points];
                 // Point 1 failed before the scatter.
                 if points > 1 {
@@ -4382,20 +4543,46 @@ pub mod v2 {
                 }
                 let failed = |f: &Vec<Vec<String>>, point: usize| !f[point].is_empty();
                 let fail = |f: &mut Vec<Vec<String>>, point: usize, why: String| f[point].push(why);
-                let group = if reference {
-                    lanes_with_reference(
+                let group = match mode {
+                    None => lanes_with_reference(
                         &plan, &masses, &scales, &numerator, &data, &mut failures, failed, fail,
-                    )
-                } else {
-                    lanes_with(
-                        &plan, &masses, &scales, &numerator, &data, &mut failures, failed, fail,
-                    )
+                    ),
+                    Some(shared) => lanes_with(
+                        &plan,
+                        &masses,
+                        &scales,
+                        &numerator,
+                        &data,
+                        shared,
+                        &mut failures,
+                        failed,
+                        fail,
+                    ),
                 };
+                (group, failures)
+            };
+            let bits = |(group, failures): (FamilyLanes<f64>, Vec<Vec<String>>)| {
                 (group_bits(&group), failures)
             };
-            let (new, reference) = (run(false), run(true));
+            let (new, reference) = (bits(run(Some(false))), bits(run(None)));
             assert!(!new.0.1.is_empty() || chunk.len() <= 1 && points > 1);
             assert_eq!(new, reference, "L = {L}, {points} points");
+            // The shared layout: one kinematic row per point with lanes,
+            // read per lane bit for bit as the per-lane one.
+            let (mut shared, failures) = run(Some(true));
+            let mut rows = shared.points.clone();
+            rows.dedup();
+            assert_eq!(shared.scales.len(), rows.len());
+            assert!(shared.shares_kinematics() || shared.keys.is_empty());
+            assert_eq!((group_bits(&shared), failures), reference, "shared, L = {L}");
+            // Dropping a point keeps the other rows and renumbers them.
+            if let Some(&dropped) = rows.first() {
+                let (mut plain, _) = run(Some(false));
+                plain.retain_points(|point| point != dropped);
+                shared.retain_points(|point| point != dropped);
+                assert_eq!(shared.scales.len(), rows.len() - 1);
+                assert_eq!(group_bits(&shared), group_bits(&plain), "retained, L = {L}");
+            }
         }
 
         #[test]
@@ -4791,6 +4978,7 @@ pub mod v2 {
                 s_matrix: (0..4).map(|k| c(30.0 + k as f64)).collect(),
                 coefficients: (0..8).map(|k| c(40.0 + k as f64)).collect(),
                 partners: Vec::new(),
+                kinematics: Vec::new(),
             };
             lanes.retain_points(|point| point != 1);
             assert_eq!(lanes.points, [0, 2]);
@@ -4842,6 +5030,7 @@ pub mod v2 {
                     pair(2, 3, PartnerPhase::NegOne),
                     pair(5, 4, PartnerPhase::NegI),
                 ],
+                kinematics: Vec::new(),
             };
             lanes.retain_points(|point| point != 1);
             assert_eq!(lanes.points, [0, 0, 2, 2]);
@@ -5578,6 +5767,7 @@ pub mod v2 {
                         s_matrix: s_matrix.clone(),
                         coefficients: Vec::new(),
                         partners: Vec::new(),
+                        kinematics: Vec::new(),
                     };
                     let zero = LaneRefinement {
                         carrier,
