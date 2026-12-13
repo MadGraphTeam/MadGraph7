@@ -861,6 +861,7 @@ impl V2Values {
 #[pymethods]
 impl V2Values {
     fn __len__(&self) -> usize {
+        let _unlock = pyamplicol::unlock();
         self.count()
     }
 
@@ -869,6 +870,7 @@ impl V2Values {
         py: Python<'py>,
         index: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
         if let Ok(slice) = index.cast::<PySlice>() {
             return sequence_slice(py, slice, self.count(), |i| self.item(py, i));
         }
@@ -876,6 +878,7 @@ impl V2Values {
     }
 
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)?.as_any().try_iter()
     }
 
@@ -885,6 +888,7 @@ impl V2Values {
         other: &Bound<'py, PyAny>,
         op: CompareOp,
     ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
         let equal = match op {
             CompareOp::Eq | CompareOp::Ne => {
                 if let Ok(other) = other.cast::<V2Values>() {
@@ -904,11 +908,13 @@ impl V2Values {
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
         Ok(self.list(py)?.repr()?.to_string())
     }
 
     /// Copies and pickles are the plain list of the items.
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
         let list = self.list(py)?;
         (py.get_type::<PyList>(), (list,))
             .into_pyobject(py)
@@ -920,10 +926,12 @@ impl V2Values {
         py: Python<'py>,
         _memo: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)
     }
 
     fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)
     }
 }
@@ -1001,6 +1009,7 @@ impl V2Lanes {
 #[pymethods]
 impl V2Lanes {
     fn __len__(&self) -> usize {
+        let _unlock = pyamplicol::unlock();
         self.keys.len()
     }
 
@@ -1009,6 +1018,7 @@ impl V2Lanes {
         py: Python<'py>,
         index: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
         if let Ok(slice) = index.cast::<PySlice>() {
             return sequence_slice(py, slice, self.keys.len(), |i| self.lane(py, i));
         }
@@ -1016,6 +1026,7 @@ impl V2Lanes {
     }
 
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)?.as_any().try_iter()
     }
 
@@ -1025,6 +1036,7 @@ impl V2Lanes {
         other: &Bound<'py, PyAny>,
         op: CompareOp,
     ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
         let equal = match op {
             CompareOp::Eq | CompareOp::Ne => {
                 if let Ok(other) = other.cast::<V2Lanes>() {
@@ -1042,11 +1054,13 @@ impl V2Lanes {
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
         Ok(self.list(py)?.repr()?.to_string())
     }
 
     /// Copies and pickles are the plain list of the lane tuples.
     fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
         let list = self.list(py)?;
         (py.get_type::<PyList>(), (list,))
             .into_pyobject(py)
@@ -1059,10 +1073,12 @@ impl V2Lanes {
         py: Python<'py>,
         _memo: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)
     }
 
     fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
         self.list(py)
     }
 }
