@@ -14,12 +14,12 @@ This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
 of the documentation that names versions.
 
-The published release is 1.0.4. This documentation describes the `main`
-branch, which differs from 1.0.4 as listed under [After 1.0.4](#after-104).
+The published release is 1.0.4. Version 1.0.5 is the version of the `main`
+branch, which this documentation describes; it is not published.
 
 | Version | On PyPI |
 |---|---|
-| [After 1.0.4](#after-104) | not published (the `main` branch) |
+| [1.0.5](#105) | not published (the `main` branch) |
 | **[1.0.4](#104)** | **2 December 2026: the current release** |
 | [1.0.3](#103-release) | 30 November 2026 |
 | [1.0.2](#102-release) | never published; contained in 1.0.3 |
@@ -39,15 +39,63 @@ upgrade.
 1. TOC
 {:toc}
 
-## After 1.0.4
+## 1.0.5
 
-The `main` branch differs from 1.0.4 in seven points and is not published:
-`pip install pyamplicol` installs 1.0.4.
+Version 1.0.5 is the version of the `main` branch and is not yet published:
+`pip install pyamplicol` installs 1.0.4. Its platforms and format versions
+are those of 1.0.4; of its dependencies, only the NinjaRS revision changes
+([Platforms, dependencies and validation](#platforms-dependencies-and-validation)).
 
-- **The run-card template.** The card written by `pyamplicol config template`
-  no longer states `accuracy = "lc"`; the line is there, commented out. A
-  one-loop card made from the template is full color, the one-loop default; a
-  tree card made from it is leading color, as before.
+### Upgrading to 1.0.5
+
+Generate every artifact again. A 1.0.5 installation refuses a process
+artifact written by 1.0.4, and 1.0.4 one written by 1.0.5, with a message that
+says so. Regenerated, an artifact gives the values of 1.0.4 to rounding,
+except on the models and restriction cards listed under the values that
+change below.
+Prepared models (`.pyamplicol-model`), those shipped for `built-in-sm` and
+`built-in-sm-heft` included, keep working; cached compiled models and
+one-loop preparations are rebuilt when needed.
+{: .important }
+
+### What is new
+
+**Faster one-loop evaluation, with less memory.** One-loop and loop-induced
+matrix elements evaluate faster on every process and with both reduction
+backends; no setting changes. The stability checks and rescues work as
+before, and the values still do not depend on the number of threads.
+
+- **Helicity pairs related by parity.** Where pyAmpliCol proves, in exact
+  rational arithmetic on the artifact's evaluators, that the helicity
+  configurations of a process come in pairs that parity maps onto each other,
+  it evaluates one member of each pair and obtains the other from it: for the
+  Born, the counterterms and the loop dressing of virtual corrections, and
+  for the loop amplitudes of loop-induced processes. A process for which the
+  proof fails, such as one with chiral electroweak couplings
+  (`g g > z z g g`), is evaluated in full, as before; the proof of one part
+  (the counterterms of a massive QCD process, for example) does not hold back
+  the others.
+- **A leaner loop engine.** The tree and counterterm states of an artifact
+  are compacted when it is loaded, rows that cannot contribute are pruned,
+  loop closures and contractions run in wide vector instructions (AVX2 and
+  AVX-512 where the processor has them), and evaluations of the same
+  kinematics share their work. The Python overhead per point is smaller,
+  which matters most for processes that take about a millisecond per point,
+  such as `d d~ > d d~`.
+- **Less memory for loop-induced processes.** Their evaluation is cut into
+  chunks by a budget of 1 GiB for the loop numerators: on `g g > z z g g` the
+  peak memory of an evaluation is about four times lower, and the evaluation
+  is faster.
+- **TIRust.** With one evaluation thread, the TIRust backend keeps its
+  tensor store on by default, bounded to 512 MiB; with more threads it stays
+  off, as before.
+- **NinjaRS** is taken at revision `d58aa96f`: vectorized polynomial sweeps,
+  and grouped evaluation of consecutive points with the same kinematics.
+  Its values, statuses and rescues are bitwise those of the previous
+  revision.
+
+### Values that change
+
 - **The $$g g G^+ G^-$$ coupling of loop_sm.** The shipped `loop_sm` has the
   seven $$R_2$$ couplings `R2_GGGpGm_*` divided by 4: MG5_aMC 3.7.0's file
   makes them four times too large
@@ -102,14 +150,6 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   `b d~ > t t~`; `d~ b > t t~`, refused before with an internal error, is
   served. Every other restriction card
   gives the values it gave before.
-- **A typed refusal for a vertex without its partner.** A model whose
-  counterterm vertex lacks its Hermitian partner, where the loop engine
-  needs to read the vertex through that partner, is refused with the key
-  `conjugate-vertex`, which names the vertex, instead of an untyped internal
-  error, by `generate` and by `check` alike. The key also covers the other
-  cases where such a vertex cannot be read through its partner
-  ([Refusals and errors](../reference/refusals-and-errors.md)), and `check`
-  now raises every listed internal refusal with its key, as `generate` does.
 - **Yukawa masses on three restriction cards of loop_qcd_qed_sm and
   loop_qcd_qed_sm_Gmu.** The `ckm` cards of both models and the `no_widths`
   card of `loop_qcd_qed_sm` now set the top and bottom Yukawa masses to the
@@ -123,6 +163,23 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
   Values change on these three cards wherever a top or bottom Yukawa
   coupling enters.
+
+### Behavior that changes
+
+- **The run-card template.** The card written by `pyamplicol config template`
+  no longer states `accuracy = "lc"`; the line is there, commented out. A
+  one-loop card made from the template is full color, the one-loop default; a
+  tree card made from it is leading color, as before.
+- **A typed refusal for a vertex without its partner.** A model whose
+  counterterm vertex lacks its Hermitian partner, where the loop engine
+  needs to read the vertex through that partner, is refused with the key
+  `conjugate-vertex`, which names the vertex, instead of an untyped internal
+  error, by `generate` and by `check` alike. The key also covers the other
+  cases where such a vertex cannot be read through its partner
+  ([Refusals and errors](../reference/refusals-and-errors.md)), and `check`
+  now raises every listed internal refusal with its key, as `generate` does.
+
+### Known limits
 
 Two limits of the shipped electroweak models are now documented
 ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)). They
