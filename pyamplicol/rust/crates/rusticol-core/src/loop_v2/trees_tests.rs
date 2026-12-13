@@ -1305,7 +1305,7 @@ fn closure_small_live_row_counts_with_multi_point_batch_do_not_panic() {
     }
 }
 
-/// Regression tests for Astra Round 5 Finding #9:
+/// Regression tests for binary64 floating-point sensitivity:
 /// - `CompiledKernel::build` must preserve distinct constant summation order
 ///   (`[2^54, -2^54, 1] -> 1.0`, not `(2^54 + 1) - 2^54 = 0.0`).
 /// - Born metric diagonal squaring must multiply by `d` before squaring

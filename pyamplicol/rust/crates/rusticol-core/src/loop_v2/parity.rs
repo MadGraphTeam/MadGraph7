@@ -8008,7 +8008,7 @@ mod tests {
 
     #[test]
     fn symbolic_content_rejects_momentum_polynomial_and_entry_masking_counterexamples() {
-        // Counterexample 1 (Astra R3 #2): X = i + (P_0^2 - 1)(P_0^2 - 2) on
+        // Counterexample 1: X = i + (P_0^2 - 1)(P_0^2 - 2) on
         // identical flipped rows -> mixes imaginary constant `i` with real
         // momentum polynomial -> MUST fail exact symbolic conjugation!
         let plan_poly_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
@@ -8050,7 +8050,7 @@ mod tests {
             &[Some(GaussUnit::NegOne), Some(GaussUnit::NegOne)]
         );
 
-        // Counterexample 2 (Astra R3 #5): diag(1e12 i, 1, 0, 0) on identical
+        // Counterexample 2: diag(1e12 i, 1, 0, 0) on identical
         // flipped rows -> entry (0, 0) has phase -1, entry (1, 1) has phase +1
         // -> MUST fail exact symbolic entry-by-entry check!
         let plan_mat_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
