@@ -44,7 +44,10 @@
 //!    `Pow(i64)`, `Assign` only; branching/transcendental instructions rejected)
 //!    and proven symbolically in exact rational-function algebra `Q[i](L, R, p)`
 //!    step-by-step across both `TreeProgram::interactions` and
-//!    `CountertermTrees::interactions`.
+//!    `CountertermTrees::interactions`. The decoding needs pyAmpliCol's
+//!    Symbolica library key (`pyamplicol::is_active`): without it this
+//!    stage refuses, so an unlicensed binary64 process never takes the
+//!    user's restricted Symbolica permit.
 //! 4. **Born & counterterm root closures (`certify_closures_and_blocks`):**
 //!    every `TreeProgram::block_rows`, `TreeProgram::terms`, and
 //!    `Counterterms::terms` polynomial is verified symbolically in exact
@@ -2496,6 +2499,14 @@ fn same_phase_pairs(pairs: &[(&ExactFrac, &ExactFrac)]) -> bool {
 
 impl ExactKernelCode {
     fn decode(saved: &[u8]) -> Option<Self> {
+        // Decoding a saved evaluator reaches Symbolica state, which binary64
+        // evaluation of stored SymJIT applications otherwise never touches.
+        // Only pyAmpliCol's library key keeps that off the user's single
+        // restricted permit, so without the key the kernels stay uncertified
+        // and the process evaluates every helicity, as without halving.
+        if !pyamplicol::is_active() {
+            return None;
+        }
         let evaluator = decode_exact_evaluator_state(saved).ok()?;
         let exported = evaluator.export_instructions();
         let mut constants: Vec<[Rational; 2]> = exported
