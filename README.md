@@ -8,18 +8,17 @@ include vectorization and GPU support for matrix element evaluation and phase-sp
 sampling, machine-learning-accelerated phase-space integration and sampling through
 MadNIS, and more accurate handling of spin correlations in MadSpin.
 
-## Beta release
+## Scope
 
-This is a **beta release**, meant for testing and feedback, **not for production**.
-The MadGraph7 workflow currently covers leading-order event generation. The LO
+The MadGraph7 workflow covers leading-order event generation. The LO
 workflow from MG5_aMC@NLO is still reachable through the `output madevent` mode.
 The NLO workflow is also available (with only minor updates).
 The AmpliCol backend is available for the MG7 output: `generate p p > j j j [amplicol]`
 takes the matrix elements from AmpliCol instead of Feynman diagrams (see below for its
 installation).
 
-If you need a stable release, use
-[MadGraph5_aMC@NLO](https://github.com/mg5amcnlo/mg5amcnlo) (also on
+The previous major version,
+[MadGraph5_aMC@NLO](https://github.com/mg5amcnlo/mg5amcnlo), remains available (also on
 [Launchpad](http://launchpad.net/madgraph5)).
 
 ## Installation
