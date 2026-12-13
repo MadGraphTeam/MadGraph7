@@ -124,8 +124,10 @@ pub struct MasterStatistics {
     /// Rows requested by the reduction engine. NinjaRS's fast engine asks
     /// once per run of consecutive lanes of one call with bitwise identical
     /// kinematics, so the requests (and `hits`) depend on how the lanes are
-    /// cut into calls (the worker count of a parallel reduction); the rows
-    /// `evaluated` do not.
+    /// cut into calls (the worker count of a parallel reduction). With master
+    /// caching enabled, the rows `evaluated` do not depend on that slicing;
+    /// with caching disabled, every requested row is evaluated (`evaluated ==
+    /// requests`), so `evaluated` depends on the grouping as well.
     pub requests: [u64; 6],
     /// Rows served without a provider evaluation (cached, or repeated in one
     /// request batch).

@@ -246,8 +246,17 @@ pub(crate) struct Induced {
     /// The plan's helicity rows ([`Self::plan_rows`]), formed once.
     rows: Vec<Row>,
     /// The key layouts of [`Self::vectors_point`] per (kept rows, width,
-    /// counterterm kets given), formed once each.
-    layouts: std::sync::Mutex<HashMap<LayoutKey, Arc<Layout>>>,
+    /// counterterm kets given), bounded to [`MAX_CACHED_LAYOUTS`] entries so
+    /// varying helicity masks cannot grow memory without bound.
+    layouts: std::sync::Mutex<LayoutCache>,
+}
+
+const MAX_CACHED_LAYOUTS: usize = 64;
+
+#[derive(Default)]
+struct LayoutCache {
+    map: HashMap<LayoutKey, Arc<Layout>>,
+    order: std::collections::VecDeque<LayoutKey>,
 }
 
 /// What a point's amplitude vectors' keys depend on: the kept rows, the
@@ -335,7 +344,7 @@ impl Induced {
             slots,
             pairs,
             rows: plan_rows,
-            layouts: std::sync::Mutex::new(HashMap::new()),
+            layouts: std::sync::Mutex::new(LayoutCache::default()),
         })
     }
 
@@ -459,7 +468,7 @@ impl Induced {
             .layouts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(found) = layouts.get(&key) {
+        if let Some(found) = layouts.map.get(&key) {
             return found.clone();
         }
         let keeps = |r: usize| kept.is_none_or(|kept| kept[r]);
@@ -503,7 +512,13 @@ impl Induced {
             kets: ket_vectors,
             entries,
         });
-        layouts.insert(key, layout.clone());
+        if layouts.map.len() >= MAX_CACHED_LAYOUTS
+            && let Some(evicted) = layouts.order.pop_front()
+        {
+            layouts.map.remove(&evicted);
+        }
+        layouts.order.push_back(key.clone());
+        layouts.map.insert(key, layout.clone());
         layout
     }
 
@@ -911,5 +926,15 @@ mod tests {
         );
         let bits = |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
         assert_eq!(bits(&squared), bits(&python));
+
+        // Layout cache stays bounded at `MAX_CACHED_LAYOUTS` even across many distinct masks.
+        for mask in 0..(MAX_CACHED_LAYOUTS * 2) {
+            let kept = vec![(mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0];
+            let width = 1 + (mask >> 3);
+            let _ = induced.layout(Some(&kept), width, (mask & 1) != 0);
+        }
+        let cache = induced.layouts.lock().unwrap();
+        assert!(cache.map.len() <= MAX_CACHED_LAYOUTS);
+        assert_eq!(cache.map.len(), cache.order.len());
     }
 }

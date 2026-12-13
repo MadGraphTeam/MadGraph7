@@ -715,12 +715,14 @@ impl LaneValues {
     }
 
     /// Python's `==` of the formed values (binary64 by `==`: a NaN never
-    /// equals itself, -0.0 equals 0.0).
+    /// equals itself, -0.0 equals 0.0; empty float and text stores both form
+    /// `[]` and therefore compare equal).
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Float(a), Self::Float(b)) => a == b,
             (Self::Text(a), Self::Text(b)) => a == b,
-            _ => false,
+            (Self::Float(a), Self::Text(b)) => a.is_empty() && b.is_empty(),
+            (Self::Text(a), Self::Float(b)) => a.is_empty() && b.is_empty(),
         }
     }
 }
@@ -728,10 +730,20 @@ impl LaneValues {
 /// A position of a native sequence (`V2Lanes`, `V2Values`): `index` as
 /// Python reads it (a negative one from the end), checked against `count`.
 fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
-    let position: isize = index.extract()?;
+    let position: isize = match index.extract::<isize>() {
+        Ok(position) => position,
+        Err(err) if err.is_instance_of::<pyo3::exceptions::PyOverflowError>(index.py()) => {
+            return Err(pyo3::exceptions::PyIndexError::new_err(
+                "sequence index out of range",
+            ));
+        }
+        Err(err) => return Err(err),
+    };
     let count = count as isize;
     let found = if position < 0 {
-        position + count
+        position.checked_add(count).ok_or_else(|| {
+            pyo3::exceptions::PyIndexError::new_err("sequence index out of range")
+        })?
     } else {
         position
     };
@@ -864,7 +876,8 @@ impl V2Values {
             CompareOp::Eq | CompareOp::Ne => {
                 if let Ok(other) = other.cast::<V2Values>() {
                     let other = other.get();
-                    self.offsets == other.offsets && self.values.same(&other.values)
+                    (self.count() == 0 && other.count() == 0)
+                        || (self.offsets == other.offsets && self.values.same(&other.values))
                 } else {
                     self.list(py)?.as_any().eq(other)?
                 }
@@ -1373,6 +1386,69 @@ struct V2Executor {
     /// Whether the plan is TIR-only (a family beyond NinjaRS's rank <= N + 2,
     /// m-lit lit-eft): NinjaRS then checks the dressed families per call.
     tir_only: bool,
+    /// This executor's own TIRust options (`prepare_reduction`), enforced
+    /// whenever checking out the shared TIRust backend so derived executors
+    /// with different thread counts or explicit store/target settings never
+    /// inherit another executor's TIRust policy.
+    #[cfg(feature = "tir")]
+    tir_options: Option<rusticol_loop_reduction::v2_tir::TirOptions>,
+}
+
+#[cfg(feature = "tir")]
+fn ensure_tir_backend(
+    slots: &mut [Option<V2Backends>; 2],
+    carrier: Carriers,
+    plan: &LoopProgramV4,
+    options: rusticol_loop_reduction::v2_tir::TirOptions,
+) -> PyResult<()> {
+    if matches!(carrier, Carriers::Exact | Carriers::Prime) {
+        return Err(error("the exact carrier dresses numerators only"));
+    }
+    let bits = carrier_bits(carrier)?;
+    let slot = &mut slots[Reduction::TiRust as usize];
+    let current = match slot {
+        Some(V2Backends::TiRust(backend)) => Some(*backend.options()),
+        _ => None,
+    };
+    let target_only = current.is_some_and(|current| {
+        current != options
+            && (rusticol_loop_reduction::v2_tir::TirOptions {
+                acceptance: options.acceptance,
+                unchecked: options.unchecked,
+                ..current
+            }) == options
+    });
+    if let (true, Some(backend)) = (target_only, slot.as_mut()) {
+        // Another target or unchecked setting: the acceptance and the mode
+        // only, the plans stay.
+        backend.set_target_acceptance(options.acceptance);
+        backend.set_unchecked(options.unchecked);
+    } else if current != Some(options) {
+        *slot = Some(
+            V2Backends::tirust_with(runtime::plan_histogram(plan), bits, options)
+                .map_err(error)?,
+        );
+    }
+    Ok(())
+}
+
+impl V2Executor {
+    /// This executor's effective TIRust options for a call with `unchecked`:
+    /// its own `prepare_reduction` options if configured, otherwise the
+    /// default target options (store off).
+    #[cfg(feature = "tir")]
+    fn effective_tir_options(
+        &self,
+        unchecked: bool,
+    ) -> rusticol_loop_reduction::v2_tir::TirOptions {
+        let mut options = self.tir_options.unwrap_or_else(|| {
+            rusticol_loop_reduction::v2_tir::TirOptions::for_target(
+                rusticol_loop_reduction::reduction_policy::DEFAULT_TARGET,
+            )
+        });
+        options.unchecked = unchecked;
+        options
+    }
 }
 
 /// The reduction backends of one carrier and binary64 engine, NinjaRS's
@@ -2289,6 +2365,8 @@ impl V2Executor {
             backends: SharedBackends::default(),
             trees,
             tir_only,
+            #[cfg(feature = "tir")]
+            tir_options: None,
         })
     }
 
@@ -2371,6 +2449,8 @@ impl V2Executor {
             backends,
             trees,
             tir_only: self.tir_only,
+            #[cfg(feature = "tir")]
+            tir_options: None,
         })
     }
 
@@ -2468,35 +2548,13 @@ impl V2Executor {
                 Some(_) => options,
                 None => options.serial_store(self.executor.threads()),
             };
-            let bits = self.bits()?;
-            let slot = &mut taken.slots[reduction as usize];
-            let current = match slot {
-                Some(V2Backends::TiRust(backend)) => Some(*backend.options()),
-                _ => None,
-            };
-            let target_only = current.is_some_and(|current| {
-                current != options
-                    && (rusticol_loop_reduction::v2_tir::TirOptions {
-                        acceptance: options.acceptance,
-                        unchecked: options.unchecked,
-                        ..current
-                    }) == options
-            });
-            if let (true, Some(backend)) = (target_only, slot.as_mut()) {
-                // Another target or unchecked setting: the acceptance and
-                // the mode only, the plans stay.
-                backend.set_target_acceptance(options.acceptance);
-                backend.set_unchecked(options.unchecked);
-            } else if current != Some(options) {
-                *slot = Some(
-                    V2Backends::tirust_with(
-                        runtime::plan_histogram(self.executor.plan()),
-                        bits,
-                        options,
-                    )
-                    .map_err(error)?,
-                );
-            }
+            ensure_tir_backend(
+                &mut taken.slots,
+                self.carrier,
+                self.executor.plan(),
+                options,
+            )?;
+            self.tir_options = Some(options);
         }
         #[cfg(not(feature = "tir"))]
         let _ = (
@@ -2584,6 +2642,15 @@ impl V2Executor {
             .into_iter()
             .collect();
         let mut taken = self.backends.take();
+        #[cfg(feature = "tir")]
+        if reduction == Reduction::TiRust {
+            ensure_tir_backend(
+                &mut taken.slots,
+                self.carrier,
+                self.executor.plan(),
+                self.effective_tir_options(unchecked),
+            )?;
+        }
         let backend = backend_of(
             &mut taken.slots,
             self.carrier,
@@ -3134,6 +3201,15 @@ impl V2Executor {
         .then(pyamplicol::unlock)
         .flatten();
         let mut taken = self.backends.take();
+        #[cfg(feature = "tir")]
+        if reduction == Reduction::TiRust {
+            ensure_tir_backend(
+                &mut taken.slots,
+                carrier,
+                self.executor.plan(),
+                self.effective_tir_options(unchecked),
+            )?;
+        }
         let backend = backend_of(
             &mut taken.slots,
             carrier,
