@@ -3,7 +3,7 @@ schema_version = 1
 
 [project]
 distribution = "pyamplicol"
-version = "1.0.4"
+version = "1.0.5"
 python_requires = ">=3.11"
 wheel_abi = "cp311-abi3"
 license = "0BSD"
