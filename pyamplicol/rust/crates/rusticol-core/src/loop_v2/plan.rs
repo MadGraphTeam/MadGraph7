@@ -1047,16 +1047,10 @@ impl std::fmt::Debug for DependentsCache {
 /// family whose keys weight two columns in one exact ratio (u u~ > d d~ h:
 /// one key whose colour vector has two entries) has them too.
 ///
-/// Rank r (exact column-space compression): a column whose key vector is a
-/// linear combination `Σ_p α_p` of earlier independent ones (the pivots,
-/// exact Gaussian elimination over Q[i] in column order with bounded
-/// coefficients, [`LoopProgramV4::dependents_of`]) is formed as `Σ_p α_p`
-/// times their integrals, when every pivot's column of its Born row is
-/// stored; a rank-1 dependent of such a column is formed from the same
-/// pivots (`c α_p`). Such a column has one entry per pivot: its formed
-/// value is the sum of its entries' (`c` times their pivot's), its term
-/// scale and rescue uncertainty the sum of `|c|` times theirs
-/// (conservative). Empty for seeded plans and for a family without such
+/// Only exact rank-1 proportional duplicates are eliminated here; multi-pivot
+/// linear combinations are left directly reduced so ill-conditioned column
+/// combinations cannot suffer silent cancellation or overflow in floating-point
+/// reconstruction. Empty for seeded plans and for a family without such
 /// columns (every stored column reduced, as before).
 #[derive(Clone, Debug, Default)]
 pub struct Dependents {
@@ -1066,8 +1060,7 @@ pub struct Dependents {
     /// (a dependency of every trace step holds for any subset of them).
     pub dependent: Vec<Vec<bool>>,
     /// Per accumulator `(representative, dependent, c)` sorted by
-    /// representative column (then dependent), `c` exact `[re, im]`; a
-    /// rank-r dependent has one entry per pivot (its representatives).
+    /// representative column (then dependent), `c` exact `[re, im]`.
     pub columns: Vec<Vec<(u32, u32, [Rational; 2])>>,
 }
 
@@ -1085,48 +1078,6 @@ impl Dependents {
         let end = list.partition_point(|&(rep, _, _)| (rep as usize) <= column);
         start..end
     }
-}
-
-/// The bound on the numerator and denominator bits of a rank-r dependent's
-/// exact coefficients ([`LoopProgramV4::dependents_of`]): beyond it the
-/// column is reduced.
-pub const COMBINATION_BITS: u64 = 256;
-
-/// `a b` over Q[i] (`[re, im]`).
-fn complex_mul(a: &[Rational; 2], b: &[Rational; 2]) -> [Rational; 2] {
-    [
-        &a[0] * &b[0] - &(&a[1] * &b[1]),
-        &a[0] * &b[1] + &(&a[1] * &b[0]),
-    ]
-}
-
-/// `a + b` over Q[i].
-fn complex_add(a: &[Rational; 2], b: &[Rational; 2]) -> [Rational; 2] {
-    [&a[0] + &b[0], &a[1] + &b[1]]
-}
-
-/// `a - b` over Q[i].
-fn complex_sub(a: &[Rational; 2], b: &[Rational; 2]) -> [Rational; 2] {
-    [&a[0] - &b[0], &a[1] - &b[1]]
-}
-
-/// `1 / a` over Q[i] (`a` non-zero).
-fn complex_inv(a: &[Rational; 2]) -> [Rational; 2] {
-    let norm = &a[0] * &a[0] + &(&a[1] * &a[1]);
-    [&a[0] / &norm, &(-a[1].clone()) / &norm]
-}
-
-fn complex_is_zero(a: &[Rational; 2]) -> bool {
-    a[0].is_zero() && a[1].is_zero()
-}
-
-/// The largest numerator or denominator bit count of `a`'s parts.
-fn complex_bits(a: &[Rational; 2]) -> u64 {
-    a.iter()
-        .flat_map(|x| [x.numerator_ref(), x.denominator_ref()])
-        .map(|n| n.significant_bits())
-        .max()
-        .unwrap_or(0)
 }
 
 /// What a family walk reads besides its steps (lit-dress: derived from the
@@ -1580,17 +1531,6 @@ impl LoopProgramV4 {
                     }
                 }
             }
-            // Rank r: the columns without a representative, eliminated over
-            // Q[i] in column order ([`Self::combinations`]).
-            let kept: Vec<usize> = groups
-                .values()
-                .flatten()
-                .copied()
-                .filter(|&w| representative[w].is_none())
-                .collect::<BTreeSet<usize>>()
-                .into_iter()
-                .collect();
-            let combination = self.combinations(&keys, &kept, &representative, width);
             let index = |v: usize| u32::try_from(v).expect("columns exceed u32");
             let stored = |column: usize| support.slots[column] != u32::MAX;
             let mut found = Vec::new();
@@ -1601,38 +1541,14 @@ impl LoopProgramV4 {
                 }
                 let column_of =
                     |w: usize| Some(of_weight[w]).filter(|&o| o != usize::MAX && stored(o));
-                // The columns of this row a combination of `w` reads (its
-                // pivots'), when each is stored here: else `w` is reduced in
-                // this row.
-                let formed = |w: usize| -> Option<Vec<(usize, &[Rational; 2])>> {
-                    combination[w]
-                        .as_ref()?
-                        .iter()
-                        .map(|(p, a)| column_of(*p).map(|o| (o, a)))
-                        .collect()
-                };
                 for &(o, w) in row {
                     if !stored(o) {
                         continue;
                     }
-                    if let Some((r, c)) = &representative[w] {
-                        let Some(rep) = column_of(*r) else {
-                            continue;
-                        };
-                        match formed(*r) {
-                            // The representative is a combination here: `c`
-                            // times it, from its pivots.
-                            Some(terms) => {
-                                for (pivot, a) in terms {
-                                    found.push((index(pivot), index(o), complex_mul(c, a)));
-                                }
-                            }
-                            None => found.push((index(rep), index(o), c.clone())),
-                        }
-                    } else if let Some(terms) = formed(w) {
-                        for (pivot, a) in terms {
-                            found.push((index(pivot), index(o), a.clone()));
-                        }
+                    if let Some((r, c)) = &representative[w]
+                        && let Some(rep) = column_of(*r)
+                    {
+                        found.push((index(rep), index(o), c.clone()));
                     }
                 }
             }
@@ -1653,114 +1569,6 @@ impl LoopProgramV4 {
             })
             .collect();
         Dependents { dependent, columns }
-    }
-
-    /// The rank-r dependents of one accumulator (exact column-space
-    /// compression): per weight column `w` of `kept` (the columns without a
-    /// rank-1 representative, ascending), `Some(α)` when its key vector
-    /// `v_w = (U[key][w])_key` is `Σ_p α_p v_p` over the pivots `p` before
-    /// it (the earlier kept columns independent of their predecessors),
-    /// from an exact Gaussian elimination over Q[i] in column order (the
-    /// pivots' vectors kept in reduced row echelon form). A combination is
-    /// taken only when every `α_p` (and `c α_p` for each rank-1 dependent
-    /// of `w`, formed from the same pivots) has numerator and denominator
-    /// within [`COMBINATION_BITS`]; else `w` is reduced (not a pivot: no
-    /// column reads it). Once an echelon entry exceeds four times that, the
-    /// rest of `kept` is reduced (the elimination stops). `None` for every
-    /// other column.
-    fn combinations(
-        &self,
-        keys: &[u32],
-        kept: &[usize],
-        representative: &[Option<(usize, [Rational; 2])>],
-        width: usize,
-    ) -> Vec<Option<Vec<(usize, [Rational; 2])>>> {
-        struct Echelon {
-            position: usize,
-            vector: Vec<[Rational; 2]>,
-            /// Per pivot (in `pivots` order) its coefficient in `vector`.
-            combination: Vec<[Rational; 2]>,
-        }
-        let zero = || [Rational::from(0), Rational::from(0)];
-        let mut out: Vec<Option<Vec<(usize, [Rational; 2])>>> = vec![None; width];
-        let mut pivots: Vec<usize> = Vec::new();
-        let mut basis: Vec<Echelon> = Vec::new();
-        for &w in kept {
-            let mut rest: Vec<[Rational; 2]> = keys
-                .iter()
-                .map(|&key| self.key_vectors[key as usize][w].clone())
-                .collect();
-            let mut alpha: Vec<[Rational; 2]> = vec![zero(); pivots.len()];
-            for b in &basis {
-                let f = rest[b.position].clone();
-                if complex_is_zero(&f) {
-                    continue;
-                }
-                for (x, y) in rest.iter_mut().zip(&b.vector) {
-                    *x = complex_sub(x, &complex_mul(&f, y));
-                }
-                for (a, y) in alpha.iter_mut().zip(&b.combination) {
-                    *a = complex_add(a, &complex_mul(&f, y));
-                }
-            }
-            match rest.iter().position(|x| !complex_is_zero(x)) {
-                None => {
-                    let within = |z: &[Rational; 2]| complex_bits(z) <= COMBINATION_BITS;
-                    let dependents_within = representative.iter().flatten().all(|(r, c)| {
-                        *r != w || alpha.iter().all(|a| within(&complex_mul(c, a)))
-                    });
-                    if alpha.iter().all(within) && dependents_within {
-                        out[w] = Some(
-                            pivots
-                                .iter()
-                                .zip(alpha)
-                                .filter(|(_, a)| !complex_is_zero(a))
-                                .map(|(&p, a)| (p, a))
-                                .collect(),
-                        );
-                    }
-                }
-                Some(position) => {
-                    let scale = complex_inv(&rest[position]);
-                    let vector: Vec<[Rational; 2]> =
-                        rest.iter().map(|x| complex_mul(x, &scale)).collect();
-                    let mut combination: Vec<[Rational; 2]> = alpha
-                        .iter()
-                        .map(|a| complex_sub(&zero(), &complex_mul(a, &scale)))
-                        .collect();
-                    combination.push(scale);
-                    for b in &mut basis {
-                        b.combination.push(zero());
-                        let g = b.vector[position].clone();
-                        if complex_is_zero(&g) {
-                            continue;
-                        }
-                        for (x, y) in b.vector.iter_mut().zip(&vector) {
-                            *x = complex_sub(x, &complex_mul(&g, y));
-                        }
-                        for (x, y) in b.combination.iter_mut().zip(&combination) {
-                            *x = complex_sub(x, &complex_mul(&g, y));
-                        }
-                    }
-                    pivots.push(w);
-                    basis.push(Echelon {
-                        position,
-                        vector,
-                        combination,
-                    });
-                    let bounded = basis.iter().all(|b| {
-                        b.vector
-                            .iter()
-                            .chain(&b.combination)
-                            .all(|z| complex_bits(z) <= 4 * COMBINATION_BITS)
-                    });
-                    if !bounded {
-                        break;
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// `c` with `U[key][w] = c U[key][r]` for every key of `keys` (each
@@ -4493,15 +4301,12 @@ mod tests {
         assert!(lone.dependents_of(&lone.families[0]).is_empty());
     }
 
-    /// Rank r: a column whose key vector is an exact combination of earlier
-    /// independent ones (the pivots) is formed from them, one entry per
-    /// pivot (real and complex coefficients, rank 2 and 3); a rank-1
-    /// dependent of such a column is formed from the same pivots; a
-    /// coefficient beyond [`COMBINATION_BITS`] leaves the column reduced.
+    /// Multi-pivot linear combinations are NOT eliminated (they stay directly
+    /// reduced to avoid ill-conditioned floating-point cancellation/overflow),
+    /// while exact rank-1 proportional duplicates still share a representative.
     #[test]
-    fn dressed_columns_in_the_span_of_others_are_combinations() {
+    fn multi_pivot_columns_stay_independent_while_rank1_deduplicates() {
         let q = |re: i64, im: i64| [Rational::from(re), Rational::from(im)];
-        let half = |re: i64| [Rational::from((re, 2)), Rational::from(0)];
         let exact = |keys: &[&[(i64, i64)]]| {
             let weights: Vec<Vec<[String; 2]>> = keys
                 .iter()
@@ -4509,78 +4314,24 @@ mod tests {
                 .collect();
             dressed_exact(&weights)
         };
-        // Rank 2, real: v2 = v0 + v1.
+        // Rank 2, real: v2 = v0 + v1 stays directly reduced.
         let plan = dressed(&[[1, 0, 1], [0, 1, 1]]);
+        assert!(plan.dependents_of(&plan.families[0]).is_empty());
+        // Ill-conditioned multi-pivot example: [[1, 1, 0], [0, 2^-60, 1]].
+        let tiny = format!("1/{}", 1u128 << 60);
+        let plan = dressed_exact(&[
+            vec![["1".into(), "0".into()], ["1".into(), "0".into()], ["0".into(), "0".into()]],
+            vec![["0".into(), "0".into()], [tiny, "0".into()], ["1".into(), "0".into()]],
+        ]);
+        assert!(plan.dependents_of(&plan.families[0]).is_empty());
+        // Rank-1 proportional duplicate (v3 = 2 v2) is still eliminated even when
+        // v2 itself is a multi-pivot combination of v0 and v1.
+        let plan = exact(&[&[(1, 0), (0, 0), (1, 0), (2, 0)], &[(0, 0), (1, 0), (1, 0), (2, 0)]]);
         let found = plan.dependents_of(&plan.families[0]);
-        assert_eq!(
-            found.columns,
-            [vec![
-                (0, 2, q(1, 0)),
-                (1, 2, q(1, 0)),
-                (3, 5, q(1, 0)),
-                (4, 5, q(1, 0))
-            ]]
-        );
-        assert_eq!(
-            found.dependent,
-            [vec![false, false, true, false, false, true]]
-        );
-        // Rank 2, complex: v2 = (2 - i) v0 + 3i v1.
-        let plan = exact(&[&[(1, 1), (0, 1), (0, 1)], &[(2, 0), (1, -1), (7, 1)]]);
-        let found = plan.dependents_of(&plan.families[0]);
-        assert_eq!(
-            found.columns,
-            [vec![
-                (0, 2, q(2, -1)),
-                (1, 2, q(0, 3)),
-                (3, 5, q(2, -1)),
-                (4, 5, q(0, 3))
-            ]]
-        );
-        // Rank 3: v3 = 3/2 v0 + 1/2 v1 + 5/2 v2.
-        let plan = dressed_exact(
-            &[[1, 1, 0, 2], [0, 1, 1, 3], [1, 0, 1, 4]]
-                .map(|w| w.map(|x| [x.to_string(), "0".into()]).to_vec()),
-        );
-        let found = plan.dependents_of(&plan.families[0]);
-        assert_eq!(
-            found.columns,
-            [vec![
-                (0, 3, half(3)),
-                (1, 3, half(1)),
-                (2, 3, half(5)),
-                (4, 7, half(3)),
-                (5, 7, half(1)),
-                (6, 7, half(5))
-            ]]
-        );
+        assert_eq!(found.columns, [vec![(2, 3, q(2, 0)), (6, 7, q(2, 0))]]);
         assert_eq!(
             found.dependent,
             [vec![false, false, false, true, false, false, false, true]]
         );
-        // A rank-1 dependent (v3 = 2 v2) of a combination (v2 = v0 + v1):
-        // both formed from the pivots.
-        let plan = exact(&[&[(1, 0), (0, 0), (1, 0), (2, 0)], &[(0, 0), (1, 0), (1, 0), (2, 0)]]);
-        let found = plan.dependents_of(&plan.families[0]);
-        assert_eq!(
-            found.columns,
-            [vec![
-                (0, 2, q(1, 0)),
-                (0, 3, q(2, 0)),
-                (1, 2, q(1, 0)),
-                (1, 3, q(2, 0)),
-                (4, 6, q(1, 0)),
-                (4, 7, q(2, 0)),
-                (5, 6, q(1, 0)),
-                (5, 7, q(2, 0))
-            ]]
-        );
-        // v2 = 2^300 v0 + v1: beyond the bound, every column is reduced.
-        let big = "2037035976334486086268445688409378161051468393665936250636140449354381299763336706183397376".to_string();
-        let plan = dressed_exact(&[
-            vec![["1".into(), "0".into()], ["0".into(), "0".into()], [big, "0".into()]],
-            vec![["0".into(), "0".into()], ["1".into(), "0".into()], ["1".into(), "0".into()]],
-        ]);
-        assert!(plan.dependents_of(&plan.families[0]).is_empty());
     }
 }

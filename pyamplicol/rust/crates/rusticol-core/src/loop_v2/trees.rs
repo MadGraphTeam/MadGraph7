@@ -8802,7 +8802,7 @@ impl TreeCarrier for Float {
 mod rows;
 
 #[path = "trees_compact.rs"]
-mod compact;
+pub(crate) mod compact;
 
 thread_local! {
     /// Whether `TreeProgram::load` compacts the states (tests load the

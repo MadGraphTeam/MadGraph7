@@ -339,19 +339,30 @@ impl TreeProgram {
             None => None,
         };
         // Closure blocks index the trees' state, then the counterterm
-        // program's: both relabelled (checked by `relabel_*`, which kept
-        // their maps only when every block read carried).
+        // program's: only compacted states need `range()` relabelling (when a
+        // state falls back to identity, e.g. an inactive block whose
+        // conservative extent exceeds the state size, its indices stay as-is
+        // relative to its state base).
         let new_tree_size = tree_map.new_size();
         for (block, &extent) in self.blocks.iter_mut().zip(&extents) {
             for start in block.iter_mut().flatten() {
                 *start = if *start < tree_size {
-                    tree_map.range(*start, extent).expect("a checked tree block")
+                    if tree_map.is_identity() {
+                        *start
+                    } else {
+                        tree_map.range(*start, extent).expect("a checked tree block")
+                    }
                 } else {
-                    let map = ct_map.as_ref().expect("a counterterm block's program");
-                    new_tree_size
-                        + map
-                            .range(*start - tree_size, extent)
-                            .expect("a checked counterterm block")
+                    let offset = *start - tree_size;
+                    match ct_map.as_ref() {
+                        Some(map) if !map.is_identity() => {
+                            new_tree_size
+                                + map
+                                    .range(offset, extent)
+                                    .expect("a checked counterterm block")
+                        }
+                        _ => new_tree_size + offset,
+                    }
                 };
             }
         }
@@ -722,5 +733,51 @@ pub(crate) mod tests {
         // Composition with the identity is the map itself.
         assert_eq!(first.then(&SlotMap::identity(8)).unwrap(), first);
         assert_eq!(SlotMap::identity(20).then(&first).unwrap(), first);
+    }
+
+    /// An inactive closure block whose conservative extent exceeds `state_size`
+    /// causes tree compaction to fall back to identity without panicking.
+    #[test]
+    fn compaction_identity_fallback_with_out_of_range_inactive_block_does_not_panic() {
+        let stored = stored(&selftest("ew"));
+        let mut trees = stored.trees(false);
+        let orig_size = trees.state_size;
+        assert!(orig_size >= 4);
+        // Add an inactive block pair whose row 0 has `Some(orig_size - 1)` paired
+        // with `None` in a second block, and a term reading component 1 of the
+        // first block (conservative extent 2 -> `(orig_size - 1) + 2 > orig_size`).
+        let b0 = trees.blocks.len();
+        let b1 = b0 + 1;
+        let mut row_b0 = vec![None; trees.rows];
+        let mut row_b1 = vec![None; trees.rows];
+        row_b0[0] = Some(orig_size - 1);
+        if trees.rows > 1 {
+            row_b0[1] = Some(1);
+            row_b1[1] = Some(2);
+        }
+        trees.blocks.push(row_b0);
+        trees.blocks.push(row_b1);
+        let layout_idx = trees.layouts.len();
+        trees.layouts.push(vec![
+            super::super::TermInput::Current {
+                slot: 0,
+                component: 1,
+            },
+            super::super::TermInput::Current {
+                slot: 1,
+                component: 0,
+            },
+        ]);
+        trees.terms.push(super::super::Term {
+            kernel: 0,
+            layout: layout_idx,
+            blocks: vec![b0, b1],
+            masks: Vec::new(),
+            sign: 1,
+            contributions: Vec::new(),
+        });
+        trees.compact_states();
+        assert_eq!(trees.state_size, orig_size);
+        assert_eq!(trees.blocks[b0][0], Some(orig_size - 1));
     }
 }

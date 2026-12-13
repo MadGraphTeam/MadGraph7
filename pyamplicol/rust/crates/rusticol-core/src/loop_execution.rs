@@ -6388,11 +6388,17 @@ pub mod v2 {
             assert!(plain.failures.is_empty(), "{:?}", plain.failures);
         }
 
-        /// A dressed-row plan like [`dressed`] of one family whose trace
-        /// steps close into one accumulator with one seed key per entry of
-        /// `weights` (each its own seeded leaf and trace step).
-        fn dressed_keys(weights: &[[i64; 3]]) -> LoopProgramV4 {
+        /// Multi-pivot linear combinations are NOT eliminated: an ill-conditioned
+        /// column combination (`[[1, 1, 0], [0, 2^-60, 1]]`) would otherwise lose
+        /// column 2's value to binary64 cancellation between columns 0 and 1.
+        #[test]
+        fn ill_conditioned_multi_pivot_column_is_directly_reduced() {
             use serde_json::json;
+            let tiny = format!("1/{}", 1u128 << 60);
+            let weights: [[String; 3]; 2] = [
+                ["1".into(), "1".into(), "0".into()],
+                ["0".into(), tiny, "1".into()],
+            ];
             let term = |row: usize, kernel: usize| {
                 json!({"slots": [], "dimensions": [], "vertex": -1, "split": [],
                        "rows": [[row, []]],
@@ -6411,12 +6417,12 @@ pub mod v2 {
             }
             let classes: Vec<_> = weights
                 .iter()
-                .map(|w| json!({"columns": w.map(|x| json!([[0, x.to_string(), "0"]]))}))
+                .map(|w| json!({"columns": w.iter().map(|x| json!([[0, x, "0"]])).collect::<Vec<_>>()}))
                 .collect();
             let seeds: Vec<_> = (0..weights.len())
                 .map(|c| json!({"classes": [[c, "1", "0"]]}))
                 .collect();
-            let plan = json!({
+            let plan_json = json!({
                 "schema": 5, "legs": 2, "rows": 2, "helicities": [[0, 1], [0]], "columns": 6,
                 "average": 1, "born_components": 1, "constants": 2, "masses": 1,
                 "block_rows": [],
@@ -6437,32 +6443,20 @@ pub mod v2 {
                 "column_rows": [[0], [0], [0], [1], [1], [1]],
                 "column_weights": [0, 1, 2, 0, 1, 2], "dressed": true,
             });
-            LoopProgramV4::load(&serde_json::to_vec(&plan).unwrap()).unwrap()
-        }
-
-        /// Rank r (exact column-space compression): a column whose key
-        /// vector is a combination of two others' (`v2 = v0 + 2 v1`, two
-        /// keys into one accumulator) is neither closed nor reduced; its
-        /// lane is formed from its pivots' (one lane per column in the
-        /// results, the pivots' summed in order) and is its numerator's
-        /// integral, while the numerators still give every column.
-        #[test]
-        fn combination_columns_are_formed_from_their_pivots() {
-            let plan = Arc::new(dressed_keys(&[[1, 0, 1], [0, 1, 2]]));
+            let plan = Arc::new(LoopProgramV4::load(&serde_json::to_vec(&plan_json).unwrap()).unwrap());
             let c = Complex::new;
             let batch = V2Batch {
                 momenta: vec![[1, 0, 0, 1, 1, 0, 0, -1].map(Rational::from).to_vec()],
-                scales: vec![Rational::from(1)],
-                masses: vec![Rational::from(0)],
+                scales: vec![Rational::from(2)],
+                masses: vec![Rational::from(3)],
                 masses_imaginary: Vec::new(),
                 leg_masses: Vec::new(),
-                constants: vec![c(1.5, 0.25), c(-0.5, 2.0)],
+                constants: vec![c(1.0, 0.0), c(1.0, 0.0)],
                 block_rows: vec![Vec::new()],
-                born: vec![vec![c(1.0, 0.5), c(0.75, -1.0)]],
+                born: vec![vec![c(1.0, 0.0), c(1.0, 0.0)]],
             };
             let executor = V2Executor::new(plan, DEFAULT_LANES, Some(1)).unwrap();
             let mut backend = Recording::default();
-            // Amplitude-mode or not, the raw lanes are the results'.
             let options = V2Options {
                 raw_lanes: true,
                 ..V2Options::default()
@@ -6475,142 +6469,15 @@ pub mod v2 {
                 .iter()
                 .flat_map(|group| group.2.iter().map(|key| key.column))
                 .collect();
-            let numerators = executor.numerators(&batch, &0.0, Schedule::B).unwrap();
-            let numerator = &numerators[0][0].3;
-            let nonzero = |column: usize| numerator[column][0] != c(0.0, 0.0);
-            let pivots: Vec<usize> = [0, 1, 3, 4].into_iter().filter(|&o| nonzero(o)).collect();
-            assert!(pivots.len() >= 2, "{numerator:?}");
-            assert_eq!(reduced, pivots);
-            let result = &results[0];
-            assert!(result.failures.is_empty(), "{:?}", result.failures);
-            let lanes: BTreeMap<usize, Complex<f64>> = result
+            // All 6 columns (including columns 2 and 5) stay directly reduced.
+            assert_eq!(reduced, vec![0, 1, 2, 3, 4, 5]);
+            let lanes: BTreeMap<usize, Complex<f64>> = results[0]
                 .families
                 .iter()
                 .map(|(key, value)| (key.column, value[0]))
                 .collect();
-            assert_eq!(lanes.len(), result.families.len(), "one lane per column");
-            for (row, (a, b, formed)) in [(0, 1, 2), (3, 4, 5)].into_iter().enumerate() {
-                let lane = |o: usize| lanes.get(&o).copied().unwrap_or(c(0.0, 0.0));
-                if !nonzero(a) && !nonzero(b) {
-                    continue;
-                }
-                // The served values are the first coefficients (Recording).
-                assert_eq!(lane(a), numerator[a][0], "row {row}");
-                assert_eq!(lane(b), numerator[b][0], "row {row}");
-                let two = c(2.0, 0.0);
-                let sum = match (nonzero(a), nonzero(b)) {
-                    (true, true) => lane(a) + two * lane(b),
-                    (true, false) => lane(a),
-                    _ => two * lane(b),
-                };
-                assert_eq!(lane(formed), sum, "row {row}");
-                let exact = numerator[formed][0];
-                assert!((lane(formed) - exact).norm().re <= 1e-14 * exact.norm().re, "row {row}");
-            }
-        }
-
-        /// Serves each lane its first coefficient, and its re-test that
-        /// times `1 + 2^-20`.
-        struct Perturbed;
-
-        impl V2Backend<f64> for Perturbed {
-            fn begin(&mut self) {}
-
-            fn reduce(
-                &mut self,
-                groups: &[FamilyLanes<f64>],
-                _poles: Poles,
-                check: Option<ReductionCheck>,
-            ) -> RusticolResult<Reduced<f64>> {
-                let serve = |factor: f64| -> Vec<Vec<LaneOutcome<f64>>> {
-                    groups
-                        .iter()
-                        .map(|group| {
-                            let monomials = group.coefficients.len() / group.keys.len().max(1);
-                            (0..group.keys.len())
-                                .map(|lane| -> LaneOutcome<f64> {
-                                    let zero = Complex::new(0.0, 0.0);
-                                    let z = group.coefficients[lane * monomials];
-                                    Ok(vec![Complex::new(factor, 0.0) * z, zero, zero])
-                                })
-                                .collect()
-                        })
-                        .collect()
-                };
-                Ok((serve(1.0), check.map(|_| serve(1.0 + 2f64.powi(-20)))))
-            }
-        }
-
-        /// Rank r with the re-test: a combination column's re-test is formed
-        /// as its value (`v2 = v0 + 2 v1`) and its error budget is the sum of
-        /// its pivots' times `|α|` (`|Δ0| + 2 |Δ1|`), at least its own
-        /// deviation (conservative).
-        #[test]
-        fn combination_columns_carry_a_conservative_retest_budget() {
-            let plan = Arc::new(dressed_keys(&[[1, 0, 1], [0, 1, 2]]));
-            let amplitude = plan.amplitude;
-            let c = Complex::new;
-            let batch = V2Batch {
-                momenta: vec![[1, 0, 0, 1, 1, 0, 0, -1].map(Rational::from).to_vec()],
-                scales: vec![Rational::from(1)],
-                masses: vec![Rational::from(0)],
-                masses_imaginary: Vec::new(),
-                leg_masses: Vec::new(),
-                constants: vec![c(1.5, 0.25), c(-0.5, 2.0)],
-                block_rows: vec![Vec::new()],
-                born: vec![vec![c(1.0, 0.5), c(0.75, -1.0)]],
-            };
-            let executor = V2Executor::new(plan, DEFAULT_LANES, Some(1)).unwrap();
-            let options = V2Options {
-                raw_lanes: true,
-                check: Some(ReductionCheck::default()),
-                ..V2Options::default()
-            };
-            let (results, _) = executor
-                .evaluate(&batch, &0.0, &mut Perturbed, options)
-                .unwrap();
-            let result = &results[0];
-            assert!(result.failures.is_empty(), "{:?}", result.failures);
-            let lanes: BTreeMap<usize, Complex<f64>> = result
-                .families
-                .iter()
-                .map(|(key, value)| (key.column, value[0]))
-                .collect();
-            let checks: BTreeMap<usize, Complex<f64>> = result
-                .check
-                .as_ref()
-                .unwrap()
-                .iter()
-                .map(|(key, value)| (key.column, value[0]))
-                .collect();
-            assert_eq!(checks.len(), result.check.as_ref().unwrap().len());
-            assert_eq!(
-                lanes.keys().collect::<Vec<_>>(),
-                checks.keys().collect::<Vec<_>>()
-            );
-            let budget = if amplitude {
-                result.amplitude_budget.clone().unwrap()
-            } else {
-                result.budget.clone().unwrap()
-            };
-            let mut seen = 0;
-            for (a, b, formed) in [(0, 1, 2), (3, 4, 5)] {
-                let (Some(&x), Some(&y)) = (lanes.get(&a), lanes.get(&b)) else {
-                    continue;
-                };
-                seen += 1;
-                let two = c(2.0, 0.0);
-                assert_eq!(lanes[&formed], x + two * y);
-                assert_eq!(checks[&formed], checks[&a] + two * checks[&b]);
-                let sum = budget[a][0] + 2.0 * budget[b][0];
-                assert!((budget[formed][0] - sum).abs() <= 1e-12 * sum, "{budget:?}");
-                // At least its own deviation (in the budget's units).
-                let unit = budget[a][0] / (x - checks[&a]).norm().re;
-                let own = unit * (lanes[&formed] - checks[&formed]).norm().re;
-                assert!(budget[formed][0] >= own * (1.0 - 1e-12), "{budget:?}");
-                assert!(budget[formed][0] > 0.0);
-            }
-            assert!(seen > 0);
+            assert_eq!(lanes[&2], c(3.0, 0.0));
+            assert_eq!(lanes[&5], c(3.0, 0.0));
         }
 
         /// The chunks of a call: full chunks of the executor's lanes, then

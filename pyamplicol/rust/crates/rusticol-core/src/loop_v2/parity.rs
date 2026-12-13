@@ -5526,6 +5526,16 @@ fn certify_born_closure(
     constants: &[[Rational; 2]],
     couplings: &[[Rational; 2]],
 ) -> Option<Vec<Option<GaussUnit>>> {
+    // The Born parity proof must be independent of counterterm state,
+    // counterterm model rows, and counterterm pole-mode overwrites.
+    if trees
+        .terms
+        .iter()
+        .flat_map(|term| &term.blocks)
+        .any(|&block| trees.blocks[block].iter().flatten().any(|&s| s >= trees.state_size))
+    {
+        return None;
+    }
     let rows = plan.rows;
     let half = rows / 2;
     let mut strides = vec![1usize; plan.legs];
@@ -7477,12 +7487,15 @@ pub fn certify_capabilities(
     let Some(block_certs) = certify_block_rows(trees, &born_certs) else {
         return Ok(None);
     };
+    // Born parity and Born partner proofs must never rely on counterterm-state
+    // certificates (whose validity depends on the counterterm model row and
+    // pole mode, neither of which is part of the Born snapshot).
     let Some(eta_full) = certify_born_closure(
         plan,
         trees,
         &scheme,
         &born_certs,
-        ct_certs,
+        &[],
         &leg_chi,
         &constants,
         &couplings,
@@ -7497,7 +7510,7 @@ pub fn certify_capabilities(
         &scheme.ct_half_rows,
         &scheme.live_born_rows,
         &born_certs,
-        ct_certs,
+        &[],
         &constants,
         &couplings,
         &eta_full,
@@ -9037,5 +9050,119 @@ mod tests {
         }
         assert!(ExactPoly::zero().equals_scaled(GaussUnit::PosI, &ExactPoly::zero()));
         assert!(!a.equals_scaled(GaussUnit::PosOne, &ExactPoly::zero()));
+    }
+
+    /// Born parity certification must refuse any Born closure term reading
+    /// counterterm-program state (`s >= trees.state_size`), so Born parity
+    /// cannot retain a proof that depends on counterterm model values.
+    #[test]
+    fn born_parity_rejects_born_closure_reading_counterterm_state() {
+        use crate::loop_v2::trees::{Term, TermInput};
+        use crate::loop_v2::trees::compact::tests::{selftest, stored};
+        let plan_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
+            "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
+            "kernels":[{"inputs":[["current",0,0]],"outputs":[[[0,[[0,1]]]]]}],
+            "contents":[],
+            "factors":[],
+            "seed_classes":[],
+            "seeds":[],
+            "families":[],
+            "forward":null,"merged":null,"column_rows":null}"#;
+        let plan = LoopProgramV4::load(plan_json).unwrap();
+        let mut trees = stored(&selftest("ew")).trees(false);
+        trees.rows = 2;
+        trees.legs = 2;
+        trees.components = 1;
+        trees.masks = vec![1];
+        trees.weights = vec![([Rational::from(1), Rational::from(0)], 0)];
+        trees.layouts = vec![vec![TermInput::Current {
+            slot: 0,
+            component: 0,
+        }]];
+        trees.terms = vec![Term {
+            kernel: 0,
+            layout: 0,
+            blocks: vec![0],
+            masks: vec![0],
+            sign: 1,
+            contributions: vec![(0, 0, 0)],
+        }];
+        let scheme = ParityScheme {
+            live_born_rows: vec![true, true],
+            born_rows: vec![true, false],
+            ct_half_rows: vec![true, false],
+            leg_masks: vec![vec![true, false]],
+            family_legs: Vec::new(),
+            seed_signs: Vec::new(),
+            certified: false,
+        };
+        let leg_chi = vec![
+            vec![GaussUnit::PosOne, GaussUnit::PosOne],
+            vec![GaussUnit::PosOne],
+        ];
+        let constants = vec![[Rational::from(1), Rational::from(0)]];
+        let couplings = vec![[Rational::from(1), Rational::from(0)]];
+
+        // Case 1: Born closure reads pure tree slots (0, 1 < state_size) -> certifies.
+        trees.blocks = vec![vec![Some(0), Some(1)]];
+        let mut born_certs = vec![None; trees.state_size];
+        born_certs[0] = Some(SlotCert::Live {
+            flip_start: 1,
+            dim: 1,
+            u: BasisU::Id(1),
+            phase: GaussUnit::PosOne,
+        });
+        born_certs[1] = Some(SlotCert::Live {
+            flip_start: 0,
+            dim: 1,
+            u: BasisU::Id(1),
+            phase: GaussUnit::PosOne,
+        });
+        let ok = certify_born_closure(
+            &plan,
+            &trees,
+            &scheme,
+            &born_certs,
+            &[],
+            &leg_chi,
+            &constants,
+            &couplings,
+        );
+        assert!(ok.is_some(), "pure tree-state Born closure must certify");
+
+        // Case 2: Move the exact same pair into CT state (>= state_size) with
+        // valid CT slot certificates -> must STILL be rejected so Born parity
+        // can never retain a CT-model-dependent proof.
+        let ct0 = trees.state_size;
+        let ct1 = trees.state_size + 1;
+        trees.blocks = vec![vec![Some(ct0), Some(ct1)]];
+        let ct_certs = vec![
+            Some(SlotCert::Live {
+                flip_start: ct1,
+                dim: 1,
+                u: BasisU::Id(1),
+                phase: GaussUnit::PosOne,
+            }),
+            Some(SlotCert::Live {
+                flip_start: ct0,
+                dim: 1,
+                u: BasisU::Id(1),
+                phase: GaussUnit::PosOne,
+            }),
+        ];
+        let rejected = certify_born_closure(
+            &plan,
+            &trees,
+            &scheme,
+            &born_certs,
+            &ct_certs,
+            &leg_chi,
+            &constants,
+            &couplings,
+        );
+        assert!(
+            rejected.is_none(),
+            "Born parity must reject any Born term referencing CT state >= trees.state_size"
+        );
     }
 }

@@ -503,80 +503,85 @@ fn block_slots(
 
 /// The interactions and outputs of `interactions` that the state components
 /// `needed` (after the program) depend on, as flags over the program's own
-/// (the program left whole): backward over the steps, an output is kept
-/// when it writes a needed component (which it then defines), an
-/// interaction when a kept output reads its accumulator (its current inputs —
-/// plus any momentum or model slots written by an earlier step — are then
-/// needed). `needed` is left as what the kept program reads from outside.
+/// (the program left whole): backward over the steps and in reverse output
+/// order within each step, an output is kept when it writes a needed component
+/// (which a non-pole output then defines, before marking its own propagator
+/// momentum/model reads if an earlier output or step writes them), and an
+/// interaction is kept when a kept output reads its accumulator (its current
+/// inputs — plus any momentum or model slots written by an earlier step — are
+/// then needed). `needed` is left as what the kept program reads from outside.
 pub(super) fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool]) -> Liveness {
-    // Track which state components are written by any step before step `s`, so
-    // momentum/model reads keep their producer whenever a step overwrites them,
-    // without polluting `needed` with external read-only momentum/model slots.
-    let mut written_before: Vec<Vec<bool>> = Vec::with_capacity(interactions.steps.len());
-    let mut running = vec![false; needed.len()];
+    // Reference count of how many outputs before the current point in the
+    // reverse walk write each state component. Decrementing each output as we
+    // step backward lets both intra-step output dependencies and earlier-step
+    // dependencies keep their exact producer without polluting `needed` with
+    // external read-only momentum/model slots.
+    let mut written_count = vec![0u32; needed.len()];
     for step in &interactions.steps {
-        written_before.push(running.clone());
         for &(_acc, _prop, _mom, start, dimension, _pole) in &step.outputs {
-            let end = start.saturating_add(dimension).min(running.len());
+            let end = start.saturating_add(dimension).min(written_count.len());
             if start < end {
-                running[start..end].fill(true);
+                for count in &mut written_count[start..end] {
+                    *count += 1;
+                }
             }
         }
     }
-    let mark_written_range = |needed: &mut [bool], written: &[bool], start: usize, len: usize| {
+    let mark_written_range = |needed: &mut [bool], written: &[u32], start: usize, len: usize| {
         let end = start.saturating_add(len).min(needed.len());
         for idx in start..end {
-            if written[idx] {
+            if written[idx] > 0 {
                 needed[idx] = true;
             }
         }
     };
-    let mark_written_models =
-        |needed: &mut [bool], written: &[bool], kernel: usize| {
-            if let Some(models) = interactions.models.get(kernel) {
-                for &m in models {
-                    if let Some(idx) = model_offset.checked_add(m)
-                        && idx < needed.len()
-                        && written[idx]
-                    {
-                        needed[idx] = true;
-                    }
+    let mark_written_models = |needed: &mut [bool], written: &[u32], kernel: usize| {
+        if let Some(models) = interactions.models.get(kernel) {
+            for &m in models {
+                if let Some(idx) = model_offset.checked_add(m)
+                    && idx < needed.len()
+                    && written[idx] > 0
+                {
+                    needed[idx] = true;
                 }
             }
-        };
+        }
+    };
 
     let mut steps = Vec::with_capacity(interactions.steps.len());
-    for (step, prev_written) in interactions.steps.iter().zip(&written_before).rev() {
+    for step in interactions.steps.iter().rev() {
         let mut read = vec![false; step.width];
-        let mut prop_reads: Vec<(usize, usize)> = Vec::new();
-        let outputs: Vec<bool> = step
-            .outputs
-            .iter()
-            .map(
-                |&(accumulator, propagator, momentum, start, dimension, _pole)| {
-                    let kept = needed[start..start + dimension].iter().any(|&n| n);
-                    if kept {
-                        read[accumulator] = true;
-                        if let Some(prop_k) = propagator {
-                            prop_reads.push((prop_k, momentum));
-                        }
-                    }
-                    kept
-                },
-            )
-            .collect();
-        for (output, _) in step.outputs.iter().zip(&outputs).filter(|(_, kept)| **kept) {
-            let &(_accumulator, _propagator, _momentum, start, dimension, pole) = output;
-            // A pole-only output is skipped by a finite-only fill (one
-            // liveness serves both pole modes): it does not define its
-            // components there, so their earlier producer stays live.
-            if !pole {
-                needed[start..start + dimension].fill(false);
+        let mut outputs = vec![false; step.outputs.len()];
+        // Outputs execute sequentially in forward order, so walk them in
+        // reverse order: an output's propagator reads slots written by earlier
+        // outputs of this same step as well as earlier steps.
+        for (out_idx, &(accumulator, propagator, momentum, start, dimension, pole)) in
+            step.outputs.iter().enumerate().rev()
+        {
+            let end = start.saturating_add(dimension).min(needed.len());
+            if start < end {
+                for count in &mut written_count[start..end] {
+                    *count -= 1;
+                }
             }
-        }
-        for (prop_k, momentum) in prop_reads {
-            mark_written_range(needed, prev_written, momentum, 4);
-            mark_written_models(needed, prev_written, prop_k);
+            let kept = start < end && needed[start..end].iter().any(|&n| n);
+            outputs[out_idx] = kept;
+            if kept {
+                read[accumulator] = true;
+                // A pole-only output is skipped by a finite-only fill (one
+                // liveness serves both pole modes): it does not define its
+                // components there, so their earlier producer stays live.
+                if !pole && start < end {
+                    needed[start..end].fill(false);
+                }
+                // Propagator reads happen before writing `[start..end]`, so
+                // mark them after clearing `[start..end]` to preserve any
+                // earlier producer of an overlapped momentum/model slot.
+                if let Some(prop_k) = propagator {
+                    mark_written_range(needed, &written_count, momentum, 4);
+                    mark_written_models(needed, &written_count, prop_k);
+                }
+            }
         }
         let groups = step
             .groups
@@ -590,14 +595,19 @@ pub(super) fn liveness(interactions: &Interactions, model_offset: usize, needed:
                             let (left, right) = (edge.left as usize, edge.right as usize);
                             needed[left..left + edge.left_dimension as usize].fill(true);
                             needed[right..right + edge.right_dimension as usize].fill(true);
-                            mark_written_range(needed, prev_written, edge.left_momentum as usize, 4);
                             mark_written_range(
                                 needed,
-                                prev_written,
+                                &written_count,
+                                edge.left_momentum as usize,
+                                4,
+                            );
+                            mark_written_range(
+                                needed,
+                                &written_count,
                                 edge.right_momentum as usize,
                                 4,
                             );
-                            mark_written_models(needed, prev_written, *kernel);
+                            mark_written_models(needed, &written_count, *kernel);
                         }
                         kept
                     })
@@ -821,5 +831,35 @@ mod tests {
         // `left_momentum = 10` for kept slot 8.
         let step0_outs: Vec<usize> = p.steps[0].outputs.iter().map(|o| o.3).collect();
         assert!(step0_outs.contains(&10), "producer of slot 10 must be kept");
+    }
+
+    /// An earlier output of the SAME step writing a momentum/model slot read by
+    /// a later kept output's propagator must not be pruned by backward liveness.
+    #[test]
+    fn liveness_keeps_same_step_output_producer_for_propagator_read() {
+        let mut p = program();
+        // Step 0 output 0 writes slot 11 (momentum slot); output 1 applies a
+        // propagator (kernel 0) reading momentum slot 11 and writes needed slot 8.
+        p.steps[0].outputs = vec![
+            (0, None, 10, 11, 1, false),
+            (1, Some(0), 11, 8, 1, false),
+        ];
+        p.steps.truncate(1);
+        let mut needed = vec![false; 14];
+        needed[8] = true;
+        let flags = liveness(&p, 14, &mut needed);
+        assert_eq!(flags.steps[0].1, vec![true, true]);
+        // Same-step output dependency via model slot written before propagator read.
+        let mut p_model = program();
+        p_model.models = vec![vec![0]];
+        p_model.steps[0].outputs = vec![
+            (0, None, 10, 12, 1, false),
+            (1, Some(0), 10, 8, 1, false),
+        ];
+        p_model.steps.truncate(1);
+        let mut needed_model = vec![false; 14];
+        needed_model[8] = true;
+        let flags_model = liveness(&p_model, 12, &mut needed_model);
+        assert_eq!(flags_model.steps[0].1, vec![true, true]);
     }
 }
