@@ -239,7 +239,7 @@ fn relabel_interactions(interactions: &mut Interactions, map: &SlotMap) -> Optio
         // accumulator row only, but formed afresh after any change).
         step.index = std::sync::OnceLock::new();
         step.own_reads = std::sync::OnceLock::new();
-        step.repeats = std::sync::OnceLock::new();
+        step.calls = std::sync::OnceLock::new();
     }
     Some(())
 }

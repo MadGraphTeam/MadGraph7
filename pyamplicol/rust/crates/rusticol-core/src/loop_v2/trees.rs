@@ -844,24 +844,51 @@ pub(super) struct Step {
     /// first use: false lets every subset of its outputs run their
     /// propagators before any output is written.
     own_reads: std::sync::OnceLock<bool>,
-    /// Per kernel group whether two of its interactions make the same kernel
-    /// call (`CallKey`), formed on first use: the plane path then evaluates
-    /// each distinct call once (`plane_interactions`).
-    repeats: std::sync::OnceLock<Vec<bool>>,
+    /// Per kernel group, when two of its interactions make the same kernel
+    /// call (`CallKey`), the call of each interaction ([`CallIds`]), formed
+    /// on first use: the plane path then evaluates each distinct call once
+    /// (`plane_interactions`); None when every call is distinct.
+    calls: std::sync::OnceLock<Vec<Option<CallIds>>>,
+}
+
+/// The kernel calls of a kernel group's interactions: per interaction the
+/// number of its call (`CallKey`, exactly equal keys only), numbered in
+/// order of first occurrence, and the number of distinct calls.
+pub(super) struct CallIds {
+    ids: Vec<u32>,
+    distinct: usize,
+}
+
+impl CallIds {
+    /// The calls of `edges`, or None when every call is distinct.
+    pub(super) fn of(edges: &[Edge]) -> Option<Self> {
+        let mut seen: HashMap<CallKey, u32> = HashMap::with_capacity(edges.len());
+        let ids: Vec<u32> = edges
+            .iter()
+            .map(|edge| {
+                let next = u32::try_from(seen.len()).expect("a group's calls fit u32");
+                *seen.entry(CallKey::of(edge)).or_insert(next)
+            })
+            .collect();
+        (seen.len() < edges.len()).then(|| Self {
+            ids,
+            distinct: seen.len(),
+        })
+    }
 }
 
 impl Step {
-    /// Whether kernel group `g` repeats a kernel call (`Step::repeats`).
-    fn repeats_calls(&self, g: usize) -> bool {
-        self.repeats.get_or_init(|| {
-            self.groups
-                .iter()
-                .map(|(_, edges)| {
-                    let mut seen = std::collections::HashSet::with_capacity(edges.len());
-                    !edges.iter().all(|edge| seen.insert(CallKey::of(edge)))
-                })
-                .collect()
-        })[g]
+    /// The calls of kernel group `g` when it repeats a kernel call
+    /// (`Step::calls`).
+    fn group_calls(&self, g: usize) -> Option<&CallIds> {
+        self.calls
+            .get_or_init(|| {
+                self.groups
+                    .iter()
+                    .map(|(_, edges)| CallIds::of(edges))
+                    .collect()
+            })[g]
+            .as_ref()
     }
 }
 
@@ -2015,7 +2042,7 @@ fn load_interactions(
             outputs,
             index: std::sync::OnceLock::new(),
             own_reads: std::sync::OnceLock::new(),
-            repeats: std::sync::OnceLock::new(),
+            calls: std::sync::OnceLock::new(),
         })
     };
     let mut steps = Vec::new();
@@ -7450,6 +7477,10 @@ pub(super) struct InteractionScratch<T> {
     parameters: Vec<Complex<T>>,
     outputs: Vec<Complex<T>>,
     written: Vec<usize>,
+    /// The active interactions' calls (`CallIds`) and the plane path's
+    /// call rows (`plane_interactions`).
+    calls: Vec<u32>,
+    call_rows: Vec<u32>,
 }
 
 impl<T> Default for InteractionScratch<T> {
@@ -7459,6 +7490,8 @@ impl<T> Default for InteractionScratch<T> {
             parameters: Vec::new(),
             outputs: Vec::new(),
             written: Vec::new(),
+            calls: Vec::new(),
+            call_rows: Vec::new(),
         }
     }
 }
@@ -7491,6 +7524,8 @@ where
         parameters,
         outputs,
         written,
+        calls,
+        call_rows,
     } = scratch;
     let mut active: Vec<(&Edge, &Complex<T>)> = Vec::new();
     // The interactions index the program's distinct weights (a row
@@ -7558,12 +7593,28 @@ where
             let models = &program.models[*kernel];
             let evaluator = &mut kernels[*kernel];
             if let Kernel::Plane(plane) = evaluator {
+                // The active interactions' calls (the group's, formed once).
+                let group_calls = step.group_calls(g).map(|ids| {
+                    calls.clear();
+                    calls.extend(
+                        edges
+                            .iter()
+                            .enumerate()
+                            .filter(|(e, edge)| {
+                                (poles || !edge.pole)
+                                    && kept.is_none_or(|(groups, _)| groups[g][*e])
+                            })
+                            .map(|(e, _)| ids.ids[e]),
+                    );
+                    (calls.as_slice(), ids.distinct)
+                });
                 plane_interactions(
                     plane.as_mut(),
                     layout,
                     models,
                     &active,
-                    step.repeats_calls(g),
+                    group_calls,
+                    call_rows,
                     (states, points),
                     (sums.as_mut_slice(), step.width),
                 )?;
@@ -8532,12 +8583,14 @@ impl CallKey {
 /// `model_offset + index`); the outputs accumulated into the slot-major
 /// step sums (`sums`, `width` components per point) in the row-major path's
 /// order, so the sums are bitwise the same.
+#[allow(clippy::too_many_arguments)]
 fn plane_interactions<T: Carrier>(
     plane: &mut dyn PlaneRows<T>,
     layout: StateLayout,
     models: &[usize],
     active: &[(&Edge, &Complex<T>)],
-    repeats: bool,
+    group_calls: Option<(&[u32], usize)>,
+    call_rows: &mut Vec<u32>,
     (states, points): (&[Complex<T>], usize),
     (sums, sum_width): (&mut [Complex<T>], usize),
 ) -> RusticolResult<()>
@@ -8550,26 +8603,38 @@ where
     let (inputs, width) = (plane.input_len(), plane.output_len());
     let mut distinct: Vec<(&Edge, &Complex<T>)> = Vec::new();
     let mut row_of: Vec<u32> = Vec::new();
-    let mut seen: HashMap<CallKey, u32> = HashMap::new();
-    for chunk in active.chunks((PLANE_ROWS / points).max(1)) {
+    // Per call of the group its plane row in the current chunk (u32::MAX:
+    // none yet); reset after each chunk on the chunk's own calls.
+    if let Some((ids, count)) = group_calls {
+        require(ids.len() == active.len(), "a call per active interaction")?;
+        call_rows.clear();
+        call_rows.resize(count, u32::MAX);
+    }
+    let per_chunk = (PLANE_ROWS / points).max(1);
+    for (c, chunk) in active.chunks(per_chunk).enumerate() {
         // The chunk's distinct calls (the kernel and its models are the
-        // group's: a call is its current and momentum inputs), each
-        // evaluated once: a plane row's value does not depend on its
-        // position, and every interaction adds its call's row in the
-        // original order, so the sums are bitwise those of a row per
-        // interaction.
+        // group's: a call is its current and momentum inputs, `CallIds`),
+        // each evaluated once, in order of first occurrence: a plane row's
+        // value does not depend on its position, and every interaction adds
+        // its call's row in the original order, so the sums are bitwise
+        // those of a row per interaction.
         distinct.clear();
         row_of.clear();
-        seen.clear();
-        for &(edge, weight) in chunk.iter().filter(|_| repeats) {
-            let next = u32::try_from(distinct.len()).expect("a chunk's calls fit u32");
-            let row = *seen.entry(CallKey::of(edge)).or_insert(next);
-            if row == next {
-                distinct.push((edge, weight));
+        let ids = group_calls.map(|(ids, _)| &ids[c * per_chunk..][..chunk.len()]);
+        if let Some(ids) = ids {
+            for (&(edge, weight), &id) in chunk.iter().zip(ids) {
+                let slot = &mut call_rows[id as usize];
+                if *slot == u32::MAX {
+                    *slot = u32::try_from(distinct.len()).expect("a chunk's calls fit u32");
+                    distinct.push((edge, weight));
+                }
+                row_of.push(*slot);
             }
-            row_of.push(row);
+            for &id in ids {
+                call_rows[id as usize] = u32::MAX;
+            }
         }
-        let (calls, rows_map) = if !repeats || distinct.len() == chunk.len() {
+        let (calls, rows_map) = if ids.is_none() || distinct.len() == chunk.len() {
             (chunk, None)
         } else {
             (distinct.as_slice(), Some(row_of.as_slice()))

@@ -696,7 +696,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(6, 64),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
-                repeats: std::sync::OnceLock::new(),
+                calls: std::sync::OnceLock::new(),
             },
             Step {
                 groups: vec![(0, second)],
@@ -704,7 +704,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(4, 76),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
-                repeats: std::sync::OnceLock::new(),
+                calls: std::sync::OnceLock::new(),
             },
         ],
         weights: vec![[Rational::from(1), Rational::from(0)]; 3],
@@ -1354,7 +1354,7 @@ fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
 #[test]
 fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
     // Repeated kernel calls of a group (same currents and momenta) evaluate
-    // once on the plane path (`plane_interactions`, `Step::repeats`); every
+    // once on the plane path (`plane_interactions`, `Step::calls`); every
     // interaction still adds its call's row with its own weight, into its
     // own accumulator, in the original order. The sums must be bitwise the
     // ones of a row per interaction, signed zeros, subnormals, infinities
@@ -1448,6 +1448,8 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
             .map(|e| (e, &weights[e.weight as usize]))
             .collect();
         let width = 4;
+        let calls = CallIds::of(&edges).expect("the edges repeat calls");
+        let mut call_rows = Vec::new();
         let mut run = |repeats: bool| {
             let mut sums = vec![Complex::new(0.0, 0.0); points * width];
             plane_interactions(
@@ -1455,7 +1457,8 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
                 layout,
                 &[],
                 &active,
-                repeats,
+                repeats.then_some((calls.ids.as_slice(), calls.distinct)),
+                &mut call_rows,
                 (&states, points),
                 (&mut sums, width),
             )

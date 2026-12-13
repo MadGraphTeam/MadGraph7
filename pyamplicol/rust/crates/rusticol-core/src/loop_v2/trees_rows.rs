@@ -664,7 +664,7 @@ mod tests {
                     outputs: vec![output(0, 5), output(1, 6)],
                     index: std::sync::OnceLock::new(),
                     own_reads: std::sync::OnceLock::new(),
-                    repeats: std::sync::OnceLock::new(),
+                    calls: std::sync::OnceLock::new(),
                 },
                 Step {
                     groups: vec![(0, vec![edge(5, 0, 0), edge(6, 4, 1)])],
@@ -672,7 +672,7 @@ mod tests {
                     outputs: vec![output(0, 8), output(1, 9)],
                     index: std::sync::OnceLock::new(),
                     own_reads: std::sync::OnceLock::new(),
-                    repeats: std::sync::OnceLock::new(),
+                    calls: std::sync::OnceLock::new(),
                 },
             ],
             weights: vec![[Rational::from(1), Rational::from(0)]],
