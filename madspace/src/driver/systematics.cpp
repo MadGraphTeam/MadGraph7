@@ -203,6 +203,10 @@ void SystematicsCalculator::reserve_threads(ThreadPool& pool) {
 TensorVec
 SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) const {
     std::size_t thread_index = ThreadPool::thread_index();
+    // Single-threaded callers (npy combine, Python) skip reserve_threads.
+    if (_thread_runtimes.empty()) {
+        _thread_runtimes.resize(1);
+    }
     if (thread_index >= _thread_runtimes.size()) {
         throw std::logic_error(
             std::format(
@@ -213,7 +217,13 @@ SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) 
             )
         );
     }
-    return _thread_runtimes[thread_index].at(index)->run(inputs);
+    auto& runtimes = _thread_runtimes[thread_index];
+    runtimes.resize(_functions.size());
+    auto& runtime = runtimes[index];
+    if (!runtime) {
+        runtime = build_runtime(_functions[index], _context, false);
+    }
+    return runtime->run(inputs);
 }
 
 SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(

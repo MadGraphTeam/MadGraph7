@@ -227,7 +227,8 @@ public:
     /// Let the threads of `pool`, indexed by ThreadPool::thread_index(), call
     /// @ref compute concurrently: grows the context's per-thread matrix
     /// element instances and builds every thread's runtimes on `pool`, which
-    /// must be idle. Not thread-safe.
+    /// must be idle. Not thread-safe. Without it, only one thread may call
+    /// @ref compute.
     void reserve_threads(ThreadPool& pool);
     /// The reweighting inputs of one event of `buffer`.
     LOReweightInfo reweight_info(EventBuffer& buffer, std::size_t event_index) const;
@@ -300,8 +301,9 @@ private:
     // runtimes, so concurrent combine threads do not serialize on shared ones.
     std::vector<Function> _functions;
     std::vector<std::size_t> _alpha_s_functions; // index 0: nominal set
-    // Per ThreadPool::thread_index(), built upfront by reserve_threads.
-    std::vector<std::vector<RuntimePtr>> _thread_runtimes;
+    // Per ThreadPool::thread_index(), built upfront by reserve_threads, else
+    // on first use by a single thread.
+    mutable std::vector<std::vector<RuntimePtr>> _thread_runtimes;
 
     mutable std::mutex _accumulate_mutex;
     double _nominal_sum = 0.;
