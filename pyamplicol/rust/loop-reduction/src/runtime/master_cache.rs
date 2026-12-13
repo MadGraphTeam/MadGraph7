@@ -115,7 +115,11 @@ fn family_index(family: FastMaster) -> usize {
 /// Request counts per master family since the last reset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MasterStatistics {
-    /// Rows requested by the reduction engine.
+    /// Rows requested by the reduction engine. NinjaRS's fast engine asks
+    /// once per run of consecutive lanes of one call with bitwise identical
+    /// kinematics, so the requests (and `hits`) depend on how the lanes are
+    /// cut into calls (the worker count of a parallel reduction); the rows
+    /// `evaluated` do not.
     pub requests: [u64; 6],
     /// Rows served without a provider evaluation (cached, or repeated in one
     /// request batch).
