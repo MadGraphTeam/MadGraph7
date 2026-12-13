@@ -5915,18 +5915,90 @@ struct LiveBand {
     row_to_slot: Vec<u32>,
 }
 
+/// A lane register on a 64-byte boundary ([`LaneRegs`]).
+#[derive(Clone)]
+#[repr(C, align(64))]
+struct Line64<E>(E);
+
+/// A lane register on a 32-byte boundary ([`LaneRegs`]).
+#[derive(Clone)]
+#[repr(C, align(32))]
+struct Line32<E>(E);
+
+/// Lane registers `[T; L]` that a wide row evaluation stores whole and
+/// loads back at once. When a register fills whole 64-byte (or 32-byte)
+/// lines, each one starts on such a boundary, so its AVX-512 (AVX2)
+/// accesses never straddle two cache lines: an allocator's 16-byte
+/// alignment would otherwise split them and defeat store-to-load
+/// forwarding between the evaluator's steps, by the luck of the heap
+/// layout of the process. Any other register size is stored packed.
+enum LaneRegs<T, const L: usize> {
+    Line64(Vec<Line64<[T; L]>>),
+    Line32(Vec<Line32<[T; L]>>),
+    Packed(Vec<[T; L]>),
+}
+
+impl<T: Clone, const L: usize> LaneRegs<T, L> {
+    fn new(fill: &[T; L], len: usize) -> Self {
+        let size = std::mem::size_of::<[T; L]>();
+        if size > 0 && size % 64 == 0 {
+            debug_assert_eq!(std::mem::size_of::<Line64<[T; L]>>(), size);
+            Self::Line64(vec![Line64(fill.clone()); len])
+        } else if size > 0 && size % 32 == 0 {
+            debug_assert_eq!(std::mem::size_of::<Line32<[T; L]>>(), size);
+            Self::Line32(vec![Line32(fill.clone()); len])
+        } else {
+            Self::Packed(vec![fill.clone(); len])
+        }
+    }
+}
+
+impl<T, const L: usize> std::ops::Deref for LaneRegs<T, L> {
+    type Target = [[T; L]];
+
+    #[inline(always)]
+    fn deref(&self) -> &[[T; L]] {
+        // SAFETY: `Line64`/`Line32` are `repr(C)` with the register as
+        // their only field (offset 0), and they are formed only when the
+        // register's size is a multiple of their alignment, so they have
+        // the register's size: the vector is a contiguous array of
+        // registers.
+        match self {
+            Self::Line64(v) => unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), v.len()) },
+            Self::Line32(v) => unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), v.len()) },
+            Self::Packed(v) => v,
+        }
+    }
+}
+
+impl<T, const L: usize> std::ops::DerefMut for LaneRegs<T, L> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [[T; L]] {
+        // SAFETY: as in `deref`.
+        match self {
+            Self::Line64(v) => unsafe {
+                std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), v.len())
+            },
+            Self::Line32(v) => unsafe {
+                std::slice::from_raw_parts_mut(v.as_mut_ptr().cast(), v.len())
+            },
+            Self::Packed(v) => v,
+        }
+    }
+}
+
 struct BandScratch<T, const L: usize> {
-    b_re: Vec<[T; L]>,
-    b_im: Vec<[T; L]>,
-    real_regs: Vec<[T; L]>,
-    cplx_re: Vec<[T; L]>,
-    cplx_im: Vec<[T; L]>,
+    b_re: LaneRegs<T, L>,
+    b_im: LaneRegs<T, L>,
+    real_regs: LaneRegs<T, L>,
+    cplx_re: LaneRegs<T, L>,
+    cplx_im: LaneRegs<T, L>,
     facs: Vec<(usize, [T; L], [T; L])>,
     starts: Vec<usize>,
     /// `coupling x weight` per [`ClosurePlan`] pair for the chunk whose
     /// first point `pair_chunk` holds (`usize::MAX`: none yet).
-    pair_re: Vec<[T; L]>,
-    pair_im: Vec<[T; L]>,
+    pair_re: LaneRegs<T, L>,
+    pair_im: LaneRegs<T, L>,
     pair_chunk: Vec<usize>,
 }
 
@@ -6465,15 +6537,15 @@ impl<T: Carrier> ClosureCtx<'_, T> {
         let zero_lane: [T; L] = std::array::from_fn(|_| zero.clone());
 
         let make_scratch = || BandScratch {
-            b_re: vec![zero_lane.clone(); band_size * width],
-            b_im: vec![zero_lane.clone(); band_size * width],
-            real_regs: vec![zero_lane.clone(); cplan.max_real_regs],
-            cplx_re: vec![zero_lane.clone(); cplan.max_cplx_regs],
-            cplx_im: vec![zero_lane.clone(); cplan.max_cplx_regs],
+            b_re: LaneRegs::new(&zero_lane, band_size * width),
+            b_im: LaneRegs::new(&zero_lane, band_size * width),
+            real_regs: LaneRegs::new(&zero_lane, cplan.max_real_regs),
+            cplx_re: LaneRegs::new(&zero_lane, cplan.max_cplx_regs),
+            cplx_im: LaneRegs::new(&zero_lane, cplan.max_cplx_regs),
             facs: Vec::new(),
             starts: Vec::new(),
-            pair_re: vec![zero_lane.clone(); cplan.pairs],
-            pair_im: vec![zero_lane.clone(); cplan.pairs],
+            pair_re: LaneRegs::new(&zero_lane, cplan.pairs),
+            pair_im: LaneRegs::new(&zero_lane, cplan.pairs),
             pair_chunk: vec![usize::MAX; cplan.pairs],
         };
 

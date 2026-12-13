@@ -1811,3 +1811,26 @@ fn a_skipped_closure_row_keeps_the_currents_a_read_block_row_needs() {
         );
     }
 }
+
+/// Lane registers that fill whole 64- or 32-byte lines start on such a
+/// boundary and keep their values as a plain contiguous register array.
+#[test]
+fn lane_registers_start_on_their_line_boundaries() {
+    fn check<const L: usize>(align: usize) {
+        let fill: [f64; L] = std::array::from_fn(|l| l as f64 + 0.5);
+        let mut regs = LaneRegs::<f64, L>::new(&fill, 7);
+        assert_eq!(regs.len(), 7);
+        assert_eq!(regs.as_ptr() as usize % align, 0, "L = {L}");
+        assert!(regs.iter().all(|r| r == &fill));
+        regs[3][L - 1] = -1.0;
+        let flat: Vec<f64> = regs.iter().flatten().copied().collect();
+        assert_eq!(flat.len(), 7 * L);
+        assert_eq!(flat[3 * L + L - 1], -1.0);
+        assert_eq!(flat.iter().filter(|&&x| x == -1.0).count(), 1);
+    }
+    check::<1>(std::mem::align_of::<f64>());
+    check::<2>(std::mem::align_of::<f64>());
+    check::<4>(32);
+    check::<8>(64);
+    check::<16>(64);
+}
