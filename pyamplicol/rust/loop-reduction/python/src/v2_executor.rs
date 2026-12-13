@@ -730,7 +730,20 @@ impl LaneValues {
 /// A position of a native sequence (`V2Lanes`, `V2Values`): `index` as
 /// Python reads it (a negative one from the end), checked against `count`.
 fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
-    let position: isize = match index.extract::<isize>() {
+    // Run Python's `__index__` protocol separately from `isize` narrowing so an
+    // `OverflowError` raised by a custom `__index__` propagates as on Python
+    // lists, while narrowing a huge `int` (`±2**100`) maps to `IndexError`.
+    let int_owned;
+    let int_obj = if index.is_instance_of::<pyo3::types::PyInt>() {
+        index
+    } else {
+        int_owned = index
+            .py()
+            .import("operator")?
+            .call_method1("index", (index,))?;
+        &int_owned
+    };
+    let position: isize = match int_obj.extract::<isize>() {
         Ok(position) => position,
         Err(err) if err.is_instance_of::<pyo3::exceptions::PyOverflowError>(index.py()) => {
             return Err(pyo3::exceptions::PyIndexError::new_err(

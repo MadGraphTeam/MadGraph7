@@ -7937,9 +7937,21 @@ fn propagators_read_outputs(
         })
         .collect();
     ranges.sort_unstable();
+    // Merge overlapping or nested intervals (e.g. `[814,818)` and `[815,816)`)
+    // so binary search by start position cannot test only a shorter nested range.
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut()
+            && start <= last.1
+        {
+            last.1 = last.1.max(end);
+        } else {
+            merged.push((start, end));
+        }
+    }
     let hit = |at: usize| {
-        let k = ranges.partition_point(|&(start, _)| start <= at);
-        k > 0 && at < ranges[k - 1].1
+        let k = merged.partition_point(|&(start, _)| start <= at);
+        k > 0 && at < merged[k - 1].1
     };
     written.iter().any(|&o| {
         let (_, propagator, momentum, _, _, _) = step.outputs[o];

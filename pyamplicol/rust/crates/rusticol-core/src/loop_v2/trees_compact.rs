@@ -280,6 +280,12 @@ impl TreeProgram {
         for (block, &extent) in self.blocks.iter().zip(&extents) {
             for &start in block.iter().flatten() {
                 if start < tree_size {
+                    if start.saturating_add(extent) > tree_size {
+                        // A closure read that crosses from tree state into
+                        // counterterm state cannot safely compact either state
+                        // independently; preserve both states uncompacted.
+                        return;
+                    }
                     tree_reads.push((start, start + extent));
                 } else {
                     ct_reads.push((start - tree_size, start - tree_size + extent));
