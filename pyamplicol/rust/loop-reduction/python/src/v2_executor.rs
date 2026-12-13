@@ -706,6 +706,14 @@ impl LaneValues {
         })
     }
 
+    /// Value `index` as the `[re, im]` pair `Values` exports.
+    fn pair<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match self {
+            Self::Float(v) => v[index].into_pyobject(py)?.into_any(),
+            Self::Text(v) => v[index].clone().into_pyobject(py)?.into_any(),
+        })
+    }
+
     /// Python's `==` of the formed values (binary64 by `==`: a NaN never
     /// equals itself, -0.0 equals 0.0).
     fn same(&self, other: &Self) -> bool {
@@ -717,7 +725,7 @@ impl LaneValues {
     }
 }
 
-/// A position of a native sequence (`V2Lanes`): `index` as
+/// A position of a native sequence (`V2Lanes`, `V2Values`): `index` as
 /// Python reads it (a negative one from the end), checked against `count`.
 fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
     let position: isize = index.extract()?;
@@ -748,6 +756,150 @@ fn sequence_slice<'py>(
         .map(|k| item((found.start + k as isize * found.step) as usize))
         .collect::<PyResult<Vec<_>>>()?;
     Ok(PyList::new(py, items)?.into_any())
+}
+
+/// A point's exported complex values, owned natively (`Values`): its
+/// amplitude slots (`runs`: per slot its `[re, im]` pairs, the sequence of
+/// slots `Evaluation::amplitudes` exported before) or its counterterm kets
+/// (no runs: the flat sequence of `[re, im]` pairs). Items are formed only
+/// when read; [`induced_squares`] reads the binary64 values in place.
+/// Equal to another sequence of the same items; copies and pickles are
+/// plain lists of them.
+#[pyclass(name = "V2Values", frozen, sequence)]
+struct V2Values {
+    /// Slot `i` is `values[offsets[i]..offsets[i + 1]]`; None: flat.
+    offsets: Option<Vec<usize>>,
+    values: LaneValues,
+}
+
+impl V2Values {
+    /// The slots `slots`, one run each.
+    fn slots<T: Exchanged>(slots: &[Vec<Complex<T>>], bits: u32) -> Self {
+        let total = slots.iter().map(Vec::len).sum();
+        let mut values = T::lane_values(total);
+        let mut offsets = Vec::with_capacity(slots.len() + 1);
+        offsets.push(0);
+        for slot in slots {
+            T::export_into(slot, bits, &mut values);
+            offsets.push(values.len());
+        }
+        Self {
+            offsets: Some(offsets),
+            values,
+        }
+    }
+
+    /// The flat values `values`.
+    fn flat(values: Values) -> Self {
+        Self {
+            offsets: None,
+            values: match values {
+                Values::Float(v) => LaneValues::Float(v),
+                Values::Text(v) => LaneValues::Text(v),
+            },
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.offsets
+            .as_ref()
+            .map_or(self.values.len(), |offsets| offsets.len() - 1)
+    }
+
+    fn item<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        match &self.offsets {
+            Some(offsets) => self.values.pairs(py, offsets[index]..offsets[index + 1]),
+            None => self.values.pair(py, index),
+        }
+    }
+
+    fn list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let items = (0..self.count())
+            .map(|index| self.item(py, index))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyList::new(py, items)
+    }
+
+    /// The binary64 run `index` (a slot, or with no runs every value).
+    fn floats(&self, index: Option<usize>) -> Option<&[[f64; 2]]> {
+        let LaneValues::Float(values) = &self.values else {
+            return None;
+        };
+        match (&self.offsets, index) {
+            (Some(offsets), Some(i)) => Some(&values[offsets[i]..offsets[i + 1]]),
+            (None, None) => Some(values),
+            _ => None,
+        }
+    }
+}
+
+#[pymethods]
+impl V2Values {
+    fn __len__(&self) -> usize {
+        self.count()
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        index: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if let Ok(slice) = index.cast::<PySlice>() {
+            return sequence_slice(py, slice, self.count(), |i| self.item(py, i));
+        }
+        self.item(py, sequence_index(index, self.count())?)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        self.list(py)?.as_any().try_iter()
+    }
+
+    fn __richcmp__<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, PyAny>,
+        op: CompareOp,
+    ) -> PyResult<Py<PyAny>> {
+        let equal = match op {
+            CompareOp::Eq | CompareOp::Ne => {
+                if let Ok(other) = other.cast::<V2Values>() {
+                    let other = other.get();
+                    self.offsets == other.offsets && self.values.same(&other.values)
+                } else {
+                    self.list(py)?.as_any().eq(other)?
+                }
+            }
+            _ => return Ok(py.NotImplemented()),
+        };
+        Ok(PyBool::new(py, equal == matches!(op, CompareOp::Eq))
+            .to_owned()
+            .into_any()
+            .unbind())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(self.list(py)?.repr()?.to_string())
+    }
+
+    /// Copies and pickles are the plain list of the items.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let list = self.list(py)?;
+        (py.get_type::<PyList>(), (list,))
+            .into_pyobject(py)
+            .map(Bound::into_any)
+    }
+
+    fn __deepcopy__<'py>(
+        &self,
+        py: Python<'py>,
+        _memo: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        self.list(py)
+    }
+
+    fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        self.list(py)
+    }
 }
 
 /// One point's reduction lanes, owned natively: per lane `((family, order,
@@ -921,7 +1073,7 @@ struct Evaluation {
     /// Amplitude-mode plans (loop-induced): per point and (loop order,
     /// column) slot `order * columns + column` the bare loop amplitude per
     /// Laurent coefficient (`PointResult::amplitudes`), else None.
-    amplitudes: Option<Vec<Vec<Values>>>,
+    amplitudes: Option<Vec<V2Values>>,
     /// Their re-test, when a check ran.
     amplitude_check: Option<Vec<Vec<Values>>>,
     /// Per point and slot `Σ_f |ΔΩ_f| / (16π²)` per coefficient (`Reals`),
@@ -934,7 +1086,7 @@ struct Evaluation {
     /// Amplitude-mode plans with native trees and counterterms: per point
     /// the counterterm kets (`TreeInputs::kets`: rows × ket components in
     /// the counterterm program's layout), else None.
-    counterterm_kets: Option<Vec<Values>>,
+    counterterm_kets: Option<Vec<V2Values>>,
     /// An amplitude-mode row selection (`rows`): the plan rows, ascending,
     /// whose slots `amplitudes`, their re-test, budget and term scale and
     /// `counterterm_kets` carry (the layout of every row restricted to
@@ -1039,7 +1191,12 @@ fn export_evaluation<T: Exchanged + Real>(
             .map(|slot| T::export(slot, bits))
             .collect::<Vec<_>>()
     };
-    let amplitudes = amplitude.then(|| results.iter().map(|r| slots(&r.amplitudes)).collect());
+    let amplitudes = amplitude.then(|| {
+        results
+            .iter()
+            .map(|r| V2Values::slots(&r.amplitudes, bits))
+            .collect()
+    });
     let amplitude_check = amplitude_checked.then(|| {
         results
             .iter()
@@ -1636,7 +1793,7 @@ where
         }
     };
     let (mut born, mut loop_born, mut counterterms) = (None, None, None);
-    let mut kets: Option<Vec<Values>> = None;
+    let mut kets: Option<Vec<V2Values>> = None;
     let mut columns: Option<Vec<Vec<Values>>> = None;
     let mut correlations: Option<Vec<Values>> = None;
     let mut results = Vec::with_capacity(points);
@@ -1681,18 +1838,15 @@ where
         extend(&mut born, native.born_squared.map(export));
         extend(&mut loop_born, native.loop_born.map(export));
         extend(&mut counterterms, native.counterterms.map(export));
-        extend(
-            &mut kets,
-            native.kets.map(|points| {
-                points
-                    .iter()
-                    .map(|values| match &kept {
+        if let Some(points) = native.kets {
+            kets.get_or_insert_with(Vec::new)
+                .extend(points.iter().map(|values| {
+                    V2Values::flat(match &kept {
                         Some(kept) => T::export(&kept.rows_of(values), bits),
                         None => T::export(values, bits),
                     })
-                    .collect()
-            }),
-        );
+                }));
+        }
         if let Some(correlator) = dipoles {
             // The Born vectors' colour correlations (M-FINAL MF-8G-3), in
             // the report's "trees: dipoles" stage.
@@ -3468,8 +3622,76 @@ fn square_amplitudes(
 type KetLayout = (usize, usize, Vec<(usize, usize, usize, usize, f64)>);
 
 /// One loop-induced point of [`induced_squares`]: `(slots, kets, average)`:
-/// its slot values, its counterterm kets (or None) and its average.
-type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
+/// its slot values, its counterterm kets (or None) and its average. The
+/// slots and kets are the executor's native outputs (`V2Values`, read in
+/// place) or plain sequences of `[re, im]` pairs.
+type InducedPoint<'py> = (Bound<'py, PyAny>, Option<Bound<'py, PyAny>>, f64);
+
+/// Binary64 values of [`induced_squares`]: an executor output, read in
+/// place, or values extracted from a Python sequence.
+enum Floats<T> {
+    Native(Py<V2Values>),
+    Owned(T),
+}
+
+impl Floats<Vec<Vec<[f64; 2]>>> {
+    fn slots(values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match values.cast::<V2Values>() {
+            Ok(native) if native.get().offsets.is_some() => {
+                native_floats(native)?;
+                Ok(Self::Native(native.clone().unbind()))
+            }
+            _ => Ok(Self::Owned(values.extract()?)),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Native(values) => values.get().count(),
+            Self::Owned(values) => values.len(),
+        }
+    }
+
+    fn cell(&self, index: usize) -> &[[f64; 2]] {
+        match self {
+            Self::Native(values) => values
+                .get()
+                .floats(Some(index))
+                .expect("binary64 slots (checked when read)"),
+            Self::Owned(values) => &values[index],
+        }
+    }
+}
+
+impl Floats<Vec<[f64; 2]>> {
+    fn flat(values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match values.cast::<V2Values>() {
+            Ok(native) if native.get().offsets.is_none() => {
+                native_floats(native)?;
+                Ok(Self::Native(native.clone().unbind()))
+            }
+            _ => Ok(Self::Owned(values.extract()?)),
+        }
+    }
+
+    fn values(&self) -> &[[f64; 2]] {
+        match self {
+            Self::Native(values) => values
+                .get()
+                .floats(None)
+                .expect("binary64 values (checked when read)"),
+            Self::Owned(values) => values,
+        }
+    }
+}
+
+/// A native output of [`induced_squares`] must carry binary64 values.
+fn native_floats(values: &Bound<'_, V2Values>) -> PyResult<()> {
+    match values.get().values {
+        LaneValues::Float(_) => Ok(()),
+        LaneValues::Text(_) => Err(error("binary64 amplitude outputs")),
+    }
+}
 
 /// |A|^2 of every binary64 point of a loop-induced batch from the
 /// executor's own outputs (`V2Executor.evaluate`'s `amplitudes` and
@@ -3487,7 +3709,7 @@ type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
 #[allow(clippy::too_many_arguments)]
 fn induced_squares(
     py: Python<'_>,
-    points: Vec<InducedPoint>,
+    points: Vec<InducedPoint<'_>>,
     rows: usize,
     basis: usize,
     width: usize,
@@ -3503,12 +3725,22 @@ fn induced_squares(
         .iter()
         .map(|[re, im]| Complex::new(*re, *im))
         .collect();
+    let points = points
+        .iter()
+        .map(|(cells, values, average)| {
+            Ok((
+                Floats::slots(cells)?,
+                values.as_ref().map(Floats::flat).transpose()?,
+                *average,
+            ))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
     py.detach(|| {
         let zero = Complex::new(0.0, 0.0);
         points
             .iter()
             .map(|(cells, values, average)| {
-                if cells.len() != slots * rows * basis {
+                if cells.count() != slots * rows * basis {
                     return Err(error(
                         "amplitude slots per (loop order, row, basis element)",
                     ));
@@ -3520,9 +3752,9 @@ fn induced_squares(
                     for r in 0..rows {
                         let base = (o * rows + r) * basis;
                         total[o * rows + r] = Some(
-                            cells[base..base + basis]
-                                .iter()
-                                .map(|cell| {
+                            (base..base + basis)
+                                .map(|index| {
+                                    let cell = cells.cell(index);
                                     let n = if width == 1 { 1 } else { width.min(cell.len()) };
                                     cell[..n]
                                         .iter()
@@ -3534,6 +3766,7 @@ fn induced_squares(
                     }
                 }
                 if let Some(values) = values {
+                    let values = values.values();
                     if values.len() != rows * components {
                         return Err(error("counterterm kets per (row, ket component)"));
                     }
@@ -3853,6 +4086,7 @@ fn resolved_subset(
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<V2Executor>()?;
     module.add_class::<V2Lanes>()?;
+    module.add_class::<V2Values>()?;
     module.add_class::<PySelectionTemplate>()?;
     module.add_function(wrap_pyfunction!(selection_template, module)?)?;
     module.add_function(wrap_pyfunction!(resolved_subset, module)?)?;
