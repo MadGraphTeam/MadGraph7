@@ -4453,6 +4453,75 @@ class LazyLanes(Mapping):
         return dict(self._get())
 
 
+def _laurent_of(value: Any) -> Laurent:
+    """A component entry of ``_Components`` as its ``Laurent``."""
+
+    return value if isinstance(value, Laurent) else Laurent(*value)
+
+
+def _coefficients_of(value: Any) -> tuple[Any, ...]:
+    """``_laurent_of(value).coefficients`` without forming the ``Laurent``."""
+
+    if isinstance(value, Laurent):
+        return value.coefficients
+    if len(value) == 1 or value[1] is None:
+        return (value[0],)
+    return tuple(value)
+
+
+class _Components(Mapping):
+    """``PointResult.components`` of an assembled point: per component name
+    (``COMPONENTS`` order) a ``{sector: Laurent}`` dict in sector order, each
+    formed on its first read from the assembly's coefficient lists (a
+    ``Laurent`` or the list a ``Laurent`` is made of): the same keys, values
+    and order as the dict ``_assemble`` formed eagerly."""
+
+    __slots__ = ("_entries", "_formed")
+
+    def __init__(self, entries: dict[str, list[tuple[Orders, Any]]]):
+        self._entries = entries
+        self._formed: dict[str, dict[Orders, Laurent]] = {}
+
+    def __getitem__(self, name: str) -> dict[Orders, Laurent]:
+        found = self._formed.get(name)
+        if found is None:
+            entries = self._entries[name]
+            found = self._formed[name] = {
+                sector: _laurent_of(value) for sector, value in entries
+            }
+        return found
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._entries
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _Components):
+            other = dict(other.items())
+        return dict(self.items()) == other
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return repr(dict(self.items()))
+
+    def copy(self) -> dict:
+        return dict(self.items())
+
+    def coefficients(self, name: str) -> list[tuple[Any, ...]]:
+        """The coefficients of component ``name`` per sector, in order,
+        without forming its ``Laurent`` values."""
+
+        if name in self._formed:
+            return [laurent.coefficients for laurent in self._formed[name].values()]
+        return [_coefficients_of(value) for _sector, value in self._entries[name]]
+
+
 class _PointEvaluation:
     """All per-point work of ``LoopSlice.evaluate`` in one carrier."""
 
@@ -5499,9 +5568,59 @@ class _PointEvaluation:
             origins = {origin: {name: {} for name in COMPONENTS} for origin in ORIGINS}
             # A model with pole regulators: the counterterms' own UV parts.
             counterterms_uv = self._counterterms_uv()
-        components: dict[str, dict[Orders, Laurent]] = {name: {} for name in COMPONENTS}
         counterterms = self.counterterms
         powers = LAURENT_POWERS[:width]
+        if origins is None:
+            # Unsplit: the components' coefficient lists, each component's
+            # dict formed on first read (``_Components``).
+            entries: dict[str, list[tuple[Orders, Any]]] = {
+                name: [] for name in COMPONENTS
+            }
+            # Per component and coefficient the sectors' values in sector
+            # order (the totals' terms), while every value has ``width``.
+            terms: list[list[Any]] | None = [[] for _ in range(6 * width)]
+            for sector, _pairs in slice_.sectors:
+                found = bare.get(sector)
+                if found is None:
+                    found = Laurent(*[zero] * width)
+                local = [
+                    [counterterms.get((name, sector, power), zero) for power in powers]
+                    for name in LOCAL_COMPONENTS
+                ]
+                coefficients = found.coefficients
+                if len(coefficients) == width:
+                    # ``uv_local + field`` and ``bare + uv + r2`` (``Laurent.
+                    # __add__``), coefficient by coefficient in the same order.
+                    r2_terms, local_terms, field_terms = local
+                    uv = [a + b for a, b in zip(local_terms, field_terms, strict=True)]
+                    virtual = [
+                        (a + b) + c
+                        for a, b, c in zip(coefficients, uv, r2_terms, strict=True)
+                    ]
+                    values = (virtual, found, uv, *local)
+                    if terms is not None:
+                        k = 0
+                        for column in (virtual, coefficients, uv, *local):
+                            for value in column:
+                                terms[k].append(value)
+                                k += 1
+                else:
+                    r2, uv_local, field = (Laurent(*column) for column in local)
+                    uv = uv_local + field
+                    virtual = found + uv + r2
+                    values = (virtual, found, uv, *local)
+                    terms = None
+                for name, value in zip(COMPONENTS, values, strict=True):
+                    entries[name].append((sector, value))
+            totals = None
+            if terms is not None:
+                # ``_assemble_result``'s totals: each coefficient's sum from
+                # zero in sector order.
+                totals = [sum(self.born.values(), zero)]
+                totals.extend(sum(column, zero) for column in terms)
+            self._assemble_result(_Components(entries), width, zero, None, totals)
+            return
+        components: dict[str, dict[Orders, Laurent]] = {name: {} for name in COMPONENTS}
         for sector, _pairs in slice_.sectors:
             values = {
                 "bare": bare.get(sector, Laurent(*[zero] * width)),
@@ -5555,11 +5674,32 @@ class _PointEvaluation:
                 values["virtual"] = values["bare"] + values["uv"] + values["r2"]
             for name in COMPONENTS:
                 components[name][sector] = values[name]
-        totals = [sum(self.born.values(), zero)]
-        for name in COMPONENTS:
-            columns = [laurent.coefficients for laurent in components[name].values()]
-            for k in range(width):
-                totals.append(sum([column[k] for column in columns], zero))
+        self._assemble_result(components, width, zero, origins)
+
+    def _assemble_result(
+        self,
+        components: Mapping[str, Mapping[Orders, Laurent]],
+        width: int,
+        zero: Any,
+        origins: Any,
+        totals: list[Any] | None = None,
+    ) -> None:
+        """The rest of ``_assemble``: the totals (unless given), the point's
+        ``result`` of ``components`` (a dict per component, or
+        ``_Components``), its absolute budget and re-test deviations."""
+
+        slice_ = self.slice
+        if totals is None:
+            totals = [sum(self.born.values(), zero)]
+            for name in COMPONENTS:
+                if isinstance(components, _Components):
+                    columns = components.coefficients(name)
+                else:
+                    columns = [
+                        laurent.coefficients for laurent in components[name].values()
+                    ]
+                for k in range(width):
+                    totals.append(sum([column[k] for column in columns], zero))
         # Catani's operators are the full-colour pole prediction of QCD and
         # QED corrections (massless and stable massive coloured or charged
         # legs; ``_ir_poles``); in "uv" mode the renormalised virtual has no
@@ -5579,9 +5719,10 @@ class _PointEvaluation:
             pole_origins=origins,
             loop_born=self.loop_born,
         )
+        # The local components, formed when the absolute budget is read.
         self._absolute_from(
             self._lane_coefficients(),
-            [components[name] for name in LOCAL_COMPONENTS],
+            lambda: [components[name] for name in LOCAL_COMPONENTS],
         )
         self._set_deviations()
 
@@ -5599,6 +5740,9 @@ class _PointEvaluation:
             if callable(lanes):
                 # The lanes' coefficients, formed now (``_lane_coefficients``).
                 lanes = lanes()
+            if callable(local):
+                # The local components, formed now (``_assemble``).
+                local = local()
             # In the Decimal context of the assembly that set it.
             with localcontext(context):
                 self.__dict__["_absolute"] = self._lane_budget(lanes, local)
@@ -5610,8 +5754,8 @@ class _PointEvaluation:
         self.__dict__["_absolute"] = value
 
     def _absolute_from(self, lanes, local=()) -> None:
-        """Set ``absolute`` to the budget of ``lanes`` and ``local``, formed
-        when it is first read."""
+        """Set ``absolute`` to the budget of ``lanes`` and ``local`` (each
+        possibly a callable forming them), formed when it is first read."""
 
         self.__dict__["_absolute_pending"] = (lanes, local, getcontext().copy())
 

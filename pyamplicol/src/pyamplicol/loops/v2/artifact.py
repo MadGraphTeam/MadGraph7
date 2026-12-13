@@ -3460,6 +3460,9 @@ class V2VirtualRuntime:
                 found = orders[order] = canonical_order(order)
             return found
 
+        # A Born order a point lacks reads the carrier's zero.
+        zero = _zero(carrier)
+
         for index, result in enumerate(results):
             if result is None:
                 reason = "; ".join(failures.get(index, ["failed"]))
@@ -3491,7 +3494,7 @@ class V2VirtualRuntime:
                 for sector, laurent in result.components["virtual"].items()
             }
             born_values.append(
-                tuple(born.get(order, _zero(carrier)) for order in self._born_orders)
+                tuple(born.get(order, zero) for order in self._born_orders)
             )
             values.append(
                 tuple(

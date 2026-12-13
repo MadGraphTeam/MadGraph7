@@ -1673,6 +1673,47 @@ def _freeze_axes(
     )
 
 
+def _frozen_floats(
+    values: object,
+    dimensions: tuple[int, ...],
+    laurent: bool,
+    with_poles: bool,
+) -> _FrozenAxis | None:
+    """``_freeze_axes`` of binary64 values whose scalars are all finite
+    floats (the common binary64 lane: the same tuples and Laurent
+    coefficients), or None for anything else (the general path decides)."""
+
+    if not dimensions:
+        if type(values) is float and math.isfinite(values):
+            return values
+        return None
+    if not isinstance(values, (tuple, list)) or len(values) != dimensions[0]:
+        return None
+    if laurent and dimensions == (3,):
+        finite, single, double = values
+        if type(finite) is not float or not math.isfinite(finite):
+            return None
+        if not with_poles:
+            if single is not None or double is not None:
+                return None
+            return LaurentCoefficients(finite, None, None)  # type: ignore[arg-type]
+        if (
+            type(single) is not float
+            or type(double) is not float
+            or not (math.isfinite(single) and math.isfinite(double))
+        ):
+            return None
+        return LaurentCoefficients(finite, single, double)
+    inner = dimensions[1:]
+    out = []
+    for value in values:
+        frozen = _frozen_floats(value, inner, laurent, with_poles)
+        if frozen is None:
+            return None
+        out.append(frozen)
+    return tuple(out)
+
+
 def _sum(values: tuple[VirtualScalar, ...]) -> VirtualScalar:
     """Only output aggregation; numerical evaluation remains in native batches."""
     if not values:
@@ -1788,6 +1829,25 @@ def _common(
             frozen_born.append(None)
             frozen_values.append(None)
             continue
+        with_poles = computes_poles(result.poles)
+        if diagnostic.arithmetic == "double":
+            # Binary64 lanes of finite floats only: validated and frozen at
+            # once (``_freeze_axes``' result); anything else takes the
+            # general path below, which refuses it as before.
+            born_floats = _frozen_floats(born, born_dimensions, False, with_poles)
+            virtual_floats = _frozen_floats(
+                virtual, virtual_dimensions, True, with_poles
+            )
+            if (
+                born_floats is not None
+                and virtual_floats is not None
+                # Each checked container holds a float: one scalar kind.
+                and math.prod(virtual_dimensions) > 0
+                and (contribution == "loop-induced" or math.prod(born_dimensions) > 0)
+            ):
+                frozen_born.append(born_floats)
+                frozen_values.append(virtual_floats)
+                continue
         frozen_born.append(
             _freeze_axes(
                 born, born_dimensions, result.correlated, diagnostic.arithmetic
@@ -1800,7 +1860,7 @@ def _common(
                 result.correlated,
                 diagnostic.arithmetic,
                 True,
-                computes_poles(result.poles),
+                with_poles,
             )
         )
         # (A loop-induced result's Born axes have zero length: no container.)
