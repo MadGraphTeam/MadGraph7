@@ -768,10 +768,10 @@ class TestCmdLoop(unittest.TestCase):
         proc_dir = pjoin(out_dir, 'SubProcesses', 'P0_gg_zz')
         prefix = open(pjoin(proc_dir, 'proc_prefix.txt')).read().strip()
 
-        # GET_DENSITY must hand its legs to improve_ps for the duration of
-        # the loop evaluation only
+        # GET_DENSITY_ALL (called by GET_DENSITY) must hand its legs to
+        # improve_ps for the duration of the loop evaluation only
         flows = open(pjoin(proc_dir, 'compute_color_flows.f')).read()
-        get_density = flows.split('SUBROUTINE %sGET_DENSITY(' % prefix)[1]
+        get_density = flows.split('SUBROUTINE %sGET_DENSITY_ALL(' % prefix)[1]
         get_density = get_density.split('\n      END\n')[0]
         self.assertIn('COMMON/%sDENSITY_POS/' % prefix, get_density)
         call = get_density.index('CALL %sSLOOPMATRIX' % prefix)
