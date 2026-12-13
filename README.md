@@ -25,11 +25,11 @@ The previous major version,
 
 Download the latest release tarball from the
 [releases page](https://github.com/MadGraphTeam/MadGraph7/releases), unpack it and start
-the interface:
+the interface (replace `X.Y.Z` with the version you downloaded):
 
 ```sh
-tar xzf MG7_v0.2.0.tar.gz
-cd MG7_v0_2_0
+tar xzf MG7_vX.Y.Z.tar.gz
+cd MG7_vX_Y_Z
 ./bin/madgraph
 ```
 
