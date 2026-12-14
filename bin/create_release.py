@@ -120,6 +120,7 @@ ALIAS = {'herquet': 'michelherquet',
          'spyrosargyropoulos': 'spyridonargyropoulos',
          'zenny': 'zennywettersten',
          'zeniheisser': 'zennywettersten',
+         'frantisekmassaro': 'danielemassaro',
          }
 
 # Git identities that are not people: AI coding agents and placeholder

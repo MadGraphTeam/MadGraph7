@@ -109,6 +109,11 @@ class TestFirstContributions(unittest.TestCase):
                            ('Timea Vitos timea.vitos@thep.lu.se', '2021-11-19'))
         self.assertEqual(found, {'timeavitos': '2021-11-19'})
 
+    def test_frantisek_massaro_is_daniele_massaro(self):
+        found = self.first(('Frantisek Massaro', '2024-01-01'),
+                           ('Daniele Massaro', '2024-07-04'))
+        self.assertEqual(found, {'danielemassaro': '2024-01-01'})
+
     def test_mg_user_is_marco_zaro(self):
         found = self.first(('mg_user', '2009-01-01'),
                            ('Marco Zaro', '2011-04-15'),
