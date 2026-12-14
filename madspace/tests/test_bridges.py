@@ -11,6 +11,12 @@ import pytest
 
 import madspace as ms
 
+# gradients through a phase-space mapping need the generated backward kernels
+pytestmark = pytest.mark.skipif(
+    not getattr(ms, "kernelgen_extra_backward", True),
+    reason="built without KERNELGEN_EXTRA_BACKWARD",
+)
+
 E_CM = 13000.0
 MASSES = [0.0, 0.0, 173.0, 173.0, 0.0]  # g g -> t t~ g
 

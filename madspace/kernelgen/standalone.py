@@ -3,6 +3,7 @@ ctypes, without the madspace runtime. Used by the tests and benchmarks."""
 
 import ctypes
 import hashlib
+import platform
 import subprocess
 import tempfile
 from pathlib import Path
@@ -98,6 +99,7 @@ class Library:
                     "c++",
                     "-std=c++17",
                     *flags,
+                    *NO_CONTRACT,
                     "-shared",
                     "-fPIC",
                     "-o",
@@ -208,16 +210,23 @@ int main() {
 }
 """
 
-# compiler flags and define of each vector target, as in CMakeLists.txt
+# compiler flags and define of each vector target, as in CMakeLists.txt. The
+# x86 targets are cross-compiled with -arch x86_64 on Macs (run through Rosetta
+# on Apple ARM); gcc does not know -arch, and elsewhere the native compiler
+# targets the machine itself.
+_X86 = ["-arch", "x86_64"] if platform.system() == "Darwin" else []
 VECTOR_FLAGS = {
     "neon": ["-DUSE_SIMD_NEON=1"],
-    "avx2": ["-arch", "x86_64", "-mavx2", "-mfma", "-DUSE_SIMD_AVX2=1"],
+    "avx2": [*_X86, "-mavx2", "-mfma", "-DUSE_SIMD_AVX2=1"],
     "avx512y": [
-        "-arch", "x86_64", "-mavx2", "-mfma", "-mavx512f", "-mavx512vl",
+        *_X86, "-mavx2", "-mfma", "-mavx512f", "-mavx512vl",
         "-mavx512dq", "-DUSE_SIMD_AVX512Y=1",
     ],
-    "avx512": ["-arch", "x86_64", "-mavx512f", "-mfma", "-DUSE_SIMD_AVX512=1"],
+    "avx512": [*_X86, "-mavx512f", "-mfma", "-DUSE_SIMD_AVX512=1"],
 }  # fmt: skip
+# as the generated sources in CMakeLists.txt: the generator decides where
+# products are fused into FMA, the compiler must not contract the others
+NO_CONTRACT = ["-ffp-contract=off"]
 
 
 class VectorExecutable:
@@ -262,7 +271,7 @@ class VectorExecutable:
         src.append(f"static const KgEntry kg_table[] = {{{table}}};")
         src.append(_MAIN)
         source = "\n".join(src)
-        all_flags = ["-std=c++17", *flags, *VECTOR_FLAGS[target]]
+        all_flags = ["-std=c++17", *flags, *NO_CONTRACT, *VECTOR_FLAGS[target]]
         key = source + " ".join(all_flags)
         digest = hashlib.sha1(key.encode()).hexdigest()[:16]
         cache = Path(cache_dir or tempfile.gettempdir()) / "kernelgen_standalone"

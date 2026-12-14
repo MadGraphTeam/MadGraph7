@@ -244,6 +244,14 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def("__str__", &to_string<BatchSize>)
         .def("__repr__", &to_string<BatchSize>);
     m.attr("batch_size") = py::cast(batch_size);
+#ifdef MADSPACE_KERNELGEN_EXTRA_BACKWARD
+    // whether the generated backward kernels of the instructions marked
+    // differentiable: generated are built; without them these instructions stop
+    // the gradient (KERNELGEN_EXTRA_BACKWARD in CMakeLists.txt)
+    m.attr("kernelgen_extra_backward") = true;
+#else
+    m.attr("kernelgen_extra_backward") = false;
+#endif
 
     py::classh<Type>(m, "Type", pydoc::doc("Type"))
         .def(

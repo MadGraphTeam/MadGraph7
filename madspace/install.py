@@ -862,6 +862,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Skip docstring and .pyi generation (default; no doxygen needed).",
     )
 
+    kg_grp = parser.add_mutually_exclusive_group()
+    kg_grp.add_argument(
+        "--kernelgen-extra-backward",
+        dest="kernelgen_extra_backward",
+        action="store_true",
+        help="Build the generated backward kernels of the instructions that are "
+        "only differentiable through kernelgen/ (differentiable: generated), "
+        "which makes them differentiable on the CPU (default with --system: "
+        "madspace as a library, tests).",
+    )
+    kg_grp.add_argument(
+        "--no-kernelgen-extra-backward",
+        dest="kernelgen_extra_backward",
+        action="store_false",
+        help="Leave them out (default without --system: MadGraph does not need "
+        "them); those instructions then stop the gradient, as on GPUs.",
+    )
+
     nvcomp_grp = parser.add_mutually_exclusive_group()
     nvcomp_grp.add_argument(
         "--nvcomp",
@@ -926,6 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
         openblas=None,
         simd=None,
         docs=None,
+        kernelgen_extra_backward=None,
         nvcomp=None,
         build_type=None,
     )
@@ -1049,6 +1068,16 @@ def main(argv: list[str] | None = None) -> None:
     else:
         enable_docs = False
 
+    # Extra generated backward kernels: explicit flag wins, else the saved value
+    # under --yes, else on for --system (madspace as a library) and off for the
+    # installation for MadGraph, which does not need them.
+    if args.kernelgen_extra_backward is not None:
+        enable_extra_backward = args.kernelgen_extra_backward
+    elif args.yes and "kernelgen_extra_backward" in saved:
+        enable_extra_backward = saved["kernelgen_extra_backward"]
+    else:
+        enable_extra_backward = bool(args.system)
+
     # Compute capabilities (see resolve_gpu_arch); prompt only for an enabled
     # backend whose architectures were neither given nor fixed by --yes
     cuda_arch = resolve_gpu_arch(args, saved, "cuda")
@@ -1122,6 +1151,10 @@ def main(argv: list[str] | None = None) -> None:
         cmd.append("-Ccmake.define.ENABLE_SIMD=ON")
     if enable_docs:
         cmd.append("-Ccmake.define.ENABLE_DOCS=ON")
+    cmd.append(
+        "-Ccmake.define.KERNELGEN_EXTRA_BACKWARD="
+        + ("ON" if enable_extra_backward else "OFF")
+    )
     cmd.append(f"-Ccmake.build-type={build_type}")
 
     env = install_build_deps(system=args.system)
@@ -1139,6 +1172,7 @@ def main(argv: list[str] | None = None) -> None:
             "openblas": enable_openblas,
             "simd": enable_simd,
             "docs": enable_docs,
+            "kernelgen_extra_backward": enable_extra_backward,
             "nvcomp": enable_nvcomp,
             "build_type": build_type,
         }

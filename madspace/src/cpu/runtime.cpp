@@ -131,18 +131,24 @@ using namespace madspace::kernels;
 #include "kernel_checks.inc"
 #endif
 
-// kernels generated from kernelgen/ for the level of this build, see kernelgen.hpp
-#if defined(USE_SIMD_NEON)
-#include "kernelgen_neon.inc"
-#elif defined(USE_SIMD_AVX512)
-#include "kernelgen_avx512.inc"
-#elif defined(USE_SIMD_AVX512Y)
-#include "kernelgen_avx512y.inc"
-#elif defined(USE_SIMD_AVX2)
-#include "kernelgen_avx2.inc"
-#else
-#include "kernelgen_scalar.inc"
-#endif
+// dispatch tables of the kernels generated from kernelgen/, defined in the
+// generated sources of the level of this build (see kernelgen.hpp)
+#include "kernelgen_kernels.hpp"
+
+namespace {
+
+// Kernels whose backward is only generated, in builds without these extra
+// backward kernels (KERNELGEN_EXTRA_BACKWARD=OFF), stop the gradient as on GPUs
+bool has_backward_kernel(int opcode) {
+    switch (opcode) {
+#include "runtime_no_backward.inc"
+        return false;
+    default:
+        return true;
+    }
+}
+
+} // namespace
 
 namespace {
 
@@ -1533,7 +1539,8 @@ CpuRuntime::CpuRuntime(const Function& function, ContextPtr context, bool concur
              output_shapes,
              batch_size_index,
              *this,
-             instr.instruction->differentiable(),
+             instr.instruction->differentiable() &&
+                 has_backward_kernel(instr.instruction->opcode()),
              {},
              dependency_count,
              dep_instrs_bw,

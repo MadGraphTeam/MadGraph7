@@ -1,4 +1,6 @@
 import argparse
+import contextlib
+import io
 import os
 from pathlib import Path
 
@@ -35,6 +37,14 @@ def main():
         "platforms whose baseline has it, such as ARM64).",
     )
     parser.add_argument(
+        "--kernelgen-no-extra-backward",
+        action="store_true",
+        help="Leave out the generated backward kernels of the instructions that are "
+        "only differentiable through them (differentiable: generated), which then "
+        "stop the gradient on the CPU too, as on GPUs. The backward kernels of the "
+        "instructions that are differentiable everywhere are always generated.",
+    )
+    parser.add_argument(
         "--kernelgen-cuda",
         action="store_true",
         help="Also write the CUDA versions of the generated kernels.",
@@ -63,26 +73,38 @@ def main():
     # kernels written in Python (kernelgen/), behind MADSPACE_KERNELGEN on the CPU
     from kernelgen import generate as kernelgen
 
+    extra_backward = not args.kernelgen_no_extra_backward
+    kernelgen.write_cpu_declarations(
+        commands, out_dir / "cpu" / "kernelgen_kernels.hpp", extra_backward
+    )
     for level in args.kernelgen_cpu:
         kernelgen.write_cpu(
             commands,
-            out_dir / "cpu" / f"kernelgen_{level}.inc",
+            out_dir / "cpu",
             level,
             args.kernelgen_vector_math,
             args.kernelgen_scalar_fma,
+            extra_backward,
         )
     if args.kernelgen_cuda:
         kernelgen.write_cuda(commands, out_dir / "gpu" / "kernelgen_cuda.inc")
     generated = set(kernelgen.generated_kernels(commands))
+    # instructions whose generated backward kernel is built
+    generated_backward = {
+        name
+        for name in generated
+        if kernelgen.builds_backward(commands[name], extra_backward)
+    }
 
     function_builder_mixin(commands, out_dir)
     instruction_set_python(commands, out_dir)
     instruction_set_mixin(commands, out_dir)
     runtime_mixin(commands, "cpu", out_dir, generated)
-    runtime_backward_mixin(commands, "cpu", out_dir, generated)
+    runtime_backward_mixin(commands, "cpu", out_dir, generated_backward)
+    runtime_no_backward(commands, "cpu", out_dir, generated_backward)
     runtime_mixin(commands, "gpu", out_dir)
     runtime_backward_mixin(commands, "gpu", out_dir)
-    runtime_no_backward(commands, "gpu", out_dir)
+    runtime_no_backward(commands, "gpu", out_dir, ())
     kernel_checks(commands, out_dir)
 
 
@@ -129,6 +151,19 @@ def expand_precisions(commands):
             sub_cmd["dispatch"] = precisions if precision == precisions[0] else []
             expanded[f"{name}_{precision}"] = sub_cmd
     return expanded
+
+
+@contextlib.contextmanager
+def open_generated(path):
+    """Like open(path, "w"), but leaves the file untouched when its content does
+    not change, so that ninja (restat) does not recompile what includes it."""
+    buf = io.StringIO()
+    yield buf
+    text = buf.getvalue()
+    path = Path(path)
+    if path.exists() and path.read_text() == text:
+        return
+    path.write_text(text)
 
 
 def write_autogen(f):
@@ -200,7 +235,7 @@ def doc_comment(name, cmd):
 
 
 def function_builder_mixin(commands, out_dir):
-    with open(out_dir / "compgraphs" / "function_builder_mixin.inc", "w") as f:
+    with open_generated(out_dir / "compgraphs" / "function_builder_mixin.inc") as f:
         write_autogen(f)
         first = True
         for name, cmd in commands.items():
@@ -251,7 +286,7 @@ def function_builder_mixin(commands, out_dir):
 
 
 def instruction_set_python(commands, out_dir):
-    with open(out_dir / "python" / "instruction_set.hpp", "w") as f:
+    with open_generated(out_dir / "python" / "instruction_set.hpp") as f:
         write_autogen(f)
         f.write(
             "#pragma once\n\n"
@@ -304,8 +339,8 @@ def format_type(data):
 
 def instruction_set_mixin(commands, out_dir):
     with (
-        open(out_dir / "compgraphs" / "instruction_set_mixin.inc", "w") as f,
-        open(out_dir / "compgraphs" / "opcode_mixin.inc", "w") as f_op,
+        open_generated(out_dir / "compgraphs" / "instruction_set_mixin.inc") as f,
+        open_generated(out_dir / "compgraphs" / "opcode_mixin.inc") as f_op,
     ):
         write_autogen(f)
         f.write("using SigType = SimpleInstruction::SigType;\n")
@@ -376,7 +411,7 @@ def kernelgen_case(opcode, call):
 
 
 def runtime_mixin(commands, device, out_dir, generated=()):
-    with open(out_dir / device / "runtime_mixin.inc", "w") as f:
+    with open_generated(out_dir / device / "runtime_mixin.inc") as f:
         write_autogen(f)
 
         for name, cmd in commands.items():
@@ -418,18 +453,21 @@ def runtime_mixin(commands, device, out_dir, generated=()):
             f.write(f"{head}    {func}(instr, locals, device);\n    break;\n")
 
 
-def runtime_no_backward(commands, device, out_dir):
+def runtime_no_backward(commands, device, out_dir, generated_backward):
     """Case labels of the instructions without a backward kernel on `device`:
-    those with only a generated one, which exists for the CPU only."""
-    with open(out_dir / device / "runtime_no_backward.inc", "w") as f:
+    those with only a generated one, where it is not built (GPUs, and CPU builds
+    without the extra generated backward kernels)."""
+    with open_generated(out_dir / device / "runtime_no_backward.inc") as f:
         write_autogen(f)
-        for cmd in commands.values():
-            if cmd.get("differentiable", False) == "generated":
+        for name, cmd in commands.items():
+            if cmd.get("differentiable", False) != "generated":
+                continue
+            if name not in generated_backward:
                 f.write(f"case {cmd['opcode']}:\n")
 
 
 def runtime_backward_mixin(commands, device, out_dir, generated=()):
-    with open(out_dir / device / "runtime_backward_mixin.inc", "w") as f:
+    with open_generated(out_dir / device / "runtime_backward_mixin.inc") as f:
         write_autogen(f)
 
         for name, cmd in commands.items():
@@ -440,11 +478,7 @@ def runtime_backward_mixin(commands, device, out_dir, generated=()):
             suffix = cmd["types_suffix"]
             if cmd["differentiable"] == "generated":
                 # only the backward kernel generated by kernelgen/ (CPU)
-                if device == "cpu":
-                    if name not in generated:
-                        raise ValueError(
-                            f"{name}: differentiable: generated, not ported"
-                        )
+                if device == "cpu" and name in generated:
                     call = (
                         f"kernelgen_backward(kernelgen_kernels::{name}_backward_spec, "
                         "instr, locals, local_grads, device)"
@@ -528,7 +562,7 @@ def kernel_checks(commands, out_dir):
     """Compile-time checks that the parameters of the vectorized kernels use the
     single types (FSIn, ISIn) exactly for the inputs marked as single in the yaml.
     A mismatch would make the CPU runtime fall back to the scalar kernels."""
-    with open(out_dir / "cpu" / "kernel_checks.inc", "w") as f:
+    with open_generated(out_dir / "cpu" / "kernel_checks.inc") as f:
         write_autogen(f)
 
         def check(kernel, index, single, what):

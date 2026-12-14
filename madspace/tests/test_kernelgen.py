@@ -32,7 +32,12 @@ from kernelgen_cases import (
     run_np,
 )
 
+import madspace as ms  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
+
+# the generated kernels run on the CPU only, and the inputs here are numpy arrays
+pytestmark = pytest.mark.cpu_only
 
 # hand-written backward kernels treat these inputs as constants
 STOPPED = {"madnis_softclip": {"q", "norm", "threshold"},
@@ -87,6 +92,12 @@ def assert_close(ref, ours, kernel, rtol=1e-10):
             # a chain of n - 1 boosts: the hand-written scalar and NEON kernels
             # already differ by ~7e-13 of the largest momentum
             tol = rtol * 10
+            if name.endswith("_grad"):
+                # the det term of r_grad scales like e_cm^(2n-4) ~ 1e23 and
+                # cancels exactly in some components (the r -> u map of the
+                # last step is exact): rounding noise of the largest component
+                # of the event, not of the column
+                scale = np.maximum(scale, finite.max(1, keepdims=True))
         if kernel.startswith("softmax") and name.endswith("_grad"):
             # output * (grad - sum) cancels to ~1e-4 of its terms, which are
             # ~1: rounding of the terms, fused or not, relative to the result
@@ -143,6 +154,10 @@ def _generated_only_backward():
 RUNTIME_BACKWARD_RTOL = {"x1x2_to_r_window": 1e-3}
 
 
+@pytest.mark.skipif(
+    not getattr(ms, "kernelgen_extra_backward", True),
+    reason="built without KERNELGEN_EXTRA_BACKWARD",
+)
 @pytest.mark.parametrize("kernel", _generated_only_backward())
 def test_runtime_backward_matches_numpy(kernel):
     """The generated backward in the madspace runtime against the numpy one."""
