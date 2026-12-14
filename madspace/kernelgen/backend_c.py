@@ -437,6 +437,7 @@ class _Emitter:
         self.need_bcast = set()
         self.dims = set()
         self.tables = {}  # (values, dtype) -> array name
+        self.search_knots = {}  # id of a search -> (knots, low and high names)
 
     # ------------------------------------------------------------ analysis
 
@@ -672,7 +673,7 @@ class _Emitter:
         if op == "const":
             return _literal(n.attr, n.dtype, SCALAR if not t.cuda else t)
         if op == "load":
-            return self.address(n.attr[0], n.attr[1], n)
+            return self.search_knot(n) or self.address(n.attr[0], n.attr[1], n)
         if op == "stop_grad":
             return a[0]
         if op in ("itof", "ftoi", "cvt"):
@@ -805,15 +806,41 @@ class _Emitter:
         ftype = scalar_type(self.arg_types[knots].dtype)
         x, size = self.name(n.args[0]), self.name(n.args[1])
         self.names[id(n)] = name
+        # the knots of the segment as the loop loaded them, for the loads of
+        # knots[index] and knots[index + 1] (see search_knot): reloading costs more
+        self.search_knots[id(n)] = (knots, f"{name}_low", f"{name}_high")
         out.append(f"me_int_t {name} = 0;")
+        out.append(f"{ftype} {name}_low = a{a}[0], {name}_high = a{a}[a{a}_s0];")
         head = f"for (me_int_t low = 0, high = {size}; low <= high;) {{"
+        found = (
+            f"{name} = index; {name}_low = knot_low; {name}_high = knot_high; break;"
+        )
         out.append((head, [
             "const me_int_t index = low + (high - low) / 2;",
             f"const {ftype} knot_low = a{a}[index * a{a}_s0];",
             f"const {ftype} knot_high = a{a}[(index + 1) * a{a}_s0];",
-            f"if (knot_low <= {x} && {x} <= knot_high) {{ {name} = index; break; }}",
+            f"if (knot_low <= {x} && {x} <= knot_high) {{ {found} }}",
             f"if (knot_low < {x}) low = index + 1; else high = index - 1;",
         ]))  # fmt: skip
+
+    def search_knot(self, n):
+        """The variable of a search that holds the knot a load of knots[index]
+        or knots[index + 1] reads, None for other loads."""
+        if n.op != "load" or len(n.args) != 1:
+            return None
+        index = n.args[0]
+        if id(index) in self.search_knots:
+            high = False
+        elif index.op == "add" and any(
+            x.op == "const" and x.attr == 1 for x in index.args
+        ):
+            index, high = next(x for x in index.args if x.op != "const"), True
+        else:
+            return None
+        knots, low_name, high_name = self.search_knots.get(id(index), (None,) * 3)
+        if knots != n.attr[0]:
+            return None
+        return high_name if high else low_name
 
     def scan(self, n, out):
         t = self.target
