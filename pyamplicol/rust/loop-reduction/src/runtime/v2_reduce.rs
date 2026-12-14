@@ -1460,9 +1460,9 @@ impl FastEngine {
 /// Whether `a` and `b` hold bitwise the same values.
 fn same_bits(a: &[Complex<f64>], b: &[Complex<f64>]) -> bool {
     a.len() == b.len()
-        && a.iter().zip(b).all(|(a, b)| {
-            a.re.to_bits() == b.re.to_bits() && a.im.to_bits() == b.im.to_bits()
-        })
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| a.re.to_bits() == b.re.to_bits() && a.im.to_bits() == b.im.to_bits())
 }
 
 /// Whether lanes `a` and `b` of `input` have bitwise the same kinematics
@@ -1471,7 +1471,10 @@ fn same_bits(a: &[Complex<f64>], b: &[Complex<f64>]) -> bool {
 fn same_kinematics(input: &BucketInput<f64>, a: usize, b: usize) -> bool {
     let n = input.n;
     same_bits(&input.scales[a..a + 1], &input.scales[b..b + 1])
-        && same_bits(&input.masses[a * n..(a + 1) * n], &input.masses[b * n..(b + 1) * n])
+        && same_bits(
+            &input.masses[a * n..(a + 1) * n],
+            &input.masses[b * n..(b + 1) * n],
+        )
         && same_bits(
             &input.shifts[a * 4 * n..(a + 1) * 4 * n],
             &input.shifts[b * 4 * n..(b + 1) * 4 * n],
@@ -1799,7 +1802,9 @@ impl FastEngine {
             }
             scratch.scales.clear();
             for &head in heads {
-                scratch.scales.push(real(&input.scales[start + head], "scales")?);
+                scratch
+                    .scales
+                    .push(real(&input.scales[start + head], "scales")?);
             }
             scratch.s_matrix.clear();
             for &head in heads {
@@ -1875,9 +1880,9 @@ impl FastEngine {
         // lane whose top-degree coefficients a frame's map took to exact
         // zeros; it takes the owned numerator, as every lane did before.
         let lowered = rank == n + 2
-            && coefficients.chunks_exact(ncoeff(rank)).any(|lane| {
-                lane[block_offset(rank)..].iter().all(|z| *z == C64::ZERO)
-            });
+            && coefficients
+                .chunks_exact(ncoeff(rank))
+                .any(|lane| lane[block_offset(rank)..].iter().all(|z| *z == C64::ZERO));
         let mut owned = None;
         if lowered {
             let mut numerator = TensorNumerator::new(rank, 0);
@@ -1907,10 +1912,7 @@ impl FastEngine {
         // NinjaRS asks for the lanes it flags.
         let adapter = source
             .filter(|_| origins.len() == lanes)
-            .map(|source| RefinementAdapter {
-                origins,
-                source,
-            });
+            .map(|source| RefinementAdapter { origins, source });
         // One kinematic row per run of identical lanes: NinjaRS shares its cut
         // geometry, stability verdicts and masters between the run's lanes,
         // bitwise as on the per-lane layout.
@@ -3530,7 +3532,10 @@ mod tests {
     fn fast_chunks_cut_between_runs_of_identical_kinematics() {
         let input = bubble_runs(&[3, 3, 1, 6, 2], 1, false);
         assert_eq!(fast_chunks(&input, 5), [0..3, 3..7, 7..12, 12..15]);
-        assert_eq!(fast_chunks(&input, 1), (0..15).map(|l| l..l + 1).collect::<Vec<_>>());
+        assert_eq!(
+            fast_chunks(&input, 1),
+            (0..15).map(|l| l..l + 1).collect::<Vec<_>>()
+        );
         assert_eq!(fast_chunks(&input, 15), [0..15]);
         assert_eq!(fast_chunks(&input, 7), [0..7, 7..13, 13..15]);
         assert!(fast_chunks(&bubble_runs(&[], 1, false), 5).is_empty());
@@ -3568,8 +3573,7 @@ mod tests {
                 let masses: Vec<C64> = input.masses.iter().map(|z| C64::new(z.re, z.im)).collect();
                 let scales: Vec<f64> = input.scales.iter().map(|z| z.re).collect();
                 let s_matrix: Vec<f64> = input.s_matrix.iter().map(|z| z.re).collect();
-                let mut masters =
-                    MasterCache::new(OneLoopNativeMasters::new().unwrap(), true);
+                let mut masters = MasterCache::new(OneLoopNativeMasters::new().unwrap(), true);
                 let mut results = vec![FastResult::default(); lanes];
                 let mut statuses = vec![FastStatus::NotEvaluated; lanes];
                 amplitude
@@ -3596,13 +3600,17 @@ mod tests {
                     assert_eq!(engine.exact_lanes, 0);
                     assert_eq!(engine.amplitudes.len(), 1);
                     for lane in 0..lanes {
-                        let at = format!("rank {rank} lowered {lowered} unchecked {unchecked} chunk {chunk} lane {lane}");
+                        let at = format!(
+                            "rank {rank} lowered {lowered} unchecked {unchecked} chunk {chunk} lane {lane}"
+                        );
                         let expected = (statuses[lane] == FastStatus::Success)
                             .then(|| results[lane].laurent.map(|z| Complex::new(z.re, z.im)));
-                        let value = outcomes[lane].value.as_ref().map(|v| {
-                            v.clone().map(|z| (z.re.to_bits(), z.im.to_bits()))
-                        });
-                        let expected = expected.map(|v| v.map(|z| (z.re.to_bits(), z.im.to_bits())));
+                        let value = outcomes[lane]
+                            .value
+                            .as_ref()
+                            .map(|v| v.clone().map(|z| (z.re.to_bits(), z.im.to_bits())));
+                        let expected =
+                            expected.map(|v| v.map(|z| (z.re.to_bits(), z.im.to_bits())));
                         assert_eq!(value, expected, "{at}");
                     }
                 }

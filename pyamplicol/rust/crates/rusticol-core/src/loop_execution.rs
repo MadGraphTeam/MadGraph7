@@ -1510,7 +1510,8 @@ pub mod v2 {
                 return Ok(hit);
             }
             let live = if structural {
-                self.plan.live_rows_structural_on(&self.pool, rows, &listed)?
+                self.plan
+                    .live_rows_structural_on(&self.pool, rows, &listed)?
             } else {
                 self.plan.live_rows_on(&self.pool, rows, &listed)?
             }
@@ -1521,7 +1522,10 @@ pub mod v2 {
 
         /// The cached liveness `matches` accepts ([`LiveCache`]).
         fn cached(&self, matches: impl Fn(&LiveRows) -> bool) -> Option<Arc<LiveRows>> {
-            self.live.lock().ok().and_then(|mut cache| cache.find(matches))
+            self.live
+                .lock()
+                .ok()
+                .and_then(|mut cache| cache.find(matches))
         }
 
         /// Keep a formed liveness in the cache ([`LiveCache`]).
@@ -1795,11 +1799,12 @@ pub mod v2 {
                     0
                 };
                 let over = |add: usize| match numerators {
-                    None => held
-                        .saturating_add(held_numerators)
-                        .saturating_add(add)
-                        .saturating_add(numerator)
-                        > vectors,
+                    None => {
+                        held.saturating_add(held_numerators)
+                            .saturating_add(add)
+                            .saturating_add(numerator)
+                            > vectors
+                    }
                     Some(cap) => {
                         held.saturating_add(add) > vectors
                             || held_numerators.saturating_add(numerator) > cap
@@ -1924,9 +1929,11 @@ pub mod v2 {
             if families.len() <= 1 || rayon::current_num_threads() <= 1 {
                 (0..families.len()).map(&run).collect()
             } else {
-                let order = cost_order(families.iter().map(|&f| {
-                    modelled_work(family_of(plan, live, f).steps.iter())
-                }));
+                let order = cost_order(
+                    families
+                        .iter()
+                        .map(|&f| modelled_work(family_of(plan, live, f).steps.iter())),
+                );
                 let mut runs: Vec<(usize, RusticolResult<_>)> = order
                     .par_iter()
                     .with_max_len(1)
@@ -2467,9 +2474,7 @@ pub mod v2 {
         if numerators.len() < 2 || rayon::current_num_threads() < 2 {
             return numerators
                 .iter()
-                .map(|numerator| {
-                    lanes_of(plan, masses, scales, numerator, data, shared, failures)
-                })
+                .map(|numerator| lanes_of(plan, masses, scales, numerator, data, shared, failures))
                 .filter(|group| !group.keys.is_empty())
                 .collect();
         }
@@ -3484,7 +3489,8 @@ pub mod v2 {
             if bytes == usize::MAX {
                 usize::MAX
             } else {
-                bytes / std::mem::size_of::<T>().max(1)
+                bytes
+                    / std::mem::size_of::<T>().max(1)
                     / crate::loop_v2::kernels::lane_vector_len(lanes)
             }
         });
@@ -4564,9 +4570,15 @@ pub mod v2 {
             (
                 group.points.clone(),
                 group.keys.clone(),
-                [&shifts, &masses, &scales, &s_matrix, &group.coefficients[..]]
-                    .map(|v| bits(v))
-                    .to_vec(),
+                [
+                    &shifts,
+                    &masses,
+                    &scales,
+                    &s_matrix,
+                    &group.coefficients[..],
+                ]
+                .map(|v| bits(v))
+                .to_vec(),
             )
         }
 
@@ -4582,9 +4594,22 @@ pub mod v2 {
                 .replace(r#""helicities":[[0],[0]]"#, r#""helicities":[[0],[0],[0]]"#);
             let plan = LoopProgramV4::load(text.as_bytes()).unwrap();
             let momentum = |e: i64| -> Vec<Rational> {
-                [e + 3, 1, -e, e + 1, e + 2, -1, e, -e - 1, 2 * e, 3, e - 2, 5]
-                    .map(Rational::from)
-                    .to_vec()
+                [
+                    e + 3,
+                    1,
+                    -e,
+                    e + 1,
+                    e + 2,
+                    -1,
+                    e,
+                    -e - 1,
+                    2 * e,
+                    3,
+                    e - 2,
+                    5,
+                ]
+                .map(Rational::from)
+                .to_vec()
             };
             let batch = V2Batch {
                 momenta: (1..=points as i64).map(momentum).collect(),
@@ -4599,11 +4624,12 @@ pub mod v2 {
             let chunk: Vec<usize> = (0..points.min(L)).collect();
             let data = LaneData::<f64, L>::new(&plan, &batch, &chunk, &0.0).unwrap();
             let columns = 5;
-            let mut numerator =
-                FamilyNumerator::zeros::<L>(0, &plan.families[0], columns, &0.0);
+            let mut numerator = FamilyNumerator::zeros::<L>(0, &plan.families[0], columns, &0.0);
             let mut state = seed;
             let mut random = move || {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 state >> 11
             };
             let v = 2 * L;
@@ -4642,9 +4668,8 @@ pub mod v2 {
                 let lane = chunk.len() - 1;
                 numerator.accumulators[1][2 * v + L + lane] = f64::NAN;
             }
-            let scales: Vec<Complex<f64>> = (0..L)
-                .map(|l| Complex::new(1.5 + l as f64, 0.0))
-                .collect();
+            let scales: Vec<Complex<f64>> =
+                (0..L).map(|l| Complex::new(1.5 + l as f64, 0.0)).collect();
             let masses = vec![Complex::new(0.75, -0.25)];
             // None: the reference; else `lanes_with` with `shared`.
             let run = |mode: Option<bool>| {
@@ -4657,7 +4682,14 @@ pub mod v2 {
                 let fail = |f: &mut Vec<Vec<String>>, point: usize, why: String| f[point].push(why);
                 let group = match mode {
                     None => lanes_with_reference(
-                        &plan, &masses, &scales, &numerator, &data, &mut failures, failed, fail,
+                        &plan,
+                        &masses,
+                        &scales,
+                        &numerator,
+                        &data,
+                        &mut failures,
+                        failed,
+                        fail,
                     ),
                     Some(shared) => lanes_with(
                         &plan,
@@ -4686,7 +4718,11 @@ pub mod v2 {
             rows.dedup();
             assert_eq!(shared.scales.len(), rows.len());
             assert!(shared.shares_kinematics() || shared.keys.is_empty());
-            assert_eq!((group_bits(&shared), failures), reference, "shared, L = {L}");
+            assert_eq!(
+                (group_bits(&shared), failures),
+                reference,
+                "shared, L = {L}"
+            );
             // Dropping a point keeps the other rows and renumbers them.
             if let Some(&dropped) = rows.first() {
                 let (mut plain, _) = run(Some(false));
@@ -5031,7 +5067,11 @@ pub mod v2 {
                     let slots = if amplitude { 2 * 3 } else { 3 };
                     let mut sums = vec![vec![Complex::new(0.0, 0.0); 3]; slots];
                     for (key, value) in &lanes {
-                        let slot = if amplitude { key.order * 3 + key.column } else { key.column };
+                        let slot = if amplitude {
+                            key.order * 3 + key.column
+                        } else {
+                            key.column
+                        };
                         for (s, z) in sums[slot].iter_mut().zip(value) {
                             *s += z;
                         }
@@ -6555,7 +6595,8 @@ pub mod v2 {
                 "column_rows": [[0], [0], [0], [1], [1], [1]],
                 "column_weights": [0, 1, 2, 0, 1, 2], "dressed": true,
             });
-            let plan = Arc::new(LoopProgramV4::load(&serde_json::to_vec(&plan_json).unwrap()).unwrap());
+            let plan =
+                Arc::new(LoopProgramV4::load(&serde_json::to_vec(&plan_json).unwrap()).unwrap());
             let c = Complex::new;
             let batch = V2Batch {
                 momenta: vec![[1, 0, 0, 1, 1, 0, 0, -1].map(Rational::from).to_vec()],
@@ -6803,7 +6844,10 @@ pub mod v2 {
             let numerator = numerator_vectors(&plan, &plan.families[0]);
             for vectors in [inputs, usize::MAX] {
                 assert_eq!(chunks(&plan, vectors, 2 * numerator), [vec![0, 1]]);
-                assert_eq!(chunks(&plan, vectors, 2 * numerator - 1), [vec![0], vec![1]]);
+                assert_eq!(
+                    chunks(&plan, vectors, 2 * numerator - 1),
+                    [vec![0], vec![1]]
+                );
                 assert_eq!(chunks(&plan, vectors, 0), [vec![0], vec![1]]);
                 assert_eq!(chunks(&plan, vectors, usize::MAX), [vec![0, 1]]);
             }

@@ -45,10 +45,8 @@ impl SlotMap {
         size: usize,
         intervals: impl IntoIterator<Item = (usize, usize)>,
     ) -> Option<Self> {
-        let mut intervals: Vec<(usize, usize)> = intervals
-            .into_iter()
-            .filter(|&(lo, hi)| lo < hi)
-            .collect();
+        let mut intervals: Vec<(usize, usize)> =
+            intervals.into_iter().filter(|&(lo, hi)| lo < hi).collect();
         if intervals.iter().any(|&(_, hi)| hi > size) {
             return None;
         }
@@ -97,11 +95,7 @@ impl SlotMap {
 
     /// Whether the map moves nothing.
     pub(super) fn is_identity(&self) -> bool {
-        self.old_size == self.new_size
-            && self
-                .segments
-                .iter()
-                .all(|&(old, _, new)| old == new)
+        self.old_size == self.new_size && self.segments.iter().all(|&(old, _, new)| old == new)
     }
 
     /// The new start of the range `[start, start + length)`: the range lies
@@ -356,7 +350,9 @@ impl TreeProgram {
                     if tree_map.is_identity() {
                         *start
                     } else {
-                        tree_map.range(*start, extent).expect("a checked tree block")
+                        tree_map
+                            .range(*start, extent)
+                            .expect("a checked tree block")
                     }
                 } else {
                     let offset = *start - tree_size;
@@ -628,15 +624,16 @@ pub(crate) mod tests {
     /// Every value of a fill's outputs, as bits.
     pub(crate) fn fill_bits(inputs: &TreeInputs<f64>) -> Vec<u64> {
         let mut out = Vec::new();
-        let complex = |out: &mut Vec<u64>, rows: &[Vec<symbolica::domains::float::Complex<f64>>]| {
-            for row in rows {
-                out.push(row.len() as u64);
-                for z in row {
-                    out.push(z.re.to_bits());
-                    out.push(z.im.to_bits());
+        let complex =
+            |out: &mut Vec<u64>, rows: &[Vec<symbolica::domains::float::Complex<f64>>]| {
+                for row in rows {
+                    out.push(row.len() as u64);
+                    for z in row {
+                        out.push(z.re.to_bits());
+                        out.push(z.im.to_bits());
+                    }
                 }
-            }
-        };
+            };
         let real = |out: &mut Vec<u64>, rows: &Option<Vec<Vec<f64>>>| {
             for row in rows.iter().flatten() {
                 out.push(row.len() as u64);

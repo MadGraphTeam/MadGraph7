@@ -491,9 +491,9 @@ impl Shard {
 
     /// Every stored (key, outputs).
     fn iter(&self) -> impl Iterator<Item = (&Key, &[[C64; 3]])> {
-        self.offsets.iter().map(|(key, &offset)| {
-            (key, &self.values[offset..offset + key.family.outputs()])
-        })
+        self.offsets
+            .iter()
+            .map(|(key, &offset)| (key, &self.values[offset..offset + key.family.outputs()]))
     }
 }
 

@@ -421,22 +421,19 @@ pub fn contract<T: Carrier, const L: usize>(
     let born_live = live_born_rows::<T, L>(plan, data);
     let mut classes = contract_direct_classes::<T, L>(plan, classes, &born_live, data);
     if let Some(extra) = extra {
-        classes
-            .par_iter_mut()
-            .enumerate()
-            .for_each(|(class, out)| {
-                for &(h, w, lanes) in &extra[class] {
-                    for (o, &column) in plan.column_weights.iter().enumerate() {
-                        if column != w || !plan.column_rows.keeps(h, o) {
-                            continue;
-                        }
-                        let target = &mut out[(h * columns + o) * v..][..v];
-                        for (t, x) in target.iter_mut().zip(lanes) {
-                            *t += x;
-                        }
+        classes.par_iter_mut().enumerate().for_each(|(class, out)| {
+            for &(h, w, lanes) in &extra[class] {
+                for (o, &column) in plan.column_weights.iter().enumerate() {
+                    if column != w || !plan.column_rows.keeps(h, o) {
+                        continue;
+                    }
+                    let target = &mut out[(h * columns + o) * v..][..v];
+                    for (t, x) in target.iter_mut().zip(lanes) {
+                        *t += x;
                     }
                 }
-            });
+            }
+        });
     }
     from_classes::<T, L>(plan, classes, data)
 }

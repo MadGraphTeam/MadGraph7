@@ -2201,7 +2201,12 @@ pub(crate) fn decode_plane_application_mir(
     }
     let complexified = guard_symjit_panic(
         || symjit::backend::Complexifier::new(&reals, config.clone()).complexify(&mir),
-        || format!("complexify plane application MIR {}", display_path.display()),
+        || {
+            format!(
+                "complexify plane application MIR {}",
+                display_path.display()
+            )
+        },
     )?
     .map_err(|error| {
         RusticolError::integrity(format!(
@@ -2511,8 +2516,10 @@ mod tests {
                     SymjitRawPlane::from_raw_parts(base.add(start), len).unwrap()
                 })
                 .collect();
-            let intervals: Vec<Option<(usize, usize)>> =
-                planes.iter().map(|plane| plane.interval().unwrap()).collect();
+            let intervals: Vec<Option<(usize, usize)>> = planes
+                .iter()
+                .map(|plane| plane.interval().unwrap())
+                .collect();
             let expected = pairwise_aliases(&intervals[..n_in], &intervals[n_in..]);
             let got = validate_raw_aliases(n_in, n_out, &planes);
             match (expected, got) {
@@ -2533,7 +2540,10 @@ mod tests {
                     );
                     refused += 1;
                 }
-                (want, have) => panic!("round {round}: {want:?} vs {:?}", have.map_err(|e| e.message().to_owned())),
+                (want, have) => panic!(
+                    "round {round}: {want:?} vs {:?}",
+                    have.map_err(|e| e.message().to_owned())
+                ),
             }
         }
         assert!(accepted > 0 && aliased > 0 && refused > 0);

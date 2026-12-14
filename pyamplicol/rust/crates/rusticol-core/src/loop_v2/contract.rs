@@ -40,10 +40,16 @@ pub fn contract_lanes<T: SingleFloat + 'static>(
         // SAFETY: `T` is `f64` (equal type ids): the slices are the same
         // type, reinterpreted with their own lengths.
         let moments = unsafe {
-            std::slice::from_raw_parts(moments.as_ptr().cast::<[Complex<f64>; SLOTS]>(), moments.len())
+            std::slice::from_raw_parts(
+                moments.as_ptr().cast::<[Complex<f64>; SLOTS]>(),
+                moments.len(),
+            )
         };
         let coefficients = unsafe {
-            std::slice::from_raw_parts(coefficients.as_ptr().cast::<Complex<f64>>(), coefficients.len())
+            std::slice::from_raw_parts(
+                coefficients.as_ptr().cast::<Complex<f64>>(),
+                coefficients.len(),
+            )
         };
         let sums = contract_f64(moments, coefficients, stride, n, lanes);
         return sums
@@ -163,7 +169,10 @@ unsafe fn contract_avx2(
             let pointer = m.as_ptr().cast::<f64>();
             // SAFETY: `m` holds four `repr(C)` complex values, eight f64.
             let (m01, m23) = unsafe { (_mm256_loadu_pd(pointer), _mm256_loadu_pd(pointer.add(4))) };
-            let (s01, s23) = (_mm256_permute_pd(m01, 0b0101), _mm256_permute_pd(m23, 0b0101));
+            let (s01, s23) = (
+                _mm256_permute_pd(m01, 0b0101),
+                _mm256_permute_pd(m23, 0b0101),
+            );
             for lane in 0..width {
                 let c = coefficients[(block + lane) * stride + alpha];
                 if c.re == 0.0 && c.im == 0.0 {
@@ -525,7 +534,9 @@ mod tests {
     }
 
     fn sample(seed: &mut u64) -> f64 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let r = *seed >> 11;
         match r % 9 {
             0 => 0.0,
@@ -550,7 +561,9 @@ mod tests {
         let mut seed = 3;
         for (n, stride, lanes) in [(1, 1, 1), (15, 15, 3), (35, 70, 9), (70, 70, 17), (5, 8, 0)] {
             let mut moments: Vec<[Complex<f64>; SLOTS]> = (0..n)
-                .map(|_| std::array::from_fn(|_| Complex::new(sample(&mut seed), sample(&mut seed))))
+                .map(|_| {
+                    std::array::from_fn(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
+                })
                 .collect();
             let mut coefficients: Vec<Complex<f64>> = (0..lanes.max(1) * stride)
                 .map(|_| Complex::new(sample(&mut seed), sample(&mut seed)))
@@ -569,7 +582,11 @@ mod tests {
                     })
                     .collect();
                 let got = contract_lanes(&moments, &coefficients, stride, lanes, width);
-                assert_eq!(bits(&got), bits(&expected), "n {n} lanes {lanes} width {width}");
+                assert_eq!(
+                    bits(&got),
+                    bits(&expected),
+                    "n {n} lanes {lanes} width {width}"
+                );
                 let mut sums = vec![[Complex::new(0.0, 0.0); SLOTS]; lanes];
                 contract_scalar(&moments, &coefficients, stride, n.min(stride), &mut sums);
                 let scalar: Vec<Vec<Complex<f64>>> =
@@ -591,7 +608,13 @@ mod tests {
                         let mut sums = vec![[Complex::new(0.0, 0.0); SLOTS]; lanes];
                         // SAFETY: the CPU reports AVX-512F.
                         unsafe {
-                            contract_avx512(&moments, &coefficients, stride, n.min(stride), &mut sums)
+                            contract_avx512(
+                                &moments,
+                                &coefficients,
+                                stride,
+                                n.min(stride),
+                                &mut sums,
+                            )
                         };
                         let got: Vec<Vec<Complex<f64>>> =
                             sums.iter().map(|s| s[..width].to_vec()).collect();
@@ -690,7 +713,9 @@ mod tests {
         let d = |x: f64| DoubleFloat::from(x);
         let (n, lanes) = (10, 5);
         let moments: Vec<[Complex<DoubleFloat>; SLOTS]> = (0..n)
-            .map(|_| std::array::from_fn(|_| Complex::new(d(sample(&mut seed)), d(sample(&mut seed)))))
+            .map(|_| {
+                std::array::from_fn(|_| Complex::new(d(sample(&mut seed)), d(sample(&mut seed))))
+            })
             .collect();
         let coefficients: Vec<Complex<DoubleFloat>> = (0..lanes * n)
             .map(|_| Complex::new(d(sample(&mut seed)), d(sample(&mut seed))))

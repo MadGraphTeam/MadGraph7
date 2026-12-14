@@ -305,7 +305,8 @@ struct Trees {
     runtime: Arc<Mutex<Option<Box<dyn Any + Send>>>>,
     /// Cached tree liveness for structurally zero Born rows (built once per
     /// program for inclusive schedule-B evaluations without observable columns).
-    structural_trees: Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
+    structural_trees:
+        Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
     /// The program's structurally live Born rows
     /// (`TreeProgram::structurally_live_born_rows`), formed on first use.
     structural_born: Arc<std::sync::OnceLock<Option<Vec<bool>>>>,
@@ -765,9 +766,9 @@ fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
     };
     let count = count as isize;
     let found = if position < 0 {
-        position.checked_add(count).ok_or_else(|| {
-            pyo3::exceptions::PyIndexError::new_err("sequence index out of range")
-        })?
+        position
+            .checked_add(count)
+            .ok_or_else(|| pyo3::exceptions::PyIndexError::new_err("sequence index out of range"))?
     } else {
         position
     };
@@ -1011,9 +1012,7 @@ impl V2Lanes {
 
     fn same(&self, other: &Self) -> bool {
         // Python's comparison of the formed tuples.
-        self.keys == other.keys
-            && self.offsets == other.offsets
-            && self.values.same(&other.values)
+        self.keys == other.keys && self.offsets == other.offsets && self.values.same(&other.values)
     }
 }
 
@@ -1465,8 +1464,7 @@ fn ensure_tir_backend(
         backend.set_unchecked(options.unchecked);
     } else if current != Some(options) {
         *slot = Some(
-            V2Backends::tirust_with(runtime::plan_histogram(plan), bits, options)
-                .map_err(error)?,
+            V2Backends::tirust_with(runtime::plan_histogram(plan), bits, options).map_err(error)?,
         );
     }
     Ok(())
@@ -2132,7 +2130,11 @@ where
         .insert("tree interactions", tree_counts.1 as u64);
     // Certified Born partner reconstruction: the Born closure rows that ran
     // and those reconstructed from them (the count above keeps its meaning).
-    if let Some(rows) = filling.rows.as_deref().filter(|rows| rows.reconstructs_born()) {
+    if let Some(rows) = filling
+        .rows
+        .as_deref()
+        .filter(|rows| rows.reconstructs_born())
+    {
         let (executed, reconstructed) = rows.closure_work();
         report
             .counts

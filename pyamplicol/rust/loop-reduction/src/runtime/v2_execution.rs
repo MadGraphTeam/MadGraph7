@@ -993,7 +993,10 @@ impl V2ReductionBackend {
         // The executor's lanes as they are (no copy into batches), their
         // kinematics in the per-lane layout NinjaRS reads (expanded only
         // for a group handed in the shared layout).
-        let kinematics: Vec<_> = groups.iter().map(FamilyLanes::per_lane_kinematics).collect();
+        let kinematics: Vec<_> = groups
+            .iter()
+            .map(FamilyLanes::per_lane_kinematics)
+            .collect();
         let views: Vec<LaneViews<'_, T>> = groups
             .iter()
             .zip(&kinematics)

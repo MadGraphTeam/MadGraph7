@@ -173,11 +173,9 @@ impl Squaring for Binary64 {
             for t in 0..size {
                 match vector {
                     None => values.extend(std::iter::repeat_n(Complex::new(0.0, 0.0), width)),
-                    Some(vector) => values.extend(
-                        vector[t][..width]
-                            .iter()
-                            .map(|z| Complex::new(z.re, z.im)),
-                    ),
+                    Some(vector) => {
+                        values.extend(vector[t][..width].iter().map(|z| Complex::new(z.re, z.im)))
+                    }
                 }
             }
         }
@@ -719,7 +717,10 @@ impl<N> Default for Vectors<N> {
 impl<N> Vectors<N> {
     /// The position of `(order, row)`.
     fn position(&self, order: &Orders, row: &Row) -> Option<usize> {
-        self.index.get(order).and_then(|rows| rows.get(row)).copied()
+        self.index
+            .get(order)
+            .and_then(|rows| rows.get(row))
+            .copied()
     }
     /// Append a new key.
     fn push(&mut self, key: (Orders, Row), vector: AmplitudeVector<N>) -> usize {
@@ -868,7 +869,10 @@ mod tests {
                 assert_eq!(bits(&fast), bits(&slow), "{kept:?} width {width}");
                 assert!(fast.len() >= 2 * kept.map_or(3, |_| 2) + usize::from(width > 1));
                 for (key, vector) in slow.iter() {
-                    assert_eq!(format!("{:?}", fast.get(key)), format!("{:?}", Some(vector)));
+                    assert_eq!(
+                        format!("{:?}", fast.get(key)),
+                        format!("{:?}", Some(vector))
+                    );
                 }
                 let arith = DecimalArith::new(32);
                 let fast = induced
@@ -878,8 +882,10 @@ mod tests {
                     .vector_parts(&arith, &amplitudes, Some(&kets), width, 53, kept)
                     .unwrap()
                     .total;
-                assert_eq!(format!("{:?}", fast.iter().collect::<Vec<_>>()),
-                    format!("{:?}", slow.iter().collect::<Vec<_>>()));
+                assert_eq!(
+                    format!("{:?}", fast.iter().collect::<Vec<_>>()),
+                    format!("{:?}", slow.iter().collect::<Vec<_>>())
+                );
             }
         }
         // Without counterterm kets a process with counterterms is refused,
@@ -893,7 +899,11 @@ mod tests {
                     .map(|p| p.total)
             )
         );
-        assert!(induced.vectors_point(&Binary64, &amplitudes, None, 3, 53, None).is_err());
+        assert!(
+            induced
+                .vectors_point(&Binary64, &amplitudes, None, 3, 53, None)
+                .is_err()
+        );
         assert!(
             induced
                 .vectors_point(&Binary64, &amplitudes, Some(&kets[1..]), 3, 53, None)
@@ -924,7 +934,8 @@ mod tests {
             induced.pairs(),
             4,
         );
-        let bits = |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
+        let bits =
+            |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
         assert_eq!(bits(&squared), bits(&python));
 
         // Layout cache stays bounded at `MAX_CACHED_LAYOUTS` even across many distinct masks.

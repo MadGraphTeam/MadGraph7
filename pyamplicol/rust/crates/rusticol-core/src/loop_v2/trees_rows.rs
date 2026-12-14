@@ -151,7 +151,11 @@ impl TreeProgram {
         let (mut trees, mut counterterms) = self.needed(&restriction);
         prune(&mut self.interactions, self.model_offset, &mut trees);
         if let Some(ct) = &mut self.counterterm_trees {
-            prune(&mut ct.interactions, ct.layout.model_offset, &mut counterterms);
+            prune(
+                &mut ct.interactions,
+                ct.layout.model_offset,
+                &mut counterterms,
+            );
         }
         self.closure_rows = Some(restriction.rows);
     }
@@ -197,9 +201,10 @@ impl TreeProgram {
         let (mut trees, mut counterterms) = self.needed(&restriction);
         Some(TreeRows {
             trees: liveness(&self.interactions, self.model_offset, &mut trees),
-            counterterms: self.counterterm_trees.as_ref().map(|ct| {
-                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
-            }),
+            counterterms: self
+                .counterterm_trees
+                .as_ref()
+                .map(|ct| liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)),
             closure_rows: restriction.rows,
             ct_closure_rows: None,
             born_square_rows: None,
@@ -227,11 +232,7 @@ impl TreeProgram {
     /// Tree-program liveness for structurally zero Born rows (`live` from
     /// `LoopProgramV4::live_rows_structural`): works without observable columns
     /// because every dropped row's Born amplitude is identically zero.
-    pub fn live_rows_structural(
-        &self,
-        plan: &LoopProgramV4,
-        live: &LiveRows,
-    ) -> Option<TreeRows> {
+    pub fn live_rows_structural(&self, plan: &LoopProgramV4, live: &LiveRows) -> Option<TreeRows> {
         if plan.amplitude || plan.dressed {
             return None;
         }
@@ -252,9 +253,10 @@ impl TreeProgram {
         let (mut trees, mut counterterms) = self.needed(&restriction);
         Some(TreeRows {
             trees: liveness(&self.interactions, self.model_offset, &mut trees),
-            counterterms: self.counterterm_trees.as_ref().map(|ct| {
-                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
-            }),
+            counterterms: self
+                .counterterm_trees
+                .as_ref()
+                .map(|ct| liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)),
             closure_rows: restriction.rows,
             ct_closure_rows: None,
             born_square_rows: None,
@@ -308,9 +310,10 @@ impl TreeProgram {
             self.needed_split(representatives, &ct_rows, &restriction.blocks);
         Some(TreeRows {
             trees: liveness(&self.interactions, self.model_offset, &mut trees),
-            counterterms: self.counterterm_trees.as_ref().map(|ct| {
-                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
-            }),
+            counterterms: self
+                .counterterm_trees
+                .as_ref()
+                .map(|ct| liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)),
             closure_rows: representatives.to_vec(),
             ct_closure_rows: Some(ct_rows),
             born_square_rows: whole.born_square_rows.clone(),
@@ -357,9 +360,10 @@ impl TreeProgram {
             self.needed_split(&born_rows, ct_rows, &restriction.blocks);
         Some(TreeRows {
             trees: liveness(&self.interactions, self.model_offset, &mut trees),
-            counterterms: self.counterterm_trees.as_ref().map(|ct| {
-                liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
-            }),
+            counterterms: self
+                .counterterm_trees
+                .as_ref()
+                .map(|ct| liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)),
             closure_rows: born_rows,
             ct_closure_rows: (!whole).then(|| ct_half_rows.to_vec()),
             born_square_rows: Some(ct_half_rows.to_vec()),
@@ -433,12 +437,7 @@ impl TreeProgram {
             .counterterm_trees
             .as_ref()
             .map_or(0, |ct| ct.layout.size);
-        let mut trees = block_slots(
-            &self.block_rows,
-            &self.block_row_terms,
-            blocks,
-            size,
-        );
+        let mut trees = block_slots(&self.block_rows, &self.block_row_terms, blocks, size);
         let mut counterterms = vec![false; counterterm_size];
         let mut closures = |terms: &[Term], rows: &[bool]| {
             for term in terms {
@@ -506,7 +505,11 @@ fn block_slots(
 /// interaction is kept when a kept output reads its accumulator (its current
 /// inputs — plus any momentum or model slots written by an earlier step — are
 /// then needed). `needed` is left as what the kept program reads from outside.
-pub(super) fn liveness(interactions: &Interactions, model_offset: usize, needed: &mut [bool]) -> Liveness {
+pub(super) fn liveness(
+    interactions: &Interactions,
+    model_offset: usize,
+    needed: &mut [bool],
+) -> Liveness {
     // Reference count of how many outputs before the current point in the
     // reverse walk write each state component. Decrementing each output as we
     // step backward lets both intra-step output dependencies and earlier-step
@@ -836,10 +839,7 @@ mod tests {
         let mut p = program();
         // Step 0 output 0 writes slot 11 (momentum slot); output 1 applies a
         // propagator (kernel 0) reading momentum slot 11 and writes needed slot 8.
-        p.steps[0].outputs = vec![
-            (0, None, 10, 11, 1, false),
-            (1, Some(0), 11, 8, 1, false),
-        ];
+        p.steps[0].outputs = vec![(0, None, 10, 11, 1, false), (1, Some(0), 11, 8, 1, false)];
         p.steps.truncate(1);
         let mut needed = vec![false; 14];
         needed[8] = true;
@@ -848,10 +848,7 @@ mod tests {
         // Same-step output dependency via model slot written before propagator read.
         let mut p_model = program();
         p_model.models = vec![vec![0]];
-        p_model.steps[0].outputs = vec![
-            (0, None, 10, 12, 1, false),
-            (1, Some(0), 10, 8, 1, false),
-        ];
+        p_model.steps[0].outputs = vec![(0, None, 10, 12, 1, false), (1, Some(0), 10, 8, 1, false)];
         p_model.steps.truncate(1);
         let mut needed_model = vec![false; 14];
         needed_model[8] = true;
@@ -869,9 +866,8 @@ mod tests {
             vec![Some(0), Some(1), Some(2), None],
             vec![None, Some(0), Some(1), Some(2)],
         ];
-        let rows = |terms: &[(&[usize], bool)]| {
-            live_born_rows(4, 1, &blocks, terms.iter().copied())
-        };
+        let rows =
+            |terms: &[(&[usize], bool)]| live_born_rows(4, 1, &blocks, terms.iter().copied());
         assert_eq!(
             rows(&[(&[0, 1], false), (&[1], true)]),
             Some(vec![false, true, true, false])
@@ -883,7 +879,10 @@ mod tests {
         assert_eq!(rows(&[(&[0], false), (&[1], false)]), None);
         assert_eq!(rows(&[(&[0, 1], false), (&[], false)]), None);
         assert_eq!(rows(&[]), None);
-        assert_eq!(live_born_rows(4, 0, &blocks, [(&[0][..], false)].into_iter()), None);
+        assert_eq!(
+            live_born_rows(4, 0, &blocks, [(&[0][..], false)].into_iter()),
+            None
+        );
     }
 }
 
@@ -912,9 +911,11 @@ pub(super) fn live_born_rows<'a>(
         }
         for (row, flag) in live.iter_mut().enumerate() {
             if !*flag
-                && term_blocks
-                    .iter()
-                    .all(|&b| blocks.get(b).is_some_and(|block| block.get(row).copied().flatten().is_some()))
+                && term_blocks.iter().all(|&b| {
+                    blocks
+                        .get(b)
+                        .is_some_and(|block| block.get(row).copied().flatten().is_some())
+                })
             {
                 *flag = true;
             }

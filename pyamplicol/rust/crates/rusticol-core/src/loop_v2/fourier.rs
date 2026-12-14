@@ -1065,15 +1065,7 @@ fn job_rows<T: Carrier, const L: usize>(
             // R(r, c) += F(r, i) K(i, c), complex, per block.
             fourier_block_mul::<T, L>(&fourier.fft, source, kernel, rows.len(), product);
         }
-        inverse(
-            &fourier.fft,
-            factors,
-            n,
-            product,
-            convolution,
-            work,
-            zero,
-        );
+        inverse(&fourier.fft, factors, n, product, convolution, work, zero);
         for &(record, g, negative) in outputs {
             records.push(record);
             let slice = &convolution[g * n..(g + 1) * n];
@@ -1355,7 +1347,10 @@ mod tests {
         let fourier = SeedFourier::load(&record, &plan).unwrap();
         let fresh = || SeedFourier::load(&record, &plan).unwrap();
         let bits = |values: &[Vec<f64>]| -> Vec<Vec<u64>> {
-            values.iter().map(|v| v.iter().map(|x| x.to_bits()).collect()).collect()
+            values
+                .iter()
+                .map(|v| v.iter().map(|x| x.to_bits()).collect())
+                .collect()
         };
         assert_eq!(fourier.preparations(), 0);
         let first = fourier_seeds(&plan, &fourier, &0.0);
@@ -1375,14 +1370,20 @@ mod tests {
         };
         assert_eq!(high, fourier_seeds(&plan, &fresh(), &Float::new(256)));
         let (low, high) = (precisions(&low), precisions(&high));
-        assert!(low.last() <= Some(&128) && high.first() > Some(&128), "{low:?} {high:?}");
+        assert!(
+            low.last() <= Some(&128) && high.first() > Some(&128),
+            "{low:?} {high:?}"
+        );
         // binary64 is still kept (four carriers); a fifth drops the least
         // recently used (double-double), which is rebuilt on its next use.
         assert_eq!(bits(&fourier_seeds(&plan, &fourier, &0.0)), bits(&first));
         assert_eq!(fourier.preparations(), 4);
         fourier_seeds(&plan, &fourier, &Float::new(512));
         assert_eq!(fourier.preparations(), 5);
-        assert_eq!(fourier.prepared.entries.lock().unwrap().len(), PREPARED_CARRIERS);
+        assert_eq!(
+            fourier.prepared.entries.lock().unwrap().len(),
+            PREPARED_CARRIERS
+        );
         assert_eq!(fourier_seeds(&plan, &fourier, &DoubleFloat::from(0.0)), dd);
         assert_eq!(fourier.preparations(), 6);
     }

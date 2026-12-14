@@ -1205,9 +1205,7 @@ fn mix_report(mix: &Mix, threads: Option<usize>) -> String {
         "left: templates {} cached masters {} statistics {:?} exact lanes {} rescued lanes {}\n",
         reducer.built_templates(),
         reducer.cached_masters(),
-        reducer
-            .take_master_statistics()
-            .map(|s| s.evaluated),
+        reducer.take_master_statistics().map(|s| s.evaluated),
         reducer.take_exact_lanes(),
         reducer.take_rescued_lanes()
     );

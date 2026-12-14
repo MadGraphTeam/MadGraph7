@@ -2834,14 +2834,7 @@ impl V2Runtime {
         let twin_results = if mode.split() && self.companion()?.is_some() {
             let twin = self.scaleless.as_mut().expect("the companion is built");
             let (bound, inputs, twin_liveness) = twin.fill_inclusive(
-                precision,
-                lanes,
-                &values,
-                scales,
-                &incoming,
-                true,
-                &options,
-                zero,
+                precision, lanes, &values, scales, &incoming, true, &options, zero,
             )?;
             let batch = v2_batch(incoming, scales, bound, inputs.block_rows, inputs.born);
             let backend = self.backends.get_mut(&precision).expect("the backend");

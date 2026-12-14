@@ -455,8 +455,7 @@ fn json<T: serde::de::DeserializeOwned>(name: &str, payload: &[u8]) -> RusticolR
 /// sections ([`super::structurally_live_born_rows_of`]).
 pub(super) fn born_file(bytes: &[u8]) -> RusticolResult<BornFile> {
     if !is_container(bytes) {
-        let file: TreeFile =
-            serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
+        let file: TreeFile = serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
         return Ok(file.born);
     }
     let sections = read_container(bytes)?;

@@ -82,9 +82,7 @@ use symbolica::domains::float::{Complex, FloatLike};
 use symbolica::domains::integer::Integer;
 use symbolica::domains::rational::Rational;
 use symbolica::evaluate::{ExportedInstructions, Instruction as SymInstr, Slot as SymSlot};
-use symjit::backend::{
-    Loc as SymjitLoc, MirInstruction as SymjitMirInstr, Reg as SymjitReg,
-};
+use symjit::backend::{Loc as SymjitLoc, MirInstruction as SymjitMirInstr, Reg as SymjitReg};
 
 #[path = "parity_induced.rs"]
 mod induced;
@@ -709,7 +707,13 @@ fn certify_verdict(
     };
     let ct_halved = match caps.counterterms {
         CtHalving::Certified { .. } | CtHalving::Absent => trees
-            .live_rows_parity_split(executor.plan(), &live, &scheme, true, born_partners.as_ref())
+            .live_rows_parity_split(
+                executor.plan(),
+                &live,
+                &scheme,
+                true,
+                born_partners.as_ref(),
+            )
             .map(Arc::new),
         CtHalving::Uncertified => None,
     };
@@ -718,7 +722,13 @@ fn certify_verdict(
         // The liveness every batch of this binding runs: refuse the verdict
         // now when it cannot be formed.
         let whole = trees
-            .live_rows_parity_split(executor.plan(), &live, &scheme, false, born_partners.as_ref())
+            .live_rows_parity_split(
+                executor.plan(),
+                &live,
+                &scheme,
+                false,
+                born_partners.as_ref(),
+            )
             .map(Arc::new);
         if whole.is_none() {
             return Ok(ParityVerdict::NotSymmetric);
@@ -975,7 +985,10 @@ fn exact_cplx_from_f64(z: &Complex<f64>) -> Option<[Rational; 2]> {
     if !z.re.is_finite() || !z.im.is_finite() {
         return None;
     }
-    let out = [Rational::try_from(z.re).ok()?, Rational::try_from(z.im).ok()?];
+    let out = [
+        Rational::try_from(z.re).ok()?,
+        Rational::try_from(z.im).ok()?,
+    ];
     check_cr(&out)?;
     Some(out)
 }
@@ -1038,7 +1051,9 @@ impl SymVar {
         if mu >= 4 || mask_id >= (1usize << 27) {
             return None;
         }
-        Some(Self(SYM_TAG_EXT_MOM | ((mask_id as u32) << 2) | (mu as u32)))
+        Some(Self(
+            SYM_TAG_EXT_MOM | ((mask_id as u32) << 2) | (mu as u32),
+        ))
     }
 
     #[inline]
@@ -1068,7 +1083,9 @@ impl SymVar {
     #[inline]
     fn sqrt_prime_val(self) -> Option<i64> {
         if (self.0 & SYM_TAG_MASK) == SYM_TAG_SQRT_PRIME {
-            SQRT_PRIMES.get((self.0 & SYM_PAYLOAD_MASK) as usize).copied()
+            SQRT_PRIMES
+                .get((self.0 & SYM_PAYLOAD_MASK) as usize)
+                .copied()
         } else {
             None
         }
@@ -1647,10 +1664,7 @@ impl ExactFrac {
                 .normalize_const_den()
             };
         }
-        let num = self
-            .num
-            .mul(&other.den)?
-            .add(&other.num.mul(&self.den)?)?;
+        let num = self.num.mul(&other.den)?.add(&other.num.mul(&self.den)?)?;
         if num.is_zero() {
             return Some(Self::zero());
         }
@@ -1818,10 +1832,7 @@ impl ExactFrac {
         if den_norm.is_zero() {
             return None;
         }
-        let inv = [
-            &dc[0] / &den_norm,
-            &(-dc[1].clone()) / &den_norm,
-        ];
+        let inv = [&dc[0] / &den_norm, &(-dc[1].clone()) / &den_norm];
         check_cr(&inv)?;
         self.num.scale_const_checked(&inv)
     }
@@ -1903,12 +1914,7 @@ impl Sqrt2Poly {
     }
 
     /// Add `poly * c * 2^{-power / 2}` exactly.
-    fn add_scaled_sqrt2(
-        &mut self,
-        poly: &ExactPoly,
-        c: &[Rational; 2],
-        power: i32,
-    ) -> Option<()> {
+    fn add_scaled_sqrt2(&mut self, poly: &ExactPoly, c: &[Rational; 2], power: i32) -> Option<()> {
         if poly.is_zero() || cr_is_zero(c) {
             return Some(());
         }
@@ -2706,7 +2712,8 @@ impl ExactKernelCode {
                     write(*dst, acc, &mut temps, &mut outs)?;
                 }
                 AlgInstr::Pow(dst, base, exp) => {
-                    let v = read(*base, &temps, &outs)?.pow_budget(*exp, &mut budget, &mut divisors)?;
+                    let v =
+                        read(*base, &temps, &outs)?.pow_budget(*exp, &mut budget, &mut divisors)?;
                     write(*dst, v, &mut temps, &mut outs)?;
                 }
                 AlgInstr::Sqrt(dst, arg) => {
@@ -2822,10 +2829,16 @@ impl ExactKernelCode {
                         write(*dst, acc_b, &mut temps_b, &mut outs_b)?;
                     }
                     AlgInstr::Pow(dst, base, exp) => {
-                        let va = read(*base, in_a, true, &temps_a, &outs_a)?
-                            .pow_budget(*exp, &mut budget_a, &mut divs_a)?;
-                        let vb = read(*base, in_b, false, &temps_b, &outs_b)?
-                            .pow_budget(*exp, &mut budget_b, &mut divs_b)?;
+                        let va = read(*base, in_a, true, &temps_a, &outs_a)?.pow_budget(
+                            *exp,
+                            &mut budget_a,
+                            &mut divs_a,
+                        )?;
+                        let vb = read(*base, in_b, false, &temps_b, &outs_b)?.pow_budget(
+                            *exp,
+                            &mut budget_b,
+                            &mut divs_b,
+                        )?;
                         write(*dst, va, &mut temps_a, &mut outs_a)?;
                         write(*dst, vb, &mut temps_b, &mut outs_b)?;
                     }
@@ -3141,7 +3154,8 @@ impl PlaneKernelCode {
         let mut had_cancel = false;
         // Track `(value, is_real_reg)` identically to SymJIT `Complexifier`.
         let mut regs: Vec<Option<(ExactFrac, bool)>> = vec![None; 32];
-        let mut mem: Vec<Option<ExactFrac>> = Vec::with_capacity(self.input_count + self.output_count);
+        let mut mem: Vec<Option<ExactFrac>> =
+            Vec::with_capacity(self.input_count + self.output_count);
         for v in inputs {
             mem.push(Some(v.clone()));
         }
@@ -3211,7 +3225,10 @@ impl PlaneKernelCode {
                     } else {
                         GaussUnit::PosI
                     };
-                    Some((v1.add_checked_budget(&v2.scale_gauss(g), budget, had_cancel)?, false))
+                    Some((
+                        v1.add_checked_budget(&v2.scale_gauss(g), budget, had_cancel)?,
+                        false,
+                    ))
                 }
             }
         };
@@ -3359,9 +3376,15 @@ impl PlaneKernelCode {
                         tr.push((ab.clone(), c.clone(), false));
                     }
                     let val = match op {
-                        PlaneFused::MulAdd => ab.add_checked_budget(&c, &mut budget, &mut had_cancel)?,
-                        PlaneFused::MulSub => ab.sub_checked_budget(&c, &mut budget, &mut had_cancel)?,
-                        PlaneFused::NegMulAdd => c.sub_checked_budget(&ab, &mut budget, &mut had_cancel)?,
+                        PlaneFused::MulAdd => {
+                            ab.add_checked_budget(&c, &mut budget, &mut had_cancel)?
+                        }
+                        PlaneFused::MulSub => {
+                            ab.sub_checked_budget(&c, &mut budget, &mut had_cancel)?
+                        }
+                        PlaneFused::NegMulAdd => {
+                            c.sub_checked_budget(&ab, &mut budget, &mut had_cancel)?
+                        }
                         PlaneFused::NegMulSub => ab
                             .scale_gauss(GaussUnit::NegOne)
                             .sub_checked_budget(&c, &mut budget, &mut had_cancel)?,
@@ -3484,7 +3507,8 @@ fn inline_exported(
                     .sub_evaluators
                     .iter()
                     .find(|se| se.symbol == *sym && se.tags == *tags)?;
-                if body.instructions.output_count != 1 || body.instructions.input_count != args.len()
+                if body.instructions.output_count != 1
+                    || body.instructions.input_count != args.len()
                 {
                     return None;
                 }
@@ -4007,7 +4031,10 @@ fn certify_interactions(
                     &interactions.models[k_b],
                     &model_values,
                 )?;
-                if !decoded_saved[k_a].as_ref()?.check_lockstep_covariant(&in_a, &in_b) {
+                if !decoded_saved[k_a]
+                    .as_ref()?
+                    .check_lockstep_covariant(&in_a, &in_b)
+                {
                     return None;
                 }
                 if let Some(planes) = &decoded_planes
@@ -4019,11 +4046,7 @@ fn certify_interactions(
             let rhs_u_s = apply_u_frac(u_acc, &rhs_s[..d_out])?;
             let sig_s = match_frac_vectors(&lhs_s[..d_out], &rhs_u_s)?;
             if let (Some((lp, lp_div, _)), Some((rp, rp_div, _))) = (lhs_p, rhs_p) {
-                if rp.len() < d_out
-                    || lp.len() < d_out
-                    || lp_div != rp_div
-                    || lp_div != lhs_div_s
-                {
+                if rp.len() < d_out || lp.len() < d_out || lp_div != rp_div || lp_div != lhs_div_s {
                     return None;
                 }
                 let rhs_u_p = apply_u_frac(u_acc, &rp[..d_out])?;
@@ -4072,7 +4095,9 @@ fn certify_interactions(
             out.push(ExactFrac::zero());
         }
         for mu in 0..4usize {
-            out.push(ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(mu)?)));
+            out.push(ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(
+                mu,
+            )?)));
         }
         for &m_idx in models {
             out.push(model_values.get(m_idx)?.as_ref()?.clone());
@@ -4144,7 +4169,9 @@ fn certify_interactions(
 
     let eval_prop_at_zero = |p_k: usize, d: usize, conjugate: bool| -> Option<DualEval> {
         let ins = build_prop_zero_inputs(d, &interactions.models[p_k])?;
-        let (out_s, div_s, cancel_s) = decoded_saved[p_k].as_ref()?.eval_symbolic(&ins, conjugate)?;
+        let (out_s, div_s, cancel_s) = decoded_saved[p_k]
+            .as_ref()?
+            .eval_symbolic(&ins, conjugate)?;
         if out_s.len() < d || cancel_s {
             return None;
         }
@@ -4178,7 +4205,10 @@ fn certify_interactions(
                 {
                     return None;
                 }
-                by_acc.entry(e.accumulator as usize).or_default().push((k, e));
+                by_acc
+                    .entry(e.accumulator as usize)
+                    .or_default()
+                    .push((k, e));
             }
         }
 
@@ -4438,8 +4468,7 @@ fn certify_interactions(
                                             && e_a.right as usize == e0.right as usize
                                             && e_a.left_momentum == e0.left_momentum
                                             && e_a.right_momentum == e0.right_momentum);
-                                    let (exp_dl, exp_dr) =
-                                        if swap_a { (dr, dl) } else { (dl, dr) };
+                                    let (exp_dl, exp_dr) = if swap_a { (dr, dl) } else { (dl, dr) };
                                     if e_a.left_dimension as usize != exp_dl
                                         || e_a.right_dimension as usize != exp_dr
                                     {
@@ -4464,8 +4493,7 @@ fn certify_interactions(
                                     } else {
                                         return None;
                                     };
-                                    let (exp_dl, exp_dr) =
-                                        if swap_b { (dr, dl) } else { (dl, dr) };
+                                    let (exp_dl, exp_dr) = if swap_b { (dr, dl) } else { (dl, dr) };
                                     if e_b.left_dimension as usize != exp_dl
                                         || e_b.right_dimension as usize != exp_dr
                                     {
@@ -4532,16 +4560,17 @@ fn certify_interactions(
                                     let mut rhs_divs_p: BTreeSet<ExactPoly> = BTreeSet::new();
                                     let mut rhs_cancel_keys: Vec<(usize, bool)> = Vec::new();
                                     for &(k_a, swap_a, w_idx) in &a_sig {
-                                        let ((vals_s, divs_s, cancel_s), vals_p) = eval_vertex_cached(
-                                            &mut vertex_eval_cache,
-                                            k_a,
-                                            dl,
-                                            dr,
-                                            None,
-                                            None,
-                                            swap_a,
-                                            true,
-                                        )?;
+                                        let ((vals_s, divs_s, cancel_s), vals_p) =
+                                            eval_vertex_cached(
+                                                &mut vertex_eval_cache,
+                                                k_a,
+                                                dl,
+                                                dr,
+                                                None,
+                                                None,
+                                                swap_a,
+                                                true,
+                                            )?;
                                         if vals_s.len() < dim {
                                             return None;
                                         }
@@ -4556,8 +4585,11 @@ fn certify_interactions(
                                             edge_s.push(scaled);
                                         }
                                         rhs_edges_s.push(edge_s);
-                                        if let (Some(rp_acc), Some(rp_edges), Some((vp, divs_p, cancel_p))) =
-                                            (rhs_sum_p.as_mut(), rhs_edges_p.as_mut(), vals_p)
+                                        if let (
+                                            Some(rp_acc),
+                                            Some(rp_edges),
+                                            Some((vp, divs_p, cancel_p)),
+                                        ) = (rhs_sum_p.as_mut(), rhs_edges_p.as_mut(), vals_p)
                                         {
                                             if vp.len() < dim {
                                                 return None;
@@ -4593,16 +4625,17 @@ fn certify_interactions(
                                     let mut lhs_divs_p: BTreeSet<ExactPoly> = BTreeSet::new();
                                     let mut lhs_cancel_keys: Vec<(usize, bool)> = Vec::new();
                                     for &(k_b, swap_b, w_idx) in &b_sig {
-                                        let ((vals_s, divs_s, cancel_s), vals_p) = eval_vertex_cached(
-                                            &mut vertex_eval_cache,
-                                            k_b,
-                                            dl,
-                                            dr,
-                                            Some((u_l, chi_l)),
-                                            Some((u_r, chi_r)),
-                                            swap_b,
-                                            false,
-                                        )?;
+                                        let ((vals_s, divs_s, cancel_s), vals_p) =
+                                            eval_vertex_cached(
+                                                &mut vertex_eval_cache,
+                                                k_b,
+                                                dl,
+                                                dr,
+                                                Some((u_l, chi_l)),
+                                                Some((u_r, chi_r)),
+                                                swap_b,
+                                                false,
+                                            )?;
                                         if vals_s.len() < dim {
                                             return None;
                                         }
@@ -4617,8 +4650,11 @@ fn certify_interactions(
                                             edge_s.push(scaled);
                                         }
                                         lhs_edges_s.push(edge_s);
-                                        if let (Some(lp_acc), Some(lp_edges), Some((vp, divs_p, cancel_p))) =
-                                            (lhs_sum_p.as_mut(), lhs_edges_p.as_mut(), vals_p)
+                                        if let (
+                                            Some(lp_acc),
+                                            Some(lp_edges),
+                                            Some((vp, divs_p, cancel_p)),
+                                        ) = (lhs_sum_p.as_mut(), lhs_edges_p.as_mut(), vals_p)
                                         {
                                             if vp.len() < dim {
                                                 return None;
@@ -4860,7 +4896,8 @@ fn certify_interactions(
                                     else {
                                         continue;
                                     };
-                                    if let (Some((lp, _, _)), Some((rp, _, _))) = (&lhs0_p, &rhs0_p) {
+                                    if let (Some((lp, _, _)), Some((rp, _, _))) = (&lhs0_p, &rhs0_p)
+                                    {
                                         let Some(rhs_u_p) = apply_u_frac(u_out, &rp[..dim]) else {
                                             continue;
                                         };
@@ -5094,7 +5131,9 @@ fn certify_block_rows(
             for (&(flip_s, _, ph_a), &(s_b, sign_b)) in flipped_slots.iter().zip(list_b) {
                 if s_b != flip_s
                     || !seen_b.insert(s_b)
-                    || s_b.checked_add(dim).is_none_or(|stop| stop > trees.state_size)
+                    || s_b
+                        .checked_add(dim)
+                        .is_none_or(|stop| stop > trees.state_size)
                 {
                     ok = false;
                     break;
@@ -5289,7 +5328,15 @@ fn closure_term_oriented_key(
     born_certs: &[Option<SlotCert>],
     ct_certs: &[Option<SlotCert>],
     transform: bool,
-) -> Option<Option<(Vec<(usize, u64)>, Vec<usize>, Vec<usize>, Vec<usize>, Vec<u64>)>> {
+) -> Option<
+    Option<(
+        Vec<(usize, u64)>,
+        Vec<usize>,
+        Vec<usize>,
+        Vec<usize>,
+        Vec<u64>,
+    )>,
+> {
     let mut orig_slots = Vec::with_capacity(term.blocks.len());
     let mut target_slots = Vec::with_capacity(term.blocks.len());
     let mut slot_dims = Vec::with_capacity(term.blocks.len());
@@ -5512,7 +5559,9 @@ impl ClosurePolyPool {
                 for (m, pc) in &poly.terms {
                     let term_l1 = &c_l1 * &cr_l1(pc);
                     check_rat(&term_l1)?;
-                    let entry = l1_even.entry(m.clone()).or_insert_with(|| Rational::from(0));
+                    let entry = l1_even
+                        .entry(m.clone())
+                        .or_insert_with(|| Rational::from(0));
                     *entry = &*entry + &term_l1;
                     check_rat(entry)?;
                 }
@@ -5667,7 +5716,12 @@ fn certify_born_closure(
         .terms
         .iter()
         .flat_map(|term| &term.blocks)
-        .any(|&block| trees.blocks[block].iter().flatten().any(|&s| s >= trees.state_size))
+        .any(|&block| {
+            trees.blocks[block]
+                .iter()
+                .flatten()
+                .any(|&s| s >= trees.state_size)
+        })
     {
         return None;
     }
@@ -5788,12 +5842,11 @@ fn certify_born_closure(
                             fast_ok = false;
                             break;
                         };
-                        let rel_sign =
-                            if (trees.terms[t1].sign < 0) == (trees.terms[t2].sign < 0) {
-                                s_t
-                            } else {
-                                -s_t
-                            };
+                        let rel_sign = if (trees.terms[t1].sign < 0) == (trees.terms[t2].sign < 0) {
+                            s_t
+                        } else {
+                            -s_t
+                        };
                         let g = GaussUnit::from_sign(rel_sign).mul(sigma_k);
                         if fast_eta.is_none_or(|prev| prev == g)
                             && row_eta_h.is_none_or(|prev| prev == g)
@@ -5804,9 +5857,7 @@ fn certify_born_closure(
                             break;
                         }
                     }
-                    if fast_ok
-                        && fast_eta.is_none_or(|g| row_eta_h.is_none_or(|prev| prev == g))
-                    {
+                    if fast_ok && fast_eta.is_none_or(|g| row_eta_h.is_none_or(|prev| prev == g)) {
                         if let Some(g) = fast_eta {
                             record_eta(&mut row_eta_h, g)?;
                         }
@@ -5980,12 +6031,12 @@ fn born_row_stream(
         let transforms: Vec<Option<(BasisU, GaussUnit)>> = if transform {
             orig_slots
                 .iter()
-                .map(|&s| {
-                    match lookup_combined_slot(s, trees.state_size, born_certs, ct_certs)? {
+                .map(
+                    |&s| match lookup_combined_slot(s, trees.state_size, born_certs, ct_certs)? {
                         (_, SlotCert::Live { u, phase, .. }) => Some(Some((u, phase))),
                         _ => None,
-                    }
-                })
+                    },
+                )
                 .collect::<Option<Vec<_>>>()?
         } else {
             vec![None; orig_slots.len()]
@@ -6127,7 +6178,12 @@ fn certify_born_partners(
         .terms
         .iter()
         .flat_map(|term| &term.blocks)
-        .any(|&block| trees.blocks[block].iter().flatten().any(|&s| s >= trees.state_size))
+        .any(|&block| {
+            trees.blocks[block]
+                .iter()
+                .flatten()
+                .any(|&s| s >= trees.state_size)
+        })
     {
         return None;
     }
@@ -6359,8 +6415,7 @@ fn certify_counterterm_slots(
                                 fast_ok = false;
                                 break;
                             };
-                            if let Some((_, prev)) =
-                                fast_reqs.iter().find(|&&(sl, _)| sl == c_slot)
+                            if let Some((_, prev)) = fast_reqs.iter().find(|&&(sl, _)| sl == c_slot)
                             {
                                 if *prev != req {
                                     fast_ok = false;
@@ -6418,8 +6473,7 @@ fn certify_counterterm_slots(
                         push_combo_entry(c2.entry((c_slot, comp)).or_default(), k2_id, &wc, w_pow)?;
                     }
                 }
-                let keys: BTreeSet<(usize, usize)> =
-                    c1.keys().chain(c2.keys()).copied().collect();
+                let keys: BTreeSet<(usize, usize)> = c1.keys().chain(c2.keys()).copied().collect();
                 for key in keys {
                     let c_slot = key.0;
                     if row_phase[c_slot] == CtSlotPhase::Zero {
@@ -6637,8 +6691,7 @@ fn precompute_content_vertices(
             let fe = &fused_entries[f_idx];
             for (mu, &exp) in fe.exponents.iter().enumerate() {
                 if exp > 0 {
-                    v_polys[e] =
-                        v_polys[e].mul(&ExactPoly::var(SymVar::loop_q(mu)?).pow(exp)?)?;
+                    v_polys[e] = v_polys[e].mul(&ExactPoly::var(SymVar::loop_q(mu)?).pow(exp)?)?;
                 }
             }
         }
@@ -6681,9 +6734,8 @@ fn build_content_row_symbolic(
     mask_id_map: &HashMap<u64, usize>,
     transform: bool,
 ) -> Option<([[ExactPoly; 4]; 4], usize)> {
-    let mut mat: [[ExactPoly; 4]; 4] = std::array::from_fn(|_| {
-        std::array::from_fn(|_| ExactPoly::zero())
-    });
+    let mut mat: [[ExactPoly; 4]; 4] =
+        std::array::from_fn(|_| std::array::from_fn(|_| ExactPoly::zero()));
     let mut entry_l1: [[BTreeMap<Vec<(SymVar, u16)>, (usize, Rational)>; 4]; 4] =
         std::array::from_fn(|_| std::array::from_fn(|_| BTreeMap::new()));
     let mut active_terms = 0usize;
@@ -6736,34 +6788,35 @@ fn build_content_row_symbolic(
         }
         active_terms += 1;
 
-        let eval_kernel_input = |inp: KernelInput, slots_masks: &[u64]| -> Option<(ExactPoly, GaussUnit)> {
-            match inp {
-                KernelInput::Loop(mu) if mu < 4 => {
-                    Some((ExactPoly::var(SymVar::shift_p(mu)?), GaussUnit::PosOne))
-                }
-                KernelInput::Momentum { slot, mu } if mu < 4 => {
-                    let mid = *mask_id_map.get(slots_masks.get(slot)?)?;
-                    Some((ExactPoly::var(SymVar::ext_mom(mid, mu)?), GaussUnit::PosOne))
-                }
-                KernelInput::Current { slot, component } => {
-                    let dim = *slot_dims.get(slot)?;
-                    if component >= dim {
-                        return None;
+        let eval_kernel_input =
+            |inp: KernelInput, slots_masks: &[u64]| -> Option<(ExactPoly, GaussUnit)> {
+                match inp {
+                    KernelInput::Loop(mu) if mu < 4 => {
+                        Some((ExactPoly::var(SymVar::shift_p(mu)?), GaussUnit::PosOne))
                     }
-                    let bid = *slot_target_ids.get(slot)?;
-                    let (comp_mapped, sign, phase) = match *slot_u.get(slot)? {
-                        Some((u, ph)) => {
-                            let (pi, si) = u.inv_map(component)?;
-                            (pi, si, ph.conj())
+                    KernelInput::Momentum { slot, mu } if mu < 4 => {
+                        let mid = *mask_id_map.get(slots_masks.get(slot)?)?;
+                        Some((ExactPoly::var(SymVar::ext_mom(mid, mu)?), GaussUnit::PosOne))
+                    }
+                    KernelInput::Current { slot, component } => {
+                        let dim = *slot_dims.get(slot)?;
+                        if component >= dim {
+                            return None;
                         }
-                        None => (component, 1, GaussUnit::PosOne),
-                    };
-                    let var = SymVar::slot(bid, comp_mapped)?;
-                    Some((ExactPoly::signed_var(var, sign), phase))
+                        let bid = *slot_target_ids.get(slot)?;
+                        let (comp_mapped, sign, phase) = match *slot_u.get(slot)? {
+                            Some((u, ph)) => {
+                                let (pi, si) = u.inv_map(component)?;
+                                (pi, si, ph.conj())
+                            }
+                            None => (component, 1, GaussUnit::PosOne),
+                        };
+                        let var = SymVar::slot(bid, comp_mapped)?;
+                        Some((ExactPoly::signed_var(var, sign), phase))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        };
+            };
 
         let eval_kernel_terms = |terms: &[super::plan::KernelTerm],
                                  inputs: &[Option<(ExactPoly, GaussUnit)>]|
@@ -6932,7 +6985,11 @@ fn build_content_row_symbolic(
 /// uses for its symbolic variables, and the referenced block certificates.
 /// Two contents with equal keys run the identical exact computation (same
 /// variables, same operation order, same budgets), so they share one result.
-fn content_cert_key(plan: &LoopProgramV4, content: &Content, block_certs: &[BlockCert]) -> Vec<u64> {
+fn content_cert_key(
+    plan: &LoopProgramV4,
+    content: &Content,
+    block_certs: &[BlockCert],
+) -> Vec<u64> {
     let mut block_ids: BTreeSet<usize> = BTreeSet::new();
     let mut masks: BTreeSet<u64> = BTreeSet::new();
     for term in &content.terms {
@@ -6984,7 +7041,11 @@ fn content_cert_key(plan: &LoopProgramV4, content: &Content, block_certs: &[Bloc
             key.extend(binding.entries.iter().map(|&e| e as u64));
         }
     };
-    let mut key = vec![content.d_in as u64, content.d_out as u64, content.rows as u64];
+    let mut key = vec![
+        content.d_in as u64,
+        content.d_out as u64,
+        content.rows as u64,
+    ];
     key.push(content.flip_row.len() as u64);
     key.extend(content.flip_row.iter().map(|&r| u64::from(r)));
     let entries = content.open.entries();
@@ -7005,7 +7066,12 @@ fn content_cert_key(plan: &LoopProgramV4, content: &Content, block_certs: &[Bloc
             Some(tv) => match plan.vertices.get(tv.id) {
                 None => key.push(1),
                 Some(vertex) => {
-                    key.extend([2, vertex.width as u64, vertex.d_in as u64, vertex.d_out as u64]);
+                    key.extend([
+                        2,
+                        vertex.width as u64,
+                        vertex.d_in as u64,
+                        vertex.d_out as u64,
+                    ]);
                     key.push(vertex.slots.len() as u64);
                     key.extend(vertex.slots.iter().map(|&m| mask_id(m)));
                     bindings(&mut key, &vertex.bindings);
@@ -7091,11 +7157,8 @@ fn certify_single_content(
         .enumerate()
         .map(|(i, b)| (b, i))
         .collect();
-    let mask_id_map: HashMap<u64, usize> = masks
-        .into_iter()
-        .enumerate()
-        .map(|(i, m)| (m, i))
-        .collect();
+    let mask_id_map: HashMap<u64, usize> =
+        masks.into_iter().enumerate().map(|(i, m)| (m, i)).collect();
 
     let precomputed = precompute_content_vertices(plan, content, constants, &mask_id_map)?;
 
@@ -7917,17 +7980,22 @@ mod tests {
         coefficient: [i64; 2],
     ) -> StreamEntry {
         let kernel = kernel.map(|[re, im]| {
-            let constant = ExactPoly::from_const_checked([Rational::from(re), Rational::from(im)])
-                .unwrap();
+            let constant =
+                ExactPoly::from_const_checked([Rational::from(re), Rational::from(im)]).unwrap();
             let poly = constant
                 .mul(&ExactPoly::var(SymVar::slot(0, 0).unwrap()))
                 .unwrap();
             pool.polys.push(poly);
             pool.polys.len() - 1
         });
-        let coefficient =
-            Sqrt2Coeff::from_scaled_sqrt2(&[Rational::from(coefficient[0]), Rational::from(coefficient[1])], 0)
-                .unwrap();
+        let coefficient = Sqrt2Coeff::from_scaled_sqrt2(
+            &[
+                Rational::from(coefficient[0]),
+                Rational::from(coefficient[1]),
+            ],
+            0,
+        )
+        .unwrap();
         (kernel, vec![(0, sig)], coefficient)
     }
 
@@ -8047,30 +8115,36 @@ mod tests {
             [10.0, 0.0, 0.0, -10.0],
             [10.0, 0.0, 0.0, 10.0],
         ];
-        let check = |w1: &[Complex<f64>], w2: &[Complex<f64>], u: BasisU, s: GaussUnit, msg: &str| {
-            let d = u.dim();
-            for i in 0..d {
-                let (pi, si) = u.checked_map(i).unwrap();
-                let g = s.mul(GaussUnit::from_sign(si));
-                let z = &w1[pi];
-                let (re, im) = match g {
-                    GaussUnit::PosOne => (z.re, -z.im),
-                    GaussUnit::NegOne => (-z.re, z.im),
-                    GaussUnit::PosI => (z.im, z.re),
-                    GaussUnit::NegI => (-z.im, -z.re),
-                };
-                let err = (w2[i].re - re).abs().max((w2[i].im - im).abs());
-                assert!(err < 1e-12, "{msg} comp {i}: err={err:.3e}");
-            }
-        };
+        let check =
+            |w1: &[Complex<f64>], w2: &[Complex<f64>], u: BasisU, s: GaussUnit, msg: &str| {
+                let d = u.dim();
+                for i in 0..d {
+                    let (pi, si) = u.checked_map(i).unwrap();
+                    let g = s.mul(GaussUnit::from_sign(si));
+                    let z = &w1[pi];
+                    let (re, im) = match g {
+                        GaussUnit::PosOne => (z.re, -z.im),
+                        GaussUnit::NegOne => (-z.re, z.im),
+                        GaussUnit::PosI => (z.im, z.re),
+                        GaussUnit::NegI => (-z.im, -z.re),
+                    };
+                    let err = (w2[i].re - re).abs().max((w2[i].im - im).abs());
+                    assert!(err < 1e-12, "{msg} comp {i}: err={err:.3e}");
+                }
+            };
 
         for &base_p in &test_momenta {
             for &negate_momentum in &[false, true] {
                 let sgn = if negate_momentum { -1.0 } else { 1.0 };
                 // Massless on-shell momentum:
-                let p_abs = (base_p[1] * base_p[1] + base_p[2] * base_p[2] + base_p[3] * base_p[3])
-                    .sqrt();
-                let p0 = [sgn * p_abs, sgn * base_p[1], sgn * base_p[2], sgn * base_p[3]];
+                let p_abs =
+                    (base_p[1] * base_p[1] + base_p[2] * base_p[2] + base_p[3] * base_p[3]).sqrt();
+                let p0 = [
+                    sgn * p_abs,
+                    sgn * base_p[1],
+                    sgn * base_p[2],
+                    sgn * base_p[3],
+                ];
                 // Massive on-shell momentum (m = 12.5):
                 let m = 12.5_f64;
                 let e_m = (p_abs * p_abs + m * m).sqrt();
@@ -8233,7 +8307,8 @@ mod tests {
         // Counterexample 2: diag(1e12 i, 1, 0, 0) on identical
         // flipped rows -> entry (0, 0) has phase -1, entry (1, 1) has phase +1
         // -> MUST fail exact symbolic entry-by-entry check!
-        let plan_mat_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
+        let plan_mat_json =
+            br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
             "average":1,"born_components":1,"constants":2,"masses":1,"block_rows":[],
             "kernels":[{"inputs":[],"outputs":[[[0,[]]],[[1,[]]]]}],
             "contents":[{"d_in":4,"d_out":4,"degree":0,"rows":2,"mask":1,
@@ -8452,17 +8527,26 @@ mod tests {
             .scale_const(&[Rational::from((1, 2)), Rational::from(0)])
             .unwrap();
         assert!(inv_s2.equals_scaled(&half_s2, GaussUnit::PosOne).unwrap());
-        assert!(s2.mul(&s2).unwrap().equals_scaled(&two, GaussUnit::PosOne).unwrap());
+        assert!(
+            s2.mul(&s2)
+                .unwrap()
+                .equals_scaled(&two, GaussUnit::PosOne)
+                .unwrap()
+        );
         // `sqrt(-2) = +i sqrt(2)` and `conj(sqrt(-2)) = -i sqrt(2)` -> ratio `-1`.
         let neg_two = ExactFrac::from_const([Rational::from(-2), Rational::from(0)]).unwrap();
         let pos_i_s2 = neg_two.sqrt_const(false).unwrap();
         let neg_i_s2 = neg_two.sqrt_const(true).unwrap();
-        assert!(pos_i_s2.equals_scaled(&neg_i_s2, GaussUnit::NegOne).unwrap());
+        assert!(
+            pos_i_s2
+                .equals_scaled(&neg_i_s2, GaussUnit::NegOne)
+                .unwrap()
+        );
     }
 
     #[test]
     fn loader_rejects_duplicate_overflowing_kernel_exponents_and_certifier_rejects_duplicate_term_rows()
-    {
+     {
         // Overflowing duplicate input exponents in `KernelTerm::monomial` must
         // return an Err on load rather than panicking during closure DAG build.
         let overflow_json = format!(
@@ -8631,7 +8715,9 @@ mod tests {
         // The certificate cache key: the rejected and the certified content
         // differ (their constants), equal inputs give equal keys, and a block
         // certificate with another phase is another key.
-        let key = |c: usize, blocks: &[BlockCert]| content_cert_key(&plan_f2, &plan_f2.contents[c], blocks);
+        let key = |c: usize, blocks: &[BlockCert]| {
+            content_cert_key(&plan_f2, &plan_f2.contents[c], blocks)
+        };
         assert_eq!(key(1, &blocks_f2), key(1, &blocks_f2));
         assert_ne!(key(0, &blocks_f2), key(1, &blocks_f2));
         let other_phase = vec![BlockCert::Live {
@@ -8664,16 +8750,17 @@ mod tests {
  1,
  [1])
 ";
-        let plane_bytes =
-            crate::engine::compile_symbolica_program_to_plane_application_bytes(
-                NON_HOMOG, 2, 1, 2, false,
-            )
-            .unwrap();
+        let plane_bytes = crate::engine::compile_symbolica_program_to_plane_application_bytes(
+            NON_HOMOG, 2, 1, 2, false,
+        )
+        .unwrap();
         let decoded = PlaneKernelCode::decode(&plane_bytes, (2, 1)).expect("decode SymJIT MIR");
         let x_l = ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(0).unwrap()));
         let x_r = ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(1).unwrap()));
         // Original: `R * (1 + L)`. Partner with `chi_L = -1, chi_R = +1`: `R * (1 - L)`.
-        let (rhs, _, _) = decoded.eval_symbolic(&[x_l.clone(), x_r.clone()], true).unwrap();
+        let (rhs, _, _) = decoded
+            .eval_symbolic(&[x_l.clone(), x_r.clone()], true)
+            .unwrap();
         let (lhs, _, _) = decoded
             .eval_symbolic(&[x_l.scale_gauss(GaussUnit::NegOne), x_r.clone()], false)
             .unwrap();
@@ -8689,13 +8776,14 @@ mod tests {
  1,
  [1\u{1d456}])
 ";
-        let plane_bi =
-            crate::engine::compile_symbolica_program_to_plane_application_bytes(
-                BILINEAR_I, 2, 1, 2, false,
-            )
-            .unwrap();
+        let plane_bi = crate::engine::compile_symbolica_program_to_plane_application_bytes(
+            BILINEAR_I, 2, 1, 2, false,
+        )
+        .unwrap();
         let decoded_bi = PlaneKernelCode::decode(&plane_bi, (2, 1)).expect("decode bilinear MIR");
-        let (rhs_bi, _, _) = decoded_bi.eval_symbolic(&[x_l.clone(), x_r.clone()], true).unwrap();
+        let (rhs_bi, _, _) = decoded_bi
+            .eval_symbolic(&[x_l.clone(), x_r.clone()], true)
+            .unwrap();
         let (lhs_bi, _, _) = decoded_bi
             .eval_symbolic(&[x_l.scale_gauss(GaussUnit::NegOne), x_r], false)
             .unwrap();
@@ -8713,11 +8801,10 @@ mod tests {
  2,
  [])
 ";
-        let branch_bytes =
-            crate::engine::compile_symbolica_program_to_plane_application_bytes(
-                BRANCHING, 2, 1, 2, false,
-            )
-            .unwrap();
+        let branch_bytes = crate::engine::compile_symbolica_program_to_plane_application_bytes(
+            BRANCHING, 2, 1, 2, false,
+        )
+        .unwrap();
         assert!(
             PlaneKernelCode::decode(&branch_bytes, (2, 1)).is_none(),
             "branching SymJIT plane must be rejected"
@@ -8726,23 +8813,24 @@ mod tests {
 
     #[test]
     fn capabilities_snapshot_and_counterterm_halving_are_independent() {
-        let mk_bound = |imag: Vec<Rational>, ct: Vec<Vec<Complex<f64>>>, ct_model: Vec<Vec<f64>>| {
-            BoundParameters {
-                trees: super::super::trees::TreeBatch {
-                    model: vec![vec![1.0]; ct.len()],
-                    masses: BTreeMap::new(),
-                    derived_masses: BTreeMap::new(),
-                    couplings: vec![Complex::new(1.0, 0.0)],
-                    counterterm_couplings: ct,
-                    counterterm_model: ct_model,
-                    photon_scales: vec![],
-                },
-                constants: vec![Complex::new(1.0, 0.0)],
-                masses: vec![Rational::from(4), Rational::from(9)],
-                masses_imaginary: imag,
-                leg_masses: vec![],
-            }
-        };
+        let mk_bound =
+            |imag: Vec<Rational>, ct: Vec<Vec<Complex<f64>>>, ct_model: Vec<Vec<f64>>| {
+                BoundParameters {
+                    trees: super::super::trees::TreeBatch {
+                        model: vec![vec![1.0]; ct.len()],
+                        masses: BTreeMap::new(),
+                        derived_masses: BTreeMap::new(),
+                        couplings: vec![Complex::new(1.0, 0.0)],
+                        counterterm_couplings: ct,
+                        counterterm_model: ct_model,
+                        photon_scales: vec![],
+                    },
+                    constants: vec![Complex::new(1.0, 0.0)],
+                    masses: vec![Rational::from(4), Rational::from(9)],
+                    masses_imaginary: imag,
+                    leg_masses: vec![],
+                }
+            };
         let real = |re: f64| Complex::new(re, 0.0);
         // A complex-mass binding whose imaginary parts are exactly zero is
         // real; one exact nonzero imaginary part is not (and never matches a
@@ -8868,7 +8956,10 @@ mod tests {
         assert!(owners.iter().all(Option::is_none));
 
         // `SymVar` disjoint namespaces never collide at 4096 or 8192.
-        assert_ne!(SymVar::ext_mom(0, 0).unwrap(), SymVar::ext_mom(8192, 0).unwrap());
+        assert_ne!(
+            SymVar::ext_mom(0, 0).unwrap(),
+            SymVar::ext_mom(8192, 0).unwrap()
+        );
         assert_ne!(SymVar::slot(0, 0).unwrap(), SymVar::slot(4096, 0).unwrap());
         assert!(SymVar::ext_mom(1 << 27, 0).is_none());
         assert!(SymVar::slot(1 << 25, 0).is_none());
@@ -8900,7 +8991,10 @@ mod tests {
 
         // `i32::MIN` helicity & weight power do not panic.
         let mut sc = Sqrt2Coeff::zero();
-        assert!(sc.add_scaled_sqrt2(&[Rational::from(1), Rational::from(0)], i32::MIN).is_none());
+        assert!(
+            sc.add_scaled_sqrt2(&[Rational::from(1), Rational::from(0)], i32::MIN)
+                .is_none()
+        );
         let min_hel_json = format!(
             r#"{{"schema":4,"legs":2,"rows":2,"helicities":[[{},1],[0]],"columns":1,
             "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
@@ -8935,7 +9029,10 @@ mod tests {
                 }
             }
         }
-        assert!(hit_budget, "8 successive 16th powers must hit MAX_COEFF_BITS");
+        assert!(
+            hit_budget,
+            "8 successive 16th powers must hit MAX_COEFF_BITS"
+        );
 
         // zero-power `KernelInput::Parameter` in a monomial is rejected.
         let param_zero_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
@@ -9030,7 +9127,11 @@ mod tests {
             ],
         };
         let x = ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(0).unwrap()));
-        assert!(plane_fused_bad_ic.eval_symbolic(&[x.clone()], false).is_none());
+        assert!(
+            plane_fused_bad_ic
+                .eval_symbolic(&[x.clone()], false)
+                .is_none()
+        );
 
         let plane_fused_clobber = PlaneKernelCode {
             input_count: 1,
@@ -9045,20 +9146,32 @@ mod tests {
                 PlaneInstr::Save(0, PlaneLoc::Mem(1)),
             ],
         };
-        let (clobbered, _, _) = plane_fused_clobber.eval_symbolic(&[x.clone()], false).unwrap();
-        assert_eq!(clobbered[0].as_real_rational_const(), Some(Rational::from(4)));
+        let (clobbered, _, _) = plane_fused_clobber
+            .eval_symbolic(&[x.clone()], false)
+            .unwrap();
+        assert_eq!(
+            clobbered[0].as_real_rational_const(),
+            Some(Rational::from(4))
+        );
 
         // Multi-edge cancellation guard rejects `[+2^54 x + x, -2^54 x]` and accepts `[x, x]`.
-        let big_plus_1 = ExactFrac::from_const([Rational::from((1i64 << 54) + 1), Rational::from(0)])
-            .unwrap()
-            .mul(&x)
-            .unwrap();
+        let big_plus_1 =
+            ExactFrac::from_const([Rational::from((1i64 << 54) + 1), Rational::from(0)])
+                .unwrap()
+                .mul(&x)
+                .unwrap();
         let neg_big = ExactFrac::from_const([Rational::from(-(1i64 << 54)), Rational::from(0)])
             .unwrap()
             .mul(&x)
             .unwrap();
-        assert!(!check_no_edge_cancellation(&[vec![big_plus_1], vec![neg_big]], 1));
-        assert!(check_no_edge_cancellation(&[vec![x.clone()], vec![x.clone()]], 1));
+        assert!(!check_no_edge_cancellation(
+            &[vec![big_plus_1], vec![neg_big]],
+            1
+        ));
+        assert!(check_no_edge_cancellation(
+            &[vec![x.clone()], vec![x.clone()]],
+            1
+        ));
     }
 
     #[test]
@@ -9091,9 +9204,9 @@ mod tests {
             output_count: 1,
             consts: vec![Rational::from(4), Rational::from(1)],
             instructions: vec![
-                PlaneInstr::LoadConst(2, 0), // Gen0 = 4 (real)
-                PlaneInstr::Save(2, PlaneLoc::Stack(8)), // ensure_complex(Gen0)!
-                PlaneInstr::LoadConst(0, 1), // Ret = 1
+                PlaneInstr::LoadConst(2, 0),               // Gen0 = 4 (real)
+                PlaneInstr::Save(2, PlaneLoc::Stack(8)),   // ensure_complex(Gen0)!
+                PlaneInstr::LoadConst(0, 1),               // Ret = 1
                 PlaneInstr::Uni(PlaneUni::RealRoot, 3, 2), // complex root -> Ret = 2!
                 PlaneInstr::Save(0, PlaneLoc::Mem(0)),
             ],
@@ -9245,7 +9358,11 @@ mod tests {
         for g in GaussUnit::ALL {
             let scaled = a.scale_gauss(g);
             for h in GaussUnit::ALL {
-                assert_eq!(a.equals_scaled(h, &scaled), a.scale_gauss(h) == scaled, "{g:?} {h:?}");
+                assert_eq!(
+                    a.equals_scaled(h, &scaled),
+                    a.scale_gauss(h) == scaled,
+                    "{g:?} {h:?}"
+                );
             }
             assert!(!a.equals_scaled(g, &b));
         }
@@ -9258,8 +9375,8 @@ mod tests {
     /// cannot retain a proof that depends on counterterm model values.
     #[test]
     fn born_parity_rejects_born_closure_reading_counterterm_state() {
-        use crate::loop_v2::trees::{Term, TermInput};
         use crate::loop_v2::trees::compact::tests::{selftest, stored};
+        use crate::loop_v2::trees::{Term, TermInput};
         let plan_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
             "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
             "kernels":[{"inputs":[["current",0,0]],"outputs":[[[0,[[0,1]]]]]}],

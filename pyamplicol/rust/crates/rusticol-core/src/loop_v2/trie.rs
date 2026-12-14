@@ -161,22 +161,23 @@ pub fn run_family_on<T: Carrier, const L: usize>(
     // they hold for its row-pruned copies) are formed after the reduction
     // from their pivots' integrals: their accumulators are not closed into
     // (slot `u32::MAX`, [`close_row`]), per accumulator.
-    let masked: Option<Vec<Vec<u32>>> = dependents
-        .zip(family.support.as_deref())
-        .map(|(dependents, support)| {
-            dependents
-                .dependent
-                .iter()
-                .map(|dependent| {
-                    support
-                        .slots
-                        .iter()
-                        .zip(dependent)
-                        .map(|(&slot, &skip)| if skip { u32::MAX } else { slot })
-                        .collect()
-                })
-                .collect()
-        });
+    let masked: Option<Vec<Vec<u32>>> =
+        dependents
+            .zip(family.support.as_deref())
+            .map(|(dependents, support)| {
+                dependents
+                    .dependent
+                    .iter()
+                    .map(|dependent| {
+                        support
+                            .slots
+                            .iter()
+                            .zip(dependent)
+                            .map(|(&slot, &skip)| if skip { u32::MAX } else { slot })
+                            .collect()
+                    })
+                    .collect()
+            });
     let slots_of = |accumulator: usize| -> &[u32] {
         masked
             .as_ref()

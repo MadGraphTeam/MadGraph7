@@ -1338,7 +1338,14 @@ fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
     let mut cplx_re = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
     let mut cplx_im = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
     eval_dag_real::<f64, 1>(&ck.real_ops, &mut real_regs, 0);
-    eval_dag_cplx::<f64, 1>(&ck.cplx_ops, &constants, &real_regs, &mut cplx_re, &mut cplx_im, 0);
+    eval_dag_cplx::<f64, 1>(
+        &ck.cplx_ops,
+        &constants,
+        &real_regs,
+        &mut cplx_re,
+        &mut cplx_im,
+        0,
+    );
     assert_eq!(cplx_re[out_reg][0], 1.0);
     assert_eq!(cplx_im[out_reg][0], 0.0);
 
@@ -1347,7 +1354,15 @@ fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
     let a_im = [[0.0_f64; 1]];
     let dense_out = sq_dense_sym(&[1e-200_f64], &[], &[0, 0], &a_re, &a_im, &0.0_f64);
     assert!(dense_out[0].is_finite() && (dense_out[0] - 1e200).abs() < 1e188);
-    let sparse_out = sq_sparse_sym(&[(0, 1e-200_f64)], &[0, 0], &[], &[], &a_re, &a_im, &0.0_f64);
+    let sparse_out = sq_sparse_sym(
+        &[(0, 1e-200_f64)],
+        &[0, 0],
+        &[],
+        &[],
+        &a_re,
+        &a_im,
+        &0.0_f64,
+    );
     assert!(sparse_out[0].is_finite() && (sparse_out[0] - 1e200).abs() < 1e188);
 }
 
@@ -1361,9 +1376,7 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
     // and NaNs included, for one point and for lane tails.
     use symbolica::atom::AtomCore;
     let _unlock = crate::licence::unlock();
-    let names = [
-        "l", "r", "p0", "p1", "p2", "p3", "q0", "q1", "q2", "q3",
-    ];
+    let names = ["l", "r", "p0", "p1", "p2", "p3", "q0", "q1", "q2", "q3"];
     let vars: Vec<_> = names
         .iter()
         .map(|n| symbolica::parse!(&format!("pyamplicol_trees_tests::dd_{n}")))
@@ -1372,9 +1385,20 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
     let exprs = [
         symbolica::parse!(&format!(
             "{}*{} + {}^2/{} - {}",
-            v("l"), v("r"), v("p0"), v("l"), v("q3")
+            v("l"),
+            v("r"),
+            v("p0"),
+            v("l"),
+            v("q3")
         )),
-        symbolica::parse!(&format!("{} - {}*{} + {}*{}", v("l"), v("r"), v("q1"), v("p2"), v("q0"))),
+        symbolica::parse!(&format!(
+            "{} - {}*{} + {}*{}",
+            v("l"),
+            v("r"),
+            v("q1"),
+            v("p2"),
+            v("q0")
+        )),
     ];
     let evaluator = symbolica::atom::Atom::evaluator_multiple(&exprs, &vars)
         .build()
@@ -1430,7 +1454,9 @@ fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
         Complex::new(0.0, 0.0),
     ];
     let bits = |sums: &[Complex<f64>]| -> Vec<(u64, u64)> {
-        sums.iter().map(|z| (z.re.to_bits(), z.im.to_bits())).collect()
+        sums.iter()
+            .map(|z| (z.re.to_bits(), z.im.to_bits()))
+            .collect()
     };
     for points in [1usize, 3, 9] {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64 ^ points as u64;
@@ -1550,9 +1576,7 @@ fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
         momenta.extend(stored.incoming(&program));
         let scales = vec![Rational::from(8315); momenta.len()];
         let values = program.parameter_defaults().to_vec();
-        let mut bound = program
-            .bind(&mut runtime, &values, &scales, &0.0)
-            .unwrap();
+        let mut bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
         if infinite {
             // A nonfinite model value of the second point.
             bound.trees.model[1][0] = f64::INFINITY;
@@ -1582,7 +1606,10 @@ fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
                 let z = &full[rep * components + c];
                 // The representatives ran their closures as the full fill.
                 let got = &rebuilt[rep * components + c];
-                assert_eq!((got.re.to_bits(), got.im.to_bits()), (z.re.to_bits(), z.im.to_bits()));
+                assert_eq!(
+                    (got.re.to_bits(), got.im.to_bits()),
+                    (z.re.to_bits(), z.im.to_bits())
+                );
                 let expected = match unit {
                     0 => (z.re, -z.im),
                     1 => (-z.re, z.im),
@@ -1603,8 +1630,14 @@ fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
     for (loop_sources, infinite) in [(true, false), (false, true)] {
         let replayed = fill(Some(&reconstructing), loop_sources, infinite);
         let fallback = fill(Some(&whole()), loop_sources, infinite);
-        assert_eq!(complex_bits(&replayed.amplitudes), complex_bits(&fallback.amplitudes));
-        assert_eq!(complex_bits(&replayed.block_rows), complex_bits(&fallback.block_rows));
+        assert_eq!(
+            complex_bits(&replayed.amplitudes),
+            complex_bits(&fallback.amplitudes)
+        );
+        assert_eq!(
+            complex_bits(&replayed.block_rows),
+            complex_bits(&fallback.block_rows)
+        );
         assert_eq!(
             super::compact::tests::fill_bits(&replayed),
             super::compact::tests::fill_bits(&fallback)
@@ -1805,7 +1838,10 @@ fn a_skipped_closure_row_keeps_the_currents_a_read_block_row_needs() {
         let dimension = program.block_rows[block].1;
         let range = offsets[block]..offsets[block] + dimension;
         let bits = |values: &[Complex<f64>]| -> Vec<(u64, u64)> {
-            values.iter().map(|z| (z.re.to_bits(), z.im.to_bits())).collect()
+            values
+                .iter()
+                .map(|z| (z.re.to_bits(), z.im.to_bits()))
+                .collect()
         };
         assert_eq!(
             bits(&pruned.block_rows[0][range.clone()]),

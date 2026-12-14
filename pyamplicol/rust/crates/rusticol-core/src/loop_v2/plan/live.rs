@@ -444,9 +444,9 @@ impl LiveRows {
     /// Whether this liveness matches the exact per-family parity assignment
     /// `(leg_masks, family_legs)`.
     pub fn parity_matches(&self, leg_masks: &[Vec<bool>], family_legs: &[usize]) -> bool {
-        self.parity_key
-            .as_ref()
-            .is_some_and(|(masks, legs)| masks.as_slice() == leg_masks && legs.as_slice() == family_legs)
+        self.parity_key.as_ref().is_some_and(|(masks, legs)| {
+            masks.as_slice() == leg_masks && legs.as_slice() == family_legs
+        })
     }
 
     /// Whether selection-specific report counters (`live-row links`, etc.)
@@ -980,8 +980,14 @@ impl LoopProgramV4 {
         for (&f, (copy, ..)) in families.iter().zip(pruned.iter()) {
             if copy.is_none() {
                 let family = &self.families[f];
-                family.factors.iter().for_each(|&id| whole_factors[id] = true);
-                family.currents.iter().for_each(|&id| whole_currents[id] = true);
+                family
+                    .factors
+                    .iter()
+                    .for_each(|&id| whole_factors[id] = true);
+                family
+                    .currents
+                    .iter()
+                    .for_each(|&id| whole_currents[id] = true);
             }
         }
         let compact = |rows: &[bool], whole: bool| -> Option<u32> {
@@ -1031,7 +1037,10 @@ fn remap_blocks(
 ) {
     let local = |map: &[u32], block: u32| -> u32 {
         let row = map[block as usize];
-        assert!(row != u32::MAX, "a compact input row read by a link is kept");
+        assert!(
+            row != u32::MAX,
+            "a compact input row read by a link is kept"
+        );
         row
     };
     for step in &mut family.steps {
@@ -1129,7 +1138,10 @@ fn compact_object_rows(
         for (local, &original) in local_to_original.iter().enumerate() {
             original_to_local[original as usize] = local as u32;
         }
-        maps.push(Some((original_to_local, local_to_original.into_boxed_slice())));
+        maps.push(Some((
+            original_to_local,
+            local_to_original.into_boxed_slice(),
+        )));
     }
     if maps.iter().all(Option::is_none) {
         return None;
@@ -1552,8 +1564,8 @@ fn costs(step: &Step, contents: &[Content], vertices: &[Vertex]) -> (StepCost, O
 #[cfg(test)]
 mod tests {
     use super::KEPT_SHARE;
-    use crate::loop_v2::plan::LiveRows;
     use crate::loop_v2::dress::{ChunkInputs, LaneData, Reads, V2Batch, Workspaces};
+    use crate::loop_v2::plan::LiveRows;
     use crate::loop_v2::plan::{LoopProgramV4, Source};
     use crate::loop_v2::seeds::seeds;
     use crate::loop_v2::trie::{run_family, run_family_on};
@@ -2056,11 +2068,10 @@ mod tests {
             .unwrap();
         for rows in [[true, false], [false, true]] {
             let serial = template.live_rows(&rows, &[0, 1]).unwrap().unwrap();
-            let parallel = super::with_parallel_prune(1, || {
-                template.live_rows_on(&pool, &rows, &[0, 1])
-            })
-            .unwrap()
-            .unwrap();
+            let parallel =
+                super::with_parallel_prune(1, || template.live_rows_on(&pool, &rows, &[0, 1]))
+                    .unwrap()
+                    .unwrap();
             assert_eq!(serial.listed(), parallel.listed());
             assert_eq!(serial.families(), parallel.families());
             fn copies(live: &LiveRows) -> Vec<&crate::loop_v2::plan::Family> {
@@ -2120,7 +2131,14 @@ mod tests {
             .iter()
             .map(|&f| {
                 let run = run_family_on::<T, L>(
-                    plan, f, family(f), &inputs, &seeds, &data, &workspaces, None,
+                    plan,
+                    f,
+                    family(f),
+                    &inputs,
+                    &seeds,
+                    &data,
+                    &workspaces,
+                    None,
                 )
                 .unwrap();
                 peak = peak.max(run.peak_reals);
@@ -2201,7 +2219,12 @@ mod tests {
         let first = &compact.family(0).unwrap().steps[0].edges[0];
         assert!(first.links.iter().all(|l| l.block == 0));
         let original = &identity.family(0).unwrap().steps[0].edges[0];
-        assert!(original.links.iter().all(|l| compact.read.factors[0][l.block as usize]));
+        assert!(
+            original
+                .links
+                .iter()
+                .all(|l| compact.read.factors[0][l.block as usize])
+        );
         assert!(identity.compact.is_empty());
         let zero = Rational::from(0);
         let (exact, _) = live_numerators::<Rational, 2>(&template, &compact, &batch(false), &zero);
@@ -2219,7 +2242,12 @@ mod tests {
                 .iter()
                 .map(|c| Complex::new(c.re.to_f64(), c.im.to_f64() + 0.25))
                 .collect(),
-            block_rows: b.block_rows.clone().into_iter().map(|_| Vec::new()).collect(),
+            block_rows: b
+                .block_rows
+                .clone()
+                .into_iter()
+                .map(|_| Vec::new())
+                .collect(),
             born: b
                 .born
                 .iter()
@@ -2246,7 +2274,10 @@ mod tests {
         assert_eq!(bits(on), bits(off));
         assert!(peak_on <= peak_off, "{peak_on} <= {peak_off}");
         // The loaded plan is immutable.
-        assert_eq!(crate::loop_v2::plan::binary::program_digest(&template), digest);
+        assert_eq!(
+            crate::loop_v2::plan::binary::program_digest(&template),
+            digest
+        );
         assert!(
             template
                 .families
@@ -2324,9 +2355,8 @@ mod tests {
         let edge = broken.steps[1].edges[0].clone();
         broken.steps[1].edges.push(edge);
         broken.walk = Default::default();
-        let failed = run_family_on::<Rational, L>(
-            &plan, 0, &broken, &inputs, &seeds, &data, &shared, None,
-        );
+        let failed =
+            run_family_on::<Rational, L>(&plan, 0, &broken, &inputs, &seeds, &data, &shared, None);
         assert!(failed.is_err());
         assert!(!shared.objects().is_dirty());
         for f in [1, 0] {
@@ -2418,8 +2448,14 @@ mod tests {
         let four = V2Executor::new(plan, 2, Some(4)).unwrap();
         let reference = one.numerators(&batch, &zero, Schedule::B).unwrap();
         for _ in 0..3 {
-            assert_eq!(four.numerators(&batch, &zero, Schedule::B).unwrap(), reference);
-            assert_eq!(one.numerators(&batch, &zero, Schedule::B).unwrap(), reference);
+            assert_eq!(
+                four.numerators(&batch, &zero, Schedule::B).unwrap(),
+                reference
+            );
+            assert_eq!(
+                one.numerators(&batch, &zero, Schedule::B).unwrap(),
+                reference
+            );
         }
     }
 }

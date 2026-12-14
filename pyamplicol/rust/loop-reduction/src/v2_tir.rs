@@ -246,8 +246,8 @@ use rusticol_core::loop_v2::parity::PartnerPhase;
 use rusticol_core::loop_v2::retest::ReductionCheck;
 use rusticol_core::{RusticolError, RusticolResult};
 use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
 use std::sync::Arc;
+use std::time::Instant;
 use symbolica::domains::float::{DoubleFloat, Float};
 use symbolica::evaluate::EvaluationDomain;
 
@@ -1853,7 +1853,10 @@ impl TirReductionBackend {
             let bin = self.bin(n, rank)?;
             admitted(&bin.plan, prototype)?;
             costs.insert((n, rank), bin.plan.instruction_counts().1 + 1);
-            plans.insert((n, rank), (Arc::clone(&bin.plan), Arc::clone(&bin.position)));
+            plans.insert(
+                (n, rank),
+                (Arc::clone(&bin.plan), Arc::clone(&bin.position)),
+            );
         }
         // Contiguous slices of about equal TIRust cost, the most expensive
         // first. A row's cost varies by a large factor between plans (a
@@ -2263,51 +2266,52 @@ fn contract_rows<T: TirCarrier, D: Outcomes<T>>(
         // The row's lanes in the check frame: their coefficients re-expanded
         // in it (one buffer for the row), contracted together with the
         // check row's moments and taken back by the frame's undo.
-        let mut again_values = checked
-            .as_ref()
-            .zip(check_map)
-            .map(|(checked, map)| -> Result<_, String> {
-                let other = &checked[r];
-                let moments = other.moments.as_ref().map_err(Clone::clone)?;
-                shifted.clear();
-                let mut stride = None;
-                let mut regular = true;
-                for lane in 0..lanes {
-                    let start = shifted.len();
-                    let c = &coefficients[lane * declared..lane * declared + monomials];
-                    map.coefficients(c, row.rank, &other.origin, &mut shifted);
-                    let len = shifted.len() - start;
-                    regular &= *stride.get_or_insert(len) == len;
-                }
-                let values = if regular {
-                    let stride = stride.unwrap_or(0);
-                    let m = &moments.values[..stride.min(moments.values.len())];
-                    contract_lanes(m, &shifted, stride, lanes, width)
-                } else {
-                    // Lanes re-expanded to different lengths (never in
-                    // practice): one contraction each, as before.
-                    let mut values = Vec::with_capacity(lanes);
-                    let mut at = 0;
+        let mut again_values =
+            checked
+                .as_ref()
+                .zip(check_map)
+                .map(|(checked, map)| -> Result<_, String> {
+                    let other = &checked[r];
+                    let moments = other.moments.as_ref().map_err(Clone::clone)?;
+                    shifted.clear();
+                    let mut stride = None;
+                    let mut regular = true;
                     for lane in 0..lanes {
+                        let start = shifted.len();
                         let c = &coefficients[lane * declared..lane * declared + monomials];
-                        let mut own = Vec::new();
-                        map.coefficients(c, row.rank, &other.origin, &mut own);
-                        values.push(contract(&moments.values, &own, width));
-                        at += own.len();
+                        map.coefficients(c, row.rank, &other.origin, &mut shifted);
+                        let len = shifted.len() - start;
+                        regular &= *stride.get_or_insert(len) == len;
                     }
-                    debug_assert_eq!(at, shifted.len());
-                    values
-                };
-                let mut values = values;
-                if let Some(factor) = &other.undo {
-                    for value in &mut values {
-                        for v in value.iter_mut() {
-                            *v = v.clone() * factor;
+                    let values = if regular {
+                        let stride = stride.unwrap_or(0);
+                        let m = &moments.values[..stride.min(moments.values.len())];
+                        contract_lanes(m, &shifted, stride, lanes, width)
+                    } else {
+                        // Lanes re-expanded to different lengths (never in
+                        // practice): one contraction each, as before.
+                        let mut values = Vec::with_capacity(lanes);
+                        let mut at = 0;
+                        for lane in 0..lanes {
+                            let c = &coefficients[lane * declared..lane * declared + monomials];
+                            let mut own = Vec::new();
+                            map.coefficients(c, row.rank, &other.origin, &mut own);
+                            values.push(contract(&moments.values, &own, width));
+                            at += own.len();
+                        }
+                        debug_assert_eq!(at, shifted.len());
+                        values
+                    };
+                    let mut values = values;
+                    if let Some(factor) = &other.undo {
+                        for value in &mut values {
+                            for v in value.iter_mut() {
+                                *v = v.clone() * factor;
+                            }
                         }
                     }
-                }
-                Ok(values.into_iter())
-            });
+                    Ok(values.into_iter())
+                });
         for lane in row.start..row.end {
             let c = &g.coefficients[lane * declared..lane * declared + monomials];
             let (full, value): (Option<Vec<Complex<T>>>, Result<Vec<Complex<T>>, &String>) =

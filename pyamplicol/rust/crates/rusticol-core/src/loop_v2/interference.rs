@@ -229,10 +229,9 @@ impl<T: Carrier> InterferenceRuntime<T> {
                 .iter()
                 .map(|(t, v)| (*t, Complex::new(v.clone(), v.zero())))
                 .collect(),
-            MetricClass::ComplexSparse { rows } => rows[b]
-                .iter()
-                .map(|(t, v)| (*t, v.clone()))
-                .collect(),
+            MetricClass::ComplexSparse { rows } => {
+                rows[b].iter().map(|(t, v)| (*t, v.clone())).collect()
+            }
         }
     }
 }
@@ -509,10 +508,12 @@ fn z_sums_real_sparse_body<T: Carrier, const R: usize>(
                         continue;
                     }
                     let m = m_ref.clone();
-                    let zr: &mut [T; R] =
-                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-                    let zi: &mut [T; R] =
-                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    let zr: &mut [T; R] = (&mut z_re[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
+                    let zi: &mut [T; R] = (&mut z_im[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
                     for lane in 0..R {
                         zr[lane] += xr[lane].clone() * &m;
                         zi[lane] += xi[lane].clone() * &m;
@@ -532,10 +533,12 @@ fn z_sums_real_sparse_body<T: Carrier, const R: usize>(
                         continue;
                     };
                     let m = m_ref.clone();
-                    let zr: &mut [T; R] =
-                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-                    let zi: &mut [T; R] =
-                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    let zr: &mut [T; R] = (&mut z_re[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
+                    let zi: &mut [T; R] = (&mut z_im[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
                     for lane in 0..R {
                         zr[lane] += xr[lane].clone() * &m;
                         zi[lane] += xi[lane].clone() * &m;
@@ -593,10 +596,12 @@ fn z_sums_complex_sparse_body<T: Carrier, const R: usize>(
                     }
                     let mr = m.re.clone();
                     let mi = m.im.clone();
-                    let zr: &mut [T; R] =
-                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-                    let zi: &mut [T; R] =
-                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    let zr: &mut [T; R] = (&mut z_re[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
+                    let zi: &mut [T; R] = (&mut z_im[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
                     for lane in 0..R {
                         zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
                         zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
@@ -617,10 +622,12 @@ fn z_sums_complex_sparse_body<T: Carrier, const R: usize>(
                     };
                     let mr = m.re.clone();
                     let mi = m.im.clone();
-                    let zr: &mut [T; R] =
-                        (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-                    let zi: &mut [T; R] =
-                        (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+                    let zr: &mut [T; R] = (&mut z_re[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
+                    let zi: &mut [T; R] = (&mut z_im[slot * R..][..R])
+                        .try_into()
+                        .expect("a lane block");
                     for lane in 0..R {
                         zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
                         zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
@@ -673,8 +680,12 @@ fn z_sums_complex_table_body<T: Carrier, const R: usize>(
             };
             let mr = m.re.clone();
             let mi = m.im.clone();
-            let zr: &mut [T; R] = (&mut z_re[slot * R..][..R]).try_into().expect("a lane block");
-            let zi: &mut [T; R] = (&mut z_im[slot * R..][..R]).try_into().expect("a lane block");
+            let zr: &mut [T; R] = (&mut z_re[slot * R..][..R])
+                .try_into()
+                .expect("a lane block");
+            let zi: &mut [T; R] = (&mut z_im[slot * R..][..R])
+                .try_into()
+                .expect("a lane block");
             for lane in 0..R {
                 zr[lane] += xr[lane].clone() * &mr - xi[lane].clone() * &mi;
                 zi[lane] += xr[lane].clone() * &mi + xi[lane].clone() * &mr;
@@ -740,26 +751,12 @@ fn compute_z_stripe<T: Carrier, const R: usize>(
             z_im,
             zero,
         ),
-        MetricClass::RealSparse { rows } => z_sums_real_sparse::<T, R>(
-            bras,
-            rows,
-            keep_bra,
-            tensor_slot,
-            x_re,
-            x_im,
-            z_re,
-            z_im,
-        ),
-        MetricClass::ComplexSparse { rows } => z_sums_complex_sparse::<T, R>(
-            bras,
-            rows,
-            keep_bra,
-            tensor_slot,
-            x_re,
-            x_im,
-            z_re,
-            z_im,
-        ),
+        MetricClass::RealSparse { rows } => {
+            z_sums_real_sparse::<T, R>(bras, rows, keep_bra, tensor_slot, x_re, x_im, z_re, z_im)
+        }
+        MetricClass::ComplexSparse { rows } => {
+            z_sums_complex_sparse::<T, R>(bras, rows, keep_bra, tensor_slot, x_re, x_im, z_re, z_im)
+        }
         MetricClass::ComplexTable { lut } => z_sums_complex_table::<T, R>(
             bras,
             runtime.table_ids.as_ref().expect("table ids"),
@@ -821,20 +818,56 @@ fn compute_z_panel<T: Carrier>(
                 let zi = &mut z_im[tile_start * lanes..tile_end * lanes];
                 match lanes {
                     1 => compute_z_stripe::<T, 1>(
-                        bras, runtime, class, keep_bra, tile, &key.tensor_slot,
-                        &x_stripes_re[s], &x_stripes_im[s], zr, zi, zero,
+                        bras,
+                        runtime,
+                        class,
+                        keep_bra,
+                        tile,
+                        &key.tensor_slot,
+                        &x_stripes_re[s],
+                        &x_stripes_im[s],
+                        zr,
+                        zi,
+                        zero,
                     ),
                     2 => compute_z_stripe::<T, 2>(
-                        bras, runtime, class, keep_bra, tile, &key.tensor_slot,
-                        &x_stripes_re[s], &x_stripes_im[s], zr, zi, zero,
+                        bras,
+                        runtime,
+                        class,
+                        keep_bra,
+                        tile,
+                        &key.tensor_slot,
+                        &x_stripes_re[s],
+                        &x_stripes_im[s],
+                        zr,
+                        zi,
+                        zero,
                     ),
                     4 => compute_z_stripe::<T, 4>(
-                        bras, runtime, class, keep_bra, tile, &key.tensor_slot,
-                        &x_stripes_re[s], &x_stripes_im[s], zr, zi, zero,
+                        bras,
+                        runtime,
+                        class,
+                        keep_bra,
+                        tile,
+                        &key.tensor_slot,
+                        &x_stripes_re[s],
+                        &x_stripes_im[s],
+                        zr,
+                        zi,
+                        zero,
                     ),
                     _ => compute_z_stripe::<T, SIMD_LANES>(
-                        bras, runtime, class, keep_bra, tile, &key.tensor_slot,
-                        &x_stripes_re[s], &x_stripes_im[s], zr, zi, zero,
+                        bras,
+                        runtime,
+                        class,
+                        keep_bra,
+                        tile,
+                        &key.tensor_slot,
+                        &x_stripes_re[s],
+                        &x_stripes_im[s],
+                        zr,
+                        zi,
+                        zero,
                     ),
                 }
             }
@@ -846,20 +879,56 @@ fn compute_z_panel<T: Carrier>(
         let (ref mut z_re, ref mut z_im) = out[s];
         match lanes {
             1 => compute_z_stripe::<T, 1>(
-                bras, runtime, class, keep_bra, &key.active_tensors, &key.tensor_slot,
-                &x_stripes_re[s], &x_stripes_im[s], z_re, z_im, zero,
+                bras,
+                runtime,
+                class,
+                keep_bra,
+                &key.active_tensors,
+                &key.tensor_slot,
+                &x_stripes_re[s],
+                &x_stripes_im[s],
+                z_re,
+                z_im,
+                zero,
             ),
             2 => compute_z_stripe::<T, 2>(
-                bras, runtime, class, keep_bra, &key.active_tensors, &key.tensor_slot,
-                &x_stripes_re[s], &x_stripes_im[s], z_re, z_im, zero,
+                bras,
+                runtime,
+                class,
+                keep_bra,
+                &key.active_tensors,
+                &key.tensor_slot,
+                &x_stripes_re[s],
+                &x_stripes_im[s],
+                z_re,
+                z_im,
+                zero,
             ),
             4 => compute_z_stripe::<T, 4>(
-                bras, runtime, class, keep_bra, &key.active_tensors, &key.tensor_slot,
-                &x_stripes_re[s], &x_stripes_im[s], z_re, z_im, zero,
+                bras,
+                runtime,
+                class,
+                keep_bra,
+                &key.active_tensors,
+                &key.tensor_slot,
+                &x_stripes_re[s],
+                &x_stripes_im[s],
+                z_re,
+                z_im,
+                zero,
             ),
             _ => compute_z_stripe::<T, SIMD_LANES>(
-                bras, runtime, class, keep_bra, &key.active_tensors, &key.tensor_slot,
-                &x_stripes_re[s], &x_stripes_im[s], z_re, z_im, zero,
+                bras,
+                runtime,
+                class,
+                keep_bra,
+                &key.active_tensors,
+                &key.tensor_slot,
+                &x_stripes_re[s],
+                &x_stripes_im[s],
+                z_re,
+                z_im,
+                zero,
             ),
         }
     }
@@ -1678,7 +1747,9 @@ pub fn square_amplitudes<T: Real>(
         sectors,
     )?;
     let cells: Vec<&[Complex<T>]> = amplitudes.iter().map(Vec::as_slice).collect();
-    Ok(square_cells(&cells, rows, basis, width, metric, sectors, average))
+    Ok(square_cells(
+        &cells, rows, basis, width, metric, sectors, average,
+    ))
 }
 
 /// [`square_amplitudes`] in binary64 on flat cells (`values[cell * width +
@@ -1704,7 +1775,11 @@ pub fn square_amplitudes_flat(
 ) -> RusticolResult<Vec<Vec<f64>>> {
     check_square(
         if width == 0 {
-            if values.is_empty() { orders * rows * basis } else { usize::MAX }
+            if values.is_empty() {
+                orders * rows * basis
+            } else {
+                usize::MAX
+            }
         } else if values.len() % width == 0 {
             values.len() / width
         } else {
@@ -1725,7 +1800,9 @@ pub fn square_amplitudes_flat(
     let real = metric.iter().all(|g| g.im == 0.0 && g.re.is_finite())
         && values.iter().all(|z| z.re.is_finite() && z.im.is_finite());
     if !real || basis == 0 {
-        return Ok(square_cells(&cells, rows, basis, width, metric, sectors, average));
+        return Ok(square_cells(
+            &cells, rows, basis, width, metric, sectors, average,
+        ));
     }
     // G transposed (`gt[u * basis + t] = G_{tu}`): a row of it scales one
     // `b_u` into every `t`.
@@ -2030,13 +2107,18 @@ mod tests {
         let sectors = vec![vec![(0, 0), (0, 1), (1, 1)], vec![(1, 1)]];
         for (rows, basis, width) in [(1, 2, 3), (4, 6, 3), (64, 24, 3), (7, 5, 1)] {
             let cells: Vec<Vec<Complex<f64>>> = (0..2 * rows * basis)
-                .map(|_| (0..width).map(|_| Complex::new(random(), random())).collect())
+                .map(|_| {
+                    (0..width)
+                        .map(|_| Complex::new(random(), random()))
+                        .collect()
+                })
                 .collect();
             let mut real = vec![Complex::new(0.0, 0.0); basis * basis];
             for t in 0..basis {
                 for u in t..basis {
                     let g = random();
-                    real[t * basis + u] = Complex::new(g, if (t + u) % 3 == 0 { -0.0 } else { 0.0 });
+                    real[t * basis + u] =
+                        Complex::new(g, if (t + u) % 3 == 0 { -0.0 } else { 0.0 });
                     real[u * basis + t] = Complex::new(g, 0.0);
                 }
             }
@@ -2047,11 +2129,13 @@ mod tests {
                 .collect();
             let mut infinite = cells.clone();
             infinite[basis.min(1)][0].im = f64::INFINITY;
-            let bits = |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
+            let bits =
+                |v: &[Vec<f64>]| -> Vec<u64> { v.iter().flatten().map(|x| x.to_bits()).collect() };
             for (cells, metric) in [(&cells, &real), (&cells, &complex), (&infinite, &real)] {
                 let expected = square_reference(cells, rows, basis, width, metric, &sectors, 4.0);
                 let cached =
-                    square_amplitudes(cells, 2, rows, basis, width, metric, &sectors, &4.0).unwrap();
+                    square_amplitudes(cells, 2, rows, basis, width, metric, &sectors, &4.0)
+                        .unwrap();
                 assert_eq!(bits(&cached), bits(&expected));
                 let flat: Vec<Complex<f64>> = cells.iter().flatten().copied().collect();
                 for threads in [1, 4] {
@@ -2063,11 +2147,27 @@ mod tests {
                         square_amplitudes_flat(&flat, 2, rows, basis, width, metric, &sectors, &4.0)
                             .unwrap()
                     });
-                    assert_eq!(bits(&got), bits(&expected), "{rows} rows, {threads} threads");
+                    assert_eq!(
+                        bits(&got),
+                        bits(&expected),
+                        "{rows} rows, {threads} threads"
+                    );
                 }
             }
         }
-        assert!(square_amplitudes_flat(&[Complex::new(1.0, 0.0)], 1, 1, 1, 2, &[Complex::new(1.0, 0.0)], &[vec![(0, 0)]], &1.0).is_err());
+        assert!(
+            square_amplitudes_flat(
+                &[Complex::new(1.0, 0.0)],
+                1,
+                1,
+                1,
+                2,
+                &[Complex::new(1.0, 0.0)],
+                &[vec![(0, 0)]],
+                &1.0
+            )
+            .is_err()
+        );
     }
 
     fn r(n: i64) -> Rational {

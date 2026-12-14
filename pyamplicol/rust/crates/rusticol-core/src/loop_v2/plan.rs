@@ -954,7 +954,9 @@ impl Step {
 pub enum RowLayout {
     #[default]
     Identity,
-    Compact { local_to_original: Box<[u32]> },
+    Compact {
+        local_to_original: Box<[u32]>,
+    },
 }
 
 /// One family: its trie-frame reading `(leg mask, mass id)`, rank, loop
@@ -1823,22 +1825,23 @@ impl Gathers {
         };
         let mut used = BTreeSet::new();
         let mut used_vertices = BTreeSet::new();
-        let collect_step = |step: &Step,
-                            used: &mut BTreeSet<(usize, usize, bool)>,
-                            used_vertices: &mut BTreeSet<(usize, usize, bool)>| {
-            match &step.split {
-                None => {
-                    for edge in &step.edges {
-                        used.insert((edge.content, edge.products, step.seeded));
+        let collect_step =
+            |step: &Step,
+             used: &mut BTreeSet<(usize, usize, bool)>,
+             used_vertices: &mut BTreeSet<(usize, usize, bool)>| {
+                match &step.split {
+                    None => {
+                        for edge in &step.edges {
+                            used.insert((edge.content, edge.products, step.seeded));
+                        }
+                    }
+                    Some(split) => {
+                        for group in &split.groups {
+                            used_vertices.insert((group.vertex, group.products, step.seeded));
+                        }
                     }
                 }
-                Some(split) => {
-                    for group in &split.groups {
-                        used_vertices.insert((group.vertex, group.products, step.seeded));
-                    }
-                }
-            }
-        };
+            };
         for family in &program.families {
             for step in &family.steps {
                 collect_step(step, &mut used, &mut used_vertices);
@@ -1970,7 +1973,10 @@ pub struct CompactInputs {
 impl CompactInputs {
     /// Whether no input is compact.
     pub fn is_empty(&self) -> bool {
-        self.factors.iter().chain(&self.currents).all(Option::is_none)
+        self.factors
+            .iter()
+            .chain(&self.currents)
+            .all(Option::is_none)
     }
 
     /// The local row of each original row flagged in `read` (`u32::MAX`
@@ -4310,7 +4316,11 @@ mod tests {
         let exact = |keys: &[&[(i64, i64)]]| {
             let weights: Vec<Vec<[String; 2]>> = keys
                 .iter()
-                .map(|w| w.iter().map(|(a, b)| [a.to_string(), b.to_string()]).collect())
+                .map(|w| {
+                    w.iter()
+                        .map(|(a, b)| [a.to_string(), b.to_string()])
+                        .collect()
+                })
                 .collect();
             dressed_exact(&weights)
         };
@@ -4320,13 +4330,24 @@ mod tests {
         // Ill-conditioned multi-pivot example: [[1, 1, 0], [0, 2^-60, 1]].
         let tiny = format!("1/{}", 1u128 << 60);
         let plan = dressed_exact(&[
-            vec![["1".into(), "0".into()], ["1".into(), "0".into()], ["0".into(), "0".into()]],
-            vec![["0".into(), "0".into()], [tiny, "0".into()], ["1".into(), "0".into()]],
+            vec![
+                ["1".into(), "0".into()],
+                ["1".into(), "0".into()],
+                ["0".into(), "0".into()],
+            ],
+            vec![
+                ["0".into(), "0".into()],
+                [tiny, "0".into()],
+                ["1".into(), "0".into()],
+            ],
         ]);
         assert!(plan.dependents_of(&plan.families[0]).is_empty());
         // Rank-1 proportional duplicate (v3 = 2 v2) is still eliminated even when
         // v2 itself is a multi-pivot combination of v0 and v1.
-        let plan = exact(&[&[(1, 0), (0, 0), (1, 0), (2, 0)], &[(0, 0), (1, 0), (1, 0), (2, 0)]]);
+        let plan = exact(&[
+            &[(1, 0), (0, 0), (1, 0), (2, 0)],
+            &[(0, 0), (1, 0), (1, 0), (2, 0)],
+        ]);
         let found = plan.dependents_of(&plan.families[0]);
         assert_eq!(found.columns, [vec![(2, 3, q(2, 0)), (6, 7, q(2, 0))]]);
         assert_eq!(

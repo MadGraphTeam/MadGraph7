@@ -386,7 +386,10 @@ pub fn refinement_residuals<T: Carrier>(
         .map(|k| {
             std::array::from_fn(|mu| {
                 let index = (row * n + k) * 4 + mu;
-                at(&group.lane_shifts(row)[k * 4 + mu].re, &refinement.shifts[index].re)
+                at(
+                    &group.lane_shifts(row)[k * 4 + mu].re,
+                    &refinement.shifts[index].re,
+                )
             })
         })
         .collect();

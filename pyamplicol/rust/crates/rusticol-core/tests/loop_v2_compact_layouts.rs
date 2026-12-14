@@ -118,10 +118,7 @@ fn selections(rows: usize) -> Vec<(&'static str, Vec<bool>)> {
     vec![
         ("alternate", (0..rows).map(|h| h % 2 == 1).collect()),
         ("sparse", (0..rows).map(|_| random.next() > 0.4).collect()),
-        (
-            "inner",
-            (0..rows).map(|h| h > 0 && h + 1 < rows).collect(),
-        ),
+        ("inner", (0..rows).map(|h| h > 0 && h + 1 < rows).collect()),
     ]
 }
 
@@ -138,7 +135,8 @@ fn compare(path: &str) {
         .filter(|s| s.split.is_some())
         .count();
     for (name, rows) in selections(plan.rows) {
-        let Some(compact) = with_compact_layouts(true, || plan.live_rows(&rows, &families).unwrap())
+        let Some(compact) =
+            with_compact_layouts(true, || plan.live_rows(&rows, &families).unwrap())
         else {
             continue;
         };

@@ -150,7 +150,12 @@ def test_amplitude_numerator_chunks_bound_the_peak_bitwise(li, loop_native, redu
     # The numerators' own budget (the chunk inputs unbounded) splits the
     # same way, every family still progressing alone.
     own = _native_run(
-        executor, li, name, reduction=reduction, input_budget=1 << 62, amplitude_budget=1
+        executor,
+        li,
+        name,
+        reduction=reduction,
+        input_budget=1 << 62,
+        amplitude_budget=1,
     )
     assert own[1] == [[]] and own[0] == whole[0]
     assert own[2]["reals_per_lane"][peak] == alone[2]["reals_per_lane"][peak]
