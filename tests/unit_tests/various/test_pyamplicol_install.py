@@ -15,18 +15,22 @@
 """Test pyamplicol/install.py, its version sync and its source hash.
 
 Nothing here builds anything: main() runs with pip, rustup and the build
-stubbed out.
+stubbed out. TestReleaseWheelInstall runs pip, on a dummy wheel and a file://
+URL.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -48,12 +52,13 @@ source_hash = load('pyamplicol_source_hash', PYAMPLICOL / 'source_hash.py')
 class TestReleaseWheel(unittest.TestCase):
     """--bin is only offered for a pyamplicol wheel built for this platform."""
 
-    def available(self, wheels, system, machine):
+    def wheel(self, wheels, system, machine, hashed=None):
         info = {'version': '0.2.1', 'wheels': ','.join(wheels)}
+        info.update((name, 'abc123') for name in (wheels if hashed is None else hashed))
         with mock.patch.object(install, '_release_info', return_value=info), \
                 mock.patch('platform.system', return_value=system), \
                 mock.patch('platform.machine', return_value=machine):
-            return install._release_wheel_available()
+            return install._release_wheel()
 
     WHEELS = [
         'madspace-0.2.1-cp312-cp312-manylinux_2_28_x86_64.whl',
@@ -62,16 +67,84 @@ class TestReleaseWheel(unittest.TestCase):
         'pyamplicol-0.2.1-cp311-abi3-manylinux_2_28_x86_64.whl',
     ]
 
-    def test_abi3_wheels_match_any_supported_platform(self):
-        self.assertTrue(self.available(self.WHEELS, 'Linux', 'x86_64'))
-        self.assertTrue(self.available(self.WHEELS, 'Darwin', 'arm64'))
-        self.assertTrue(self.available(self.WHEELS, 'Darwin', 'x86_64'))
+    def test_url_and_hash_of_the_platform_wheel(self):
+        """The asset of the v<version> release, with the recorded sha256."""
+        for system, machine, wheel in (('Linux', 'x86_64', self.WHEELS[3]),
+                                       ('Darwin', 'arm64', self.WHEELS[1]),
+                                       ('Darwin', 'x86_64', self.WHEELS[2])):
+            self.assertEqual(
+                self.wheel(self.WHEELS, system, machine),
+                'pyamplicol @ https://github.com/MadGraphTeam/MadGraph7/releases/'
+                f'download/v0.2.1/{wheel}#sha256=abc123')
 
     def test_no_wheel_for_linux_aarch64(self):
-        self.assertFalse(self.available(self.WHEELS, 'Linux', 'aarch64'))
+        self.assertIsNone(self.wheel(self.WHEELS, 'Linux', 'aarch64'))
 
     def test_madspace_wheels_do_not_count(self):
-        self.assertFalse(self.available(self.WHEELS[:1], 'Linux', 'x86_64'))
+        self.assertIsNone(self.wheel(self.WHEELS[:1], 'Linux', 'x86_64'))
+
+    def test_a_wheel_without_hash_is_not_offered(self):
+        self.assertIsNone(self.wheel(self.WHEELS, 'Linux', 'x86_64', hashed=[]))
+
+
+def write_dummy_wheel(directory):
+    """A pyamplicol wheel installable anywhere, named as the Linux one."""
+    version = install._pyamplicol_version()
+    path = directory / f'pyamplicol-{version}-py3-none-any.manylinux_2_28_x86_64.whl'
+    info = f'pyamplicol-{version}.dist-info'
+    files = {
+        'pyamplicol/__init__.py': '',
+        f'{info}/METADATA': 'Metadata-Version: 2.1\nName: pyamplicol\n'
+                            f'Version: {version}\n',
+        f'{info}/WHEEL': 'Wheel-Version: 1.0\nGenerator: test\n'
+                         'Root-Is-Purelib: true\nTag: py3-none-any\n',
+    }
+    files[f'{info}/RECORD'] = ''.join(
+        f'{name},,\n' for name in [*files, f'{info}/RECORD'])
+    directory.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, 'w') as wheel:
+        for name, content in files.items():
+            wheel.writestr(name, content)
+    return path
+
+
+CREATE_RELEASE = MG_ROOT / 'bin' / 'create_release.py'
+
+
+@unittest.skipUnless(CREATE_RELEASE.is_file(), 'not part of release tarballs')
+class TestReleaseMarker(unittest.TestCase):
+    """create_release.py records the sha256 of the pyamplicol wheels."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        (self.tmp / 'input').mkdir()
+        self.wheel = write_dummy_wheel(self.tmp / 'wheels')
+        self.madspace = 'madspace-0.2.1-cp312-cp312-manylinux_2_28_x86_64.whl'
+        (self.tmp / 'wheels' / self.madspace).write_bytes(b'wheel')
+        load('create_release', CREATE_RELEASE).write_release_marker(
+            str(self.tmp), '0.2.1', wheels_dir=str(self.tmp / 'wheels'))
+
+    def info(self, module, name):
+        with mock.patch.object(module, 'SCRIPT_DIR', self.tmp / name):
+            return module._release_info()
+
+    def test_hash_lines(self):
+        info = self.info(install, 'pyamplicol')
+        self.assertEqual(info['version'], '0.2.1')
+        self.assertEqual(info['wheels'], f'{self.madspace},{self.wheel.name}')
+        self.assertEqual(info[self.wheel.name],
+                         hashlib.sha256(self.wheel.read_bytes()).hexdigest())
+        self.assertNotIn(self.madspace, info)
+
+    def test_madspace_ignores_the_hash_lines(self):
+        madspace = load('madspace_install', MG_ROOT / 'madspace' / 'install.py')
+        with mock.patch.object(madspace, 'SCRIPT_DIR', self.tmp / 'madspace'), \
+                mock.patch('platform.system', return_value='Linux'), \
+                mock.patch('platform.machine', return_value='x86_64'), \
+                mock.patch.object(sys, 'version_info', mock.Mock(major=3, minor=12)):
+            self.assertEqual(madspace._release_version(), '0.2.1')
+            self.assertTrue(madspace._release_wheel_available())
 
 
 class TestMain(unittest.TestCase):
@@ -130,10 +203,39 @@ class TestMain(unittest.TestCase):
         self.main('--source', '-y')
         self.assertIn(['regenerate'], self.commands)
 
-    def test_bin_pins_the_madgraph_version(self):
+    def release(self, wheel='pyamplicol @ file:///wheel#sha256=abc123'):
+        """Pretend to run in the tarball of the release of this version."""
+        version = install._pyamplicol_version().rpartition('.')[0]
+        for name, value in (('_release_info', {'version': version}),
+                            ('_release_wheel', wheel),
+                            ('_pyamplicol_version', f'{version}.1')):
+            patcher = mock.patch.object(install, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_bin_installs_the_wheel_of_the_release(self):
+        self.release()
         self.main('--bin')
-        self.assertIn(f'pyamplicol=={install._pyamplicol_version()}', self.commands[-1])
+        self.assertIn('pyamplicol @ file:///wheel#sha256=abc123', self.commands[-1])
+        self.assertIn(f'--target={self.tmp / "install"}', self.commands[-1])
         self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'bin'})
+
+    def test_bin_is_the_default_of_a_release(self):
+        self.release()
+        self.main('-y')
+        self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'bin'})
+
+    def test_a_release_without_wheel_builds_from_source(self):
+        self.release(wheel=None)
+        self.main('-y')
+        self.assertEqual(json.loads(install.SETTINGS_FILE.read_text()), {'mode': 'source'})
+
+    def test_bin_is_refused_outside_a_release(self):
+        with mock.patch.object(install, '_release_info', return_value={}), \
+                self.assertRaisesRegex(SystemExit, 'no pre-compiled pyamplicol'):
+            self.main('--bin')
+        self.assertEqual(self.commands, [])
+        self.assertFalse(install.SETTINGS_FILE.exists())
 
     def test_license_is_checked_on_the_installed_package(self):
         self.main('--source', '-y')
@@ -151,6 +253,65 @@ class TestMain(unittest.TestCase):
         self.main('--source', '-y', '--clean')
         self.assertFalse((self.tmp / 'build').exists())
         self.assertTrue(install.SETTINGS_FILE.exists())
+
+
+@unittest.skipIf(importlib.util.find_spec('pip') is None, 'needs pip')
+class TestReleaseWheelInstall(unittest.TestCase):
+    """pip installs the wheel from its URL only if the sha256 matches."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.path = write_dummy_wheel(self.tmp / 'v0.2.1')
+        self.digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
+
+    def install(self, digest):
+        """The output of the installer, and its exit code."""
+        info = {'version': '0.2.1', 'wheels': self.path.name, self.path.name: digest}
+        env = {'PIP_NO_INDEX': '1', 'PIP_DISABLE_PIP_VERSION_CHECK': '1'}
+
+        def run(cmd):
+            result = subprocess.run(cmd, cwd=self.tmp, env={**os.environ, **env},
+                                    capture_output=True, text=True)
+            print(result.stdout + result.stderr)
+            if result.returncode:
+                sys.exit(result.returncode)
+
+        out = io.StringIO()
+        with mock.patch.object(install, '_release_info', return_value=info), \
+                mock.patch.object(install, 'RELEASES_URL', self.tmp.as_uri()), \
+                mock.patch.object(install, 'run', side_effect=run), \
+                mock.patch('platform.system', return_value='Linux'), \
+                mock.patch('platform.machine', return_value='x86_64'), \
+                contextlib.redirect_stdout(out):
+            try:
+                install.install_release_wheel(
+                    install._release_wheel(), self.tmp / 'install')
+            except SystemExit as error:
+                return out.getvalue(), error.code
+        return out.getvalue(), 0
+
+    def installed(self):
+        return (self.tmp / 'install' / 'pyamplicol').is_dir()
+
+    def test_matching_hash_installs(self):
+        out, code = self.install(self.digest)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.installed())
+
+    def test_wrong_hash_is_refused(self):
+        out, code = self.install('0' * 64)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.installed())
+        self.assertIn(self.digest, out)  # pip's report
+        self.assertIn('could not be installed', out)
+
+    def test_missing_asset_is_an_error(self):
+        self.path.unlink()
+        out, code = self.install(self.digest)
+        self.assertNotEqual(code, 0)
+        self.assertFalse(self.installed())
+        self.assertIn('could not be installed', out)
 
 
 class TestVersionSync(unittest.TestCase):
