@@ -1,18 +1,22 @@
 # amplicol cluster validation and benchmarking campaign (PR #514 and follow-ups)
 
 Written on 2026-12-10 against PR #514 (`feat-amplicol-mixed-flavor`) at
-`fd201ae510`, plus the output-size work (`b2a7298e43` … `5e2f4aa42d`): build
+`fd201ae510`, plus the output-size work (`b2a7298e43` … `a58cc887c3`): build
 straight into `lib/`, strip local symbols, gridpacks copy only run-time files,
 colour table once in `subprocesses.json`, compact JSON, switch targets built once,
 zstd-compressed pacbin members, and tree libraries linked against a tree-only SDK
-archive (no loop SDK, no Symbolica, no `pyamplicol::unlock()`). The MLM
+archive (no loop SDK, no Symbolica, no `pyamplicol::unlock()`), and the UMAMI
+metadata written as `metadata.json.gz` (6j lc 59 → 3 MB; read only at output
+time; the Rust alpha_s fallback's gzip branch is untested). The MLM
 gridpack "bug" from the size audit turned out not to be one (identical events
 locally). Locally measured: 6j dir 436.6 → 213.4 MB, 4j MadNIS gridpack
 58.4 → 33.0 MB, weighted throughput ×1.002–1.005, bitwise-identical events.
 Not tested locally: Linux/GNU ld (`-Wl,-x`, tree archive `ar t` and link probe),
 multi-provider processes end to end, an uncertified provider opening
 `lc_all_flows` from a pruned gridpack. The physics-aware flavour sampler is on
-`feat-amplicol-flavor-sampler` (`6b5c82bf5d`, based on `fd201ae510`). Line numbers drift.
+`feat-amplicol-flavor-sampler`, a separate branch on origin that is not part
+of #514 and has no PR; it is kept merged with the latest #514. The FSAMP arm
+and §6.1 must check out that branch, not #514. Line numbers drift.
 
 This plan says **what** to check and **how to judge it**. An agent on the
 cluster works out job scripts, scheduling and resources. Paths are relative to
@@ -32,7 +36,7 @@ contain.
 | **B514-pre-size** | The last #514 commit before the size work (`fd201ae510`, unless the branch log says otherwise) | Size and load-time A/B, bitwise checks of the format changes |
 | **B514-no642** | B514 with the #642 first-peel commit(s) reverted, nothing else | First-peel baseline (§6.2) |
 | **MAIN** | `main` at the merge base of #514 | Run-time reference ("did #514 regress anything"); σ reference at 5–6j for code #514 changed in both arms (VEGAS hold, MLM fix) |
-| **FSAMP** | `feat-amplicol-flavor-sampler` head (option off by default) | Flavour-sampler study (§6.1) only |
+| **FSAMP** | `origin/feat-amplicol-flavor-sampler` head, a separate branch (not in #514; option off by default) | Flavour-sampler study (§6.1) only |
 | **MM** | the MG7 madmatrix backend (`output mg7` without `[amplicol]`), same tree as B514 | Physics reference up to 4j, 5j by the rule in §3.6 |
 | **MG5** | MG5 madevent, non-gridpack mode, same tree | Independent reference for selected rows only (§3.5) |
 
@@ -61,7 +65,7 @@ for both arms. Toggles that need regeneration (`set amplicol_* ...` before
    fixed-size runs**, with paired arms and A/A twins (§5.2). Unweighted
    campaigns are not used for timing, because VEGAS steering noise sets their
    length. The exception is changes that alter the sampling (first-peel,
-   flavour sampler, learned ratio). These use time per final event (§6).
+   flavour sampler). These use time per final event (§6).
 4. **pp>7j is the target.** Report every scaling metric against multiplicity
    (3j…7j) so the trend to 7j is visible.
 5. **Reports, not raw data.** Raw data stays on the cluster (§9.3).
@@ -153,7 +157,7 @@ defaults stay off.
 | F11 | First-peel mapping (#642, merged) | Unconditional. Hidden `[phasespace] color_ordered_mass_invariant_power` (0.5). | All colour-ordered walks | σ unbiased, class shares right (3L), forward and inverse consistent | §4.0 rules. Efficiency gain claimed only per §6.2. |
 | F12 | Output-size changes (#514 size work) | — | Always | Nothing the run needs is dropped (`compiled-model.json` and `artifact.json` must stay). Compressed LC payloads are read back bitwise. Unlinking the loop SDK or Symbolica changes neither the ME nor the throughput. MLM works in gridpack mode (locally confirmed; recheck on Linux). Old outputs load correctly or are refused clearly. | Byte-identical LHE against B514-pre-size (X0d). No launch-throughput regression. Gridpacks run in every mode on a node other than the build node. |
 | F13 | P1 compact resolved block | Always | — | Bitwise. Memory at 7j. | Covered by the F2 and F5 replays. Peak RSS reported. |
-| F14 | Physics-aware flavour sampler (FSAMP) | Branch `feat-amplicol-flavor-sampler` (6b5c82bf5d on fd201ae510). `[madnis] flavor_sampler = levels / sequence` (default levels) plus `flavor_seq_floor_prior` (0.03), `flavor_seq_floor_class` (0.02), `flavor_seq_train_temper` (0.3), `flavor_seq_feature_dim` (32), `flavor_seq_hidden_dim`, `flavor_seq_layers`, `flavor_seq_bound_{initial,pattern,pointer,pointer_3l}`, `flavor_seq_features` (momenta / latent / none), `flavor_seq_learn` (all / no_pointers / initial_only). Re-read defaults from the branch. | MadNIS only, [amplicol] subprocesses only (others fall back to levels with a log line). Must refuse `two_lines_resample`. | Density equals `DiscreteFlavorLevels` at zero-init. σ unbiased. Default-levels graphs bit-identical to fd201ae510. | §6.1 |
+| F14 | Physics-aware flavour sampler (FSAMP) | Branch `feat-amplicol-flavor-sampler` (separate from #514, merged with it). `[madnis] flavor_sampler = levels / sequence` (default levels) plus `flavor_seq_floor_prior` (0.03), `flavor_seq_floor_class` (0.02), `flavor_seq_train_temper` (0.3), `flavor_seq_feature_dim` (32), `flavor_seq_hidden_dim`, `flavor_seq_layers`, `flavor_seq_bound_{initial,pattern,pointer,pointer_3l}`, `flavor_seq_features` (momenta / latent / none), `flavor_seq_learn` (all / no_pointers / initial_only). Re-read defaults from the branch. | MadNIS only, [amplicol] subprocesses only (others fall back to levels with a log line). Must refuse `two_lines_resample`. | Density equals `DiscreteFlavorLevels` at zero-init. σ unbiased. Default-levels graphs bit-identical to the #514 commit it is merged with. | §6.1 |
 
 ## 3. Process catalogue
 
@@ -843,6 +847,10 @@ T = c₁/(ε₁ε₂) + c₂/ε₂
 
 ### 6.1 Physics-aware flavour sampler (FSAMP, option default off)
 
+The sampler code lives only on the separate branch
+`origin/feat-amplicol-flavor-sampler` (#514 including the size work, plus the
+sampler commits); every FSAMP run uses that branch. Record its hash.
+
 The local runs on the branch are short; the default decision is made here and
 handed back to the user.
 
@@ -884,22 +892,7 @@ is 1 seed vs 1.
 - **FP4** (P2). `color_ordered_mass_invariant_power` 0.5 vs 0.25 vs 0.75 at 5j,
   run in the launch, not offline.
 
-### 6.3 Learned FC/LC ratio r̂ (optional, P2: the deciding run only)
-
-- **LR1.** A1 6j, `mode = reweight`, default pass-1 truncation, step weight
-  files on, about 1e5 events. In the same run, dump about 1e6 weighted pass-1
-  samples with momenta, flavour and post-MLM helicity (needs the dump tap).
-- **Per channel, report:**
-  - pure-R ε₂;
-  - max(w·r)/(max(w)·E[r]), the headroom that a perfect r̂ removes;
-  - after fitting r̂ on half the data, held-out ε₂′ and max(w·r̂)/max(w).
-- **Gate:** held-out ε₂′ ≥ 1.1 × pure-R ε₂ and max(w·r̂)/max(w) ≤ 1.02. Select
-  models only on held-out ε₂ under the madspace truncation rule, never on σ.
-- **In the same run:** ε₂ at first-pass freeze 1e4 vs 1e5 (a free lever: one
-  run had 0.888 → 0.848). There is no MLM ratio data yet; add A1 5j MLM if
-  cheap.
-
-### 6.4 fix_max_weight (P2)
+### 6.3 fix_max_weight (P2)
 
 - Per-channel maxima meet the budget on held-out events (fit on half, apply to
   the other half).
