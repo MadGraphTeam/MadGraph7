@@ -607,6 +607,14 @@ class TestPropagatorDenominators(unittest.TestCase):
                 self.assertIn(piece, denominator, name)
             self.assertIsNone(re.search(r'\b(?:TMP\d+|M3|W3)\b', denominator), name)
 
+    def test_unitary_polarised_momentum_tmps(self):
+        """Unitary gauge: the momenta-only temporaries of a polarised
+        propagator ({A} reads q^2-M^2) come from the FP64 momenta."""
+        body = self.routines([(('FFV2',), ['P1A'], 3)])['FFV2P1A_3']
+        found = re.search(r'const fptype_denom_sv (dTMP\d+) = \( dP3\[0\] \* dP3\[0\]', body)
+        self.assertTrue(found)
+        self.assertIn('= fpamp_of_mom( %s );' % found.group(1), body)
+
     def test_fd_polarised_propagator(self):
         """FD gauge: a polarised propagator ('w+{0}' decayed further) is the
         ordinary FD routine -- massless-type numerator, standard pole -- whose
@@ -647,6 +655,10 @@ class TestPropagatorDenominators(unittest.TestCase):
         # only the temporaries a piece reads are written
         for name in ('FFV2P1T_3', 'FFV2P1TR_3', 'FFV2P1TL_3'):
             self.assertNotIn('FDNW', routines[name], name)
+        # M^2-q^2 from the FP64 momenta and mass: FP32 cancels near the pole
+        for name in ('FFV2P1A_3', 'FFV2P1S_3', 'FFV2P1LS_3'):
+            self.assertIn('FDM2Q2 = fpamp_of_mom( dM3 * dM3 - ( dP3[0] * dP3[0]', routines[name], name)
+            self.assertNotIn('FDQ2', routines[name], name)
         for name in ('FFV2P1T_3', 'FFV2P1A_3', 'FFV2P1S_3'):
             self.assertNotIn('FDI', routines[name], name)
         # the unpolarised routine keeps its axis as it is
