@@ -11,6 +11,29 @@
 // (ProcessParameters.h): they belong to the CPPProcess, and so to the UMAMI
 // instance, evaluated. Nothing in device memory depends on them, so that the
 // instances of a library are independent, also on different devices.
+//
+// A subprocess with many amplitudes can have them evaluated by several kernels
+// rather than one (the output option --gpu_split, see madmatrix/gpu_kernel_split.py):
+// one calculate_jamps would take cicc and ptxas hours and tens of GB to compile.
+// Its directory then has SigmaKinChunks.h, which lists the kernels, and one
+// translation unit SigmaKinChunk_<k>.cc per kernel. Each of those includes this
+// file with MADMATRIX_KERNEL_CHUNK set, and compiles calculate_jamps alone, as
+// calculate_jamps_<k>, on the diagrams of EvaluateDiagramsChunk_<k>.inc. The
+// SigmaKin.o of the directory has everything else and launches the kernels in
+// turn, on the same stream: each one goes on from the jamps the previous one
+// left in the jamp buffer, and the last one makes the color flows.
+
+#if __has_include( "SigmaKinChunks.h" )
+#include "SigmaKinChunks.h"
+#endif
+// A kernel translation unit has its own copy of what calculate_jamps reads at
+// namespace scope (statically initialized, see the tables below): internal
+// linkage, else the library would link several definitions of it
+#ifdef MADMATRIX_KERNEL_CHUNK
+#define MADMATRIX_CHUNK_STATIC static
+#else
+#define MADMATRIX_CHUNK_STATIC
+#endif
 
 #include "SigmaKin.h"
 
@@ -92,11 +115,12 @@ namespace madmatrix
     }
     short v[nmaxflavor][npar];
   };
-  __device__ __constant__ HelicityTable cHelTable{};
-  __device__ __constant__ FlavorTable cFlavorTable{};
+  MADMATRIX_CHUNK_STATIC __device__ __constant__ HelicityTable cHelTable{};
+  MADMATRIX_CHUNK_STATIC __device__ __constant__ FlavorTable cFlavorTable{};
 
   //--------------------------------------------------------------------------
 
+#ifndef MADMATRIX_KERNEL_CHUNK
   DeviceProcessParameters::DeviceProcessParameters()
     : m_device( nullptr )
   {
@@ -127,6 +151,7 @@ namespace madmatrix
     setArg( arg, params, m_device );
     return arg;
   }
+#endif // MADMATRIX_KERNEL_CHUNK
 
   //--------------------------------------------------------------------------
 
@@ -207,6 +232,7 @@ namespace madmatrix
   selectable_total( const fptype total ) { return selectable_total( total.hi() ); }
 #endif
 
+#ifndef MADMATRIX_KERNEL_CHUNK // (not used by calculate_jamps)
   // Identical-final-state factor of the crossed process: the device copy of
   // backend/cpu ident_cross (see there).
   __device__ int
@@ -238,6 +264,7 @@ namespace madmatrix
     }
     return fact;
   }
+#endif // MADMATRIX_KERNEL_CHUNK
 
   // Reported (Fortran-indexed) helicity code of the base row `base_ihel`
   // evaluated for this flavor id: the crossed process's own canonical code for
@@ -316,6 +343,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
+#ifndef MADMATRIX_KERNEL_CHUNK // (not used by calculate_jamps)
   // SCALAR channelId for the current event (CUDA)
   __device__ INLINE unsigned int
   gpu_channelId( const unsigned int* allChannelIds )
@@ -332,9 +360,11 @@ namespace madmatrix
     }
     return channelId;
   }
+#endif // MADMATRIX_KERNEL_CHUNK
 
   //--------------------------------------------------------------------------
 
+#ifndef MADMATRIX_KERNEL_CHUNK
   __global__ void
   computeDependentCouplings( MADMATRIX_GRID_CONSTANT const ProcessParametersArg params, const fptype* allgs, fptype* allcouplings )
   {
@@ -342,6 +372,7 @@ namespace madmatrix
     using C_ACCESS = DeviceAccessCouplings;
     G2COUP<G_ACCESS, C_ACCESS>( allgs, allcouplings, deref( params ).bsmIndepParam );
   }
+#endif // MADMATRIX_KERNEL_CHUNK
 
   //--------------------------------------------------------------------------
 
@@ -380,6 +411,21 @@ namespace madmatrix
 // built for cuda/hip is the plain matrix element (madmatrix.mk says so).
 #define MG_HR_PROBE_AMP( NAMP )
 
+#if defined MADMATRIX_NCHUNK && !defined MADMATRIX_KERNEL_CHUNK
+  // A subprocess split over several kernels (SigmaKinChunks.h): they are compiled
+  // in the translation units SigmaKinChunk_<k>.cc, and only declared here
+#define MADMATRIX_DECLARE_CALCULATE_JAMPS( NAME, ... ) \
+  __global__ void NAME( MADMATRIX_GRID_CONSTANT const ProcessParametersArg, int, const int*, const fptype_momenta*, \
+                        const fptype*, const unsigned int*, fptype_amp*, bool, fptype_amp*, fptype_amp*, fptype_amp*, \
+                        const int, const int, const bool )
+  MADMATRIX_FOR_EACH_CHUNK( MADMATRIX_DECLARE_CALCULATE_JAMPS, 0 );
+#undef MADMATRIX_DECLARE_CALCULATE_JAMPS
+#else
+#ifdef MADMATRIX_KERNEL_CHUNK
+#define MADMATRIX_CALCULATE_JAMPS MADMATRIX_KERNEL_CHUNK_NAME // one kernel of a split subprocess
+#else
+#define MADMATRIX_CALCULATE_JAMPS calculate_jamps
+#endif
   // Evaluate QCD partial amplitudes jamps for this given helicity from Feynman diagrams.
   // Also compute running sums over helicities adding jamp2, numerator, denominator
   // (NB: this function no longer handles matrix elements as the color sum has now been
@@ -388,7 +434,7 @@ namespace madmatrix
   // may differ from one thread to the next (allihel): the external wavefunctions are
   // branch-free in the helicity (see helas.h), so the threads of a warp do not diverge.
   __global__ void /* clang-format off */
-  calculate_jamps( MADMATRIX_GRID_CONSTANT const ProcessParametersArg kparams, // input: parameters of the process
+  MADMATRIX_CALCULATE_JAMPS( MADMATRIX_GRID_CONSTANT const ProcessParametersArg kparams, // input: parameters of the process
                    int ihel,                           // input: helicity index [0,ncomb) of all events (if !processAllHelicities and allihel == nullptr)
                    const int* allihel,                 // input: helicity index [0,ncomb) of each event[nevt] (nullptr: ihel, or the good helicity blockIdx.y)
                    const fptype_momenta* allmomenta,   // input: momenta[nevt*npar*4]
@@ -522,8 +568,14 @@ namespace madmatrix
       }
     FLV_COUPLING_ARRAY<nDPF, nMF, CDPF_ACCESS::flv_stride> flvCOUPs_dep{ cDPF_partner1, cDPF_partner2, dpf_value };
 
+#if defined MADMATRIX_KERNEL_CHUNK && MADMATRIX_KERNEL_CHUNK > 0
+    // A later kernel of a split subprocess goes on from the color flows of the
+    // diagrams before its own, which the previous kernel left in allJamps
+    for( int i = 0; i < njampso; i++ ) { jamp_sv[i] = DeviceAccessJamp::kernelAccessIcolIhelNhel( allJamps, i, 0, nhel ); }
+#else
     // Reset color flows (reset jamp_sv) at the beginning of a new event or event page
     for( int i = 0; i < njampso; i++ ) { jamp_sv[i] = cxzero_sv<cxtype_amp_sv>(); }
+#endif
 
     // Numerators for the current event (CUDA); denominators are no longer
     // accumulated here: they are derived as the sum of numerators later.
@@ -537,7 +589,12 @@ namespace madmatrix
     const unsigned int iflavor_ext = F_ACCESS::kernelAccessConst( iflavorVec );
     const unsigned int iflavor = use_crossing ? iflavor_ext % (unsigned int)nmaxflavor
                                               : ( iflavor_ext < (unsigned int)nmaxflavor ? iflavor_ext : 0 );
+#ifdef MADMATRIX_KERNEL_CHUNK
+#include MADMATRIX_KERNEL_CHUNK_DIAGRAMS
+#else
 #include "EvaluateDiagrams.inc"
+#endif
+#if !defined MADMATRIX_KERNEL_CHUNK || MADMATRIX_KERNEL_CHUNK == MADMATRIX_NCHUNK - 1
 #include "ColorFlows.inc" // defines jampflow_sv[ncolor_flow], which is not jamp_sv on the DDM basis
 
     // *** COLOR CHOICE BELOW ***
@@ -549,6 +606,7 @@ namespace madmatrix
         // NB: atomicAdd is needed after moving to cuda streams with one helicity per stream!
         atomicAdd( &J2_ACCESS::kernelAccessIcol( colAllJamp2s, icol ), cxabs2( jampflow_sv[icol] ) ); // may underflow #831
     }
+#endif // the color flows: in the last kernel of a split subprocess
 
     // *** PREPARE OUTPUT JAMPS ***
     // allJamps already points at this helicity's slot (ighel * nevt) in the
@@ -563,9 +621,24 @@ namespace madmatrix
 
     mgDebug( 1, __FUNCTION__ );
   }
+#undef MADMATRIX_CALCULATE_JAMPS
+#endif // the definition of calculate_jamps
 
 #undef NUM_ATOMIC_ADD
 #undef MG_HR_PROBE_AMP
+
+  // Everything else is host code, and the device code it launches: in SigmaKin.o
+  // only, not in the kernel translation units of a split subprocess
+#ifndef MADMATRIX_KERNEL_CHUNK
+
+  // Launch calculate_jamps, or the kernels of a split subprocess one after the
+  // other, with LAUNCH (gpuLaunchKernel...) and its arguments after the kernel
+#ifdef MADMATRIX_NCHUNK
+#define MADMATRIX_LAUNCH_CALCULATE_JAMPS( LAUNCH, ... ) \
+  do { MADMATRIX_FOR_EACH_CHUNK( LAUNCH, __VA_ARGS__ ); } while( 0 )
+#else
+#define MADMATRIX_LAUNCH_CALCULATE_JAMPS( LAUNCH, ... ) LAUNCH( calculate_jamps, __VA_ARGS__ )
+#endif
 
   //--------------------------------------------------------------------------
 
@@ -675,7 +748,7 @@ namespace madmatrix
       gpuMemset( allMEs, 0, maxtry * sizeof( fptype ) );
       // NB: color_sum ADDS |M|^2 for one helicity to the running sum of |M|^2 over helicities for the given event(s)
       constexpr fptype_amp_sv* allJamp2s = nullptr; // no need for color selection during helicity filtering
-      gpuLaunchKernel( calculate_jamps, gpublocks, gputhreads, params, ihel, nullptr, scanMomenta, scanCouplings, devFlavorVec, allJamps, false, allNumerators, allDenominators, allJamp2s, gpublocks * gputhreads, nOneHel, false );
+      MADMATRIX_LAUNCH_CALCULATE_JAMPS( gpuLaunchKernel, gpublocks, gputhreads, params, ihel, nullptr, scanMomenta, scanCouplings, devFlavorVec, allJamps, false, allNumerators, allDenominators, allJamp2s, gpublocks * gputhreads, nOneHel, false );
       gpuLaunchKernel( color_sum_kernel, gpublocks, gputhreads, allMEs, allJamps, nOneHel, 0 );
       gpuMemcpy( hstMEs, allMEs, maxtry * sizeof( fptype ), gpuMemcpyDeviceToHost );
       for( int ievt = 0; ievt < maxtry; ++ievt )
@@ -1127,7 +1200,7 @@ namespace madmatrix
     bool storeChannelWeights = allChannelIds != nullptr || allrnddiagram != nullptr;
     if( nhel > 0 && async )
     {
-      gpuLaunchKernel2D( calculate_jamps, gpublocks, nhel, gputhreads, ghelStreams[0], kparams, 0, allihel, allmomenta, allcouplings, iflavorVec, ghelAllJamps, storeChannelWeights, ghelAllNumerators, ghelAllDenominators, colAllJamp2s, nevt, nhel, true );
+      MADMATRIX_LAUNCH_CALCULATE_JAMPS( gpuLaunchKernel2D, gpublocks, nhel, gputhreads, ghelStreams[0], kparams, 0, allihel, allmomenta, allcouplings, iflavorVec, ghelAllJamps, storeChannelWeights, ghelAllNumerators, ghelAllDenominators, colAllJamp2s, nevt, nhel, true );
       color_sum_gpu( ghelAllMEs, ghelAllJamps, ghelAllBlasTmp, pBlasHandle, ghelStreams, nhel, gpublocks, gputhreads, true );
     }
     else if( nhel > 0 )
@@ -1138,7 +1211,7 @@ namespace madmatrix
         fptype_amp* hAllJamps = ghelAllJamps + ighel * nevt; // HACK: bypass DeviceAccessJamp (consistent with layout defined there)
         // NB: the numerators buffer has no helicity dimension: every helicity stream accumulates in place
         // into the same numerator slots via atomicAdd. The denominators are derived later.
-        gpuLaunchKernelStream( calculate_jamps, gpublocks, gputhreads, ghelStreams[ighel], kparams, ihel, allihel, allmomenta, allcouplings, iflavorVec, hAllJamps, storeChannelWeights, ghelAllNumerators, ghelAllDenominators, colAllJamp2s, nevt, nhel, false );
+        MADMATRIX_LAUNCH_CALCULATE_JAMPS( gpuLaunchKernelStream, gpublocks, gputhreads, ghelStreams[ighel], kparams, ihel, allihel, allmomenta, allcouplings, iflavorVec, hAllJamps, storeChannelWeights, ghelAllNumerators, ghelAllDenominators, colAllJamp2s, nevt, nhel, false );
       }
       // (2) Then compute the ME for that helicity from the color sum of QCD partial amplitudes jamps
       color_sum_gpu( ghelAllMEs, ghelAllJamps, ghelAllBlasTmp, pBlasHandle, ghelStreams, nhel, gpublocks, gputhreads, false );
@@ -1157,5 +1230,8 @@ namespace madmatrix
   }
 
   //--------------------------------------------------------------------------
+
+#undef MADMATRIX_LAUNCH_CALCULATE_JAMPS
+#endif // MADMATRIX_KERNEL_CHUNK
 
 } // end namespace

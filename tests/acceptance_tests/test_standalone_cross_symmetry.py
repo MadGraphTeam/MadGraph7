@@ -3708,7 +3708,8 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
         reference leg is crossed, and |M|^2 = 0 at alpha_s = 0 with no helicity
         or colour, and the signed interference |M|^2 of split amplitude orders
         (QED^2==2), whose colours must not change with the good helicities of
-        each flavor that the CPU keeps (nampso > 1 keeps the union, as the GPU).
+        each flavor that the CPU keeps (nampso > 1 keeps the union, as the GPU),
+        and subprocesses whose diagrams several kernels evaluate (--gpu_split).
         This checks the logic of the GPU code, not an nvcc/hipcc
         build: the GPU CI still has to run it on a device."""
         if not shutil.which('make'):
@@ -3720,7 +3721,8 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
         env['PATH'] = pjoin(gpu_ci, 'host_hip', 'bin') + os.pathsep + env.get('PATH', '')
         env['CXX'] = self.compiler
         checks = ('zero_me_good_hel', 'crossed_massive_gpu_vs_cpu',
-                  'axial_crossed_gpu_vs_cpu', 'signed_crossed_gpu_vs_cpu')
+                  'axial_crossed_gpu_vs_cpu', 'signed_crossed_gpu_vs_cpu',
+                  'split_kernels_gpu_vs_cpu')
         cmd = [sys.executable, pjoin(gpu_ci, 'madmatrix_checks.py'),
                '--repo', repo, '--backend', 'hip']
         for check in checks:

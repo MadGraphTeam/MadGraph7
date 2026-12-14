@@ -1,0 +1,14 @@
+#!/bin/bash
+# nvcc wrapper: per-call wall/peak RSS (GNU time) + per-phase times (nvcc --time) + kept intermediates
+obj=""; prev=""; for a in "$@"; do [ "$prev" = "-o" ] && obj=$a; prev=$a; done
+tag=$(basename $(dirname $(dirname $PWD/x)) 2>/dev/null)
+tag=$(basename $PWD)__$(basename "$obj")
+mkdir -p "$MG5J_LOG/keep/$tag"
+extra=""
+case "$*" in *" -c "*) extra="--time $MG5J_LOG/$tag.phases.csv -keep -keep-dir $MG5J_LOG/keep/$tag -Xptxas -v";; esac
+echo "$(date +%s) START $tag" >> $MG5J_LOG/events.log
+/usr/bin/time -v -o "$MG5J_LOG/$tag.time" "$NVCC_REAL" $extra "$@" > "$MG5J_LOG/$tag.out" 2>&1
+rc=$?
+echo "$(date +%s) END $tag rc=$rc" >> $MG5J_LOG/events.log
+cat "$MG5J_LOG/$tag.out" | grep -v -E "ptxas info|bytes stack frame|Used [0-9]+ registers|Compiling entry|Function properties" >&2
+exit $rc
