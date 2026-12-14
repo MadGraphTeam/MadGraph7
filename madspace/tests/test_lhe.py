@@ -281,7 +281,7 @@ def test_event_text_matches_format_spec_edge_cases():
     expected += "></scales>\n<rwgt>\n"
     for wgt_id, value in zip(event.rwgt_ids, event.rwgt):
         expected += "<wgt id='{}'> {:+13.7e} </wgt>\n".format(wgt_id, value)
-    expected += "</rwgt>\n<beamstrahlung>{:15.7e}{:15.7e} </beamstrahlung>\n".format(
+    expected += "</rwgt>\n<beamstrahlung>{:22.14e}{:22.14e} </beamstrahlung>\n".format(
         *event.beamstrahlung
     )
     expected += "</event>\n"

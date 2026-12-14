@@ -95,9 +95,6 @@ def running_propagator_parameters(model):
     return result
 
 
-# Emit the MADARITH_DOUBLEEXPANSION (FPTYPE=e) code paths only when explicitly requested
-arith_doubleexpansion = os.environ.get('MADMATRIX_DOUBLEEXPANSION', '').lower() in ('1', 'true', 'yes', 'on')
-
 def custom_propagator_parameters(ufo_model):
     """The model parameters each custom propagator of a UFO model reads, by
     propagator name, in the order the HelAmps routine takes them as arguments
@@ -667,18 +664,19 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         out.write('    const cxtype_sv FDNW = %s;\n' % ' - '.join(
             'FDN[%d] * %s[%d]' % (i, w, i) for i in range(4)))
         if pol in (4, 5, 6):
-            out.write('    const fptype_sv FDQ2 = %s;\n' % ' - '.join(
-                'FDQ[%d].real() * FDQ[%d].real()' % (i, i) for i in range(4)))
+            # M^2-q^2 in denominator precision: FP32 q0^2-|q|^2 loses eps*q0^2, {A} -> 0 on shell
+            out.write('    const fptype_sv FDM2Q2 = fpamp_of_mom( d%s * d%s - ( %s ) );\n' % (m, m, ' - '.join(
+                'dP%d[%d] * dP%d[%d]' % (self.outgoing, i, self.outgoing, i) for i in range(4))))
         terms = []
         if pol in (0, 6):
             out.write('    const cxtype_sv FDC = FDNW * ( %s / FDNQ ) - FDI * %s[4];\n' % (m, w))
             terms.append('( FDN[%%(i)d] * ( -%s / FDNQ ) ) * FDC' % m)
         if pol == 4:
-            out.write('    const fptype_sv FDA = ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ );\n' % (m, m))
+            out.write('    const fptype_sv FDA = FDM2Q2 / ( FDNQ * FDNQ );\n')
             terms.append('( FDN[%(i)d] * FDA ) * FDNW')
         if pol in (5, 6):
-            out.write('    const cxtype_sv FDS = cxmake( ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ ), '
-                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, m, m, width))
+            out.write('    const cxtype_sv FDS = cxmake( FDM2Q2 / ( FDNQ * FDNQ ), '
+                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, width))
             terms.append('( FDN[%(i)d] * FDNW ) * FDS')
         for i in range(4):
             out.write('    %s[%d] = %s;\n' % (w, i, ' + '.join(t % {'i': i} for t in terms)))
@@ -925,6 +923,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         dexpr = self._momentum_ref.sub(lambda m: 'dP%s[%s]' % m.groups(), expr)
         return self._fp_constant.sub(r'\1d', dexpr)
 
+    def polarised_momentum_tmps(self):
+        """The momenta-only TMPs of a polarised propagator routine (P1A, P1L,
+        ...), computed in denominator precision: its numerator takes q^2-M^2
+        or |q|^2, which FP32 q0^2-|q|^2 loses to cancellation at high energy."""
+        if not self.offshell or 'L' in self.tag or aloha.complex_mass or \
+                not self.routine.contracted or \
+                not any(t.startswith('P1') for t in self.tag):
+            return set()
+        return set(name for name, obj in self.routine.contracted.items()
+                   if self._momenta_only(self.write_obj(obj)))
+
     def denominator_momentum_tmps(self):
         """The TMPs of this routine's custom propagator denominator (e.g.
         the q^2 of the axial gauge) when that denominator is made only of
@@ -1054,7 +1063,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # after this method)
         self.pure_momentum_tmps = set()
         self.dp_needed = set()
-        denominator_tmps = self.denominator_momentum_tmps() if self.nodeclare else set()
+        denominator_tmps = self.denominator_momentum_tmps() | self.polarised_momentum_tmps() \
+            if self.nodeclare else set()
         if self.routine.contracted:
             keys = sorted(self.routine.contracted.keys())
             for name in keys:
@@ -1184,37 +1194,6 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 # Qualified: the local variable is also called denom. Without coupling (one): 1 / ( P^2 - m^2 ).
                 coup_args = '%s, %s, ' % (ccoeff, coup_vertex) if has_coup else ''
                 propagator = lambda mass, fn='denom': 'madmatrix::%s( %sdP%s, %s )' % (fn, coup_args, self.outgoing, mass)
-                def write_doubleexpansion():
-                    # MADARITH_DOUBLEEXPANSION (FPTYPE=e): P^2 - Re(m^2) in
-                    # double-word arithmetic, the width as the imaginary part.
-                    # With a complex mass (complex-mass scheme) m^2 = M*M is
-                    # complex and carries the width: P^2 - m^2 =
-                    # ( P^2 - Re(m^2) ) - i Im(m^2).
-                    out.write('#endif\n')
-                    out.write('#ifdef MADARITH_DOUBLEEXPANSION\n')
-                    wtype = self.particles[self.outgoing - 1]
-                    coeff_vertex = ('%(pre_coup)s%(coup)s%(post_coup)s' % mydict).replace('fptype_denom', 'fptype_amp')
-                    fmt = {'i': self.outgoing, 'w': wtype, 's': denomsuffix}
-                    out.write('    const MG_ARITHM::Double<fptype_amp> P{i}d{s}[4] = {{ static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[0]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[1]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[2]), static_cast<MG_ARITHM::Double<fptype_amp>>(-{w}{i}.pvec[3]) }};\n'.format(**fmt))
-                    if aloha.complex_mass:
-                        out.write('    const cxtype M2c{i}{s} = M{i} * M{i};\n'.format(**fmt))
-                        out.write('    const MG_ARITHM::Double<fptype_amp> M2d{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M2c{i}{s}.real());\n'.format(**fmt))
-                        m2 = 'M2d{i}{s}'.format(**fmt)
-                        width = '-M2c{i}{s}.imag()'.format(**fmt)
-                    else:
-                        out.write('    const MG_ARITHM::Double<fptype_amp> Md{i}{s} = static_cast<MG_ARITHM::Double<fptype_amp>>(M{i});\n'.format(**fmt))
-                        m2 = '( Md{i}{s} * Md{i}{s} )'.format(**fmt)
-                        if aloha.t_channel_width:
-                            width = 'M{i} * W{i}'.format(**fmt)
-                        else:
-                            # no width for a spacelike propagator
-                            width = 'fpternary( PmM2{s} + M{i} * M{i} > 0, fptype_amp( M{i} * W{i} ), fptype_amp( 0 ) )'.format(**fmt)
-                    out.write('    const fptype_amp_sv PmM2{s} = static_cast<fptype_amp_sv>(( P{i}d{s}[0] * P{i}d{s}[0] ) - ( P{i}d{s}[1] * P{i}d{s}[1] ) - ( P{i}d{s}[2] * P{i}d{s}[2] ) - ( P{i}d{s}[3] * P{i}d{s}[3] ) - {m2} );\n'.format(m2=m2, **fmt))
-                    out.write('    const fptype_amp_sv iMW{s} = {width};\n'.format(width=width, **fmt))
-                    out.write('    const cxtype_amp_sv denden{s} = cxmake( PmM2{s}, iMW{s} );\n'.format(**fmt))
-                    out.write('    const cxtype_amp_sv %s = %s / denden%s;\n' % (denomname, coeff_vertex, denomsuffix))
-                    out.write('#endif\n')
-
                 # a propagator is the same with a complex mass, as long as it
                 # does not use the width
                 if aloha.complex_mass:
@@ -1239,12 +1218,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                             narrowed = 'fpamp_of_mom( %s )' % promoted
                         out.write('    %s = %s / %s;\n' % (mydict['declnamedenom'], prop_coup, narrowed))
                 else:
-                    if arith_doubleexpansion:
-                        out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
                     # complex-mass scheme: M is complex and carries the width
                     mass = 'M%(i)s' % mydict if aloha.complex_mass else 'dM%(i)s, dW%(i)s' % mydict
-                    if (not arith_doubleexpansion and not aloha.loop_mode
-                            and not fd_gauge and not aloha.complex_mass
+                    if (not aloha.loop_mode and not fd_gauge and not aloha.complex_mass
                             and tuple(self.routine.spins) == (3, 3, 3)):
                         expression = self.stable_vector_denominator()
                         expression = expression.replace('virtuality_sum2( ', 'denom_sum2( ' + coup_args, 1)
@@ -1259,8 +1235,6 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # lane, as in the Fortran ALOHA routines
                         # (aloha.t_channel_width False)
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], propagator(mass, 'denom_timelike')))
-                    if arith_doubleexpansion:
-                        write_doubleexpansion()
                 ###self.declaration.add(('complex','denom')) # AV moved earlier (or simply removed)
                 if aloha.loop_mode: ptype = 'list_complex'
                 else: ptype = 'list_double'
@@ -2162,12 +2136,6 @@ class MadMatrixUFOModelConverter(export_cpp.UFOModelConverterGPU):
         file_h = '\n'.join( file_h_lines[:-3]) # skip the trailing '//---'
         file_h += file_cc # append the contents of HelAmps_sm.cc directly to HelAmps_sm.h!
         file_h = file_h[:-1] # skip the trailing empty line
-        # Add Arithmetics include guarded by MADARITH_DOUBLEEXPANSION (only when that path is generated)
-        if arith_doubleexpansion:
-            file_h = file_h.replace(
-                '#include "MadMatrixConfig.h"',
-                '#include "MadMatrixConfig.h"\n#ifdef MADARITH_DOUBLEEXPANSION\n#include "Arithmetics/Double.h"\n#endif'
-            )
         if suffix:
             # its own include guard, and its own namespace inside madmatrix:
             # the routines and ALOHAOBJ differ from those of the session

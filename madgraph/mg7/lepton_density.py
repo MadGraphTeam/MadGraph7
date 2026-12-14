@@ -328,7 +328,7 @@ class LeptonDensity:
             fractions = self.sampler.sample(
                 float(x1[i]), float(x2[i]), float(q[i]) ** 2,
                 int(component[i]), *deviates[i].tolist())
-            element = '<beamstrahlung>%15.7e%15.7e </beamstrahlung>\n' % fractions
+            element = '<beamstrahlung>%22.14e%22.14e </beamstrahlung>\n' % fractions
             last = event[-1]
             cut = last.index('</event>')
             fout.writelines(event[:-1])

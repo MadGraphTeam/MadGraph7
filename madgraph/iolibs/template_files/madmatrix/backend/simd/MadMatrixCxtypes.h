@@ -23,7 +23,7 @@
 // Complex type in c++: std::complex or cxsmpl
 #if defined MADMATRIX_CPPCXTYPE_STDCOMPLEX
 #include <cmath>
-#elif not defined MADMATRIX_CPPCXTYPE_CXSMPL
+#elif not defined MADMATRIX_CPPCXTYPE_CXSMPL and not defined MADMATRIX_DOUBLEDOUBLE
 #error You must CHOOSE (ONE AND) ONLY ONE of MADMATRIX_CPPCXTYPE_STDCOMPLEX or MADMATRIX_CPPCXTYPE_CXSMPL
 #endif
 
@@ -232,6 +232,10 @@ namespace madmatrix
   }
 }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/MadMatrixDouble.h"
+#endif
+
 //==========================================================================
 // COMPLEX TYPES: (PLATFORM-SPECIFIC) TYPEDEFS
 //==========================================================================
@@ -241,6 +245,8 @@ namespace madmatrix
   // --- Type definitions (complex type: cxtype)
 #if defined MADMATRIX_CPPCXTYPE_STDCOMPLEX
   typedef std::complex<fptype> cxtype;
+#elif defined MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd cxtype;
 #else
   typedef cxsmpl<fptype> cxtype;
 #endif
@@ -254,6 +260,11 @@ namespace madmatrix
   typedef cxtype_momenta cxtype_denom;
   typedef std::complex<fptype_amp> cxtype_amp;
   typedef std::complex<fptype_colour> cxtype_colour;
+#elif defined MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd cxtype_momenta;
+  typedef cxtype_momenta cxtype_denom;
+  typedef cxdd cxtype_amp;
+  typedef cxdd cxtype_colour;
 #else
   typedef cxsmpl<fptype_momenta> cxtype_momenta;
   typedef cxtype_momenta cxtype_denom;

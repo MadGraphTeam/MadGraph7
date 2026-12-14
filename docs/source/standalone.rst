@@ -33,10 +33,17 @@ builds coexist::
     ``d`` (double precision everywhere), ``f`` (single), ``m`` (amplitudes in
     double precision, colour algebra in single precision), ``v`` (the default:
     single-precision amplitudes with double-precision momenta and denominators),
-    ``e`` (double-word expansion). Compare them with ``check precision``.
+    ``dd`` (double-double reference, CPU, CUDA and HIP backends). Compare
+    ``m``, ``f`` and ``v`` with ``d``, and ``d`` with ``dd``, by
+    ``check precision m f v d | <process>``.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
-level); the compiler is ``CXX`` (``c++`` by default).
+level); the compiler is ``CXX`` (``c++`` by default). ``dd`` builds use
+``-fno-fast-math -ffp-contract=off`` instead of ``-ffast-math``, and are not
+supported with ``nvc++``. On x86-64, ``dd`` builds for ``scalar`` and
+``simd_128`` add ``-mfma`` if the build host has FMA3 (``scalar`` also gets
+``-fno-tree-vectorize``), otherwise they call the exact but slower libm ``fma``.
+Such a binary needs FMA3 on the machine that runs it too.
 
 Helicity recycling
 ------------------

@@ -834,7 +834,7 @@ class NpyProductionFile(object):
         if scales:
             tags.append('<scales%s></scales>' % scales)
         if self._bs_cols is not None:
-            tags.append('<beamstrahlung>%15.7e%15.7e </beamstrahlung>'
+            tags.append('<beamstrahlung>%22.14e%22.14e </beamstrahlung>'
                         % tuple(row[i] for i in self._bs_cols))
         event.tag = '\n'.join(tags)
         if self._rwgt_cols:

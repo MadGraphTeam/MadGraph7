@@ -3981,6 +3981,9 @@ class TestMEfromfile(unittest.TestCase):
         Test 1: check that various permutations can be called
         Test 2: check helicity-flipping process (massive limit)
         Test 3: check helicity-flipping process (massless limit)
+        In the unitary gauge: {A} and {S} are the remainders of -g + qq/M^2
+        (vanishing with m_tau), the FD gauge chosen automatically for t > w+ b
+        has its own remainder.
         """
 
         cwd = os.getcwd()
@@ -4004,6 +4007,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t{L} > w+{0} b{R}, w+ > ta+ vt
@@ -4042,6 +4046,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt
@@ -4076,6 +4081,7 @@ class TestMEfromfile(unittest.TestCase):
         command = open(pjoin(self.path, 'cmd'), 'w')
         command.write("""set group_subprocesses False
         import model loop_sm
+        set gauge unitary
         set automatic_html_opening False --no_save
         set notification_center False --no_save
         generate    t > w+{A} b, w+ > ta+ vt

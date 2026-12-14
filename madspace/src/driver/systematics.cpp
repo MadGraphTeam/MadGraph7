@@ -1358,6 +1358,17 @@ std::string SystematicsCalculator::initrwgt() const {
 }
 
 json SystematicsCalculator::summary() const {
+    // snapshot under the lock: combine threads accumulate during status writes
+    double nominal_sum;
+    std::vector<double> variation_sums;
+    std::size_t event_count;
+    {
+        std::lock_guard<std::mutex> lock(_accumulate_mutex);
+        nominal_sum = _nominal_sum;
+        variation_sums = _variation_sums;
+        event_count = _event_count;
+    }
+
     json variations = json::array();
     for (std::size_t k = 0; k < _variations.size(); ++k) {
         auto& var = _variations.at(k);
@@ -1372,11 +1383,11 @@ json SystematicsCalculator::summary() const {
             j["pdf_lhaid"] = spec.set_lhaid;
             j["pdf_member"] = spec.member;
         }
-        if (_event_count > 0) {
+        if (event_count > 0) {
             // the combined events carry "average" normalised weights (each event
             // weight estimates the total cross section), so the cross section of
             // a variation is the mean of its weights
-            j["cross_section"] = _variation_sums.at(k) / _event_count;
+            j["cross_section"] = variation_sums.at(k) / event_count;
         }
         variations.push_back(j);
     }
@@ -1385,17 +1396,17 @@ json SystematicsCalculator::summary() const {
         {"variations", variations},
         {"nominal",
          {{"pdf_set", _config.nominal_set_name}, {"pdf_lhaid", _config.nominal_lhaid}}},
-        {"event_count", _event_count},
+        {"event_count", event_count},
         {"warnings", _warnings},
     };
-    if (_event_count == 0) {
+    if (event_count == 0) {
         return result;
     }
-    double nominal_xsec = _nominal_sum / _event_count;
+    double nominal_xsec = nominal_sum / event_count;
     result["nominal"]["cross_section"] = nominal_xsec;
-    std::vector<double> variation_xsecs(_variation_sums.size());
-    for (std::size_t k = 0; k < _variation_sums.size(); ++k) {
-        variation_xsecs[k] = _variation_sums[k] / _event_count;
+    std::vector<double> variation_xsecs(variation_sums.size());
+    for (std::size_t k = 0; k < variation_sums.size(); ++k) {
+        variation_xsecs[k] = variation_sums[k] / event_count;
     }
 
     // scale envelope
