@@ -225,8 +225,11 @@ VECTOR_FLAGS = {
     "avx512": [*_X86, "-mavx512f", "-mfma", "-DUSE_SIMD_AVX512=1"],
 }  # fmt: skip
 # as the generated sources in CMakeLists.txt: the generator decides where
-# products are fused into FMA, the compiler must not contract the others
-NO_CONTRACT = ["-ffp-contract=off"]
+# products are fused into FMA, the compiler must not contract the others. And
+# for the comparison of the vector functions (libm on each lane) with the scalar
+# ones bit for bit: gcc merges sin(x) and cos(x) of the scalar code into one
+# sincos(x), which glibc can round differently from cos(x) by an ulp.
+NO_CONTRACT = ["-ffp-contract=off", "-fno-builtin-sin", "-fno-builtin-cos"]
 
 
 class VectorExecutable:
