@@ -1022,6 +1022,12 @@ class _Emitter:
                 "std::size_t begin, std::size_t end) {"
             )
         else:
+            if not trace.autovectorize and not t.vector:
+                lines += [
+                    "#if defined(__GNUC__) && !defined(__clang__)",
+                    '__attribute__((optimize("no-tree-vectorize")))',
+                    "#endif",
+                ]
             lines.append(
                 f"[[maybe_unused]] static std::size_t {fname}(const KgArg* args, std::size_t begin, std::size_t end) {{"
             )
@@ -1088,7 +1094,10 @@ class _Emitter:
         lines += [ind + x for x in pre]
         body = []
         hoisted_ids = {id(n) for n in hoisted}
-        self.stmts(trace.graph, [n for n in nodes if id(n) not in hoisted_ids], body)
+        rest = [n for n in nodes if id(n) not in hoisted_ids]
+        if trace.batch_inner and not t.vector and not t.cuda and not self.extra_dims:
+            return "\n".join(lines + self.batch_inner_loops(rest))
+        self.stmts(trace.graph, rest, body)
         for (oname, idx), node in trace.out_nodes.items():
             body.append(self.store_stmt(oname, idx, node, self.accumulate))
 
@@ -1150,6 +1159,50 @@ class _Emitter:
         lines.append(f"{ind}return b;")
         lines.append("}")
         return "\n".join(lines)
+
+    def batch_inner_loops(self, rest):
+        """The loop of a batch_inner kernel around the batch loop, the values
+        of its body that are the same for every event before the batch loop."""
+        name = self.trace.name
+        if self.trace.out_nodes or len(rest) != 1 or rest[0].op != "scan":
+            raise ValueError(f"{name}: batch_inner needs a kernel that is one loop")
+        scan = rest[0]
+        body = scan.attr
+        if body.carries or body.reverse or not self.uniform[id(scan.args[0])]:
+            raise ValueError(
+                f"{name}: batch_inner needs a forward loop without carries over a "
+                "size that is the same for every event"
+            )
+        outputs = {n for n, _ in self.trace.outputs}
+        for n in body.graph.nodes:
+            nested = n.op == "scan" and ir.stored_names(n.attr.graph)
+            loads_output = n.op == "load" and n.attr[0] in outputs
+            # every entry of the loop writes its own elements: the order of the
+            # entries and of the events does not matter
+            own = n.op != "store" or (
+                n.attr[1] and isinstance(n.attr[1][0], tuple)
+                and n.args[n.attr[1][0][1]] is body.index
+            )  # fmt: skip
+            if nested or loads_output or not own:
+                raise ValueError(
+                    f"{name}: batch_inner needs loop entries that are independent"
+                )
+        g = self.graph_no[id(body.graph)]
+        count = self.name(scan.args[0])
+        live = self.live[id(body.graph)]
+        nodes = [x for x in body.graph.nodes if x.id in live]
+        same = [x for x in nodes if self.uniform[id(x)] and x.op not in ("scan", "store")]
+        outer, inner = [], []
+        self.stmts(body.graph, same, outer)
+        same_ids = {id(x) for x in same}
+        self.stmts(body.graph, [x for x in nodes if id(x) not in same_ids], inner)
+        ind = "    "
+        lines = [f"{ind}for (me_int_t i{g} = 0; i{g} < {count}; ++i{g}) {{"]
+        lines += _flatten(outer, ind * 2)
+        lines.append(f"{ind * 2}for (std::size_t b = begin; b < end; ++b) {{")
+        lines += _flatten(inner, ind * 3)
+        lines += [f"{ind * 2}}}", f"{ind}}}", f"{ind}return end;", "}"]
+        return lines
 
     def used_args(self, graph):
         used = set()

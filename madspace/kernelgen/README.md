@@ -52,6 +52,13 @@ def two_body_decay_com(
   inlined, loops over Python ints unrolled, four-vectors are lists.
 * A per-event value can not steer Python control flow (`if x > 0:` raises);
   use `where(cond, a, b)`, as the SIMD kernels already do.
+* `@kernel(batch_inner=True)` on a kernel that is one loop over independent
+  entries (for an instruction with `dims: 2`, whose hand-written kernel iterates
+  that dimension like the batch, such as the VEGAS grids) puts the batch loop of
+  the scalar code inside that loop: per entry, the same row of a single input
+  for all events. `autovectorize=False` compiles the scalar code of a kernel
+  without gcc's loop vectorization, which makes short loops such as the search
+  over the bins of a VEGAS grid slower.
 * `max`/`min` have the C++ semantics `a > b ? a : b`. `stop_gradient(x)` is the
   identity with a zero derivative.
 * A port of a C++ kernel keeps the comments of the C++ code, at the same places.

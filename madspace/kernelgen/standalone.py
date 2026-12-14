@@ -85,7 +85,8 @@ class Library:
                 fma=fma,
                 extra_dims=extra_dims if trace.ellipsis else 0,
             )
-            src.append('extern "C" ' + body.replace("[[maybe_unused]] static ", ""))
+            # (after the attributes that precede some functions)
+            src.append(body.replace("[[maybe_unused]] static ", 'extern "C" '))
         source = "\n".join(src)
         digest = hashlib.sha1((source + " ".join(flags)).encode()).hexdigest()[:16]
         cache = Path(cache_dir or tempfile.gettempdir()) / "kernelgen_standalone"

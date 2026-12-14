@@ -1,6 +1,9 @@
 """VEGAS grids, ported from the C++ kernels (formerly src/kernels/vegas.hpp). The yaml
 iterates over the dimensions of the grid like the batch (dims: 2); here the kernels loop
-over them."""
+over them, in the scalar code outside the batch loop (batch_inner) as the hand-written
+kernels did: per dimension, the bins of one row of the grid. gcc vectorizes the search
+over the bins in vegas_inverse (a conditional reduction), which is slower for the few
+bins of a grid: not in this kernel."""
 
 from ..dsl import (
     Dim,
@@ -20,7 +23,7 @@ from ..dsl import (
 n, b = Dim("n"), Dim("b")
 
 
-@kernel
+@kernel(batch_inner=True)
 def vegas_forward(
     input: Float[n], grid: SingleFloat[n, b]
 ) -> {"output": Float[n], "det": Float[n]}:
@@ -42,7 +45,7 @@ def vegas_forward(
     return seq.part(0), seq.part(1)
 
 
-@kernel
+@kernel(batch_inner=True, autovectorize=False)
 def vegas_inverse(
     input: Float[n], grid: SingleFloat[n, b]
 ) -> {"output": Float[n], "det": Float[n]}:

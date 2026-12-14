@@ -248,6 +248,7 @@ class KernelDef:
         self.float_dtype = float_dtype  # of Python numbers in the kernel
         self._trace = None
         self.backward_fn = None
+        self.batch_inner, self.autovectorize = False, True  # see kernel
         self.versions = [self]  # one per precision
 
     def trace(self):
@@ -282,14 +283,25 @@ def _with_precision(args, dtype):
             for n, t in args]  # fmt: skip
 
 
-def kernel(fn=None, *, name=None, precisions=None):
+def kernel(
+    fn=None, *, name=None, precisions=None, batch_inner=False, autovectorize=True
+):
     """Declare a kernel. Inputs come from the parameter annotations, outputs from
     the return annotation, a dict of name -> ArgType. The function returns the
     outputs as a dict, a tuple or a single value.
 
     precisions: e.g. ("float32", "float64"), as `precision` in the yaml: one
     kernel <name>_<precision> per entry, in which Float and Python numbers have that
-    precision. The decorator returns the first."""
+    precision. The decorator returns the first.
+
+    batch_inner: for a kernel that is one loop over a dimension of independent
+    entries (a generate or scan without carries, as for an instruction with
+    dims: 2 in the yaml), the scalar code runs the batch loop inside that loop,
+    as the hand-written kernels iterate such dimensions like the batch.
+
+    autovectorize=False: the scalar code is compiled without the compiler's loop
+    vectorization (gcc), for kernels with short loops that it makes slower (such
+    as the conditional reduction over the few bins of a VEGAS grid)."""
 
     def wrap(fn):
         sig = inspect.signature(fn)
@@ -323,6 +335,7 @@ def kernel(fn=None, *, name=None, precisions=None):
             ]
         for kdef in kdefs:
             kdef.versions = kdefs
+            kdef.batch_inner, kdef.autovectorize = batch_inner, autovectorize
             if kdef.name in REGISTRY:
                 raise ValueError(f"kernel {kdef.name} defined twice")
             REGISTRY[kdef.name] = kdef
@@ -338,6 +351,7 @@ class Trace:
         self.name, self.inputs, self.outputs = name, inputs, outputs
         self.graph, self.out_nodes = graph, out_nodes
         self.float_dtype = float_dtype
+        self.batch_inner, self.autovectorize = False, True  # see kernel
 
     @property
     def effects(self):
@@ -882,7 +896,9 @@ def trace(kdef):
                         continue  # stored there already
                 _store_seq(oname, otype, prefix, seq)
     _check_scratch(graph, kdef.outputs)
-    return Trace(kdef.name, kdef.inputs, kdef.outputs, graph, out_nodes)
+    result = Trace(kdef.name, kdef.inputs, kdef.outputs, graph, out_nodes)
+    result.batch_inner, result.autovectorize = kdef.batch_inner, kdef.autovectorize
+    return result
 
 
 def trace_backward(kdef, stored_inputs, stored_outputs):
