@@ -5,10 +5,12 @@ keep; softmax and softmax_prior keep only their output for the backward pass,
 so theirs are written here."""
 
 from ..dsl import (
+    WRITTEN,
     Dim,
     Float,
     Float32,
     Int,
+    Output,
     Size,
     erf,
     exp,
@@ -19,6 +21,7 @@ from ..dsl import (
     itof,
     kernel,
     log1p,
+    loop,
     max,
     scan,
     sqrt,
@@ -97,26 +100,34 @@ def rqs_find_bin_backward(input, in_sizes, condition_grad):
 
     _, selected_bin = fold(b, step, 0.0, iconst(0))
 
-    def size_grads(bin, sel_grad, cum_grad):
-        return where(
-            bin == selected_bin,
-            bin_factor * sel_grad,
-            where(bin < selected_bin, bin_factor * cum_grad, 0.0),
-        )
-
-    def derivative_grads(bin):
-        return where(
-            bin == selected_bin,
-            derivative_unorm_grad,
-            where(bin == selected_bin + 1, derivative_plus_one_unorm_grad, 0.0),
-        )
-
-    return dict(
-        input=None,
-        in_sizes=generate(b, lambda bin: size_grads(bin, width_grad, cumwidth_grad)),
-        out_sizes=generate(b, lambda bin: size_grads(bin, height_grad, cumheight_grad)),
-        derivatives=generate(b + 1, derivative_grads),
+    in_sizes_grad = Output("in_sizes_grad")
+    out_sizes_grad = Output("out_sizes_grad")
+    derivatives_grad = Output("derivatives_grad")
+    # derivatives[selected_bin + 1], the last one for the last bin
+    plus_one_grad = lambda bin: where(  # noqa: E731
+        bin == selected_bin + 1, derivative_plus_one_unorm_grad, 0.0
     )
+
+    # one loop for the three gradients
+    def bin_grads(bin):
+        selected, below = bin == selected_bin, bin < selected_bin
+
+        def size_grad(sel_grad, cum_grad):
+            return where(
+                selected,
+                bin_factor * sel_grad,
+                where(below, bin_factor * cum_grad, 0.0),
+            )
+
+        in_sizes_grad.add(bin, size_grad(width_grad, cumwidth_grad))
+        out_sizes_grad.add(bin, size_grad(height_grad, cumheight_grad))
+        derivatives_grad.add(
+            bin, where(selected, derivative_unorm_grad, plus_one_grad(bin))
+        )
+
+    loop(b, bin_grads)
+    derivatives_grad.add(b.value(), plus_one_grad(b.value()))
+    return dict(input=None, in_sizes=WRITTEN, out_sizes=WRITTEN, derivatives=WRITTEN)
 
 
 # The activations are instantiated in float32 and float64. Python numbers take

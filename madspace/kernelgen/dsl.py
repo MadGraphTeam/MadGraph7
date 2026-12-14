@@ -880,7 +880,8 @@ def trace_backward(kdef, stored_inputs, stored_outputs):
     """Trace of the hand-written backward kernel of kdef, with the arguments of
     the generated ones (see autodiff.backward). fn gets the stored inputs and
     outputs and the output grads it names as parameters (`<output>_grad`) and
-    returns the input gradients, None for none."""
+    returns the input gradients, None for none and WRITTEN for one it added to
+    with Output("<input>_grad").add."""
     in_types, out_types = dict(kdef.inputs), dict(kdef.outputs)
     bw_inputs = [(n, in_types[n]) for n in stored_inputs]
     bw_inputs += [(n, out_types[n]) for n in stored_outputs]
@@ -904,6 +905,11 @@ def trace_backward(kdef, stored_inputs, stored_outputs):
         out_nodes = {}
         for (oname, otype), value in builtins.zip(bw_outputs, values):
             if value is None:
+                continue
+            if value is WRITTEN:
+                # added to with Output(<input>_grad).add: the gradients accumulate
+                if oname not in getattr(graph, "written", ()):
+                    raise ValueError(f"{kdef.name}: gradient {oname} is not written")
                 continue
             pairs, seqs = flatten_value(value, otype, oname)
             for idx, node in pairs:
