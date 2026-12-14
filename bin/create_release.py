@@ -63,11 +63,25 @@ pjoin = os.path.join
 ROOT = path.dirname(path.dirname(path.realpath(__file__)))
 
 
+# Letters NFKD does not split into a base letter and an accent: the accent
+# stripping below would drop them altogether ('Jørgen' -> 'jrgen').
+TRANSLITERATE = str.maketrans({'ø': 'o', 'Ø': 'O', 'æ': 'ae', 'Æ': 'AE',
+                               'œ': 'oe', 'Œ': 'OE', 'ß': 'ss', 'ł': 'l',
+                               'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'þ': 'th',
+                               'Þ': 'TH', 'ı': 'i'})
+
+
 def sanitize_author(name):
     # Remove email addresses, parenthesized asides and accents so that the
     # same person under slightly different git identities collapses to one key.
+    name = name.strip()
+    if re.fullmatch(r'\S+@\S+', name):
+        # an address given as the name ('partois@nikhef.nl'): its local part
+        # is all the name there is, and removing the address leaves nothing
+        name = name.split('@')[0]
     name = re.sub(r'\S+@\S+', '', name)
     name = re.sub(r'\(.*?\)', '', name)
+    name = name.translate(TRANSLITERATE)
     name = unicodedata.normalize("NFKD", name)
     name = "".join(c for c in name if not unicodedata.combining(c))
     name = name.lower()
@@ -94,10 +108,24 @@ ALIAS = {'herquet': 'michelherquet',
          'omatt': 'oliviermattelaer',
          'priscilaaquino': 'prisciladeaquino',
          'mattelaerolivier': 'oliviermattelaer',
-         '': 'oliviermattelaer',
          'shaohuasheng': 'huashengshao',
-         'ti5714vi': 'timstelzer',
+         'ti5714vi': 'timeavitos',          # timea.vitos@thep.lu.se
+         'partois': 'pierreartoisenet',
+         'nathansnichols': 'nathannichols',
+         'vdurupt': 'valentindurupt',
+         'stloufra': 'frantisekstloukal',
+         'jooorgen': 'jorgenteig',
+         'jorgent': 'jorgenteig',
+         'sargyro': 'spyridonargyropoulos',
+         'spyrosargyropoulos': 'spyridonargyropoulos',
+         'zenny': 'zennywettersten',
+         'zeniheisser': 'zennywettersten',
          }
+
+# Git identities that are not people: AI coding agents and placeholder
+# names.  GitHub apps ('copilot-swe-agent[bot]', 'pre-commit-ci[bot]') are
+# recognised by their '[bot]' suffix instead.
+NOT_CONTRIBUTORS = {'claude', 'codex', 'copilot', 'changeme', 'tmp'}
 
 
 def get_first_contributions(repo_path):
@@ -111,7 +139,11 @@ def get_first_contributions(repo_path):
             author, timestamp = line.split("|")
         except ValueError:
             continue
+        if author.strip().endswith('[bot]'):
+            continue
         author = ALIAS.get(sanitize_author(author), sanitize_author(author))
+        if not author or author in NOT_CONTRIBUTORS:
+            continue
         d = datetime.fromtimestamp(int(timestamp), tz=timezone.utc).strftime("%Y-%m-%d")
         if author not in first_dates or d < first_dates[author]:
             first_dates[author] = d
