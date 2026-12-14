@@ -10,6 +10,14 @@ ANNOUNCEMENT:
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
        generator, seeded per job from the run seed. The element is written with 15
        significant digits by madevent, mg7 and MadSpin (was 7 for madevent, 8 for the others).
+   OM: NLO reweighting: the FKS soft counterterms are rescaled with the ratio of their
+       eikonal sums of colour-linked Borns, sum_l E_l B_l, computed from the colour-linked
+       Borns of the new hypothesis (MadGraph7 paper, sect. 7.1), instead of the real emission
+       at an artificial soft point with a silent fallback to the ratio of the Borns. The
+       tree library of the reweighting gets the colour-linked Borns of its Born matrix
+       elements (new output option --color_links of standalone/standalone_rw). The remaining
+       fallbacks to the ratio of the Borns (decays, a user 'change boost', a library without
+       colour-linked Borns) are now logged and counted.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two
