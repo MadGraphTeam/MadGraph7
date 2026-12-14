@@ -9213,7 +9213,7 @@ mod tests {
         // R5 #13: `live_rows_parity_families` rejects all-true masks.
         assert!(
             cancel_plan
-                .live_rows_parity_families(&[true, true], &[vec![true, true]], &[0], &[0])
+                .live_rows_parity_families(None, &[true, true], &[vec![true, true]], &[0], &[0])
                 .is_err(),
             "all-true parity mask must be rejected"
         );

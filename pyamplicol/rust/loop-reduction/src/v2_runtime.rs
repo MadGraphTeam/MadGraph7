@@ -939,8 +939,7 @@ impl Runner {
         let live = executor.live_rows(rows, None, options.schedule)?;
         let trees = live
             .as_deref()
-            .and_then(|live| self.trees.live_rows(executor.plan(), live))
-            .map(Arc::new);
+            .and_then(|live| self.trees.live_rows_cached(executor.plan(), live));
         Ok(RowLiveness {
             live,
             trees,
@@ -1252,8 +1251,7 @@ impl Runner {
                 let live = executor.live_rows(rows, masks.families.as_deref(), options.schedule)?;
                 let trees = live
                     .as_deref()
-                    .and_then(|live| self.trees.live_rows(executor.plan(), live))
-                    .map(Arc::new);
+                    .and_then(|live| self.trees.live_rows_cached(executor.plan(), live));
                 RowLiveness {
                     live,
                     trees,

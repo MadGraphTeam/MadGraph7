@@ -76,6 +76,29 @@ fn compact_layouts() -> bool {
     COMPACT_LAYOUTS.with(Cell::get)
 }
 
+thread_local! {
+    /// The listed family count from which a row liveness formed on this
+    /// thread prunes its families in parallel (`with_parallel_prune` in tests).
+    static PARALLEL_PRUNE: Cell<usize> = const { Cell::new(PARALLEL_PRUNE_FAMILIES) };
+}
+
+/// Run `f` with the listed family count from which a row liveness formed on
+/// the calling thread prunes its families on the executor's pool set to
+/// `families` (default [`PARALLEL_PRUNE_FAMILIES`]). A comparison seam for
+/// tests and measurements: both paths give the same copies, lists and
+/// bytes.
+#[cfg(test)]
+pub(crate) fn with_parallel_prune<R>(families: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PARALLEL_PRUNE.with(|count| count.set(self.0));
+        }
+    }
+    let _restore = Restore(PARALLEL_PRUNE.with(|count| count.replace(families)));
+    f()
+}
+
 impl LoopProgramV4 {
     /// Drop the schedule-B row links, edges and steps that only carry the
     /// zeros of the Born rows no column keeps (module docs); the split
@@ -207,13 +230,16 @@ impl LoopProgramV4 {
 /// whole on the masked seeds, and if the kept copies together would hold
 /// more heap than the dressed families themselves (their own lists, steps,
 /// edges, fused links, split groups and parts, and the part lists they
-/// read, each once), every family runs whole. The families are pruned
-/// on the calling thread with one link interner, so the copies and the
-/// pruning's scratch sit in one allocator arena and equal shortened lists
-/// are shared across families (a parallel prune spread them over the
-/// worker threads' arenas: about 50 MB more peak on u u~ > g g g g g at
-/// eight threads for 17 MB of copies). The executor keeps one liveness and
-/// drops it before it forms another (`V2Executor::live_rows`).
+/// read, each once), every family runs whole. The families are pruned on
+/// the calling thread with one link interner, or, given a pool of several
+/// threads ([`LoopProgramV4::live_rows_on`]), in parallel on that pool,
+/// each family with its own interner, its shortened lists then merged in
+/// family order into one interner: the copies share equal lists and count
+/// their bytes exactly as the serial prune does (the workers' allocator
+/// arenas hold the transient lists: some tens of MB more peak on
+/// u u~ > g g g g g at eight threads). The executor keeps the recently used
+/// livenesses within a byte budget (`V2Executor::live_rows`), and each one
+/// forms its tree program's liveness once ([`Self::tree_rows`]).
 pub struct LiveRows {
     /// The kept Born rows, one flag per plan row.
     pub rows: Vec<bool>,
@@ -255,7 +281,16 @@ pub struct LiveRows {
     /// representative rows only, and every family numerator's partner
     /// columns are reconstructed by exact sign/swap before scatter.
     induced: Option<Arc<crate::loop_v2::parity::InducedPartners>>,
+    /// The tree program's liveness of these rows
+    /// (`TreeProgram::live_rows`), formed on first use by the tree program
+    /// whose address is the key ([`Self::tree_rows`]).
+    tree_rows: std::sync::OnceLock<(usize, Option<Arc<crate::loop_v2::trees::TreeRows>>)>,
 }
+
+/// Families a pool of several threads prunes in parallel at least
+/// ([`LoopProgramV4::live_rows_on`]); fewer are pruned on the calling
+/// thread.
+const PARALLEL_PRUNE_FAMILIES: usize = 16;
 
 /// The share (numerator, denominator) of its family's row links a kept
 /// pruned copy of a seeded plan ran at most before lit-fc-hel (G4)
@@ -425,6 +460,56 @@ impl LiveRows {
     pub fn induced(&self) -> Option<&Arc<crate::loop_v2::parity::InducedPartners>> {
         self.induced.as_ref()
     }
+
+    /// The tree program liveness of these rows formed by `form` for the
+    /// tree program keyed `owner` (its address): formed once and kept, so a
+    /// call repeating a cached liveness (`V2Executor::live_rows`) does not
+    /// form it again. Another program's is formed by `form` and not kept.
+    pub fn tree_rows(
+        &self,
+        owner: usize,
+        form: impl FnOnce() -> Option<crate::loop_v2::trees::TreeRows>,
+    ) -> Option<Arc<crate::loop_v2::trees::TreeRows>> {
+        if let Some((key, rows)) = self.tree_rows.get() {
+            return if *key == owner {
+                rows.clone()
+            } else {
+                form().map(Arc::new)
+            };
+        }
+        let formed = form().map(Arc::new);
+        // A concurrent first use keeps the first one set (equal values).
+        let _ = self.tree_rows.set((owner, formed.clone()));
+        formed
+    }
+
+    /// The heap this liveness holds in bytes, approximately: its pruned
+    /// copies ([`Self::bytes`]), its read and compact row maps and its
+    /// flags (the executor's liveness cache budget).
+    pub fn held_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let flags: usize = self
+            .read
+            .factors
+            .iter()
+            .chain(&self.read.currents)
+            .map(Vec::len)
+            .sum();
+        let maps: usize = self
+            .compact
+            .factor_rows
+            .iter()
+            .chain(&self.compact.current_rows)
+            .flatten()
+            .map(|rows| rows.len() * size_of::<u32>())
+            .sum();
+        self.bytes
+            + flags
+            + maps
+            + self.rows.len()
+            + (self.listed.len() + self.live.len()) * size_of::<usize>()
+            + self.pruned.len() * size_of::<Option<Family>>()
+    }
 }
 
 impl LoopProgramV4 {
@@ -437,7 +522,29 @@ impl LoopProgramV4 {
     /// drops no row a column seeds (nothing to prune). The families are
     /// pruned on the calling thread.
     pub fn live_rows(&self, rows: &[bool], families: &[usize]) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction, false, false)
+        self.live_rows_with(None, rows, families, Keep::Restriction, false, false)
+    }
+
+    /// [`Self::live_rows`] with the families pruned in parallel on `pool`
+    /// when it has several threads ([`LiveRows`]: the same copies, lists
+    /// and counts as the serial prune).
+    pub fn live_rows_on(
+        &self,
+        pool: &rayon::ThreadPool,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(Some(pool), rows, families, Keep::Restriction, false, false)
+    }
+
+    /// [`Self::live_rows_structural`] pruned on `pool` ([`Self::live_rows_on`]).
+    pub fn live_rows_structural_on(
+        &self,
+        pool: &rayon::ThreadPool,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(Some(pool), rows, families, Keep::Restriction, true, false)
     }
 
     /// Internal row liveness from structurally zero Born rows: identical
@@ -448,7 +555,7 @@ impl LoopProgramV4 {
         rows: &[bool],
         families: &[usize],
     ) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction, true, false)
+        self.live_rows_with(None, rows, families, Keep::Restriction, true, false)
     }
 
     /// Internal per-family optimal parity halving: each family `f` is pruned to
@@ -460,6 +567,7 @@ impl LoopProgramV4 {
     /// without a certified `ParityScheme`.
     pub(crate) fn live_rows_parity_families(
         &self,
+        pool: Option<&rayon::ThreadPool>,
         born_rows: &[bool],
         leg_masks: &[Vec<bool>],
         family_legs: &[usize],
@@ -502,20 +610,19 @@ impl LoopProgramV4 {
             })
             .collect::<RusticolResult<_>>()?;
         let mut interner = LinkInterner::default();
+        let raw = self.prune_listed(
+            pool,
+            families,
+            |f| seeded_per_leg[family_legs[f]].as_slice(),
+            columns,
+            None,
+            &mut interner,
+        );
         let mut pruned: Vec<(Option<Family>, usize, usize)> = families
             .iter()
-            .map(|&f| {
+            .zip(raw)
+            .map(|(&f, (mut copy, lists))| {
                 let template = &self.families[f];
-                let seeded = &seeded_per_leg[family_legs[f]];
-                let (mut copy, lists) = prune_family(
-                    template,
-                    seeded,
-                    columns,
-                    &self.contents,
-                    &self.vertices,
-                    &mut interner,
-                    None,
-                );
                 copy.support = self.support_of(&copy);
                 let (links, whole) = (family_links(&copy), family_links(template));
                 if copy.steps.is_empty() || links < whole {
@@ -573,6 +680,7 @@ impl LoopProgramV4 {
             parity_fold: true,
             parity_key: Some((leg_masks.to_vec(), family_legs.to_vec())),
             induced: None,
+            tree_rows: std::sync::OnceLock::new(),
         }))
     }
 
@@ -592,6 +700,7 @@ impl LoopProgramV4 {
         }
         Ok(self
             .live_rows_with(
+                None,
                 partners.representatives(),
                 families,
                 Keep::Restriction,
@@ -628,11 +737,63 @@ impl LoopProgramV4 {
         } else {
             Keep::Share(share.0, share.1)
         };
-        self.live_rows_with(rows, families, keep, false, false)
+        self.live_rows_with(None, rows, families, keep, false, false)
+    }
+
+    /// Prune each listed family ([`prune_family`]; `seeded`: its seeded
+    /// rows): on the calling thread with `interner`, or with `pool` of
+    /// several threads and enough families in parallel, each family with
+    /// its own interner, then its shortened lists merged into `interner` in
+    /// family order ([`adopt_lists`]): the same copies (equal lists shared),
+    /// and per family the bytes of the lists it adds, as the serial prune.
+    fn prune_listed<'a>(
+        &self,
+        pool: Option<&rayon::ThreadPool>,
+        families: &[usize],
+        seeded: impl Fn(usize) -> &'a [bool] + Sync,
+        columns: usize,
+        traced: Option<&[bool]>,
+        interner: &mut LinkInterner,
+    ) -> Vec<(Family, usize)> {
+        use rayon::prelude::*;
+        let prune = |f: usize, interner: &mut LinkInterner| {
+            prune_family(
+                &self.families[f],
+                seeded(f),
+                columns,
+                &self.contents,
+                &self.vertices,
+                interner,
+                traced,
+            )
+        };
+        match pool {
+            Some(pool)
+                if pool.current_num_threads() > 1
+                    && families.len() >= PARALLEL_PRUNE.with(Cell::get) =>
+            {
+                let copies: Vec<Family> = pool.install(|| {
+                    families
+                        .par_iter()
+                        .map(|&f| prune(f, &mut LinkInterner::default()).0)
+                        .collect()
+                });
+                copies
+                    .into_iter()
+                    .zip(families)
+                    .map(|(mut copy, &f)| {
+                        let lists = adopt_lists(&mut copy, &self.families[f], interner);
+                        (copy, lists)
+                    })
+                    .collect()
+            }
+            _ => families.iter().map(|&f| prune(f, interner)).collect(),
+        }
     }
 
     fn live_rows_with(
         &self,
+        pool: Option<&rayon::ThreadPool>,
         rows: &[bool],
         families: &[usize],
         keep: Keep,
@@ -680,19 +841,19 @@ impl LoopProgramV4 {
         // Per listed family: the copy (None: it runs whole), the links it
         // runs, and the heap the copy adds.
         let mut interner = LinkInterner::default();
+        let raw = self.prune_listed(
+            pool,
+            families,
+            |_| seeded.as_slice(),
+            columns,
+            traced.as_deref(),
+            &mut interner,
+        );
         let mut pruned: Vec<(Option<Family>, usize, usize)> = families
             .iter()
-            .map(|&f| {
+            .zip(raw)
+            .map(|(&f, (copy, lists))| {
                 let template = &self.families[f];
-                let (copy, lists) = prune_family(
-                    template,
-                    &seeded,
-                    columns,
-                    &self.contents,
-                    &self.vertices,
-                    &mut interner,
-                    traced.as_deref(),
-                );
                 let mut copy = copy;
                 copy.support = self.support_of(&copy);
                 let (links, whole) = (family_links(&copy), family_links(template));
@@ -773,6 +934,7 @@ impl LoopProgramV4 {
             parity_fold,
             parity_key: None,
             induced: None,
+            tree_rows: std::sync::OnceLock::new(),
         }))
     }
 }
@@ -1073,6 +1235,30 @@ fn sources<'a>(step: &Step, seeded: &'a [bool], live: &'a [Vec<bool>]) -> Vec<&'
 /// part's list that keeps every link stays shared with `family`; a shorter
 /// one is interned in `interner`). The template is read only. Also returns
 /// the heap of the shortened part lists it added to `interner`.
+/// Merge the shortened part lists of `copy` (a [`prune_family`] copy of
+/// `template` formed with its own interner) into `interner`: a list equal
+/// to one already there is replaced by it, a list the template holds stays
+/// shared with it. Returns the bytes of the lists added, as the serial
+/// prune counts them.
+fn adopt_lists(copy: &mut Family, template: &Family, interner: &mut LinkInterner) -> usize {
+    let held: HashSet<*const PackedLinks> = template
+        .steps
+        .iter()
+        .filter_map(|step| step.split.as_ref())
+        .flat_map(|split| split.parts.iter().flatten())
+        .map(|part| Arc::as_ptr(&part.links))
+        .collect();
+    let mut lists = 0;
+    for split in copy.steps.iter_mut().filter_map(|step| step.split.as_mut()) {
+        for part in split.parts.iter_mut().flatten() {
+            if !held.contains(&Arc::as_ptr(&part.links)) && interner.adopt(&mut part.links) {
+                lists += part.links.shared_bytes();
+            }
+        }
+    }
+    lists
+}
+
 fn prune_family(
     family: &Family,
     seeded: &[bool],
@@ -1366,6 +1552,7 @@ fn costs(step: &Step, contents: &[Content], vertices: &[Vertex]) -> (StepCost, O
 #[cfg(test)]
 mod tests {
     use super::KEPT_SHARE;
+    use crate::loop_v2::plan::LiveRows;
     use crate::loop_v2::dress::{ChunkInputs, LaneData, Reads, V2Batch, Workspaces};
     use crate::loop_v2::plan::{LoopProgramV4, Source};
     use crate::loop_v2::seeds::seeds;
@@ -1757,12 +1944,12 @@ mod tests {
         );
     }
 
-    /// The executor keeps its latest row liveness and returns it again for
-    /// the same rows and family mask; other rows or masks form a new one
-    /// (the latest dropped first), and a mask of the wrong length is
-    /// refused.
+    /// The executor keeps its row livenesses, most recently used last, and
+    /// returns a kept one again for the same rows and family mask (an
+    /// alternating selection forms each once); other rows or masks form a
+    /// new one, and a mask of the wrong length is refused.
     #[test]
-    fn the_executor_reuses_its_latest_row_liveness() {
+    fn the_executor_reuses_its_row_livenesses() {
         use crate::loop_execution::v2::{Schedule, V2Executor};
         use std::sync::Arc;
         let executor = V2Executor::new(Arc::new(plan("null", 1)), 2, Some(1)).unwrap();
@@ -1782,14 +1969,30 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &masked));
-        // A miss dropped the executor's before forming the new one.
-        assert_eq!(Arc::strong_count(&first), 2);
+        // A miss keeps the earlier one.
+        assert_eq!(Arc::strong_count(&first), 3);
         assert_eq!(masked.listed(), [0]);
         let other = executor
             .live_rows(&[false, true], None, Schedule::B)
             .unwrap()
             .unwrap();
         assert_eq!(other.families(), [0, 1]);
+        for _ in 0..2 {
+            for kept in [&first, &other] {
+                let rows: Vec<bool> = kept.rows.clone();
+                let found = executor
+                    .live_rows(&rows, None, Schedule::B)
+                    .unwrap()
+                    .unwrap();
+                assert!(Arc::ptr_eq(kept, &found));
+            }
+        }
+        let (kept, held, formed) = executor.liveness_cache();
+        assert_eq!((kept, formed), (3, 3));
+        assert_eq!(
+            held,
+            first.held_bytes() + masked.held_bytes() + other.held_bytes()
+        );
         assert!(
             executor
                 .live_rows(&[true, true], None, Schedule::B)
@@ -1801,6 +2004,74 @@ mod tests {
                 .live_rows(&[true, false], Some(&[true]), Schedule::B)
                 .is_err()
         );
+    }
+
+    /// The liveness cache keeps the most recently used livenesses within
+    /// its count and heap bounds, dropping the least recently used first,
+    /// and always keeps the latest one.
+    #[test]
+    fn the_liveness_cache_drops_the_least_recently_used() {
+        use crate::loop_execution::v2::LiveCache;
+        use std::sync::Arc;
+        let template = plan("null", 1);
+        let live = |rows: &[bool], families: &[usize]| {
+            Arc::new(template.live_rows(rows, families).unwrap().unwrap())
+        };
+        let a = live(&[true, false], &[0, 1]);
+        let b = live(&[false, true], &[0, 1]);
+        let c = live(&[true, false], &[0]);
+        let is = |x: &Arc<LiveRows>| {
+            let x = Arc::clone(x);
+            move |l: &LiveRows| std::ptr::eq(l, &*x)
+        };
+        let mut cache = LiveCache::with_bounds(usize::MAX, 2);
+        cache.keep(&a);
+        cache.keep(&b);
+        assert!(Arc::ptr_eq(&cache.find(is(&a)).unwrap(), &a));
+        cache.keep(&c);
+        assert_eq!((cache.len(), cache.formed()), (2, 3));
+        assert!(cache.find(is(&b)).is_none());
+        assert!(cache.find(is(&a)).is_some() && cache.find(is(&c)).is_some());
+        assert_eq!(cache.held_bytes(), a.held_bytes() + c.held_bytes());
+        let mut cache = LiveCache::with_bounds(a.held_bytes(), usize::MAX);
+        cache.keep(&a);
+        cache.keep(&b);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.find(is(&b)).is_some());
+        assert_eq!(cache.held_bytes(), b.held_bytes());
+        let mut cache = LiveCache::with_bounds(0, usize::MAX);
+        cache.keep(&a);
+        assert_eq!(cache.len(), 1);
+        assert!(a.held_bytes() > 0);
+    }
+
+    /// Pruning the listed families on several workers forms the serial
+    /// liveness: the same copies, shared lists, read rows and bytes.
+    #[test]
+    fn the_parallel_prune_is_the_serial_one() {
+        let template = plan("null", 1);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .unwrap();
+        for rows in [[true, false], [false, true]] {
+            let serial = template.live_rows(&rows, &[0, 1]).unwrap().unwrap();
+            let parallel = super::with_parallel_prune(1, || {
+                template.live_rows_on(&pool, &rows, &[0, 1])
+            })
+            .unwrap()
+            .unwrap();
+            assert_eq!(serial.listed(), parallel.listed());
+            assert_eq!(serial.families(), parallel.families());
+            fn copies(live: &LiveRows) -> Vec<&crate::loop_v2::plan::Family> {
+                (0..2).filter_map(|f| live.family(f)).collect()
+            }
+            assert_eq!(links_of(&copies(&serial)), links_of(&copies(&parallel)));
+            assert_eq!(serial.links(), parallel.links());
+            assert_eq!(serial.read.factors, parallel.read.factors);
+            assert_eq!(serial.read.currents, parallel.read.currents);
+            assert_eq!(serial.held_bytes(), parallel.held_bytes());
+        }
     }
 
     /// Only schedule B takes a row liveness: schedules M and F dress their

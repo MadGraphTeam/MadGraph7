@@ -1053,9 +1053,134 @@ pub mod v2 {
         lanes: usize,
         pool: rayon::ThreadPool,
         fourier: Option<Arc<SeedFourier>>,
-        /// The latest row liveness formed ([`Self::live_rows`]): calls
-        /// repeating its rows and families reuse it (one is kept).
-        live: std::sync::Mutex<Option<Arc<LiveRows>>>,
+        /// The recently used row livenesses ([`Self::live_rows`],
+        /// [`LiveCache`]): calls repeating one's rows, families and kind
+        /// reuse it.
+        live: std::sync::Mutex<LiveCache>,
+    }
+
+    /// Default heap budget of an executor's cached row livenesses
+    /// ([`LiveCache`]), in MiB.
+    pub const LIVENESS_CACHE_MIB: usize = 512;
+
+    /// The environment variable overriding [`LIVENESS_CACHE_MIB`] (an
+    /// integer >= 0; 0 keeps the latest liveness only).
+    pub const LIVENESS_CACHE_ENVIRONMENT: &str = "PYAMPLICOL_LOOP_LIVENESS_CACHE_MIB";
+
+    /// The environment variable bounding the count of an executor's cached
+    /// row livenesses (the evaluation-time selections a runtime keeps, as
+    /// the Python API's selection cache reads it; 0 or 1: the latest one).
+    pub const SELECTION_CACHE_ENVIRONMENT: &str = "PYAMPLICOL_LOOP_SELECTION_CACHE";
+
+    /// The row livenesses an executor keeps (`V2Executor::live_rows` and
+    /// its structural, parity and induced kinds), most recently used last:
+    /// a call repeating a cached liveness (a Monte Carlo sampling single
+    /// helicities in turn) reuses its pruned families and its tree
+    /// liveness ([`LiveRows::tree_rows`]) instead of forming them again.
+    /// Bounded by heap ([`LiveRows::held_bytes`], [`LIVENESS_CACHE_MIB`] or
+    /// `$PYAMPLICOL_LOOP_LIVENESS_CACHE_MIB`) and, when
+    /// `$PYAMPLICOL_LOOP_SELECTION_CACHE` is set, by count; the least
+    /// recently used go first, and the latest one is always kept (as the one
+    /// slot before the cache).
+    pub struct LiveCache {
+        entries: Vec<(Arc<LiveRows>, usize)>,
+        held: usize,
+        budget: usize,
+        count: usize,
+        /// Livenesses formed (kept) since the executor was built.
+        formed: usize,
+    }
+
+    impl Default for LiveCache {
+        fn default() -> Self {
+            let (budget, count) = liveness_cache_bounds();
+            Self {
+                entries: Vec::new(),
+                held: 0,
+                budget,
+                count,
+                formed: 0,
+            }
+        }
+    }
+
+    impl LiveCache {
+        /// An empty cache keeping at most `budget` heap bytes and `count`
+        /// livenesses (always the latest one).
+        pub fn with_bounds(budget: usize, count: usize) -> Self {
+            Self {
+                entries: Vec::new(),
+                held: 0,
+                budget,
+                count: count.max(1),
+                formed: 0,
+            }
+        }
+
+        /// The cached liveness `matches` accepts, now the most recently used.
+        pub(crate) fn find(
+            &mut self,
+            matches: impl Fn(&LiveRows) -> bool,
+        ) -> Option<Arc<LiveRows>> {
+            let index = self.entries.iter().rposition(|(live, _)| matches(live))?;
+            let entry = self.entries.remove(index);
+            let found = Arc::clone(&entry.0);
+            self.entries.push(entry);
+            Some(found)
+        }
+
+        /// Keep `live` as the most recently used, dropping the least
+        /// recently used beyond the bounds (never `live` itself).
+        pub(crate) fn keep(&mut self, live: &Arc<LiveRows>) {
+            let bytes = live.held_bytes();
+            self.formed += 1;
+            self.entries.push((Arc::clone(live), bytes));
+            self.held += bytes;
+            while self.entries.len() > 1
+                && (self.held > self.budget || self.entries.len() > self.count)
+            {
+                let (_, bytes) = self.entries.remove(0);
+                self.held -= bytes;
+            }
+        }
+
+        /// The livenesses kept.
+        pub fn len(&self) -> usize {
+            self.entries.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.entries.is_empty()
+        }
+
+        /// Their heap ([`LiveRows::held_bytes`]).
+        pub fn held_bytes(&self) -> usize {
+            self.held
+        }
+
+        /// The livenesses formed since the executor was built (a call
+        /// reusing a cached one forms none).
+        pub fn formed(&self) -> usize {
+            self.formed
+        }
+    }
+
+    /// (heap budget in bytes, count bound) of a [`LiveCache`], read from the
+    /// environment once per process.
+    fn liveness_cache_bounds() -> (usize, usize) {
+        static BOUNDS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+        *BOUNDS.get_or_init(|| {
+            let read = |name: &str| {
+                std::env::var(name)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<usize>().ok())
+            };
+            let budget = read(LIVENESS_CACHE_ENVIRONMENT)
+                .unwrap_or(LIVENESS_CACHE_MIB)
+                .saturating_mul(1 << 20);
+            let count = read(SELECTION_CACHE_ENVIRONMENT).map_or(usize::MAX, |n| n.max(1));
+            (budget, count)
+        })
     }
 
     macro_rules! with_lanes {
@@ -1111,7 +1236,7 @@ pub mod v2 {
                 lanes,
                 pool: executor_pool(threads)?,
                 fourier: None,
-                live: std::sync::Mutex::new(None),
+                live: std::sync::Mutex::new(LiveCache::default()),
             })
         }
 
@@ -1264,9 +1389,10 @@ pub mod v2 {
         /// read (`LiveRows`, DESIGN.md §8.5), or None when `rows` drops no
         /// seeded row or the schedule is not B (schedules M and F dress
         /// their own programs whole). [`Self::evaluate_families`] and the
-        /// tree fill (`TreeProgram::live_rows`) take it. The latest one is
-        /// kept and returned again for the same rows and families (and
-        /// dropped before another one is formed).
+        /// tree fill (`TreeProgram::live_rows`) take it. The recently used
+        /// ones are kept ([`LiveCache`]) and returned again for the same
+        /// rows and families; the families are pruned on the executor's pool
+        /// ([`LoopProgramV4::live_rows_on`]).
         pub fn live_rows(
             &self,
             rows: &[bool],
@@ -1299,37 +1425,27 @@ pub mod v2 {
                 return Ok(None);
             }
             let listed = b_families(&self.plan, None);
-            let latest = self.live.lock().ok().and_then(|mut latest| {
-                let hit = latest
-                    .as_ref()
-                    .filter(|live| {
-                        live.rows == scheme.born_rows()
-                            && live.listed() == listed
-                            && live.structural()
-                            && live.parity_fold()
-                            && live.parity_matches(scheme.leg_masks(), scheme.family_legs())
-                    })
-                    .cloned();
-                if hit.is_none() {
-                    *latest = None;
-                }
-                hit
+            let hit = self.cached(|live| {
+                live.rows == scheme.born_rows()
+                    && live.listed() == listed
+                    && live.structural()
+                    && live.parity_fold()
+                    && live.parity_matches(scheme.leg_masks(), scheme.family_legs())
             });
-            if latest.is_some() {
-                return Ok(latest);
+            if hit.is_some() {
+                return Ok(hit);
             }
             let live = self
                 .plan
                 .live_rows_parity_families(
+                    Some(&self.pool),
                     scheme.born_rows(),
                     scheme.leg_masks(),
                     scheme.family_legs(),
                     &listed,
                 )?
                 .map(Arc::new);
-            if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
-                *latest = Some(live.clone());
-            }
+            self.keep_live(&live);
             Ok(live)
         }
 
@@ -1347,31 +1463,20 @@ pub mod v2 {
                 return Ok(None);
             }
             let listed = b_families(&self.plan, None);
-            let latest = self.live.lock().ok().and_then(|mut latest| {
-                let hit = latest
-                    .as_ref()
-                    .filter(|live| {
-                        live.listed() == listed
-                            && live.induced().is_some_and(|cached| {
-                                Arc::ptr_eq(cached, partners) || **cached == **partners
-                            })
+            let hit = self.cached(|live| {
+                live.listed() == listed
+                    && live.induced().is_some_and(|cached| {
+                        Arc::ptr_eq(cached, partners) || **cached == **partners
                     })
-                    .cloned();
-                if hit.is_none() {
-                    *latest = None;
-                }
-                hit
             });
-            if latest.is_some() {
-                return Ok(latest);
+            if hit.is_some() {
+                return Ok(hit);
             }
             let live = self
                 .plan
                 .live_rows_induced(partners, &listed)?
                 .map(Arc::new);
-            if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
-                *latest = Some(live.clone());
-            }
+            self.keep_live(&live);
             Ok(live)
         }
 
@@ -1394,37 +1499,44 @@ pub mod v2 {
             if let Some(kept) = families {
                 listed.retain(|&f| kept[f]);
             }
-            // A hit returns the latest; a miss drops it first, so one call
-            // never holds two (the pruned copies are the bulk of one).
-            let latest = self.live.lock().ok().and_then(|mut latest| {
-                let hit = latest
-                    .as_ref()
-                    .filter(|live| {
-                        live.rows == rows
-                            && live.listed() == listed
-                            && live.structural() == structural
-                            && !live.parity_fold()
-                            && live.induced().is_none()
-                    })
-                    .cloned();
-                if hit.is_none() {
-                    *latest = None;
-                }
-                hit
+            let hit = self.cached(|live| {
+                live.rows == rows
+                    && live.listed() == listed
+                    && live.structural() == structural
+                    && !live.parity_fold()
+                    && live.induced().is_none()
             });
-            if latest.is_some() {
-                return Ok(latest);
+            if hit.is_some() {
+                return Ok(hit);
             }
             let live = if structural {
-                self.plan.live_rows_structural(rows, &listed)?
+                self.plan.live_rows_structural_on(&self.pool, rows, &listed)?
             } else {
-                self.plan.live_rows(rows, &listed)?
+                self.plan.live_rows_on(&self.pool, rows, &listed)?
             }
             .map(Arc::new);
-            if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
-                *latest = Some(live.clone());
-            }
+            self.keep_live(&live);
             Ok(live)
+        }
+
+        /// The cached liveness `matches` accepts ([`LiveCache`]).
+        fn cached(&self, matches: impl Fn(&LiveRows) -> bool) -> Option<Arc<LiveRows>> {
+            self.live.lock().ok().and_then(|mut cache| cache.find(matches))
+        }
+
+        /// Keep a formed liveness in the cache ([`LiveCache`]).
+        fn keep_live(&self, live: &Option<Arc<LiveRows>>) {
+            if let (Some(live), Ok(mut cache)) = (live, self.live.lock()) {
+                cache.keep(live);
+            }
+        }
+
+        /// (livenesses kept, their heap in bytes, livenesses formed)
+        /// ([`LiveCache`]).
+        pub fn liveness_cache(&self) -> (usize, usize, usize) {
+            self.live.lock().map_or((0, 0, 0), |cache| {
+                (cache.len(), cache.held_bytes(), cache.formed())
+            })
         }
 
         /// [`Self::evaluate`] dressing only the families `families` keeps

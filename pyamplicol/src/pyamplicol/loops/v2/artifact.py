@@ -1919,6 +1919,9 @@ class V2VirtualRuntime:
         # observables are quadratic forms on the amplitude vector
         # (``induced_observables``).
         self._induced = "amplitude" in self._native_process.record
+        # The structurally vanishing Born helicity rows (``_structural_zeros``),
+        # read on first use.
+        self._structural: frozenset[tuple[int, ...]] | None = None
         # A loop-induced process's colour-zero record (m-lit Q13: the one
         # exact zero, by colour algebra alone: no colour coefficient of the
         # loop amplitude and no counterterm colour tensor is nonzero at
@@ -2567,6 +2570,7 @@ class V2VirtualRuntime:
             else ()
         )
         kind = "born-anchored-interference" if anchors else "contracted-color"
+        zeros = self._structural_zeros()
         # A generation-time selection (the request's ``selection``) keeps
         # some helicity rows or flows: coverage 'selected', as the tree
         # engine reports it.
@@ -2592,7 +2596,7 @@ class V2VirtualRuntime:
             helicity_coverage=helicity_coverage,
             color_coverage=color_coverage,
             color_kind=kind,
-            structural_zero_helicity_count=0,
+            structural_zero_helicity_count=len(zeros),
             external_particles=tuple(
                 ExternalParticle(
                     index=i,
@@ -2607,7 +2611,9 @@ class V2VirtualRuntime:
                 )
             ),
             helicities=tuple(
-                HelicityConfiguration(f"h{i}", i, tuple(h), True, False, f"h{i}", 1.0)
+                HelicityConfiguration(
+                    f"h{i}", i, tuple(h), True, tuple(h) in zeros, f"h{i}", 1.0
+                )
                 for i, h in enumerate(self._helicity_rows())
             ),
             color_flows=(),
@@ -2626,9 +2632,49 @@ class V2VirtualRuntime:
             reduction=PhysicsReduction(kind, ()),
             model_parameters=(),
             # A mapped process selects its own helicity rows and flows
-            # (``V2ObservablesRuntime.selection_catalogue``).
-            selector_capabilities=("helicity", "color_flow") if anchors else (),
+            # (``V2ObservablesRuntime.selection_catalogue``); NLC, full
+            # colour and loop-induced processes their helicity rows only.
+            selector_capabilities=("helicity", "color_flow")
+            if anchors
+            else ("helicity",),
         )
+
+    def _structural_zeros(self) -> frozenset[tuple[int, ...]]:
+        """The helicity configurations (values on the process's own legs,
+        as ``_helicity_rows``) whose Born amplitude vanishes structurally at
+        every point: no Born term of the tree program reaches their row
+        (``structural_born_rows``, read from the program's Born part without
+        loading it). A Born-interfered virtual of such a configuration is
+        exactly zero. A loop-induced process has no Born, none."""
+
+        with self._lock:
+            if self._structural is not None:
+                return self._structural
+            zeros: frozenset[tuple[int, ...]] = frozenset()
+            reader = getattr(self._native, "structural_born_rows", None)
+            observables = self._native_process.observables
+            if not self._induced and reader is not None and observables is not None:
+                flags = reader(self._native_process.trees.executor_argument()[0])
+                rows = [
+                    tuple(int(h) for _leg, h in sorted(row))
+                    for row in observables.record["rows"]
+                ]
+                if flags is not None and len(flags) == len(rows):
+                    stored = {
+                        tuple(int(h) for h in r) for r in self._physics["helicities"]
+                    }
+                    dead = [
+                        row for row, live in zip(rows, flags, strict=True) if not live
+                    ]
+                    if all(row in stored for row in dead):
+                        member = self._member
+                        if member is not None and member.alias:
+                            dead = [
+                                tuple(row[leg] for leg in member.legs) for row in dead
+                            ]
+                        zeros = frozenset(dead)
+            self._structural = zeros
+            return zeros
 
     def _helicity_rows(self) -> list[tuple[int, ...]]:
         """The stored helicity rows, on a mapped process's legs in its own
@@ -2855,6 +2901,8 @@ class V2VirtualRuntime:
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
         inherited_floor_weight: float | None = None,
+        helicity_by_point: Sequence[str] | None = None,
+        color_flow_by_point: Sequence[str] | None = None,
     ) -> VirtualEvaluation:
         """The virtual of every point in one carrier, or under a rescue
         policy (``stability``, else the load-time default; ``loops.v2.
@@ -2875,12 +2923,30 @@ class V2VirtualRuntime:
         in binary64; ``pyamplicol.kinematics``) improve each carrier's
         points from the caller's exact inputs before anything is evaluated
         in that carrier, in the caller's leg order; each lane diagnostic
-        records it (``VirtualLaneDiagnostic.kinematics``)."""
+        records it (``VirtualLaneDiagnostic.kinematics``).
+        ``helicity_by_point`` selects one helicity per point, the batch in
+        one native call (``V2ObservablesRuntime._evaluate_selected``); a
+        selection of every helicity configuration and no colour flow is the
+        inclusive evaluation (``_selection``)."""
 
         from pyamplicol.kinematics import with_kinematics
         from pyamplicol.runtime.virtual import _inputs, v2_options
 
         from .rescue import default_stack, rescue, rescue_policy
+
+        if color_flow_by_point is not None:
+            raise CompatibilityError(
+                "color_flow_by_point is not served by v2 virtual runtimes; "
+                "select colour flows for the whole batch (color_flows=...)"
+            )
+        if helicity_by_point is not None and len(helicity_by_point) != len(momenta):
+            raise ValueError(
+                "helicity_by_point needs one helicity selector per point: "
+                f"{len(helicity_by_point)} for {len(momenta)} points"
+            )
+        helicities, helicity_by_point = self._selection(
+            helicities, color_flows, helicity_by_point
+        )
 
         kinematics = self._kinematics(
             kinematics_improvement, kinematics_improvement_binary64
@@ -2909,7 +2975,7 @@ class V2VirtualRuntime:
             stability_checks = replace(
                 stability_checks, floor_weight=inherited_floor_weight
             )
-        selected = bool(helicities or color_flows)
+        selected = bool(helicities or color_flows or helicity_by_point)
         if policy is not None:
             requested = self._requested(reduction)
             policy = default_stack(
@@ -2946,6 +3012,7 @@ class V2VirtualRuntime:
                     momenta,
                     helicities=helicities,
                     color_flows=color_flows,
+                    helicity_by_point=helicity_by_point,
                     mu_r2=mu_r2,
                     r2_strategy=r2_strategy,
                     stability=policy,
@@ -3059,6 +3126,40 @@ class V2VirtualRuntime:
                 )
 
             return rescue(policy, len(caller), level, on_failure=on_failure)
+
+    def _selection(
+        self,
+        helicities: Sequence[str] | None,
+        color_flows: Sequence[str] | None,
+        helicity_by_point: Sequence[str] | None,
+    ) -> tuple[Sequence[str] | None, Sequence[str] | None]:
+        """The call's (helicities, helicity_by_point): a per-point selection
+        naming one helicity for every point is that batch-wide selection,
+        and a selection of every helicity configuration with no colour
+        flow is no selection (the inclusive executor, as tree runtimes
+        treat a complete selector set). IDs are compared by the rows they
+        name (``h<k>`` and ``h:<values>`` alike)."""
+
+        if helicity_by_point is not None:
+            if helicities:
+                raise ValueError(
+                    "helicities and helicity_by_point are mutually exclusive"
+                )
+            if len(set(helicity_by_point)) == 1 and helicity_by_point:
+                helicities, helicity_by_point = (helicity_by_point[0],), None
+            elif helicity_by_point:
+                catalogue = self._observable_runtime().selection_catalogue()
+                rows = [
+                    catalogue.resolve([name], None)[0] for name in helicity_by_point
+                ]
+                if len(set(rows)) == 1:
+                    helicities, helicity_by_point = (helicity_by_point[0],), None
+        if helicities and not color_flows:
+            catalogue = self._observable_runtime().selection_catalogue()
+            rows, _ = catalogue.resolve(helicities, None)
+            if rows is not None and rows >= frozenset(catalogue.rows):
+                helicities = None
+        return helicities, helicity_by_point
 
     def _reduction(
         self, requested: str, carrier: str, route: Route
@@ -3871,6 +3972,7 @@ class V2VirtualRuntime:
         reduction: str = "auto",
         unchecked: bool = False,
         poles: str | bool = "all",
+        helicities: Sequence[str] | None = None,
     ) -> None:
         """Build most of what the first evaluation in a carrier
         (``arithmetic`` and ``precision`` as for ``evaluate``) with
@@ -3893,7 +3995,12 @@ class V2VirtualRuntime:
         (an "auto" call may run either). ``poles`` "uv" or "ir" also prepares
         the certified-scaleless companion those selections run. Values are
         unchanged; ``clear`` drops what it built. A backend the native module
-        does not serve in the carrier is ``ReductionUnavailable``."""
+        does not serve in the carrier is ``ReductionUnavailable``.
+        ``helicities`` (IDs, as ``evaluate``'s) also warms that selection's
+        native columns: its executor, reduction engines and row liveness
+        (``V2ObservablesRuntime.prepare_selection``), so a timed loop of
+        selected calls starts warm; a selection of every configuration is
+        the inclusive evaluation, prepared above."""
 
         from .reduction import BACKENDS, native_backends
 
@@ -3924,6 +4031,19 @@ class V2VirtualRuntime:
                     unchecked=bool(unchecked),
                     scaleless=poles in ("uv", "ir"),
                 )
+        if helicities is not None and not isinstance(helicities, str):
+            helicities = list(helicities)
+        elif helicities is not None:
+            helicities = [helicities]
+        selected, _ = self._selection(helicities, None, None)
+        if selected:
+            self._observable_runtime().prepare_selection(
+                selected,
+                arithmetic=arithmetic,
+                precision=precision,
+                backends=backends,
+                unchecked=bool(unchecked),
+            )
 
     def clear(self) -> None:
         """Drop the native executors (and their master caches)."""

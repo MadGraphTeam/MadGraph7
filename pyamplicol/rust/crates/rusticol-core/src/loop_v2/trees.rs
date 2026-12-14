@@ -8861,6 +8861,23 @@ pub(crate) fn without_compaction<R>(f: impl FnOnce() -> R) -> R {
 }
 pub use rows::TreeRows;
 
+/// The structurally live Born rows of a stored tree program (its binary
+/// container or JSON bytes), read from its Born part only, without loading
+/// it ([`TreeProgram::structurally_live_born_rows`]: `None` when every row
+/// may have a Born amplitude): the helicity rows whose Born amplitude
+/// vanishes at every point, binding and source are the others.
+pub fn structurally_live_born_rows_of(bytes: &[u8]) -> RusticolResult<Option<Vec<bool>>> {
+    let born = binary::born_file(bytes)?;
+    Ok(rows::live_born_rows(
+        born.rows,
+        born.components,
+        &born.blocks,
+        born.terms
+            .iter()
+            .map(|term| (term.blocks.as_slice(), term.contributions.is_empty())),
+    ))
+}
+
 #[path = "trees_binary.rs"]
 pub mod binary;
 

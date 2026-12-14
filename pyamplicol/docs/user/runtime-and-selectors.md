@@ -169,13 +169,20 @@ print(lc.evaluate([point], helicities=["h:-1,+1,-1,+1"])[0].real)
   (a helicity entry also tells whether it is a structural zero).
 - A helicity ID lists the helicities of the legs in the loaded order,
   `h:-1,+1,-1,+1`. A flow ID is a color word, `flow:2,4,3,1`.
+- A helicity can also be named by its zero-based position in
+  `physics.helicities` (`helicities=3`) or by its values
+  (`helicities=(-1, 1, -1, 1)`), and a single ID by a bare string
+  (`helicities="h3"`). Lists and sets mix these forms; a list of integers
+  selects by position. Booleans, positions out of range and values of no
+  configuration are refused.
 - Selecting every entry of an axis is the same as selecting none: the sum.
 - Color flows can be selected at LC only. NLC, full and strict accuracies,
   and loop-induced processes, accept helicity selection only.
 
 On the command line, `--helicity ID` and `--color-flow ID` select, and can
-be repeated; `--color-flow` also takes the one-based position of a flow in
-the list of `inspect`:
+be repeated; `--helicity` also takes a zero-based position (`--helicity 3`)
+or the values (`--helicity=-1,1,-1,1`), and `--color-flow` the one-based
+position of a flow in the list of `inspect`:
 
 ```sh
 pyamplicol evaluate artifacts/uu_gg --momenta points.json --color-flow 1
@@ -223,6 +230,11 @@ print([value.real for value in mixed])
 An axis takes either a batch-global or a per-point selector, not both.
 Per-point selection applies to `evaluate`; `evaluate_resolved` and
 `evaluate_orders` take batch-global selectors only.
+
+One-loop runtimes take `helicity_by_point=` (positions, values and IDs as
+above) and evaluate the whole batch in one call: each point gets the value
+of its own helicity, as a call selecting that helicity alone would give it.
+They do not take `color_flow_by_point=`.
 
 ## Split totals by squared coupling order
 

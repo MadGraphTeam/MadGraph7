@@ -36,6 +36,16 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
+def _cli_helicities(identifiers: Sequence[str]) -> list[object] | None:
+    """The ``--helicity`` selectors of a command: an integer is a zero-based
+    position, comma-separated integers one configuration's values, anything
+    else an ID (``api.services.parse_helicity_argument``)."""
+
+    from pyamplicol.api.services import parse_helicity_argument
+
+    return [parse_helicity_argument(text) for text in identifiers] or None
+
+
 class CliServices(Protocol):
     """Command-level service boundary used by CLI handlers."""
 
@@ -676,7 +686,7 @@ class DefaultCliServices:
                     cast("Momenta", momenta),
                     requests,
                     precision=evaluation.precision,
-                    helicities=evaluation.helicity_ids or None,
+                    helicities=_cli_helicities(evaluation.helicity_ids),
                     mu_r2=scales,
                     on_failure=evaluation.on_failure,
                     **v2_options,
@@ -685,7 +695,7 @@ class DefaultCliServices:
                 cast("Momenta", momenta),
                 requests,
                 precision=evaluation.precision,
-                helicities=evaluation.helicity_ids or None,
+                helicities=_cli_helicities(evaluation.helicity_ids),
                 arithmetic=evaluation.arithmetic,
             )
         if evaluation.orders:
@@ -700,7 +710,7 @@ class DefaultCliServices:
                 return runtime.evaluate_orders(
                     cast("Momenta", momenta),
                     precision=evaluation.precision,
-                    helicities=evaluation.helicity_ids or None,
+                    helicities=_cli_helicities(evaluation.helicity_ids),
                     color_flows=evaluation.color_flow_ids or None,
                     mu_r2=scales,
                     on_failure=evaluation.on_failure,
@@ -709,12 +719,12 @@ class DefaultCliServices:
             return runtime.evaluate_orders(
                 cast("Momenta", momenta),
                 precision=evaluation.precision,
-                helicities=evaluation.helicity_ids or None,
+                helicities=_cli_helicities(evaluation.helicity_ids),
                 color_flows=evaluation.color_flow_ids or None,
             )
         options: dict[str, object] = {
             "precision": evaluation.precision,
-            "helicities": evaluation.helicity_ids or None,
+            "helicities": _cli_helicities(evaluation.helicity_ids),
             "color_flows": evaluation.color_flow_ids or None,
         }
         per_point: dict[str, Sequence[object]] = {}

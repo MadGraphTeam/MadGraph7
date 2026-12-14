@@ -647,7 +647,7 @@ target_runtime = 1.0
 | `precision`<br>integer | `16` | Decimal digits of the Python evaluator of a tree-level artifact. Command line: `--precision` (`profile`). |
 | `warmup_runs`<br>integer | `2` | Calls before timing starts. Command line: `--warmup-runs`. |
 | `minimum_samples`<br>integer | `5` | Least number of independent timed blocks. Command line: `--minimum-samples`. |
-| `helicity_ids`<br>list of strings | empty | Helicities to time. With both selections empty, the artifact's optimized workload is timed. Command line: `--helicity` (repeat). |
+| `helicity_ids`<br>list of strings | empty | Helicities to time: IDs, zero-based positions (`"3"`) or values (`"-1,1,-1,1"`). With both selections empty, the artifact's optimized workload is timed; at one loop, the helicity sum. Command line: `--helicity` (repeat). |
 | `color_flow_ids`<br>list of strings | empty | Color flows to time, by identifier or one-based number. Command line: `--color-flow` (repeat). |
 | `runtime`<br>boolean | `false` | One loop: time per point and per stage of each reduction backend. With neither `runtime` nor `stability`, the runtime is timed. Command line: `--runtime`. |
 | `stability`<br>boolean | `false` | One loop: the stable digits of each backend over flat points, against a re-run in `ground_truth`, and the accuracy of the default estimate. Command line: `--stability`. |
@@ -660,6 +660,7 @@ target_runtime = 1.0
 | `samples_output`<br>path | none | One loop: a file for the record of every stability sample (columnar JSON). Command line: `--samples-output`. |
 | `runtime_threads`<br>integer | `1` | One loop: native threads of each timing call; 1 gives the cost on one core. Command line: `--runtime-threads`. |
 | `all_backends`<br>boolean or none | none | One loop: time every backend whatever the budget (`true`) or the default backend only (`false`). Unset: every backend unless the default one alone exceeds the budget. Command line: `--all-backends`, `--no-all-backends`. |
+| `single_helicity`<br>boolean | `false` | One loop: time and measure one helicity configuration, the one with the largest share of the Born (loop-induced: of the virtual) at two probe flat points of the seed; structural zeros are skipped, ties go to the lowest index. Not with `helicity_ids`. Command line: `--single-helicity`. |
 
 A one-loop profile also reads `evaluation.reduction` (profile one backend
 only), `evaluation.lane_rescue`, `evaluation.reduction_unchecked`,

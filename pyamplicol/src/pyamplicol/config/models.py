@@ -1992,9 +1992,14 @@ class BenchmarkConfig:
     all_backends: bool | None = field(
         default=None, metadata=_setting("bool", nullable=True)
     )
+    # A loop profile of one helicity configuration (``--single-helicity``):
+    # the one with the largest share of the Born (loop-induced: of the
+    # virtual) at two probe points, timed and measured alone. Exclusive with
+    # ``helicity_ids``.
+    single_helicity: bool = field(default=False, metadata=_setting("bool"))
 
     def __post_init__(self) -> None:
-        for name in ("runtime", "stability", "checked"):
+        for name in ("runtime", "stability", "checked", "single_helicity"):
             if type(getattr(self, name)) is not bool:
                 raise ConfigurationError(f"benchmark.{name} must be a boolean")
         if (
@@ -2067,6 +2072,12 @@ class BenchmarkConfig:
             "color_flow_ids",
             _tuple_of_strings(self.color_flow_ids, "benchmark.color_flow_ids"),
         )
+        if self.single_helicity and self.helicity_ids:
+            raise ConfigurationError(
+                "benchmark.single_helicity (--single-helicity) picks the helicity "
+                "itself; it cannot be combined with benchmark.helicity_ids "
+                "(--helicity)"
+            )
 
 
 @dataclass(frozen=True, slots=True)

@@ -450,6 +450,30 @@ fn json<T: serde::de::DeserializeOwned>(name: &str, payload: &[u8]) -> RusticolR
     serde_json::from_slice(payload).map_err(|e| invalid(format!("section {name}: {e}")))
 }
 
+/// The Born part of a tree program (a container or its JSON oracle), its
+/// closure terms included, read without the rest of a container's
+/// sections ([`super::structurally_live_born_rows_of`]).
+pub(super) fn born_file(bytes: &[u8]) -> RusticolResult<BornFile> {
+    if !is_container(bytes) {
+        let file: TreeFile =
+            serde_json::from_slice(bytes).map_err(|e| invalid(e.to_string()))?;
+        return Ok(file.born);
+    }
+    let sections = read_container(bytes)?;
+    let born = sections
+        .iter()
+        .find(|section| section.name == "born" && section.encoding == JSON)
+        .ok_or_else(|| invalid("a binary tree program misses a part"))?;
+    let mut file: BornFile = json("born", born.payload)?;
+    if let Some(terms) = sections
+        .iter()
+        .find(|section| section.name == BORN_TERMS && section.encoding == BINARY)
+    {
+        fill_terms(&mut file.terms, terms.payload)?;
+    }
+    Ok(file)
+}
+
 /// The program of a container and its binary parts.
 pub(super) fn tree_file(bytes: &[u8]) -> RusticolResult<(TreeFile, Overrides)> {
     let sections = read_container(bytes)?;

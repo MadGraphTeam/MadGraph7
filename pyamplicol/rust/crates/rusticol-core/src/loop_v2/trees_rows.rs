@@ -164,7 +164,18 @@ impl TreeProgram {
     /// without columns: its Born components are the plan's units, so the
     /// dropped rows' closures only form their counterterm kets, which the
     /// call does not read (lit-dress (H): a helicity selection forms the
-    /// kept rows' trees and counterterm kets only).
+    /// kept rows' trees and counterterm kets only). Formed once per
+    /// liveness and kept on it ([`LiveRows::tree_rows`]): a call repeating a
+    /// cached liveness reuses it.
+    pub fn live_rows_cached(
+        &self,
+        plan: &LoopProgramV4,
+        live: &LiveRows,
+    ) -> Option<std::sync::Arc<TreeRows>> {
+        live.tree_rows(self as *const Self as usize, || self.live_rows(plan, live))
+    }
+
+    /// The tree liveness [`Self::live_rows_cached`] keeps, formed anew.
     pub fn live_rows(&self, plan: &LoopProgramV4, live: &LiveRows) -> Option<TreeRows> {
         if self.columns.is_none() && !plan.amplitude {
             return None;
@@ -203,29 +214,14 @@ impl TreeProgram {
     /// phase-space point, parameter binding, and vector source. Returns `None`
     /// when every row has a Born term or the program has no Born closure.
     pub fn structurally_live_born_rows(&self) -> Option<Vec<bool>> {
-        if self.components == 0 || self.rows == 0 || self.terms.is_empty() {
-            return None;
-        }
-        let mut live = vec![false; self.rows];
-        for term in &self.terms {
-            if term.contributions.is_empty() {
-                continue;
-            }
-            // A constant Born closure term with no blocks is active on every row.
-            if term.blocks.is_empty() {
-                return None;
-            }
-            for (row, flag) in live.iter_mut().enumerate() {
-                if !*flag && term.blocks.iter().all(|&b| self.blocks[b][row].is_some()) {
-                    *flag = true;
-                }
-            }
-        }
-        if live.iter().all(|&k| k) {
-            None
-        } else {
-            Some(live)
-        }
+        live_born_rows(
+            self.rows,
+            self.components,
+            &self.blocks,
+            self.terms
+                .iter()
+                .map(|term| (term.blocks.as_slice(), term.contributions.is_empty())),
+        )
     }
 
     /// Tree-program liveness for structurally zero Born rows (`live` from
@@ -861,5 +857,72 @@ mod tests {
         needed_model[8] = true;
         let flags_model = liveness(&p_model, 12, &mut needed_model);
         assert_eq!(flags_model.steps[0].1, vec![true, true]);
+    }
+
+    /// A Born row is structurally live when a contributing closure term has
+    /// every block on it; a term contributing nothing makes none live, and
+    /// a constant term, or every row live, leaves no structural zero.
+    #[test]
+    fn born_rows_without_a_complete_term_are_structurally_zero() {
+        use super::live_born_rows;
+        let blocks = vec![
+            vec![Some(0), Some(1), Some(2), None],
+            vec![None, Some(0), Some(1), Some(2)],
+        ];
+        let rows = |terms: &[(&[usize], bool)]| {
+            live_born_rows(4, 1, &blocks, terms.iter().copied())
+        };
+        assert_eq!(
+            rows(&[(&[0, 1], false), (&[1], true)]),
+            Some(vec![false, true, true, false])
+        );
+        assert_eq!(
+            rows(&[(&[0, 1], false), (&[1], false)]),
+            Some(vec![false, true, true, true])
+        );
+        assert_eq!(rows(&[(&[0], false), (&[1], false)]), None);
+        assert_eq!(rows(&[(&[0, 1], false), (&[], false)]), None);
+        assert_eq!(rows(&[]), None);
+        assert_eq!(live_born_rows(4, 0, &blocks, [(&[0][..], false)].into_iter()), None);
+    }
+}
+
+/// The structurally live Born rows ([`TreeProgram::structurally_live_born_rows`])
+/// of `rows` Born rows and `components` components from the closure blocks
+/// (per block, per row its state start or none) and each closure term's
+/// (blocks, whether it contributes nothing).
+pub(super) fn live_born_rows<'a>(
+    rows: usize,
+    components: usize,
+    blocks: &[Vec<Option<usize>>],
+    terms: impl Iterator<Item = (&'a [usize], bool)>,
+) -> Option<Vec<bool>> {
+    let mut terms = terms.peekable();
+    if components == 0 || rows == 0 || terms.peek().is_none() {
+        return None;
+    }
+    let mut live = vec![false; rows];
+    for (term_blocks, empty) in terms {
+        if empty {
+            continue;
+        }
+        // A constant Born closure term with no blocks is active on every row.
+        if term_blocks.is_empty() {
+            return None;
+        }
+        for (row, flag) in live.iter_mut().enumerate() {
+            if !*flag
+                && term_blocks
+                    .iter()
+                    .all(|&b| blocks.get(b).is_some_and(|block| block.get(row).copied().flatten().is_some()))
+            {
+                *flag = true;
+            }
+        }
+    }
+    if live.iter().all(|&k| k) {
+        None
+    } else {
+        Some(live)
     }
 }

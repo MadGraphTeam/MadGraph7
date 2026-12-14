@@ -1528,6 +1528,7 @@ def test_selections_are_masks_on_one_template(
     )
     pts, scales = _points(points, 2)
     hel = [h.id for h in runtime.physics.helicities]
+    zeros = {h.id for h in runtime.physics.helicities if h.structural_zero}
     flows = [a.id for a in runtime.physics.born_anchored_color_components]
     backend = runtime._backend._observable_runtime()
     observables = backend._observables
@@ -1632,9 +1633,23 @@ def test_selections_are_masks_on_one_template(
             counts = masked.columns.last_report["counts"]
             work = "dressing work (modelled complex MAC per lane)"
             if len(column.rows or ()) in range(1, len(hel)):
-                assert 0 < counts.get("live-row links", 0)
+                assert counts.get("live-row links", 0) > 0
                 assert counts["row-pruned families"] > 0, selection
-                assert counts[work] == oracle.last_report["counts"][work], selection
+                # Rows whose Born amplitude vanishes at every point (massless
+                # quarks) dress nothing: the work is the restriction of the
+                # structurally live chosen rows.
+                live = [h for h in selection.get("helicities", hel) if h not in zeros]
+                restriction = no.StoredColumns(
+                    observables,
+                    "resolved",
+                    selection=lc.column(
+                        *catalogue.resolve(live, selection.get("color_flows"))
+                    ),
+                )
+                restriction.evaluate(points_, scales_, **settings)
+                assert counts[work] == restriction.last_report["counts"][work], (
+                    selection
+                )
             else:
                 assert "live-row links" not in counts
     assert built["sets"] > 1  # the oracles' own column sets

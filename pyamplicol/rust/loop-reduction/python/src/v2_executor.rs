@@ -306,6 +306,9 @@ struct Trees {
     /// Cached tree liveness for structurally zero Born rows (built once per
     /// program for inclusive schedule-B evaluations without observable columns).
     structural_trees: Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
+    /// The program's structurally live Born rows
+    /// (`TreeProgram::structurally_live_born_rows`), formed on first use.
+    structural_born: Arc<std::sync::OnceLock<Option<Vec<bool>>>>,
     /// Cached runtime parity (`h <-> -h`) certification per external parameter binding.
     parity_cache: Arc<rusticol_core::loop_v2::parity::ParityCache>,
 }
@@ -383,6 +386,14 @@ where
 }
 
 impl Trees {
+    /// The program's structurally live Born rows (None: every row may have
+    /// a Born amplitude), formed once.
+    fn structural_born(&self) -> Option<&[bool]> {
+        self.structural_born
+            .get_or_init(|| self.program.structurally_live_born_rows())
+            .as_deref()
+    }
+
     /// The batch's bound parameters (`TreeProgram::bind`) and the carrier's
     /// tree runtime, built on first use.
     fn bind<'a, T: Exchanged + Real + TreeCarrier>(
@@ -1674,6 +1685,33 @@ impl Kept {
     }
 }
 
+/// Per point whether every Born component vanishes exactly (`born`: per
+/// point its rows' components), when some point's do (None otherwise).
+fn vanishing_born<T: V2Carrier>(born: &[Vec<Complex<T>>]) -> Option<Vec<bool>> {
+    let flags: Vec<bool> = born
+        .iter()
+        .map(|point| point.iter().all(|z| z.re.is_zero() && z.im.is_zero()))
+        .collect();
+    flags.iter().any(|&vanishes| vanishes).then_some(flags)
+}
+
+/// The points `points` of `batch` (its shared inputs cloned).
+fn batch_points<T: Clone>(batch: &V2Batch<T>, points: &[usize]) -> V2Batch<T> {
+    let pick = |values: &[Vec<Complex<T>>]| -> Vec<Vec<Complex<T>>> {
+        points.iter().map(|&p| values[p].clone()).collect()
+    };
+    V2Batch {
+        momenta: points.iter().map(|&p| batch.momenta[p].clone()).collect(),
+        scales: points.iter().map(|&p| batch.scales[p].clone()).collect(),
+        masses: batch.masses.clone(),
+        masses_imaginary: batch.masses_imaginary.clone(),
+        leg_masses: batch.leg_masses.clone(),
+        constants: batch.constants.clone(),
+        block_rows: pick(&batch.block_rows),
+        born: pick(&batch.born),
+    }
+}
+
 /// Evaluate a batch. With native trees it streams in parts of whole lane
 /// chunks (`Bounds`; `Trees::part_points`): each part's tree fill, then its
 /// dressing and reduction, so the batch's tree states, block rows and Born
@@ -1720,6 +1758,22 @@ where
         });
     }
     let trees = trees.ok_or_else(|| error("the executor has no tree program"))?;
+    // A Born-interfered helicity selection keeps its structurally live rows
+    // only (`TreeProgram::structurally_live_born_rows`: every other row's
+    // Born amplitude vanishes at every point), so its liveness dresses
+    // nothing for them; the values are unchanged.
+    let born_interfered = !executor.plan().amplitude && !executor.plan().dressed;
+    let intersected = match (&selection.rows, born_interfered) {
+        (Some(rows), true) => trees.structural_born().and_then(|live| {
+            let kept: Vec<bool> = rows.iter().zip(live).map(|(a, b)| *a && *b).collect();
+            (kept != *rows).then(|| Selection {
+                rows: Some(kept),
+                ..selection.clone()
+            })
+        }),
+        _ => None,
+    };
+    let selection = intersected.as_ref().unwrap_or(selection);
     // The counterterm pole outputs are formed unless finite-only (the
     // split modes read the same per-power outputs).
     let poles = !matches!(
@@ -1747,8 +1801,7 @@ where
                 let plan_seconds = started.elapsed().as_secs_f64();
                 let tree_rows = live
                     .as_deref()
-                    .and_then(|live| trees.program.live_rows(executor.plan(), live))
-                    .map(Arc::new);
+                    .and_then(|live| trees.program.live_rows_cached(executor.plan(), live));
                 let seconds = live.as_ref().map(|_| {
                     let total = started.elapsed().as_secs_f64();
                     (total, total - plan_seconds)
@@ -1991,9 +2044,72 @@ where
         }
         selection.mask_born(&mut sub.born, &zero).map_err(error)?;
         let families = selection.families.as_deref();
+        // A Born-interfered helicity selection whose kept Born components
+        // all vanish exactly at a point (a helicity whose Born amplitude is
+        // zero there) has a vanishing virtual and counterterm interference
+        // there (both read M0^*): such points dress no family (their lanes
+        // are absent, their values exact zeros) and the others are dressed
+        // as a batch of their own (every lane alone: bitwise their values in
+        // the whole batch). An inclusive call never takes this path.
+        let vanishing = match (&selection.rows, born_interfered) {
+            (Some(_), true) => vanishing_born(&sub.born),
+            _ => None,
+        };
         let (part_results, part_report) = py
-            .detach(|| {
-                executor.evaluate_families(&sub, &zero, backend, options, families, live.as_deref())
+            .detach(|| match &vanishing {
+                None => executor.evaluate_families(
+                    &sub,
+                    &zero,
+                    backend,
+                    options,
+                    families,
+                    live.as_deref(),
+                ),
+                Some(flags) => {
+                    let (zeros, kept): (Vec<usize>, Vec<usize>) =
+                        (0..flags.len()).partition(|&point| flags[point]);
+                    let none = vec![false; executor.plan().families.len()];
+                    let (zero_results, mut total) = executor.evaluate_families(
+                        &batch_points(&sub, &zeros),
+                        &zero,
+                        backend,
+                        options,
+                        Some(&none),
+                        None,
+                    )?;
+                    total
+                        .counts
+                        .insert("vanishing Born points", zeros.len() as u64);
+                    let mut kept_results = Vec::new();
+                    if !kept.is_empty() {
+                        let (found, part) = executor.evaluate_families(
+                            &batch_points(&sub, &kept),
+                            &zero,
+                            backend,
+                            options,
+                            families,
+                            live.as_deref(),
+                        )?;
+                        kept_results = found;
+                        let mut merged = Some(total);
+                        merge_report(&mut merged, part);
+                        total = merged.expect("a merged report");
+                    }
+                    let mut zero_results = zero_results.into_iter();
+                    let mut kept_results = kept_results.into_iter();
+                    let ordered = flags
+                        .iter()
+                        .map(|&vanishes| {
+                            if vanishes {
+                                zero_results.next()
+                            } else {
+                                kept_results.next()
+                            }
+                            .expect("a result per point")
+                        })
+                        .collect();
+                    Ok((ordered, total))
+                }
             })
             .map_err(error)?;
         results.extend(part_results);
@@ -2245,6 +2361,18 @@ fn program_bytes<'a>(source: &'a Bound<'_, PyAny>) -> PyResult<std::borrow::Cow<
     Ok(Cow::Owned(out))
 }
 
+/// The structurally live Born rows of a tree program (`program_bytes`: its
+/// JSON, binary container or stored member), read from its Born part
+/// without loading it (`trees::structurally_live_born_rows_of`; None: every
+/// row may have a Born amplitude).
+#[pyfunction]
+fn structural_born_rows(py: Python<'_>, program: Bound<'_, PyAny>) -> PyResult<Option<Vec<bool>>> {
+    let _unlock = pyamplicol::unlock();
+    let bytes = program_bytes(&program)?;
+    py.detach(|| rusticol_core::loop_v2::trees::structurally_live_born_rows_of(&bytes))
+        .map_err(error)
+}
+
 /// Section `section` of a stored binary tree program `(member, zlib
 /// payload)`, inflating no further than it (None: absent): the head a loaded
 /// process's Python view reads (`artifact.StoredMember.section`).
@@ -2368,6 +2496,7 @@ impl V2Executor {
                     program: Arc::new(program),
                     runtime: Arc::new(Mutex::new(None)),
                     structural_trees: Arc::new(std::sync::OnceLock::new()),
+                    structural_born: Arc::new(std::sync::OnceLock::new()),
                     parity_cache: Arc::new(rusticol_core::loop_v2::parity::ParityCache::default()),
                 })
             })
@@ -2457,6 +2586,7 @@ impl V2Executor {
                     Arc::new(Mutex::new(None))
                 },
                 structural_trees: shared.structural_trees.clone(),
+                structural_born: shared.structural_born.clone(),
                 parity_cache: shared.parity_cache.clone(),
             }),
             _ => None,
@@ -2712,6 +2842,61 @@ impl V2Executor {
     #[getter]
     fn has_trees(&self) -> bool {
         self.trees.is_some()
+    }
+
+    /// The tree program's structurally live Born rows (one flag per Born
+    /// row; None: every row may have a Born amplitude, or no tree
+    /// program): the others' Born amplitudes vanish at every point.
+    fn structural_born_rows(&self) -> Option<Vec<bool>> {
+        let _unlock = pyamplicol::unlock();
+        self.trees
+            .as_ref()
+            .and_then(|trees| trees.structural_born().map(<[bool]>::to_vec))
+    }
+
+    /// The executor's row-liveness cache (`V2Executor::live_rows`): (kept,
+    /// their heap in bytes, formed since the executor was built).
+    fn liveness_cache(&self) -> (usize, usize, usize) {
+        let _unlock = pyamplicol::unlock();
+        self.executor.liveness_cache()
+    }
+
+    /// Form and keep a helicity selection's row liveness (`rows`, and the
+    /// dressed `families`; as `evaluate`'s masks) and the tree program's
+    /// part it reads, without evaluating a point: the first selected call
+    /// then finds them in the executor's cache (`V2Executor::live_rows`).
+    /// A Born-interfered selection keeps its structurally live rows only,
+    /// as `evaluate` does. Whether a liveness was formed (None for a
+    /// selection keeping every row and family).
+    #[pyo3(signature = (rows, families=None))]
+    fn warm_selection(
+        &mut self,
+        py: Python<'_>,
+        rows: Vec<bool>,
+        families: Option<Vec<bool>>,
+    ) -> PyResult<bool> {
+        let _unlock = pyamplicol::unlock();
+        let executor = &self.executor;
+        let plan = executor.plan();
+        let mut rows = rows;
+        if let Some(trees) = &self.trees {
+            if !plan.amplitude && !plan.dressed {
+                if let Some(live) = trees.structural_born() {
+                    for (row, live) in rows.iter_mut().zip(live) {
+                        *row &= *live;
+                    }
+                }
+            }
+        }
+        let trees = self.trees.as_ref();
+        py.detach(|| {
+            let live = executor.live_rows(&rows, families.as_deref(), Schedule::B)?;
+            if let (Some(live), Some(trees)) = (live.as_deref(), trees) {
+                trees.program.live_rows_cached(plan, live);
+            }
+            Ok::<_, rusticol_core::RusticolError>(live.is_some())
+        })
+        .map_err(error)
     }
 
     /// Refuse a binding (`parameters`: the exact external values in the tree
@@ -4218,5 +4403,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(admit_v2_artifact_program, module)?)?;
     module.add_class::<V2AdmittedPlan>()?;
     module.add_function(wrap_pyfunction!(stored_tree_program_section, module)?)?;
+    module.add_function(wrap_pyfunction!(structural_born_rows, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_v2_artifact, module)?)
 }

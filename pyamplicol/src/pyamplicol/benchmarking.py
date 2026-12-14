@@ -278,6 +278,14 @@ class BenchmarkBackend:
         *,
         points: Momenta | None = None,
     ) -> BenchmarkResult:
+        if self._config.single_helicity:
+            from pyamplicol.api.errors import ConfigurationError
+
+            raise ConfigurationError(
+                "benchmark.single_helicity (--single-helicity) profiles one-loop "
+                "artifacts; select a tree-level artifact's helicities with "
+                "--helicity"
+            )
         target_path = _benchmark_target_path(target)
         runtime = self._runtime(target)
         if (
@@ -3214,7 +3222,25 @@ def profile_virtual(
         config=config,
     )
     initial = sum(1 for leg in physics.external_particles if leg.state == "incoming")
-    options = {"poles": "none", "on_failure": on_failure}
+    options: dict[str, Any] = {"poles": "none", "on_failure": on_failure}
+    if getattr(bench, "single_helicity", False):
+        # --single-helicity outside ``profile_loop`` (which resolves it once):
+        # the same pick, from the artifact's probe points.
+        from pyamplicol.loop_profile import single_helicity
+
+        if source is None or not isinstance(config, RunConfig):
+            from pyamplicol.api.errors import ConfigurationError
+
+            raise ConfigurationError(
+                "benchmark.single_helicity needs the artifact and a RunConfig "
+                "(its probe points' phase space)"
+            )
+        picked = single_helicity(runtime, source, config)
+        bench = replace(bench, helicity_ids=picked.ids, single_helicity=False)
+        config = replace(config, benchmark=bench)
+    # The profile's helicity selection (``benchmark.helicity_ids``: resolved
+    # IDs, ``loop_profile.profile_loop``), in every call and the warm entry.
+    options.update(_profile_helicities(bench))
     # A measured precision other than binary64 (``loop_profile.
     # MeasuredPrecision.options``): the same calls in its arithmetic, its
     # batch fitted to its cost (``_fitted_calls``) unless ``fit`` is false
@@ -3323,6 +3349,14 @@ def profile_virtual(
         reference_skipped=skipped,
         reference_point_seconds=point_seconds,
     )
+
+
+def _profile_helicities(bench: Any) -> dict[str, Any]:
+    """The ``Runtime.evaluate`` options of a loop profile's helicity
+    selection (``benchmark.helicity_ids``), none for the helicity sum."""
+
+    ids = tuple(getattr(bench, "helicity_ids", ()) or ())
+    return {"helicities": list(ids)} if ids else {}
 
 
 def _fitted_calls(
@@ -3648,6 +3682,8 @@ def _reference_pass(
         "poles": "none",
         "on_failure": "return",
         "reduction_unchecked": True,
+        # The profile's helicity selection, as the binary64 calls'.
+        **_profile_helicities(bench),
         **{
             k: v
             for k, v in reference.items()
@@ -3766,6 +3802,10 @@ def _prepared(
     if not callable(prepare) or backend is None:
         return None
     carrier = {k: options[k] for k in ("arithmetic", "precision") if k in options}
+    # A helicity selection's columns warm too (its executor, engines and row
+    # liveness, ``V2VirtualRuntime.prepare(helicities=)``).
+    if options.get("helicities"):
+        carrier["helicities"] = list(options["helicities"])
     begin = time.perf_counter()
     try:
         prepare(
@@ -3810,11 +3850,14 @@ def _timed_unchecked(reductions: Sequence[Any], options: Mapping[str, Any]) -> b
     return bool(options.get("reduction_unchecked"))
 
 
-def _native_threads(runtime: Any) -> int | None:
-    """The native threads of a loaded v2 runtime's last call (its executor's
-    always-on report, as ``runtime.virtual.collected_stage_seconds`` reads
-    it); None when it is not reported."""
+def _native_threads(runtime: Any, collected: int | None = None) -> int | None:
+    """The native threads of a loaded v2 runtime's last call: ``collected``
+    (the latest report ``runtime.virtual.collected_stage_seconds`` saw, a
+    helicity selection's columns' too), else its executor's always-on
+    report; None when it is not reported."""
 
+    if collected is not None:
+        return collected
     executor = getattr(getattr(runtime, "_backend", runtime), "_executor", None)
     report = getattr(executor, "last_report", None)
     threads = report.get("threads") if isinstance(report, Mapping) else None
@@ -3846,6 +3889,8 @@ def _profile_virtual_calls(
     reductions: list[Any] = []
     warmup = bench.warmup_runs
     cpu_seconds = [0.0]
+    # The native threads of the latest timed call's reports.
+    reported_threads: list[int | None] = [None]
 
     from pyamplicol.profile_plan import WARMUP_CALL_SECONDS
 
@@ -3881,6 +3926,8 @@ def _profile_virtual_calls(
             result = runtime.evaluate(batch, mu_r2=mu_r2, **options)
             wall = time.perf_counter() - begin
             cpu_seconds[0] += time.process_time() - cpu
+        if seconds is not None and seconds.threads is not None:
+            reported_threads[0] = seconds.threads
         for valid, lane in zip(result.valid, result.diagnostics, strict=True):
             rescue = lane_rescue_reason(lane)
             if rescue is not None:
@@ -3936,7 +3983,7 @@ def _profile_virtual_calls(
         lane_rescue_reasons=tuple(
             sorted(rescued_reasons.items(), key=lambda item: (-item[1], item[0]))
         ),
-        threads=_native_threads(runtime),
+        threads=_native_threads(runtime, reported_threads[0]),
         cpu_per_wall=cpu_seconds[0] / sum(walls) if sum(walls) > 0.0 else None,
     )
 

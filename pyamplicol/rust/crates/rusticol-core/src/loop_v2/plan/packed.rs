@@ -321,6 +321,19 @@ impl LinkInterner {
         *links = self.intern(kept);
     }
 
+    /// Share `links` through the interner: replaced by an equal list it
+    /// holds, else added to it (true: added).
+    pub fn adopt(&mut self, links: &mut SharedLinks) -> bool {
+        if let Some(shared) = self.lists.get(&**links) {
+            if !Arc::ptr_eq(shared, links) {
+                *links = Arc::clone(shared);
+            }
+            return false;
+        }
+        self.lists.insert(Arc::clone(links));
+        true
+    }
+
     /// The distinct lists interned.
     pub fn len(&self) -> usize {
         self.lists.len()

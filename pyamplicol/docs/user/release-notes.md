@@ -89,6 +89,27 @@ before, and the values still do not depend on the number of threads.
 - **TIRust.** With one evaluation thread, the TIRust backend keeps its
   tensor store on by default, bounded to 512 MiB; with more threads it stays
   off, as before.
+- **Single helicities.** A one-loop evaluation of one or a few helicity
+  configurations (`helicities=`) dresses and reduces only what those rows
+  reach, keeps the work of recently used selections (up to 512 MiB per
+  process; `PYAMPLICOL_LOOP_LIVENESS_CACHE_MIB` changes the bound), and
+  returns exact zeros without a loop evaluation where the Born of the
+  selected rows vanishes. `physics` flags the configurations whose Born
+  vanishes structurally (`structural_zero`) and lists `"helicity"` among the
+  selectors of full-color, next-to-leading-color and loop-induced processes.
+  A selection of every configuration is the unselected evaluation.
+- **More helicity selectors.** `helicities=` also takes a zero-based
+  position in `physics.helicities` (`3`), a tuple of helicity values
+  (`(-1, 1, -1, 1)`), a single ID as a bare string (`"h3"`), or lists and
+  sets of these; booleans and positions out of range are refused. One-loop
+  runtimes accept `helicity_by_point=` (one selector per point) and
+  evaluate such a batch in one call. `--helicity` on the command line takes
+  IDs, positions and values alike.
+- **Profiling one helicity.** `pyamplicol profile --single-helicity`
+  profiles the runtime and the stability of the helicity configuration with
+  the largest share of the process at two probe points; `--helicity` now
+  selects the profiled configurations of one-loop artifacts too, where it
+  was ignored before.
 - **NinjaRS** is taken at revision `d58aa96f`: vectorized polynomial sweeps,
   and grouped evaluation of consecutive points with the same kinematics.
   Its values, statuses and rescues are bitwise those of the previous
