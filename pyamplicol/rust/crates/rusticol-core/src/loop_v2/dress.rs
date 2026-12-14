@@ -1458,15 +1458,15 @@ impl<T: Carrier> Pool<T> {
     }
 }
 
-/// The reals a worker's object pool keeps between family walks (Wave B
-/// §3.4: bounded retention): 2^27 reals, 1 GiB of binary64.
+/// The reals a worker's object pool keeps between family walks
+/// (bounded retention): 2^27 reals, 1 GiB of binary64.
 pub const RETAINED_POOL_REALS: usize = 1 << 27;
 
 /// The bytes a worker's scratch vector keeps between walks; a larger one
 /// (an exceptional walk) is released after use.
 pub const RETAINED_SCRATCH_BYTES: usize = 8 << 20;
 
-/// The owned scratch of one worker's family walks (Wave B §3.4): its
+/// The owned scratch of one worker's family walks: its
 /// open-object [`Pool`] and the walk's index and accumulator buffers, kept
 /// across the walks of an evaluation instead of allocated per walk.
 /// Borrowed views (`FusedTerm`, `SeededSplitPart`, the evaluator slices)
@@ -1680,7 +1680,7 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
 
 /// The buffer pools of one evaluation (lit-dress lever E): per worker thread
 /// of the executor's pool its [`WorkerScratch`] (open-object [`Pool`] and
-/// walk buffers, Wave B §3.4), and one pool of family accumulator buffers,
+/// walk buffers), and one pool of family accumulator buffers,
 /// kept across the family walks and chunks of the call (their sizes follow
 /// the plan; freed with the call).
 pub struct Workspaces<T> {

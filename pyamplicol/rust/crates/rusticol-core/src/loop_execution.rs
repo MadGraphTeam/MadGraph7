@@ -916,7 +916,7 @@ pub mod v2 {
             .sum()
     }
 
-    /// The dispatch order of a bucket chunk's families (Wave B §3.4): their
+    /// The dispatch order of a bucket chunk's families: their
     /// positions by descending modelled work `costs`, ties in position
     /// order (deterministic).
     fn cost_order(costs: impl Iterator<Item = u64>) -> Vec<usize> {
@@ -942,10 +942,10 @@ pub mod v2 {
     /// when read again, `V2Options::input_budget`).
     pub const INPUTS_DROPPED: &str = "chunk inputs dropped early";
     /// Report count of the object rows a row liveness's compact step
-    /// layouts do not store (Wave B §3.1).
+    /// layouts do not store.
     pub const COMPACT_OBJECT_ROWS: &str = "compact layout dropped object rows";
     /// Report count of the lane vectors (per lane) a row liveness's compact
-    /// factor and current slabs do not store (Wave B §3.2).
+    /// factor and current slabs do not store.
     pub const COMPACT_INPUT_VECTORS: &str = "compact layout dropped input vectors";
 
     /// One point's family numerators: (family, loop orders, rank, per
@@ -1776,7 +1776,7 @@ pub mod v2 {
         report.count("vertex tensors", chunk.reads.vertices.len() as u64);
         let start = Instant::now();
         let inputs = &*inputs;
-        // Cost-balanced dispatch (Wave B §3.4): the chunk's families run
+        // Cost-balanced dispatch: the chunk's families run
         // most expensive first (their modelled work, recounted for a
         // row-pruned copy), one task each, so a long walk starts before the
         // short ones fill the workers; the runs are put back in family
@@ -2033,10 +2033,10 @@ pub mod v2 {
         if !live.contains(&true) {
             return lanes;
         }
-        // The stored columns (a dressed-row family's support, lit-dress
-        // lever D) are those that can be non-zero; an all-zero column has no
-        // lane. A dependent column (lit-fold F1d, `plan::Dependents`) has no
-        // lane: it is formed from its representative's after the reduction.
+        // The stored columns (a dressed-row family's support) are those that
+        // can be non-zero; an all-zero column has no lane. A dependent column
+        // (`plan::Dependents`) has no lane: it is formed from its
+        // representative's after the reduction.
         // Per (loop orders, stored column) entry, in emission order, the
         // lanes its block is non-zero on (one pass over the block).
         let dependents = family_dependents(plan, family);
@@ -3336,7 +3336,7 @@ pub mod v2 {
                 report.count("row-pruned family bytes", live.bytes() as u64);
                 report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
             }
-            // The compact execution layouts (Wave B §3.1–§3.2): object rows
+            // The compact execution layouts: object rows
             // the copies' steps do not store, and the lane vectors per lane
             // the compact chunk inputs do not store.
             if live.compact_object_rows() > 0 {
@@ -6926,7 +6926,7 @@ pub mod v2 {
                 .0
         }
 
-        /// Wave B §2.4 (explicit negative-phase counterterm contribution
+        /// Halving with an explicit negative-phase counterterm contribution
         /// interfering with a bare loop amplitude): the partner's amplitude
         /// carries `i / (16 π²)` once, so `A(h̄) = -η conj(A(h))` per basis
         /// element (not `η conj(A(h))`) for `η = -1` and `η = i`; where row 1
@@ -7023,7 +7023,7 @@ pub mod v2 {
             }
         }
 
-        /// Wave B §2.4 (partner-only non-finite value, acceptance failure
+        /// Halving with a partner-only non-finite value (acceptance failure
         /// and double-double rescue): a reconstructed partner lane the
         /// backend refuses on its own (its acceptance) reaches the ordinary
         /// lane rescue alone, with its own exact coefficients (`phase ·
@@ -7121,7 +7121,7 @@ pub mod v2 {
             }
         }
 
-        /// Wave B §2.4 (direct/check frame disagreement limited to the
+        /// Halving with a direct/check frame disagreement (limited limited to the
         /// omitted partner): a check that disagrees on the reconstructed
         /// partner lanes alone leaves the representative columns' check
         /// equal to their amplitudes and their budget zero; the partner

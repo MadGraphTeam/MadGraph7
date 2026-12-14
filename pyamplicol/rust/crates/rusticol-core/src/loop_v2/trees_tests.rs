@@ -1612,8 +1612,8 @@ fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
     }
 }
 
-/// Wave B §1.5 (signed zeros, subnormals, NaNs; single and multiple
-/// points; one and several workers): with a NaN model value of point 1 the
+/// Signed zeros, subnormals and NaNs (single and multiple points; one
+/// and several workers): with a NaN model value of point 1 the
 /// whole fill replays without the reconstruction (bitwise its fallback's
 /// fill), and a fill chunked per point replays point 1 alone, the other
 /// points keeping the reconstruction of the clean fill; a subnormal model

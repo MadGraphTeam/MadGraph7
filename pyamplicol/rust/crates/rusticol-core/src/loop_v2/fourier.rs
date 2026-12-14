@@ -139,8 +139,8 @@ impl std::fmt::Debug for PreparedCache {
     }
 }
 
-/// The carrier data of a seed Fourier record that no point changes (Wave B
-/// §3.5): the Young factors and the forward transforms of every pair's
+/// The carrier data of a seed Fourier record that no point changes:
+/// the Young factors and the forward transforms of every pair's
 /// fixed kernel (width two: one complex value, independent of the lane
 /// count), formed once per carrier and precision instead of once per lane
 /// chunk. They are the exact values the per-chunk forms gave (the same
@@ -961,7 +961,7 @@ dispatched! {
     ) => fourier_block_mul_body;
 }
 
-/// The reused buffers of one worker's Fourier tasks (Wave B §3.5): the
+/// The reused buffers of one worker's Fourier tasks: the
 /// transform scratch and the value, product and convolution vectors, sized
 /// per task (`group × rows × lanes`).
 struct TaskScratch<T> {
@@ -1107,7 +1107,7 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
     let born_live = live_born_rows::<T, L>(plan, data);
     let mut classes = contract_direct_classes::<T, L>(plan, &fourier.direct, &born_live, data);
     // The Young factors and the transformed pair kernels: prepared once per
-    // carrier and precision and kept by the record (Wave B §3.5).
+    // carrier and precision and kept by the record.
     let prepared = fourier.prepared(zero);
     let (factors, kernels) = (&prepared.factors, &prepared.kernels);
     // Per job its live Born rows some column of its weight column keeps, in
@@ -1342,7 +1342,7 @@ mod tests {
         seeds.values().to_vec()
     }
 
-    /// Wave B §3.5: a record prepares each carrier (type and precision)
+    /// A record prepares each carrier (type and precision)
     /// once and reuses it on later calls, bitwise the seeds a fresh record
     /// forms; precisions never share a preparation (each call's values keep
     /// its precision); at most `PREPARED_CARRIERS` are kept, the least

@@ -75,7 +75,7 @@ impl<T: Carrier> FamilyNumerator<T> {
     }
 
     /// [`Self::zeros_on`] with the accumulator buffers taken from the
-    /// shared `pool` (zeroed; lit-dress lever E). The pool is locked only
+    /// shared `pool` (zeroed). The pool is locked only
     /// to check the buffers out ([`Pool::checkout`]); they are zeroed, or
     /// allocated, after the lock is released.
     pub fn zeros_in<const L: usize>(

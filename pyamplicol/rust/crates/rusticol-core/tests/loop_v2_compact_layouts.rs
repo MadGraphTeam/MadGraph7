@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 
-//! The compact execution layouts of a row liveness (Wave B §3.1–§3.2) on
+//! The compact execution layouts of a row liveness on
 //! stored processes: for each `loop-runtime.pacbin` listed (colon-separated)
 //! in `LOOP_COMPACT_PACBIN`, a set of non-contiguous Born-row selections is
 //! formed with and without the compact layouts, every live family is

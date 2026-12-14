@@ -225,8 +225,8 @@ unsafe fn contract_avx512(
     }
 }
 
-/// The paired contraction of selected lanes sharing `moments` (Wave B's
-/// `DressHalving`): for each `(lane, paired)` of `lanes` (lane `l`'s
+/// The paired contraction of selected lanes sharing `moments`
+/// (`DressHalving`): for each `(lane, paired)` of `lanes` (lane `l`'s
 /// coefficients at `coefficients[l * stride..]`), `R = Σ_α c_α M_α` in the
 /// first `width` slots and, when `paired`, also `C = Σ_α conj(c_α) M_α`,
 /// both from the four real products `p = a x`, `q = b y`, `r = a y`,

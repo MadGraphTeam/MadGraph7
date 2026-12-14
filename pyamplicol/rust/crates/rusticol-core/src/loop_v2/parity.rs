@@ -23,7 +23,7 @@
 //! family's dressing work by 2×, while counterterm trees/closures/interferences
 //! and Born squaring evaluate a single optimal non-root leg `k_tree` and double.
 //!
-//! **Zero-probe exact algebraic certification (`DESIGN.md` §8.3):**
+//! **Zero-probe exact algebraic certification:**
 //! Certification uses NO numerical phase-space probes and NO floating-point
 //! tolerances:
 //! 1. **Structural & scale guards (`parity_eligible_scheme`):** inclusive
@@ -8354,8 +8354,8 @@ mod tests {
     }
 
     #[test]
-    fn round5_oriented_slots_and_inverse_conjugation_reject_false_positives() {
-        // Finding 1: distinct antipodal currents `b=0` and `b=1` (`flip(0)=1`)
+    fn oriented_slots_and_inverse_conjugation_reject_false_positives() {
+        // distinct antipodal currents `b=0` and `b=1` (`flip(0)=1`)
         // in separate terms `+J_0 - J_1` on row 0 vs `0` on row 1 must NOT collapse
         // to the same symbolic variable and cancel.
         let plan_f1_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
@@ -8408,7 +8408,7 @@ mod tests {
             "distinct antipodal currents +J_0 - J_1 must not cancel across terms"
         );
 
-        // Finding 2a: self-paired scalar `J` with `χ = +i, U = I` obeys
+        // self-paired scalar `J` with `χ = +i, U = I` obeys
         // `J = i conj(J) => conj(J) = -i J`. Thus `A = 1 + J` has `conj(A) = 1 - i J`.
         // Pairing with `B = 1 + i J` MUST be rejected, while `B = 1 - i J` MUST pass.
         let plan_f2_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
@@ -8487,7 +8487,7 @@ mod tests {
         assert_ne!(key(1, &blocks_f2), key(1, &other_phase));
         assert_ne!(key(1, &blocks_f2), key(1, &[BlockCert::Zero { dim: 1 }]));
 
-        // Finding 2b: Weyl2 has `U_W^2 = -I`, so `U_W^T = -U_W`:
+        // Weyl2 has `U_W^2 = -I`, so `U_W^T = -U_W`:
         // `(U_W^T J')_0 = -J'_1`, while `(U_W J')_0 = +J'_1`.
         let (p0, s0) = BasisU::Weyl2.inv_map(0).unwrap();
         let (p1, s1) = BasisU::Weyl2.inv_map(1).unwrap();
@@ -8496,8 +8496,8 @@ mod tests {
     }
 
     #[test]
-    fn round5_plane_kernel_decoder_and_non_homogeneous_inputs() {
-        // Finding 4 + Finding 3: decode real SymJIT storage-v4 plane kernels via
+    fn plane_kernel_decoder_and_non_homogeneous_inputs() {
+        // decode real SymJIT storage-v4 plane kernels via
         // `PlaneKernelCode`:
         // 1. `K(L, R) = R * (1 + L)` (non-homogeneous) with `chi_L = -1, chi_R = +1`
         //    must fail exact match when `chi_L` is substituted inside the inputs.
@@ -8628,8 +8628,8 @@ mod tests {
     }
 
     #[test]
-    fn round5_bounds_overflow_cancellation_and_snapshot_guards() {
-        // Finding 5: `CertifiedBoundSnapshot` rejects mixed-scale model rows and
+    fn bounds_overflow_cancellation_and_snapshot_guards() {
+        // `CertifiedBoundSnapshot` rejects mixed-scale model rows and
         // model drift on cache hits.
         let mk_bound = |models: Vec<Vec<f64>>| BoundParameters {
             trees: super::super::trees::TreeBatch {
@@ -8653,7 +8653,7 @@ mod tests {
         assert!(bound_matches_certificate(&b1, &snap));
         assert!(!bound_matches_certificate(&b2, &snap));
 
-        // Finding 6: partial overwrite of a 4-component live slot invalidates
+        // partial overwrite of a 4-component live slot invalidates
         // BOTH the slot and its partner.
         let mut certs = vec![None; 8];
         let mut owners = vec![None; 8];
@@ -8677,18 +8677,18 @@ mod tests {
         assert!(certs[0].is_none() && certs[4].is_none());
         assert!(owners.iter().all(Option::is_none));
 
-        // Finding 9: `SymVar` disjoint namespaces never collide at 4096 or 8192.
+        // `SymVar` disjoint namespaces never collide at 4096 or 8192.
         assert_ne!(SymVar::ext_mom(0, 0).unwrap(), SymVar::ext_mom(8192, 0).unwrap());
         assert_ne!(SymVar::slot(0, 0).unwrap(), SymVar::slot(4096, 0).unwrap());
         assert!(SymVar::ext_mom(1 << 27, 0).is_none());
         assert!(SymVar::slot(1 << 25, 0).is_none());
 
-        // Finding 10: out-of-range component indexing returns `None` without panicking.
+        // out-of-range component indexing returns `None` without panicking.
         assert!(BasisU::Id(1).checked_map(1).is_none());
         assert!(BasisU::Weyl2.inv_map(2).is_none());
         assert!(BasisU::Dirac4.checked_map(4).is_none());
 
-        // Finding 11: `[1]` vs `[2^54, 1, -2^54]` and reordered `[2^54, 1, -2^54]`
+        // `[1]` vs `[2^54, 1, -2^54]` and reordered `[2^54, 1, -2^54]`
         // vs `[2^54, -2^54, 1]` are rejected; identical-order `[2^54, 1, -2^54]` passes.
         let mut pool = ClosurePolyPool::default();
         pool.polys.push(ExactPoly::one());
@@ -8708,7 +8708,7 @@ mod tests {
             Some(Some(GaussUnit::PosOne))
         );
 
-        // Finding 12: `i32::MIN` helicity & weight power do not panic.
+        // `i32::MIN` helicity & weight power do not panic.
         let mut sc = Sqrt2Coeff::zero();
         assert!(sc.add_scaled_sqrt2(&[Rational::from(1), Rational::from(0)], i32::MIN).is_none());
         let min_hel_json = format!(
@@ -8733,7 +8733,7 @@ mod tests {
         let min_plan = LoopProgramV4::load(min_hel_json.as_bytes()).unwrap();
         assert_eq!(min_plan.contents[0].flip_row[0], u32::MAX);
 
-        // Finding 13: repeated powers of 16 on constant 2 hit `MAX_COEFF_BITS` cleanly.
+        // repeated powers of 16 on constant 2 hit `MAX_COEFF_BITS` cleanly.
         let mut x = ExactFrac::from_const([Rational::from(2), Rational::from(0)]).unwrap();
         let mut hit_budget = false;
         for _ in 0..8 {
@@ -8747,7 +8747,7 @@ mod tests {
         }
         assert!(hit_budget, "8 successive 16th powers must hit MAX_COEFF_BITS");
 
-        // Finding 14: zero-power `KernelInput::Parameter` in a monomial is rejected.
+        // zero-power `KernelInput::Parameter` in a monomial is rejected.
         let param_zero_json = br#"{"schema":4,"legs":2,"rows":2,"helicities":[[-1,1],[0]],"columns":1,
             "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
             "kernels":[{"inputs":[["parameter",0,0]],"outputs":[[[0,[[0,0]]]]]}],
@@ -8774,7 +8774,7 @@ mod tests {
     }
 
     #[test]
-    fn round5_plane_sqrt_clobbers_and_multi_edge_cancellation() {
+    fn plane_sqrt_clobbers_and_multi_edge_cancellation() {
         // IEEE-754 `sqrt(2)^2` in a BinaryPlane differs from `2` by `4.44e-16`,
         // so `sqrt(2)^2` does not equal `2` AND `sqrt(2)^2 - 2` trips the
         // in-kernel cancellation guard.
@@ -8872,7 +8872,7 @@ mod tests {
     }
 
     #[test]
-    fn round5_adversarial_regression_tests() {
+    fn adversarial_regression_cases() {
         let x = ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(0).unwrap()));
 
         // R5 #2a: overlapping scalar stack slots `Stack(8)` and `Stack(9)` must be rejected.

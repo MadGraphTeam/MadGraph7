@@ -2636,7 +2636,7 @@ fn contract_lanes<T: Carrier + 'static>(
     rusticol_core::loop_v2::contract::contract_lanes(moments, coefficients, stride, lanes, width)
 }
 
-/// The paired contraction of one lane (Wave B's `DressHalving`): `R = Σ_α
+/// The paired contraction of one lane (`DressHalving`): `R = Σ_α
 /// c_α M_α` and `C = Σ_α conj(c_α) M_α` in the first `width` slots, from the
 /// four real products `p = a x`, `q = b y`, `r = a y`, `s = b x` of each
 /// `c = a + ib`, `M = x + iy`: `R += (p - q) + i (r + s)`, `C += (p + q) + i
@@ -2729,7 +2729,7 @@ fn row_pairs<T: Carrier>(
 /// `C = Σ_α conj(c_α) M_α` from the same four products, and its partner
 /// served `phase · C` (its coefficients being `phase · conj(c)`: the
 /// contraction of its own coefficients, the moments and the master
-/// integrals unchanged; Wave B §2.3).
+/// integrals unchanged).
 fn contract_paired_row<T: Carrier + 'static>(
     moments: &[[Complex<T>; 4]],
     coefficients: &[Complex<T>],
@@ -2970,7 +2970,7 @@ mod contraction_tests {
         );
     }
 
-    /// The absorptive counterexample of Wave B §2.3: `c = (1, i)` and `M =
+    /// The absorptive counterexample: `c = (1, i)` and `M =
     /// (1, i)` with `η = 1`. The partner's coefficients are `conj(c) = (1,
     /// -i)`, so its value is `C = Σ conj(c) M = 2`, not `η conj(R) = conj(1 ·
     /// 1 + i · i) = 0`: the master integrals are never conjugated.
@@ -3059,7 +3059,7 @@ mod contraction_tests {
     }
 }
 
-/// `DressHalving` in TIRust (Wave B §2.3–§2.4): a reconstructed partner
+/// `DressHalving` in TIRust: a reconstructed partner
 /// lane is served from its representative's paired contraction, while its
 /// check frame, acceptance and refusal remain its own.
 #[cfg(test)]
@@ -3205,8 +3205,8 @@ mod partner_tests {
         }
     }
 
-    /// Wave B §2.4 (partner acceptance failure; direct/check frame values
-    /// of the partner its own): on the
+    /// Partner acceptance failure (direct/check frame values of the
+    /// partner its own): on the
     /// rotation-blind row, each lane paired with its conjugate partner (in
     /// two phases, unchecked and in the reversed check frame), the declared
     /// pairs are served by the paired contraction, and every lane's direct
@@ -3268,7 +3268,7 @@ mod partner_tests {
         assert!(!refused.is_empty(), "no partner lane refused");
     }
 
-    /// Wave B §2.4 (partner-only non-finite value): `c = 2^512 (1, i)`
+    /// Partner-only non-finite value: `c = 2^512 (1, i)`
     /// with `M = 2^511 (1, i)` gives the representative `R = 2^1023 -
     /// 2^1023 = 0` while its conjugate partner's `C = 2^1023 + 2^1023`
     /// overflows. The paired row

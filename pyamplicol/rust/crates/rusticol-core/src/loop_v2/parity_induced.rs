@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 
 //! Exact dressed-row partner certification of loop-induced (amplitude-mode)
-//! plans: `DressHalving` (Wave B §2.2–§2.3).
+//! plans: `DressHalving`.
 //!
 //! A dressed-row plan seeds every family with one unit leaf (its real
 //! rational leaf weight included), grows the object rows through the
@@ -1185,7 +1185,7 @@ mod tests {
         Some(out)
     }
 
-    /// Wave B §2.4 (three-leg, two-row and four-leg massive-split cases):
+    /// Three-leg, two-row and four-leg massive-split cases:
     /// the Born flip reverses every leg's helicity digit in mixed radix and
     /// is an involution; the split legs are the even legs without a zero
     /// helicity (a massive vector or a scalar never splits, a massive
@@ -1264,7 +1264,7 @@ mod tests {
         assert!(born_flip(&plan).is_none());
     }
 
-    /// Wave B §2.4 (dressed traces with permuted intermediate rows): the
+    /// Dressed traces with permuted intermediate rows: the
     /// partner map of the open rows is derived from the links, never
     /// assumed to reverse. Relabelling leg 1's open rows (and the trace's)
     /// leaves the trace laws unchanged and gives the partner map of the new
@@ -1376,7 +1376,7 @@ mod tests {
         assert!(laws(&permuted(), &flip, &conflicting).is_none());
     }
 
-    /// Wave B §2.4 (conflicting family, basis and cross-order phases): `η
+    /// Conflicting family, basis and cross-order phases: `η
     /// = ψ ρ` must agree per `(loop order, row)` over families, trace steps
     /// and basis elements, each accumulator read as its plan order. Two
     /// families agreeing (or closing other orders) certify; a family of

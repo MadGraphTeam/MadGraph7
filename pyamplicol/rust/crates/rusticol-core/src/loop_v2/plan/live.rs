@@ -55,8 +55,8 @@ thread_local! {
     static COMPACT_LAYOUTS: Cell<bool> = const { Cell::new(true) };
 }
 
-/// Run `f` with the compact execution layouts of a row liveness (Wave B
-/// §3.1–§3.2: [`RowLayout::Compact`] object rows and [`CompactInputs`]
+/// Run `f` with the compact execution layouts of a row liveness
+/// ([`RowLayout::Compact`] object rows and [`CompactInputs`]
 /// slabs) switched on or off on the calling thread, where the liveness is
 /// formed. A comparison seam for tests and measurements: production keeps
 /// them on, and both settings give bitwise the same numerators.
@@ -779,7 +779,7 @@ impl LoopProgramV4 {
 
 impl LoopProgramV4 {
     /// Store the execution copies of a row liveness in compact layouts
-    /// (Wave B §3.1–§3.2; off under [`with_compact_layouts`]`(false)`):
+    /// (off under [`with_compact_layouts`]`(false)`):
     /// each copy's object rows ([`compact_object_rows`]), then the fused
     /// factors and split currents only copies read ([`CompactInputs`], from
     /// `read`, the union of the dressed links' reads) with the copies'
@@ -901,7 +901,7 @@ fn remap_blocks(
 }
 
 /// Store the object rows of `family`'s steps (a row-pruned execution copy)
-/// densely ([`RowLayout::Compact`], Wave B §3.1): per step the rows some
+/// densely ([`RowLayout::Compact`]): per step the rows some
 /// kept link or split target writes, ascending; the step's link outputs,
 /// split targets and, for a dressed trace step, its [`RowTrace::rows`]
 /// (gathered) are rewritten into the local rows, and every consumer link's
@@ -1859,7 +1859,7 @@ mod tests {
         (out, peak)
     }
 
-    /// The compact execution layouts (Wave B §3.1–§3.2) of a selection on
+    /// The compact execution layouts of a selection on
     /// two observable columns with non-contiguous kept object rows: the
     /// copies store only the rows their links write (not whole Born rows:
     /// `object_rows` is no multiple of the columns), the factor slabs only
@@ -2013,7 +2013,7 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    /// Wave B §3.4: a worker scratch reused across walks (alternating
+    /// A worker scratch reused across walks (alternating
     /// families), after a walk that failed and after one that never ended
     /// (a panic: the scratch left dirty, its row map poisoned and a step
     /// output held) gives bitwise the numerators of a fresh workspace.
@@ -2079,7 +2079,7 @@ mod tests {
         assert!(shared.walks() >= 11);
     }
 
-    /// Wave B §3.4: a failed walk gives every buffer it took back to the
+    /// A failed walk gives every buffer it took back to the
     /// worker's pool (none is counted live after it, and the pool holds
     /// them for reuse), so the next walk's peak is a fresh workspace's; a
     /// walk that never ended (a panic dropping a buffer it took) is no
@@ -2133,7 +2133,7 @@ mod tests {
         assert_eq!(live(&shared), 0);
     }
 
-    /// Wave B §3.4: an executor's numerators (schedule B, cost-ordered
+    /// An executor's numerators (schedule B, cost-ordered
     /// dispatch) are bitwise the same on one and on several workers, and
     /// alternating calls on one executor repeat them.
     #[test]

@@ -191,8 +191,8 @@ pub fn run_family_on<T: Carrier, const L: usize>(
         family.support.clone(),
         &workspaces.numerators,
     );
-    // The walk's owned buffers come from the worker's scratch (Wave B
-    // §3.4), kept across the evaluation's walks; a failed walk gives every
+    // The walk's owned buffers come from the worker's scratch,
+    // kept across the evaluation's walks; a failed walk gives every
     // buffer back, and one that never ends (a panic) leaves the scratch
     // dirty for the next walk to reset.
     let mut guard = workspaces.objects();

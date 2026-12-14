@@ -938,7 +938,7 @@ impl Step {
     }
 }
 
-/// The physical layout of a step's output object rows (Wave B §3.1).
+/// The physical layout of a step's output object rows.
 ///
 /// A loaded plan stores every object row `row × columns + column` of a step
 /// ([`RowLayout::Identity`]). An evaluation's row-pruned execution copy
@@ -1944,8 +1944,8 @@ pub struct ReadRows {
     pub currents: Vec<Vec<bool>>,
 }
 
-/// The compact chunk-input slabs of an evaluation's row liveness (Wave B
-/// §3.2, `plan::LiveRows`): a fused factor or split current that only the
+/// The compact chunk-input slabs of an evaluation's row liveness
+/// (`plan::LiveRows`): a fused factor or split current that only the
 /// liveness's row-pruned execution copies read is built on the rows they
 /// read only ([`ReadRows`]), stored densely in ascending original order, and
 /// the copies' links address it by that local row (`link.block`). An input
