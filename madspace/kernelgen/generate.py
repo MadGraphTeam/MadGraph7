@@ -138,10 +138,14 @@ def _functions(trace, fname, accumulate, lines, vector_target, fma):
     branches. Returns the initializers of the two function tables."""
     scalar, vector = [], []
     vectorize = vector_target is not None and backend_c.vectorizable(trace)
-    # integers only: the compiler vectorizes the scalar code over more lanes than
-    # the vector code has, which holds integers in 64-bit lanes to match the masks
+    # integers only, without loops or gathers: the compiler vectorizes the scalar
+    # code over more lanes than the vector code has, which holds integers in
+    # 64-bit lanes to match the masks
     batched = [t for _, t in trace.inputs + trace.outputs if not t.single]
-    if batched and all(t.dtype not in ir.FLOATS for t in batched):
+    plain = all(
+        n.op != "scan" and not (n.op == "load" and n.args) for n in trace.graph.nodes
+    )
+    if batched and plain and all(t.dtype not in ir.FLOATS for t in batched):
         vectorize = False
     for extra in _variants(trace):
         suffix = f"_e{extra}" if extra else ""
