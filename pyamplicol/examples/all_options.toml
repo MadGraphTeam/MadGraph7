@@ -558,6 +558,12 @@ minimum_samples = 5
 # benchmark.helicity_ids: Optional benchmark helicity selectors. With both
 # selector lists empty, profiling chooses the generated layout's hot workload.
 helicity_ids = []
+# benchmark.single_helicity: Loop artifacts: profile one helicity
+# configuration (`--single-helicity`), for the runtime and the stability
+# statistics alike: the one with the largest share of the Born (loop-induced:
+# of the virtual) at two probe flat points, structural zeros skipped, ties to
+# the lowest index. Exclusive with helicity_ids. Default false.
+single_helicity = false
 # benchmark.color_flow_ids: Optional benchmark LC flow selectors. With both
 # selector lists empty, profiling chooses the generated layout's hot workload.
 color_flow_ids = []

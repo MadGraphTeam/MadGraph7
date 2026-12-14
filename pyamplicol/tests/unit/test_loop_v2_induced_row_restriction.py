@@ -188,7 +188,21 @@ def _selections_run_their_row_restriction(li, name, executor):
     whole = executor.evaluate(
         points, scales, parameters=parameters, precision=Precision.double()
     )
-    whole_counts = _counts(executor)
+    halved = _counts(executor)["dressing work (modelled complex MAC per lane)"]
+    # The selections' bound is the call dressing every row. The unselected
+    # call above dresses one row of each certified helicity pair
+    # (``DressHalving``, the partners reconstructed: on g g > h h two of its
+    # four rows), while a selection dresses its kept rows directly, so two
+    # rows of distinct pairs, or three rows, dress more than it does.
+    executor.dress_every_row = True
+    try:
+        executor.evaluate(
+            points, scales, parameters=parameters, precision=Precision.double()
+        )
+        whole_counts = _counts(executor)
+    finally:
+        executor.dress_every_row = False
+    assert halved <= whole_counts["dressing work (modelled complex MAC per lane)"]
     for label, kept in _selections(rows).items():
         executor.row_mask = tuple(row in kept for row in range(rows))
         try:
