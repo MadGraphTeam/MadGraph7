@@ -54,8 +54,6 @@ def _on_shell_beam_inputs(args):
 # inputs of the gradient checks that differ from make_inputs
 GRAD_INPUTS = {"boost_beam": _on_shell_beam_inputs,
              "boost_beam_inverse": _on_shell_beam_inputs}  # fmt: skip
-# outputs whose gradients the hand-written backward kernels leave out
-MANUAL_NO_GRAD = {"sample_discrete_probs_inverse": {"r"}}
 # inputs at points where the kernel is not differentiable: q that is not
 # positive and q at the knots, where the cubic has kinks
 SINGULAR = {
@@ -216,8 +214,6 @@ def _fd_check(kernel, manual=False, n=1000, h_rel=1e-7):
     rng = np.random.default_rng(7)
     out = backend_numpy.run(trace, args)
     grads_out = {f"{o}_grad": rng.normal(size=v.shape) for o, v in out.items()}
-    for o in MANUAL_NO_GRAD.get(kernel, ()) if manual else ():
-        grads_out[f"{o}_grad"][:] = 0.0
     grads = backend_numpy.run(bw, {**args, **out, **grads_out})
 
     def dloss(a):

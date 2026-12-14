@@ -97,20 +97,23 @@ def sample_discrete_probs_inverse(
     return where(zero_norm, 0.5, random), where(zero_norm, 1.0, prob_out)
 
 
-# as the C++ backward kernel, only the gradient of det: r_grad is not used
+# r = (sum_{i<k} p_i + p_k / 2) / N and det = p_k / N for the index k and the
+# norm N = sum_i p_i, so d r / d p_i = ([i < k] + [i = k] / 2 - r) / N and
+# d det / d p_i = ([i = k] - det) / N
 @sample_discrete_probs_inverse.backward
-def _(index, probs, det_grad):
+def _(index, probs, r_grad, det_grad):
     prob_norm = prob_norm_of(probs)
     zero_norm = prob_norm == 0.0
     prob_norm = safe(prob_norm)
     prob = probs[index] / prob_norm
-    return {
-        "probs": generate(
-            n,
-            lambda i: where(
-                zero_norm,
-                0.0,
-                (where(index == i, 1.0, 0.0) - prob) / prob_norm * det_grad,
-            ),
+    cum_below = fold(n, lambda i, cum: where(i < index, cum + probs[i], cum), 0.0)
+    r = (cum_below + 0.5 * probs[index]) / prob_norm
+
+    def grad(i):
+        r_part = where(i < index, 1.0, where(index == i, 0.5, 0.0)) - r
+        det_part = where(index == i, 1.0, 0.0) - prob
+        return where(
+            zero_norm, 0.0, (r_part * r_grad + det_part * det_grad) / prob_norm
         )
-    }
+
+    return {"probs": generate(n, grad)}

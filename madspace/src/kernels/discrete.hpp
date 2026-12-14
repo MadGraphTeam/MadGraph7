@@ -51,8 +51,11 @@ KERNELSPEC void kernel_sample_discrete_probs(
 
 template <typename T>
 KERNELSPEC void kernel_sample_discrete_probs_reuse(
-    FIn<T, 0> r, FIn<T, 1> probs, IIn<T, 0> preferred,
-    IOut<T, 0> output, IOut<T, 0> replaced
+    FIn<T, 0> r,
+    FIn<T, 1> probs,
+    IIn<T, 0> preferred,
+    IOut<T, 0> output,
+    IOut<T, 0> replaced
 ) {
     FVal<T> norm(0.);
     IVal<T> eligible(0);
@@ -106,14 +109,28 @@ KERNELSPEC void backward_kernel_sample_discrete_probs_inverse(
         prob_norm = prob_norm + probs[i];
     }
     auto zero_norm = prob_norm == 0.;
-    FVal<T> det_grad_out(0.);
-    auto prob = probs.gather(index) / prob_norm;
+    auto prob_index = probs.gather(index);
+    auto prob = prob_index / prob_norm;
+    // r = (sum_{i<k} p_i + p_k / 2) / N and det = p_k / N for the index k and the
+    // norm N = sum_i p_i, so d r / d p_i = ([i < k] + [i = k] / 2 - r) / N and
+    // d det / d p_i = ([i = k] - det) / N
+    FVal<T> cum_below(0.);
     for (std::size_t i = 0; i < probs.size(); ++i) {
-        probs_grad[i] += where(
-            zero_norm,
-            0.,
-            (where(index == i, FVal<T>(1.), 0.) - prob) / prob_norm * det_grad
-        );
+        cum_below =
+            where(index > static_cast<me_int_t>(i), cum_below + probs[i], cum_below);
+    }
+    auto r = (cum_below + 0.5 * prob_index) / prob_norm;
+    for (std::size_t i = 0; i < probs.size(); ++i) {
+        auto r_part =
+            where(
+                index > static_cast<me_int_t>(i),
+                FVal<T>(1.),
+                where(index == i, FVal<T>(0.5), FVal<T>(0.))
+            ) -
+            r;
+        auto det_part = where(index == i, FVal<T>(1.), 0.) - prob;
+        probs_grad[i] +=
+            where(zero_norm, 0., (r_part * r_grad + det_part * det_grad) / prob_norm);
     }
 }
 
