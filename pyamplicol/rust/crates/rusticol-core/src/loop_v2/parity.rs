@@ -222,13 +222,18 @@ pub fn ct_couplings_match_phases(
 /// verified by [`certify_capabilities`]. Checked bit-for-bit on every point of
 /// every runtime batch (including cache hits and mixed-scale batches) so
 /// omitted or malformed `scale_outputs` metadata can never leak an uncertified
-/// model change. The counterterm program's model values are a separate
-/// snapshot ([`CtHalving::Certified`]): they only gate counterterm halving.
+/// model change. Of the tree program's per-point model values it pins those
+/// the Born kernels read ([`model_reads`], the only ones the proofs read):
+/// the others (the scale itself, running counterterm couplings) differ
+/// between points of one binding without touching the certificate, so a
+/// point's verdict never depends on the scales of the points beside it. The
+/// counterterm program's model values are a separate snapshot
+/// ([`CtHalving::Certified`]): they only gate counterterm halving.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CertifiedBoundSnapshot {
     constants: Vec<(u64, u64)>,
     couplings: Vec<(u64, u64)>,
-    model: Vec<u64>,
+    model: PinnedModel,
     masses: BTreeMap<i32, Rational>,
     derived_masses: Vec<(i32, u64)>,
     plan_masses: Vec<Rational>,
@@ -239,23 +244,54 @@ pub struct CertifiedBoundSnapshot {
     photon_scale: Option<u64>,
 }
 
-/// Bit patterns of real values, or None when one is not finite.
-fn encode_real_bits(slice: &[f64]) -> Option<Vec<u64>> {
-    slice
-        .iter()
-        .map(|&v| if v.is_finite() { Some(v.to_bits()) } else { None })
-        .collect()
+/// The model values a proof read as exact constants: per pinned entry its
+/// index and bit pattern, and the row width. Every point's row must have
+/// that width and those bits; the other entries are free.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedModel {
+    width: usize,
+    entries: Vec<(usize, u64)>,
 }
 
-/// Whether every per-point row equals the bit patterns `expected`.
-fn real_rows_match(rows: &[Vec<f64>], expected: &[u64]) -> bool {
-    rows.iter().all(|row| {
-        row.len() == expected.len()
-            && row
-                .iter()
-                .zip(expected)
-                .all(|(&v, &b)| v.to_bits() == b)
-    })
+impl PinnedModel {
+    /// The entries `pinned` of `row` (finite values only).
+    fn of(row: &[f64], pinned: &[usize]) -> Option<Self> {
+        let entries = pinned
+            .iter()
+            .map(|&i| {
+                let v = *row.get(i)?;
+                v.is_finite().then(|| (i, v.to_bits()))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            width: row.len(),
+            entries,
+        })
+    }
+
+    /// Whether every per-point row carries the pinned values.
+    fn matches(&self, rows: &[Vec<f64>]) -> bool {
+        rows.iter().all(|row| {
+            row.len() == self.width && self.entries.iter().all(|&(i, b)| row[i].to_bits() == b)
+        })
+    }
+}
+
+/// The bit patterns of the entries `pinned` shared by every row of `rows`
+/// (None: an entry missing, or differing between two rows).
+fn shared_bits(rows: &[Vec<f64>], pinned: &[usize], out: &mut Vec<u64>) -> Option<()> {
+    let first = rows.first();
+    for &i in pinned {
+        let bits = first?.get(i)?.to_bits();
+        if rows[1..]
+            .iter()
+            .any(|row| row.get(i).map(|v| v.to_bits()) != Some(bits))
+        {
+            return None;
+        }
+        out.push(bits);
+    }
+    Some(())
 }
 
 /// Whether a binding's complex-mass imaginary parts are absent or exactly
@@ -265,7 +301,9 @@ fn masses_imaginary_real(bound: &BoundParameters<f64>) -> bool {
 }
 
 impl CertifiedBoundSnapshot {
-    fn from_bound(bound: &BoundParameters<f64>) -> Option<Self> {
+    /// The snapshot of `bound`, pinning the tree model entries `reads`
+    /// ([`model_reads`] of the Born interactions).
+    fn from_bound(bound: &BoundParameters<f64>, reads: &[usize]) -> Option<Self> {
         if !masses_imaginary_real(bound) || bound.trees.model.is_empty() {
             return None;
         }
@@ -283,7 +321,7 @@ impl CertifiedBoundSnapshot {
         };
         let constants = encode_cplx(&bound.constants)?;
         let couplings = encode_cplx(&bound.trees.couplings)?;
-        let model = encode_real_bits(&bound.trees.model[0])?;
+        let model = PinnedModel::of(&bound.trees.model[0], reads)?;
         let derived_masses = bound
             .trees
             .derived_masses
@@ -354,7 +392,7 @@ impl CertifiedBoundSnapshot {
         {
             return false;
         }
-        if !real_rows_match(&bound.trees.model, &self.model) {
+        if !self.model.matches(&bound.trees.model) {
             return false;
         }
         match self.photon_scale {
@@ -397,11 +435,12 @@ pub enum CtHalving {
     Absent,
     /// Proven: the per-slot coupling phases every point's counterterm
     /// couplings must satisfy and the counterterm program's model values
-    /// (bit patterns; empty without a counterterm tree program) every point
-    /// must take.
+    /// the proof read as constants (its scale-dependent entries are free
+    /// variables of the proof; no entry without a counterterm tree program)
+    /// every point must take.
     Certified {
         phases: Vec<CtSlotPhase>,
-        model: Vec<u64>,
+        model: PinnedModel,
     },
     /// Not proven (a failed or exhausted proof, a non-real interference
     /// metric, scale-reading branch guards): counterterms run on every row.
@@ -416,12 +455,7 @@ impl CtHalving {
         match self {
             CtHalving::Certified { phases, model } => {
                 ct_couplings_match_phases(&bound.trees.counterterm_couplings, phases)
-                    && if model.is_empty() {
-                        bound.trees.counterterm_model.iter().all(Vec::is_empty)
-                    } else {
-                        !bound.trees.counterterm_model.is_empty()
-                            && real_rows_match(&bound.trees.counterterm_model, model)
-                    }
+                    && model.matches(&bound.trees.counterterm_model)
             }
             // Nothing to halve: the counterterm outputs are absent.
             CtHalving::Absent => true,
@@ -532,8 +566,10 @@ impl ParitySelection {
 
 /// The certified parity execution of an inclusive schedule-B call on binary64
 /// bound parameters `bound` of the external values `values` (the one policy of
-/// the native and Python runtimes): the cached verdict of the binding (else
-/// certified now, on the executor's pool, and cached), then the batch's checks
+/// the native and Python runtimes): the cached verdict of the binding
+/// signature ([`ParityCache::signature`]: a point's verdict is the one it
+/// gets alone; else certified now, on the executor's pool, and cached), then
+/// the batch's checks
 /// (every point's shared values against the proofs' snapshot; counterterm
 /// halving where its own proof holds for the batch). None: run the call
 /// without parity halving.
@@ -548,11 +584,14 @@ pub fn select_parity(
     if schedule != crate::loop_execution::v2::Schedule::B {
         return Ok(None);
     }
-    let verdict = match cache.get(values) {
+    let Some(signature) = cache.signature(trees, bound) else {
+        return Ok(None);
+    };
+    let verdict = match cache.get(values, &signature) {
         Some(verdict) => verdict,
         None => {
             let verdict = executor.install(|| certify_verdict(executor, trees, bound, schedule))?;
-            cache.set(values.to_vec(), verdict.clone());
+            cache.set(values.to_vec(), signature, verdict.clone());
             verdict
         }
     };
@@ -607,8 +646,9 @@ pub struct InducedCertified {
 /// The certified `DressHalving` execution of a loop-induced call on binary64
 /// bound parameters `bound` of the external values `values` (the one policy
 /// of the native and Python runtimes): the cached verdict of the binding
-/// (else certified now, on the executor's pool, and cached), then the
-/// batch's check of every point's shared values against the proofs'
+/// signature ([`ParityCache::signature`]: a point's verdict is the one it
+/// gets alone; else certified now, on the executor's pool, and cached), then
+/// the batch's check of every point's shared values against the proofs'
 /// snapshot, and the executor's liveness dressing the representative rows
 /// only ([`LiveRows::induced`](super::plan::LiveRows::induced): the partner
 /// columns are reconstructed exactly before the reduction). None: run the
@@ -625,7 +665,10 @@ pub fn select_induced(
     if schedule != crate::loop_execution::v2::Schedule::B || !executor.plan().amplitude {
         return Ok(None);
     }
-    let verdict = match cache.get(values) {
+    let Some(signature) = cache.signature(trees, bound) else {
+        return Ok(None);
+    };
+    let verdict = match cache.get(values, &signature) {
         Some(verdict) => verdict,
         None => {
             let certified = executor.install(|| certify_induced(executor.plan(), trees, bound))?;
@@ -636,7 +679,7 @@ pub fn select_induced(
                 })),
                 None => ParityVerdict::NotSymmetric,
             };
-            cache.set(values.to_vec(), verdict.clone());
+            cache.set(values.to_vec(), signature, verdict.clone());
             verdict
         }
     };
@@ -692,25 +735,68 @@ fn certify_verdict(
     })))
 }
 
-/// Thread-safe cache of the latest external parameter binding's parity verdict.
+/// The model entries a binding's certificates read as exact constants, per
+/// point: the Born kernels' (tree model rows) and the counterterm kernels'
+/// that do not depend on the scale (counterterm model rows).
+struct PinnedReads {
+    born: Vec<usize>,
+    counterterms: Vec<usize>,
+}
+
+/// Thread-safe cache of the parity verdict of the latest binding signature:
+/// the external parameter values and the bit patterns of the model entries
+/// the certificates pin ([`ParityCache::signature`]). A verdict is a
+/// function of that key only, so every point of a binding gets the verdict
+/// it gets alone, whatever the call order or the other points of its batch.
 #[derive(Default)]
 pub struct ParityCache {
-    state: Mutex<Option<(Vec<Rational>, ParityVerdict)>>,
+    /// The pinned entries of the cache's tree program (formed once).
+    reads: std::sync::OnceLock<Option<PinnedReads>>,
+    state: Mutex<Option<(Vec<Rational>, Vec<u64>, ParityVerdict)>>,
 }
 
 impl ParityCache {
-    pub fn get(&self, values: &[Rational]) -> Option<ParityVerdict> {
+    /// The binding signature of a batch of `trees` bound in `bound`: the
+    /// bit patterns of the pinned model entries, which every point must
+    /// share (they do not depend on the scale). None when two points differ
+    /// in one (the batch then runs without parity halving) or the program
+    /// is not one a certificate reads.
+    pub fn signature(&self, trees: &TreeProgram, bound: &BoundParameters<f64>) -> Option<Vec<u64>> {
+        let reads = self
+            .reads
+            .get_or_init(|| {
+                Some(PinnedReads {
+                    born: model_reads(&trees.interactions)?,
+                    counterterms: counterterm_model_terms(trees)
+                        .map(|(_, pinned)| pinned)
+                        .unwrap_or_default(),
+                })
+            })
+            .as_ref()?;
+        let mut bits = Vec::with_capacity(reads.born.len() + reads.counterterms.len());
+        shared_bits(&bound.trees.model, &reads.born, &mut bits)?;
+        if !reads.counterterms.is_empty() {
+            shared_bits(
+                &bound.trees.counterterm_model,
+                &reads.counterterms,
+                &mut bits,
+            )?;
+        }
+        Some(bits)
+    }
+
+    pub fn get(&self, values: &[Rational], signature: &[u64]) -> Option<ParityVerdict> {
         self.state.lock().ok().and_then(|guard| {
             guard
                 .as_ref()
-                .filter(|(cached, _)| cached.as_slice() == values)
-                .map(|(_, verdict)| verdict.clone())
+                .filter(|(cached, bits, _)| cached.as_slice() == values && bits == signature)
+                .map(|(_, _, verdict)| verdict.clone())
         })
     }
 
-    pub fn set(&self, values: Vec<Rational>, verdict: ParityVerdict) {
+    pub fn set(&self, values: Vec<Rational>, signature: Vec<u64>, verdict: ParityVerdict) {
         if let Ok(mut guard) = self.state.lock() {
-            *guard = Some((values, verdict));
+            *guard = Some((values, signature, verdict));
         }
     }
 }
@@ -921,6 +1007,10 @@ const SYM_TAG_SQRT_PRIME: u32 = 2 << SYM_TAG_SHIFT;
 const SYM_TAG_EXT_MOM: u32 = 3 << SYM_TAG_SHIFT;
 const SYM_TAG_SLOT: u32 = 4 << SYM_TAG_SHIFT;
 const SYM_TAG_KERNEL_ARG: u32 = 5 << SYM_TAG_SHIFT;
+/// A model entry a proof keeps symbolic: a free real variable (its value
+/// depends on the renormalisation scale, so the proof must hold for every
+/// real value).
+const SYM_TAG_MODEL: u32 = 6 << SYM_TAG_SHIFT;
 
 /// Small primes whose square roots are represented canonically in
 /// `Q[i][√2, √3, √5, √7]` (Besicovitch's theorem guarantees unique canonical
@@ -957,6 +1047,14 @@ impl SymVar {
             return None;
         }
         Some(Self(SYM_TAG_SLOT | ((slot_id as u32) << 4) | (comp as u32)))
+    }
+
+    #[inline]
+    fn model(idx: usize) -> Option<Self> {
+        if idx >= (1usize << 29) {
+            return None;
+        }
+        Some(Self(SYM_TAG_MODEL | (idx as u32)))
     }
 
     #[inline]
@@ -3459,7 +3557,7 @@ fn vertex_symbolic_inputs(
     u_right: Option<(BasisU, GaussUnit)>,
     swapped: bool,
     model_indices: &[usize],
-    model_rationals: &[Option<Rational>],
+    model_values: &[Option<ExactFrac>],
 ) -> Option<Vec<ExactFrac>> {
     let base_l = 0usize;
     let base_r = dl;
@@ -3514,8 +3612,7 @@ fn vertex_symbolic_inputs(
         }
     }
     for &m_idx in model_indices {
-        let m = model_rationals.get(m_idx)?.as_ref()?.clone();
-        out.push(ExactFrac::from_const([m, Rational::from(0)])?);
+        out.push(model_values.get(m_idx)?.as_ref()?.clone());
     }
     Some(out)
 }
@@ -3588,52 +3685,81 @@ fn invalidate_slot_range(
     Some(())
 }
 
+/// The kernels of `interactions` some step runs (a group with edges, or a
+/// propagator output): the kernels [`certify_interactions`] proves.
+fn used_kernels(interactions: &Interactions) -> Option<Vec<bool>> {
+    let mut used = vec![false; interactions.saved.len()];
+    for step in &interactions.steps {
+        for &(k, ref edges) in &step.groups {
+            if !edges.is_empty() {
+                *used.get_mut(k)? = true;
+            }
+        }
+        for &(_, prop, _, _, _, _) in &step.outputs {
+            if let Some(k) = prop {
+                *used.get_mut(k)? = true;
+            }
+        }
+    }
+    Some(used)
+}
+
+/// The model entries the used kernels of `interactions` read, ascending:
+/// the only model values a proof of them can depend on.
+fn model_reads(interactions: &Interactions) -> Option<Vec<usize>> {
+    let used = used_kernels(interactions)?;
+    let mut reads = BTreeSet::new();
+    for (k, &on) in used.iter().enumerate() {
+        if on {
+            reads.extend(interactions.models.get(k)?.iter().copied());
+        }
+    }
+    Some(reads.into_iter().collect())
+}
+
 /// Exact algebraic certification of every step and state slot of one
 /// `Interactions` program (`TreeProgram::interactions` or
 /// `CountertermTrees::interactions`), proving BOTH the saved exact evaluator
 /// AND (whenever present) the executed binary64 `BinaryPlane` MIR in lockstep.
+/// A model entry flagged in `free` is a free real variable of the proof
+/// (which then holds for every real value of it); every other entry read
+/// is its exact value in `model`.
 fn certify_interactions(
     interactions: &Interactions,
     layout: StateLayout,
     momentum_slots: &[(usize, u64)],
     initial_certs: Vec<Option<SlotCert>>,
-    model_values: &[f64],
+    model: &[f64],
+    free: &[bool],
     include_poles: bool,
 ) -> Option<Vec<Option<SlotCert>>> {
-    if model_values.len() != layout.model_block {
+    if model.len() != layout.model_block {
         return None;
     }
 
     // Decode all kernels referenced by any step.
-    let mut used_kernels = vec![false; interactions.saved.len()];
-    for step in &interactions.steps {
-        for &(k, ref edges) in &step.groups {
-            if !edges.is_empty() {
-                *used_kernels.get_mut(k)? = true;
-            }
-        }
-        for &(_, prop, _, _, _, _) in &step.outputs {
-            if let Some(k) = prop {
-                *used_kernels.get_mut(k)? = true;
-            }
-        }
-    }
+    let used_kernels = used_kernels(interactions)?;
     // Convert ONLY model slots actually read by used interaction kernels.
-    let mut model_rationals: Vec<Option<Rational>> = vec![None; model_values.len()];
+    let mut model_values: Vec<Option<ExactFrac>> = vec![None; model.len()];
     for (k, &used) in used_kernels.iter().enumerate() {
         if !used {
             continue;
         }
-        for &m_idx in &interactions.models[k] {
-            let v = *model_values.get(m_idx)?;
-            if !v.is_finite() {
-                return None;
+        for &m_idx in interactions.models.get(k)? {
+            if model_values.get(m_idx)?.is_some() {
+                continue;
             }
-            if model_rationals[m_idx].is_none() {
+            model_values[m_idx] = Some(if free.get(m_idx).copied().unwrap_or(false) {
+                ExactFrac::from_poly(ExactPoly::var(SymVar::model(m_idx)?))
+            } else {
+                let v = *model.get(m_idx)?;
+                if !v.is_finite() {
+                    return None;
+                }
                 let r = Rational::try_from(v).ok()?;
                 check_rat(&r)?;
-                model_rationals[m_idx] = Some(r);
-            }
+                ExactFrac::from_const([r, Rational::from(0)])?
+            });
         }
     }
     // Verify that ALL declared momentum slots, ALL momentum slots read by
@@ -3805,7 +3931,7 @@ fn certify_interactions(
                 u_r,
                 swapped,
                 &interactions.models[k],
-                &model_rationals,
+                &model_values,
             )?;
             let out_s = code_s.eval_symbolic(&ins, conjugate)?;
             let out_p = match &decoded_planes {
@@ -3870,7 +3996,7 @@ fn certify_interactions(
                     None,
                     false,
                     &interactions.models[k_a],
-                    &model_rationals,
+                    &model_values,
                 )?;
                 let in_b = vertex_symbolic_inputs(
                     dl,
@@ -3879,7 +4005,7 @@ fn certify_interactions(
                     Some((u_r, chi_r)),
                     false,
                     &interactions.models[k_b],
-                    &model_rationals,
+                    &model_values,
                 )?;
                 if !decoded_saved[k_a].as_ref()?.check_lockstep_covariant(&in_a, &in_b) {
                     return None;
@@ -3935,8 +4061,7 @@ fn certify_interactions(
             )?)));
         }
         for &m_idx in models {
-            let m = model_rationals.get(m_idx)?.as_ref()?.clone();
-            out.push(ExactFrac::from_const([m, Rational::from(0)])?);
+            out.push(model_values.get(m_idx)?.as_ref()?.clone());
         }
         Some(out)
     };
@@ -3950,8 +4075,7 @@ fn certify_interactions(
             out.push(ExactFrac::from_poly(ExactPoly::var(SymVar::kernel_arg(mu)?)));
         }
         for &m_idx in models {
-            let m = model_rationals.get(m_idx)?.as_ref()?.clone();
-            out.push(ExactFrac::from_const([m, Rational::from(0)])?);
+            out.push(model_values.get(m_idx)?.as_ref()?.clone());
         }
         Some(out)
     };
@@ -4529,7 +4653,7 @@ fn certify_interactions(
                                                 None,
                                                 swap_c,
                                                 &interactions.models[k_c],
-                                                &model_rationals,
+                                                &model_values,
                                             )?;
                                             let in_b = vertex_symbolic_inputs(
                                                 dl,
@@ -4538,7 +4662,7 @@ fn certify_interactions(
                                                 Some((u_r, chi_r)),
                                                 swap_c,
                                                 &interactions.models[k_c],
-                                                &model_rationals,
+                                                &model_values,
                                             )?;
                                             if !decoded_saved[k_c]
                                                 .as_ref()?
@@ -7410,7 +7534,9 @@ pub fn certify_capabilities(
     // Capture and validate the exact bit-level snapshot of every proof-relevant
     // non-counterterm bound value across ALL points of the batch (so crafted
     // or omitted `scale_outputs` metadata cannot leak scale variation).
-    let Some(snapshot) = CertifiedBoundSnapshot::from_bound(bound) else {
+    let Some(snapshot) = model_reads(&trees.interactions)
+        .and_then(|reads| CertifiedBoundSnapshot::from_bound(bound, &reads))
+    else {
         return Ok(None);
     };
 
@@ -7477,6 +7603,7 @@ pub fn certify_capabilities(
         &trees.momentum_slots,
         born_source_certs,
         &bound.trees.model[0],
+        &[],
         true,
     ) else {
         return Ok(None);
@@ -7534,10 +7661,17 @@ pub fn certify_capabilities(
             // model values against the proof (`CtHalving::holds_for`), and
             // `bind` keeps refusing a point on another branch.
             let eligible = ct_trees_certs.is_some() && ct.interference.is_real_metric();
-            let model = match bound.trees.counterterm_model.first() {
-                Some(row) => encode_real_bits(row),
-                None => Some(Vec::new()),
-            };
+            // The values the proof read as constants (its scale-dependent
+            // entries are free variables: `counterterm_model_terms`).
+            let model = counterterm_model_terms(trees).and_then(|(_, pinned)| {
+                match bound.trees.counterterm_model.first() {
+                    Some(row) => PinnedModel::of(row, &pinned),
+                    None => pinned.is_empty().then(|| PinnedModel {
+                        width: 0,
+                        entries: Vec::new(),
+                    }),
+                }
+            });
             match (eligible, model) {
                 (true, Some(model)) => certify_counterterm_phases(
                     plan,
@@ -7579,6 +7713,24 @@ pub fn certify_capabilities(
     }))
 }
 
+/// The counterterm program's model entries that depend on the
+/// renormalisation scale (the free real variables of its proof, which then
+/// holds at every scale) and the entries its proof reads as exact constants
+/// (pinned: every point must take the certified values). Empty without a
+/// counterterm tree program; None when the program reads the scale without
+/// the generation's record of what depends on it.
+fn counterterm_model_terms(trees: &TreeProgram) -> Option<(Vec<bool>, Vec<usize>)> {
+    let Some(ct_trees) = &trees.counterterm_trees else {
+        return Some((Vec::new(), Vec::new()));
+    };
+    let free = trees.counterterm_model_scale_dependent()?;
+    let pinned = model_reads(&ct_trees.interactions)?
+        .into_iter()
+        .filter(|&i| !free.get(i).copied().unwrap_or(false))
+        .collect();
+    Some((free, pinned))
+}
+
 /// Stage 1 + 2 of the counterterm tree program (sources and interactions,
 /// for both pole modes when a step output is pole-only): its slot laws, or
 /// None when the program is absent from the batch or a proof fails.
@@ -7593,6 +7745,8 @@ fn certify_counterterm_trees(
         return Some((Vec::new(), None));
     };
     let model = bound.trees.counterterm_model.first()?;
+    let (free, _) = counterterm_model_terms(trees)?;
+    let free = free.as_slice();
     let (ct_source_certs, _) = certify_sources(
         &ct_trees.sources,
         trees.legs,
@@ -7616,6 +7770,7 @@ fn certify_counterterm_trees(
                 &ct_trees.momentum_slots,
                 ct_source_certs,
                 model,
+                free,
                 true,
             )
         },
@@ -7627,6 +7782,7 @@ fn certify_counterterm_trees(
                     &ct_trees.momentum_slots,
                     source,
                     model,
+                    free,
                     false,
                 )
             })
@@ -8593,11 +8749,12 @@ mod tests {
         // real snapshot).
         let zero_imag = vec![Rational::from(0), Rational::from(0)];
         let cms = mk_bound(zero_imag.clone(), vec![vec![real(1.0)]], vec![vec![2.0]]);
-        let snap = CertifiedBoundSnapshot::from_bound(&cms).expect("all-zero CMS widths are real");
+        let snap =
+            CertifiedBoundSnapshot::from_bound(&cms, &[0]).expect("all-zero CMS widths are real");
         assert!(bound_matches_certificate(&cms, &snap));
         let width = vec![Rational::from(0), Rational::new(-1, 3)];
         let complex = mk_bound(width, vec![vec![real(1.0)]], vec![vec![2.0]]);
-        assert!(CertifiedBoundSnapshot::from_bound(&complex).is_none());
+        assert!(CertifiedBoundSnapshot::from_bound(&complex, &[0]).is_none());
         assert!(!bound_matches_certificate(&complex, &snap));
         // The real (non-CMS) binding of the same values is another snapshot.
         let plain = mk_bound(vec![], vec![vec![real(1.0)]], vec![vec![2.0]]);
@@ -8607,7 +8764,10 @@ mod tests {
         // per point; neither touches the shared snapshot.
         let ct = CtHalving::Certified {
             phases: vec![CtSlotPhase::Real],
-            model: vec![2.0_f64.to_bits()],
+            model: PinnedModel {
+                width: 1,
+                entries: vec![(0, 2.0_f64.to_bits())],
+            },
         };
         assert!(ct.holds_for(&cms));
         let imag_coupling = mk_bound(
@@ -8646,12 +8806,42 @@ mod tests {
             masses_imaginary: vec![],
             leg_masses: vec![],
         };
-        assert!(CertifiedBoundSnapshot::from_bound(&mk_bound(vec![vec![1.0], vec![2.0]])).is_none());
+        assert!(
+            CertifiedBoundSnapshot::from_bound(&mk_bound(vec![vec![1.0], vec![2.0]]), &[0])
+                .is_none()
+        );
         let b1 = mk_bound(vec![vec![1.0]]);
         let b2 = mk_bound(vec![vec![2.0]]);
-        let snap = CertifiedBoundSnapshot::from_bound(&b1).unwrap();
+        let snap = CertifiedBoundSnapshot::from_bound(&b1, &[0]).unwrap();
         assert!(bound_matches_certificate(&b1, &snap));
         assert!(!bound_matches_certificate(&b2, &snap));
+        // An entry no kernel reads (the scale, a running counterterm
+        // coupling) is not pinned: points of one binding at other scales
+        // share the snapshot, and a batch mixing them matches it, so a
+        // point's verdict never depends on the scales beside it.
+        let at = |scale: f64| vec![1.0, scale];
+        let alone = mk_bound(vec![at(10.0)]);
+        let snap = CertifiedBoundSnapshot::from_bound(&alone, &[0]).unwrap();
+        let mixed = mk_bound(vec![at(10.0), at(20.0), at(30.0)]);
+        assert_eq!(
+            CertifiedBoundSnapshot::from_bound(&mixed, &[0]).as_ref(),
+            Some(&snap)
+        );
+        assert!(bound_matches_certificate(&mixed, &snap));
+        assert!(bound_matches_certificate(&mk_bound(vec![at(20.0)]), &snap));
+        // A pinned entry varying with the scale refuses the batch; a row of
+        // another width matches no snapshot.
+        assert!(CertifiedBoundSnapshot::from_bound(&mixed, &[0, 1]).is_none());
+        assert!(!bound_matches_certificate(
+            &mk_bound(vec![vec![1.0]]),
+            &snap
+        ));
+        // The binding signature: the pinned entries every row shares.
+        let mut bits = Vec::new();
+        assert!(shared_bits(&mixed.trees.model, &[0], &mut bits).is_some());
+        assert_eq!(bits, vec![1.0_f64.to_bits()]);
+        assert!(shared_bits(&mixed.trees.model, &[1], &mut Vec::new()).is_none());
+        assert!(shared_bits(&mixed.trees.model, &[2], &mut Vec::new()).is_none());
 
         // partial overwrite of a 4-component live slot invalidates
         // BOTH the slot and its partner.

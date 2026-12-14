@@ -2984,6 +2984,34 @@ impl TreeProgram {
         self.scale_model_usage().1
     }
 
+    /// Per counterterm-program model entry, whether it depends on the
+    /// renormalisation scale (the scale's input, or an output of the
+    /// generation's `scale_outputs` record): every entry `false` without a
+    /// scale parameter, None when the program reads the scale without the
+    /// record.
+    pub fn counterterm_model_scale_dependent(&self) -> Option<Vec<bool>> {
+        let sources = &self.parameters.counterterm_model;
+        let Some(scale) = self.parameters.scale else {
+            return Some(vec![false; sources.len()]);
+        };
+        let dependent: BTreeSet<usize> = self
+            .parameters
+            .scale_outputs
+            .as_ref()?
+            .iter()
+            .map(|&(o, _)| o)
+            .collect();
+        Some(
+            sources
+                .iter()
+                .map(|source| match *source {
+                    ModelSource::Input(i) => i == scale,
+                    ModelSource::Output { index, .. } => dependent.contains(&index),
+                })
+                .collect(),
+        )
+    }
+
     /// Detailed breakdown `(born_kernel_reads_scale, ct_kernel_reads_scale, photon_or_mass_reads_scale)`.
     fn scale_model_usage(&self) -> (bool, bool, bool) {
         let Some(scale_idx) = self.parameters.scale else {

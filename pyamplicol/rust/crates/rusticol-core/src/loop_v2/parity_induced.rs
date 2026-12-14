@@ -900,7 +900,7 @@ fn certify_induced_inner(
     if !contents_eligible(plan) {
         return None;
     }
-    let snapshot = CertifiedBoundSnapshot::from_bound(bound)?;
+    let snapshot = CertifiedBoundSnapshot::from_bound(bound, &model_reads(&trees.interactions)?)?;
 
     // Exact external masses, constants and couplings.
     let mut exact_masses = bound.trees.masses.clone();
@@ -944,6 +944,7 @@ fn certify_induced_inner(
         &trees.momentum_slots,
         source_certs,
         model,
+        &[],
         true,
     )?;
     let block_certs = certify_block_rows(trees, &tree_certs)?;
