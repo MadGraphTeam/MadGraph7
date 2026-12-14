@@ -181,8 +181,7 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
             do i = 1, nsplitorders
                write(*,fmt="(a,a,i3,a)",advance="no") ordernames(i), ':'
      $              ,orders(i),'; '
-          
-          
+            enddo
          else
             write(*,fmt="(a)", advance="no")'Sum of all orders: '
          endif

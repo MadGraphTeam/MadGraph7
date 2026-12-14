@@ -42,7 +42,11 @@ class TestSoftColLimits(unittest.TestCase):
                     for name in ("checkres", "xprintout")]
         routines += [fortran_routine(TEMPLATE / "test_soft_col_limits.f", name)
                      for name in ("compute_towards_limit", "compute_in_the_limit",
-                                  "check_limits", "read_input_file")]
+                                  "check_limits", "read_input_file",
+                                  # called by check_limits; a no-op here, as
+                                  # /c_dens_test/ is never set (idens = 0,
+                                  # no density projector)
+                                  "density_vanishing")]
         (cls.work / "limits.f").write_text("\n".join(routines))
         cls.executable = cls.work / "check_limits"
         command = [shutil.which("gfortran"), "-O2", "-std=legacy",
