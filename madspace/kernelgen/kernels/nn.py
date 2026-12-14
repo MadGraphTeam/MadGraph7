@@ -1,8 +1,7 @@
 """Neural-network kernels, ported from the C++ kernels (formerly src/kernels/nn.hpp):
 the spline steps of the normalizing flows and the softmax. The backward kernels of the
-splines are generated, except for rqs_find_bin, whose loop state a generated one would
-keep; softmax and softmax_prior keep only their output for the backward pass, so theirs
-are written here."""
+splines are written here, as the generated ones were slower; softmax and softmax_prior
+keep only their output for the backward pass, so theirs are written here too."""
 
 from ..dsl import (
     WRITTEN,
@@ -393,6 +392,251 @@ def rqs_inverse_with_float32(
 ) -> dict(output=Float[...], det=Float[...], output32=Float32[...]):
     output, det = rqs_inverse_values(input, condition)
     return output, det, to_float32(output)
+
+
+# Hand-written backward kernels of the splines, as the C++ kernels had: the
+# generated ones were 10-40% slower (they keep more of the forward values live
+# and do not share the subexpressions of the adjoints). They recompute the
+# forward values from the stored input and condition.
+
+
+def _softplus_parts(derivative_unorm):
+    """The derivative of a bin edge and the factor of its gradient with respect
+    to the unnormalized one (the sigmoid divided by the softplus scale)."""
+    softplus_scale = LOG_TWO + MIN_DERIVATIVE
+    large = derivative_unorm > 20.0
+    exp_d = exp(derivative_unorm)
+    derivative = (
+        where(large, derivative_unorm, log1p(exp_d)) + MIN_DERIVATIVE
+    ) / softplus_scale
+    grad_factor = where(large, 1.0, exp_d / (1.0 + exp_d)) / softplus_scale
+    return derivative, grad_factor
+
+
+def _clamp_parts(input):
+    low_mask = input < 0.0
+    high_mask = input > 1.0
+    return low_mask | high_mask, where(high_mask, 1.0, where(low_mask, 0.0, input))
+
+
+def _rqs_condition_grad(clamp, grads):
+    return [where(clamp, 0.0, g) for g in grads]
+
+
+def _rqs_forward_backward(input, condition, output_grad, det_grad):
+    width, height, cumwidth, cumheight = condition[:4]
+    derivative, derivative_factor = _softplus_parts(condition[4])
+    derivative_plus_one, derivative_plus_one_factor = _softplus_parts(condition[5])
+    clamp, input01 = _clamp_parts(input)
+
+    delta = height / width
+    input_diff = input01 - cumwidth
+    theta = input_diff / width
+    one_minus_theta = 1.0 - theta
+    theta_theta = theta * theta
+    theta_one_minus_theta = theta * one_minus_theta
+    tmp3 = delta * theta_theta + derivative * theta_one_minus_theta
+    numerator = height * tmp3
+    two_delta = 2.0 * delta
+    tmp5 = derivative + derivative_plus_one - two_delta
+    denominator = delta + tmp5 * theta_one_minus_theta
+    tmp8 = delta * delta
+    tmp11 = derivative * one_minus_theta
+    tmp14 = (
+        derivative_plus_one * theta_theta
+        + two_delta * theta_one_minus_theta
+        + tmp11 * one_minus_theta
+    )
+    inv_denominator = 1.0 / denominator
+    inv_denominator2 = inv_denominator * inv_denominator
+
+    # det = tmp8 * tmp14 / denominator^2
+    grad_derivative_numerator = det_grad * inv_denominator2
+    grad_denominator = (
+        -2.0 * grad_derivative_numerator * tmp8 * tmp14 * inv_denominator
+    )
+    grad_tmp14 = tmp8 * grad_derivative_numerator
+    grad_delta = 2.0 * delta * tmp14 * grad_derivative_numerator
+    grad_tmp11 = one_minus_theta * grad_tmp14
+    grad_one_minus_theta = tmp11 * grad_tmp14 + derivative * grad_tmp11
+    grad_derivative = one_minus_theta * grad_tmp11
+    grad_two_delta = theta_one_minus_theta * grad_tmp14
+    grad_theta_one_minus_theta = two_delta * grad_tmp14
+    grad_derivative_plus_one = theta_theta * grad_tmp14
+    grad_theta_theta = derivative_plus_one * grad_tmp14
+
+    # output = cumheight + numerator / denominator
+    grad_numerator = output_grad * inv_denominator
+    grad_denominator = grad_denominator - numerator * grad_numerator * inv_denominator
+    grad_delta = grad_delta + grad_denominator
+    grad_tmp5 = theta_one_minus_theta * grad_denominator
+    grad_theta_one_minus_theta = grad_theta_one_minus_theta + tmp5 * grad_denominator
+    grad_two_delta = grad_two_delta - grad_tmp5
+    grad_derivative = grad_derivative + grad_tmp5
+    grad_derivative_plus_one = grad_derivative_plus_one + grad_tmp5
+    grad_delta = grad_delta + 2.0 * grad_two_delta
+    grad_height = tmp3 * grad_numerator
+    grad_tmp3 = height * grad_numerator
+    grad_derivative = grad_derivative + theta_one_minus_theta * grad_tmp3
+    grad_theta_one_minus_theta = (
+        grad_theta_one_minus_theta + derivative * grad_tmp3
+    )
+    grad_delta = grad_delta + theta_theta * grad_tmp3
+    grad_theta_theta = grad_theta_theta + delta * grad_tmp3
+    grad_one_minus_theta = grad_one_minus_theta + theta * grad_theta_one_minus_theta
+    grad_theta = (
+        one_minus_theta * grad_theta_one_minus_theta
+        + 2.0 * theta * grad_theta_theta
+        - grad_one_minus_theta
+    )
+    inv_width = 1.0 / width
+    grad_input_diff = grad_theta * inv_width
+    grad_width = -(theta * grad_theta + delta * grad_delta) * inv_width
+    grad_height = grad_height + grad_delta * inv_width
+
+    input_grad = where(clamp, output_grad, grad_input_diff)
+    return input_grad, _rqs_condition_grad(
+        clamp,
+        [
+            grad_width,
+            grad_height,
+            -grad_input_diff,
+            output_grad,
+            derivative_factor * grad_derivative,
+            derivative_plus_one_factor * grad_derivative_plus_one,
+        ],
+    )
+
+
+def _rqs_inverse_backward(input, condition, output_grad, det_grad):
+    height, width, cumheight, cumwidth = condition[:4]
+    derivative, derivative_factor = _softplus_parts(condition[4])
+    derivative_plus_one, derivative_plus_one_factor = _softplus_parts(condition[5])
+    clamp, input01 = _clamp_parts(input)
+
+    delta = height / width
+    two_delta = 2.0 * delta
+    tmp2 = derivative + derivative_plus_one - two_delta
+    input_diff = input01 - cumheight
+    tmp3 = input_diff * tmp2
+    tmp4 = delta - derivative
+    a = tmp3 + height * tmp4
+    b_ = height * derivative - tmp3
+    c = delta * input_diff
+    tmp8 = 4.0 * a
+    tmp11 = sqrt(b_ * b_ + tmp8 * c)
+    tmp12 = b_ + tmp11
+    inv_tmp12 = 1.0 / tmp12
+    theta = 2.0 * c * inv_tmp12
+
+    one_minus_theta = 1.0 - theta
+    theta_one_minus_theta = theta * one_minus_theta
+    denominator = delta + tmp2 * theta_one_minus_theta
+    tmp15 = delta * delta
+    tmp16 = derivative_plus_one * theta
+    tmp20 = derivative * one_minus_theta
+    tmp22 = tmp16 * theta + two_delta * theta_one_minus_theta + tmp20 * one_minus_theta
+    derivative_numerator = tmp15 * tmp22
+    inv_derivative_numerator = 1.0 / derivative_numerator
+
+    # det = denominator^2 / derivative_numerator
+    grad_tmp23 = det_grad * inv_derivative_numerator
+    grad_derivative_numerator = (
+        -grad_tmp23 * denominator * denominator * inv_derivative_numerator
+    )
+    grad_denominator = 2.0 * grad_tmp23 * denominator
+    grad_tmp22 = tmp15 * grad_derivative_numerator
+    grad_tmp20 = one_minus_theta * grad_tmp22
+    grad_one_minus_theta = tmp20 * grad_tmp22 + derivative * grad_tmp20
+    grad_derivative = one_minus_theta * grad_tmp20
+    grad_two_delta = theta_one_minus_theta * grad_tmp22
+    grad_theta_one_minus_theta = two_delta * grad_tmp22
+    grad_tmp16 = theta * grad_tmp22
+    grad_theta = tmp16 * grad_tmp22 + derivative_plus_one * grad_tmp16
+    grad_derivative_plus_one = theta * grad_tmp16
+    grad_delta = 2.0 * delta * tmp22 * grad_derivative_numerator + grad_denominator
+    grad_tmp2 = theta_one_minus_theta * grad_denominator
+    grad_theta_one_minus_theta = grad_theta_one_minus_theta + tmp2 * grad_denominator
+    grad_one_minus_theta = grad_one_minus_theta + theta * grad_theta_one_minus_theta
+    grad_theta = (
+        grad_theta
+        + one_minus_theta * grad_theta_one_minus_theta
+        - grad_one_minus_theta
+        + width * output_grad
+    )
+
+    # output = cumwidth + theta * width, theta = 2 c / (b + sqrt(b^2 + 4 a c))
+    grad_width = theta * output_grad
+    grad_tmp10 = grad_theta * inv_tmp12
+    grad_tmp12 = -theta * grad_tmp10
+    grad_discriminant = 0.5 * grad_tmp12 / tmp11
+    grad_c = 2.0 * grad_tmp10 + tmp8 * grad_discriminant
+    grad_a = 4.0 * c * grad_discriminant
+    grad_b = grad_tmp12 + 2.0 * b_ * grad_discriminant
+    grad_delta = grad_delta + input_diff * grad_c
+    grad_input_diff = delta * grad_c
+    grad_tmp3 = grad_a - grad_b
+    grad_height = derivative * grad_b + tmp4 * grad_a
+    grad_tmp4 = height * grad_a
+    grad_delta = grad_delta + grad_tmp4
+    grad_derivative = grad_derivative + height * grad_b - grad_tmp4
+    grad_input_diff = grad_input_diff + tmp2 * grad_tmp3
+    grad_tmp2 = grad_tmp2 + input_diff * grad_tmp3
+    grad_delta = grad_delta - 2.0 * grad_tmp2 + 2.0 * grad_two_delta
+    grad_derivative = grad_derivative + grad_tmp2
+    grad_derivative_plus_one = grad_derivative_plus_one + grad_tmp2
+    inv_width = 1.0 / width
+    grad_height = grad_height + grad_delta * inv_width
+    grad_width = grad_width - delta * grad_delta * inv_width
+
+    input_grad = where(clamp, output_grad, grad_input_diff)
+    return input_grad, _rqs_condition_grad(
+        clamp,
+        [
+            grad_height,
+            grad_width,
+            -grad_input_diff,
+            output_grad,
+            derivative_factor * grad_derivative,
+            derivative_plus_one_factor * grad_derivative_plus_one,
+        ],
+    )
+
+
+@rqs_forward.backward
+def rqs_forward_backward(input, condition, output_grad, det_grad):
+    input_grad, condition_grad = _rqs_forward_backward(
+        input, condition, output_grad, det_grad
+    )
+    return dict(input=input_grad, condition=condition_grad)
+
+
+@rqs_inverse.backward
+def rqs_inverse_backward(input, condition, output_grad, det_grad):
+    input_grad, condition_grad = _rqs_inverse_backward(
+        input, condition, output_grad, det_grad
+    )
+    return dict(input=input_grad, condition=condition_grad)
+
+
+@rqs_forward_with_float32.backward
+def rqs_forward_with_float32_backward(
+    input, condition, output_grad, det_grad, output32_grad
+):
+    input_grad, condition_grad = _rqs_forward_backward(
+        input, condition, output_grad + to_float64(output32_grad), det_grad
+    )
+    return dict(input=input_grad, condition=condition_grad)
+
+
+@rqs_inverse_with_float32.backward
+def rqs_inverse_with_float32_backward(
+    input, condition, output_grad, det_grad, output32_grad
+):
+    input_grad, condition_grad = _rqs_inverse_backward(
+        input, condition, output_grad + to_float64(output32_grad), det_grad
+    )
+    return dict(input=input_grad, condition=condition_grad)
 
 
 def _softmax_backward(output, output_grad):
