@@ -674,11 +674,69 @@ class _Emitter:
             a = self.arg_index[name]
             if self.arg_types[name].single:
                 return f"atomicAdd(&{addr}, {value});"
+            # threads of other entries of the extra dimensions (grid y) add to
+            # an entry broadcast along them (extra stride 0) too
+            bcast = [f"a{a}_b == 0"]
+            if self.arg_types[name].ellipsis:
+                bcast += [f"a{a}_e{j} == 0" for j in range(self.extra_dims)]
             return (
-                f"if (a{a}_b == 0) atomicAdd(&{addr}, {value}); "
+                f"if ({' || '.join(bcast)}) atomicAdd(&{addr}, {value}); "
                 f"else {addr} += {value};"
             )
         return f"{addr} {'+=' if add else '='} {value};"
+
+    def _index(self, node, spec):
+        """The index of a load or store: ints, and ("node", id) for the nodes of
+        run-time indices."""
+        return tuple(
+            ("node", id(self.root(node.args[i[1]]))) if isinstance(i, tuple) else i
+            for i in spec
+        )
+
+    def same_entry(self, graph, load, store):
+        """Whether a load reads the entry that a later store of the same graph
+        writes, with no store between them that may change it."""
+        name, spec, _ = store.attr
+        if load.op != "load" or load.graph is not graph or load.attr[0] != name:
+            return False
+        index = self._index(store, spec)
+        if self._index(load, load.attr[1]) != index:
+            return False
+        for e in graph.effects:
+            if e is store or not (load.id < e.id < store.id):
+                continue
+            if e.op == "scan" and name in ir.stored_names(e.attr.graph):
+                return False
+            if e.op == "store" and e.attr[0] == name:
+                other = self._index(e, e.attr[1])
+                # another entry: an integer index that differs
+                if not any(
+                    isinstance(a, int) and isinstance(b, int) and a != b
+                    for a, b in zip(index, other)
+                ):
+                    return False
+        return True
+
+    def store_back_stmt(self, graph, store):
+        """Stores of an entry's own value (generate(n, f) with f returning the
+        entries it does not change, as boost_beam): "" for none, and a store
+        under the condition for where(c, x, entry). None for other stores. The
+        compiler then drops the loads and selects that are no longer used, so
+        that the kernel reads and writes only the entries that change."""
+        name, spec, _ = store.attr
+        value = store.args[0]
+        if self.same_entry(graph, value, store):
+            return ""
+        if value.op != "where" or value.dtype == "b":
+            return None
+        cond, x, y = value.args
+        if self.same_entry(graph, y, store):
+            cond, new = self.name(cond), x
+        elif self.same_entry(graph, x, store):
+            cond, new = f"!{self.name(cond)}", y
+        else:
+            return None
+        return f"if ({cond}) {self.store_stmt(name, spec, new, False, store)}"
 
     # ------------------------------------------------------------ expressions
 
@@ -696,6 +754,12 @@ class _Emitter:
             return f"static_cast<{scalar_type(n.dtype)}>({a[0]})"
         if op == "table":
             return f"{self.tables[(n.attr, n.dtype)]}[{a[0]}]"
+        if op == "div" and t.cuda and n.dtype == "f" and self.accumulate:
+            # see kg_div in kernelgen_types.cuh: a zero numerator otherwise takes
+            # the slow path of the division. Only in backward kernels, where
+            # masked cotangents make zeros frequent: elsewhere the extra
+            # selects cost more (Rambo 5% slower)
+            return f"kg_div({a[0]}, {a[1]})"
         if op in _SCALAR_INFIX:
             return f"{a[0]} {_SCALAR_INFIX[op]} {a[1]}"
         if op == "not":
@@ -781,6 +845,12 @@ class _Emitter:
                 continue
             elif n.op == "store":
                 name, spec, mode = n.attr
+                if t.cuda and mode == "set":
+                    stmt = self.store_back_stmt(graph, n)
+                    if stmt is not None:
+                        if stmt:
+                            out.append(stmt)
+                        continue
                 out.append(self.store_stmt(name, spec, n.args[0], mode == "add", n))
                 continue
             elif n.op == "search":
@@ -906,7 +976,8 @@ class _Emitter:
                     f"__device__ const {scalar_type(dtype)} {tname}[] = {{{lit}}};"
                 )
             lines.append(
-                f"__global__ void {fname}(const KgArgs args, std::size_t begin, std::size_t end) {{"
+                f"__global__ void {fname}(const KgArgsN<{len(self.args)}> args, "
+                "std::size_t begin, std::size_t end) {"
             )
         else:
             lines.append(
@@ -915,14 +986,22 @@ class _Emitter:
         src = self.src
         used = self.used_args(trace.graph)
         used |= {o for o, _ in trace.out_nodes}
-        for name, atype, _ in self.args:
+        for name, atype, is_output in self.args:
             if name not in used:
                 continue
             i = self.arg_index[name]
             ctype = scalar_type(atype.dtype)
-            lines.append(
-                f"{ind}{ctype}* a{i} = static_cast<{ctype}*>({src}[{i}].data);"
-            )
+            if t.cuda and not is_output:
+                # inputs are only read and never alias an output: the compiler
+                # may then use the read-only cache and move loads across stores
+                lines.append(
+                    f"{ind}const {ctype}* __restrict__ a{i} = "
+                    f"static_cast<const {ctype}*>({src}[{i}].data);"
+                )
+            else:
+                lines.append(
+                    f"{ind}{ctype}* a{i} = static_cast<{ctype}*>({src}[{i}].data);"
+                )
             if not atype.single:
                 field = "vstep" if t.vector else "bstride"
                 lines.append(
@@ -982,9 +1061,32 @@ class _Emitter:
                 f"{ind}std::size_t b = begin + blockIdx.x * blockDim.x + threadIdx.x;"
             )
             lines.append(f"{ind}if (b >= end) return;")
-            lines += extra_open
+            if not self.extra_dims:
+                lines += _flatten(body, ind)
+                lines.append("}")
+                return "\n".join(lines)
+            # the extra dimensions run over the y index of the grid (see
+            # kg_launch_kernel), as the hand-written kernels spread them over
+            # threads: a loop inside the thread leaves too few threads
+            n = " * ".join(f"n_e{j}" for j in range(self.extra_dims))
+            lines.append(f"{ind}const unsigned kg_ne = static_cast<unsigned>({n});")
+            lines.append(
+                f"{ind}for (unsigned kg_e = blockIdx.y; kg_e < kg_ne; "
+                "kg_e += gridDim.y) {"
+            )
+            inner = ind * 2
+            lines.append(f"{inner}unsigned kg_r = kg_e;")
+            for j in reversed(range(self.extra_dims)):
+                if j:
+                    lines.append(
+                        f"{inner}const std::size_t e{j} = "
+                        f"kg_r % static_cast<unsigned>(n_e{j});"
+                    )
+                    lines.append(f"{inner}kg_r /= static_cast<unsigned>(n_e{j});")
+                else:
+                    lines.append(f"{inner}const std::size_t e0 = kg_r;")
             lines += _flatten(body, inner)
-            lines += extra_close
+            lines.append(f"{ind}}}")
             lines.append("}")
             return "\n".join(lines)
         step = str(t.lanes) if t.vector else "1"

@@ -355,10 +355,18 @@ def _gpu_functions(trace, fname, accumulate, lines):
             )
         )
         launch = f"{fname}_launch{suffix}"
+        # product of the extra dimensions: the y size of the grid
+        ref = next(
+            i for i, (_, t) in enumerate(trace.inputs + trace.outputs) if not t.single
+        ) if extra else 0
+        n_extra = " * ".join(
+            f"args.args[{ref}].extent[{j}]" for j in range(extra)
+        ) or "1"
         lines.append(
             f"static void {launch}(const KgArgs& args, std::size_t batch_size, "
             f"KgStream stream) {{\n"
-            f"    kg_launch_kernel({kernel}, args, batch_size, stream);\n}}"
+            f"    kg_launch_kernel<{len(trace.inputs) + len(trace.outputs)}>("
+            f"{kernel}, args, batch_size, {n_extra}, stream);\n}}"
         )
         launches.append(launch)
     return "{" + ", ".join(launches) + "}"

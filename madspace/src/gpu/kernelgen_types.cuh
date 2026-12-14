@@ -37,18 +37,36 @@ struct KgArg {
 };
 
 // MAX_ARGS in kernelgen/generate.py checks the generated kernels against it.
-// Passed by value to the kernels: 32 arguments take 3.3 kB of the 4 kB of
-// kernel parameters.
 constexpr int kg_max_args = 32;
 
-struct KgArgs {
-    KgArg args[kg_max_args];
+// the arguments of a kernel: the runtime fills KgArgs, the launch functions pass
+// the kernels the first n by value (KgArgsN<n>), as a launch takes longer with
+// more parameter memory (32 arguments are 3.6 kB of the 4 kB limit)
+template <int n>
+struct KgArgsN {
+    KgArg args[n];
 };
+
+using KgArgs = KgArgsN<kg_max_args>;
 
 #ifdef __CUDACC__
 using KgStream = cudaStream_t;
 #else
 using KgStream = hipStream_t;
+#endif
+
+// a / b, with the same result for all inputs. The division takes a slow path
+// (a call of about a hundred instructions) when the numerator is tiny or zero;
+// zeros are frequent in the backward kernels, where a mask (where(c, x, 0) in the
+// forward pass) zeroes the gradient of the values computed from it, and a single
+// zero makes the whole warp take the slow path. For a zero numerator a / b is
+// a * (1 / b): +-0 with the sign of the quotient, NaN for b zero or NaN.
+#if defined __CUDACC__ || defined __HIPCC__
+__device__ __forceinline__ double kg_div(double a, double b) {
+    const bool zero = a == 0.0;
+    const double q = (zero ? 1.0 : a) / b;
+    return zero ? a * q : q;
+}
 #endif
 
 // launches the kernel over the batch entries [0, batch_size) on the stream
@@ -79,20 +97,32 @@ struct KgBackwardSpec {
     KgLaunchFunc launch[kg_max_extra_dims + 1];
 };
 
-// one thread per batch entry, as launch_kernel in tensor.cuh
-template <typename K>
+// one thread per batch entry and entry of the extra dimensions (n_extra, the
+// product of their sizes), as launch_kernel in tensor.cuh: the batch entries
+// along x, the extra dimensions along y (kernels loop over the y index in steps
+// of the grid size, the y size of a grid is at most 65535)
+template <int n_args, typename K>
 void kg_launch_kernel(
-    K kernel, const KgArgs& args, std::size_t batch_size, KgStream stream
+    K kernel,
+    const KgArgs& all_args,
+    std::size_t batch_size,
+    std::size_t n_extra,
+    KgStream stream
 ) {
-    if (batch_size == 0) {
+    if (batch_size == 0 || n_extra == 0) {
         return;
     }
-    constexpr std::size_t multiple = 32, max_threads = 256;
+    constexpr std::size_t multiple = 32, max_threads = 256, max_y = 65535;
     std::size_t n_threads = std::min(
         max_threads, ((batch_size + multiple - 1) / multiple) * multiple
     );
     std::size_t n_blocks = (batch_size + n_threads - 1) / n_threads;
-    kernel<<<n_blocks, n_threads, 0, stream>>>(args, 0, batch_size);
+    dim3 grid(
+        static_cast<unsigned>(n_blocks), static_cast<unsigned>(std::min(n_extra, max_y))
+    );
+    KgArgsN<n_args> args;
+    std::copy(all_args.args, all_args.args + n_args, args.args);
+    kernel<<<grid, n_threads, 0, stream>>>(args, 0, batch_size);
 #ifdef __CUDACC__
     cudaError_t error = cudaGetLastError();
     if (error != cudaSuccess) {

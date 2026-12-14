@@ -73,8 +73,13 @@ The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
 (pointer, batch stride, vector step, inner strides, strides and sizes of the
 extra dimensions) and runs the generated scalar or vector function over the
 thread-pool jobs. On GPUs, `src/gpu/kernelgen.cuh` does the same with one
-thread per batch entry; the backward kernels add to the gradients of single
-inputs and to broadcast gradients (batch stride 0) atomically. The generated
+thread per batch entry and entry of the extra dimensions (the y index of the
+grid); the backward kernels add to the gradients of single inputs and to
+broadcast gradients (batch or extra stride 0) atomically. The CUDA code passes
+a kernel only its own arguments, declares the inputs `const __restrict__` and
+leaves out the stores of entries a kernel writes back unchanged; backward
+kernels divide with `kg_div` (`src/gpu/kernelgen_types.cuh`), which avoids the
+slow path of the division for zero numerators. The generated
 GPU sources include only `src/gpu/kernelgen_types.cuh`.
 
 Code generation fixes everything that differs between levels, without macros:
