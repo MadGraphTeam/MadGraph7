@@ -31,7 +31,25 @@ TIMED_BACKWARD = {
 }  # fmt: skip
 
 
-def worker(batch, repeats, kernels, device="cpu"):
+def _keep_cuda_pool():
+    """Keeps the memory that cudaFreeAsync returns to the default pool of the
+    device: by default the pool gives it back at every synchronization, and the
+    next cudaMallocAsync maps it again, which takes longer (0.4 to 3 ms for the
+    outputs of a batch of 10^6) and varies more from one process to the next
+    than most kernels take."""
+    import ctypes
+
+    cuda = ctypes.CDLL("libcuda.so.1")
+    pool = ctypes.c_void_p()
+    if cuda.cuDeviceGetDefaultMemPool(ctypes.byref(pool), 0) != 0:
+        raise RuntimeError("cuDeviceGetDefaultMemPool failed")
+    threshold = ctypes.c_uint64(2**64 - 1)
+    release_threshold = 4  # CU_MEMPOOL_ATTR_RELEASE_THRESHOLD
+    if cuda.cuMemPoolSetAttribute(pool, release_threshold, ctypes.byref(threshold)):
+        raise RuntimeError("cuMemPoolSetAttribute failed")
+
+
+def worker(batch, repeats, kernels, device="cpu", keep_pool=True):
     import torch
     from kernelgen_cases import (
         REGISTRY,
@@ -79,6 +97,15 @@ def worker(batch, repeats, kernels, device="cpu"):
 
     if on_gpu:
         context = ms.Context(ms.cuda_device())
+        if keep_pool:
+            _keep_cuda_pool()
+        # the first kernels of a process ran up to 1.5x slower without it
+        # (clocks), whichever version came first
+        x = torch.rand(2048, 2048, device=device)
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < 1.0:
+            x = torch.tanh(x @ x)
+        sync()
     else:
         context = ms.Context(ms.cpu_device(), 1)
     results = {}
@@ -127,13 +154,19 @@ def main():
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--kernels", help="comma-separated subset of the kernels")
     parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
+    # GPU: time the allocation of the outputs too, as the pool releases memory at
+    # every synchronization by default (see _keep_cuda_pool)
+    parser.add_argument("--release-pool", action="store_true")
     args = parser.parse_args()
 
     from kernelgen_cases import KERNELS
 
     kernels = args.kernels.split(",") if args.kernels else KERNELS
     if args.worker:
-        print(json.dumps(worker(args.batch, args.repeats, kernels, args.device)))
+        result = worker(
+            args.batch, args.repeats, kernels, args.device, not args.release_pool
+        )
+        print(json.dumps(result))
         return
 
     installs = args.installs.split(",")
@@ -148,6 +181,8 @@ def main():
                     env["PYTHONPATH"] = install + (os.pathsep + path if path else "")
                 cmd = [sys.executable, __file__, "--worker", "--batch", str(args.batch),
                        "--repeats", str(args.repeats), "--device", args.device]  # fmt: skip
+                if args.release_pool:
+                    cmd.append("--release-pool")
                 if args.kernels:
                     cmd += ["--kernels", args.kernels]
                 out = subprocess.run(
