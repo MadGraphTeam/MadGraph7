@@ -23,6 +23,7 @@ import os
 import unittest
 
 import madgraph.mg7.flavor_sequence as fs
+from madgraph.iolibs.export_amplicol import resolve_color_flows
 
 FIXTURE = os.path.join(
     os.path.dirname(__file__), os.pardir, os.pardir, "input_files",
@@ -32,7 +33,9 @@ FIXTURE = os.path.join(
 def subprocess_metas():
     metas = json.load(open(FIXTURE))
     for path in filter(None, os.environ.get("FSAMP_OUTPUTS", "").split(":")):
-        metas += json.load(open(os.path.join(path, "SubProcesses", "subprocesses.json")))
+        # each colour table is written once, see share_color_flows
+        metas += resolve_color_flows(
+            json.load(open(os.path.join(path, "SubProcesses", "subprocesses.json"))))
     return metas
 
 
