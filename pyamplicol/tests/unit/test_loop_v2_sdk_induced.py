@@ -1014,14 +1014,20 @@ def test_the_sdk_fallback_and_target_need_no_symbolica_licence(
     while another process holds the restricted Symbolica permit, sets the
     target accuracy and runs "auto" in binary64 on u u~ > h g g at the
     target that refuses point 0's method-choice lanes: the per-point NinjaRS
-    fallback serves point 0, and the output equals the licensed run's. A
-    double-double "auto" call without ``SYMBOLICA_LICENSE`` (the package
-    library key on, as every SDK double-double call) runs on TIRust with its
-    fallback armed and equals the licensed run's."""
+    fallback serves point 0, and the output is bitwise the licensed run's
+    with the key off, and agrees with the licensed key-on run's to 1e-11
+    relative (the key-on run halves by parity, the key-off run does not:
+    they differ at rounding). A fresh process without ``SYMBOLICA_LICENSE``
+    and the package key on, while the permit is held, runs cleanly and is
+    bitwise the licensed key-on run. A double-double "auto" call without
+    ``SYMBOLICA_LICENSE`` (the package library key on, as every SDK
+    double-double call) runs on TIRust with its fallback armed and equals
+    the licensed run's."""
 
     import importlib.util
     import os
     import re
+    import struct
     import subprocess
 
     from pyamplicol import Runtime
@@ -1100,19 +1106,39 @@ def test_the_sdk_fallback_and_target_need_no_symbolica_licence(
         assert "restricted Symbolica" not in output
         return done.stdout.splitlines()
 
+    def values(line: str) -> list[float]:
+        name, *bits = line.split()
+        assert name == "virtual"
+        return [struct.unpack("<d", int(b).to_bytes(8, "little"))[0] for b in bits]
+
     lock = tmp_path / "symbolica-locks"
     lock.mkdir()
     lock.chmod(0o700)
     base = {k: v for k, v in os.environ.items() if k != "SYMBOLICA_LICENSE"}
+    key_off = {"PYAMPLICOL_NATIVE_LIBRARY_KEY": "off"}
     with portability.RestrictedPermit(lock_dir=str(lock)) as permit:
         assert permit.record["verified"], permit.record
-        unlicensed = run(
-            permit.environment({**base, "PYAMPLICOL_NATIVE_LIBRARY_KEY": "off"}),
-            "double",
-            target,
-        )
+        unlicensed = run(permit.environment({**base, **key_off}), "double", target)
+        # The package key on, no user licence, the permit still held.
+        unlicensed_keyed = run(permit.environment(dict(base)), "double", target)
+    licensed_off = run({**os.environ, **key_off}, "double", target)
     licensed = run(dict(os.environ), "double", target)
-    assert unlicensed == licensed
+    assert unlicensed == licensed_off
+    assert unlicensed_keyed == licensed
+    # Key off and key on: the same statuses and fallback record, the values
+    # equal to rounding (parity halving on the keyed path only).
+    assert unlicensed[0] == licensed[0]
+    assert unlicensed[2] == licensed[2]
+    off, on = values(unlicensed[1]), values(licensed[1])
+    assert len(off) == len(on) and len(on) % len(points) == 0
+    width = len(on) // len(points)
+    for start in range(0, len(on), width):
+        scale = max(abs(v) for v in on[start : start + width])
+        assert scale > 0.0
+        for a, b in zip(
+            off[start : start + width], on[start : start + width], strict=True
+        ):
+            assert abs(a - b) <= 1e-11 * scale, (start // width, a, b)
     statuses, _values, diagnostics = licensed
     assert statuses == "statuses" + " 4" * len(points)
     record = json.loads(diagnostics.split(" ", 1)[1])
