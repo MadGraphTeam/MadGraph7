@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import gzip
+import hashlib
 import json
 import re
 from dataclasses import replace
@@ -13,6 +15,7 @@ import pytest
 
 from pyamplicol.artifacts.umami import (
     FLAVOR_BLIND_ASSUMPTION,
+    UMAMI_GZIP_HEADER,
     UmamiProcessInput,
     _channel_pattern,
     _identical_orbit,
@@ -20,6 +23,7 @@ from pyamplicol.artifacts.umami import (
     _picker,
     _product_columns,
     build_umami_metadata,
+    load_umami_documents,
     umami_bundle_payloads,
 )
 from pyamplicol.artifacts.umami_c import helicity_export
@@ -38,6 +42,11 @@ from pyamplicol.processes.ir import (
     ColorEndpointSummary,
     ProcessLegIR,
 )
+
+
+def document(content: bytes):
+    """A provider document as the exporter writes it (gzip-compressed JSON)."""
+    return json.loads(gzip.decompress(content))
 
 
 def model():
@@ -231,6 +240,9 @@ def test_fixed_metadata_and_overlapping_selections_split_providers():
     index = json.loads(payloads["API/umami/metadata.json"].content)
     assert index["kind"] == "pyamplicol-umami-provider-index"
     assert len(index["providers"]) == 2
+    for entry in index["providers"]:
+        assert entry["metadata"] == f"providers/{entry['id']}/metadata.json.gz"
+        assert document(payloads[f"API/umami/{entry['metadata']}"].content)
     assert b"UMAMI_SINGLE_PROVIDER := 0" in payloads["API/umami/providers.mk"].content
 
 
@@ -628,7 +640,7 @@ def test_payloads_have_sdk_roles_and_generated_c_matches_json():
             processes=[with_replay()], compiled_model=model()
         )
     }
-    data = json.loads(payloads["API/umami/metadata.json"].content)
+    data = document(payloads["API/umami/metadata.json.gz"].content)
     header = payloads["API/umami/provider_p0.h"].content.decode()
     assert "#define UMAMI_HAS_ALPHA_S 1" in header
     assert "static const UmamiProvider umami_provider" in header
@@ -638,7 +650,9 @@ def test_payloads_have_sdk_roles_and_generated_c_matches_json():
     assert "{1, &umami_contributions[0]}," in header
     assert entries(data)[0]["members"][1]["runtime"]["permutation"] == [0, 1, 3, 2]
     assert data["provider"]["library"] == "libumami.so"
-    assert payloads["API/umami/metadata.json"].role == "sdk-metadata"
+    assert payloads["API/umami/metadata.json.gz"].role == "sdk-metadata"
+    assert payloads["API/umami/metadata.json.gz"].media_type == "application/gzip"
+    assert "API/umami/metadata.json" not in payloads
 
 
 def test_provider_reuses_existing_runtime_artifact_identity():
@@ -650,7 +664,7 @@ def test_provider_reuses_existing_runtime_artifact_identity():
             artifact_id="existing-id",
         )
     }
-    data = json.loads(payloads["API/umami/metadata.json"].content)
+    data = document(payloads["API/umami/metadata.json.gz"].content)
     assert data["provider"]["artifact_id"] == "existing-id"
     assert (
         b'#define UMAMI_ARTIFACT_ID "existing-id"'
@@ -811,6 +825,7 @@ def test_writer_append_recovers_old_compact_otf_sdk(tmp_path, monkeypatch):
         read_staged=lambda path: (tmp_path / path).read_bytes(),
         payload_records=lambda: [],
         add_bytes=lambda path, content, **kwargs: written.setdefault(path, content),
+        discard_payloads=lambda path, recursive=False: None,
     )
     _write_umami_bundle(
         builder,
@@ -826,7 +841,7 @@ def test_writer_append_recovers_old_compact_otf_sdk(tmp_path, monkeypatch):
         ],
         compiled_model=SimpleNamespace(to_dict=model),
     )
-    recovered = json.loads(written["API/umami/metadata.json"])
+    recovered = document(written["API/umami/metadata.json.gz"])
     assert recovered["provider"]["helicity_count"] == 1
     assert recovered["color_flows"] == data["color_flows"]
     assert len(entries(recovered)) == 1
@@ -1036,6 +1051,7 @@ def test_writer_exports_only_ungenerated_group_members(tmp_path):
         read_staged=lambda path: (tmp_path / path).read_bytes(),
         payload_records=lambda: [],
         add_bytes=lambda path, content, **kwargs: written.setdefault(path, content),
+        discard_payloads=lambda path, recursive=False: None,
     )
     _write_umami_bundle(
         builder,
@@ -1044,7 +1060,7 @@ def test_writer_exports_only_ungenerated_group_members(tmp_path):
         compiled_model=SimpleNamespace(to_dict=model),
         process_groups=groups,
     )
-    data = json.loads(written["API/umami/metadata.json"])
+    data = document(written["API/umami/metadata.json.gz"])
     assert [p["id"] for p in data["runtime_processes"]] == ["a", "b"]
     runtimes = {
         m["process_id"]: m["runtime"]["process_id"]
@@ -1249,13 +1265,14 @@ def test_otf_restore_and_append_keep_crossed_records(tmp_path):
         read_staged=lambda p: (tmp_path / p).read_bytes(),
         payload_records=lambda: [],
         add_bytes=lambda p, content, **kwargs: written.__setitem__(p, content),
+        discard_payloads=lambda p, recursive=False: None,
     )
     calls = []
     for compact in (False, True):
         if compact:
             (tmp_path / "API/umami").mkdir(parents=True)
-            (tmp_path / "API/umami/metadata.json").write_bytes(
-                written["API/umami/metadata.json"]
+            (tmp_path / "API/umami/metadata.json.gz").write_bytes(
+                written["API/umami/metadata.json.gz"]
             )
             physics = {
                 k: v
@@ -1271,7 +1288,7 @@ def test_otf_restore_and_append_keep_crossed_records(tmp_path):
             compiled_model=SimpleNamespace(to_dict=model),
             process_groups=stored,
         )
-        calls.append(json.loads(written["API/umami/metadata.json"]))
+        calls.append(document(written["API/umami/metadata.json.gz"]))
     assert calls[0]["schema_version"] == 6
     assert _runtimes(calls[1], "m") == _runtimes(calls[0], "m")
     assert calls[1] == calls[0]
@@ -1289,3 +1306,103 @@ def test_kept_replays_must_fix_a_members_signed_pattern_selection() -> None:
     assert not _replay_keeps_signs(swap, pairs, (0, 1), (1, -1))
     # an image outside the table is no symmetry either
     assert not _replay_keeps_signs((1, 0, 2, 3), pairs, (0, 1), (1, 1))
+
+
+def test_provider_documents_are_deterministic_gzip_members():
+    def payloads():
+        return {
+            p.path: p
+            for p in umami_bundle_payloads(
+                processes=[process("a"), process("b")], compiled_model=model()
+            )
+        }
+
+    first, second = payloads(), payloads()
+    index = json.loads(first["API/umami/metadata.json"].content)
+    for entry in index["providers"]:
+        member = first[f"API/umami/{entry['metadata']}"]
+        assert member.media_type == "application/gzip"
+        assert member.content == second[member.path].content
+        # fixed header (no name, mtime 0, OS 255) whatever zlib writes
+        assert member.content[:10] == UMAMI_GZIP_HEADER
+        assert UMAMI_GZIP_HEADER[3] == 0 and UMAMI_GZIP_HEADER[4:8] == bytes(4)
+        assert document(member.content)["provider"]["id"] == entry["id"]
+
+
+def test_uncompressed_metadata_opt_out(monkeypatch):
+    monkeypatch.setenv("PYAMPLICOL_PAYLOAD_COMPRESSION", "off")
+    single = {
+        p.path: p
+        for p in umami_bundle_payloads(processes=[process()], compiled_model=model())
+    }
+    assert "API/umami/metadata.json.gz" not in single
+    assert single["API/umami/metadata.json"].media_type == "application/json"
+    assert json.loads(single["API/umami/metadata.json"].content)["provider"]["id"]
+    several = {
+        p.path: p
+        for p in umami_bundle_payloads(
+            processes=[process("a"), process("b")], compiled_model=model()
+        )
+    }
+    index = json.loads(several["API/umami/metadata.json"].content)
+    assert [e["metadata"] for e in index["providers"]] == [
+        f"providers/{e['id']}/metadata.json" for e in index["providers"]
+    ]
+    assert not any(path.endswith(".gz") for path in several)
+
+
+@pytest.mark.parametrize("compression", ["on", "off"])
+@pytest.mark.parametrize("count", [1, 2])
+def test_umami_documents_are_read_in_either_layout(
+    tmp_path, monkeypatch, compression, count
+):
+    monkeypatch.setenv("PYAMPLICOL_PAYLOAD_COMPRESSION", compression)
+    inputs = [process("a"), process("b")][:count]
+    payloads = umami_bundle_payloads(processes=inputs, compiled_model=model())
+    for payload in payloads:
+        path = tmp_path / payload.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload.content)
+    expected = json.loads(json.dumps(export(*inputs)))
+    assert load_umami_documents(tmp_path / "API/umami") == expected
+
+
+def test_umami_documents_stay_below_their_directory(tmp_path):
+    root = tmp_path / "API/umami"
+    root.mkdir(parents=True)
+    (tmp_path / "metadata.json").write_text("{}", encoding="utf-8")
+    index = {
+        "kind": "pyamplicol-umami-provider-index",
+        "providers": [{"id": "p0", "metadata": "../metadata.json"}],
+    }
+    (root / "metadata.json").write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(ValueError, match="leaves"):
+        load_umami_documents(root)
+
+
+class _Abort(Exception):
+    pass
+
+
+def test_manifest_records_the_compressed_metadata(tmp_path):
+    from pyamplicol.artifacts.writer import ArtifactBuilder
+
+    with pytest.raises(_Abort), ArtifactBuilder(tmp_path / "artifact") as builder:
+        for payload in umami_bundle_payloads(
+            processes=[process()], compiled_model=model()
+        ):
+            builder.add_bytes(
+                payload.path,
+                payload.content,
+                role=payload.role,
+                media_type=payload.media_type,
+            )
+        records = {r.path: r for r in builder.payload_records()}
+        record = records["API/umami/metadata.json.gz"]
+        data = builder.staged_path(record.path).read_bytes()
+        assert "API/umami/metadata.json" not in records
+        assert (record.role, record.media_type) == ("sdk-metadata", "application/gzip")
+        assert record.sha256 == hashlib.sha256(data).hexdigest()
+        assert record.size_bytes == len(data)
+        assert document(data) == json.loads(json.dumps(export(process())[0]))
+        raise _Abort

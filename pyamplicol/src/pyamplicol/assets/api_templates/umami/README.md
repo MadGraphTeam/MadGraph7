@@ -11,11 +11,22 @@ make run
 `RUSTICOL_CONFIG=/absolute/path/to/rusticol-config` if needed. Build products go
 to the sibling `.pyamplicol-api-build/<artifact>/umami` directory, not into the
 artifact payload; override `BUILD_DIR` to choose another location.
+`UMAMI_LIBRARY_DIR` and `UMAMI_LIBRARY_NAME` (`%` stands for the provider id)
+put the libraries elsewhere under other names. Local symbols are stripped at
+link time; `STRIP_FLAGS=` keeps them. The libraries link the SDK's tree-only
+archive (`rusticol-config --tree`: no loop SDK and no Symbolica);
+`SDK_ARCHIVE=` links the full one.
 
 A single provider produces `libumami.so` and `umami_driver`. Multiple providers
 produce `libumami_p0.so`, `umami_driver_p0`, etc.; select `PROVIDER=p0` with
-`make run`. `metadata.json` identifies the available providers and their
-compatible external states. The driver takes `ABSOLUTE_ARTIFACT [CHANNEL [FLAVOUR]]`
+`make run`. The provider metadata identifies the available providers and their
+compatible external states: `metadata.json.gz` (gzip-compressed JSON; read it
+with `gzip -dc metadata.json.gz` or Python's `gzip.open`) for a single provider;
+with several, `metadata.json` is a plain JSON index naming each provider's
+`providers/<id>/metadata.json.gz`. Artifacts generated with
+`PYAMPLICOL_PAYLOAD_COMPRESSION=off`, and older ones, hold plain
+`metadata.json` files instead. `pyamplicol.artifacts.umami.load_umami_documents`
+reads either layout. The driver takes `ABSOLUTE_ARTIFACT [CHANNEL [FLAVOUR]]`
 and evaluates a saved validation point.
 
 The shared library statically includes Rusticol. The driver links only that

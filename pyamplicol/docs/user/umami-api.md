@@ -201,9 +201,14 @@ The metadata of a library is fixed, so one library cannot serve processes of
 different particle counts or mass patterns. Processes that fit together share
 one provider; otherwise the build produces `libumami_p0.so`,
 `libumami_p1.so`, ... with drivers `umami_driver_p0`, ..., and the
-`metadata.json` beside them becomes an index of `providers/p0/metadata.json`,
+`metadata.json` beside them becomes an index of `providers/p0/metadata.json.gz`,
 ... Pick a library and its metadata; do not add providers without checking
-which processes each covers. To run one:
+which processes each covers. The provider documents are gzip-compressed JSON
+(`metadata.json.gz` for a single provider; read with `gzip -dc` or Python's
+`gzip.open`), or plain `metadata.json` files when generated with
+`PYAMPLICOL_PAYLOAD_COMPRESSION=off` or by an older pyAmpliCol;
+`pyamplicol.artifacts.umami.load_umami_documents(artifact / "API/umami")`
+returns the documents of either layout. To run one:
 
 ```sh
 make -C /absolute/artifact/API/umami run PROVIDER=p0
@@ -346,7 +351,7 @@ codes of an existing selector becomes one more entry of that selector's
 ## MadSpace
 
 MadSpace loads the library through its UMAMI matrix-element loader, with the
-`metadata.json` written beside it. MadSpace, MadNIS and parton-density sets
+provider metadata written beside it. MadSpace, MadNIS and parton-density sets
 are not dependencies of pyAmpliCol: install them separately. MadSpace's flux
 for two massless beams refuses massive incoming particles; the library itself
 does not.

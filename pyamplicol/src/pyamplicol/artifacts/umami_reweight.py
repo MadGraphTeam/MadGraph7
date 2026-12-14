@@ -61,6 +61,7 @@ from .._internal.versions import (
     FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
 )
 from ..generation.process_grouping import ProcessGroupMap
+from .umami import load_umami_documents
 from .umami_c import _power, helicity_export
 from .umami_reweight_data import (
     FlavourRow,
@@ -168,17 +169,10 @@ def _checked_metadata(document: dict[str, Any]) -> dict[str, Any]:
 
 def load_umami_metadata(artifact: Path) -> list[dict[str, Any]]:
     """The metadata documents of all UMAMI providers of an artifact."""
-    root = (Path(artifact) / "API" / "umami").resolve()
-    index = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
-    if index.get("kind") != "pyamplicol-umami-provider-index":
-        return [_checked_metadata(index)]
-    documents = []
-    for entry in index["providers"]:
-        path = (root / entry["metadata"]).resolve()
-        if not path.is_relative_to(root):
-            raise ValueError(f"UMAMI metadata path {entry['metadata']!r} leaves {root}")
-        documents.append(_checked_metadata(json.loads(path.read_text(encoding="utf-8"))))
-    return documents
+    return [
+        _checked_metadata(document)
+        for document in load_umami_documents(Path(artifact) / "API" / "umami")
+    ]
 
 
 def quark_lines(pdgs: Sequence[int]) -> int:

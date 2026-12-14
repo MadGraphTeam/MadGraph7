@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, ProcessSet, Runtime
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.artifacts.umami_c import helicity_export
 from pyamplicol.artifacts.umami_reweight import write_reweight_provider
 from pyamplicol.artifacts.umami_reweight_data import decode_reweight_data
@@ -97,7 +98,7 @@ def reweight(tmp_path_factory):
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    data = json.loads((lc / "API/umami/metadata.json").read_text())
+    (data,) = load_umami_documents(lc / "API/umami")
     return lc, full, output, data, _library(output / "build/libreweight_p0.so")
 
 
@@ -306,7 +307,7 @@ def test_selector_only_target_matches_the_default_target(
     ]
     assert selected
     # Selector-only physics has no helicity aliases: every helicity is its own group.
-    target = json.loads((full / "API/umami/metadata.json").read_text())
+    (target,) = load_umami_documents(full / "API/umami")
     assert target["helicity_groups"]
     assert all(
         len(group) == 1 for entry in target["helicity_groups"] for group in entry

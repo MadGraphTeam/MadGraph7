@@ -24,7 +24,9 @@ one change, the revision NinjaRS pins. SymJIT 2.28.5 comes from crates.io. Rust
 1.96 or newer is required.
 
 TIRust is linked by the cargo feature `tir`, a default feature of the loop crates,
-`rusticol-capi` and `rusticol-python` (`--no-default-features` builds without it). Its crates require
+`rusticol-capi` and `rusticol-python` (`--no-default-features` builds without it). For
+`rusticol-capi` that also drops the loop SDK and Symbolica (`loop`, the tree-only
+archive); `--no-default-features --features loop` leaves out only TIRust. Its crates require
 `symbolica = "3.0"` and the oneloop revision and features pinned here.
 
 The published Python/Community distribution is pinned to **3.0.3**, which the

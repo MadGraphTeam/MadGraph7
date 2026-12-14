@@ -1053,7 +1053,7 @@ class ArtifactPayloads:
                 or member.kind is not PacbinMemberKind.DECLARED_PAYLOAD
                 or record.role == PAYLOAD_CONTAINER_ROLE
                 or record.executable
-                or member.length != record.size_bytes
+                or (not member.compressed and member.length != record.size_bytes)
                 or member.sha256 != record.sha256
             ):
                 raise ArtifactError(
@@ -1079,6 +1079,16 @@ class ArtifactPayloads:
             payload = stream.read(member.length)
         if len(payload) != member.length:
             raise ArtifactError(f"packed payload is truncated: {normalized}")
+        if member.compressed:
+            size = self._records[normalized].size_bytes
+            try:
+                payload = importlib.import_module(
+                    "pyamplicol._rusticol"
+                )._pacbin_decompress_member(payload, size)
+            except Exception as exc:
+                raise ArtifactError(
+                    f"invalid packed payload {normalized}: {exc}"
+                ) from exc
         if hashlib.sha256(payload).hexdigest() != member.sha256:
             raise ArtifactError(f"packed payload digest mismatch: {normalized}")
         return payload

@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 
 from pyamplicol import Generator, ModelSource, ProcessSet, Runtime
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.artifacts.umami_c import helicity_export
 from pyamplicol.artifacts.umami_reweight import quark_lines, write_reweight_provider
 from pyamplicol.assets.prepared_models import (
@@ -113,7 +114,7 @@ def switch(request, tmp_path_factory):
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    data = json.loads((lc / "API/umami/metadata.json").read_text())
+    (data,) = load_umami_documents(lc / "API/umami")
     sidecar = json.loads((output / "flavor_switch_p0.json").read_text())
     library = _library(output / "build/libreweight_p0.so")
     handle = ct.c_void_p()

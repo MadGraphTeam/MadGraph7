@@ -31,6 +31,7 @@ relabelling that is a symmetry of the allowed vertices are generated once
 representative.
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -53,18 +54,26 @@ MODEL_CACHE_ENV = 'MG7_AMPLICOL_MODEL_CACHE'
 PYAMPLICOL_RECORD = 'amplicol_pyamplicol.json'
 
 MAKEFILE = """\
-# Builds the AmpliCol matrix elements of this process into ../../lib.
+# Builds the AmpliCol matrix elements of this process directly into ../../lib.
 RUSTICOL_CONFIG ?= $(CURDIR)/../rusticol-config
-BUILD := $(CURDIR)/build
+LIBDIR := $(CURDIR)/../../lib
 
 all:
 \t$(CURDIR)/../check-pyamplicol
-\t$(MAKE) -C lc/API/umami shared BUILD_DIR=$(BUILD)/lc RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-\t$(MAKE) -C reweight shared BUILD_DIR=$(BUILD)/reweight RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
-%(copies)s
+\t$(MAKE) -C lc/API/umami shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+\t$(MAKE) -C reweight shared UMAMI_LIBRARY_DIR=$(LIBDIR) \\
+\t  UMAMI_LIBRARY_NAME=%(ratio_library)s RUSTICOL_CONFIG=$(RUSTICOL_CONFIG)
+
 clean:
-\trm -rf $(BUILD)
+\trm -f %(libraries)s
 """
+
+
+def library_names(name):
+    """The UMAMI_LIBRARY_NAME of the leading-colour and the ratio libraries of
+    a process directory (% is the provider id), as subprocesses.json names them."""
+    return 'libamplicol_%s_%%.so' % name, 'libamplicol_%s_%%_ratio.so' % name
 
 
 # rusticol-config of the pyamplicol in pyamplicol/install, for the makefiles
@@ -112,17 +121,27 @@ def write_rusticol_config(subproc_dir, pyamplicol):
         json.dump(pyamplicol, stream, indent=2)
 
 
+def read_metadata_file(path):
+    """One UMAMI metadata file, gunzipped when it is named *.gz."""
+    with (gzip.open if path.endswith('.gz') else open)(path, 'rt', encoding='utf-8') as stream:
+        return json.load(stream)
+
+
 def load_metadata(artifact):
-    """The UMAMI metadata documents of an artifact, one per provider."""
-    root = pjoin(artifact, 'API', 'umami')
-    with open(pjoin(root, 'metadata.json')) as stream:
-        data = json.load(stream)
+    """The UMAMI metadata documents of an artifact, one per provider: the
+    document is metadata.json.gz, or metadata.json (an index with several
+    providers, or a document of an older or uncompressed artifact)."""
+    root = os.path.realpath(pjoin(artifact, 'API', 'umami'))
+    path = pjoin(root, 'metadata.json.gz')
+    data = read_metadata_file(path if os.path.isfile(path) else pjoin(root, 'metadata.json'))
     if data.get('kind') != 'pyamplicol-umami-provider-index':
         return [data]
     documents = []
     for provider in data['providers']:
-        with open(pjoin(root, provider['metadata'])) as stream:
-            documents.append(json.load(stream))
+        path = os.path.realpath(pjoin(root, provider['metadata']))
+        if os.path.commonpath([root, path]) != root:
+            raise ValueError('UMAMI metadata path %r leaves %s' % (provider['metadata'], root))
+        documents.append(read_metadata_file(path))
     return documents
 
 
@@ -549,6 +568,33 @@ def subprocess_entries(metadata, model, rel_dir, me_path, ratio_path, qcd_power,
     return entries
 
 
+def share_color_flows(entries):
+    """The subprocesses.json entries with each [amplicol] colour table written
+    once: an entry with the table (the same object) of an earlier one refers to
+    that entry by its index, "color_flows_of", see resolve_color_flows."""
+    holders = {}
+    shared = []
+    for index, entry in enumerate(entries):
+        flows = entry.get('color_flows')
+        if entry.get('backend') == 'amplicol' and flows:
+            if id(flows) in holders:
+                entry = {key: value for key, value in entry.items() if key != 'color_flows'}
+                entry['color_flows_of'] = holders[id(flows)]
+            else:
+                holders[id(flows)] = index
+        shared.append(entry)
+    return shared
+
+
+def resolve_color_flows(entries):
+    """The subprocesses.json entries as read, with the colour tables written once
+    by share_color_flows put back in every entry (shared, not copied)."""
+    for entry in entries:
+        if 'color_flows_of' in entry:
+            entry['color_flows'] = entries[entry.pop('color_flows_of')]['color_flows']
+    return entries
+
+
 def clustering_model(model):
     """The particles and 3-point vertices of the model without its flavour
     grouping, for the MLM clustering of [amplicol] events
@@ -673,15 +719,12 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
         qcd_power = amplitude_qcd_power(procdef, orders)
         initial_legs = [set(leg_pdgs(leg, model))
                         for leg in procdef.get('legs') if not leg.get('state')]
-        copies = []
+        library, ratio_library = library_names(name)
+        libraries = []
         for provider_id, metadata in zip(provider_ids, load_metadata(pjoin(path, 'lc'))):
-            library = metadata['provider']['library']
-            me_path = pjoin('lib', 'libamplicol_%s_%s.so' % (name, provider_id))
-            ratio_path = pjoin('lib', 'libamplicol_%s_%s_ratio.so' %
-                               (name, provider_id))
-            copies.append('\tcp $(BUILD)/lc/%s ../../%s' % (library, me_path))
-            copies.append('\tcp $(BUILD)/reweight/libreweight_%s.so ../../%s' %
-                          (provider_id, ratio_path))
+            me_path = pjoin('lib', library.replace('%', provider_id))
+            ratio_path = pjoin('lib', ratio_library.replace('%', provider_id))
+            libraries += ['$(LIBDIR)/' + os.path.basename(p) for p in (me_path, ratio_path)]
             switch_file = 'flavor_switch_%s.json' % provider_id
             switch = None
             if os.path.isfile(pjoin(path, 'reweight', switch_file)):
@@ -691,7 +734,8 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
                                               ratio_path, qcd_power, initial_legs,
                                               switch))
         with open(pjoin(path, 'makefile'), 'w') as stream:
-            stream.write(MAKEFILE % {'copies': '\n'.join(copies)})
+            stream.write(MAKEFILE % {'library': library, 'ratio_library': ratio_library,
+                                     'libraries': ' '.join(libraries)})
         with open(pjoin(path, 'process.json'), 'w') as stream:
             json.dump({'process': procdef.nice_string(prefix=False),
                        'expression': process['expression'],

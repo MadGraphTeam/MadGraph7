@@ -549,6 +549,8 @@ def update(root, cards, pdirs, nb_core=None, subprocesses_json=None, log=None):
             entry['me_path'] = tagged_me_path(previous, tags[pdir])
             me_paths[pdir] = entry['me_path']
             carry_gpu_libraries(root, previous, entry['me_path'])
+    # as written by the output: compact, its entries in their order (the
+    # [amplicol] ones may refer to an earlier entry's colour table by index)
     with open(subprocesses_json, 'w') as fsock:
-        json.dump(entries, fsock)
+        json.dump(entries, fsock, separators=(',', ':'))
     return me_paths

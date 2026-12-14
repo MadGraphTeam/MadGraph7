@@ -3245,14 +3245,17 @@ class ProcessExporterMG7(ProcessExporterCPP):
         file_name = os.path.normpath(os.path.join(
             self.dir_path, "SubProcesses", "subprocesses.json"
         ))
+        # a top-level array (madtrex), compact, each [amplicol] colour table once
+        import madgraph.iolibs.export_amplicol as export_amplicol
         with open(file_name, 'w') as f:
-            json.dump(self.process_info, f)
+            json.dump(export_amplicol.share_color_flows(self.process_info), f,
+                      separators=(',', ':'))
 
         merged_file_name = os.path.normpath(os.path.join(
             self.dir_path, "SubProcesses", "merged_subprocesses.json"
         ))
         with open(merged_file_name, 'w') as f:
-            json.dump(self.get_merged_info(), f)
+            json.dump(self.get_merged_info(), f, separators=(',', ':'))
 
         # SubProcesses/proc_characteristics: needed by the CommonRunCmd-based
         # post-processing driver (get_characteristics) so that the madevent

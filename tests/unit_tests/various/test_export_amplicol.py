@@ -15,6 +15,7 @@
 """Test the pyamplicol handling of export_amplicol, with a fake generation
 instead of pyamplicol."""
 
+import gzip
 import json
 import os
 import shutil
@@ -432,6 +433,48 @@ class TestCheckPyamplicol(unittest.TestCase):
         self.assertIn('generated with pyamplicol 0.0.0', result.stderr)
 
 
+class TestLoadMetadata(unittest.TestCase):
+    """The UMAMI metadata of an artifact, gzip-compressed or plain, with one
+    provider or an index of several."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root = os.path.join(self.tmp, 'API', 'umami')
+
+    def put(self, relative, value, compressed):
+        path = os.path.join(self.root, relative + ('.gz' if compressed else ''))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = json.dumps(value).encode()
+        with open(path, 'wb') as stream:
+            stream.write(gzip.compress(data, mtime=0) if compressed else data)
+
+    def test_documents_in_every_layout(self):
+        documents = [{'provider': {'id': 'p0'}}, {'provider': {'id': 'p1'}}]
+        for compressed in (True, False):
+            for count in (1, 2):
+                with self.subTest(compressed=compressed, count=count):
+                    shutil.rmtree(self.root, ignore_errors=True)
+                    if count == 1:
+                        self.put('metadata.json', documents[0], compressed)
+                    else:
+                        entries = []
+                        for document in documents:
+                            relative = 'providers/%s/metadata.json' % document['provider']['id']
+                            self.put(relative, document, compressed)
+                            entries.append({'id': document['provider']['id'],
+                                            'metadata': relative + ('.gz' if compressed else '')})
+                        self.put('metadata.json', {'kind': 'pyamplicol-umami-provider-index',
+                                                   'providers': entries}, False)
+                    self.assertEqual(export_amplicol.load_metadata(self.tmp), documents[:count])
+
+    def test_provider_paths_stay_in_the_bundle(self):
+        self.put('metadata.json', {'kind': 'pyamplicol-umami-provider-index',
+                                   'providers': [{'id': 'p0', 'metadata': '../x.json'}]}, False)
+        with self.assertRaises(ValueError):
+            export_amplicol.load_metadata(self.tmp)
+
+
 class FakeModel(dict):
     """The attributes of a restricted MG model that model_job reads."""
 
@@ -586,6 +629,138 @@ class TestGridpackArtifacts(unittest.TestCase):
         for artifact in generated + opened:
             self.assertEqual(os.path.dirname(artifact), os.path.join('P', 'A1_x'))
             self.assertIn(os.path.basename(artifact), amplicol_generation.ARTIFACTS)
+
+
+class TestSharedColorFlows(unittest.TestCase):
+    """subprocesses.json writes each [amplicol] colour table once and stays a
+    top-level array of complete entries otherwise (madtrex parses it)."""
+
+    def entries(self):
+        table, other = [[[501, 0], [0, 501]]], [[[0, 0], [0, 0]]]
+        madmatrix = {'backend': 'madmatrix', 'color_flows': other}
+        amplicol = [{'backend': 'amplicol', 'umami_channel': i, 'color_flows': table}
+                    for i in range(3)]
+        # a madmatrix table shared by two entries is left as it is
+        return [madmatrix, *amplicol, dict(madmatrix),
+                {'backend': 'amplicol', 'color_flows': [[[502, 0], [0, 502]]]}]
+
+    def test_each_table_is_written_once(self):
+        entries = self.entries()
+        shared = export_amplicol.share_color_flows(entries)
+        self.assertEqual(len(shared), len(entries))
+        self.assertEqual(['color_flows' in entry for entry in shared],
+                         [True, True, False, False, True, True])
+        self.assertEqual([entry.get('color_flows_of') for entry in shared],
+                         [None, None, 1, 1, None, None])
+        # the entries of the output are not changed
+        self.assertTrue(all('color_flows' in entry for entry in entries))
+        text = json.dumps(shared, separators=(',', ':'))
+        self.assertTrue(text.startswith('[{'))
+        self.assertEqual(export_amplicol.resolve_color_flows(json.loads(text)),
+                         json.loads(json.dumps(entries)))
+
+    def test_entries_without_shared_tables_are_read_as_they_are(self):
+        entries = json.loads(json.dumps(self.entries()))
+        self.assertEqual(export_amplicol.resolve_color_flows(json.loads(json.dumps(entries))),
+                         entries)
+
+
+@unittest.skipIf(shutil.which('make') is None, 'make not available')
+class TestMakefile(unittest.TestCase):
+    """The makefile of a process directory builds its libraries with the
+    pyamplicol templates directly into lib/, under the names of
+    subprocesses.json (a fake compiler writes the output file)."""
+
+    TEMPLATES = os.path.join(os.path.dirname(madgraph.__file__), os.pardir, 'pyamplicol',
+                             'src', 'pyamplicol', 'assets', 'api_templates', 'umami')
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        subproc = os.path.join(self.tmp, 'SubProcesses')
+        self.process = os.path.join(subproc, 'A1_x')
+        tools = {'rusticol-config': 'case "$1" in --library) echo "$0";; esac\n',
+                 'check-pyamplicol': 'true\n'}
+        for name, body in tools.items():
+            self.script(os.path.join(subproc, name), body)
+        # writes the file after -o
+        self.cc = self.script(os.path.join(self.tmp, 'cc'), (
+            'while [ $# -gt 0 ]; do [ "$1" = -o ] && echo built > "$2"; shift; done\n'))
+
+    def script(self, path, body):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as stream:
+            stream.write('#!/bin/sh\n' + body)
+        os.chmod(path, 0o755)
+        return path
+
+    def write(self, providers):
+        umami = os.path.join(self.process, 'lc', 'API', 'umami')
+        reweight = os.path.join(self.process, 'reweight')
+        for directory, template, sources in (
+                (umami, 'Makefile', ['umami.c', 'umami_provider.h', 'umami.h', 'umami.exports',
+                                     'umami.exports.macos', 'umami_driver.c']
+                 + ['provider_%s.h' % p for p in providers]),
+                (reweight, 'Makefile.reweight', ['umami_reweight.c', 'reweight_provider.h',
+                                                 'reweight_data.h', 'umami.h']
+                 + ['reweight_%s.h' % p for p in providers])):
+            os.makedirs(directory, exist_ok=True)
+            shutil.copy(os.path.join(self.TEMPLATES, template),
+                        os.path.join(directory, 'Makefile'))
+            for name in sources:
+                open(os.path.join(directory, name), 'w').close()
+        with open(os.path.join(umami, 'providers.mk'), 'w') as stream:
+            stream.write('UMAMI_PROVIDERS := %s\nUMAMI_SINGLE_PROVIDER := %d\n'
+                         % (' '.join(providers), len(providers) == 1))
+        with open(os.path.join(reweight, 'providers.mk'), 'w') as stream:
+            stream.write('UMAMI_PROVIDERS := %s\n' % ' '.join(providers))
+        library, ratio = export_amplicol.library_names('A1_x')
+        libraries = ['$(LIBDIR)/' + name.replace('%', p)
+                     for p in providers for name in (library, ratio)]
+        with open(os.path.join(self.process, 'makefile'), 'w') as stream:
+            stream.write(export_amplicol.MAKEFILE % {
+                'library': library, 'ratio_library': ratio,
+                'libraries': ' '.join(libraries)})
+
+    def make(self, *targets):
+        return subprocess.run(['make', '-C', self.process, 'CC=' + self.cc] + list(targets),
+                              capture_output=True, text=True, check=True).stdout
+
+    def libraries(self):
+        lib = os.path.join(self.tmp, 'lib')
+        return sorted(os.listdir(lib)) if os.path.isdir(lib) else []
+
+    def test_libraries_are_built_into_lib(self):
+        for providers in (['p0'], ['p0', 'p1']):
+            with self.subTest(providers=providers):
+                self.write(providers)
+                self.make()
+                self.assertEqual(self.libraries(), sorted(
+                    'libamplicol_A1_x_%s%s.so' % (p, suffix)
+                    for p in providers for suffix in ('', '_ratio')))
+                # no copies left anywhere else
+                built = [os.path.join(root, name)
+                         for root, _, names in os.walk(os.path.join(self.tmp, 'SubProcesses'))
+                         for name in names if name.endswith('.so')]
+                self.assertEqual(built, [])
+                self.assertIn('Nothing to be done', self.make())
+                self.make('clean')
+                self.assertEqual(self.libraries(), [])
+
+    def test_local_symbols_are_stripped_at_link_time(self):
+        self.write(['p0'])
+        links = [line for line in self.make().splitlines() if ' -o ' in line]
+        self.assertEqual(len(links), 2)
+        self.assertTrue(all(' -Wl,-x ' in line for line in links))
+
+    def test_a_changed_source_rebuilds_only_its_library(self):
+        self.write(['p0'])
+        self.make()
+        header = os.path.join(self.process, 'reweight', 'reweight_p0.h')
+        os.utime(header, (os.path.getmtime(header) + 10,) * 2)
+        output = self.make()
+        self.assertIn('libamplicol_A1_x_p0_ratio.so', output)
+        self.assertNotIn('libamplicol_A1_x_p0.so"', output)
 
 
 class TestMaxMatchedJets(unittest.TestCase):

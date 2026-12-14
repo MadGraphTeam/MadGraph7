@@ -549,11 +549,11 @@ def test_append_cannot_drop_the_crossed_records(built):
         pytest.skip("checked on p p > j j")
     copy = built["root"] / "appended"
     shutil.copytree(built["artifacts"]["crossing"], copy)
-    before = (copy / "API/umami/metadata.json").read_bytes()
+    before = (copy / "API/umami/metadata.json.gz").read_bytes()
     with pytest.raises(Exception, match="regenerate the recurrence process set"):
         Generator(_config("lc", unions=True, crossing=True, bundle=True)).generate(
             ProcessSet.from_expressions(("g g > g g g",), names=("g5",)),
             copy,
             mode="append",
         )
-    assert (copy / "API/umami/metadata.json").read_bytes() == before
+    assert (copy / "API/umami/metadata.json.gz").read_bytes() == before

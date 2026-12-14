@@ -955,7 +955,11 @@ def _write_umami_bundle(
     process_groups: ProcessGroupMap | None = None,
 ) -> None:
     """Add export-only selector tables after runtime physics has been staged."""
-    from ..artifacts.umami import UmamiProcessInput, umami_bundle_payloads
+    from ..artifacts.umami import (
+        UmamiProcessInput,
+        load_umami_documents,
+        umami_bundle_payloads,
+    )
     from ..artifacts.umami_otf import restore_umami_on_the_fly_input
 
     new_processes = {process.process_id: process for process in processes}
@@ -1009,22 +1013,8 @@ def _write_umami_bundle(
             # SDK already contains every physical selector and colour tag.
             if previous_umami is None:
                 try:
-                    previous = json.loads(
-                        builder.staged_path("API/umami/metadata.json").read_text(
-                            encoding="utf-8"
-                        )
-                    )
-                    previous_umami = (
-                        [
-                            json.loads(
-                                builder.staged_path(
-                                    "API/umami/" + str(provider["metadata"])
-                                ).read_text(encoding="utf-8")
-                            )
-                            for provider in previous["providers"]
-                        ]
-                        if previous.get("kind") == "pyamplicol-umami-provider-index"
-                        else [previous]
+                    previous_umami = load_umami_documents(
+                        builder.staged_path("API/umami")
                     )
                 except FileNotFoundError as exc:
                     raise ValueError(
@@ -1033,6 +1023,10 @@ def _write_umami_bundle(
                     ) from exc
             umami_input = restore_umami_on_the_fly_input(umami_input, previous_umami)
         inputs.append(umami_input)
+    # an appended artifact may hold the previous export in the other layout
+    for stale in ("API/umami/metadata.json", "API/umami/metadata.json.gz"):
+        builder.discard_payloads(stale)
+    builder.discard_payloads("API/umami/providers", recursive=True)
     for payload in umami_bundle_payloads(
         processes=inputs,
         compiled_model=compiled_model.to_dict(),
@@ -1666,6 +1660,7 @@ def _write_global_payloads(
         _COMPILED_MODEL_PATH,
         compiled_model.to_dict(),
         role="compiled-model",
+        compact=True,
     )
     bound = dict(bound_parameters or {})
     builder.add_json(
@@ -6609,7 +6604,7 @@ def _validate_payload_container(manifest: ArtifactManifest) -> frozenset[str]:
             or member.kind is not PacbinMemberKind.DECLARED_PAYLOAD
             or record.role == _PAYLOAD_CONTAINER_ROLE
             or record.executable
-            or member.length != record.size_bytes
+            or (not member.compressed and member.length != record.size_bytes)
             or member.sha256 != record.sha256
         ):
             raise ValueError(
