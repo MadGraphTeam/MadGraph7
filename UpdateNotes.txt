@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadtRex reweighting of events.npy: a weight name with a "." (launch --rwgt_name=muR0.5_muF1)
+       failed with a FileNotFoundError when the weights were merged into events.npy (the
+       weight file was written with a "_" for the "."). Names that differed only by such a
+       character (mur.2 / mur_2), or only by case on macOS, were written to the same file,
+       one weight over the other. The weight-file name is now a one-to-one encoding of the
+       weight name, from MadtRex itself (madtrex.weight_file_path()), and the weight keeps
+       its name in events.npy and in the header. Needs 'install madtrex' again.
    OM: beamstrahlung split of dressed-lepton beams (<beamstrahlung> in the LHE): madevent
        drew it from the unseeded, single-precision ran1, which biased x_BS (6.57% instead
        of 6.81% of the beams radiate at FCC-ee 240 GeV). It now has its own double-precision
