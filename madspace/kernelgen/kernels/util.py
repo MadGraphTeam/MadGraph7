@@ -52,8 +52,15 @@ def select(input: Float[n], indices: SingleInt[m]) -> {"output": Float[m]}:
 def select_with_float32(
     input: Float[n], indices: SingleInt[m]
 ) -> {"output": Float[m], "output32": Float32[m]}:
-    values = lambda i: input[indices[i]]  # noqa: E731
-    return generate(m, values), generate(m, lambda i: to_float32(values(i)))
+    output, output32 = Output("output"), Output("output32")
+
+    def entry(i):
+        value = input[indices[i]]
+        output.set(i, value)
+        output32.set(i, to_float32(value))
+
+    loop(m, entry)
+    return WRITTEN, WRITTEN
 
 
 @kernel
