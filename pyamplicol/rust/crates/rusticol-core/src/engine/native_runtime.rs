@@ -131,6 +131,85 @@ pub(super) fn apply_rational_factor(values: &mut [f64], factor: NativeRationalFa
     }
 }
 
+/// Crossed members on a pattern-resolved companion need the core that evaluates
+/// them there (`rusticol.recurrence-companion-crossing.v1` among the requirements).
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+pub(super) fn require_companion_crossing_capability(
+    template_id: &str,
+    companion: bool,
+    assignments: &[NativeUnionAssignment],
+    required_runtime_capabilities: &[String],
+) -> RusticolResult<()> {
+    let capability = crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY;
+    if companion
+        && assignments
+            .iter()
+            .any(|assignment| assignment.crossing != 0)
+        && !required_runtime_capabilities
+            .iter()
+            .any(|required| required == capability)
+    {
+        return Err(RusticolError::integrity(format!(
+            "flavour-union template {template_id:?} has crossed members on its pattern-resolved \
+             companion but does not require {capability}"
+        )));
+    }
+    Ok(())
+}
+
+/// Largest resolved assignment buffer (f64 values) kept between calls.
+const ASSIGNMENT_SCRATCH_KEEP: usize = 1 << 23;
+
+/// `value` scaled as [`apply_rational_factor`] scales it (same bits).
+#[inline]
+fn scale_by_rational_factor(value: f64, factor: NativeRationalFactor) -> f64 {
+    let NativeRationalFactor {
+        numerator,
+        denominator,
+    } = factor;
+    if numerator == denominator {
+        value
+    } else {
+        value * numerator as f64 / denominator as f64
+    }
+}
+
+/// Write one assignment row, scaled by `factor`, from its resolved block: `[helicity][flow]`,
+/// `[helicity]` of flow `compact_color` alone, or a total.
+fn write_assignment_row(
+    mode: AssignmentOutputMode,
+    color_count: usize,
+    compact_color: Option<usize>,
+    factor: NativeRationalFactor,
+    source: &[f64],
+    target: &mut [f64],
+) {
+    let scale = |value: &f64| scale_by_rational_factor(*value, factor);
+    match (mode, compact_color) {
+        (AssignmentOutputMode::Total, _)
+        | (AssignmentOutputMode::PerHelicity, Some(_))
+        | (AssignmentOutputMode::PerHelicityFlow, None) => {
+            for (value, source) in target.iter_mut().zip(source) {
+                *value = scale(source);
+            }
+        }
+        (AssignmentOutputMode::PerHelicityFlow, Some(color)) => {
+            target.fill(0.0);
+            for (helicity, source) in source.iter().enumerate() {
+                target[helicity * color_count + color] = scale(source);
+            }
+        }
+        (AssignmentOutputMode::PerHelicity, None) => {
+            for (helicity, value) in target.iter_mut().enumerate() {
+                *value = source[helicity * color_count..(helicity + 1) * color_count]
+                    .iter()
+                    .map(scale)
+                    .sum();
+            }
+        }
+    }
+}
+
 /// The canonical ID of an LC flow named by its formerly published spelling:
 /// the flow whose word (a permuted selection keeps the stored word relabelled
 /// in the stored block order, `apply_process_permutation_metadata`) spells
@@ -1835,6 +1914,10 @@ impl NativeRuntime {
         let process = selection.public_expression.clone();
         let process_key = selection.requested_id.clone();
         let representative_process_id = selection.process.id.clone();
+        let flavour_union_patterns = selection
+            .process_group
+            .as_ref()
+            .and_then(|group| group.flavour_union_patterns.clone());
         let public_remap = selection.remaps_public_process();
         let nonidentity_permutation = selection
             .external_permutation
@@ -1928,6 +2011,8 @@ impl NativeRuntime {
                 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
                 NativeExecutionLane::Recurrence(runtime) => runtime.backend_name() == "jit",
                 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+                NativeExecutionLane::RecurrenceSelector(runtime) => runtime.backend_name() == "jit",
+                #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
                 NativeExecutionLane::OnTheFly(_) => false,
             };
             if uses_simd_jit {
@@ -1956,9 +2041,28 @@ impl NativeRuntime {
             point_selector_scratch: PointSelectorExecutionScratch::default(),
             selector_simd_lane_width,
             correlated: None,
+            flavour_union_assignments: None,
+            flavour_union_relabelling: None,
             compiled_amplitude_orders,
             specialization_guards,
         };
+        if let Some(union) = flavour_union_patterns {
+            match &mut loaded.execution_lane {
+                #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+                NativeExecutionLane::Recurrence(runtime) => {
+                    runtime.select_flavour_union_patterns(&union.patterns, &union.signs)?;
+                }
+                #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+                NativeExecutionLane::RecurrenceSelector(runtime) => {
+                    runtime.select_flavour_union_patterns(&union.patterns, &union.signs)?;
+                }
+                _ => {
+                    return Err(RusticolError::compatibility(
+                        "flavour-union members require a recurrence-lane template",
+                    ));
+                }
+            }
+        }
         if let Some(path) = model_parameters_path {
             loaded.set_model_parameters_json(path)?;
         }
@@ -2013,7 +2117,7 @@ impl NativeRuntime {
             &physics_v1,
             &evaluator_payload_container,
         )?;
-        Self::finish_dense_load(
+        let mut runtime = Self::finish_dense_load(
             artifact.root().to_path_buf(),
             artifact.manifest().artifact_id.clone(),
             selection,
@@ -2023,7 +2127,9 @@ impl NativeRuntime {
             NativeExecutionLane::Recurrence(Box::new(loaded.lane)),
             model_parameters_path,
             specialization_guards,
-        )
+        )?;
+        runtime.attach_flavour_union_assignments(&artifact)?;
+        Ok(runtime)
     }
 
     #[cfg_attr(target_vendor = "apple", unsafe(link_section = crate::rcl_load_section!()))]
@@ -2108,6 +2214,15 @@ impl NativeRuntime {
                     .copied()
                     .enumerate()
                     .all(|(index, public_index)| index == public_index);
+            if selection
+                .process_group
+                .as_ref()
+                .is_some_and(|group| group.flavour_union_patterns.is_some())
+            {
+                return Err(RusticolError::compatibility(
+                    "flavour-union members require a recurrence-lane template",
+                ));
+            }
             let loaded = super::on_the_fly_load::load_on_the_fly_native_runtime(
                 &artifact,
                 &evaluator_root,
@@ -2167,6 +2282,8 @@ impl NativeRuntime {
                 point_selector_scratch: PointSelectorExecutionScratch::default(),
                 selector_simd_lane_width: 1,
                 correlated: None,
+                flavour_union_assignments: None,
+                flavour_union_relabelling: None,
                 compiled_amplitude_orders: None,
                 specialization_guards,
             };
@@ -2234,6 +2351,23 @@ impl NativeRuntime {
                 )
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            LoadedExecutionManifest::Recurrence(manifest) if manifest.plan.is_none() => {
+                let representative_process = manifest.process.clone();
+                let representative_key = manifest.key.clone();
+                let loaded = load_recurrence_selector_runtime(
+                    &artifact,
+                    &evaluator_root,
+                    &manifest,
+                    &physics_v1,
+                )?;
+                (
+                    representative_process,
+                    representative_key,
+                    loaded.common,
+                    NativeExecutionLane::RecurrenceSelector(Box::new(loaded.lane)),
+                )
+            }
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             LoadedExecutionManifest::Recurrence(manifest) => {
                 let representative_process = manifest.process.clone();
                 let representative_key = manifest.key.clone();
@@ -2256,7 +2390,7 @@ impl NativeRuntime {
                 unreachable!("on-the-fly manifests are dispatched before dense physics loading")
             }
         };
-        Self::finish_dense_load(
+        let mut runtime = Self::finish_dense_load(
             artifact.root().to_path_buf(),
             artifact_id,
             selection,
@@ -2266,7 +2400,9 @@ impl NativeRuntime {
             execution_lane,
             model_parameters_path,
             specialization_guards,
-        )
+        )?;
+        runtime.attach_flavour_union_assignments(&artifact)?;
+        Ok(runtime)
     }
 
     pub fn metadata(&self) -> NativeRuntimeMetadata {
@@ -2290,6 +2426,15 @@ impl NativeRuntime {
             ),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::Recurrence(runtime) => (
+                "recurrence",
+                Some(runtime.backend_name().to_string()),
+                Some(runtime.effective_point_tile_size()),
+                None,
+                None,
+                None,
+            ),
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => (
                 "recurrence",
                 Some(runtime.backend_name().to_string()),
                 Some(runtime.effective_point_tile_size()),
@@ -2362,6 +2507,11 @@ impl NativeRuntime {
                 .map(|group| group.representative_process_key.clone()),
             process_group_factor: self.process_group_factor(),
             charge_conjugated: self.charge_conjugated(),
+            flavour_union_member: self.flavour_union_member(),
+            flavour_union_assignment_count: self
+                .flavour_union_assignments
+                .as_ref()
+                .map_or(0, |assignments| assignments.len()),
             color_accuracy: self.runtime.color_accuracy.clone(),
             external_pdg_order: self.runtime.external_pdg_order.clone(),
             external_count: self.runtime.external_count,
@@ -2396,6 +2546,1019 @@ impl NativeRuntime {
     /// derived-parameter refresh logic. They are intentionally exposed only as
     /// an internal bridge; f64 evaluation continues to execute entirely in the
     /// Python-independent core.
+    /// Read the template's flavour-union members once a pattern-resolved
+    /// recurrence lane is loaded (template first, then process-groups order).
+    fn attach_flavour_union_assignments(
+        &mut self,
+        artifact: &VerifiedArtifact,
+    ) -> RusticolResult<()> {
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        {
+            // Only the leading-colour lane may relabel across sides; crossed members
+            // evaluate on every assignment lane.
+            let (pattern_count, slot_crossings, pairing_digest, cross_side_relabelling, companion) =
+                match &self.execution_lane {
+                    NativeExecutionLane::Recurrence(lane) => {
+                        let Some(pattern_count) = lane.pattern_count() else {
+                            return Ok(());
+                        };
+                        (
+                            pattern_count,
+                            lane.external_slot_crossings().to_vec(),
+                            lane.companion_pairing_catalog_sha256().map(str::to_owned),
+                            !lane.is_contracted(),
+                            lane.has_pattern_resolved_companion(),
+                        )
+                    }
+                    NativeExecutionLane::RecurrenceSelector(lane) => {
+                        let Some(pattern_count) = lane.pattern_count() else {
+                            return Ok(());
+                        };
+                        (
+                            pattern_count,
+                            lane.external_slot_crossings().to_vec(),
+                            lane.pairing_catalog_sha256().map(str::to_owned),
+                            false,
+                            true,
+                        )
+                    }
+                    _ => return Ok(()),
+                };
+            let template = artifact
+                .manifest()
+                .processes
+                .iter()
+                .find(|process| process.id == self.representative_process_id)
+                .ok_or_else(|| {
+                    RusticolError::integrity("flavour-union template left the manifest")
+                })?;
+            let count = template.external_pdgs.len();
+            let initial_count = template
+                .expression
+                .split_once('>')
+                .map(|(initial, _)| initial.split_whitespace().count())
+                .ok_or_else(|| RusticolError::artifact("template expression lacks '>'"))?;
+            let pattern_pairs = artifact.flavour_union_pattern_pairs(&template.id)?;
+            // The companion's catalogue must be the member tables' (rule ids and pairings).
+            if let Some(expected) = &pairing_digest {
+                let pairs = pattern_pairs.as_ref().ok_or_else(|| {
+                    RusticolError::integrity(
+                        "pattern-resolved companion's template has no pattern table",
+                    )
+                })?;
+                let encoded = serde_json::to_vec(pairs).map_err(|error| {
+                    RusticolError::serialization(format!("could not encode pattern pairs: {error}"))
+                })?;
+                if &format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(&encoded)) != expected
+                    || pairs.len() != pattern_count
+                {
+                    return Err(RusticolError::integrity(
+                        "pattern-resolved companion's pairing catalogue disagrees with the template's member tables",
+                    ));
+                }
+            }
+            let mut relabelling = NativeUnionRelabelling::new(
+                template.external_pdgs.clone(),
+                initial_count,
+                pattern_pairs,
+                pattern_count,
+                slot_crossings.into(),
+            )?;
+            if !cross_side_relabelling {
+                relabelling = relabelling.without_cross_side_relabelling();
+            }
+            let all = (0..pattern_count)
+                .map(|pattern| {
+                    u32::try_from(pattern)
+                        .map_err(|_| RusticolError::artifact("pattern count exceeds u32"))
+                })
+                .collect::<RusticolResult<Vec<_>>>()?;
+            let mut assignments = vec![NativeUnionAssignment::new(
+                template.id.clone(),
+                template.expression.clone(),
+                template.external_pdgs.clone(),
+                (0..count).collect(),
+                NativeRationalFactor {
+                    numerator: 1,
+                    denominator: 1,
+                },
+                false,
+                vec![1; all.len()],
+                all,
+                pattern_count,
+            )?];
+            for member in artifact.flavour_union_members(&template.id)? {
+                // sigma and rho are re-derived from the sides and the slot families.
+                let crossing = relabelling.intern_crossing(
+                    &member.process_id,
+                    &member.permutation,
+                    member.conjugated,
+                    member
+                        .crossing
+                        .as_ref()
+                        .map(|(sigma, rho)| (sigma.as_slice(), rho.as_slice())),
+                )?;
+                let mut assignment = NativeUnionAssignment::new(
+                    member.process_id,
+                    member.expression,
+                    member.pdgs,
+                    member.permutation,
+                    NativeRationalFactor {
+                        numerator: member.factor_numerator,
+                        denominator: member.factor_denominator,
+                    },
+                    member.conjugated,
+                    member.patterns.signs,
+                    member.patterns.patterns,
+                    pattern_count,
+                )?;
+                assignment.crossing = crossing;
+                assignments.push(assignment);
+            }
+            require_companion_crossing_capability(
+                &template.id,
+                companion,
+                &assignments,
+                &template.required_runtime_capabilities,
+            )?;
+            self.flavour_union_assignments = Some(Arc::new(assignments));
+            self.flavour_union_relabelling = Some(Box::new(relabelling));
+        }
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        let _ = artifact;
+        Ok(())
+    }
+
+    /// Number of cached restricted replay programs (pattern mask, helicity subset).
+    #[doc(hidden)]
+    pub fn restricted_program_cache_len(&self) -> usize {
+        match &self.execution_lane {
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::Recurrence(runtime) => runtime.selected_replay_cache_len(),
+            _ => 0,
+        }
+    }
+
+    /// Restricted replay plans built since loading (cache misses).
+    #[doc(hidden)]
+    pub fn restricted_program_builds(&self) -> usize {
+        match &self.execution_lane {
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::Recurrence(runtime) => runtime.selected_replay_builds(),
+            _ => 0,
+        }
+    }
+
+    /// Assignments of a loaded pattern-resolved template or member: the
+    /// template (all patterns) first, then its union members.
+    pub fn flavour_union_assignments(&self) -> Option<&[NativeUnionAssignment]> {
+        self.flavour_union_assignments.as_deref().map(Vec::as_slice)
+    }
+
+    /// Endpoint pairs `[fundamental, antifundamental]` (template slots) per pattern of a
+    /// loaded template, or `None` (not a template, or an artifact without the table).
+    pub fn flavour_union_pattern_pairs(&self) -> Option<&[Vec<[u32; 2]>]> {
+        self.flavour_union_relabelling
+            .as_ref()
+            .and_then(|relabelling| relabelling.pattern_pairs())
+    }
+
+    /// The crossing of assignment `assignment`: momentum signs sigma and helicity signs
+    /// rho per template slot (all +1 for uncrossed assignments), or `None` for an
+    /// unknown id or a runtime that is not a template.
+    pub fn flavour_union_crossing(&self, assignment: usize) -> Option<&NativeUnionCrossing> {
+        let id = self.flavour_union_assignments()?.get(assignment)?.crossing;
+        self.flavour_union_relabelling.as_ref()?.crossing(id)
+    }
+
+    /// Whether any of `assignment_ids` is crossed (unknown ids count as not crossed).
+    pub fn flavour_union_assignments_crossed(&self, assignment_ids: &[u32]) -> bool {
+        self.flavour_union_assignments().is_some_and(|assignments| {
+            assignment_ids.iter().any(|id| {
+                assignments
+                    .get(*id as usize)
+                    .is_some_and(|assignment| assignment.crossing != 0)
+            })
+        })
+    }
+
+    /// Helicity `helicity_index` of the loaded runtime's axis in assignment
+    /// `assignment`'s own leg order: `out[pi_r] = rho_r * values[r]`, `values` in
+    /// template slot order (read through the loaded process's leg permutation).
+    pub fn flavour_union_assignment_helicity(
+        &self,
+        assignment: usize,
+        helicity_index: usize,
+    ) -> RusticolResult<Vec<i32>> {
+        let entry = self
+            .flavour_union_assignments()
+            .and_then(|assignments| assignments.get(assignment))
+            .ok_or_else(|| {
+                RusticolError::selector(format!("unknown flavour-union assignment {assignment}"))
+            })?;
+        let crossing = self
+            .flavour_union_crossing(assignment)
+            .ok_or_else(|| RusticolError::internal("assignment crossing left the table"))?;
+        let physics = self.physics_v1.get()?;
+        let helicity = physics.helicities.get(helicity_index).ok_or_else(|| {
+            RusticolError::selector(format!(
+                "helicity index {helicity_index} is outside the physical axis"
+            ))
+        })?;
+        let count = entry.permutation.len();
+        if helicity.values.len() != count || self.external_permutation.len() != count {
+            return Err(RusticolError::integrity(
+                "helicity vector length differs from the assignment's legs",
+            ));
+        }
+        let mut values = vec![0; count];
+        for (slot, leg) in entry.permutation.iter().enumerate() {
+            let label = helicity.values[self.external_permutation[slot]];
+            values[*leg] = i32::from(crossing.helicity_signs[slot]) * label;
+        }
+        Ok(values)
+    }
+
+    /// The assignment `assignment` relabelled by a template slot symmetry: the returned
+    /// id evaluated at `q` equals `assignment` at `q'[r] = q[permutation[r]]` (totals;
+    /// helicity and flow axes are relabelled accordingly). A slot maps to one of the same
+    /// side and PDG or, since `rusticol.flavour-union-relabelling.v2` and on a leading-colour
+    /// lane only, to the opposite side with the same all-outgoing flavour where both may
+    /// cross (Weyl fermion: image PDG -pdg; massless vector: equal PDG; not on a
+    /// pure-vector template). Such an image yields a crossed assignment (refused for a
+    /// conjugated base) and negates the moved momentum, `q'[r] = -q[permutation[r]]`; a
+    /// moved Weyl slot also flips its helicity label (`helicity_signs`, rho = -1). Both ids
+    /// describe the same member event, each at its own signed momenta. Patterns map as
+    /// `(f, a) -> (permutation[f], permutation[a])`; factor, signs and conjugation are kept;
+    /// the crossing is recomputed from the relabelled permutation. Ids are interned per
+    /// (assignment, crossing, derived patterns) and stay valid; at most
+    /// [`MAX_RELABELLED_ASSIGNMENTS`] are derived per runtime.
+    pub fn relabel_assignment(
+        &mut self,
+        assignment: u32,
+        permutation: &[usize],
+    ) -> RusticolResult<u32> {
+        let (Some(assignments), Some(relabelling)) = (
+            self.flavour_union_assignments.as_ref(),
+            self.flavour_union_relabelling.as_mut(),
+        ) else {
+            return Err(RusticolError::compatibility(
+                "relabelled assignments require a pattern-resolved flavour-union template",
+            ));
+        };
+        let base = assignments.get(assignment as usize).ok_or_else(|| {
+            RusticolError::selector(format!(
+                "unknown flavour-union assignment {assignment} (the template has {})",
+                assignments.len()
+            ))
+        })?;
+        relabelling.validate_symmetry(permutation)?;
+        let derived = base
+            .patterns
+            .iter()
+            .zip(&base.pattern_signs)
+            .map(|(pattern, sign)| Ok((relabelling.map_pattern(*pattern, permutation)?, *sign)))
+            .collect::<RusticolResult<Vec<_>>>()?;
+        // Member leg perm[r] now reads template slot permutation[r].
+        let mut member_permutation = vec![0; permutation.len()];
+        for (slot, image) in permutation.iter().enumerate() {
+            member_permutation[*image] = base.permutation[slot];
+        }
+        // sigma is recomputed from the derived permutation: a same-side symmetry
+        // can move it across slots without changing any pattern.
+        let crossing = relabelling.intern_crossing(
+            &base.process_id,
+            &member_permutation,
+            base.conjugated,
+            None,
+        )?;
+        let mut own = base
+            .patterns
+            .iter()
+            .copied()
+            .zip(base.pattern_signs.iter().copied())
+            .collect::<Vec<_>>();
+        own.sort_unstable();
+        let mut key = derived.clone();
+        key.sort_unstable();
+        if key == own && crossing == base.crossing {
+            return Ok(assignment);
+        }
+        if let Some(id) = relabelling
+            .derived
+            .get(&(assignment, crossing, key.clone()))
+        {
+            return Ok(*id);
+        }
+        if relabelling.derived.len() >= MAX_RELABELLED_ASSIGNMENTS {
+            return Err(RusticolError::invalid_argument(format!(
+                "at most {MAX_RELABELLED_ASSIGNMENTS} relabelled assignments per runtime"
+            )));
+        }
+        let id = u32::try_from(assignments.len())
+            .map_err(|_| RusticolError::internal("assignment id exceeds u32"))?;
+        let (patterns, signs): (Vec<u32>, Vec<i32>) = derived.into_iter().unzip();
+        let mut relabelled = NativeUnionAssignment::new(
+            base.process_id.clone(),
+            base.expression.clone(),
+            base.pdgs.clone(),
+            member_permutation,
+            base.factor,
+            base.conjugated,
+            signs,
+            patterns,
+            base.signs.len(),
+        )?;
+        relabelled.crossing = crossing;
+        relabelled.relabelled = Some(NativeAssignmentRelabelling {
+            assignment,
+            permutation: permutation.to_vec(),
+        });
+        relabelling.derived.insert((assignment, crossing, key), id);
+        // The base borrow ends above; append in place (no copy at refcount 1).
+        let assignments = self
+            .flavour_union_assignments
+            .as_mut()
+            .ok_or_else(|| RusticolError::internal("flavour-union assignments disappeared"))?;
+        Arc::make_mut(assignments).push(relabelled);
+        Ok(id)
+    }
+
+    /// The assignments with their crossing signs (`momentum_signs`, `helicity_signs`).
+    pub fn flavour_union_assignments_json(&self) -> RusticolResult<String> {
+        let serialization = |error: serde_json::Error| {
+            RusticolError::serialization(format!(
+                "could not serialize flavour-union assignments: {error}"
+            ))
+        };
+        let assignments = self.flavour_union_assignments().unwrap_or_default();
+        let mut entries = Vec::with_capacity(assignments.len());
+        for (index, assignment) in assignments.iter().enumerate() {
+            let mut entry = serde_json::to_value(assignment).map_err(serialization)?;
+            let crossing = self
+                .flavour_union_crossing(index)
+                .ok_or_else(|| RusticolError::internal("assignment crossing left the table"))?;
+            entry["momentum_signs"] = serde_json::json!(crossing.momentum_signs);
+            entry["helicity_signs"] = serde_json::json!(crossing.helicity_signs);
+            entries.push(entry);
+        }
+        serde_json::to_string(&entries).map_err(serialization)
+    }
+
+    /// Evaluate flavour assignments of a pattern-resolved template.
+    ///
+    /// `momenta` are point-major in TEMPLATE slot order. Point `p` requests
+    /// `assignment_ids[request_offsets[p]..request_offsets[p + 1]]` (non-empty,
+    /// duplicates repeat a row); `output` holds one row per request entry in
+    /// order, of width 1, the helicity count, or helicities times flows.
+    /// Per-point selectors and per-flow rows index the loaded runtime's physical
+    /// axes (the template's execution flows); a row of an assignment whose
+    /// `conjugated` differs from the loaded process's holds the charge-conjugate
+    /// physical flow, which callers relabel as a member load does. A crossed
+    /// assignment takes `q[r] = sigma_r * p_member[pi_r]`; energies must be finite,
+    /// nonzero and negative exactly where sigma_r = -1, and one point requests one
+    /// crossing. Helicity indices stay template axes (member labels via rho, see
+    /// [`Self::flavour_union_assignment_helicity`]). Points are grouped by (crossing,
+    /// pattern mask, selectors) and each evaluates only its own assignments. A point's
+    /// value is independent of neighbours sharing that key; a neighbour that changes
+    /// key can shift its tile position and change it at roundoff. A
+    /// single-assignment request equals the template evaluated at `sigma * p` and,
+    /// for an uncrossed member, loading that member bitwise. On a pattern-resolved
+    /// companion (Total, `helicity_by_point`, crossed or not) helicity does not
+    /// partition the call: all entries run in order in one tile pass, each with its
+    /// own helicity and pattern signs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_assignments_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        request_offsets: &[usize],
+        assignment_ids: &[u32],
+        helicity_by_point: Option<&[u32]>,
+        color_by_point: Option<&[u32]>,
+        mode: AssignmentOutputMode,
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        self.evaluate_assignments_f64_into_impl(
+            momenta,
+            point_count,
+            request_offsets,
+            assignment_ids,
+            helicity_by_point,
+            color_by_point,
+            mode,
+            output,
+            None,
+        )
+    }
+
+    /// How this handle's companion yields LC(h) beside FC; `None` for every
+    /// lane but a selector-only companion that declares an extraction.
+    pub fn companion_lc_kind(&self) -> CompanionLcKind {
+        match &self.execution_lane {
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(lane) => lane.companion_lc_kind(),
+            _ => CompanionLcKind::None,
+        }
+    }
+
+    /// [`Self::evaluate_assignments_f64_into`] (Total, one helicity per point)
+    /// with LC(h) of each row from the same companion pass into `lc_output`.
+    /// LC carries every factor FC carries; FC is bitwise the FC-only call's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_assignments_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        request_offsets: &[usize],
+        assignment_ids: &[u32],
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        self.ensure_companion_lc()?;
+        if lc_output.len() != output.len() {
+            return Err(RusticolError::invalid_argument(format!(
+                "assignment LC output has length {}, expected {}",
+                lc_output.len(),
+                output.len()
+            )));
+        }
+        self.evaluate_assignments_f64_into_impl(
+            momenta,
+            point_count,
+            request_offsets,
+            assignment_ids,
+            Some(helicity_by_point),
+            None,
+            AssignmentOutputMode::Total,
+            output,
+            Some(lc_output),
+        )
+    }
+
+    /// [`Self::evaluate_f64_into_with_selectors`] with `helicity_by_point`
+    /// only, plus LC(h) per point from the same companion pass into
+    /// `lc_output`; routing (and so FC) is the FC-only call's.
+    pub fn evaluate_selected_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        self.ensure_companion_lc()?;
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        {
+            self.evaluate_representative_selected_with_lc_f64_into(
+                momenta,
+                point_count,
+                helicity_by_point,
+                output,
+                lc_output,
+            )?;
+            self.apply_process_group_factor(output);
+            self.apply_process_group_factor(lc_output);
+            Ok(())
+        }
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        {
+            let _ = (momenta, point_count, helicity_by_point, output, lc_output);
+            Err(RusticolError::compatibility(
+                "companion LC needs a Rusticol build with f64 recurrence lanes",
+            ))
+        }
+    }
+
+    fn ensure_companion_lc(&self) -> RusticolResult<()> {
+        if self.companion_lc_kind() == CompanionLcKind::None {
+            return Err(RusticolError::compatibility(
+                "this handle's artifact declares no companion LC extraction; evaluate LC on the reference artifact",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The selected-call routing of a selector-only lane: a homogeneous chunk
+    /// takes the singleton-helicity tiles, any other the per-point pass.
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    fn evaluate_representative_selected_with_lc_f64_into(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+        lc_output: &mut [f64],
+    ) -> RusticolResult<()> {
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
+        if output.len() != point_count || lc_output.len() != point_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "evaluation outputs have lengths {} and {}, expected {point_count}",
+                output.len(),
+                lc_output.len()
+            )));
+        }
+        self.validate_selector_capabilities(true, false)?;
+        let physics = self.runtime.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
+        let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
+        let result = (|| {
+            selector_scratch.prepare_singletons(&physics);
+            let PointSelectorExecutionScratch {
+                planner,
+                helicity_singletons,
+                ..
+            } = &mut selector_scratch;
+            let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+                momenta,
+                point_count,
+                self.runtime.external_count,
+                crossing_lookup.as_deref(),
+            )?;
+            let plan = planner.build(
+                point_count,
+                Some(helicity_by_point),
+                None,
+                physics.manifest.helicities.len(),
+                physics.manifest.color_components.len(),
+            )?;
+            self.record_resolved_warnings(None, None)?;
+            let NativeExecutionLane::RecurrenceSelector(lane) = &mut self.execution_lane else {
+                return Err(RusticolError::compatibility(
+                    "companion LC needs a selector-only full-colour lane",
+                ));
+            };
+            if let PointSelectorPlan::Homogeneous(key) = plan {
+                let point_helicities = key.helicity_index.and_then(|index| {
+                    (physics.manifest.helicities.len() != 1).then(|| &helicity_singletons[index])
+                });
+                return lane.run_f64_view_into_unprofiled(
+                    &self.runtime,
+                    batch,
+                    point_helicities,
+                    None,
+                    output,
+                    Some(lc_output),
+                );
+            }
+            lane.run_companion_points_view_into(
+                &self.runtime,
+                batch,
+                helicity_by_point,
+                output,
+                Some(lc_output),
+            )
+        })();
+        self.point_selector_scratch = selector_scratch;
+        self.input_crossing_map = crossing_lookup;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_assignments_f64_into_impl(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        request_offsets: &[usize],
+        assignment_ids: &[u32],
+        helicity_by_point: Option<&[u32]>,
+        color_by_point: Option<&[u32]>,
+        mode: AssignmentOutputMode,
+        output: &mut [f64],
+        lc_output: Option<&mut [f64]>,
+    ) -> RusticolResult<()> {
+        let assignments = self.flavour_union_assignments.clone().ok_or_else(|| {
+            RusticolError::compatibility(
+                "evaluate_assignments requires a pattern-resolved flavour-union template",
+            )
+        })?;
+        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        if request_offsets.len() != point_count + 1
+            || request_offsets.first() != Some(&0)
+            || request_offsets.last() != Some(&assignment_ids.len())
+        {
+            return Err(RusticolError::invalid_argument(
+                "assignment request offsets must have point_count + 1 entries from 0 to the id count",
+            ));
+        }
+        if request_offsets.windows(2).any(|pair| pair[1] <= pair[0]) {
+            return Err(RusticolError::invalid_argument(
+                "every point must request at least one assignment",
+            ));
+        }
+        if let Some(id) = assignment_ids
+            .iter()
+            .find(|id| **id as usize >= assignments.len())
+        {
+            return Err(RusticolError::selector(format!(
+                "unknown flavour-union assignment {id} (the template has {})",
+                assignments.len()
+            )));
+        }
+        let physics = self.runtime.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        let helicity_count = physics.manifest.helicities.len();
+        let color_count = physics.manifest.color_components.len();
+        for (values, axis, label) in [
+            (helicity_by_point, helicity_count, "helicity"),
+            (color_by_point, color_count, "color flow"),
+        ] {
+            if let Some(values) = values {
+                if values.len() != point_count {
+                    return Err(RusticolError::invalid_argument(format!(
+                        "{label} selectors must have one entry per point"
+                    )));
+                }
+                if values.iter().any(|value| *value as usize >= axis) {
+                    return Err(RusticolError::selector(format!(
+                        "{label} selector is outside the physical axis"
+                    )));
+                }
+            }
+        }
+        let width = match mode {
+            AssignmentOutputMode::Total => 1,
+            AssignmentOutputMode::PerHelicity => helicity_count,
+            AssignmentOutputMode::PerHelicityFlow => helicity_count * color_count,
+        };
+        if output.len() != assignment_ids.len() * width {
+            return Err(RusticolError::invalid_argument(format!(
+                "assignment output has length {}, expected {}",
+                output.len(),
+                assignment_ids.len() * width
+            )));
+        }
+        // Energy signs before any lane: crossed slots (sigma = -1) carry negated momenta.
+        let relabelling = self.flavour_union_relabelling.as_ref().ok_or_else(|| {
+            RusticolError::integrity("flavour-union template lost its crossing table")
+        })?;
+        let negative = |id: u32| {
+            relabelling
+                .crossing(assignments[id as usize].crossing)
+                .map(NativeUnionCrossing::negative_mask)
+                .ok_or_else(|| RusticolError::internal("assignment crossing left the table"))
+        };
+        for point in 0..point_count {
+            let requested = &assignment_ids[request_offsets[point]..request_offsets[point + 1]];
+            let first = assignments[requested[0] as usize].crossing;
+            if requested
+                .iter()
+                .any(|id| assignments[*id as usize].crossing != first)
+            {
+                return Err(RusticolError::invalid_argument(format!(
+                    "point {point} requests assignments of different crossings; repeat the point per crossing"
+                )));
+            }
+        }
+        let masks = (0..point_count)
+            .map(|point| negative(assignment_ids[request_offsets[point]]))
+            .collect::<RusticolResult<Vec<_>>>()?;
+        validate_energy_signs(momenta, self.runtime.external_count, |point| masks[point])?;
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        if lc_output.is_some() {
+            return Err(RusticolError::compatibility(
+                "companion LC needs the selector-only companion route",
+            ));
+        }
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        {
+            // Pattern-resolved companion route, after the shared sign check;
+            // crossed entries arrive at sigma * p and run like any other.
+            let companion_route = match &self.execution_lane {
+                NativeExecutionLane::RecurrenceSelector(_) => {
+                    if helicity_by_point.is_none() {
+                        return Err(selector_only_unsupported(
+                            "helicity-summed union assignments",
+                        ));
+                    }
+                    if mode != AssignmentOutputMode::Total {
+                        return Err(selector_only_unsupported("resolved helicity/colour output"));
+                    }
+                    if color_by_point.is_some() {
+                        return Err(selector_only_unsupported("colour-selected evaluation"));
+                    }
+                    true
+                }
+                NativeExecutionLane::Recurrence(lane) => {
+                    lane.has_pattern_resolved_companion()
+                        && helicity_by_point.is_some()
+                        && mode == AssignmentOutputMode::Total
+                        && color_by_point.is_none()
+                }
+                _ => false,
+            };
+            if lc_output.is_some()
+                && !(companion_route
+                    && matches!(
+                        &self.execution_lane,
+                        NativeExecutionLane::RecurrenceSelector(_)
+                    ))
+            {
+                return Err(RusticolError::compatibility(
+                    "companion LC needs the selector-only companion route",
+                ));
+            }
+            if companion_route {
+                let helicity_by_point = helicity_by_point.expect("companion route has helicities");
+                // One entry per distinct (point, assignment); duplicate rows copy it.
+                let mut entry_points = Vec::with_capacity(assignment_ids.len());
+                let mut entry_ids = Vec::with_capacity(assignment_ids.len());
+                let mut entry_of_row = Vec::with_capacity(assignment_ids.len());
+                for point in 0..point_count {
+                    let first = entry_ids.len();
+                    for id in &assignment_ids[request_offsets[point]..request_offsets[point + 1]] {
+                        let entry = match entry_ids[first..].iter().position(|own| own == id) {
+                            Some(offset) => first + offset,
+                            None => {
+                                entry_points.push(point);
+                                entry_ids.push(*id);
+                                entry_ids.len() - 1
+                            }
+                        };
+                        entry_of_row.push(entry);
+                    }
+                }
+                let entry_helicities = entry_points
+                    .iter()
+                    .map(|point| helicity_by_point[*point])
+                    .collect::<Vec<_>>();
+                let entry_signs = entry_ids
+                    .iter()
+                    .map(|id| &*assignments[*id as usize].signs)
+                    .collect::<Vec<_>>();
+                let mut values = vec![0.0; entry_ids.len()];
+                let mut lc_values = lc_output.is_some().then(|| vec![0.0; entry_ids.len()]);
+                match &mut self.execution_lane {
+                    NativeExecutionLane::RecurrenceSelector(lane) => lane
+                        .run_companion_assignments_into(
+                            &self.runtime,
+                            momenta,
+                            &entry_points,
+                            &entry_helicities,
+                            &entry_signs,
+                            &mut values,
+                            lc_values.as_deref_mut(),
+                        )?,
+                    NativeExecutionLane::Recurrence(lane) => lane.run_companion_assignments_into(
+                        &self.runtime,
+                        momenta,
+                        &entry_points,
+                        &entry_helicities,
+                        &entry_signs,
+                        &mut values,
+                    )?,
+                    _ => unreachable!("companion route needs a recurrence lane"),
+                }
+                // Member factor after the contraction, as the main route applies it.
+                for (value, id) in values.iter_mut().zip(&entry_ids) {
+                    apply_rational_factor(
+                        std::slice::from_mut(value),
+                        assignments[*id as usize].factor,
+                    );
+                }
+                for (row, entry) in entry_of_row.iter().enumerate() {
+                    output[row] = values[*entry];
+                }
+                if let (Some(lc_values), Some(lc_output)) = (lc_values.as_mut(), lc_output) {
+                    for (value, id) in lc_values.iter_mut().zip(&entry_ids) {
+                        apply_rational_factor(
+                            std::slice::from_mut(value),
+                            assignments[*id as usize].factor,
+                        );
+                    }
+                    for (row, entry) in entry_of_row.iter().enumerate() {
+                        lc_output[row] = lc_values[*entry];
+                    }
+                }
+                return Ok(());
+            }
+            let NativeExecutionLane::Recurrence(lane) = &mut self.execution_lane else {
+                return Err(RusticolError::compatibility(
+                    "evaluate_assignments requires a recurrence lane",
+                ));
+            };
+            // Contracted colour runs the whole template per tile: no helicity split.
+            let contracted = lane.is_contracted();
+            if contracted && color_by_point.is_some() {
+                return Err(RusticolError::selector(
+                    "contracted-colour assignments have no colour-flow selector",
+                ));
+            }
+            // Exact request partition: points sharing the crossing, program mask and
+            // selectors; per-point slot lists keep each point to its own assignments.
+            let mut partitions =
+                BTreeMap::<(u32, Option<u64>, Option<u32>, Option<u32>), Vec<usize>>::new();
+            for point in 0..point_count {
+                let mut mask = Some(0_u64);
+                for id in &assignment_ids[request_offsets[point]..request_offsets[point + 1]] {
+                    mask = match (mask, assignments[*id as usize].mask) {
+                        (Some(left), Some(right)) => Some(left | right),
+                        _ => None,
+                    };
+                }
+                partitions
+                    .entry((
+                        assignments[assignment_ids[request_offsets[point]] as usize].crossing,
+                        mask.filter(|_| !contracted),
+                        helicity_by_point
+                            .filter(|_| !contracted)
+                            .map(|values| values[point]),
+                        color_by_point.map(|values| values[point]),
+                    ))
+                    .or_default()
+                    .push(point);
+            }
+            let external_values = self.runtime.external_count * 4;
+            let resolved = mode != AssignmentOutputMode::Total;
+            let block = if resolved {
+                helicity_count * color_count
+            } else {
+                1
+            };
+            for ((_, mask, helicity, color), mut points) in partitions {
+                // One flow per partition: resolved blocks keep only its helicity column.
+                let compact_color = color.filter(|_| resolved).map(|index| index as usize);
+                if contracted {
+                    // Equal requests share tiles: each tile contracts few assignments.
+                    let request = |point: &usize| {
+                        &assignment_ids[request_offsets[*point]..request_offsets[*point + 1]]
+                    };
+                    points.sort_by(|left, right| request(left).cmp(request(right)));
+                }
+                let mut requested = points
+                    .iter()
+                    .flat_map(|point| {
+                        assignment_ids[request_offsets[*point]..request_offsets[*point + 1]]
+                            .iter()
+                            .copied()
+                    })
+                    .collect::<Vec<_>>();
+                requested.sort_unstable();
+                requested.dedup();
+                let mut gathered = Vec::with_capacity(points.len() * external_values);
+                for point in &points {
+                    gathered.extend_from_slice(
+                        &momenta[point * external_values..(point + 1) * external_values],
+                    );
+                }
+                let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+                    &gathered,
+                    points.len(),
+                    self.runtime.external_count,
+                    None,
+                )?;
+                let selected_helicities = helicity.map(|index| {
+                    BTreeSet::from([physics.manifest.helicities[index as usize].id.clone()])
+                });
+                let selected_colors = color.map(|index| {
+                    BTreeSet::from([physics.manifest.color_components[index as usize]
+                        .id()
+                        .to_string()])
+                });
+                let signs = requested
+                    .iter()
+                    .map(|id| &*assignments[*id as usize].signs)
+                    .collect::<Vec<_>>();
+                // Per point its distinct slots in `requested`, in first-request order.
+                let mut slot_offsets = Vec::with_capacity(points.len() + 1);
+                let mut slots = Vec::new();
+                slot_offsets.push(0);
+                for point in &points {
+                    let own = slots.len();
+                    for id in &assignment_ids[request_offsets[*point]..request_offsets[*point + 1]]
+                    {
+                        let slot = requested.binary_search(id).expect("requested assignment");
+                        if !slots[own..].contains(&slot) {
+                            slots.push(slot);
+                        }
+                    }
+                    slot_offsets.push(slots.len());
+                }
+                // The entry of a request row: its slot's position in the point's list.
+                let entry = |local: usize, row: usize| {
+                    let slot = requested
+                        .binary_search(&assignment_ids[row])
+                        .expect("requested assignment");
+                    let own = &slots[slot_offsets[local]..slot_offsets[local + 1]];
+                    (
+                        slot,
+                        slot_offsets[local]
+                            + own.iter().position(|s| *s == slot).expect("own slot"),
+                    )
+                };
+                if contracted {
+                    // zeroed allocations, not clones of one row block
+                    let mut values = (0..requested.len())
+                        .map(|_| vec![0.0; points.len() * block])
+                        .collect::<Vec<_>>();
+                    let helicities = helicity_by_point.map(|values| {
+                        points
+                            .iter()
+                            .map(|point| values[*point])
+                            .collect::<Vec<_>>()
+                    });
+                    let mut outputs = values.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>();
+                    lane.run_contracted_pattern_assignments_into(
+                        &mut self.runtime,
+                        batch,
+                        helicities.as_deref(),
+                        Some((slot_offsets.as_slice(), slots.as_slice())),
+                        &signs,
+                        resolved,
+                        &mut outputs,
+                    )?;
+                    for (local, point) in points.iter().enumerate() {
+                        for row in request_offsets[*point]..request_offsets[*point + 1] {
+                            let (slot, _) = entry(local, row);
+                            let source = &values[slot][local * block..(local + 1) * block];
+                            write_assignment_row(
+                                mode,
+                                color_count,
+                                None,
+                                assignments[assignment_ids[row] as usize].factor,
+                                source,
+                                &mut output[row * width..(row + 1) * width],
+                            );
+                        }
+                    }
+                } else {
+                    // One value block per (point, own slot) entry; narrow blocks (compact
+                    // or total) reuse a kept buffer the lane zeroes, wide ones are fresh.
+                    let block = if compact_color.is_some() {
+                        helicity_count
+                    } else {
+                        block
+                    };
+                    let keep = block <= helicity_count;
+                    let mut values = if keep {
+                        std::mem::take(&mut self.point_selector_scratch.assignment_values)
+                    } else {
+                        Vec::new()
+                    };
+                    values.resize(slots.len() * block, 0.0);
+                    lane.run_pattern_assignments_into(
+                        &mut self.runtime,
+                        batch,
+                        selected_helicities.as_ref(),
+                        selected_colors.as_ref(),
+                        mask,
+                        &signs,
+                        (slot_offsets.as_slice(), slots.as_slice()),
+                        resolved,
+                        compact_color,
+                        &mut values,
+                    )?;
+                    for (local, point) in points.iter().enumerate() {
+                        for row in request_offsets[*point]..request_offsets[*point + 1] {
+                            let (_, index) = entry(local, row);
+                            write_assignment_row(
+                                mode,
+                                color_count,
+                                compact_color,
+                                assignments[assignment_ids[row] as usize].factor,
+                                &values[index * block..(index + 1) * block],
+                                &mut output[row * width..(row + 1) * width],
+                            );
+                        }
+                    }
+                    // Keep at most 64 MiB between calls.
+                    if keep && values.capacity() <= ASSIGNMENT_SCRATCH_KEEP {
+                        self.point_selector_scratch.assignment_values = values;
+                    }
+                }
+            }
+            Ok(())
+        }
+        #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
+        {
+            let _ = (assignments, physics, width, mode);
+            Err(RusticolError::compatibility(
+                "evaluate_assignments requires a recurrence lane",
+            ))
+        }
+    }
+
+    /// Whether the selection is a flavour-union member: no factor relates it to
+    /// its template's matrix element.
+    pub fn flavour_union_member(&self) -> bool {
+        self.process_group.is_some() && self.flavour_union_pattern_resolved()
+    }
+
+    /// Whether execution sums pairing-rule amplitudes of a flavour-union template.
+    pub fn flavour_union_pattern_resolved(&self) -> bool {
+        match &self.execution_lane {
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::Recurrence(runtime) => runtime.is_pattern_resolved(),
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => runtime.is_pattern_resolved(),
+            _ => false,
+        }
+    }
+
     pub fn exact_runtime_state_json(&self) -> Result<String, RusticolError> {
         serde_json::to_string(&serde_json::json!({
             "model_parameter_values": self.runtime.model_parameter_values_f64,
@@ -2409,6 +3572,7 @@ impl NativeRuntime {
                 .map(|group| group.representative_process_key.as_str()),
             "process_group_factor": self.process_group_factor(),
             "charge_conjugated": self.charge_conjugated(),
+            "flavour_union_pattern_resolved": self.flavour_union_pattern_resolved(),
         }))
         .map_err(|error| {
             RusticolError::serialization(format!(
@@ -2846,6 +4010,9 @@ impl NativeRuntime {
                 NativeExecutionLane::Recurrence(runtime) => {
                     runtime.helicity_selector_companion_state_census(&self.process_key)?
                 }
+                NativeExecutionLane::RecurrenceSelector(runtime) => {
+                    runtime.state_census(&self.process_key)?
+                }
                 _ => None,
             };
             let Some(census) = census else {
@@ -2911,6 +4078,7 @@ impl NativeRuntime {
                 momenta.len()
             )));
         }
+        validate_energy_signs(momenta, self.runtime.external_count, |_| 0)?;
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
         let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
         let result = (|| {
@@ -2956,6 +4124,12 @@ impl NativeRuntime {
         helicity_ids: Option<&[String]>,
         color_ids: Option<&[String]>,
     ) -> RusticolResult<NativeRecurrenceSelectorPlan> {
+        if matches!(
+            &self.execution_lane,
+            NativeExecutionLane::RecurrenceSelector(_)
+        ) {
+            return Err(selector_only_unsupported("recurrence selector plans"));
+        }
         let NativeExecutionLane::Recurrence(runtime) = &self.execution_lane else {
             return Err(RusticolError::invalid_argument(
                 "recurrence selector plans require a recurrence artifact",
@@ -2988,7 +4162,7 @@ impl NativeRuntime {
         momenta: &[f64],
         point_count: usize,
     ) -> Result<Vec<f64>, RusticolError> {
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         let mut output = vec![0.0; point_count];
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
         let result = (|| {
@@ -3012,7 +4186,7 @@ impl NativeRuntime {
         point_count: usize,
         output: &mut [f64],
     ) -> RusticolResult<()> {
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         if output.len() != point_count {
             return Err(RusticolError::invalid_argument(format!(
                 "evaluation output has length {}, expected {point_count}",
@@ -3043,13 +4217,19 @@ impl NativeRuntime {
         point_count: usize,
         output: &mut [f64],
     ) -> RusticolResult<()> {
+        if matches!(
+            &self.execution_lane,
+            NativeExecutionLane::RecurrenceSelector(_)
+        ) {
+            return Err(selector_only_unsupported("recurrence selector plans"));
+        }
         if !matches!(&self.execution_lane, NativeExecutionLane::Recurrence(_)) {
             return Err(RusticolError::invalid_argument(
                 "recurrence selector plans require a recurrence artifact",
             ));
         }
         plan.ensure_matches(self)?;
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         if output.len() != point_count {
             return Err(RusticolError::invalid_argument(format!(
                 "evaluation output has length {}, expected {point_count}",
@@ -3147,6 +4327,10 @@ impl NativeRuntime {
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::Recurrence(runtime) => Ok(runtime.amplitude_order_catalog()),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => {
+                Ok(runtime.amplitude_order_catalog())
+            }
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::Eager(_) => Err(RusticolError::compatibility(
                 "squared coupling-order partials are not available for eager artifacts; \
                  regenerate with evaluator.execution_mode 'compiled', 'recurrence' or \
@@ -3194,7 +4378,7 @@ impl NativeRuntime {
         totals: &mut [f64],
         partials: &mut [f64],
     ) -> RusticolResult<()> {
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         if totals.len() != point_count {
             return Err(RusticolError::invalid_argument(format!(
                 "evaluation output has length {}, expected {point_count}",
@@ -3226,11 +4410,14 @@ impl NativeRuntime {
         let color_ids = self.execution_color_ids(color_ids);
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
-            let NativeExecutionLane::Recurrence(runtime) = &mut self.execution_lane else {
+            if !matches!(
+                &self.execution_lane,
+                NativeExecutionLane::Recurrence(_) | NativeExecutionLane::RecurrenceSelector(_)
+            ) {
                 return Err(RusticolError::compatibility(
                     "squared coupling-order partials are not available for this artifact's execution lane",
                 ));
-            };
+            }
             let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
             let mut selector_scratch = std::mem::take(&mut self.point_selector_scratch);
             let result = (|| {
@@ -3246,14 +4433,29 @@ impl NativeRuntime {
                     self.runtime.external_count,
                     crossing_lookup.as_deref(),
                 )?;
-                runtime.run_order_partials_f64_view_into(
-                    &mut self.runtime,
-                    batch,
-                    selected_helicities,
-                    selected_colors,
-                    totals,
-                    partials,
-                )
+                match &mut self.execution_lane {
+                    NativeExecutionLane::Recurrence(runtime) => runtime
+                        .run_order_partials_f64_view_into(
+                            &mut self.runtime,
+                            batch,
+                            selected_helicities,
+                            selected_colors,
+                            totals,
+                            partials,
+                        ),
+                    NativeExecutionLane::RecurrenceSelector(runtime) => runtime
+                        .run_order_partials_f64_view_into(
+                            &self.runtime,
+                            batch,
+                            selected_helicities,
+                            selected_colors,
+                            totals,
+                            partials,
+                        ),
+                    _ => Err(RusticolError::internal(
+                        "squared coupling-order lane changed during evaluation",
+                    )),
+                }
             })();
             self.input_crossing_map = crossing_lookup;
             self.point_selector_scratch = selector_scratch;
@@ -3456,7 +4658,7 @@ impl NativeRuntime {
         color_by_point: Option<&[u32]>,
         output: &mut [f64],
     ) -> RusticolResult<()> {
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         if output.len() != point_count {
             return Err(RusticolError::invalid_argument(format!(
                 "evaluation output has length {}, expected {point_count}",
@@ -3509,6 +4711,7 @@ impl NativeRuntime {
                 color_selector_sets,
                 helicity_singletons,
                 color_singletons,
+                ..
             } = &mut selector_scratch;
             let selected_helicities = helicity_selector_sets.resolve(helicity_ids, "helicity")?;
             let selected_colors = color_selector_sets.resolve(color_ids, "color component")?;
@@ -3564,6 +4767,36 @@ impl NativeRuntime {
                     )?;
                 }
                 return Ok(());
+            }
+
+            // Companion lanes take per-point helicities in one tile pass (S3).
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            if let (Some(helicity_by_point), None, None, None) = (
+                helicity_by_point,
+                color_by_point,
+                selected_helicities,
+                selected_colors,
+            ) {
+                match &mut self.execution_lane {
+                    NativeExecutionLane::Recurrence(lane) if lane.companion_points_eligible() => {
+                        return lane.run_companion_points_view_into(
+                            &mut self.runtime,
+                            batch,
+                            helicity_by_point,
+                            output,
+                        );
+                    }
+                    NativeExecutionLane::RecurrenceSelector(lane) => {
+                        return lane.run_companion_points_view_into(
+                            &self.runtime,
+                            batch,
+                            helicity_by_point,
+                            output,
+                            None,
+                        );
+                    }
+                    _ => {}
+                }
             }
 
             output_totals.resize(point_count, 0.0);
@@ -3837,6 +5070,10 @@ impl NativeRuntime {
                 runtime.run_f64_view_into_unprofiled(&mut self.runtime, batch, None, None, output)
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => {
+                runtime.run_f64_view_into_unprofiled(&self.runtime, batch, None, None, output, None)
+            }
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => {
                 runtime.run_total_into_unprofiled(&self.runtime, batch, None, None, output)
             }
@@ -3873,6 +5110,16 @@ impl NativeRuntime {
                 selected_colors,
                 output,
             ),
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => runtime
+                .run_f64_view_into_unprofiled(
+                    &self.runtime,
+                    batch,
+                    selected_helicities,
+                    selected_colors,
+                    output,
+                    None,
+                ),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => runtime.run_total_into_unprofiled(
                 &self.runtime,
@@ -3914,6 +5161,10 @@ impl NativeRuntime {
                         selected_colors,
                     )
                     .map(|(resolved, _profile)| resolved)
+            }
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(_) => {
+                Err(selector_only_unsupported("resolved helicity/colour output"))
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => runtime
@@ -4023,6 +5274,14 @@ impl NativeRuntime {
                 profile.total_materialized_value_count += values.len() as u64;
                 Ok((values, profile))
             }
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            NativeExecutionLane::RecurrenceSelector(runtime) => runtime
+                .run_f64_with_global_selectors(
+                    &self.runtime,
+                    batch,
+                    selected_helicities,
+                    selected_colors,
+                ),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::OnTheFly(runtime) => {
                 let view = F64MomentumBatchView::from_nested(batch, self.runtime.external_count)?;
@@ -4140,7 +5399,7 @@ impl NativeRuntime {
                 "arena profile repetitions must be positive",
             ));
         }
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         let compiled_lane = match &self.execution_lane {
             NativeExecutionLane::Compiled => {
                 let snapshot = compiled_direct_profile_snapshot(&self.runtime)?;
@@ -4156,6 +5415,9 @@ impl NativeRuntime {
                 return Err(RusticolError::compatibility(
                     "warmed Arena profiling is available only for eager and compiled execution",
                 ));
+            }
+            NativeExecutionLane::RecurrenceSelector(_) => {
+                return Err(selector_only_unsupported("arena profiling"));
             }
             NativeExecutionLane::OnTheFly(_) => false,
         };
@@ -4390,6 +5652,14 @@ impl NativeRuntime {
                     (values, profile)
                 }
                 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+                NativeExecutionLane::RecurrenceSelector(runtime) => runtime
+                    .run_f64_with_global_selectors(
+                        &self.runtime,
+                        &batch,
+                        selected_helicities.as_ref(),
+                        selected_colors.as_ref(),
+                    )?,
+                #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
                 NativeExecutionLane::OnTheFly(runtime) => {
                     let view =
                         F64MomentumBatchView::from_nested(&batch, self.runtime.external_count)?;
@@ -4416,6 +5686,10 @@ impl NativeRuntime {
                 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
                 NativeExecutionLane::Recurrence(runtime) => {
                     runtime.run_f64(&mut self.runtime, &batch)?
+                }
+                #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+                NativeExecutionLane::RecurrenceSelector(runtime) => {
+                    runtime.run_f64_with_global_selectors(&self.runtime, &batch, None, None)?
                 }
                 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
                 NativeExecutionLane::OnTheFly(runtime) => {
@@ -4861,7 +6135,7 @@ impl NativeRuntime {
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
             NativeExecutionLane::Eager(_) => profile.validate_eager_top_level_accounting(),
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
-            NativeExecutionLane::Recurrence(_) => {
+            NativeExecutionLane::Recurrence(_) | NativeExecutionLane::RecurrenceSelector(_) => {
                 profile.validate_recurrence_top_level_accounting()
             }
             #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -4897,7 +6171,7 @@ impl NativeRuntime {
     ) -> Result<NativeResolvedEvaluation, RusticolError> {
         self.validate_selector_capabilities(helicity_ids.is_some(), color_ids.is_some())?;
         self.record_resolved_warnings(helicity_ids, color_ids)?;
-        validate_flat_momentum_shape(momenta.len(), point_count, self.runtime.external_count)?;
+        validate_physical_momenta(momenta, point_count, self.runtime.external_count)?;
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         if let NativeExecutionLane::OnTheFly(runtime) = &mut self.execution_lane {
             let selected_helicities = selector_set(helicity_ids, "helicity")?;
@@ -5469,12 +6743,15 @@ impl NativeRuntime {
             NativeExecutionLane::Recurrence(runtime) => {
                 runtime.clear_helicity_selector_companion()?
             }
+            NativeExecutionLane::RecurrenceSelector(runtime) => runtime.clear()?,
             _ => {}
         }
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         if matches!(
             &self.execution_lane,
-            NativeExecutionLane::OnTheFly(_) | NativeExecutionLane::Recurrence(_)
+            NativeExecutionLane::OnTheFly(_)
+                | NativeExecutionLane::Recurrence(_)
+                | NativeExecutionLane::RecurrenceSelector(_)
         ) {
             self.point_selector_scratch = PointSelectorExecutionScratch::default();
         }
@@ -5656,6 +6933,7 @@ impl NativeRuntime {
                 self.runtime.external_count
             )));
         }
+        validate_energy_signs(momenta, self.runtime.external_count, |_| 0)?;
         let mut batch = Vec::with_capacity(point_count);
         for point_values in momenta.chunks_exact(values_per_point) {
             let point = point_values
@@ -5724,6 +7002,7 @@ impl NativeRuntime {
             }
             batch.push(point);
         }
+        validate_float_energy_signs(&batch)?;
         apply_input_crossing_map_generic(
             &batch,
             self.runtime.external_count,
@@ -5853,6 +7132,85 @@ fn validate_flat_momentum_shape(
         )));
     }
     Ok(values_per_point)
+}
+
+/// Bit `r` set iff template slot `r` and its member leg `permutation[r]` lie on
+/// different sides (sigma_r = -1); members share the template's initial count.
+pub(super) fn crossing_negative_mask(
+    permutation: &[usize],
+    initial_count: usize,
+) -> RusticolResult<u64> {
+    if permutation.len() > 64 {
+        return Err(RusticolError::compatibility(
+            "flavour-union assignments support at most 64 external legs",
+        ));
+    }
+    Ok(permutation
+        .iter()
+        .enumerate()
+        .filter(|(slot, leg)| (*slot < initial_count) != (**leg < initial_count))
+        .fold(0, |mask, (slot, _)| mask | (1 << slot)))
+}
+
+/// Shape check plus physical energies: every E finite and positive. Weyl kernels
+/// no longer zero wrongly signed states, so such momenta must be refused.
+pub(super) fn validate_physical_momenta(
+    momenta: &[f64],
+    point_count: usize,
+    external_count: usize,
+) -> RusticolResult<usize> {
+    let values_per_point =
+        validate_flat_momentum_shape(momenta.len(), point_count, external_count)?;
+    validate_energy_signs(momenta, external_count, |_| 0)?;
+    Ok(values_per_point)
+}
+
+/// Leg `r` of point `p` must have a finite, nonzero energy, negative iff bit `r`
+/// of `negative(p)` is set (a crossed slot); checked before any output write.
+pub(super) fn validate_energy_signs(
+    momenta: &[f64],
+    external_count: usize,
+    negative: impl Fn(usize) -> u64,
+) -> RusticolResult<()> {
+    if external_count == 0 {
+        return Ok(());
+    }
+    for (point, values) in momenta.chunks_exact(4 * external_count).enumerate() {
+        let mask = negative(point);
+        for leg in 0..external_count {
+            let energy = values[4 * leg];
+            let crossed = u32::try_from(leg)
+                .ok()
+                .and_then(|shift| mask.checked_shr(shift))
+                .is_some_and(|bits| bits & 1 == 1);
+            if !energy.is_finite() || energy == 0.0 || (energy < 0.0) != crossed {
+                return Err(RusticolError::invalid_argument(format!(
+                    "momentum of point {point}, leg {leg} has energy {energy}: expected a finite {} \
+                     energy (physical momenta; crossed slots of an assignment are negated)",
+                    if crossed { "negative" } else { "positive" }
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `validate_energy_signs` for parsed decimals, read at their own precision (a
+/// positive energy below or above the binary64 range is accepted).
+#[cfg(feature = "symbolica-runtime")]
+pub(super) fn validate_float_energy_signs(batch: &[Vec<[Float; 4]>]) -> RusticolResult<()> {
+    for (point, legs) in batch.iter().enumerate() {
+        for (leg, momentum) in legs.iter().enumerate() {
+            let energy = &momentum[0];
+            if !energy.is_finite() || !(-energy.clone()).is_negative() {
+                return Err(RusticolError::invalid_argument(format!(
+                    "momentum of point {point}, leg {leg} has energy {energy}: expected a finite \
+                     positive energy (physical momenta)"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(feature = "symbolica-runtime")]
@@ -6125,6 +7483,66 @@ mod runtime_capability_cutover_tests {
             assert_eq!(error.kind(), crate::RusticolErrorKind::Compatibility);
             assert!(error.to_string().contains("legacy eager plan-v2"));
             assert!(error.to_string().contains("regenerate"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod momentum_sign_tests {
+    use super::*;
+
+    #[test]
+    fn physical_momenta_need_finite_positive_energies() {
+        let good = [5.0, 0.0, 0.0, 5.0, 5.0, 0.0, 0.0, -5.0];
+        assert!(validate_physical_momenta(&good, 1, 2).is_ok());
+        for energy in [0.0, -0.0, -5.0, f64::NAN, f64::INFINITY] {
+            let mut bad = good;
+            bad[4] = energy;
+            let error = validate_physical_momenta(&bad, 1, 2).expect_err("bad energy");
+            assert!(error.to_string().contains("leg 1"), "{error}");
+        }
+    }
+
+    #[test]
+    fn crossed_slots_expect_negative_energies() {
+        // Template slots 0, 1 initial; member legs: slot 1 -> final leg 2, slot 2 -> initial leg 1.
+        let mask = crossing_negative_mask(&[0, 2, 1, 3], 2).unwrap();
+        assert_eq!(mask, 0b0110);
+        let signed = [
+            5.0, 0.0, 0.0, 5.0, -5.0, 1.0, 0.0, 0.0, -5.0, 0.0, 0.0, -5.0, 5.0, -1.0, 0.0, 0.0,
+        ];
+        assert!(validate_energy_signs(&signed, 4, |_| mask).is_ok());
+        assert!(validate_energy_signs(&signed, 4, |_| 0).is_err());
+        assert_eq!(crossing_negative_mask(&[1, 0, 3, 2], 2).unwrap(), 0);
+        // A crossed slot fed an unnegated (positive) energy is refused too.
+        let unsigned = signed.map(f64::abs);
+        let error = validate_energy_signs(&unsigned, 4, |_| mask).expect_err("unsigned");
+        assert!(error.to_string().contains("leg 1"), "{error}");
+        assert!(error.to_string().contains("negative"), "{error}");
+        // Masks are per point: point 0 uncrossed, point 1 crossed.
+        let two_points = [unsigned, signed].concat();
+        let per_point = |point: usize| if point == 0 { 0 } else { mask };
+        assert!(validate_energy_signs(&two_points, 4, per_point).is_ok());
+        let swapped = |point: usize| if point == 0 { mask } else { 0 };
+        assert!(validate_energy_signs(&two_points, 4, swapped).is_err());
+    }
+
+    #[cfg(feature = "symbolica-runtime")]
+    #[test]
+    fn decimal_energies_are_signed_at_their_own_precision() {
+        let point = |energy: &str| {
+            vec![[energy, "0", "0", "1"].map(|value| Float::parse(value, Some(200)).unwrap())]
+        };
+        // Positive energies outside the binary64 range stay positive.
+        for energy in ["1e-400", "1e400", "5"] {
+            assert!(
+                validate_float_energy_signs(&[point(energy)]).is_ok(),
+                "{energy}"
+            );
+        }
+        for energy in ["0", "-0", "-1e-400", "-5", "inf", "nan"] {
+            let error = validate_float_energy_signs(&[point(energy)]).expect_err(energy);
+            assert!(error.to_string().contains("energy"), "{error}");
         }
     }
 }

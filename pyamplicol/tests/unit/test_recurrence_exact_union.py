@@ -824,6 +824,19 @@ def test_union_native_section_adapter_parses_dispatch_tables() -> None:
     parsed = _parse_exact_sections(raw, sections.process_id)
     assert parsed.public_flow_ids == (10, 10, 20)
 
+    # Rows and integer lists that miss the plain-int fast path keep their errors.
+    for field, value, message in (
+        ("public_flow_ids", [10, True], r"public flow 1 must be an integer >= 0"),
+        ("public_flow_ids", [10, -1], r"public flow 1 must be an integer >= 0"),
+        ("replay_momentum_signs", [-2], r"replay momentum sign 0 must be an integer"),
+        ("currents", [[0] * 11 + [-1]], r"currents\[0\]\[11\] must be an integer >= 0"),
+        ("currents", [[0] * 11], r"recurrence currents\[0\] must contain 12"),
+        ("source_dispatch_variants", [[0] * 13 + [False]], r"variants\[0\]\[13\]"),
+    ):
+        broken = {**raw, field: value}
+        with pytest.raises(ArtifactError, match=message):
+            _parse_exact_sections(broken, sections.process_id)
+
     raw["public_flow_ids"] = [10, 10]
     with pytest.raises(ArtifactError, match="not completely covered"):
         _parse_exact_sections(raw, sections.process_id)
@@ -832,3 +845,26 @@ def test_union_native_section_adapter_parses_dispatch_tables() -> None:
     raw["resolved_source_selections"] = [(0, 0)]
     with pytest.raises(ArtifactError, match="does not cover every external source"):
         _parse_exact_sections(raw, sections.process_id)
+
+    # Only a pattern-resolved companion may repeat a sector consecutively.
+    raw["resolved_source_selections"] = [
+        astuple(row) for row in sections.resolved_source_selections
+    ]
+    raw["amplitude_destinations"] = [
+        (0, 0, 10, DIRECT_NONE_U32, 1, 0),
+        (1, 1, 10, DIRECT_NONE_U32, 1, 0),
+    ]
+    raw["public_flow_ids"] = [10]
+    with pytest.raises(ArtifactError, match="not completely covered"):
+        _parse_exact_sections(raw, sections.process_id)
+    parsed = _parse_exact_sections(raw, sections.process_id, pattern_resolved=True)
+    assert [row.target_sector_id for row in parsed.amplitude_destinations] == [10, 10]
+    raw["amplitude_destinations"] = [
+        (0, 0, 10, DIRECT_NONE_U32, 1, 0),
+        (1, 1, 20, DIRECT_NONE_U32, 1, 0),
+        (1, 2, 10, DIRECT_NONE_U32, 1, 0),
+    ]
+    raw["counts"] = (4, 3, 0, 2)
+    raw["public_flow_ids"] = [10, 20]
+    with pytest.raises(ArtifactError, match="not completely covered"):
+        _parse_exact_sections(raw, sections.process_id, pattern_resolved=True)

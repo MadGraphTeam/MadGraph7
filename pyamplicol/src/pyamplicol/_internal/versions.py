@@ -66,6 +66,22 @@ RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY = (
 RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY = (
     "rusticol.recurrence-helicity-selector-companion.v2"
 )
+# Full colour without the main schedule: companion only, one helicity per point.
+RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-selector-only-fc.v1"
+)
+# Union template companion with one amplitude per fermion-pairing pattern.
+RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-pattern-resolved-companion.v1"
+)
+# Crossed union members on the pattern-resolved companion (full-colour crossing).
+RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-companion-crossing.v1"
+)
+# Selector-only companion with an LC-extraction colour kernel (DDM M_LC payload).
+RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-companion-lc-kernel.v1"
+)
 ON_THE_FLY_RUNTIME_CAPABILITY = "rusticol.on-the-fly.complex-f64.v1"
 ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY = "rusticol.on-the-fly.lc-color.v1"
 ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY = (
@@ -75,6 +91,18 @@ SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY = (
     "rusticol.color-contraction.symmetric-group-fft.v1"
 )
 COMPILED_RUNTIME_SELECTORS_CAPABILITY = "rusticol.compiled.runtime-selectors.v1"
+# Runtime feature, not an artifact requirement (Runtime.evaluate_assignments).
+FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY = "rusticol.flavour-union-assignments.v1"
+# Runtime feature: crossed assignments (signed momenta) and their sign getters.
+FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY = "rusticol.flavour-union-assignments.v2"
+# Runtime feature: Runtime.relabel_assignment and flavour-union pattern tables.
+FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY = "rusticol.flavour-union-relabelling.v1"
+# Runtime feature: relabellings across sides with the same all-outgoing flavour.
+FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY = (
+    "rusticol.flavour-union-relabelling.v2"
+)
+# Runtime feature: flavour-union templates of contracted (full) colour.
+FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY = "rusticol.flavour-union-contracted-colour.v1"
 COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY = "compiled-plane-arena-v1"
 COMPILED_HELICITY_DUAL_LANE_CAPABILITY = "rusticol.compiled.helicity-dual-lane.v1"
 COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY = (
@@ -126,6 +154,10 @@ EVALUATOR_RUNTIME_CAPABILITIES = frozenset(
         RECURRENCE_COLOR_RUNTIME_CAPABILITY,
         RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
         RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
+        RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
+        RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
+        RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+        RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY,
         RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
         ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
         ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
@@ -1401,6 +1433,10 @@ __all__ = [
     "RECURRENCE_DIRECT_BINDING_ABI",
     "RECURRENCE_DIRECT_TEMPLATE_ABI",
     "RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY",
+    "RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY",
+    "RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY",
+    "RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY",
+    "RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY",
     "RECURRENCE_PLAN_ABI",
     "RECURRENCE_RUNTIME_LAYOUT_ABI",
     "RUNTIME_PHYSICS_SCHEMA_VERSION",

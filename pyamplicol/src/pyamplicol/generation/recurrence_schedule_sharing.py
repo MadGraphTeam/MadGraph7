@@ -45,6 +45,9 @@ _DIRECT_BINDING_JIT = 2
 _DIRECT_BINDING_NATIVE = 3
 _DIRECT_FLAG_USES_EXACT_FACTOR = 1 << 0
 _MISSING_U32 = (1 << 32) - 1
+_PURE_MASSLESS_ADJOINT_HELICITY_SUPPORT_ROLE = (
+    "helicity-support:pure-massless-adjoint-tree-v1"
+)
 _PROCESS_VARIABLE_SEMANTIC_ROLES = frozenset(
     {
         "process",
@@ -52,7 +55,7 @@ _PROCESS_VARIABLE_SEMANTIC_ROLES = frozenset(
         "fermion-pairing-semantic",
         "fermion-pairing-topology",
         "closure-reconstruction",
-        "helicity-support:pure-massless-adjoint-tree-v1",
+        _PURE_MASSLESS_ADJOINT_HELICITY_SUPPORT_ROLE,
         "helicity-equivalence:global-flip-v1",
     }
 )
@@ -1352,6 +1355,13 @@ def exact_recurrence_process_bijection(
             source_state_indices,
             source_template_changes,
         ) = source_relation
+        # The pure-massless-adjoint helicity support is side-dependent
+        # (``physical = -h`` for initial legs): never share it across a crossing.
+        if -1 in momentum_signs and (
+            _PURE_MASSLESS_ADJOINT_HELICITY_SUPPORT_ROLE in _semantic_roles(root)
+            or _PURE_MASSLESS_ADJOINT_HELICITY_SUPPORT_ROLE in _semantic_roles(target)
+        ):
+            return None
         sector_ids = _sector_bijection(
             root.physical_sectors,
             target.physical_sectors,
@@ -1438,6 +1448,10 @@ def exact_recurrence_process_bijection(
         )
         return result.with_digest(relation_digest)
     return None
+
+
+def _semantic_roles(logical: RecurrenceBuilderLogicalInputV1) -> set[str]:
+    return {row.role for row in logical.semantic_digests}
 
 
 def _fixed_semantic_digests_match(
@@ -1629,10 +1643,34 @@ def _external_leg_orbit_key(leg: RecurrenceExternalLegV1) -> tuple[object, ...]:
     )
 
 
+def external_crossing_relation(
+    root: Sequence[RecurrenceExternalLegV1],
+    target: Sequence[RecurrenceExternalLegV1],
+    source_slots: Sequence[int],
+) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    """Momentum and helicity signs per root slot of the source-state matching
+    root slot ``r`` -> target leg ``source_slots[r]``, as the exact process
+    bijection derives them, or ``None`` when the source states do not match.
+
+    Unlike that bijection, source templates need not map one to one: a
+    crossed program keeps its own sources (e.g. incoming and outgoing gluon
+    polarizations) and is evaluated at the signed momenta instead."""
+
+    relation = _external_source_relation(
+        tuple(root),
+        tuple(target),
+        tuple(int(slot) for slot in source_slots),
+        source_bijection=False,
+    )
+    return None if relation is None else (relation[0], relation[1])
+
+
 def _external_source_relation(
     root: tuple[RecurrenceExternalLegV1, ...],
     target: tuple[RecurrenceExternalLegV1, ...],
     source_slots: tuple[int, ...],
+    *,
+    source_bijection: bool = True,
 ) -> (
     tuple[
         tuple[int, ...],
@@ -1693,7 +1731,7 @@ def _external_source_relation(
             reverse = reverse_source_templates.setdefault(
                 other.source_template_id, state.source_template_id
             )
-            if (
+            if source_bijection and (
                 previous != other.source_template_id
                 or reverse != state.source_template_id
             ):
@@ -2449,16 +2487,31 @@ def encode_recurrence_process_binding(
     )
 
 
+_PLAIN_SCALARS = frozenset((str, int, float, bool, type(None)))
+_PLAIN_FIELDS: dict[type, tuple[str, ...]] = {}
+
+
 def _schedule_plain(value: object) -> object:
+    kind = type(value)
+    # Exact-type fast paths; the generic checks below give the same results.
+    if kind in _PLAIN_SCALARS:
+        return value
+    if kind is tuple or kind is list:
+        return [_schedule_plain(item) for item in value]
     if is_dataclass(value) and not isinstance(value, type):
+        names = _PLAIN_FIELDS.get(kind)
+        if names is None:
+            names = _PLAIN_FIELDS.setdefault(
+                kind, tuple(item.name for item in fields(value))
+            )
         result: dict[str, object] = {}
-        for item in fields(value):
-            if item.name == "process_id":
-                result[item.name] = "<shared-schedule>"
-            elif item.name in {"process_support_mask", "support_mask"}:
-                result[item.name] = 1
+        for name in names:
+            if name == "process_id":
+                result[name] = "<shared-schedule>"
+            elif name in {"process_support_mask", "support_mask"}:
+                result[name] = 1
             else:
-                result[item.name] = _schedule_plain(getattr(value, item.name))
+                result[name] = _schedule_plain(getattr(value, name))
         return result
     if isinstance(value, Mapping):
         return {
@@ -2670,6 +2723,7 @@ __all__ = [
     "build_recurrence_process_executor_pack",
     "encode_recurrence_process_binding",
     "exact_recurrence_process_bijection",
+    "external_crossing_relation",
     "intern_recurrence_schedules",
     "recurrence_helicity_selector_schedule_digest",
     "recurrence_native_schedule_semantic_digest",

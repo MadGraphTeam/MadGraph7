@@ -303,6 +303,9 @@ class TestCmdShell1(unittest.TestCase):
                     'apply_flavor_grouping': True,
                     'merge_same_topologies': True,
                     'merge_quartic_vertices': False,
+                    'amplicol_flavor_unions': True,
+                    'amplicol_flavor_union_crossing': True,
+                    'amplicol_selector_only_full_colour': True,
                     'nb_core_pythia8': None,
                     'nb_core_delphes': None,
                         }

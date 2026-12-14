@@ -336,6 +336,29 @@ def _add_process_grouping_options(
                 "symmetries of the allowed model vertices and generate the others"
             ),
         )
+        parser.add_argument(
+            "--flavor-unions",
+            dest="process.flavor_unions",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help=(
+                "with --flavor-blind-strict, join flavour classes that differ "
+                "only in massless quark flavours into flavour unions (in "
+                "development)"
+            ),
+        )
+        parser.add_argument(
+            "--flavor-union-crossing",
+            dest="process.flavor_union_crossing",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help=(
+                "with --flavor-unions, key unions of quarks and gluons by their "
+                "all-outgoing content so one template serves every crossing "
+                "(leading colour, or full colour with a pattern-resolved "
+                "companion; in development)"
+            ),
+        )
     parser.add_argument(
         "--consider-charge-conjugation",
         dest="process.consider_charge_conjugation",
@@ -446,6 +469,16 @@ def _add_generation_options(parser: argparse.ArgumentParser) -> None:
         dest="generation.pack_payloads",
         action=argparse.BooleanOptionalAction,
         default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--selector-only-full-colour",
+        dest="generation.selector_only_full_colour",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help=(
+            "NLC/full recurrence: keep only the helicity-selector companion "
+            "(no main schedule); such processes evaluate one helicity per point"
+        ),
     )
     parser.add_argument(
         "--particle-veto",

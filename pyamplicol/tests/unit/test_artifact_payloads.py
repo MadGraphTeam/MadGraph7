@@ -143,3 +143,56 @@ def test_inspection_reads_packed_payloads(tmp_path: Path) -> None:
     packed = inspect_artifact(root)
     assert packed.integrity == "verified"
     assert packed.processes == loose.processes
+
+
+@pytest.mark.parametrize("compression", ["on", "off"])
+def test_large_packed_payloads_are_stored_compressed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compression: str
+) -> None:
+    pytest.importorskip("pyamplicol._rusticol")
+    from pyamplicol.artifacts.writer import ArtifactBuilder
+    from pyamplicol.generation import artifact_writer
+    from tests.unit import test_artifacts as fixtures
+
+    monkeypatch.setenv("PYAMPLICOL_PAYLOAD_COMPRESSION", compression)
+    root = tmp_path / "artifact"
+    big = b"".join(i.to_bytes(4, "little") for i in range(20_000))
+    with ArtifactBuilder(root, packs=artifact_writer._packs_payload) as builder:
+        builder.add_json(
+            "processes/dd_to_z/execution.json",
+            {"plan": [1, 2, 3]},
+            role="evaluator-manifest",
+            process_id="dd_to_z",
+        )
+        builder.add_bytes(
+            "recurrence/schedules/ab/recurrence-runtime.pacbin",
+            big,
+            role="evaluator-manifest",
+            media_type="application/octet-stream",
+            process_id="dd_to_z",
+        )
+        builder.seal_payload_container()
+        assert (
+            builder.read_staged("recurrence/schedules/ab/recurrence-runtime.pacbin")
+            == big
+        )
+        builder.finalize(
+            kind="pyamplicol-process",
+            producer=fixtures._producer(),
+            model=fixtures._model(),
+            configuration=fixtures._configuration(),
+            processes=[fixtures._process()],
+            default_process_id="dd_to_z",
+            runtime=fixtures._runtime(),
+        )
+    manifest = load_manifest(root, verify_payloads=True)
+    payloads = ArtifactPayloads(manifest)
+    assert (
+        payloads.read_bytes("recurrence/schedules/ab/recurrence-runtime.pacbin") == big
+    )
+    with PacbinReader.open(root / "payloads.pacbin", verify_payloads=True) as reader:
+        member = reader.member("recurrence/schedules/ab/recurrence-runtime.pacbin")
+        # small payloads stay raw
+        assert not reader.member("processes/dd_to_z/execution.json").compressed
+    assert member.compressed is (compression == "on")
+    assert (member.length < len(big)) is (compression == "on")

@@ -52,11 +52,13 @@ pub use color_contraction::{
     RuntimeColorContractionReducer, RuntimeFactorizedColorContraction,
     RuntimeFactorizedColorContractionEntry, RuntimeSymmetricGroupColorContraction,
     RuntimeSymmetricGroupKernel, decode_recurrence_color_contraction_v3,
-    recurrence_color_contraction_digest,
+    decode_recurrence_color_lc_kernel_v3, recurrence_color_contraction_digest,
 };
 pub(crate) use color_contraction::{
     RuntimeSymmetricGroupColorWorkspace, RuntimeSymmetricGroupPairWorkspace,
 };
+#[cfg(test)]
+pub(crate) use color_contraction::{S3_FC_TEST_KERNELS, S3_LC_TEST_KERNELS};
 pub use construct::RecurrenceBuildProgress;
 #[doc(hidden)]
 pub use construct::RecurrenceGenerationTelemetry;
@@ -95,9 +97,10 @@ pub(crate) use direct_plan::tests::{
 pub use direct_plan::{
     DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE, DIRECT_NONE_U32,
     DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
-    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation, DirectExecutorRole,
-    DirectFinalizationRow, DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor,
-    DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
+    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation,
+    DirectDestinationPatterns, DirectExecutorRole, DirectFinalizationRow,
+    DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor, DirectMomentumTerm,
+    DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
     DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection,
     DirectRowGroupDescriptor, DirectSelectorDomainDescriptor, DirectSelectorWorkSummary,
     DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,

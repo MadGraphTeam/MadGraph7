@@ -28,6 +28,16 @@ const MAX_FACTOR_RANK: u32 = u32::BITS - 1;
 // requested workspace growth may exceed it.
 const TARGET_SYMMETRIC_GROUP_LANE_WORKSPACE_BYTES: usize = 512 * 1024 * 1024;
 const ZERO_SECTOR_OWNER: u32 = u32::MAX;
+
+/// Requested lanes capped by the budget; a binding cap rounds down to even, so
+/// every caller's tiles keep the same 2-wide SIMD point pairing.
+fn even_bounded_lane_capacity(requested: usize, budget_lanes: usize) -> usize {
+    if requested <= budget_lanes {
+        requested
+    } else {
+        (budget_lanes & !1).max(1)
+    }
+}
 const FLAG_INCLUDES_COLOR_FACTOR: u32 = 1 << 0;
 const KNOWN_FLAGS: u32 = FLAG_INCLUDES_COLOR_FACTOR;
 
@@ -41,6 +51,8 @@ fn malformed(message: impl Into<String>) -> RusticolError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum RecurrenceColorAccuracy {
+    /// Only an LC-extraction kernel payload (`decode_recurrence_color_lc_kernel_v3`).
+    Lc = 0,
     Nlc = 1,
     Full = 2,
 }
@@ -250,6 +262,14 @@ pub struct RuntimeSymmetricGroupColorContraction {
     kernels: Arc<[RuntimeSymmetricGroupKernel]>,
     scalar_same_channel_low_rank_kernels: Option<Arc<[RuntimeSymmetricGroupLowRankKernel]>>,
     residual_entries: Arc<[RuntimeFactorizedColorContractionEntry]>,
+    /// LC-extraction kernels applied to FC's gathered and transformed lanes.
+    lc: Option<Arc<RuntimeSymmetricGroupLcKernels>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct RuntimeSymmetricGroupLcKernels {
+    kernels: Arc<[RuntimeSymmetricGroupKernel]>,
+    residual_entries: Arc<[RuntimeFactorizedColorContractionEntry]>,
 }
 
 impl PartialEq for RuntimeSymmetricGroupColorContraction {
@@ -262,6 +282,7 @@ impl PartialEq for RuntimeSymmetricGroupColorContraction {
             && self.scalar_same_channel_low_rank_kernels
                 == other.scalar_same_channel_low_rank_kernels
             && self.residual_entries.as_ref() == other.residual_entries.as_ref()
+            && self.lc == other.lc
     }
 }
 
@@ -288,6 +309,11 @@ impl RuntimeSymmetricGroupColorContraction {
 
     pub fn residual_entries(&self) -> &[RuntimeFactorizedColorContractionEntry] {
         self.residual_entries.as_ref()
+    }
+
+    /// Whether an LC-extraction kernel is attached (`reduce_prepared_lc_lanes`).
+    pub fn has_lc_kernels(&self) -> bool {
+        self.lc.is_some()
     }
 
     pub(crate) fn workspace(
@@ -326,7 +352,7 @@ impl RuntimeSymmetricGroupColorContraction {
             .and_then(|value| value.checked_add(std::mem::size_of::<f64>()))
             .ok_or_else(|| malformed("symmetric-group lane workspace bytes overflow usize"))?;
         let budget_lanes = (TARGET_SYMMETRIC_GROUP_LANE_WORKSPACE_BYTES / bytes_per_lane).max(1);
-        Ok(requested.min(budget_lanes))
+        Ok(even_bounded_lane_capacity(requested, budget_lanes))
     }
 
     /// Reduce one component/helicity tile.  A call that exceeds the retained
@@ -352,23 +378,12 @@ impl RuntimeSymmetricGroupColorContraction {
 
         // Residual and eligible/residual cross rows are contracted while the
         // gathered amplitudes are still in their authenticated local order.
-        for entry in self.residual_entries.iter() {
-            let left = entry.left_group_index as usize * lane_count;
-            let right = entry.right_group_index as usize * lane_count;
-            for lane in 0..lane_count {
-                let left_value = workspace.gathered[left + lane];
-                let right_value = workspace.gathered[right + lane];
-                let product_re = left_value
-                    .0
-                    .mul_add(right_value.0, left_value.1 * right_value.1);
-                let product_im = left_value
-                    .1
-                    .mul_add(right_value.0, -left_value.0 * right_value.1);
-                workspace.reduced[lane] += entry
-                    .coefficient_re
-                    .mul_add(product_re, -entry.coefficient_im * product_im);
-            }
-        }
+        contract_residual_entries(
+            &self.residual_entries,
+            &workspace.gathered,
+            lane_count,
+            &mut workspace.reduced,
+        );
 
         let channel_stride = self.group_order * lane_count;
         for channel in 0..self.channel_count {
@@ -394,6 +409,42 @@ impl RuntimeSymmetricGroupColorContraction {
         Ok(())
     }
 
+    /// LC-extraction pass over the lanes the last [`Self::reduce_lanes`] gathered
+    /// and transformed (neither buffer is overwritten after it); dense blocks.
+    pub(crate) fn reduce_prepared_lc_lanes<'w>(
+        &self,
+        workspace: &'w mut RuntimeSymmetricGroupColorWorkspace,
+        lane_count: usize,
+    ) -> RusticolResult<&'w [f64]> {
+        let lc = self.lc.as_deref().ok_or_else(|| {
+            RusticolError::internal("symmetric-group LC pass without an LC-extraction kernel")
+        })?;
+        workspace.validate(self, lane_count)?;
+        if workspace.reduced_lc.len() < lane_count {
+            return Err(RusticolError::integrity(
+                "symmetric-group color workspace has no LC-extraction lanes",
+            ));
+        }
+        let RuntimeSymmetricGroupColorWorkspace {
+            gathered,
+            transformed,
+            reduced_lc,
+            ..
+        } = workspace;
+        reduced_lc[..lane_count].fill(0.0);
+        contract_residual_entries(&lc.residual_entries, gathered, lane_count, reduced_lc);
+        reduce_transformed_dense_kernels(
+            &self.fft_plan,
+            self.group_order,
+            &lc.kernels,
+            transformed,
+            lane_count,
+            self.group_order * lane_count,
+            reduced_lc,
+        );
+        Ok(&reduced_lc[..lane_count])
+    }
+
     #[inline(never)]
     fn reduce_transformed_dense(
         &self,
@@ -401,46 +452,15 @@ impl RuntimeSymmetricGroupColorContraction {
         lane_count: usize,
         channel_stride: usize,
     ) {
-        let normalization = 1.0 / self.group_order as f64;
-        for kernel in self.kernels.iter() {
-            let left_channel = kernel.left_channel_index as usize;
-            let right_channel = kernel.right_channel_index as usize;
-            let left = &workspace.transformed
-                [left_channel * channel_stride..(left_channel + 1) * channel_stride];
-            let right = &workspace.transformed
-                [right_channel * channel_stride..(right_channel + 1) * channel_stride];
-            for block in self.fft_plan.blocks() {
-                let dimension = block.dimension();
-                let offset = block.coefficient_offset();
-                let coefficients =
-                    &kernel.fourier_coefficients[offset..offset + block.coefficient_count()];
-                let block_weight = dimension as f64 * normalization * kernel.pair_scale;
-                if left_channel == right_channel {
-                    contract_real_hermitian_same_channel_block(
-                        left,
-                        coefficients,
-                        dimension,
-                        offset,
-                        lane_count,
-                        lane_count,
-                        block_weight,
-                        &mut workspace.reduced,
-                    );
-                } else {
-                    contract_general_cross_block(
-                        left,
-                        right,
-                        coefficients,
-                        dimension,
-                        offset,
-                        lane_count,
-                        lane_count,
-                        block_weight,
-                        &mut workspace.reduced,
-                    );
-                }
-            }
-        }
+        reduce_transformed_dense_kernels(
+            &self.fft_plan,
+            self.group_order,
+            &self.kernels,
+            &workspace.transformed,
+            lane_count,
+            channel_stride,
+            &mut workspace.reduced,
+        );
     }
 
     #[inline(never)]
@@ -522,6 +542,84 @@ impl RuntimeSymmetricGroupColorContraction {
                         &mut workspace.reduced,
                     );
                 }
+            }
+        }
+    }
+}
+
+/// Direct residual rows on gathered lane-minor amplitudes into `reduced`.
+fn contract_residual_entries(
+    entries: &[RuntimeFactorizedColorContractionEntry],
+    gathered: &[SymmetricGroupComplex64],
+    lane_count: usize,
+    reduced: &mut [f64],
+) {
+    for entry in entries {
+        let left = entry.left_group_index as usize * lane_count;
+        let right = entry.right_group_index as usize * lane_count;
+        for lane in 0..lane_count {
+            let left_value = gathered[left + lane];
+            let right_value = gathered[right + lane];
+            let product_re = left_value
+                .0
+                .mul_add(right_value.0, left_value.1 * right_value.1);
+            let product_im = left_value
+                .1
+                .mul_add(right_value.0, -left_value.0 * right_value.1);
+            reduced[lane] += entry
+                .coefficient_re
+                .mul_add(product_re, -entry.coefficient_im * product_im);
+        }
+    }
+}
+
+/// Dense Young-block contraction of `kernels` on transformed lanes into `reduced`.
+#[inline(always)]
+fn reduce_transformed_dense_kernels(
+    fft_plan: &SymmetricGroupFftPlan,
+    group_order: usize,
+    kernels: &[RuntimeSymmetricGroupKernel],
+    transformed: &[SymmetricGroupComplex64],
+    lane_count: usize,
+    channel_stride: usize,
+    reduced: &mut [f64],
+) {
+    let normalization = 1.0 / group_order as f64;
+    for kernel in kernels {
+        let left_channel = kernel.left_channel_index as usize;
+        let right_channel = kernel.right_channel_index as usize;
+        let left = &transformed[left_channel * channel_stride..(left_channel + 1) * channel_stride];
+        let right =
+            &transformed[right_channel * channel_stride..(right_channel + 1) * channel_stride];
+        for block in fft_plan.blocks() {
+            let dimension = block.dimension();
+            let offset = block.coefficient_offset();
+            let coefficients =
+                &kernel.fourier_coefficients[offset..offset + block.coefficient_count()];
+            let block_weight = dimension as f64 * normalization * kernel.pair_scale;
+            if left_channel == right_channel {
+                contract_real_hermitian_same_channel_block(
+                    left,
+                    coefficients,
+                    dimension,
+                    offset,
+                    lane_count,
+                    lane_count,
+                    block_weight,
+                    reduced,
+                );
+            } else {
+                contract_general_cross_block(
+                    left,
+                    right,
+                    coefficients,
+                    dimension,
+                    offset,
+                    lane_count,
+                    lane_count,
+                    block_weight,
+                    reduced,
+                );
             }
         }
     }
@@ -710,6 +808,8 @@ pub(crate) struct RuntimeSymmetricGroupColorWorkspace {
     gathered: Vec<SymmetricGroupComplex64>,
     transformed: Vec<SymmetricGroupComplex64>,
     reduced: Vec<f64>,
+    /// LC-extraction totals; empty without an LC kernel.
+    reduced_lc: Vec<f64>,
     fft: SymmetricGroupFftWorkspace,
 }
 
@@ -759,6 +859,17 @@ impl RuntimeSymmetricGroupColorWorkspace {
             ))
         })?;
         reduced.resize(lane_capacity, 0.0);
+        let mut reduced_lc = Vec::new();
+        if contraction.lc.is_some() {
+            reduced_lc
+                .try_reserve_exact(lane_capacity)
+                .map_err(|error| {
+                    RusticolError::internal(format!(
+                        "symmetric-group LC workspace allocation failed: {error}"
+                    ))
+                })?;
+            reduced_lc.resize(lane_capacity, 0.0);
+        }
         let fft = contraction.fft_plan.workspace(lane_capacity)?;
         Ok(Self {
             degree: contraction.degree,
@@ -769,6 +880,7 @@ impl RuntimeSymmetricGroupColorWorkspace {
             gathered,
             transformed,
             reduced,
+            reduced_lc,
             fft,
         })
     }
@@ -800,10 +912,12 @@ impl RuntimeSymmetricGroupColorWorkspace {
         contraction: &RuntimeSymmetricGroupColorContraction,
         lane_count: usize,
     ) -> RusticolResult<()> {
-        if lane_count <= self.lane_capacity {
+        if lane_count <= self.lane_capacity
+            && (contraction.lc.is_none() || self.reduced_lc.len() >= self.lane_capacity)
+        {
             return Ok(());
         }
-        *self = Self::new(contraction, lane_count)?;
+        *self = Self::new(contraction, lane_count.max(self.lane_capacity))?;
         Ok(())
     }
 
@@ -1283,6 +1397,28 @@ impl RuntimeFactorizedColorContraction {
     }
 }
 
+/// Synthetic S3 fixture kernels: diagonal-left, cross, diagonal-right, and
+/// the residual (0, 12) and (12, 12) weights.
+#[cfg(test)]
+pub(crate) type S3TestKernels = ([f64; 6], [f64; 6], [f64; 6], f64, f64);
+#[cfg(test)]
+pub(crate) const S3_FC_TEST_KERNELS: S3TestKernels = (
+    [6.0, 1.0, 2.0, 3.0, 3.0, 4.0],
+    [1.0, 2.0, 0.0, -1.0, 0.5, 3.0],
+    [7.0, 0.0, 2.0, -1.0, -1.0, 0.0],
+    0.25,
+    5.0,
+);
+/// Another inverse-Hermitian kernel set, standing in for M_LC in tests.
+#[cfg(test)]
+pub(crate) const S3_LC_TEST_KERNELS: S3TestKernels = (
+    [5.0, 2.0, 1.0, 0.5, 0.5, -1.0],
+    [0.5, -1.0, 2.0, 0.0, 1.0, 1.5],
+    [4.0, 1.0, 0.0, 2.0, 2.0, 3.0],
+    0.75,
+    3.0,
+);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecurrenceColorContraction {
     accuracy: RecurrenceColorAccuracy,
@@ -1393,6 +1529,71 @@ impl RecurrenceColorContraction {
 
     pub fn runtime_reducer(&self) -> Option<&RuntimeColorContractionReducer> {
         self.runtime_reducer.as_ref()
+    }
+
+    /// Attach a decoded LC-extraction kernel to this one-component
+    /// symmetric-group FC contraction; both must share every group map and
+    /// the channel partition, so the LC pass reuses FC's transform.
+    pub fn attach_lc_kernel(&mut self, lc: RecurrenceColorContraction) -> RusticolResult<()> {
+        let incompatible = |message: &str| {
+            RusticolError::integrity(format!("companion LC-extraction kernel {message}"))
+        };
+        if lc.accuracy != RecurrenceColorAccuracy::Lc || !lc.includes_color_factor {
+            return Err(incompatible(
+                "must be an LC-accuracy payload that includes the colour factor",
+            ));
+        }
+        if lc.component_count != 1
+            || self.component_count != 1
+            || lc.storage != RecurrenceColorStorage::ConvolutionKernels
+            || self.storage != RecurrenceColorStorage::ConvolutionKernels
+        {
+            return Err(incompatible(
+                "needs one-component convolution-kernel storage on both sides",
+            ));
+        }
+        if lc.group_count != self.group_count
+            || lc.sector_count != self.sector_count
+            || lc.local_group_count != self.local_group_count
+            || lc.destination_count != self.destination_count
+            || lc.ordered_group_ids != self.ordered_group_ids
+            || lc.destination_by_group != self.destination_by_group
+            || lc.sector_by_group != self.sector_by_group
+            || lc.component_by_group != self.component_by_group
+            || lc.owner_by_sector != self.owner_by_sector
+            || lc.factorization != self.factorization
+        {
+            return Err(incompatible(
+                "disagrees with the FC contraction's groups or channels",
+            ));
+        }
+        let Some(RuntimeColorContractionReducer::SymmetricGroupFourier(lc_runtime)) =
+            lc.runtime_reducer
+        else {
+            return Err(incompatible("is not a symmetric-group Fourier kernel"));
+        };
+        let Some(RuntimeColorContractionReducer::SymmetricGroupFourier(fc_runtime)) =
+            self.runtime_reducer.as_mut()
+        else {
+            return Err(incompatible(
+                "needs a symmetric-group Fourier FC reducer (Walsh and direct are refused)",
+            ));
+        };
+        if lc_runtime.degree != fc_runtime.degree
+            || lc_runtime.group_order != fc_runtime.group_order
+            || lc_runtime.channel_count != fc_runtime.channel_count
+            || lc_runtime.local_group_count != fc_runtime.local_group_count
+            || fc_runtime.lc.is_some()
+        {
+            return Err(incompatible(
+                "disagrees with the FC symmetric-group reducer shape",
+            ));
+        }
+        fc_runtime.lc = Some(Arc::new(RuntimeSymmetricGroupLcKernels {
+            kernels: lc_runtime.kernels,
+            residual_entries: lc_runtime.residual_entries,
+        }));
+        Ok(())
     }
 
     pub fn ordered_destination_id(
@@ -1536,9 +1737,24 @@ impl RecurrenceColorContraction {
                 .iter()
                 .all(|destination| *destination < destination_count)
         );
-        let diagonal_left = [6.0, 1.0, 2.0, 3.0, 3.0, 4.0];
-        let cross = [1.0, 2.0, 0.0, -1.0, 0.5, 3.0];
-        let diagonal_right = [7.0, 0.0, 2.0, -1.0, -1.0, 0.0];
+        Self::symmetric_group_s3_with_kernels_for_runtime_test(
+            destination_by_group,
+            destination_count,
+            RecurrenceColorAccuracy::Full,
+            S3_FC_TEST_KERNELS,
+        )
+    }
+
+    /// The S3 fixture of `kernels` (diagonal-left, cross, diagonal-right,
+    /// residual (0, 12) and (12, 12) weights) at `accuracy`.
+    #[cfg(test)]
+    pub(crate) fn symmetric_group_s3_with_kernels_for_runtime_test(
+        destination_by_group: Vec<u32>,
+        destination_count: u32,
+        accuracy: RecurrenceColorAccuracy,
+        kernels: S3TestKernels,
+    ) -> Self {
+        let (diagonal_left, cross, diagonal_right, residual_cross, residual_diagonal) = kernels;
         let mut entries = Vec::new();
         let mut push = |left_group_id, right_group_id, weight_re, symmetry_factor| {
             entries.push(RawColorContractionEntry {
@@ -1559,11 +1775,11 @@ impl RecurrenceColorContraction {
         for (relative, weight) in diagonal_right.into_iter().enumerate() {
             push(6, 6 + relative as u32, weight, 1.0);
         }
-        push(0, 12, 0.25, 2.0);
+        push(0, 12, residual_cross, 2.0);
         for left in 1..12 {
             push(left, 12, 0.0, 2.0);
         }
-        push(12, 12, 5.0, 1.0);
+        push(12, 12, residual_diagonal, 1.0);
         let factorization = FactorizedColorContraction {
             kind: FactorizedColorContractionKind::SymmetricGroupFourier,
             rank: 3,
@@ -1576,7 +1792,7 @@ impl RecurrenceColorContraction {
         let ordered_group_ids = (0..13).collect::<Vec<_>>();
         let ordered_destination_ids = destination_by_group.clone();
         Self {
-            accuracy: RecurrenceColorAccuracy::Full,
+            accuracy,
             storage: RecurrenceColorStorage::ConvolutionKernels,
             includes_color_factor: true,
             group_count: 13,
@@ -1628,12 +1844,24 @@ impl RecurrenceColorContraction {
         amplitudes: &[(f64, f64)],
         lane_count: usize,
     ) -> Vec<f64> {
+        Self::symmetric_group_s3_dense_with_kernels_for_runtime_test(
+            amplitudes,
+            lane_count,
+            S3_FC_TEST_KERNELS,
+        )
+    }
+
+    /// Dense oracle of [`Self::symmetric_group_s3_with_kernels_for_runtime_test`].
+    #[cfg(test)]
+    pub(crate) fn symmetric_group_s3_dense_with_kernels_for_runtime_test(
+        amplitudes: &[(f64, f64)],
+        lane_count: usize,
+        kernels: S3TestKernels,
+    ) -> Vec<f64> {
         assert!(lane_count > 0);
         assert_eq!(amplitudes.len(), 13 * lane_count);
 
-        let diagonal_left = [6.0, 1.0, 2.0, 3.0, 3.0, 4.0];
-        let cross = [1.0, 2.0, 0.0, -1.0, 0.5, 3.0];
-        let diagonal_right = [7.0, 0.0, 2.0, -1.0, -1.0, 0.0];
+        let (diagonal_left, cross, diagonal_right, residual_cross, residual_diagonal) = kernels;
         let kernels = [&diagonal_left[..], &cross[..], &diagonal_right[..]];
         let channel_pairs = [(0usize, 0usize), (0, 1), (1, 1)];
         let permutations = [
@@ -1683,8 +1911,10 @@ impl RecurrenceColorContraction {
             // 5 * |A12|^2; the intervening cross rows are exact zeros.
             let first = amplitudes[lane];
             let residual = amplitudes[12 * lane_count + lane];
-            expected[lane] += 0.5 * first.0.mul_add(residual.0, first.1 * residual.1);
-            expected[lane] += 5.0 * residual.0.mul_add(residual.0, residual.1 * residual.1);
+            expected[lane] +=
+                2.0 * residual_cross * first.0.mul_add(residual.0, first.1 * residual.1);
+            expected[lane] +=
+                residual_diagonal * residual.0.mul_add(residual.0, residual.1 * residual.1);
         }
         expected
     }
@@ -1776,6 +2006,21 @@ impl FusedIterator for RuntimeColorContractionEntries<'_> {}
 pub fn decode_recurrence_color_contraction_v3(
     bytes: &[u8],
 ) -> RusticolResult<RecurrenceColorContraction> {
+    decode_color_contraction_v3(bytes, false)
+}
+
+/// Decode a companion LC-extraction kernel (accuracy "lc", discriminant 0);
+/// the main decoder keeps refusing that accuracy.
+pub fn decode_recurrence_color_lc_kernel_v3(
+    bytes: &[u8],
+) -> RusticolResult<RecurrenceColorContraction> {
+    decode_color_contraction_v3(bytes, true)
+}
+
+fn decode_color_contraction_v3(
+    bytes: &[u8],
+    lc_kernel: bool,
+) -> RusticolResult<RecurrenceColorContraction> {
     let mut reader = Reader::new(bytes);
     if reader.take(8, "magic")? != MAGIC {
         return Err(malformed("invalid payload magic"));
@@ -1787,7 +2032,15 @@ pub fn decode_recurrence_color_contraction_v3(
         return Err(malformed("header size does not match codec v3"));
     }
     let storage = RecurrenceColorStorage::decode(reader.u32("storage")?)?;
-    let accuracy = RecurrenceColorAccuracy::decode(reader.u32("color accuracy")?)?;
+    let accuracy = match (lc_kernel, reader.u32("color accuracy")?) {
+        (false, value) => RecurrenceColorAccuracy::decode(value)?,
+        (true, 0) => RecurrenceColorAccuracy::Lc,
+        (true, value) => {
+            return Err(malformed(format!(
+                "LC-extraction kernel has color-accuracy discriminant {value}"
+            )));
+        }
+    };
     let flags = reader.u32("flags")?;
     if flags & !KNOWN_FLAGS != 0 {
         return Err(malformed("payload declares unknown flags"));
@@ -1926,10 +2179,9 @@ pub fn decode_recurrence_color_contraction_v3(
             entry_count
         }
         RecurrenceColorStorage::Repeated => {
-            if component_count < 2 {
-                return Err(malformed(
-                    "repeated storage requires at least two components",
-                ));
+            // One component is the selector-local contraction (keeps its Walsh form).
+            if component_count < 1 {
+                return Err(malformed("repeated storage requires a component"));
             }
             if local_group_count == 0
                 || local_group_count.checked_mul(component_count) != Some(group_count)
@@ -2817,6 +3069,7 @@ fn build_runtime_symmetric_group_convolution(
         kernels: kernels.into(),
         scalar_same_channel_low_rank_kernels,
         residual_entries: residual_entries.into(),
+        lc: None,
     })
 }
 
@@ -3080,9 +3333,11 @@ pub(crate) mod tests {
         }
 
         fn convolution_s3_with_residual() -> Self {
-            let diagonal_left = [6.0, 1.0, 2.0, 3.0, 3.0, 4.0];
-            let cross = [1.0, 2.0, 0.0, -1.0, 0.5, 3.0];
-            let diagonal_right = [7.0, 0.0, 2.0, -1.0, -1.0, 0.0];
+            Self::convolution_s3_with_kernels(S3_FC_TEST_KERNELS)
+        }
+
+        fn convolution_s3_with_kernels(kernels: S3TestKernels) -> Self {
+            let (diagonal_left, cross, diagonal_right, residual_cross, residual_diagonal) = kernels;
             let mut entries = Vec::new();
             let mut exact_factors = Vec::new();
             let mut push = |left: u32, right: u32, weight: f64, symmetry: f64| {
@@ -3110,11 +3365,11 @@ pub(crate) mod tests {
                 push(6, 6 + relative as u32, weight, 1.0);
             }
             // Ordinary direct rows touching the residual suffix follow kernels.
-            push(0, 12, 0.25, 2.0);
+            push(0, 12, residual_cross, 2.0);
             for left in 1..12 {
                 push(left, 12, 0.0, 2.0);
             }
-            push(12, 12, 5.0, 1.0);
+            push(12, 12, residual_diagonal, 1.0);
             let logical_entry_count = entries.len() as u64;
             Self {
                 storage: 3,
@@ -3221,6 +3476,14 @@ pub(crate) mod tests {
             "expected {expected:?} in {:?}",
             error.message()
         );
+    }
+
+    #[test]
+    fn binding_lane_budget_rounds_down_to_even() {
+        assert_eq!(even_bounded_lane_capacity(5, 512), 5);
+        assert_eq!(even_bounded_lane_capacity(256, 75), 74);
+        assert_eq!(even_bounded_lane_capacity(256, 74), 74);
+        assert_eq!(even_bounded_lane_capacity(256, 1), 1);
     }
 
     #[test]
@@ -3737,6 +4000,80 @@ pub(crate) mod tests {
         assert_eq!(workspace.gathered.as_ptr(), gathered_pointer);
         assert_eq!(workspace.transformed.as_ptr(), transformed_pointer);
         assert_eq!(workspace.reduced.as_ptr(), reduced_pointer);
+    }
+
+    #[test]
+    fn lc_extraction_kernel_reuses_the_fc_transform_and_matches_its_dense_form() {
+        let fc_wire = TestWire::convolution_s3_with_kernels(S3_FC_TEST_KERNELS);
+        let mut lc_wire = TestWire::convolution_s3_with_kernels(S3_LC_TEST_KERNELS);
+        lc_wire.accuracy = 0;
+        // Only the LC decoder takes accuracy "lc", and nothing else.
+        error_contains(&lc_wire.encode(), "color-accuracy discriminant 0");
+        assert!(decode_recurrence_color_lc_kernel_v3(&fc_wire.encode()).is_err());
+        let lc = decode_recurrence_color_lc_kernel_v3(&lc_wire.encode()).unwrap();
+        assert_eq!(lc.accuracy(), RecurrenceColorAccuracy::Lc);
+        let plain = decode_recurrence_color_contraction_v3(&fc_wire.encode()).unwrap();
+        let mut plan = plain.clone();
+        plan.attach_lc_kernel(lc.clone()).unwrap();
+        assert!(plan.clone().attach_lc_kernel(lc.clone()).is_err());
+        // Other group maps and Walsh FC reducers are refused.
+        let mut shifted = lc_wire.clone();
+        shifted.destination_by_group = (0..13).map(|value| value + 3).collect();
+        let shifted = decode_recurrence_color_lc_kernel_v3(&shifted.encode()).unwrap();
+        assert!(plain.clone().attach_lc_kernel(shifted).is_err());
+        assert!(
+            klein_four_walsh_fixture()
+                .attach_lc_kernel(lc.clone())
+                .is_err()
+        );
+
+        let reducer = |plan: &RecurrenceColorContraction| match plan.runtime_reducer() {
+            Some(RuntimeColorContractionReducer::SymmetricGroupFourier(reducer)) => reducer.clone(),
+            _ => panic!("expected symmetric-group runtime reducer"),
+        };
+        let (plain, with_lc) = (reducer(&plain), reducer(&plan));
+        assert!(!plain.has_lc_kernels() && with_lc.has_lc_kernels());
+        let lane_count = 3;
+        let amplitudes = (0..13 * lane_count)
+            .map(|index| {
+                let real = ((index * 13 + 2) % 31) as f64 / 6.0 - 2.0;
+                let imaginary = ((index * 7 + 1) % 19) as f64 / 5.0 - 1.1;
+                (real, imaginary)
+            })
+            .collect::<Vec<_>>();
+        let amplitude = |group: usize, lane: usize| Ok(amplitudes[group * lane_count + lane]);
+        let mut plain_workspace = plain.workspace(lane_count).unwrap();
+        plain
+            .reduce_lanes(&mut plain_workspace, lane_count, amplitude)
+            .unwrap();
+        let mut workspace = with_lc.workspace(lane_count).unwrap();
+        with_lc
+            .reduce_lanes(&mut workspace, lane_count, amplitude)
+            .unwrap();
+        let fc = workspace.reduced(lane_count).unwrap().to_vec();
+        // FC is bitwise the plain reducer's, before and after the LC pass.
+        for (with, without) in fc.iter().zip(plain_workspace.reduced(lane_count).unwrap()) {
+            assert_eq!(with.to_bits(), without.to_bits());
+        }
+        let lc_values = with_lc
+            .reduce_prepared_lc_lanes(&mut workspace, lane_count)
+            .unwrap()
+            .to_vec();
+        assert_eq!(fc, workspace.reduced(lane_count).unwrap());
+        let expected =
+            RecurrenceColorContraction::symmetric_group_s3_dense_with_kernels_for_runtime_test(
+                &amplitudes,
+                lane_count,
+                S3_LC_TEST_KERNELS,
+            );
+        for (actual, expected) in lc_values.iter().zip(expected) {
+            assert!((actual - expected).abs() <= 2.0e-11 * expected.abs().max(1.0));
+        }
+        assert!(
+            plain
+                .reduce_prepared_lc_lanes(&mut plain_workspace, lane_count)
+                .is_err()
+        );
     }
 
     #[test]

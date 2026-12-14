@@ -186,6 +186,25 @@ pub const RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY: &str =
     crate::recurrence::RECURRENCE_CONTRACTED_COLOR_CAPABILITY;
 pub const RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY: &str =
     "rusticol.recurrence-helicity-selector-companion.v2";
+/// Full-colour process without the main contracted-colour schedule: evaluated
+/// only through its helicity-selector companion, one helicity per point.
+pub const RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-selector-only-fc.v1";
+/// Helicity-selector companion of a flavour-union template, one amplitude per
+/// pairing rule: union members evaluate on it with their pattern signs.
+pub const RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-pattern-resolved-companion.v1";
+/// Crossed flavour-union members evaluate on the pattern-resolved companion
+/// (full-colour crossing); optional beside that companion only.
+pub const RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-companion-crossing.v1";
+/// A selector-only companion's LC-extraction kernel payload (colour-kernel
+/// LC from FC); declared exactly beside that payload.
+pub const RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-companion-lc-kernel.v1";
+/// Runtime feature (not an artifact requirement): FC and LC(h) from one
+/// companion pass (`NativeRuntime::evaluate_selected_with_lc_f64_into`).
+pub const COMPANION_LC_RUNTIME_CAPABILITY: &str = "rusticol.companion-lc.v1";
 pub const ON_THE_FLY_RUNTIME_CAPABILITY: &str = "rusticol.on-the-fly.complex-f64.v1";
 pub const ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY: &str =
     "rusticol.on-the-fly.contracted-color.v1";
@@ -193,6 +212,23 @@ pub const ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY: &str = "rusticol.on-the-fly.lc
 pub const SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY: &str =
     "rusticol.color-contraction.symmetric-group-fft.v1";
 pub const COMPILED_RUNTIME_SELECTORS_CAPABILITY: &str = "rusticol.compiled.runtime-selectors.v1";
+/// Runtime feature (not an artifact requirement): multi-assignment evaluation
+/// of flavour-union templates.
+pub const FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY: &str =
+    "rusticol.flavour-union-assignments.v1";
+/// Runtime feature: assignments may be crossed (signed momenta, checked per point);
+/// the crossing, momentum-sign and helicity-sign getters exist on every assignment lane.
+pub const FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY: &str = "rusticol.flavour-union-assignments.v2";
+/// Runtime feature: pattern tables and assignments relabelled by template slot symmetries.
+pub const FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY: &str =
+    "rusticol.flavour-union-relabelling.v1";
+/// Runtime feature: relabellings may map a crossable slot to the opposite side with the
+/// same all-outgoing flavour (see [`NativeRuntime::relabel_assignment`]).
+pub const FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY: &str =
+    "rusticol.flavour-union-relabelling.v2";
+/// Runtime feature: flavour-union templates and assignments of contracted (full) colour.
+pub const FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY: &str =
+    "rusticol.flavour-union-contracted-colour.v1";
 pub const COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY: &str = "compiled-plane-arena-v1";
 pub const COMPILED_PLANE_DIRECT_APPLICATION_ABI: &str = "pyamplicol-compiled-plane-kernel-v2";
 pub const COMPILED_PLANE_SOURCE_APPLICATION_ABI: &str = "pyamplicol-symjit-plane-application-v2";
@@ -281,6 +317,10 @@ pub enum RuntimeCapability {
     RecurrenceLcColorV1,
     RecurrenceContractedColorV1,
     RecurrenceHelicitySelectorCompanionV2,
+    RecurrenceSelectorOnlyFcV1,
+    RecurrencePatternResolvedCompanionV1,
+    RecurrenceCompanionCrossingV1,
+    RecurrenceCompanionLcKernelV1,
     SymmetricGroupFftColorContractionV1,
     OnTheFlyRuntimeComplexF64V1,
     OnTheFlyContractedColorV1,
@@ -321,6 +361,14 @@ impl RuntimeCapability {
             Self::RecurrenceContractedColorV1 => RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
             Self::RecurrenceHelicitySelectorCompanionV2 => {
                 RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY
+            }
+            Self::RecurrenceSelectorOnlyFcV1 => RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
+            Self::RecurrencePatternResolvedCompanionV1 => {
+                RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
+            }
+            Self::RecurrenceCompanionCrossingV1 => RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+            Self::RecurrenceCompanionLcKernelV1 => {
+                RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY
             }
             Self::SymmetricGroupFftColorContractionV1 => {
                 SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
@@ -370,6 +418,16 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         EAGER_RUNTIME_LAYOUT_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         RECURRENCE_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         RECURRENCE_LC_COLOR_RUNTIME_CAPABILITY,
@@ -377,6 +435,16 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        COMPANION_LC_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -432,10 +500,20 @@ fn runtime_capability_is_supported(capability: &str) -> bool {
         | COMPILED_RUNTIME_SELECTORS_CAPABILITY
         | EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY
         | EAGER_RUNTIME_LAYOUT_CAPABILITY
+        | FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY
+        | FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY
+        | FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY
+        | FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY
+        | FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY
         | RECURRENCE_RUNTIME_CAPABILITY
         | RECURRENCE_LC_COLOR_RUNTIME_CAPABILITY
         | RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY
         | RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY
+        | RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY
+        | RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
+        | RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
+        | RECURRENCE_COMPANION_LC_KERNEL_RUNTIME_CAPABILITY
+        | COMPANION_LC_RUNTIME_CAPABILITY
         | SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
         | ON_THE_FLY_RUNTIME_CAPABILITY
         | ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY
@@ -3524,6 +3602,10 @@ pub struct NativeRuntimeMetadata {
     /// Whether the selected process is the charge conjugate of its
     /// representative; public LC color-flow words are then reversed.
     pub charge_conjugated: bool,
+    /// The selection is a flavour-union member: no factor relates it to its template.
+    pub flavour_union_member: bool,
+    /// Assignments of a pattern-resolved template (`evaluate_assignments`), else 0.
+    pub flavour_union_assignment_count: usize,
     pub color_accuracy: String,
     pub external_pdg_order: Vec<i32>,
     pub external_count: usize,
@@ -4611,6 +4693,10 @@ pub struct NativeRuntime {
     selector_simd_lane_width: usize,
     // Cold, opt-in metadata and vector defaults; ordinary evaluation never reads it.
     correlated: Option<correlated::CorrelatedRuntime>,
+    // Assignments of a pattern-resolved template: the template, its members, relabellings.
+    // Arc<Vec>: relabelling appends in place (refcount 1 outside evaluate_assignments).
+    flavour_union_assignments: Option<Arc<Vec<NativeUnionAssignment>>>,
+    flavour_union_relabelling: Option<Box<NativeUnionRelabelling>>,
     /// The artifact's specialisation guards of this process, evaluated at
     /// every binding (`set_model_parameters`); empty for most artifacts.
     specialization_guards: crate::specialization_guards::SpecializationGuards,
@@ -4619,12 +4705,463 @@ pub struct NativeRuntime {
     compiled_amplitude_orders: Option<Arc<CompiledAmplitudeOrders>>,
 }
 
+/// Slot symmetries of a loaded template and the relabelled assignments derived so far.
+#[derive(Clone, Debug)]
+pub(crate) struct NativeUnionRelabelling {
+    template_pdgs: Vec<i32>,
+    initial_count: usize,
+    /// Endpoint pairs per pattern, sorted; `None` for artifacts without the table.
+    pattern_pairs: Option<Vec<Vec<[u32; 2]>>>,
+    pattern_by_pairs: BTreeMap<Vec<[u32; 2]>, u32>,
+    /// (base assignment, derived crossing, derived signed patterns) -> derived assignment id.
+    derived: BTreeMap<(u32, u32, Vec<(u32, i32)>), u32>,
+    /// Per template slot, whether it may cross (from the lane's external sources).
+    slot_crossings: Box<[NativeSlotCrossing]>,
+    /// Whether relabellings may cross sides (false on full-colour lanes; crossed
+    /// members from the artifact evaluate on every assignment lane).
+    cross_side_relabelling: bool,
+    /// Interned crossings of the assignments; id 0 is the identity.
+    crossings: Vec<NativeUnionCrossing>,
+}
+
+/// Crossing admission of one template slot, from its external source family
+/// (stage 1: massless Weyl fermions and massless vectors with a unit crossing phase).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NativeSlotCrossing {
+    Refused,
+    /// Crossed helicity labels flip: rho = -1.
+    WeylFermion,
+    /// rho = +1.
+    MasslessVector,
+}
+
+/// Momentum and helicity signs of a crossed assignment, in template slot order:
+/// the member is the template at `q[r] = sigma_r * p_member[pi_r]` with member
+/// helicity `lambda_M[pi_r] = rho_r * lambda_T[r]`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeUnionCrossing {
+    pub momentum_signs: Box<[i8]>,
+    pub helicity_signs: Box<[i8]>,
+    /// Bit r set iff sigma_r = -1.
+    negative_mask: u64,
+}
+
+impl NativeUnionCrossing {
+    fn identity(count: usize) -> Self {
+        Self {
+            momentum_signs: vec![1; count].into(),
+            helicity_signs: vec![1; count].into(),
+            negative_mask: 0,
+        }
+    }
+
+    pub(crate) const fn negative_mask(&self) -> u64 {
+        self.negative_mask
+    }
+}
+
+/// Bound on relabelled assignments per loaded runtime (ids are never evicted).
+pub const MAX_RELABELLED_ASSIGNMENTS: usize = 16384;
+
+/// How a relabelled assignment was derived: `assignment` evaluated at momenta
+/// `q'[r] = q[permutation[r]]` equals the relabelled one at `q`.
+#[derive(Clone, Debug, Serialize)]
+pub struct NativeAssignmentRelabelling {
+    pub assignment: u32,
+    pub permutation: Vec<usize>,
+}
+
+/// One flavour assignment of a pattern-resolved template (`evaluate_assignments`).
+#[derive(Clone, Debug, Serialize)]
+pub struct NativeUnionAssignment {
+    pub process_id: String,
+    pub expression: String,
+    /// PDGs in the assignment's own leg order.
+    pub pdgs: Vec<i32>,
+    /// Template slot to assignment leg.
+    pub permutation: Vec<usize>,
+    pub factor: NativeRationalFactor,
+    pub conjugated: bool,
+    pub patterns: Vec<u32>,
+    pub pattern_signs: Vec<i32>,
+    /// Interned crossing (0: none), see [`NativeRuntime::flavour_union_crossing`].
+    pub crossing: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relabelled: Option<NativeAssignmentRelabelling>,
+    #[serde(skip)]
+    signs: Box<[f64]>,
+    #[serde(skip)]
+    mask: Option<u64>,
+}
+
+/// Bit mask of the patterns with a nonzero sign; `None` (complete program)
+/// only beyond 64 patterns. Even all patterns use a restricted program, so a
+/// point's value never depends on the batch (no singleton/fanout paths).
+pub(crate) fn signs_mask(signs: &[f64]) -> Option<u64> {
+    if signs.len() > 64 {
+        return None;
+    }
+    Some(
+        signs
+            .iter()
+            .enumerate()
+            .filter(|(_, sign)| **sign != 0.0)
+            .fold(0, |mask, (pattern, _)| mask | (1 << pattern)),
+    )
+}
+
+impl NativeUnionAssignment {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        process_id: String,
+        expression: String,
+        pdgs: Vec<i32>,
+        permutation: Vec<usize>,
+        factor: NativeRationalFactor,
+        conjugated: bool,
+        pattern_signs: Vec<i32>,
+        patterns: Vec<u32>,
+        pattern_count: usize,
+    ) -> RusticolResult<Self> {
+        let mut signs = vec![0.0; pattern_count];
+        if patterns.is_empty() || patterns.len() != pattern_signs.len() {
+            return Err(RusticolError::artifact(format!(
+                "flavour-union assignment {process_id:?} needs one sign per pattern"
+            )));
+        }
+        for (pattern, sign) in patterns.iter().zip(&pattern_signs) {
+            let slot = signs.get_mut(*pattern as usize).ok_or_else(|| {
+                RusticolError::artifact(format!(
+                    "flavour-union assignment {process_id:?} pattern {pattern} is outside the template catalog"
+                ))
+            })?;
+            if *slot != 0.0 || !matches!(sign, -1 | 1) {
+                return Err(RusticolError::artifact(format!(
+                    "flavour-union assignment {process_id:?} repeats a pattern or has a sign other than +1/-1"
+                )));
+            }
+            *slot = f64::from(*sign);
+        }
+        let mask = signs_mask(&signs);
+        Ok(Self {
+            process_id,
+            expression,
+            pdgs,
+            permutation,
+            factor,
+            conjugated,
+            patterns,
+            pattern_signs,
+            crossing: 0,
+            relabelled: None,
+            signs: signs.into_boxed_slice(),
+            mask,
+        })
+    }
+}
+
+impl NativeUnionRelabelling {
+    pub(crate) fn new(
+        template_pdgs: Vec<i32>,
+        initial_count: usize,
+        pattern_pairs: Option<Vec<Vec<[u32; 2]>>>,
+        pattern_count: usize,
+        slot_crossings: Box<[NativeSlotCrossing]>,
+    ) -> RusticolResult<Self> {
+        let pattern_pairs = pattern_pairs.map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|mut pattern| {
+                    pattern.sort_unstable();
+                    pattern
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut pattern_by_pairs = BTreeMap::new();
+        if let Some(pairs) = &pattern_pairs {
+            let slots = template_pdgs.len();
+            if pairs.len() != pattern_count
+                || pairs
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .any(|slot| *slot as usize >= slots)
+            {
+                return Err(RusticolError::artifact(format!(
+                    "flavour-union pattern table has {} patterns, the template {pattern_count}",
+                    pairs.len()
+                )));
+            }
+            for (pattern, key) in pairs.iter().enumerate() {
+                if pattern_by_pairs
+                    .insert(key.clone(), pattern as u32)
+                    .is_some()
+                {
+                    return Err(RusticolError::artifact(
+                        "flavour-union pattern table repeats a pairing",
+                    ));
+                }
+            }
+        }
+        let crossings = vec![NativeUnionCrossing::identity(template_pdgs.len())];
+        Ok(Self {
+            template_pdgs,
+            initial_count,
+            pattern_pairs,
+            pattern_by_pairs,
+            derived: BTreeMap::new(),
+            slot_crossings,
+            cross_side_relabelling: true,
+            crossings,
+        })
+    }
+
+    /// Refuse cross-side symmetries (full-colour lanes).
+    pub(crate) fn without_cross_side_relabelling(mut self) -> Self {
+        self.cross_side_relabelling = false;
+        self
+    }
+
+    pub(crate) fn crossing(&self, id: u32) -> Option<&NativeUnionCrossing> {
+        self.crossings.get(id as usize)
+    }
+
+    /// Intern the crossing of an assignment with `permutation` (template slot to
+    /// member leg; members share the template's initial count). sigma and rho are
+    /// derived here; a stored `record` (sigma, rho) must agree with them.
+    pub(crate) fn intern_crossing(
+        &mut self,
+        process_id: &str,
+        permutation: &[usize],
+        conjugated: bool,
+        record: Option<(&[i8], &[i8])>,
+    ) -> RusticolResult<u32> {
+        let count = self.template_pdgs.len();
+        if permutation.len() != count {
+            return Err(RusticolError::integrity(format!(
+                "flavour-union assignment {process_id:?} permutation has {} slots, the template {count}",
+                permutation.len()
+            )));
+        }
+        let refuse = |reason: String| {
+            Err(RusticolError::compatibility(format!(
+                "flavour-union assignment {process_id:?} {reason}"
+            )))
+        };
+        let initial = self.initial_count;
+        if permutation
+            .iter()
+            .enumerate()
+            .all(|(slot, leg)| (slot < initial) == (*leg < initial))
+        {
+            if record.is_some() {
+                return refuse("carries crossing signs but crosses no slot".to_owned());
+            }
+            return Ok(0);
+        }
+        let mask = native_runtime::crossing_negative_mask(permutation, initial)?;
+        if conjugated {
+            return refuse("is both crossed and conjugated".to_owned());
+        }
+        // Runtime layer of the WP-D guard: a pure-vector template may carry the
+        // side-dependent pure-massless-adjoint helicity proof.
+        if self
+            .slot_crossings
+            .iter()
+            .all(|slot| *slot == NativeSlotCrossing::MasslessVector)
+        {
+            return refuse("crosses a pure-vector template".to_owned());
+        }
+        let mut momentum_signs = vec![1_i8; count];
+        let mut helicity_signs = vec![1_i8; count];
+        for slot in 0..count {
+            if mask >> slot & 1 == 0 {
+                continue;
+            }
+            momentum_signs[slot] = -1;
+            helicity_signs[slot] = match self.slot_crossings.get(slot) {
+                Some(NativeSlotCrossing::WeylFermion) => -1,
+                Some(NativeSlotCrossing::MasslessVector) => 1,
+                _ => {
+                    return refuse(format!(
+                        "crosses template slot {slot}, which is not a massless Weyl fermion or \
+                         massless vector with a unit crossing phase"
+                    ));
+                }
+            };
+        }
+        if let Some((sigma, rho)) = record
+            && (sigma != momentum_signs.as_slice() || rho != helicity_signs.as_slice())
+        {
+            return Err(RusticolError::integrity(format!(
+                "flavour-union assignment {process_id:?} stores crossing signs {sigma:?}/{rho:?}, \
+                 derived {momentum_signs:?}/{helicity_signs:?}"
+            )));
+        }
+        if let Some(id) = self
+            .crossings
+            .iter()
+            .position(|crossing| *crossing.momentum_signs == *momentum_signs)
+        {
+            return u32::try_from(id)
+                .map_err(|_| RusticolError::internal("crossing id exceeds u32"));
+        }
+        let id = u32::try_from(self.crossings.len())
+            .map_err(|_| RusticolError::internal("crossing id exceeds u32"))?;
+        self.crossings.push(NativeUnionCrossing {
+            momentum_signs: momentum_signs.into(),
+            helicity_signs: helicity_signs.into(),
+            negative_mask: mask,
+        });
+        Ok(id)
+    }
+
+    pub(crate) fn pattern_pairs(&self) -> Option<&[Vec<[u32; 2]>]> {
+        self.pattern_pairs.as_deref()
+    }
+
+    /// Pattern `pattern` with its endpoint slots moved `r -> permutation[r]`.
+    fn map_pattern(&self, pattern: u32, permutation: &[usize]) -> RusticolResult<u32> {
+        let pairs = self
+            .pattern_pairs
+            .as_ref()
+            .and_then(|pairs| pairs.get(pattern as usize))
+            .ok_or_else(|| {
+                RusticolError::compatibility(
+                    "relabelled assignments need the artifact's flavour-union pattern table",
+                )
+            })?;
+        let mut mapped = pairs
+            .iter()
+            .map(|[f, a]| {
+                [
+                    permutation[*f as usize] as u32,
+                    permutation[*a as usize] as u32,
+                ]
+            })
+            .collect::<Vec<_>>();
+        mapped.sort_unstable();
+        self.pattern_by_pairs.get(&mapped).copied().ok_or_else(|| {
+            RusticolError::integrity(format!(
+                "relabelling maps pattern {pattern} outside the template's pairing catalog"
+            ))
+        })
+    }
+
+    /// Validate a template slot symmetry: every slot maps to one of the same side and
+    /// PDG or, on a leading-colour lane and a template that is not pure-vector, to one of
+    /// the opposite side with the same all-outgoing flavour where both slots may cross
+    /// (Weyl fermions with image PDG -pdg, massless vectors with equal PDG). Wrong
+    /// flavours are `InvalidArgument`, uncrossable slots or lanes `Compatibility`.
+    fn validate_symmetry(&self, permutation: &[usize]) -> RusticolResult<()> {
+        let count = self.template_pdgs.len();
+        let mut seen = vec![false; count];
+        if permutation.len() != count
+            || permutation
+                .iter()
+                .any(|slot| *slot >= count || std::mem::replace(&mut seen[*slot], true))
+        {
+            return Err(RusticolError::invalid_argument(format!(
+                "relabelling must be a permutation of the {count} template slots"
+            )));
+        }
+        let crosses =
+            |slot: usize, image: usize| (slot < self.initial_count) != (image < self.initial_count);
+        // Flavour first, over every slot, so the error kind does not depend on slot order.
+        let mut uncrossable = None;
+        for (slot, image) in permutation.iter().copied().enumerate() {
+            let (pdg, image_pdg) = (self.template_pdgs[slot], self.template_pdgs[image]);
+            let flavour_ok = if !crosses(slot, image) {
+                pdg == image_pdg
+            } else {
+                match (
+                    self.slot_crossings.get(slot),
+                    self.slot_crossings.get(image),
+                ) {
+                    (
+                        Some(NativeSlotCrossing::WeylFermion),
+                        Some(NativeSlotCrossing::WeylFermion),
+                    ) => image_pdg == -pdg,
+                    (
+                        Some(NativeSlotCrossing::MasslessVector),
+                        Some(NativeSlotCrossing::MasslessVector),
+                    ) => image_pdg == pdg,
+                    (
+                        Some(NativeSlotCrossing::WeylFermion | NativeSlotCrossing::MasslessVector),
+                        Some(NativeSlotCrossing::WeylFermion | NativeSlotCrossing::MasslessVector),
+                    ) => false,
+                    // A slot that may not cross: refused below unless no particle fits.
+                    _ => {
+                        uncrossable.get_or_insert((slot, image));
+                        image_pdg == pdg || image_pdg == -pdg
+                    }
+                }
+            };
+            if !flavour_ok {
+                return Err(RusticolError::invalid_argument(format!(
+                    "relabelling must map every template slot to one of the same side and \
+                     particle, or across sides to one of the same all-outgoing flavour (slot \
+                     {slot} -> {image})"
+                )));
+            }
+        }
+        if let Some((slot, image)) = uncrossable {
+            return Err(RusticolError::compatibility(format!(
+                "relabelling maps template slot {slot} across sides to slot {image}; \
+                 both must be massless Weyl fermions or massless vectors that may cross"
+            )));
+        }
+        if permutation
+            .iter()
+            .enumerate()
+            .any(|(slot, image)| crosses(slot, *image))
+        {
+            if !self.cross_side_relabelling {
+                return Err(RusticolError::compatibility(
+                    "relabelling crosses sides on a full-colour lane (full-colour crossing is unsupported)",
+                ));
+            }
+            if self
+                .slot_crossings
+                .iter()
+                .all(|slot| *slot == NativeSlotCrossing::MasslessVector)
+            {
+                return Err(RusticolError::compatibility(
+                    "relabelling crosses sides on a pure-vector template",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a handle's selector-only companion yields LC(h) beside FC
+/// ([`NativeRuntime::companion_lc_kind`]); the C ABI reports the discriminant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum CompanionLcKind {
+    None = 0,
+    OwnerSum = 1,
+    ColorKernel = 2,
+}
+
+/// Output axes of `evaluate_assignments`: one row per (point, requested assignment).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AssignmentOutputMode {
+    Total,
+    PerHelicity,
+    PerHelicityFlow,
+}
+
 enum NativeExecutionLane {
     Compiled,
     #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
     Eager(Box<EagerNativeRuntime>),
     #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
     Recurrence(Box<RecurrenceNativeRuntime>),
+    /// Selector-only full colour: the helicity-selector companion alone.
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    RecurrenceSelector(Box<RecurrenceSelectorOnlyRuntime>),
     #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
     OnTheFly(Box<native_runtime::OnTheFlyExecutionRuntime>),
 }
@@ -4646,7 +5183,7 @@ impl NativeExecutionLane {
     const fn is_recurrence(&self) -> bool {
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
-            matches!(self, Self::Recurrence(_))
+            matches!(self, Self::Recurrence(_) | Self::RecurrenceSelector(_))
         }
         #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
         {
@@ -5156,6 +5693,18 @@ mod eager_integration_tests;
 #[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
 #[path = "engine/recurrence_integration_tests.rs"]
 mod recurrence_integration_tests;
+
+#[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
+#[path = "engine/union_crossing_prototype_tests.rs"]
+mod union_crossing_prototype_tests;
+
+#[cfg(test)]
+#[path = "engine/cross_side_relabelling_tests.rs"]
+mod cross_side_relabelling_tests;
+
+#[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
+#[path = "engine/companion_lanes_tests.rs"]
+mod companion_lanes_tests;
 
 #[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
 #[path = "engine/eager_v3_manifest_tests.rs"]

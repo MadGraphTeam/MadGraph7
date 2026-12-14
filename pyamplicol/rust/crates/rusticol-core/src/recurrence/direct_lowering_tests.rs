@@ -1127,6 +1127,61 @@ fn deterministic_lowering_uses_stable_prepared_executor_ids_and_i32_spin() {
 }
 
 #[test]
+fn contribution_fanout_cached_key_sort_matches_the_per_comparison_key_sort() {
+    // Few distinct values, so fanout keys repeat (multiplicity > 1), certified
+    // copies tie on their key and ties repeat: only stability orders those.
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |modulus: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % modulus) as u32
+    };
+    let flag = |set: bool, flag: u32| if set { flag } else { 0 };
+    let mut drafts = (0..4000)
+        .map(|index| {
+            let row = DirectContributionRow {
+                parent0_component_base: next(6),
+                parent1_component_base_or_sentinel: if next(3) == 0 {
+                    DIRECT_NONE_U32
+                } else {
+                    next(5)
+                },
+                parent0_momentum_form_id: next(3),
+                parent1_momentum_form_id_or_sentinel: next(3),
+                destination_component_base: index,
+                exact_factor_id: next(4),
+                selector_domain_id: next(2),
+                flags: flag(next(4) == 0, DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE)
+                    | flag(
+                        next(2) == 0,
+                        DIRECT_CONTRIBUTION_FLAG_INITIALIZE_DESTINATION,
+                    ),
+            };
+            let executor_id = if next(5) == 0 {
+                DIRECT_NONE_U32
+            } else {
+                next(3)
+            };
+            (next(3), executor_id, row, next(50))
+        })
+        .collect::<Vec<_>>();
+    let parts = |&(stage, executor_id, row, tie): &(u32, u32, DirectContributionRow, u32)| {
+        (stage, executor_id, row, tie)
+    };
+    // the per-comparison sort, which the launch-time persisted families keep
+    let mut expected = drafts.clone();
+    order_contributions_for_runtime_fanout_by(&mut expected, parts);
+    order_contributions_for_runtime_fanout_cached_by(&mut drafts, parts);
+    assert_eq!(drafts, expected);
+    let destinations = drafts
+        .iter()
+        .map(|draft| draft.2.destination_component_base)
+        .collect::<Vec<_>>();
+    assert_ne!(destinations, (0..4000).collect::<Vec<_>>());
+}
+
+#[test]
 fn contribution_fanout_preserves_copy_dependencies_with_recycled_arena_addresses() {
     let copy = |parent, destination, factor| DirectContributionRow {
         parent0_component_base: parent,

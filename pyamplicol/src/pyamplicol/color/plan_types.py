@@ -190,8 +190,18 @@ class LCColorSector:
         mass, process identity, and multiplicity do not enter.
         """
 
-        blocks = self._canonical_closure_blocks(process)
-        return tuple(label for block in blocks for label in block)
+        # The word reads the sector and the order of the process labels only.
+        labels = tuple(int(leg.label) for leg in process.legs)
+        words = self._canonical_closure_words
+        word = words.get(labels)
+        if word is None:
+            blocks = self._canonical_closure_blocks(process)
+            word = words[labels] = tuple(label for block in blocks for label in block)
+        return word
+
+    @cached_property
+    def _canonical_closure_words(self) -> dict[tuple[int, ...], tuple[int, ...]]:
+        return {}
 
     def _canonical_closure_blocks(
         self,

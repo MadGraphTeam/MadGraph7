@@ -21,6 +21,7 @@ mod eager_runtime;
 mod eager_tables;
 mod engine;
 mod error;
+mod fx_hash;
 pub mod kinematics_improvement;
 #[cfg(feature = "symbolica-runtime")]
 mod licence;
@@ -53,8 +54,9 @@ pub mod symbol_order;
 mod symjit_huge_pages;
 
 pub use artifact::{
-    ArtifactKind, ArtifactManifest, ArtifactProcess, ArtifactSelection, Payload, PayloadRole,
-    ProcessAlias, ProcessGroupRelation, Target, VerifiedArtifact, runtime_target_info,
+    ArtifactKind, ArtifactManifest, ArtifactProcess, ArtifactSelection, FlavourUnionMemberRecord,
+    FlavourUnionPatterns, Payload, PayloadRole, ProcessAlias, ProcessGroupRelation, Target,
+    VerifiedArtifact, runtime_target_info,
 };
 pub use eager_lowering_v3::*;
 pub use eager_plan_v3_pacbin::*;
@@ -77,18 +79,23 @@ pub use eager_tables::{
 #[cfg(feature = "f64-symjit")]
 pub use engine::eager_direct_descriptor_for_source_application_bytes;
 pub use engine::{
-    AmplitudeOrderCatalog, NativeColorComponent, NativeCorrelatedEvaluation,
-    NativeCorrelatedRequest, NativeDecimalCorrelatedEvaluation, NativeDecimalCorrelatedRequest,
-    NativeDecimalEvaluation, NativeDecimalGradedEvaluation, NativeDecimalResolvedEvaluation,
-    NativeDecimalSpinCorrelationVectors, NativeEagerExactAttachment, NativeEagerExactClosure,
-    NativeEagerExactCoupling, NativeEagerExactFinalization, NativeEagerExactInvocation,
-    NativeEagerExactSections, NativeEagerExactStage, NativeExternalParticle,
-    NativeGradedCorrelatedEvaluation, NativeGradedEvaluation, NativeHelicityConfiguration,
-    NativeModelParameter, NativeNcExpansion, NativeProfiledEvaluation, NativeRationalFactor,
-    NativeRecurrenceExactExecutor, NativeRecurrenceExactFactor, NativeRecurrenceExactSections,
-    NativeRecurrenceSelectorPlan, NativeResolvedEvaluation, NativeRuntime, NativeRuntimeMetadata,
-    NativeRuntimeProfile, NativeSpinCorrelationVectors, RuntimeCapability, SquaredAmplitudeOrder,
-    preflight_prepared_kernel_pack, supported_runtime_capabilities,
+    AmplitudeOrderCatalog, AssignmentOutputMode, COMPANION_LC_RUNTIME_CAPABILITY, CompanionLcKind,
+    FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY, FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY,
+    FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY,
+    FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY, FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
+    MAX_RELABELLED_ASSIGNMENTS, NativeAssignmentRelabelling, NativeColorComponent,
+    NativeCorrelatedEvaluation, NativeCorrelatedRequest, NativeDecimalCorrelatedEvaluation,
+    NativeDecimalCorrelatedRequest, NativeDecimalEvaluation, NativeDecimalGradedEvaluation,
+    NativeDecimalResolvedEvaluation, NativeDecimalSpinCorrelationVectors,
+    NativeEagerExactAttachment, NativeEagerExactClosure, NativeEagerExactCoupling,
+    NativeEagerExactFinalization, NativeEagerExactInvocation, NativeEagerExactSections,
+    NativeEagerExactStage, NativeExternalParticle, NativeGradedCorrelatedEvaluation,
+    NativeGradedEvaluation, NativeHelicityConfiguration, NativeModelParameter, NativeNcExpansion,
+    NativeProfiledEvaluation, NativeRationalFactor, NativeRecurrenceExactExecutor,
+    NativeRecurrenceExactFactor, NativeRecurrenceExactSections, NativeRecurrenceSelectorPlan,
+    NativeResolvedEvaluation, NativeRuntime, NativeRuntimeMetadata, NativeRuntimeProfile,
+    NativeSpinCorrelationVectors, NativeUnionAssignment, NativeUnionCrossing, RuntimeCapability,
+    SquaredAmplitudeOrder, preflight_prepared_kernel_pack, supported_runtime_capabilities,
 };
 #[cfg(feature = "on-the-fly-test-support")]
 pub use engine::{
@@ -105,8 +112,8 @@ pub use engine::{
 pub use engine::{
     RecurrenceExport, RecurrenceExportAlphaS, RecurrenceExportCrossing, RecurrenceExportCurrent,
     RecurrenceExportHelicity, RecurrenceExportKernel, RecurrenceExportLeg,
-    RecurrenceExportMomentumTerm, RecurrenceExportParameter, RecurrenceExportProgram,
-    RecurrenceExportReduction, RecurrenceExportRun,
+    RecurrenceExportMomentumTerm, RecurrenceExportParameter, RecurrenceExportPatternTerm,
+    RecurrenceExportProgram, RecurrenceExportReduction, RecurrenceExportRun,
 };
 pub use error::{RusticolError, RusticolErrorKind, RusticolResult};
 pub use metadata::{

@@ -7,28 +7,36 @@ endif
 include providers.mk
 CC ?= cc
 BUILD_DIR ?= build
+# The libraries go to UMAMI_LIBRARY_DIR, named UMAMI_LIBRARY_NAME with % the
+# provider id (default: libreweight_<id>.so in BUILD_DIR).
+UMAMI_LIBRARY_DIR ?= $(BUILD_DIR)
+UMAMI_LIBRARY_NAME ?= libreweight_%.so
+# local symbols are stripped at link time; STRIP_FLAGS= keeps them
+STRIP_FLAGS ?= -Wl,-x
 CFLAGS ?= -O2
 CFLAGS += -std=c11 -Wall -Wextra -pedantic
-SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library)
+# the tree-only SDK archive (no loop SDK or Symbolica); SDK_ARCHIVE= links the full one
+SDK_ARCHIVE ?= --tree
+SDK_LIBRARY := $(shell "$(RUSTICOL_CONFIG_PATH)" --library $(SDK_ARCHIVE))
 SDK_CFLAGS := $(shell "$(RUSTICOL_CONFIG_PATH)" --cflags)
-SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs)
+SDK_LIBS := $(shell "$(RUSTICOL_CONFIG_PATH)" --libs $(SDK_ARCHIVE))
 HOST_SYSTEM := $(shell uname -s)
 ifeq ($(HOST_SYSTEM),Darwin)
-SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(notdir $@) -Wl,-exported_symbols_list,umami.exports.macos
+SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/$(notdir $@) -Wl,-exported_symbols_list,umami.exports.macos $(STRIP_FLAGS)
 else ifeq ($(HOST_SYSTEM),Linux)
-SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(notdir $@) -Wl,--version-script=umami.exports
+SHARED_FLAGS = -shared -Wl,-z,defs -Wl,-soname,$(notdir $@) -Wl,--version-script=umami.exports $(STRIP_FLAGS)
 else
 $(error UMAMI shared libraries support Linux and macOS)
 endif
-LIBRARIES := $(addprefix $(BUILD_DIR)/libreweight_,$(addsuffix .so,$(UMAMI_PROVIDERS)))
+LIBRARIES := $(foreach provider,$(UMAMI_PROVIDERS),$(UMAMI_LIBRARY_DIR)/$(subst %,$(provider),$(UMAMI_LIBRARY_NAME)))
 
 .PHONY: all shared clean
 all shared: $(LIBRARIES)
 
-$(BUILD_DIR):
+$(UMAMI_LIBRARY_DIR):
 	mkdir -p "$@"
 
-$(BUILD_DIR)/libreweight_%.so: umami_reweight.c reweight_%.h reweight_provider.h umami.h $(SDK_LIBRARY) | $(BUILD_DIR)
+$(UMAMI_LIBRARY_DIR)/$(UMAMI_LIBRARY_NAME): umami_reweight.c reweight_%.h reweight_provider.h reweight_data.h umami.h $(SDK_LIBRARY) | $(UMAMI_LIBRARY_DIR)
 	$(CC) $(CPPFLAGS) $(SDK_CFLAGS) $(CFLAGS) -fPIC -DUMAMI_REWEIGHT_HEADER='"reweight_$*.h"' $(SHARED_FLAGS) "$<" -o "$@" $(LDFLAGS) $(SDK_LIBS)
 
 clean:
