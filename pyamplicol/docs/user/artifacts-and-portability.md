@@ -297,6 +297,8 @@ With `generation.pack_payloads`, the payloads of an artifact are stored in one
 smaller; each is decompressed and checked against its declared digest when read.
 A runtime without compressed members refuses such a container ("unknown pacbin
 member flags"); generate with `PYAMPLICOL_PAYLOAD_COMPRESSION=off` for one.
+The same switch writes the UMAMI provider metadata as plain `metadata.json`
+instead of gzip-compressed `metadata.json.gz`.
 
 Plan the memory of an evaluation job for the artifact's size: a loaded
 `evaluators.pacbin` is copied into read-only memory for the lifetime of the

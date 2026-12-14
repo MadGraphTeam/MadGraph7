@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, ProcessSet, Runtime
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.artifacts.umami_c import helicity_export
 from pyamplicol.assets.prepared_models import (
     BUILTIN_SM_JIT_O2,
@@ -241,11 +242,7 @@ def providers(request, tmp_path_factory):
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    root_metadata = json.loads((artifact / "API/umami/metadata.json").read_text())
-    paths = sorted((artifact / "API/umami/providers").glob("*/metadata.json"))
-    documents = (
-        [json.loads(path.read_text()) for path in paths] if paths else [root_metadata]
-    )
+    documents = load_umami_documents(artifact / "API/umami")
     assert len(documents) == (1 if is_ufo else len(expressions))
     if is_ufo:
         assert documents[0]["provider"]["supports_alpha_s"]

@@ -15,6 +15,7 @@ JSON, not in the C provider.
 from __future__ import annotations
 
 import functools
+import gzip
 import json
 import logging
 import math
@@ -24,9 +25,11 @@ from dataclasses import dataclass
 from fractions import Fraction
 from itertools import combinations_with_replacement, islice, permutations
 from operator import itemgetter
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .api_bundle import ApiBundlePayload
+from .writer import payload_compression
 
 if TYPE_CHECKING:
     from ..generation.process_grouping import GroupMember
@@ -1808,6 +1811,12 @@ def _build_provider(provider_id, sources, masses, model, particles, parameters, 
     return data
 
 
+UMAMI_PROVIDER_INDEX_KIND = "pyamplicol-umami-provider-index"
+# provider documents are gzip members (deterministic: mtime 0, no file name);
+# level 6: 20x smaller at pp > 6j in 0.3 s, level 9 is 4x slower for 8% less
+UMAMI_METADATA_GZIP_LEVEL = 6
+
+
 def _json_payload(path: str, value: Any) -> ApiBundlePayload:
     return ApiBundlePayload(
         path,
@@ -1818,6 +1827,49 @@ def _json_payload(path: str, value: Any) -> ApiBundlePayload:
         "sdk-metadata",
         "application/json",
     )
+
+
+def _document_payload(path: str, value: Any, compress: bool) -> ApiBundlePayload:
+    payload = _json_payload(path, value)
+    if not compress:
+        return payload
+    return ApiBundlePayload(
+        path + ".gz",
+        gzip.compress(payload.content, UMAMI_METADATA_GZIP_LEVEL, mtime=0),
+        "sdk-metadata",
+        "application/gzip",
+    )
+
+
+def decode_umami_metadata(path: str | Path) -> Any:
+    """The JSON value of one UMAMI metadata file, gunzipped when named ``*.gz``."""
+    data = Path(path).read_bytes()
+    if str(path).endswith(".gz"):
+        data = gzip.decompress(data)
+    return json.loads(data)
+
+
+def load_umami_documents(root: str | Path) -> list[dict[str, Any]]:
+    """The provider documents of an ``API/umami`` directory, in provider order.
+
+    The document is ``metadata.json.gz`` or (older artifacts and uncompressed
+    exports) ``metadata.json``; with several providers ``metadata.json`` is an
+    index naming each provider's file below ``root``.
+    """
+    root = Path(root).resolve()
+    compressed = root / "metadata.json.gz"
+    index = decode_umami_metadata(
+        compressed if compressed.is_file() else root / "metadata.json"
+    )
+    if index.get("kind") != UMAMI_PROVIDER_INDEX_KIND:
+        return [index]
+    documents = []
+    for entry in index["providers"]:
+        path = (root / entry["metadata"]).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(f"UMAMI metadata path {entry['metadata']!r} leaves {root}")
+        documents.append(decode_umami_metadata(path))
+    return documents
 
 
 def umami_bundle_payloads(
@@ -1834,6 +1886,7 @@ def umami_bundle_payloads(
         compiled_model=compiled_model,
         artifact_id=artifact_id,
     )
+    compress = payload_compression()
     payloads = []
     entries = []
     for data in documents:
@@ -1844,9 +1897,13 @@ def umami_bundle_payloads(
             if len(documents) == 1
             else f"providers/{identifier}/metadata.json"
         )
-        payloads.append(_json_payload(f"API/umami/{relative}", data))
+        payloads.append(_document_payload(f"API/umami/{relative}", data, compress))
         entries.append(
-            {"id": identifier, "metadata": relative, "library": provider["library"]}
+            {
+                "id": identifier,
+                "metadata": payloads[-1].path.removeprefix("API/umami/"),
+                "library": provider["library"],
+            }
         )
         payloads.append(
             ApiBundlePayload(
@@ -1861,7 +1918,7 @@ def umami_bundle_payloads(
             _json_payload(
                 "API/umami/metadata.json",
                 {
-                    "kind": "pyamplicol-umami-provider-index",
+                    "kind": UMAMI_PROVIDER_INDEX_KIND,
                     "schema_version": 1,
                     "providers": entries,
                 },
@@ -1879,7 +1936,11 @@ def umami_bundle_payloads(
 
 __all__ = [
     "FLAVOR_BLIND_ASSUMPTION",
+    "UMAMI_METADATA_GZIP_LEVEL",
+    "UMAMI_PROVIDER_INDEX_KIND",
     "UmamiProcessInput",
     "build_umami_metadata",
+    "decode_umami_metadata",
+    "load_umami_documents",
     "umami_bundle_payloads",
 ]

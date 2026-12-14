@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, Runtime
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -162,11 +163,7 @@ def bundle(tmp_path_factory: pytest.TempPathFactory):
             check=False,
         )
         assert completed.returncode == 0, completed.stdout + completed.stderr
-        paths = sorted((artifact / "API/umami/providers").glob("*/metadata.json"))
-        documents = [
-            json.loads(path.read_text())
-            for path in (paths or [artifact / "API/umami/metadata.json"])
-        ]
+        documents = load_umami_documents(artifact / "API/umami")
         cache[key] = [
             Provider(
                 artifact,

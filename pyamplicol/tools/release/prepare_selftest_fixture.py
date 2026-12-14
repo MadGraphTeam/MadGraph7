@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import importlib
 import json
@@ -12,6 +13,7 @@ import re
 import shutil
 import sys
 import tomllib
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -150,13 +152,16 @@ def _normalize_compiled_model_version(
 
 
 # The generated UMAMI providers (pyamplicol.artifacts.umami): one metadata.json
-# per provider (API/umami/ for one provider, API/umami/providers/<id>/ for
-# several, next to an index), and provider_<id>.h rendered from the same
-# record, whose UMAMI_ARTIFACT_ID line the provider's loader compares with the
-# loaded artifact's identity.
+# (gzip-compressed as metadata.json.gz unless exported raw) per provider
+# (API/umami/ for one provider, API/umami/providers/<id>/ for several, next to
+# an index), and provider_<id>.h rendered from the same record, whose
+# UMAMI_ARTIFACT_ID line the provider's loader compares with the loaded
+# artifact's identity.
 _UMAMI_PROVIDER_METADATA = re.compile(
-    r"API/umami/(?:providers/[A-Za-z0-9_]+/)?metadata\.json"
+    r"API/umami/(?:providers/[A-Za-z0-9_]+/)?metadata\.json(?:\.gz)?"
 )
+# umami.UMAMI_METADATA_GZIP_LEVEL
+_UMAMI_METADATA_GZIP_LEVEL = 6
 _UMAMI_PROVIDER_INDEX_KIND = "pyamplicol-umami-provider-index"
 _UMAMI_PROVIDER_ID = re.compile(r"[A-Za-z0-9_]+")
 _ARTIFACT_ID = re.compile(r"[0-9a-f]{64}")
@@ -201,9 +206,16 @@ def umami_identity_updates(
         data = read(relative)
         if data is None:
             raise RuntimeError(f"UMAMI provider metadata is missing: {relative}")
+        compressed = relative.endswith(".gz")
         try:
-            document = json.loads(data)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            document = json.loads(gzip.decompress(data) if compressed else data)
+        except (
+            OSError,
+            EOFError,
+            zlib.error,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as error:
             raise RuntimeError(
                 f"UMAMI provider metadata is invalid: {relative}"
             ) from error
@@ -229,10 +241,18 @@ def umami_identity_updates(
         if provider.get("artifact_id") == artifact_id:
             continue
         provider["artifact_id"] = artifact_id
-        # The UMAMI exporter's JSON form (umami._json_payload).
-        updates[relative] = (
-            json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
-        ).encode()
+        if compressed:
+            # The UMAMI exporter's form (umami._document_payload).
+            text = json.dumps(
+                document, separators=(",", ":"), sort_keys=True, allow_nan=False
+            )
+            updates[relative] = gzip.compress(
+                (text + "\n").encode(), _UMAMI_METADATA_GZIP_LEVEL, mtime=0
+            )
+        else:
+            updates[relative] = (
+                json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
+            ).encode()
         updates[header_relative] = header.replace(
             current, _umami_identity_line(artifact_id).encode()
         )

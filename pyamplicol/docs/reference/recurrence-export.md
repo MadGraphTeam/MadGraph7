@@ -626,7 +626,7 @@ absent from an export without reference points.
 ## Reached through UMAMI
 
 The generated UMAMI provider evaluates the same programs. Its metadata
-(`API/umami/metadata.json`, see
+(`API/umami/metadata.json.gz`, see
 [UMAMI and MadSpace](../user/umami-api.md#per-event-provider-data)) links to an
 export through shared IDs:
 

@@ -48,6 +48,7 @@ from pyamplicol import (
     ProcessSet,
     Runtime,
 )
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.artifacts.umami_c import helicity_export
 from pyamplicol.config import (
     ColorConfig,
@@ -783,7 +784,7 @@ def _umami_provider(artifact: Path, build: Path) -> dict:
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    metadata = json.loads((artifact / "API/umami/metadata.json").read_text())
+    (metadata,) = load_umami_documents(artifact / "API/umami")
     runtime = metadata["channels"][0]["processes"][0]["runtime"]
     return {
         "library": str(build / metadata["provider"]["library"]),

@@ -1198,12 +1198,23 @@ fn load_alpha_s_parameter(
         }
     }
     for payload in &artifact.manifest().payloads {
+        // the provider document is stored gzip-compressed unless exported raw
+        let compressed = payload.path.ends_with("/umami/metadata.json.gz");
         if payload.role != PayloadRole::SdkMetadata
-            || !payload.path.ends_with("/umami/metadata.json")
+            || !(compressed || payload.path.ends_with("/umami/metadata.json"))
         {
             continue;
         }
-        let provider: Value = serde_json::from_slice(&artifact.read_payload(&payload.path)?)
+        let mut bytes = artifact.read_payload(&payload.path)?;
+        if compressed {
+            use std::io::Read as _;
+            let mut plain = Vec::new();
+            flate2::read::GzDecoder::new(bytes.as_slice())
+                .read_to_end(&mut plain)
+                .map_err(|error| RusticolError::artifact(format!("UMAMI metadata: {error}")))?;
+            bytes = plain;
+        }
+        let provider: Value = serde_json::from_slice(&bytes)
             .map_err(|error| RusticolError::artifact(format!("UMAMI metadata: {error}")))?;
         let process = provider["runtime_processes"]
             .as_array()

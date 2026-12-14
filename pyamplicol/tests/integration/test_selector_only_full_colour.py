@@ -34,6 +34,7 @@ from pyamplicol import EvaluationError, Generator, ModelSource, ProcessSet, Runt
 from pyamplicol.api.errors import CompatibilityError
 from pyamplicol.artifacts import inspect_artifact
 from pyamplicol.artifacts.process_groups import read_process_groups
+from pyamplicol.artifacts.umami import load_umami_documents
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -244,7 +245,7 @@ def test_selector_only_processes_omit_the_main_schedule(
                 h["id"] for h in default_physics["helicities"]
             ]
             assert not any(h["structural_zero"] for h in physics["helicities"])
-        umami = json.loads((selector / "API/umami/metadata.json").read_text())
+        (umami,) = load_umami_documents(selector / "API/umami")
         assert umami["helicity_groups"]
         inspected = {
             process.id: process for process in inspect_artifact(selector).processes

@@ -38,12 +38,12 @@ from .transaction import ArtifactTransaction, ArtifactWriteMode
 # packable payloads are appended here while staging, then moved into the container
 _PAYLOAD_SPOOL_NAME = ".payloads.spool"
 # packed payloads from this size on are stored zstd-compressed when smaller;
-# PYAMPLICOL_PAYLOAD_COMPRESSION=off keeps them raw (readable by older runtimes)
+# PYAMPLICOL_PAYLOAD_COMPRESSION=off keeps them (and UMAMI metadata) uncompressed
 _MIN_COMPRESSED_PAYLOAD = 4096
 _COMPRESSION_VARIABLE = "PYAMPLICOL_PAYLOAD_COMPRESSION"
 
 
-def _payload_compression() -> bool:
+def payload_compression() -> bool:
     value = os.environ.get(_COMPRESSION_VARIABLE, "").strip().lower()
     return value not in {"off", "0", "false", "no"}
 
@@ -475,7 +475,7 @@ class ArtifactBuilder:
 
         spool = self._spool
         spool.flush()
-        compress = _payload_compression()
+        compress = payload_compression()
         sources = [
             PacbinMemberSource(
                 path,

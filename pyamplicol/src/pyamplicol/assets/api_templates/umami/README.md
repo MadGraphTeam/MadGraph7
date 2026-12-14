@@ -19,8 +19,14 @@ archive (`rusticol-config --tree`: no loop SDK and no Symbolica);
 
 A single provider produces `libumami.so` and `umami_driver`. Multiple providers
 produce `libumami_p0.so`, `umami_driver_p0`, etc.; select `PROVIDER=p0` with
-`make run`. `metadata.json` identifies the available providers and their
-compatible external states. The driver takes `ABSOLUTE_ARTIFACT [CHANNEL [FLAVOUR]]`
+`make run`. The provider metadata identifies the available providers and their
+compatible external states: `metadata.json.gz` (gzip-compressed JSON; read it
+with `gzip -dc metadata.json.gz` or Python's `gzip.open`) for a single provider;
+with several, `metadata.json` is a plain JSON index naming each provider's
+`providers/<id>/metadata.json.gz`. Artifacts generated with
+`PYAMPLICOL_PAYLOAD_COMPRESSION=off`, and older ones, hold plain
+`metadata.json` files instead. `pyamplicol.artifacts.umami.load_umami_documents`
+reads either layout. The driver takes `ABSOLUTE_ARTIFACT [CHANNEL [FLAVOUR]]`
 and evaluates a saved validation point.
 
 The shared library statically includes Rusticol. The driver links only that
