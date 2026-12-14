@@ -515,7 +515,9 @@ jobs:
       # one-loop engine tests (about 30 s). test_loop_v2_process_history.py
       # is not listed: its child process uses Symbolica directly, which is
       # refused without a personal licence once pytest holds the restricted
-      # thread.
+      # thread. The two single-helicity files (selectors, per-point helicity
+      # batches, the single-helicity fast paths and profile --single-helicity)
+      # come with pyAmpliCol 1.0.5 and take about 60 s.
       - name: Run the light one-loop tests without SYMBOLICA_LICENSE (30 GiB RSS limit)
         env:
           PYAMPLICOL_REQUIRE_SYMBOLICA_LICENSE: "1"
@@ -581,6 +583,8 @@ jobs:
             tests/unit/test_loop_model_compatibility.py \
             tests/unit/test_loop_v2_colour.py \
             tests/unit/test_loop_v2_ct_recursion.py \
+            tests/unit/test_loop_v2_single_helicity.py \
+            tests/unit/test_loop_profile_single_helicity.py \
             --deselect tests/unit/test_loop_adjoint_scalar_counterterms.py::test_np_zero_is_exact_source_selection_not_particle_or_arity_pruning \
             --deselect tests/unit/test_loop_v2_observables_fast.py::test_canonical_stages_do_not_depend_on_the_process_history \
             -q -rs
