@@ -681,12 +681,21 @@ def _store_seq(name, arg_type, prefix, seq, mode="set"):
         return
     body = seq.scan_node.attr
     rest = arg_type.shape[len(prefix) + 1 :]
+    # an element that the loop read from the entry it is stored to, with no
+    # other store to the output in the loop, is already there (a loop that
+    # rewrites some entries of an output in place): no store
+    keep_loaded = mode == "set" and name not in ir.stored_names(body.graph)
 
     def rec(v, tail):
         if len(tail) == len(rest):
             if isinstance(v, (list, tuple)):
                 raise ValueError(f"output {name}: too many dimensions")
-            spec, dyn = index_spec(prefix + (body.index,) + tail, first_arg=1)
+            index = prefix + (body.index,) + tail
+            if keep_loaded and v.op == "load":
+                spec, dyn = index_spec(index)
+                if v.attr == (name, spec) and v.args == tuple(dyn):
+                    return
+            spec, dyn = index_spec(index, first_arg=1)
             emit("store", v, *dyn, attr=(name, spec, mode), dtype="v")
             return
         if isinstance(rest[len(tail)], Dim):
