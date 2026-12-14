@@ -437,6 +437,9 @@ class _Emitter:
         self.need_bcast = set()
         self.dims = set()
         self.tables = {}  # (values, dtype) -> array name
+        # CUDA: the tables are __device__ arrays at namespace scope, named after
+        # the function (set by emit)
+        self.table_prefix = ""
         self.search_knots = {}  # id of a search -> (knots, low and high names)
 
     # ------------------------------------------------------------ analysis
@@ -468,7 +471,9 @@ class _Emitter:
             if n.op == "size":
                 self.dims.add(n.attr)
             elif n.op == "table":
-                self.tables.setdefault((n.attr, n.dtype), f"kg_table{len(self.tables)}")
+                self.tables.setdefault(
+                    (n.attr, n.dtype), f"{self.table_prefix}kg_table{len(self.tables)}"
+                )
             elif n.op == "scan":
                 if self.target.vector and not u[id(n.args[0])]:
                     # branches (loops of 0 or 1 iterations) are scalar only
@@ -662,7 +667,18 @@ class _Emitter:
         if t.vector:
             # a single output: a gradient summed over the batch, scalar code only
             raise NotImplementedError("vector stores to single outputs")
-        return f"{addr} {'+=' if add else '='} {self.name(value_node)};"
+        value = self.name(value_node)
+        if t.cuda and add and value_node.dtype != "b":
+            # many threads add to the same entry of a single output and of a
+            # broadcast gradient (batch stride 0): atomically there only
+            a = self.arg_index[name]
+            if self.arg_types[name].single:
+                return f"atomicAdd(&{addr}, {value});"
+            return (
+                f"if (a{a}_b == 0) atomicAdd(&{addr}, {value}); "
+                f"else {addr} += {value};"
+            )
+        return f"{addr} {'+=' if add else '='} {value};"
 
     # ------------------------------------------------------------ expressions
 
@@ -874,6 +890,8 @@ class _Emitter:
         t = self.target
         trace = self.trace
         roots = trace.roots
+        if t.cuda:
+            self.table_prefix = f"{fname}_"
         self.analyse(trace.graph, roots)
         self.mark_broadcasts(trace.graph, list(trace.out_nodes.values()))
         live = self.live[id(trace.graph)]
@@ -882,8 +900,13 @@ class _Emitter:
         lines = []
         ind = "    "
         if t.cuda:
+            for (values, dtype), tname in self.tables.items():
+                lit = ", ".join(_literal(v, dtype, t) for v in values)
+                lines.append(
+                    f"__device__ const {scalar_type(dtype)} {tname}[] = {{{lit}}};"
+                )
             lines.append(
-                f"__global__ void {fname}(KgArgs args, std::size_t begin, std::size_t end) {{"
+                f"__global__ void {fname}(const KgArgs args, std::size_t begin, std::size_t end) {{"
             )
         else:
             lines.append(
@@ -924,11 +947,12 @@ class _Emitter:
         for dim in sorted(self.dims):
             lines.append(ind + self.dim_size(dim))
         for (values, dtype), tname in self.tables.items():
-            lit = ", ".join(
-                _literal(v, dtype, SCALAR if not t.cuda else t) for v in values
+            if t.cuda:
+                continue  # before the function
+            lit = ", ".join(_literal(v, dtype, SCALAR) for v in values)
+            lines.append(
+                f"{ind}static constexpr {scalar_type(dtype)} {tname}[] = {{{lit}}};"
             )
-            qual = "const" if t.cuda else "static constexpr"
-            lines.append(f"{ind}{qual} {scalar_type(dtype)} {tname}[] = {{{lit}}};")
 
         hoisted = [n for n in nodes if self.hoist and self.uniform[id(n)]
                    and n.op not in ("index",)]  # fmt: skip

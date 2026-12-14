@@ -875,57 +875,88 @@ def madspace_function(name, args):
     return fb.function()
 
 
-def run_madspace_backward(name, args, output_grads, context=None):
+def device_context(device):
+    """A madspace context on a torch device: cpu (one thread) or cuda."""
+    import madspace as ms
+
+    if str(device).startswith("cuda"):
+        return ms.Context(ms.cuda_device())
+    return ms.Context(ms.cpu_device(), 1)
+
+
+def to_numpy(tensor):
+    import torch
+
+    return torch.from_dlpack(tensor).cpu().numpy().copy()
+
+
+def run_madspace_backward(name, args, output_grads, context=None, device="cpu"):
     """Input grads of the instruction `name` from the madspace backward pass,
     for the float inputs with a batch dimension."""
     import torch
 
-    import madspace as ms
-
     kdef = REGISTRY[name]
     if context is None:
-        context = ms.Context(ms.cpu_device(), 1)
-    runtime = ms.FunctionRuntime(madspace_function(name, args), context)
+        context = device_context(device)
+    runtime = ms_runtime(name, args, context)
     inputs = tensor_inputs(kdef)
     grad_inputs = [not t.single and t.dtype == "f" for _, t in inputs]
     _, local_grads, eval_grad = runtime.call_with_grad(
-        [torch.tensor(args[n]) for n, _ in inputs], grad_inputs
+        [torch.tensor(args[n], device=device) for n, _ in inputs], grad_inputs
     )
     saved = [None if g is None else torch.from_dlpack(g) for g in local_grads]
     input_grads, _ = runtime.call_backward(
         # integer outputs get no gradient, as in the torch interface
         [
-            torch.tensor(output_grads[n]) if t.dtype in FLOATS else None
+            torch.tensor(output_grads[n], device=device) if t.dtype in FLOATS else None
             for n, t in kdef.outputs
         ],
         saved,
         eval_grad,
     )
     return {
-        n: torch.from_dlpack(g).numpy().copy()
+        n: to_numpy(g)
         for (n, _), g, wanted in zip(inputs, input_grads, grad_inputs)
         if wanted and g is not None
     }
 
 
-def run_madspace(name, args, context=None, layout=None):
-    """layout: a function from a numpy array to the torch tensor to pass,
-    default a C-contiguous copy."""
-    import torch
-
+def ms_runtime(name, args, context):
     import madspace as ms
+
+    return ms.FunctionRuntime(madspace_function(name, args), context)
+
+
+def run_madspace(name, args, context=None, layout=None, device="cpu"):
+    """layout: a function from a numpy array to the torch tensor to pass,
+    default a C-contiguous copy; moved to device (keeping its strides)."""
+    import torch
 
     kdef = REGISTRY[name]
     if context is None:
-        context = ms.Context(ms.cpu_device(), 1)
-    runtime = ms.FunctionRuntime(madspace_function(name, args), context)
+        context = device_context(device)
+    runtime = ms_runtime(name, args, context)
     layout = layout or torch.tensor
     outs = runtime.call(
         [
-            torch.tensor(args[n]) if t.single else layout(args[n])
+            torch.tensor(args[n], device=device)
+            if t.single
+            else _to_device(layout(args[n]), device)
             for n, t in tensor_inputs(kdef)
         ]
     )
-    return {
-        n: torch.from_dlpack(o).numpy().copy() for (n, _), o in zip(kdef.outputs, outs)
-    }
+    return {n: to_numpy(o) for (n, _), o in zip(kdef.outputs, outs)}
+
+
+def _to_device(tensor, device):
+    """The tensor on device with the same strides (Tensor.to keeps them only for
+    dense layouts)."""
+    import torch
+
+    if str(device) == "cpu":
+        return tensor
+    out = torch.empty_strided(
+        tensor.shape, tensor.stride(), dtype=tensor.dtype, device=device
+    )
+    out.copy_(tensor)
+    return out

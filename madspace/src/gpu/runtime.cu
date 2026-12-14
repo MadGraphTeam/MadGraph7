@@ -22,6 +22,8 @@
 #include "../kernels/kernels.hpp"
 #include "../kernels/operations.hpp"
 #include "device.hpp"
+#include "kernelgen.cuh"
+#include "kernelgen_kernels.hpp"
 #include "madspace/util.hpp"
 #include "random.cuh"
 #include "tensor.cuh"
@@ -32,7 +34,8 @@ using namespace madspace::kernels;
 
 namespace {
 
-// Kernels whose backward is only generated for the CPU stop the gradient here
+// Kernels whose backward is only generated stop the gradient in builds without
+// it (KERNELGEN_EXTRA_BACKWARD=OFF)
 bool has_backward_kernel(int opcode) {
     switch (opcode) {
 #include "runtime_no_backward.inc"

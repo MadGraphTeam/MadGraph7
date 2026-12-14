@@ -4,26 +4,23 @@ Kernels written in a subset of Python, compiled to C++ without templates.
 Experimental: every per-event kernel is ported (167 of the 217 instructions;
 not the runtime operations, BLAS matrix products, sorting and the clustering
 of merging scales). The generated forward kernels run behind the
-`MADSPACE_KERNELGEN=1` environment variable (CPU only); without it the
-hand-written kernels in `src/kernels/` run as before.
+`MADSPACE_KERNELGEN=1` environment variable, on the CPU and on CUDA and HIP
+GPUs; without it the hand-written kernels in `src/kernels/` run as before.
 
 Backward kernels are generated for all differentiable instructions. Those that
 also have a hand-written backward kernel (`differentiable: true`) are built in
-every configuration, because they will replace the hand-written ones. The
-instructions that are only differentiable through kernelgen
-(`differentiable: generated`) depend on the CMake option
-`KERNELGEN_EXTRA_BACKWARD`:
+every configuration, because they will replace the hand-written ones, and run
+behind `MADSPACE_KERNELGEN=1` too. The instructions that are only
+differentiable through kernelgen (`differentiable: generated`) always use the
+generated backward, if the CMake option `KERNELGEN_EXTRA_BACKWARD` builds it:
 
-- **ON**, the default of CMake, the wheels and `install.py --system`: their
-  generated backward runs on the CPU, so gradients flow through mappings that
-  stopped them before (`madspace.kernelgen_extra_backward` is `True`).
+- **ON**, the default of CMake, the wheels and `install.py --system`: gradients
+  flow through mappings that stopped them before, on the CPU and on GPUs
+  (`madspace.kernelgen_extra_backward` is `True`).
 - **OFF**, the default of `install.py` without `--system` (the installation
   MadGraph uses, which needs no gradients through these instructions; select
   with `--kernelgen-extra-backward` / `--no-kernelgen-extra-backward`): they stop
-  the gradient on the CPU, as before this change. The build is smaller and
-  faster.
-
-On GPUs they always stop the gradient for now.
+  the gradient, as before. The build is smaller and faster.
 
 ## Writing a kernel
 
@@ -67,14 +64,16 @@ def two_body_decay_com(
 | `backend_numpy.py` | interpreter on numpy arrays, for debugging and tests |
 | `backend_c.py` | C++ emitter: scalar, vector intrinsics (NEON, AVX2, AVX-512 on 256 and 512 bits; transcendental functions written per target and vector math policy by `vector_math_prelude`), CUDA |
 | `standalone.py` | compile scalar kernels into a shared library, call through ctypes; vector kernels of any ISA in an executable fed through stdin (x86 under Rosetta on Macs) |
-| `generate.py` | writes two C++ sources per CPU level that the build has (scalar, neon, avx2, avx512y, avx512), `kernelgen_<level>.cpp` with the forward and `kernelgen_<level>_backward.cpp` with the backward kernels, scalar and vector functions and their specs, declared in `kernelgen_kernels.hpp`; `kernelgen_cuda.inc` for CUDA builds (run by `generate_headers.py`, which rewrites a file only when its contents change, so editing a kernel recompiles only what depends on it) |
+| `generate.py` | writes two C++ sources per CPU level that the build has (scalar, neon, avx2, avx512y, avx512), `kernelgen_<level>.cpp` with the forward and `kernelgen_<level>_backward.cpp` with the backward kernels, scalar and vector functions and their specs, declared in `cpu/kernelgen_kernels.hpp`; for GPU builds `kernelgen_gpu.cu` and `kernelgen_gpu_backward.cu` (`.hip` for HIP) with the kernels and their launch functions, declared in `gpu/kernelgen_kernels.hpp` (run by `generate_headers.py`, which rewrites a file only when its contents change, so editing a kernel recompiles only what depends on it) |
 | `kernels/` | the ported kernels |
 
 The runtime side is `src/cpu/kernelgen.hpp`: it turns tensors into `KgArg`s
 (pointer, batch stride, vector step, inner strides, strides and sizes of the
 extra dimensions) and runs the generated scalar or vector function over the
-thread-pool jobs. The CUDA output is
-written to `generated/gpu/kernelgen_cuda.inc` in CUDA builds but not compiled yet.
+thread-pool jobs. On GPUs, `src/gpu/kernelgen.cuh` does the same with one
+thread per batch entry; the backward kernels add to the gradients of single
+inputs and to broadcast gradients (batch stride 0) atomically. The generated
+GPU sources include only `src/gpu/kernelgen_types.cuh`.
 
 Code generation fixes everything that differs between levels, without macros:
 each CPU runtime library compiles the sources of its level, in translation

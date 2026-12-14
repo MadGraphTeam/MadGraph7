@@ -1,8 +1,10 @@
 """Throughput of the kernelgen kernels against the hand-written ones.
 
 Usage: python kernelgen_benchmark.py [--rounds 3] [--batch 65536] [--out file.json]
+                                    [--device cpu|cuda]
 
-Each kernel runs as a one-instruction madspace function on one thread. Every
+Each kernel runs as a one-instruction madspace function on one thread, or on
+the GPU with --device cuda (the SIMD modes then do not matter: use one). Every
 (SIMD mode, MADSPACE_KERNELGEN) pair is a separate process, and the processes
 of the two kernel versions alternate, round after round. Inputs are passed with
 batch stride one, the internal layout, so that no copy is timed.
@@ -25,7 +27,7 @@ TIMED_BACKWARD = {
 }  # fmt: skip
 
 
-def worker(batch, repeats, kernels):
+def worker(batch, repeats, kernels, device="cpu"):
     import torch
     from kernelgen_cases import (
         REGISTRY,
@@ -53,14 +55,28 @@ def worker(batch, repeats, kernels):
 
     def batch_minor(arr, single):
         if single:
-            return torch.tensor(arr)
+            return torch.tensor(arr, device=device)
         if arr.ndim == 1:
-            return placed(np.ascontiguousarray(arr))
-        # (batch, ...) view on (..., batch) storage: batch stride one
-        t = placed(np.ascontiguousarray(np.moveaxis(arr, 0, -1)))
-        return t.permute(arr.ndim - 1, *range(arr.ndim - 1))
+            t = placed(np.ascontiguousarray(arr))
+        else:
+            # (batch, ...) view on (..., batch) storage: batch stride one
+            t = placed(np.ascontiguousarray(np.moveaxis(arr, 0, -1)))
+            t = t.permute(arr.ndim - 1, *range(arr.ndim - 1))
+        if device == "cpu":
+            return t
+        out = torch.empty_strided(t.shape, t.stride(), dtype=t.dtype, device=device)
+        return out.copy_(t)
 
-    context = ms.Context(ms.cpu_device(), 1)
+    on_gpu = device != "cpu"
+
+    def sync():
+        if on_gpu:
+            torch.cuda.synchronize()
+
+    if on_gpu:
+        context = ms.Context(ms.cuda_device())
+    else:
+        context = ms.Context(ms.cpu_device(), 1)
     results = {}
     for kernel in kernels:
         kdef = REGISTRY[kernel]
@@ -70,8 +86,10 @@ def worker(batch, repeats, kernels):
         runtime.call(inputs)
         times = []
         for _ in range(repeats):
+            sync()
             t0 = time.perf_counter()
             runtime.call(inputs)
+            sync()
             times.append(time.perf_counter() - t0)
         results[kernel] = float(np.median(times)) / batch * 1e9
         if kernel.startswith("madnis_") or base_name(kernel) in TIMED_BACKWARD:
@@ -84,8 +102,10 @@ def worker(batch, repeats, kernels):
                 outs = module(*grad_inputs)
                 outs = outs if isinstance(outs, (tuple, list)) else (outs,)
                 grads = [torch.ones_like(o) for o in outs]
+                sync()
                 t0 = time.perf_counter()
                 torch.autograd.backward(outs, grads)
+                sync()
                 if i:
                     times.append(time.perf_counter() - t0)
             results[f"{kernel}:backward"] = float(np.median(times)) / batch * 1e9
@@ -103,13 +123,14 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--kernels", help="comma-separated subset of the kernels")
+    parser.add_argument("--device", default="cpu", choices=["cpu", "cuda"])
     args = parser.parse_args()
 
     from kernelgen_cases import KERNELS
 
     kernels = args.kernels.split(",") if args.kernels else KERNELS
     if args.worker:
-        print(json.dumps(worker(args.batch, args.repeats, kernels)))
+        print(json.dumps(worker(args.batch, args.repeats, kernels, args.device)))
         return
 
     runs = {}
@@ -118,7 +139,7 @@ def main():
             for kg in args.variants.split(","):
                 env = dict(os.environ, MADSPACE_SIMD_MODE=mode, MADSPACE_KERNELGEN=kg)
                 cmd = [sys.executable, __file__, "--worker", "--batch", str(args.batch),
-                       "--repeats", str(args.repeats)]  # fmt: skip
+                       "--repeats", str(args.repeats), "--device", args.device]  # fmt: skip
                 if args.kernels:
                     cmd += ["--kernels", args.kernels]
                 out = subprocess.run(

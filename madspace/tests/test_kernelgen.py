@@ -115,12 +115,13 @@ def test_numpy_port_matches_cpp(kernel):
     assert_close(run_madspace(kernel, args), run_np(kernel, args), kernel)
 
 
-def _runtime_outputs(env_value, tmp_path):
-    """Forward outputs and MadNIS input grads with MADSPACE_KERNELGEN=env_value."""
-    out = tmp_path / f"kernelgen_{env_value}.npz"
+def runtime_outputs(env_value, tmp_path, device="cpu"):
+    """Forward outputs and input grads with MADSPACE_KERNELGEN=env_value, on
+    device (also run by test_kernelgen_gpu.py)."""
+    out = tmp_path / f"kernelgen_{env_value}_{device}.npz"
     env = dict(os.environ, MADSPACE_KERNELGEN=env_value)
     subprocess.run(
-        [sys.executable, str(HERE / "kernelgen_runtime_dump.py"), str(out)],
+        [sys.executable, str(HERE / "kernelgen_runtime_dump.py"), str(out), device],
         env=env,
         check=True,
         cwd=tmp_path,
@@ -129,8 +130,8 @@ def _runtime_outputs(env_value, tmp_path):
 
 
 def test_generated_cpp_matches_handwritten(tmp_path):
-    ref = _runtime_outputs("0", tmp_path)
-    ours = _runtime_outputs("1", tmp_path)
+    ref = runtime_outputs("0", tmp_path)
+    ours = runtime_outputs("1", tmp_path)
     assert ref.keys() == ours.keys()
     for key in ref:
         kernel, output = key.split(":")[:2]
@@ -161,6 +162,12 @@ RUNTIME_BACKWARD_RTOL = {"x1x2_to_r_window": 1e-3}
 @pytest.mark.parametrize("kernel", _generated_only_backward())
 def test_runtime_backward_matches_numpy(kernel):
     """The generated backward in the madspace runtime against the numpy one."""
+    check_runtime_backward(kernel)
+
+
+def check_runtime_backward(kernel, device="cpu"):
+    """The generated backward in the madspace runtime on device against the
+    numpy one (also run by test_kernelgen_gpu.py)."""
     args = make_inputs(kernel, 500, massless=0.0, extra=())
     args = GRAD_INPUTS.get(kernel, lambda a: a)(args)
     trace = REGISTRY[kernel].trace()
@@ -174,7 +181,7 @@ def test_runtime_backward_matches_numpy(kernel):
         autodiff.backward(trace),
         {**args, **{f"{o}_grad": g for o, g in out_grads.items()}},
     )
-    ours = run_madspace_backward(kernel, args, out_grads)
+    ours = run_madspace_backward(kernel, args, out_grads, device=device)
     n = len(next(iter(ours.values())))
     expected = {k: ref.get(f"{k}_grad", np.zeros_like(g)) for k, g in ours.items()}
     for name in SINGULAR.get(kernel, ()):
