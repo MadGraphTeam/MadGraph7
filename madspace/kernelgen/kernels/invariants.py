@@ -1,4 +1,5 @@
-"""Invariant mappings, ported from src/kernels/invariants.hpp."""
+"""Invariant mappings, ported from the C++ kernels (formerly
+src/kernels/invariants.hpp)."""
 
 from ..dsl import Float, SingleFloat, atan, kernel, log, pow, tan, where
 

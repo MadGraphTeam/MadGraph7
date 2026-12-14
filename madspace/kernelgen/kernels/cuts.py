@@ -1,4 +1,4 @@
-"""Cuts, ported from src/kernels/cuts.hpp."""
+"""Cuts, ported from the C++ kernels (formerly src/kernels/cuts.hpp)."""
 
 from ..dsl import Dim, Float, SingleFloat, fold, isnan, kernel, where
 

@@ -1,7 +1,7 @@
 """Runs the kernelgen kernels through the madspace runtime and saves the outputs,
-and the input grads of the differentiable ones, to an npz file. Run by
-test_kernelgen.py once with MADSPACE_KERNELGEN=0 and once with =1, on the
-device of the second argument (cpu, default, or cuda)."""
+and the input grads of the differentiable ones, to an npz file, on the device of
+the second argument (cpu, default, or cuda). Run by test_kernelgen_gpu.py on
+both devices."""
 
 import sys
 

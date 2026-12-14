@@ -1,8 +1,8 @@
-"""Neural-network kernels, ported from src/kernels/nn.hpp: the spline steps of
-the normalizing flows and the softmax. The backward kernels of the splines are
-generated, except for rqs_find_bin, whose loop state a generated one would
-keep; softmax and softmax_prior keep only their output for the backward pass,
-so theirs are written here."""
+"""Neural-network kernels, ported from the C++ kernels (formerly src/kernels/nn.hpp):
+the spline steps of the normalizing flows and the softmax. The backward kernels of the
+splines are generated, except for rqs_find_bin, whose loop state a generated one would
+keep; softmax and softmax_prior keep only their output for the backward pass, so theirs
+are written here."""
 
 from ..dsl import (
     WRITTEN,

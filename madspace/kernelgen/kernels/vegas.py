@@ -1,6 +1,6 @@
-"""VEGAS grids, ported from src/kernels/vegas.hpp. The yaml iterates over the
-dimensions of the grid like the batch (dims: 2); here the kernels loop over
-them."""
+"""VEGAS grids, ported from the C++ kernels (formerly src/kernels/vegas.hpp). The yaml
+iterates over the dimensions of the grid like the batch (dims: 2); here the kernels loop
+over them."""
 
 from ..dsl import (
     Dim,

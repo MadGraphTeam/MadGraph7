@@ -1,13 +1,17 @@
-"""Throughput of the kernelgen kernels against the hand-written ones.
+"""Throughput of the kernels of the instructions ported to kernelgen, in one
+madspace installation or compared between several (e.g. one from before the
+hand-written kernels were removed).
 
 Usage: python kernelgen_benchmark.py [--rounds 3] [--batch 65536] [--out file.json]
-                                    [--device cpu|cuda]
+                                    [--device cpu|cuda] [--installs dir0,dir1]
 
 Each kernel runs as a one-instruction madspace function on one thread, or on
 the GPU with --device cuda (the SIMD modes then do not matter: use one). Every
-(SIMD mode, MADSPACE_KERNELGEN) pair is a separate process, and the processes
-of the two kernel versions alternate, round after round. Inputs are passed with
-batch stride one, the internal layout, so that no copy is timed.
+(SIMD mode, installation) pair is a separate process, and the processes of the
+installations alternate, round after round; ratios are relative to the first.
+--installs: directories put in front of PYTHONPATH, empty for the environment's
+madspace. Inputs are passed with batch stride one, the internal layout, so that
+no copy is timed.
 """
 
 import argparse
@@ -118,8 +122,7 @@ def main():
     parser.add_argument("--batch", type=int, default=65536)
     parser.add_argument("--repeats", type=int, default=15)
     parser.add_argument("--modes", default="scalar,simd_128")
-    # MADSPACE_KERNELGEN values: 0 hand-written, 1 generated
-    parser.add_argument("--variants", default="0,1")
+    parser.add_argument("--installs", default="")
     parser.add_argument("--out")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--kernels", help="comma-separated subset of the kernels")
@@ -133,11 +136,16 @@ def main():
         print(json.dumps(worker(args.batch, args.repeats, kernels, args.device)))
         return
 
+    installs = args.installs.split(",")
+    variants = [str(i) for i in range(len(installs))]
     runs = {}
     for _ in range(args.rounds):
         for mode in args.modes.split(","):
-            for kg in args.variants.split(","):
-                env = dict(os.environ, MADSPACE_SIMD_MODE=mode, MADSPACE_KERNELGEN=kg)
+            for kg, install in zip(variants, installs):
+                env = dict(os.environ, MADSPACE_SIMD_MODE=mode)
+                if install:
+                    path = os.environ.get("PYTHONPATH")
+                    env["PYTHONPATH"] = install + (os.pathsep + path if path else "")
                 cmd = [sys.executable, __file__, "--worker", "--batch", str(args.batch),
                        "--repeats", str(args.repeats), "--device", args.device]  # fmt: skip
                 if args.kernels:
@@ -148,7 +156,6 @@ def main():
                 for kernel, ns in json.loads(out.stdout.splitlines()[-1]).items():
                     runs.setdefault((mode, kernel), {}).setdefault(kg, []).append(ns)
 
-    variants = args.variants.split(",")
     table = []
     for (mode, kernel), r in sorted(runs.items()):
         row = dict(mode=mode, kernel=kernel)

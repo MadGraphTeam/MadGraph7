@@ -1,6 +1,6 @@
-"""MadNIS loss kernels, ported from src/kernels/nn.hpp. Their backward kernels
-are generated; stop_gradient reproduces the inputs the hand-written ones treat
-as constants."""
+"""MadNIS loss kernels, ported from the C++ kernels (formerly src/kernels/nn.hpp). Their
+backward kernels are generated; stop_gradient reproduces the inputs the hand-written
+ones treat as constants."""
 
 from ..dsl import Dim, Float, asinh, fabs, fold, kernel, sqrt, stop_gradient
 

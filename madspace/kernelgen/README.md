@@ -1,18 +1,20 @@
 # kernelgen
 
 Kernels written in a subset of Python, compiled to C++ without templates.
-Experimental: every per-event kernel is ported (167 of the 217 instructions;
-not the runtime operations, BLAS matrix products, sorting and the clustering
-of merging scales). The generated forward kernels run behind the
-`MADSPACE_KERNELGEN=1` environment variable, on the CPU and on CUDA and HIP
-GPUs; without it the hand-written kernels in `src/kernels/` run as before.
+Every per-event kernel is generated (167 of the 217 instructions), on the CPU
+and on CUDA and HIP GPUs. The others are the runtime operations (custom ops:
+BLAS matrix products, batch operations, matrix elements) and four hand-written
+kernels that do not fit the tracing model (argsort, mlm_clustering and the two
+merging scales: data-dependent loops and local arrays). These are per-event
+functions in `src/kernels/` over `KgView` arguments, called through the same
+`KgSpec` interface as the generated ones (`src/kernels/kg_view.hpp`, the specs
+written by `generate_headers.py` into `handwritten_kernels.inc`).
 
-Backward kernels are generated for all differentiable instructions. Those that
-also have a hand-written backward kernel (`differentiable: true`) are built in
-every configuration, because they will replace the hand-written ones, and run
-behind `MADSPACE_KERNELGEN=1` too. The instructions that are only
-differentiable through kernelgen (`differentiable: generated`) always use the
-generated backward, if the CMake option `KERNELGEN_EXTRA_BACKWARD` builds it:
+Backward kernels are generated for all differentiable instructions. Those of
+the instructions that are differentiable everywhere (`differentiable: true`)
+are always built. The instructions that are only differentiable through
+kernelgen (`differentiable: generated`) have a backward if the CMake option
+`KERNELGEN_EXTRA_BACKWARD` builds it:
 
 - **ON**, the default of CMake, the wheels and `install.py --system`: gradients
   flow through mappings that stopped them before, on the CPU and on GPUs
@@ -20,7 +22,7 @@ generated backward, if the CMake option `KERNELGEN_EXTRA_BACKWARD` builds it:
 - **OFF**, the default of `install.py` without `--system` (the installation
   MadGraph uses, which needs no gradients through these instructions; select
   with `--kernelgen-extra-backward` / `--no-kernelgen-extra-backward`): they stop
-  the gradient, as before. The build is smaller and faster.
+  the gradient. The build is smaller and faster.
 
 ## Writing a kernel
 
@@ -86,11 +88,15 @@ x86) is resolved by CMake.
 
 ## Tests and benchmarks
 
-* `tests/test_kernelgen.py`: numpy ports vs the C++ kernels, generated vs
-  hand-written in the runtime, backward vs finite differences and vs the
-  hand-written backward kernels, standalone C++ vs numpy, the vector intrinsics
-  of each ISA vs numpy (AVX-512 is skipped where it cannot run).
-* `tests/kernelgen_benchmark.py`: ns/event of both versions, per SIMD mode.
+* `tests/test_kernelgen.py`: the generated kernels in the runtime vs the numpy
+  ports, forward and backward, backward vs finite differences, standalone C++
+  vs numpy, the vector intrinsics of each ISA vs numpy (AVX-512 is skipped
+  where it cannot run).
+* `tests/test_kernelgen_gpu.py`: the GPU kernels vs the CPU ones, and the GPU
+  backward vs numpy.
+* `tests/kernelgen_benchmark.py`, `tests/kernelgen_mapping_benchmark.py`:
+  ns/event per SIMD mode, of kernels and whole mappings, in one installation or
+  compared between installations.
 
 The kernelgen package itself needs only the Python standard library; numpy is
 needed for the numpy backend and the tests.

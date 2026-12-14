@@ -1,4 +1,5 @@
-"""CHILI phase-space mapping, ported from src/kernels/chili.hpp."""
+"""CHILI phase-space mapping, ported from the C++ kernels (formerly
+src/kernels/chili.hpp)."""
 
 from ..dsl import (
     EPS,

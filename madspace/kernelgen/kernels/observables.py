@@ -1,4 +1,4 @@
-"""Observables, ported from src/kernels/observables.hpp."""
+"""Observables, ported from the C++ kernels (formerly src/kernels/observables.hpp)."""
 
 from ..dsl import (
     EPS,

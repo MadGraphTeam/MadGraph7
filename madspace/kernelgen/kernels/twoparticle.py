@@ -1,4 +1,5 @@
-"""Two-particle mappings, ported from src/kernels/twoparticle.hpp."""
+"""Two-particle mappings, ported from the C++ kernels (formerly
+src/kernels/twoparticle.hpp)."""
 
 from ..dsl import (
     EPS,

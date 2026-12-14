@@ -1,4 +1,5 @@
-"""Discrete sampling, ported from src/kernels/discrete.hpp."""
+"""Discrete sampling, ported from the C++ kernels (formerly
+src/kernels/discrete.hpp)."""
 
 from ..dsl import (
     Dim,

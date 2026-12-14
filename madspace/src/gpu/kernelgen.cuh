@@ -17,15 +17,6 @@
 namespace madspace {
 namespace gpu {
 
-// MADSPACE_KERNELGEN=1 switches the ported kernels to the generated code
-inline bool kernelgen_enabled() {
-    static const bool enabled = [] {
-        const char* env = std::getenv("MADSPACE_KERNELGEN");
-        return env != nullptr && std::strcmp(env, "1") == 0;
-    }();
-    return enabled;
-}
-
 namespace detail {
 
 // How the batch and extra dimensions of an ellipsis kernel are iterated: the
@@ -175,8 +166,7 @@ void kernelgen_forward(
     );
 }
 
-// Same arguments as backward_batch_foreach in kernels/operations.hpp. The
-// generated backward adds to the input gradients.
+// The generated backward adds to the input gradients.
 template <typename I>
 void kernelgen_backward(
     const KgBackwardSpec& spec,

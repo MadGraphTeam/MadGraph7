@@ -1,5 +1,5 @@
-"""Elementwise math, ported from src/kernels/math.hpp. The backward kernels are
-generated."""
+"""Elementwise math, ported from the C++ kernels (formerly src/kernels/math.hpp). The
+backward kernels are generated."""
 
 from ..dsl import (
     Dim,

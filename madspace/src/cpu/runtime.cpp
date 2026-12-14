@@ -11,6 +11,7 @@
 #include "../kernels/operations.hpp"
 #include "device.hpp"
 #include "kernelgen.hpp"
+#include "tensor.hpp"
 #include "madspace/compgraphs/optimizer.hpp"
 #include "madspace/util.hpp"
 
@@ -126,11 +127,6 @@ using namespace madspace;
 using namespace madspace::cpu;
 using namespace madspace::kernels;
 
-#ifdef USE_SIMD
-// the single kernel parameters match the single inputs of instruction_set.yaml
-#include "kernel_checks.inc"
-#endif
-
 // dispatch tables of the kernels generated from kernelgen/, defined in the
 // generated sources of the level of this build (see kernelgen.hpp)
 #include "kernelgen_kernels.hpp"
@@ -144,7 +140,7 @@ namespace madspace::cpu::handwritten_kernels {
 namespace {
 
 // Kernels whose backward is only generated, in builds without these extra
-// backward kernels (KERNELGEN_EXTRA_BACKWARD=OFF), stop the gradient as on GPUs
+// backward kernels (KERNELGEN_EXTRA_BACKWARD=OFF), stop the gradient
 bool has_backward_kernel(int opcode) {
     switch (opcode) {
 #include "runtime_no_backward.inc"

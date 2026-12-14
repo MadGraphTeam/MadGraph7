@@ -1,4 +1,5 @@
-"""Multi-channel weights, ported from src/kernels/multichannel.hpp."""
+"""Multi-channel weights, ported from the C++ kernels (formerly
+src/kernels/multichannel.hpp)."""
 
 from ..dsl import (
     WRITTEN,

@@ -1,4 +1,5 @@
-"""Three-particle mappings, ported from src/kernels/threeparticle.hpp."""
+"""Three-particle mappings, ported from the C++ kernels (formerly
+src/kernels/threeparticle.hpp)."""
 
 from ..dsl import (
     EPS,

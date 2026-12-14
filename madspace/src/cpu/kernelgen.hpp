@@ -65,20 +65,11 @@ struct KgBackwardSpec {
 // MAX_ARGS in kernelgen/generate.py checks the generated kernels against it
 constexpr int kg_max_args = 32;
 
-// MADSPACE_KERNELGEN=1 switches the ported kernels to the generated code
-inline bool kernelgen_enabled() {
-    static const bool enabled = [] {
-        const char* env = std::getenv("MADSPACE_KERNELGEN");
-        return env != nullptr && std::strcmp(env, "1") == 0;
-    }();
-    return enabled;
-}
-
 namespace detail {
 
-// How the batch and extra dimensions of an ellipsis kernel are iterated: as
-// tensor_foreach_dynamic, the leading dimensions that are contiguous in every
-// argument are merged into the batch, the others become extra loops.
+// How the batch and extra dimensions of an ellipsis kernel are iterated: the
+// leading dimensions that are contiguous in every argument are merged into the
+// batch, the others become extra loops.
 struct KgLayout {
     std::size_t batch_size;
     std::size_t merged = 1; // leading tensor dimensions in the batch
@@ -280,8 +271,7 @@ void kernelgen_forward(
     );
 }
 
-// Same arguments as backward_batch_foreach in kernels/operations.hpp. The
-// generated backward accumulates into the input gradients.
+// The generated backward accumulates into the input gradients.
 template <typename I, typename D>
 void kernelgen_backward(
     const KgBackwardSpec& spec,

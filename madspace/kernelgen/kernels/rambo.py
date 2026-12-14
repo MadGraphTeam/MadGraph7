@@ -1,4 +1,4 @@
-"""Rambo On Diet, ported from src/kernels/rambo.hpp.
+"""Rambo On Diet, ported from the C++ kernels (formerly src/kernels/rambo.hpp).
 
 The C++ loops end with a step that differs (the last particle pair, cum_m = 0);
 here that step is peeled off the loop, and the outputs are assembled with

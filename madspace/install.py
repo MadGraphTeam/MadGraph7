@@ -877,7 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="kernelgen_extra_backward",
         action="store_false",
         help="Leave them out (default without --system: MadGraph does not need "
-        "them); those instructions then stop the gradient, as on GPUs.",
+        "them); those instructions then stop the gradient.",
     )
 
     nvcomp_grp = parser.add_mutually_exclusive_group()

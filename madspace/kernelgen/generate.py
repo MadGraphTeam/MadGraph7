@@ -125,7 +125,7 @@ def level_fma(level, scalar_fma=False):
 
 
 # a kernel with ellipsis arguments gets versions for up to this many extra
-# dimensions, as tensor_foreach_dynamic in src/cpu/tensor.hpp
+# dimensions (KgLayout in src/cpu/kernelgen.hpp)
 MAX_EXTRA_DIMS = 3
 
 

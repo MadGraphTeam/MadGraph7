@@ -1,38 +1,16 @@
 #pragma once
 
-#include "simd.hpp"
-#include "tensor.hpp"
+#include "madspace/driver/tensor.hpp"
 
 #include <cmath>
+
+// The scalar helpers of the hand-written kernels and of the generated scalar
+// code (kernelgen/), which calls them unqualified.
 
 #define KERNELSPEC
 
 namespace madspace {
 namespace kernels {
-
-template <typename F>
-struct CpuTypesT {
-    template <int dim>
-    using FIn = const TensorView<F, dim>;
-    template <int dim>
-    using IIn = const TensorView<me_int_t, dim>;
-    template <int dim>
-    using FOut = TensorView<F, dim>;
-    template <int dim>
-    using IOut = TensorView<me_int_t, dim>;
-    template <int dim>
-    using FSIn = const TensorView<F, dim>;
-    template <int dim>
-    using ISIn = const TensorView<me_int_t, dim>;
-    using FVal = F;
-    using IVal = me_int_t;
-    using BVal = bool;
-    // the same policy with a different float type, for conversion kernels
-    using F32 = CpuTypesT<float>;
-    using F64 = CpuTypesT<double>;
-};
-using CpuTypes = CpuTypesT<double>;
-using CpuTypes32 = CpuTypesT<float>;
 
 inline double where(bool condition, double val_true, double val_false) {
     return condition ? val_true : val_false;
@@ -72,46 +50,6 @@ using std::tanh;
 
 using std::isnan;
 
-#ifdef USE_SIMD
-struct SimdTypes {
-    template <int dim>
-    using FIn = const cpu::VectorizedTensorView<FVec, double, dim, false>;
-    template <int dim>
-    using IIn = const cpu::VectorizedTensorView<IVec, me_int_t, dim, false>;
-    template <int dim>
-    using FOut = cpu::VectorizedTensorView<FVec, double, dim, false>;
-    template <int dim>
-    using IOut = cpu::VectorizedTensorView<IVec, me_int_t, dim, false>;
-    template <int dim>
-    using FSIn = const cpu::SingleVectorizedTensorView<FVec, double, dim, false>;
-    template <int dim>
-    using ISIn = const cpu::SingleVectorizedTensorView<IVec, me_int_t, dim, false>;
-    using FVal = FVec;
-    using IVal = IVec;
-    using BVal = BVec;
-};
-
-struct SimdTypes32 {
-    template <int dim>
-    using FIn = const cpu::VectorizedTensorView<FVec32, float, dim, false>;
-    template <int dim>
-    using IIn = const cpu::VectorizedTensorView<IVec32, me_int_t, dim, false>;
-    template <int dim>
-    using FOut = cpu::VectorizedTensorView<FVec32, float, dim, false>;
-    template <int dim>
-    using IOut = cpu::VectorizedTensorView<IVec32, me_int_t, dim, false>;
-    template <int dim>
-    using FSIn = const cpu::SingleVectorizedTensorView<FVec32, float, dim, false>;
-    template <int dim>
-    using ISIn = const cpu::SingleVectorizedTensorView<IVec32, me_int_t, dim, false>;
-    using FVal = FVec32;
-    using IVal = IVec32;
-    using BVal = BVec32;
-};
-#else  // USE_SIMD
-using SimdTypes = CpuTypes;
-using SimdTypes32 = CpuTypes32;
-#endif // USE_SIMD
 
 } // namespace kernels
 } // namespace madspace

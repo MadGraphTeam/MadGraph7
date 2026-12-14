@@ -140,55 +140,6 @@ private:
     bool _atomic = false;
 };
 
-template <typename T>
-class GpuScalarView {
-public:
-    using DType = T;
-    static constexpr bool is_scalar_view = true;
-
-    __host__ __device__ GpuScalarView(T data) : _data(data) {}
-    __host__ __device__ const GpuScalarView<T> operator[](std::size_t index) const {
-        return _data;
-    }
-    template <typename... I>
-    __host__ __device__ const GpuScalarView<T> get(I... index) const {
-        return _data;
-    }
-    __host__ __device__ operator T() const { return _data; }
-
-private:
-    T _data;
-};
-
-// return the tuple of packed GpuTensorViews where the type is extracted from
-// the signature of F
-template <typename F, int dims>
-struct get_views;
-template <typename... TParam, int dims>
-struct get_views<void (*)(TParam...), dims> {
-    std::size_t batch_size;
-
-    template <typename... TArg>
-    auto operator()(TArg&&... args) {
-        return std::make_tuple([&]() {
-            if constexpr (ScalarType<TArg>) {
-                return GpuScalarView(args);
-            } else {
-                auto view =
-                    args->template view<typename TParam::DType, TParam::dim + dims>();
-                // a zero stride in a dimension spread over threads aliases elements
-                bool atomic = false;
-                for (int i = 0; i < dims; ++i) {
-                    atomic |= view.stride()[i] == 0 && (i > 0 || batch_size > 1);
-                }
-                return GpuTensorView<typename TParam::DType, TParam::dim + dims, true>(
-                    view, atomic
-                );
-            }
-        }()...);
-    }
-};
-
 template <auto func, int dims, typename... V>
 __device__ void recursive_for(V... views) {
     if constexpr (dims == 0) {
@@ -200,56 +151,6 @@ __device__ void recursive_for(V... views) {
         for (std::size_t i = 0; i < first_view.size(); ++i) {
             recursive_for<func, dims - 1>(views[i]...);
         }
-    }
-}
-
-template <auto func, int dims, typename... V>
-__global__ void run_kernel(std::size_t batch_size, V... views) {
-    auto& first_view = [](auto& first, auto&... rest) -> auto& {
-        return first;
-    }(views...);
-    std::size_t index = blockDim.x * blockIdx.x + threadIdx.x;
-
-    if constexpr (dims == 0) {
-        func(views...);
-    } else if constexpr (dims == 1) {
-        if (index >= batch_size) {
-            return;
-        }
-        func(views[index]...);
-    } else if constexpr (dims == 2) {
-        std::size_t size1 = first_view.size(1);
-        if (index >= batch_size * size1) {
-            return;
-        }
-        std::size_t i = index % batch_size;
-        std::size_t j = index / batch_size;
-        func(views.get(i, j)...);
-    } else if constexpr (dims == 3) {
-        std::size_t size1 = first_view.size(1);
-        std::size_t size2 = first_view.size(2);
-        if (index >= batch_size * size1 * size2) {
-            return;
-        }
-        std::size_t i = index % batch_size;
-        std::size_t jk = index / batch_size;
-        std::size_t j = jk % size1;
-        std::size_t k = jk / size1;
-        func(views.get(i, j, k)...);
-    } else if constexpr (dims == 4) {
-        std::size_t size1 = first_view.size(1);
-        std::size_t size2 = first_view.size(2);
-        std::size_t size3 = first_view.size(3);
-        if (index >= batch_size * size1 * size2 * size3) {
-            return;
-        }
-        std::size_t i = index % batch_size;
-        std::size_t jkl = index / batch_size;
-        std::size_t j = jkl % size1;
-        std::size_t kl = jkl / size1;
-        std::size_t k = kl % size2;
-        std::size_t l = kl / size2;
-        func(views.get(i, j, k, l)...);
     }
 }
 
@@ -267,89 +168,6 @@ void launch_kernel(
     std::size_t n_blocks = (total_count + n_threads - 1) / n_threads;
     kernel<<<n_blocks, n_threads, 0, stream>>>(args...);
     check_error();
-}
-
-template <auto func, int n_in, int n_out, int dims, ScalarType... S>
-void tensor_foreach(
-    std::array<const Tensor*, n_in>& inputs,
-    std::array<Tensor*, n_out>& outputs,
-    std::size_t batch_size,
-    const AsyncGpuDevice& device,
-    S... scalar_args
-) {
-    if (batch_size == 0) {
-        return;
-    }
-    // get views to the tensors with the correct types based on the signature of func
-    auto views = std::apply(
-        get_views<decltype(func), dims>{batch_size},
-        std::tuple_cat(inputs, outputs, std::make_tuple(scalar_args...))
-    );
-    auto& first_view = std::get<0>(views);
-
-    std::size_t total_count = batch_size;
-    for (std::size_t i = 1; i < dims; ++i) {
-        total_count *= first_view.size(i);
-    }
-    if (total_count == 0) {
-        return;
-    }
-
-    std::size_t n_threads = std::min(
-        MAX_THREADS_PER_BLOCK,
-        ((total_count + THREADS_MULTIPLE - 1) / THREADS_MULTIPLE) * THREADS_MULTIPLE
-    );
-    std::size_t n_blocks = (total_count + n_threads - 1) / n_threads;
-
-    std::apply(
-        [&](auto&... args) {
-            run_kernel<func, dims>
-                <<<n_blocks, n_threads, 0, device.stream()>>>(batch_size, args...);
-        },
-        views
-    );
-    check_error();
-}
-
-template <typename F>
-struct first_param;
-template <typename... TParam>
-struct first_param<void (*)(TParam...)> {
-    static constexpr int dim = std::tuple_element_t<0, std::tuple<TParam...>>::dim;
-};
-
-template <auto func, int n_in, int n_out, ScalarType... S>
-void tensor_foreach_dynamic(
-    std::array<const Tensor*, n_in> inputs,
-    std::array<Tensor*, n_out> outputs,
-    std::size_t batch_size,
-    const AsyncGpuDevice& device,
-    S... scalar_args
-) {
-    switch (std::get<0>(inputs)->shape().size() - first_param<decltype(func)>::dim) {
-    case 1:
-        tensor_foreach<func, n_in, n_out, 1>(
-            inputs, outputs, batch_size, device, scalar_args...
-        );
-        break;
-    case 2:
-        tensor_foreach<func, n_in, n_out, 2>(
-            inputs, outputs, batch_size, device, scalar_args...
-        );
-        break;
-    case 3:
-        tensor_foreach<func, n_in, n_out, 3>(
-            inputs, outputs, batch_size, device, scalar_args...
-        );
-        break;
-    case 4:
-        tensor_foreach<func, n_in, n_out, 4>(
-            inputs, outputs, batch_size, device, scalar_args...
-        );
-        break;
-    default:
-        throw std::runtime_error("The number of dimensions must be between 1 and 4");
-    }
 }
 
 } // namespace gpu

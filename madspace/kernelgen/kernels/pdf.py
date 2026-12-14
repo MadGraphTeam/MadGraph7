@@ -1,7 +1,7 @@
-"""PDF and alpha_s interpolation, ported from src/kernels/pdf.hpp. The branches
-of the C++ kernels are when() here, loops of 0 or 1 iterations, so that the
-extrapolations run only for the points outside of the grid; like the C++
-kernels (vectorized: False) these have no vector code."""
+"""PDF and alpha_s interpolation, ported from the C++ kernels (formerly
+src/kernels/pdf.hpp). The branches of the C++ kernels are when() here, loops of 0 or 1
+iterations, so that the extrapolations run only for the points outside of the grid; like
+the C++ kernels (vectorized: False) these have no vector code."""
 
 from ..dsl import (
     WRITTEN,

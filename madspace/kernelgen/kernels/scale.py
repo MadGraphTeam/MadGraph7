@@ -1,4 +1,4 @@
-"""Scale choices, ported from src/kernels/scale.hpp."""
+"""Scale choices, ported from the C++ kernels (formerly src/kernels/scale.hpp)."""
 
 from ..dsl import Dim, Float, fold, kernel, max, sqrt
 

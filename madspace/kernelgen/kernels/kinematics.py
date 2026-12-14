@@ -1,4 +1,5 @@
-"""Kinematics helpers and kernels, ported from src/kernels/kinematics.hpp.
+"""Kinematics helpers and kernels, ported from the C++ kernels (formerly
+src/kernels/kinematics.hpp).
 
 Four-momenta are lists [E, px, py, pz]. The order of the operations follows
 the C++ code so that both round the same way.

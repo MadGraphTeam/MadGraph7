@@ -1,7 +1,9 @@
-"""Throughput of whole phase-space mappings (forward and inverse functions),
-hand-written vs generated kernels. Usage: python kernelgen_mapping_benchmark.py
-<batch> <repeats>, from outside the repo. Each (SIMD mode, MADSPACE_KERNELGEN)
-pair runs in its own process; rounds alternate.
+"""Throughput of whole phase-space mappings (forward and inverse functions) in
+two madspace installations, e.g. one from before the hand-written kernels were
+removed. Usage: python kernelgen_mapping_benchmark.py <batch> <repeats>
+<install 0> <install 1>, from outside the repo, the installs directories put in
+front of PYTHONPATH. Each (SIMD mode, installation) pair runs in its own
+process; rounds alternate.
 """
 
 import json
@@ -50,11 +52,17 @@ def main():
         print(json.dumps(worker(int(sys.argv[2]), int(sys.argv[3]))))
         return
     batch, rounds, repeats = int(sys.argv[1]), 3, int(sys.argv[2])
+    installs = sys.argv[3:5]
     runs = {}
     for _ in range(rounds):
         for mode in ("scalar", "simd_128"):
-            for kg in ("0", "1"):
-                env = dict(os.environ, MADSPACE_SIMD_MODE=mode, MADSPACE_KERNELGEN=kg)
+            for kg, install in zip(("0", "1"), installs):
+                path = os.environ.get("PYTHONPATH")
+                env = dict(
+                    os.environ,
+                    MADSPACE_SIMD_MODE=mode,
+                    PYTHONPATH=install + (os.pathsep + path if path else ""),
+                )
                 out = subprocess.run(
                     [sys.executable, __file__, "--worker", str(batch), str(repeats)],
                     env=env,
@@ -66,7 +74,8 @@ def main():
                     runs.setdefault((mode, k), {}).setdefault(kg, []).append(ns)
     for mode in ("scalar", "simd_128"):
         print(
-            f"\n{mode}, batch {batch}: ns/event (best of {rounds})   hand  gen  gen/hand"
+            f"\n{mode}, batch {batch}: ns/event (best of {rounds})   install 0  "
+            "install 1  1/0"
         )
         rat = []
         for (md, k), r in sorted(runs.items()):

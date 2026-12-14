@@ -1,5 +1,5 @@
-"""Gathers and selections, ported from src/kernels/util.hpp. Indices that
-differ per event are gathers in vector code; the generated backward kernels
+"""Gathers and selections, ported from the C++ kernels (formerly src/kernels/util.hpp).
+Indices that differ per event are gathers in vector code; the generated backward kernels
 add into the gathered entries (scatter_add in C++)."""
 
 from ..dsl import (
