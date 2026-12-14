@@ -43,6 +43,9 @@ tutorial = Tutorial(
     title='standalone matrix elements',
     description='get |M|^2 as a callable, and link it into Python or C++',
     order='sequence',
+    # AI-generated and not yet validated by the developers: kept out of the
+    # menu until it is (then set ai_generated=False and drop hidden)
+    hidden=True,
     see_also=('syntax', 'checks', 'lo'),
     steps=[
 
