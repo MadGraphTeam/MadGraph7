@@ -53,8 +53,9 @@ REFERENCE = -0.005366654929561328715628165898277900206149235833991228
 # The binary64 finite part without the rescue (the unchecked mode). This is a
 # noise value, not a physics value: the point loses every digit (compare
 # REFERENCE), so the number moves with any rounding-level change of the
-# kernels, e.g. 409.6791465718536 before the complete three-gluon vertex.
-UNRESCUED = 164.31301351799223
+# kernels, e.g. 409.6791465718536 before the complete three-gluon vertex and
+# 164.31301351799223 before the leaner loop engine of 1.0.5.
+UNRESCUED = 161.98684801020357
 
 
 @pytest.fixture(scope="module")

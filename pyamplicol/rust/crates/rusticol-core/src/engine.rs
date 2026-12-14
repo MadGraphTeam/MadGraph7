@@ -4969,9 +4969,9 @@ mod momentum;
 use momentum::*;
 mod sources;
 #[cfg(feature = "symbolica-runtime")]
-pub(crate) use sources::SchemaSources;
-#[cfg(feature = "symbolica-runtime")]
 use sources::{CarrierMasses, masses_at_precision};
+#[cfg(feature = "symbolica-runtime")]
+pub(crate) use sources::{SchemaSources, SourceParityInfo, SourceWaveKind};
 
 mod validation;
 use validation::*;
@@ -5104,6 +5104,8 @@ pub(crate) use evaluator::recurrence_intrinsic_direct::execute_interaction_termi
 pub(crate) use evaluator::symjit_direct::tests::count_allocations;
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 pub(crate) use evaluator::symjit_eager_direct;
+#[cfg(feature = "loop-v2")]
+pub(crate) use evaluator::symjit_plane::decode_plane_application_mir;
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 pub(crate) use evaluator::symjit_plane::{
     PlaneDescriptor, SymjitPlaneKernel, SymjitPlaneLayout, symjit_host_cpu_supported,
@@ -5132,6 +5134,11 @@ mod wavefunctions;
 #[cfg(feature = "symbolica-runtime")]
 pub(crate) use wavefunctions::massless_dirac_batch;
 use wavefunctions::*;
+#[cfg(test)]
+pub(crate) use wavefunctions::{
+    ext_antiquark_dirac_massive, ext_antiquark_weyl_array, ext_gluon, ext_massive_vector,
+    ext_quark_dirac_massive, ext_quark_weyl_array,
+};
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]

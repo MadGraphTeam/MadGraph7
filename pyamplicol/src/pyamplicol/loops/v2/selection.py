@@ -723,6 +723,11 @@ def require_colour_flows(accuracy: str, color_flows: Iterable[str] | None) -> No
 
 
 SELECTION = "selection"
+# A batch whose points select different helicity rows (``helicity_by_point``)
+# on a loop-induced process: one output per distinct selection column, each
+# point reading its own (``InducedObservables.native_columns``); the executor
+# dresses the union of their rows once.
+POINT_SELECTION = "point-selection"
 
 # Distinct evaluation-time selections a runtime keeps formed and compiled
 # (``SelectionCache``), unless ``$PYAMPLICOL_LOOP_SELECTION_CACHE`` sets

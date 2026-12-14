@@ -412,6 +412,43 @@ def test_resolved_rows_and_single_helicity_selections_sum_to_the_total(artifacts
 
 
 @pytest.mark.loop_physics
+@pytest.mark.parametrize("batch_first", [False, True])
+def test_a_point_alone_is_bitwise_the_point_in_a_mixed_scale_batch(
+    artifacts, batch_first
+):
+    """The exact helicity-parity halving is certified per binding of the
+    model entries its kernels read (the renormalisation-scale dependent
+    counterterm couplings stay symbolic): every point of u u~ > h g g, whose
+    fixture points sit at different scales, is bitwise the same evaluated
+    alone and in one batch with the others, whichever call comes first on a
+    fresh runtime."""
+
+    name = "li_uux_hgg"
+    runtime = _runtime(artifacts, name)
+    points, scales = _points(name)
+    assert len(points) > 1 and len(set(scales)) > 1
+    options = {"poles": "none", "on_failure": "return"}
+
+    def alone():
+        return [
+            repr(runtime.evaluate([p], mu_r2=[s], **options).values[0])
+            for p, s in zip(points, scales, strict=True)
+        ]
+
+    def batch():
+        return [
+            repr(v) for v in runtime.evaluate(points, mu_r2=scales, **options).values
+        ]
+
+    if batch_first:
+        batched, single = batch(), alone()
+    else:
+        single, batched = alone(), batch()
+    assert single == batched
+    assert all(value != repr(None) for value in single)
+
+
+@pytest.mark.loop_physics
 def test_spin_correlations_are_finite_differences_of_resolved_values(artifacts):
     """The spin-correlated output against the resolved values, through the
     public calls: a leg's own polarisation vector w_h as spin vector gives

@@ -35,9 +35,9 @@ rusticol-core = { path = "../crates/rusticol-core", features = ["symbolica-runti
 # order); pins on Symbolica community d0424f9e, the gammaloop fork above and
 # oneloopmaster a4b16f70. Every NinjaRS pin names this revision
 # (tests/unit/test_ninjars_single_source.py).
-ninjars = { git = "https://github.com/alphal00p/ninjars.git", rev = "41e21234740802cf367bca9b0eb1cd36f88edc4a" }
-ninjars-graph = { git = "https://github.com/alphal00p/ninjars.git", rev = "41e21234740802cf367bca9b0eb1cd36f88edc4a" }
-ninjars-symbolica = { git = "https://github.com/alphal00p/ninjars.git", rev = "41e21234740802cf367bca9b0eb1cd36f88edc4a", features = ["native-masters"] }
+ninjars = { git = "https://github.com/alphal00p/ninjars.git", rev = "d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc" }
+ninjars-graph = { git = "https://github.com/alphal00p/ninjars.git", rev = "d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc" }
+ninjars-symbolica = { git = "https://github.com/alphal00p/ninjars.git", rev = "d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc", features = ["native-masters"] }
 # One oneloop feature set in every root build (M-LIT PLAN §2.c.2 item 3, the Q28
 # rule): NinjaRS's native masters need generated-evaluators, TIRust rust-codegen;
 # rust-codegen only adds modules (rust_codegen, native::batch). oneloopmaster

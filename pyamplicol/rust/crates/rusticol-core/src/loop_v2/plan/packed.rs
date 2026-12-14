@@ -29,6 +29,67 @@ use super::hash::WordSet;
 
 use crate::loop_v2::kernels::RowLink;
 
+/// Value `k` of a column of `w`-byte little-endian values.
+#[inline(always)]
+fn read(column: &[u8], w: u8, k: usize) -> u32 {
+    match w {
+        1 => u32::from(column[k]),
+        2 => u32::from(u16::from_le_bytes([column[2 * k], column[2 * k + 1]])),
+        _ => u32::from_le_bytes([
+            column[4 * k],
+            column[4 * k + 1],
+            column[4 * k + 2],
+            column[4 * k + 3],
+        ]),
+    }
+}
+
+/// The links of a [`PackedLinks`] in order ([`PackedLinks::iter`]).
+#[derive(Clone)]
+pub struct Iter<'a> {
+    outputs: &'a [u8],
+    inputs: &'a [u8],
+    blocks: &'a [u8],
+    widths: [u8; 3],
+    next: usize,
+    len: usize,
+}
+
+impl Iterator for Iter<'_> {
+    type Item = RowLink;
+
+    #[inline]
+    fn next(&mut self) -> Option<RowLink> {
+        let k = self.next;
+        if k >= self.len {
+            return None;
+        }
+        self.next += 1;
+        Some(if self.widths == [1, 1, 1] {
+            RowLink {
+                output: u32::from(self.outputs[k]),
+                input: u32::from(self.inputs[k]),
+                block: u32::from(self.blocks[k]),
+            }
+        } else {
+            let [wo, wi, wb] = self.widths;
+            RowLink {
+                output: read(self.outputs, wo, k),
+                input: read(self.inputs, wi, k),
+                block: read(self.blocks, wb, k),
+            }
+        })
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.len - self.next;
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for Iter<'_> {}
+
 /// Row links packed column by column (module docs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PackedLinks {
@@ -145,8 +206,68 @@ impl PackedLinks {
         }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = RowLink> + '_ {
-        (0..self.len).map(|k| self.get(k))
+    /// The links in order, read column by column at their widths (the
+    /// one-byte columns of most plans directly), without [`Self::get`]'s
+    /// per-link column offsets and copies.
+    pub fn iter(&self) -> Iter<'_> {
+        Iter {
+            outputs: self.column(0),
+            inputs: self.column(1),
+            blocks: self.column(2),
+            widths: self.widths,
+            next: 0,
+            len: self.len,
+        }
+    }
+
+    /// Visit every link's output row in order (touches only the packed output
+    /// column).
+    #[inline]
+    pub fn for_each_output(&self, mut f: impl FnMut(u32)) {
+        let outputs = self.column(0);
+        match self.widths[0] {
+            1 => {
+                for &v in outputs {
+                    f(u32::from(v));
+                }
+            }
+            2 => {
+                for chunk in outputs.chunks_exact(2) {
+                    f(u32::from(u16::from_le_bytes([chunk[0], chunk[1]])));
+                }
+            }
+            _ => {
+                for chunk in outputs.chunks_exact(4) {
+                    f(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                }
+            }
+        }
+    }
+
+    /// Visit every link in order without unpacking into a scratch list.
+    #[inline]
+    pub fn for_each(&self, mut f: impl FnMut(RowLink)) {
+        let outputs = self.column(0);
+        let inputs = self.column(1);
+        let blocks = self.column(2);
+        if self.widths == [1, 1, 1] {
+            for k in 0..self.len {
+                f(RowLink {
+                    output: u32::from(outputs[k]),
+                    input: u32::from(inputs[k]),
+                    block: u32::from(blocks[k]),
+                });
+            }
+            return;
+        }
+        let [wo, wi, wb] = self.widths;
+        for k in 0..self.len {
+            f(RowLink {
+                output: read(outputs, wo, k),
+                input: read(inputs, wi, k),
+                block: read(blocks, wb, k),
+            });
+        }
     }
 
     /// The links unpacked into `out` (cleared first; its capacity is reused).
@@ -198,6 +319,19 @@ impl LinkInterner {
         }
         let kept = PackedLinks::collect(|| links.iter().filter(|link| keep(link)));
         *links = self.intern(kept);
+    }
+
+    /// Share `links` through the interner: replaced by an equal list it
+    /// holds, else added to it (true: added).
+    pub fn adopt(&mut self, links: &mut SharedLinks) -> bool {
+        if let Some(shared) = self.lists.get(&**links) {
+            if !Arc::ptr_eq(shared, links) {
+                *links = Arc::clone(shared);
+            }
+            return false;
+        }
+        self.lists.insert(Arc::clone(links));
+        true
     }
 
     /// The distinct lists interned.

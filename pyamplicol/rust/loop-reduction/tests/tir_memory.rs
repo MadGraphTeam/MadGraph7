@@ -61,6 +61,8 @@ fn massless(
         scales: Vec::new(),
         s_matrix: Vec::new(),
         coefficients: Vec::new(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     };
     for p in 0..points {
         let mut shifts = vec![[0f64; 4]];
@@ -136,6 +138,8 @@ fn lift<T: Carrier>(groups: &[FamilyLanes<f64>], zero: &T) -> Vec<FamilyLanes<T>
             scales: z(&g.scales),
             s_matrix: z(&g.s_matrix),
             coefficients: z(&g.coefficients),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         })
         .collect()
 }
@@ -243,6 +247,8 @@ fn memory_per_plan() {
                         scales: g.scales.clone(),
                         s_matrix: g.s_matrix.clone(),
                         coefficients: g.coefficients.clone(),
+                        partners: Vec::new(),
+                        kinematics: Vec::new(),
                     })
                     .collect();
                 let one = pool(1);

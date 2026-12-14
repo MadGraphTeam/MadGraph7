@@ -31,7 +31,11 @@ Dependencies use ordinary pinned Git revisions and Cargo's lockfile. No ignored
 reference directory or `upstream` symlink is needed. The standalone workspace
 aligns Symbolica with the application's shared core and uses:
 
-- NinjaRS `41e21234740802cf367bca9b0eb1cd36f88edc4a` (main after PR #25: its oneloopmaster pin moved to
+- NinjaRS `d58aa96f9703ef5e6d6ad0eae107b22dc9d537cc` (main: `41e21234` + the fast engine's runtime
+  SIMD tensor sweeps, bitwise the scalar ones, kinematics shared by consecutive lanes of
+  bitwise identical kinematics, `FastGroupedInput` / `evaluate_grouped_tensor` on the
+  borrowed `TensorView` with its `TensorScratch`, and the opt-in shared-monomial
+  contraction of unchecked runs; `41e21234` = main after PR #25: its oneloopmaster pin moved to
   `a4b16f70`, the revision TIRust pins; on `1f3d9d0e` = PR #24, oneloopmaster
   `cdbc912`, on `e1d94412` = main after PR #23:
   the local cancellation rescue the checked reduction drives, and PR #22,

@@ -23,8 +23,8 @@ pub struct LoopInputs {
 pub mod v2 {
     use crate::loop_v2::closure::FamilyNumerator;
     use crate::loop_v2::dress::{
-        Carrier, ChunkInputs, LaneData, Reads, V2Batch, Workspaces, cast, exact_kinematics,
-        exact_value, input_vectors,
+        Carrier, ChunkInputs, LaneData, RETAINED_POOL_REALS, Reads, V2Batch, Workspaces, cast,
+        exact_kinematics, exact_value, input_vectors, input_vectors_in,
     };
     use crate::loop_v2::forward::{forward_factors, run_forward};
     pub use crate::loop_v2::fourier::SeedFourier;
@@ -52,6 +52,10 @@ pub mod v2 {
     /// and currents) one lane chunk holds where it can
     /// ([`V2Options::input_budget`]).
     pub const DEFAULT_INPUT_BUDGET: usize = 8 << 30;
+    /// Default bytes of family numerators and their reduction lanes one
+    /// bucket chunk of an amplitude-mode plan holds where it can
+    /// ([`V2Options::amplitude_budget`]).
+    pub const DEFAULT_AMPLITUDE_BUDGET: usize = 1 << 30;
     /// Default bytes of lane inputs the lane rescue holds at once where it can
     /// ([`V2Options::rescue_budget`]).
     pub const DEFAULT_RESCUE_BUDGET: usize = 2 << 30;
@@ -116,6 +120,13 @@ pub mod v2 {
         /// when read again (`ChunkInputs::prepare_within`; heap limbs of
         /// arbitrary-precision reals excluded).
         pub input_budget: usize,
+        /// Amplitude-mode plans (loop-induced): bytes of family numerators
+        /// and their reduction lanes ([`numerator_vectors`]) one bucket
+        /// chunk holds where it can, a budget of their own beside
+        /// [`Self::input_budget`]'s chunk inputs; a family alone may take
+        /// more. `None`: they count against `input_budget` with the chunk
+        /// inputs (one budget for both, an explicitly given one's meaning).
+        pub amplitude_budget: Option<usize>,
         /// Amplitude-mode plans (`LoopProgramV4::amplitude`): also return
         /// every raw reduction lane ([`PointResult::families`], and the
         /// re-test's), a diagnostic and oracle; by default a point returns
@@ -169,6 +180,7 @@ pub mod v2 {
                 part_chunks: DEFAULT_PART_CHUNKS,
                 contraction: Contraction::Auto,
                 input_budget: DEFAULT_INPUT_BUDGET,
+                amplitude_budget: Some(DEFAULT_AMPLITUDE_BUDGET),
                 raw_lanes: false,
                 term_scale: false,
                 rescue: RescueInputs::default(),
@@ -348,10 +360,14 @@ pub mod v2 {
         pub column: usize,
     }
 
-    /// The reduction lanes of one family, lane-major: `shifts` has `4N`
-    /// values per lane, `masses` `N`, `scales` one, `s_matrix` `N²` and
-    /// `coefficients` `C(R+4, 4)` at the family rank (the NinjaRS adapter's
-    /// `FamilyGroup`).
+    /// The reduction lanes of one family, lane-major: `coefficients` has
+    /// `C(R+4, 4)` values per lane at the family rank (the NinjaRS adapter's
+    /// `FamilyGroup`). The kinematics are per kinematic row: `shifts` has
+    /// `4N` values per row, `masses` `N`, `scales` one and `s_matrix` `N²`;
+    /// with `kinematics` empty every lane is a row of its own (the per-lane
+    /// layout), else lane `i` reads row `kinematics[i]` (the shared layout:
+    /// one row per family point, [`FamilyLanes::lane_shifts`] and its
+    /// siblings read either).
     pub struct FamilyLanes<T> {
         pub family: usize,
         pub propagators: usize,
@@ -363,9 +379,111 @@ pub mod v2 {
         pub scales: Vec<Complex<T>>,
         pub s_matrix: Vec<Complex<T>>,
         pub coefficients: Vec<Complex<T>>,
+        /// Reconstructed partner lanes (`DressHalving`; empty otherwise):
+        /// each lane `partner`'s coefficients are `phase · conj` of lane
+        /// `representative`'s, bit for bit, at the same point. A backend may
+        /// serve the partner from the representative's paired contraction
+        /// (TIRust) after verifying that relation; every other path reduces
+        /// it as an ordinary lane.
+        pub partners: Vec<LanePartner>,
+        /// Per lane its kinematic row in the shared layout; empty in the
+        /// per-lane layout (lane `i` is row `i`).
+        pub kinematics: Vec<u32>,
     }
 
+    /// One reconstructed partner lane of a group ([`FamilyLanes::partners`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct LanePartner {
+        pub representative: u32,
+        pub partner: u32,
+        pub phase: crate::loop_v2::parity::PartnerPhase,
+    }
+
+    impl<T> FamilyLanes<T> {
+        /// Whether the lanes read shared kinematic rows (`kinematics`).
+        pub fn shares_kinematics(&self) -> bool {
+            !self.kinematics.is_empty()
+        }
+
+        /// The kinematic row of lane `lane`.
+        #[inline]
+        pub fn kinematic_row(&self, lane: usize) -> usize {
+            if self.kinematics.is_empty() {
+                lane
+            } else {
+                self.kinematics[lane] as usize
+            }
+        }
+
+        /// The `4N` shifts of lane `lane`.
+        #[inline]
+        pub fn lane_shifts(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.shifts[row * 4 * n..(row + 1) * 4 * n]
+        }
+
+        /// The `N` squared masses of lane `lane`.
+        #[inline]
+        pub fn lane_masses(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.masses[row * n..(row + 1) * n]
+        }
+
+        /// The squared scale of lane `lane`.
+        #[inline]
+        pub fn lane_scale(&self, lane: usize) -> &Complex<T> {
+            &self.scales[self.kinematic_row(lane)]
+        }
+
+        /// The `N²` invariants of lane `lane`.
+        #[inline]
+        pub fn lane_s_matrix(&self, lane: usize) -> &[Complex<T>] {
+            let (n, row) = (self.propagators, self.kinematic_row(lane));
+            &self.s_matrix[row * n * n..(row + 1) * n * n]
+        }
+    }
+
+    /// The kinematics of a group in the per-lane layout (`shifts`,
+    /// `masses`, `scales`, `s_matrix`), borrowed when it has that layout.
+    pub type LaneKinematics<'a, T> = (
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+        std::borrow::Cow<'a, [Complex<T>]>,
+    );
+
     impl<T: Clone> FamilyLanes<T> {
+        /// The kinematics in the per-lane layout (each lane's row copied,
+        /// value for value, for an interface that reads one row per lane).
+        pub fn per_lane_kinematics(&self) -> LaneKinematics<'_, T> {
+            use std::borrow::Cow;
+            if !self.shares_kinematics() {
+                return (
+                    Cow::Borrowed(&self.shifts),
+                    Cow::Borrowed(&self.masses),
+                    Cow::Borrowed(&self.scales),
+                    Cow::Borrowed(&self.s_matrix),
+                );
+            }
+            let (n, lanes) = (self.propagators, self.keys.len());
+            let mut shifts = Vec::with_capacity(lanes * 4 * n);
+            let mut masses = Vec::with_capacity(lanes * n);
+            let mut scales = Vec::with_capacity(lanes);
+            let mut s_matrix = Vec::with_capacity(lanes * n * n);
+            for lane in 0..lanes {
+                shifts.extend_from_slice(self.lane_shifts(lane));
+                masses.extend_from_slice(self.lane_masses(lane));
+                scales.push(self.lane_scale(lane).clone());
+                s_matrix.extend_from_slice(self.lane_s_matrix(lane));
+            }
+            (
+                Cow::Owned(shifts),
+                Cow::Owned(masses),
+                Cow::Owned(scales),
+                Cow::Owned(s_matrix),
+            )
+        }
+
         /// Keep the lanes of the points `keep` keeps (in order).
         fn retain_points(&mut self, keep: impl Fn(usize) -> bool) {
             let lanes = self.keys.len();
@@ -373,6 +491,25 @@ pub mod v2 {
                 return;
             }
             let kept: Vec<bool> = self.points.iter().map(|&point| keep(point)).collect();
+            // The partner pairs of kept lanes, renumbered.
+            if !self.partners.is_empty() {
+                let mut index = vec![u32::MAX; lanes];
+                let mut next = 0u32;
+                for (lane, &k) in kept.iter().enumerate() {
+                    if k {
+                        index[lane] = next;
+                        next += 1;
+                    }
+                }
+                self.partners.retain_mut(|pair| {
+                    let (r, p) = (
+                        index[pair.representative as usize],
+                        index[pair.partner as usize],
+                    );
+                    (pair.representative, pair.partner) = (r, p);
+                    r != u32::MAX && p != u32::MAX
+                });
+            }
             fn retain<V: Clone>(values: &mut Vec<V>, kept: &[bool]) {
                 let stride = values.len() / kept.len();
                 let mut at = 0;
@@ -382,12 +519,35 @@ pub mod v2 {
                     keep
                 });
             }
+            // The kinematic rows of kept lanes (a shared row's lanes are of
+            // one point: kept or dropped together), renumbered.
+            let rows = if self.kinematics.is_empty() {
+                kept.clone()
+            } else {
+                let mut rows = vec![false; self.scales.len()];
+                for (&row, &k) in self.kinematics.iter().zip(&kept) {
+                    rows[row as usize] |= k;
+                }
+                let mut index = vec![u32::MAX; rows.len()];
+                let mut next = 0u32;
+                for (row, &k) in rows.iter().enumerate() {
+                    if k {
+                        index[row] = next;
+                        next += 1;
+                    }
+                }
+                for row in &mut self.kinematics {
+                    *row = index[*row as usize];
+                }
+                retain(&mut self.kinematics, &kept);
+                rows
+            };
             retain(&mut self.points, &kept);
             retain(&mut self.keys, &kept);
-            retain(&mut self.shifts, &kept);
-            retain(&mut self.masses, &kept);
-            retain(&mut self.scales, &kept);
-            retain(&mut self.s_matrix, &kept);
+            retain(&mut self.shifts, &rows);
+            retain(&mut self.masses, &rows);
+            retain(&mut self.scales, &rows);
+            retain(&mut self.s_matrix, &rows);
             retain(&mut self.coefficients, &kept);
         }
     }
@@ -462,6 +622,13 @@ pub mod v2 {
             poles: Poles,
             check: Option<ReductionCheck>,
         ) -> RusticolResult<Reduced<T>>;
+        /// Whether [`Self::reduce`] reads the shared kinematic layout of
+        /// [`FamilyLanes`] (one kinematic row per family point,
+        /// `FamilyLanes::kinematics`); by default it is handed the per-lane
+        /// layout.
+        fn shared_kinematics(&self) -> bool {
+            false
+        }
         /// The counters collected since the last call (none by default).
         fn take_statistics(&mut self) -> BackendStatistics {
             BackendStatistics::default()
@@ -749,15 +916,37 @@ pub mod v2 {
             .sum()
     }
 
+    /// The dispatch order of a bucket chunk's families: their
+    /// positions by descending modelled work `costs`, ties in position
+    /// order (deterministic).
+    fn cost_order(costs: impl Iterator<Item = u64>) -> Vec<usize> {
+        let mut order: Vec<(u64, usize)> = costs.enumerate().map(|(k, c)| (c, k)).collect();
+        order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        order.into_iter().map(|(_, k)| k).collect()
+    }
+
     /// Report stage and count of the term scale's unit-numerator reductions
     /// ([`V2Options::term_scale`]).
     pub const TERM_SCALE: &str = "term scale";
     pub const TERM_SCALE_LANES: &str = "term-scale lanes";
     /// Report count of the modelled dressing work (complex MAC per lane).
     const DRESSING_WORK: &str = "dressing work (modelled complex MAC per lane)";
+    /// Report stage and count of `DressHalving`'s partner reconstruction
+    /// (the family numerators whose partner columns were reconstructed).
+    pub const PARTNER_RECONSTRUCTION: &str = "partner reconstruction";
+    pub const PARTNER_FAMILIES: &str = "partner-reconstructed family numerators";
+    /// Report count of the reduction lanes TIRust served by a paired
+    /// contraction (a reconstructed partner's conjugate sums).
+    pub const PAIRED_LANES: &str = "paired partner lanes";
     /// Report count of the chunk inputs dropped while still live (rebuilt
     /// when read again, `V2Options::input_budget`).
     pub const INPUTS_DROPPED: &str = "chunk inputs dropped early";
+    /// Report count of the object rows a row liveness's compact step
+    /// layouts do not store.
+    pub const COMPACT_OBJECT_ROWS: &str = "compact layout dropped object rows";
+    /// Report count of the lane vectors (per lane) a row liveness's compact
+    /// factor and current slabs do not store.
+    pub const COMPACT_INPUT_VECTORS: &str = "compact layout dropped input vectors";
 
     /// One point's family numerators: (family, loop orders, rank, per
     /// column the coefficients in the family's trie frame).
@@ -864,9 +1053,134 @@ pub mod v2 {
         lanes: usize,
         pool: rayon::ThreadPool,
         fourier: Option<Arc<SeedFourier>>,
-        /// The latest row liveness formed ([`Self::live_rows`]): calls
-        /// repeating its rows and families reuse it (one is kept).
-        live: std::sync::Mutex<Option<Arc<LiveRows>>>,
+        /// The recently used row livenesses ([`Self::live_rows`],
+        /// [`LiveCache`]): calls repeating one's rows, families and kind
+        /// reuse it.
+        live: std::sync::Mutex<LiveCache>,
+    }
+
+    /// Default heap budget of an executor's cached row livenesses
+    /// ([`LiveCache`]), in MiB.
+    pub const LIVENESS_CACHE_MIB: usize = 512;
+
+    /// The environment variable overriding [`LIVENESS_CACHE_MIB`] (an
+    /// integer >= 0; 0 keeps the latest liveness only).
+    pub const LIVENESS_CACHE_ENVIRONMENT: &str = "PYAMPLICOL_LOOP_LIVENESS_CACHE_MIB";
+
+    /// The environment variable bounding the count of an executor's cached
+    /// row livenesses (the evaluation-time selections a runtime keeps, as
+    /// the Python API's selection cache reads it; 0 or 1: the latest one).
+    pub const SELECTION_CACHE_ENVIRONMENT: &str = "PYAMPLICOL_LOOP_SELECTION_CACHE";
+
+    /// The row livenesses an executor keeps (`V2Executor::live_rows` and
+    /// its structural, parity and induced kinds), most recently used last:
+    /// a call repeating a cached liveness (a Monte Carlo sampling single
+    /// helicities in turn) reuses its pruned families and its tree
+    /// liveness ([`LiveRows::tree_rows`]) instead of forming them again.
+    /// Bounded by heap ([`LiveRows::held_bytes`], [`LIVENESS_CACHE_MIB`] or
+    /// `$PYAMPLICOL_LOOP_LIVENESS_CACHE_MIB`) and, when
+    /// `$PYAMPLICOL_LOOP_SELECTION_CACHE` is set, by count; the least
+    /// recently used go first, and the latest one is always kept (as the one
+    /// slot before the cache).
+    pub struct LiveCache {
+        entries: Vec<(Arc<LiveRows>, usize)>,
+        held: usize,
+        budget: usize,
+        count: usize,
+        /// Livenesses formed (kept) since the executor was built.
+        formed: usize,
+    }
+
+    impl Default for LiveCache {
+        fn default() -> Self {
+            let (budget, count) = liveness_cache_bounds();
+            Self {
+                entries: Vec::new(),
+                held: 0,
+                budget,
+                count,
+                formed: 0,
+            }
+        }
+    }
+
+    impl LiveCache {
+        /// An empty cache keeping at most `budget` heap bytes and `count`
+        /// livenesses (always the latest one).
+        pub fn with_bounds(budget: usize, count: usize) -> Self {
+            Self {
+                entries: Vec::new(),
+                held: 0,
+                budget,
+                count: count.max(1),
+                formed: 0,
+            }
+        }
+
+        /// The cached liveness `matches` accepts, now the most recently used.
+        pub(crate) fn find(
+            &mut self,
+            matches: impl Fn(&LiveRows) -> bool,
+        ) -> Option<Arc<LiveRows>> {
+            let index = self.entries.iter().rposition(|(live, _)| matches(live))?;
+            let entry = self.entries.remove(index);
+            let found = Arc::clone(&entry.0);
+            self.entries.push(entry);
+            Some(found)
+        }
+
+        /// Keep `live` as the most recently used, dropping the least
+        /// recently used beyond the bounds (never `live` itself).
+        pub(crate) fn keep(&mut self, live: &Arc<LiveRows>) {
+            let bytes = live.held_bytes();
+            self.formed += 1;
+            self.entries.push((Arc::clone(live), bytes));
+            self.held += bytes;
+            while self.entries.len() > 1
+                && (self.held > self.budget || self.entries.len() > self.count)
+            {
+                let (_, bytes) = self.entries.remove(0);
+                self.held -= bytes;
+            }
+        }
+
+        /// The livenesses kept.
+        pub fn len(&self) -> usize {
+            self.entries.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.entries.is_empty()
+        }
+
+        /// Their heap ([`LiveRows::held_bytes`]).
+        pub fn held_bytes(&self) -> usize {
+            self.held
+        }
+
+        /// The livenesses formed since the executor was built (a call
+        /// reusing a cached one forms none).
+        pub fn formed(&self) -> usize {
+            self.formed
+        }
+    }
+
+    /// (heap budget in bytes, count bound) of a [`LiveCache`], read from the
+    /// environment once per process.
+    fn liveness_cache_bounds() -> (usize, usize) {
+        static BOUNDS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+        *BOUNDS.get_or_init(|| {
+            let read = |name: &str| {
+                std::env::var(name)
+                    .ok()
+                    .and_then(|text| text.trim().parse::<usize>().ok())
+            };
+            let budget = read(LIVENESS_CACHE_ENVIRONMENT)
+                .unwrap_or(LIVENESS_CACHE_MIB)
+                .saturating_mul(1 << 20);
+            let count = read(SELECTION_CACHE_ENVIRONMENT).map_or(usize::MAX, |n| n.max(1));
+            (budget, count)
+        })
     }
 
     macro_rules! with_lanes {
@@ -922,7 +1236,7 @@ pub mod v2 {
                 lanes,
                 pool: executor_pool(threads)?,
                 fourier: None,
-                live: std::sync::Mutex::new(None),
+                live: std::sync::Mutex::new(LiveCache::default()),
             })
         }
 
@@ -1075,14 +1389,103 @@ pub mod v2 {
         /// read (`LiveRows`, DESIGN.md §8.5), or None when `rows` drops no
         /// seeded row or the schedule is not B (schedules M and F dress
         /// their own programs whole). [`Self::evaluate_families`] and the
-        /// tree fill (`TreeProgram::live_rows`) take it. The latest one is
-        /// kept and returned again for the same rows and families (and
-        /// dropped before another one is formed).
+        /// tree fill (`TreeProgram::live_rows`) take it. The recently used
+        /// ones are kept ([`LiveCache`]) and returned again for the same
+        /// rows and families; the families are pruned on the executor's pool
+        /// ([`LoopProgramV4::live_rows_on`]).
         pub fn live_rows(
             &self,
             rows: &[bool],
             families: Option<&[bool]>,
             schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            self.live_rows_inner(rows, families, schedule, false)
+        }
+
+        /// Internal row liveness for structurally zero Born rows (same cache
+        /// and pruning as [`Self::live_rows`], without selection report counts).
+        pub fn live_rows_structural(
+            &self,
+            rows: &[bool],
+            families: Option<&[bool]>,
+            schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            self.live_rows_inner(rows, families, schedule, true)
+        }
+
+        /// Internal per-family optimal parity halving: caches a `LiveRows`
+        /// pruned per family to that family's last-dressed eligible leg, with
+        /// `structural: true` and `parity_fold: true`.
+        pub fn live_rows_parity_scheme(
+            &self,
+            scheme: &crate::loop_v2::parity::ParityScheme,
+            schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            if schedule != Schedule::B || !scheme.is_certified() {
+                return Ok(None);
+            }
+            let listed = b_families(&self.plan, None);
+            let hit = self.cached(|live| {
+                live.rows == scheme.born_rows()
+                    && live.listed() == listed
+                    && live.structural()
+                    && live.parity_fold()
+                    && live.parity_matches(scheme.leg_masks(), scheme.family_legs())
+            });
+            if hit.is_some() {
+                return Ok(hit);
+            }
+            let live = self
+                .plan
+                .live_rows_parity_families(
+                    Some(&self.pool),
+                    scheme.born_rows(),
+                    scheme.leg_masks(),
+                    scheme.family_legs(),
+                    &listed,
+                )?
+                .map(Arc::new);
+            self.keep_live(&live);
+            Ok(live)
+        }
+
+        /// The row liveness of certified dressed-row partners
+        /// (`DressHalving`, [`crate::loop_v2::parity::select_induced`]): every
+        /// family pruned to the representative rows, its partner columns
+        /// reconstructed by exact sign/swap after the dressing. Cached as
+        /// [`Self::live_rows`] (one liveness kept).
+        pub fn live_rows_induced(
+            &self,
+            partners: &Arc<crate::loop_v2::parity::InducedPartners>,
+            schedule: Schedule,
+        ) -> RusticolResult<Option<Arc<LiveRows>>> {
+            if schedule != Schedule::B {
+                return Ok(None);
+            }
+            let listed = b_families(&self.plan, None);
+            let hit = self.cached(|live| {
+                live.listed() == listed
+                    && live.induced().is_some_and(|cached| {
+                        Arc::ptr_eq(cached, partners) || **cached == **partners
+                    })
+            });
+            if hit.is_some() {
+                return Ok(hit);
+            }
+            let live = self
+                .plan
+                .live_rows_induced(partners, &listed)?
+                .map(Arc::new);
+            self.keep_live(&live);
+            Ok(live)
+        }
+
+        fn live_rows_inner(
+            &self,
+            rows: &[bool],
+            families: Option<&[bool]>,
+            schedule: Schedule,
+            structural: bool,
         ) -> RusticolResult<Option<Arc<LiveRows>>> {
             if families.is_some_and(|kept| kept.len() != self.plan.families.len()) {
                 return Err(RusticolError::invalid_argument(
@@ -1096,26 +1499,48 @@ pub mod v2 {
             if let Some(kept) = families {
                 listed.retain(|&f| kept[f]);
             }
-            // A hit returns the latest; a miss drops it first, so one call
-            // never holds two (the pruned copies are the bulk of one).
-            let latest = self.live.lock().ok().and_then(|mut latest| {
-                let hit = latest
-                    .as_ref()
-                    .filter(|live| live.rows == rows && live.listed() == listed)
-                    .cloned();
-                if hit.is_none() {
-                    *latest = None;
-                }
-                hit
+            let hit = self.cached(|live| {
+                live.rows == rows
+                    && live.listed() == listed
+                    && live.structural() == structural
+                    && !live.parity_fold()
+                    && live.induced().is_none()
             });
-            if latest.is_some() {
-                return Ok(latest);
+            if hit.is_some() {
+                return Ok(hit);
             }
-            let live = self.plan.live_rows(rows, &listed)?.map(Arc::new);
-            if let (Some(live), Ok(mut latest)) = (&live, self.live.lock()) {
-                *latest = Some(live.clone());
+            let live = if structural {
+                self.plan
+                    .live_rows_structural_on(&self.pool, rows, &listed)?
+            } else {
+                self.plan.live_rows_on(&self.pool, rows, &listed)?
             }
+            .map(Arc::new);
+            self.keep_live(&live);
             Ok(live)
+        }
+
+        /// The cached liveness `matches` accepts ([`LiveCache`]).
+        fn cached(&self, matches: impl Fn(&LiveRows) -> bool) -> Option<Arc<LiveRows>> {
+            self.live
+                .lock()
+                .ok()
+                .and_then(|mut cache| cache.find(matches))
+        }
+
+        /// Keep a formed liveness in the cache ([`LiveCache`]).
+        fn keep_live(&self, live: &Option<Arc<LiveRows>>) {
+            if let (Some(live), Ok(mut cache)) = (live, self.live.lock()) {
+                cache.keep(live);
+            }
+        }
+
+        /// (livenesses kept, their heap in bytes, livenesses formed)
+        /// ([`LiveCache`]).
+        pub fn liveness_cache(&self) -> (usize, usize, usize) {
+            self.live.lock().map_or((0, 0, 0), |cache| {
+                (cache.len(), cache.held_bytes(), cache.formed())
+            })
         }
 
         /// [`Self::evaluate`] dressing only the families `families` keeps
@@ -1294,7 +1719,17 @@ pub mod v2 {
     fn numerator_vectors(plan: &LoopProgramV4, family: &Family) -> usize {
         let n = family.propagators();
         let per_column = 2 * ninjars::fast::tensor_layout::ncoeff(family.rank) + 5 * n + 1 + n * n;
-        family.orders.len() * plan.columns * per_column
+        // The stored columns: a dressed-row family's (or row-pruned copy's)
+        // support, else every observable column (`FamilyNumerator`).
+        let stored = family
+            .support
+            .as_ref()
+            .map_or(plan.columns, |support| support.columns.len());
+        family
+            .orders
+            .len()
+            .saturating_mul(stored)
+            .saturating_mul(per_column)
     }
 
     /// Bucket chunks of `families` (ascending) in bucket order: runs of at
@@ -1303,16 +1738,20 @@ pub mod v2 {
     /// runs of `size`). In an amplitude-mode plan (loop-induced; decided
     /// once per plan) a family's numerator and reduction lanes count too
     /// ([`numerator_vectors`]): its many columns (rows × colour components)
-    /// make them the largest objects of a chunk, so the one budget bounds
-    /// them; seeded plans keep their chunks.
+    /// make them the largest objects of a chunk. `numerators`: their own
+    /// budget in lane vectors (`Some(usize::MAX)`: none), or `None` to
+    /// count them against `vectors` with the chunk inputs. Seeded plans
+    /// keep their chunks.
     fn bucket_chunks(
         plan: &LoopProgramV4,
         size: usize,
         families: &[usize],
         vectors: usize,
+        numerators: Option<usize>,
         live: Option<&LiveRows>,
     ) -> Vec<BucketChunk> {
         let bounded = vectors < usize::MAX;
+        let counted = plan.amplitude && numerators.map_or(bounded, |cap| cap < usize::MAX);
         let lens = [
             plan.factors.len(),
             plan.vertex_instances.len(),
@@ -1327,7 +1766,9 @@ pub mod v2 {
         let mut parts: Vec<Vec<usize>> = Vec::new();
         for members in plan.buckets().values() {
             let mut current: Vec<usize> = Vec::new();
+            // Lane vectors of the chunk inputs and of the numerators.
             let mut held = 0usize;
+            let mut held_numerators = 0usize;
             stamp += 1;
             for &f in members {
                 if families.binary_search(&f).is_err() {
@@ -1340,29 +1781,42 @@ pub mod v2 {
                     if !bounded {
                         return 0;
                     }
+                    let compact = live.map(|live| &*live.compact);
                     let mut total = 0usize;
                     for (store, ids) in ids.iter().enumerate() {
                         for &id in ids.iter() {
                             if seen[store][id] != stamp {
-                                total += input_vectors(plan, store, id);
+                                total = total
+                                    .saturating_add(input_vectors_in(plan, compact, store, id));
                             }
                         }
                     }
                     total
                 };
-                let numerator = if bounded && plan.amplitude {
+                let numerator = if counted {
                     numerator_vectors(plan, family)
                 } else {
                     0
                 };
-                let mut add = new(&seen, stamp) + numerator;
-                if !current.is_empty()
-                    && (current.len() >= size.max(1) || held.saturating_add(add) > vectors)
-                {
+                let over = |add: usize| match numerators {
+                    None => {
+                        held.saturating_add(held_numerators)
+                            .saturating_add(add)
+                            .saturating_add(numerator)
+                            > vectors
+                    }
+                    Some(cap) => {
+                        held.saturating_add(add) > vectors
+                            || held_numerators.saturating_add(numerator) > cap
+                    }
+                };
+                let mut add = new(&seen, stamp);
+                if !current.is_empty() && (current.len() >= size.max(1) || over(add)) {
                     parts.push(std::mem::take(&mut current));
                     stamp += 1;
                     held = 0;
-                    add = new(&seen, stamp) + numerator;
+                    held_numerators = 0;
+                    add = new(&seen, stamp);
                 }
                 if bounded {
                     for (store, ids) in ids.iter().enumerate() {
@@ -1371,7 +1825,8 @@ pub mod v2 {
                         }
                     }
                 }
-                held += add;
+                held = held.saturating_add(add);
+                held_numerators = held_numerators.saturating_add(numerator);
                 current.push(f);
             }
             if !current.is_empty() {
@@ -1407,6 +1862,7 @@ pub mod v2 {
         bound: Option<(usize, &ReadChunks, usize)>,
         live: Option<&LiveRows>,
         workspaces: &Workspaces<T>,
+        evaluation: bool,
     ) -> RusticolResult<Vec<FamilyNumerator<T>>> {
         let families = &chunk.families;
         let start = Instant::now();
@@ -1437,20 +1893,56 @@ pub mod v2 {
         report.count("vertex tensors", chunk.reads.vertices.len() as u64);
         let start = Instant::now();
         let inputs = &*inputs;
-        let runs = families
-            .par_iter()
-            .map(|&f| {
-                run_family_on::<T, L>(
-                    plan,
-                    f,
-                    family_of(plan, live, f),
-                    inputs,
-                    seeds,
-                    data,
-                    workspaces,
-                )
-            })
-            .collect::<RusticolResult<Vec<_>>>()?;
+        // Cost-balanced dispatch: the chunk's families run
+        // most expensive first (their modelled work, recounted for a
+        // row-pruned copy), one task each, so a long walk starts before the
+        // short ones fill the workers; the runs are put back in family
+        // order before anything reads them (scatter, the first error,
+        // reduction, report and every sum), so the outputs are those of
+        // the plain family order. The bucket chunk itself is unchanged.
+        // Certified dressed-row partners (`DressHalving`): a family whose
+        // dependent columns are not closed under the partner map closes
+        // every column (its partners are reconstructed from them).
+        let induced = live.and_then(LiveRows::induced);
+        let run = |k: usize| {
+            let f = families[k];
+            run_family_on::<T, L>(
+                plan,
+                f,
+                family_of(plan, live, f),
+                inputs,
+                seeds,
+                data,
+                workspaces,
+                // An evaluation does not close its dependent columns
+                // (formed after the reduction); every numerator is
+                // complete otherwise (`numerators`).
+                evaluation
+                    .then(|| family_dependents(plan, &plan.families[f]))
+                    .flatten()
+                    .filter(|_| induced.is_none_or(|partners| !partners.closes_all(f))),
+            )
+        };
+        // One worker (or one family): the families in their own order on
+        // the calling thread, no cost order, tasks or re-sorting.
+        let runs: Vec<RusticolResult<_>> =
+            if families.len() <= 1 || rayon::current_num_threads() <= 1 {
+                (0..families.len()).map(&run).collect()
+            } else {
+                let order = cost_order(
+                    families
+                        .iter()
+                        .map(|&f| modelled_work(family_of(plan, live, f).steps.iter())),
+                );
+                let mut runs: Vec<(usize, RusticolResult<_>)> = order
+                    .par_iter()
+                    .with_max_len(1)
+                    .map(|&k| (k, run(k)))
+                    .collect();
+                runs.sort_unstable_by_key(|&(k, _)| k);
+                runs.into_iter().map(|(_, run)| run).collect()
+            };
+        let runs = runs.into_iter().collect::<RusticolResult<Vec<_>>>()?;
         report.time("dressing", start);
         let peak = runs.iter().map(|run| run.peak_reals).max().unwrap_or(0);
         report.peak("open objects (one family walk)", peak, L);
@@ -1470,7 +1962,27 @@ pub mod v2 {
             steps().filter(|s| s.split.is_some()).count() as u64,
         );
         report.count(DRESSING_WORK, modelled_work(steps()));
-        let numerators: Vec<_> = runs.into_iter().map(|run| run.numerator).collect();
+        let mut numerators: Vec<_> = runs.into_iter().map(|run| run.numerator).collect();
+        if live.is_some_and(LiveRows::parity_fold) {
+            for numerator in &mut numerators {
+                numerator.parity_fold_imag_double::<L>(&data.zero);
+            }
+        }
+        // `DressHalving`: the partner columns of every family numerator,
+        // reconstructed by exact sign/swap from the representative columns
+        // before anything reads them (scatter, reduction, checks, rescue).
+        if let Some(partners) = induced {
+            let start = Instant::now();
+            numerators = numerators
+                .into_par_iter()
+                .map(|numerator| {
+                    let template = &plan.families[numerator.family];
+                    numerator.with_partners::<L>(template, partners, &workspaces.numerators)
+                })
+                .collect();
+            report.time(PARTNER_RECONSTRUCTION, start);
+            report.count(PARTNER_FAMILIES, numerators.len() as u64);
+        }
         report.peak(
             "family numerators (one bucket chunk)",
             numerators.iter().map(FamilyNumerator::reals).sum(),
@@ -1511,6 +2023,7 @@ pub mod v2 {
                         None,
                         None,
                         &workspaces,
+                        false,
                     )?;
                     if let Some(merged) = merged {
                         let parts = parts(merged, DEFAULT_PART_CHUNKS, plan);
@@ -1558,6 +2071,7 @@ pub mod v2 {
         scales: &[Complex<T>],
         numerator: &FamilyNumerator<T>,
         data: &LaneData<T, L>,
+        shared: bool,
         failures: &mut [Vec<String>],
     ) -> FamilyLanes<T> {
         lanes_with(
@@ -1566,6 +2080,7 @@ pub mod v2 {
             scales,
             numerator,
             data,
+            shared,
             failures,
             |failures, point| !failures[point].is_empty(),
             |failures, point, failure| failures[point].push(failure),
@@ -1575,8 +2090,270 @@ pub mod v2 {
     /// [`lanes_of`] with the failures read and recorded through `state`:
     /// `failed(state, point)` skips a point, `fail(state, point, failure)`
     /// records a non-finite numerator.
+    ///
+    /// The lanes are emitted lane by lane (then loop orders, then stored
+    /// columns), the accumulators read in their own order: one pass over
+    /// each stored block finds the lanes it is non-zero on, a second
+    /// transposes it into those lanes' coefficient slabs, each slab value
+    /// written exactly once (no zero fill: every block has exactly the
+    /// family's monomials). Every output vector is sized exactly before it
+    /// is filled, and a lane's kinematics (`4N` shifts, `N²` invariants) and
+    /// the family's masses are cast once: with `shared` stored once per
+    /// lane with lanes as one kinematic row (`FamilyLanes::kinematics`),
+    /// else copied into each of its lanes.
     #[allow(clippy::too_many_arguments)]
     fn lanes_with<T: Carrier, S: ?Sized, const L: usize>(
+        plan: &LoopProgramV4,
+        masses: &[Complex<T>],
+        scales: &[Complex<T>],
+        numerator: &FamilyNumerator<T>,
+        data: &LaneData<T, L>,
+        shared: bool,
+        state: &mut S,
+        failed: impl Fn(&S, usize) -> bool,
+        mut fail: impl FnMut(&mut S, usize, String),
+    ) -> FamilyLanes<T> {
+        let family = &plan.families[numerator.family];
+        let n = family.propagators();
+        let v = 2 * L;
+        let mut lanes = FamilyLanes {
+            family: numerator.family,
+            propagators: n,
+            rank: family.rank,
+            points: Vec::new(),
+            keys: Vec::new(),
+            shifts: Vec::new(),
+            masses: Vec::new(),
+            scales: Vec::new(),
+            s_matrix: Vec::new(),
+            coefficients: Vec::new(),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
+        };
+        // The lanes that take part, with the failures recorded in lane
+        // order (a non-finite numerator fails its point here).
+        let finite = numerator.finite_lanes::<L>();
+        let mut live = [false; L];
+        for lane in 0..data.active {
+            let point = data.points[lane];
+            if failed(state, point) {
+                continue;
+            }
+            if !finite[lane] {
+                fail(
+                    state,
+                    point,
+                    format!("family {}: non-finite numerator", numerator.family),
+                );
+                continue;
+            }
+            live[lane] = true;
+        }
+        if !live.contains(&true) {
+            return lanes;
+        }
+        // The stored columns (a dressed-row family's support) are those that
+        // can be non-zero; an all-zero column has no lane. A dependent column
+        // (`plan::Dependents`) has no lane: it is formed from its
+        // representative's after the reduction.
+        // Per (loop orders, stored column) entry, in emission order, the
+        // lanes its block is non-zero on (one pass over the block).
+        let dependents = family_dependents(plan, family);
+        let wanted = live.iter().filter(|&&l| l).count();
+        let mut entries: Vec<(usize, usize, usize, usize, [bool; L])> = Vec::new();
+        let mut counts = [0usize; L];
+        for (k, &order) in family.orders.iter().enumerate() {
+            let skip = dependents.map(|d| d.dependent[k].as_slice());
+            for (slot, column) in numerator.stored() {
+                if skip.is_some_and(|skip| skip[column]) {
+                    continue;
+                }
+                let block = numerator.block::<L>(k, slot);
+                let mut nonzero = [false; L];
+                let mut found = 0;
+                for z in block.chunks_exact(v) {
+                    for l in 0..L {
+                        if live[l]
+                            && !nonzero[l]
+                            && !(z[l].is_fully_zero() && z[L + l].is_fully_zero())
+                        {
+                            nonzero[l] = true;
+                            found += 1;
+                        }
+                    }
+                    if found == wanted {
+                        break;
+                    }
+                }
+                if found == 0 {
+                    continue;
+                }
+                for l in 0..L {
+                    counts[l] += usize::from(nonzero[l]);
+                }
+                entries.push((k, order, slot, column, nonzero));
+            }
+        }
+        let total: usize = counts.iter().sum();
+        if total == 0 {
+            return lanes;
+        }
+        // `DressHalving`: per entry its representative entry and phase when
+        // it is a reconstructed partner column.
+        let pairing: Vec<Option<(usize, crate::loop_v2::parity::PartnerPhase)>> =
+            match &numerator.partners {
+                Some(partners) => {
+                    let at: BTreeMap<(usize, usize), usize> = entries
+                        .iter()
+                        .enumerate()
+                        .map(|(e, &(k, _, _, column, _))| ((k, column), e))
+                        .collect();
+                    entries
+                        .iter()
+                        .map(|&(k, order, _, column, _)| {
+                            let (source, phase) = partners.source(order, column)?;
+                            at.get(&(k, source)).map(|&e| (e, phase))
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+        let mut emitted = vec![u32::MAX; if pairing.is_empty() { 0 } else { entries.len() }];
+        let monomials = ninjars::fast::tensor_layout::ncoeff(family.rank);
+        // One kinematic row per lane with lanes (shared), else per lane.
+        let rows = if shared {
+            counts.iter().filter(|&&c| c > 0).count()
+        } else {
+            total
+        };
+        lanes.points.reserve_exact(total);
+        lanes.keys.reserve_exact(total);
+        if shared {
+            lanes.kinematics.reserve_exact(total);
+        }
+        lanes.shifts.reserve_exact(rows * 4 * n);
+        lanes.masses.reserve_exact(rows * n);
+        lanes.scales.reserve_exact(rows);
+        lanes.s_matrix.reserve_exact(rows * n * n);
+        // The kinematics, cast once: the family's masses, and per lane with
+        // lanes its shifts and invariants.
+        let real = |x: &T| Complex::new(x.clone(), data.zero.clone());
+        let masks = family.shift_masks();
+        let shifts: Vec<_> = masks.iter().map(|&mask| data.momentum(mask)).collect();
+        let squares: Vec<_> = masks
+            .iter()
+            .flat_map(|&a| masks.iter().map(move |&b| a ^ b))
+            .map(|mask| data.square(mask))
+            .collect();
+        let family_masses: Vec<Complex<T>> = family
+            .sequence
+            .iter()
+            .map(|&(_, mass)| masses[mass].clone())
+            .collect();
+        let mut lane_shifts: Vec<Complex<T>> = Vec::with_capacity(4 * n);
+        let mut lane_squares: Vec<Complex<T>> = Vec::with_capacity(n * n);
+        // Each lane's first coefficient (lane-major: lane, entry, monomial).
+        let mut next = [0usize; L];
+        let mut at = 0;
+        for lane in 0..L {
+            next[lane] = at;
+            at += counts[lane] * monomials;
+            if counts[lane] == 0 {
+                continue;
+            }
+            let point = data.points[lane];
+            lane_shifts.clear();
+            for shift in &shifts {
+                lane_shifts.extend((0..4).map(|mu| real(&shift[mu * v + lane])));
+            }
+            lane_squares.clear();
+            lane_squares.extend(squares.iter().map(|square| real(&square[lane])));
+            emitted.fill(u32::MAX);
+            let row = u32::try_from(lanes.scales.len()).expect("kinematic rows exceed u32");
+            if shared {
+                lanes.shifts.extend_from_slice(&lane_shifts);
+                lanes.masses.extend_from_slice(&family_masses);
+                lanes.scales.push(scales[lane].clone());
+                lanes.s_matrix.extend_from_slice(&lane_squares);
+            }
+            for (e, &(_, order, _, column, nonzero)) in entries.iter().enumerate() {
+                if !nonzero[lane] {
+                    continue;
+                }
+                if !emitted.is_empty() {
+                    emitted[e] = u32::try_from(lanes.keys.len()).expect("lanes exceed u32");
+                }
+                lanes.points.push(point);
+                lanes.keys.push(LaneKey {
+                    family: numerator.family,
+                    order,
+                    column,
+                });
+                if shared {
+                    lanes.kinematics.push(row);
+                } else {
+                    lanes.shifts.extend_from_slice(&lane_shifts);
+                    lanes.masses.extend_from_slice(&family_masses);
+                    lanes.scales.push(scales[lane].clone());
+                    lanes.s_matrix.extend_from_slice(&lane_squares);
+                }
+            }
+            for (e, pair) in pairing.iter().enumerate() {
+                if let Some((r, phase)) = *pair
+                    && emitted[e] != u32::MAX
+                    && emitted[r] != u32::MAX
+                {
+                    lanes.partners.push(LanePartner {
+                        representative: emitted[r],
+                        partner: emitted[e],
+                        phase,
+                    });
+                }
+            }
+        }
+        // The coefficients: each block read once, in its own order, into the
+        // slabs of the lanes it is non-zero on. Lane `l`'s slab is
+        // `[next[l], next[l] + counts[l] * monomials)` (disjoint, covering
+        // `0..total * monomials` in lane order), and each of its `counts[l]`
+        // entries writes the next `monomials` values of it: every value is
+        // written exactly once.
+        let mut coefficients: Vec<Complex<T>> = Vec::with_capacity(total * monomials);
+        {
+            let out = &mut coefficients.spare_capacity_mut()[..total * monomials];
+            for &(k, _, slot, _, nonzero) in &entries {
+                let block = numerator.block::<L>(k, slot);
+                assert_eq!(
+                    block.len(),
+                    monomials * v,
+                    "a stored block has the family's monomials"
+                );
+                for (a, z) in block.chunks_exact(v).enumerate() {
+                    for l in 0..L {
+                        if nonzero[l] {
+                            out[next[l] + a].write(Complex::new(z[l].clone(), z[L + l].clone()));
+                        }
+                    }
+                }
+                for l in 0..L {
+                    if nonzero[l] {
+                        next[l] += monomials;
+                    }
+                }
+            }
+        }
+        // SAFETY: the `total * monomials` values were each written above
+        // (see the slab layout); a panic before this point leaks the written
+        // values, never exposes an unwritten one.
+        unsafe { coefficients.set_len(total * monomials) };
+        lanes.coefficients = coefficients;
+        lanes
+    }
+
+    /// The lane-outer scatter [`lanes_with`] replaced (each lane scanning
+    /// every block): the reference its output is compared with bit for bit.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn lanes_with_reference<T: Carrier, S: ?Sized, const L: usize>(
         plan: &LoopProgramV4,
         masses: &[Complex<T>],
         scales: &[Complex<T>],
@@ -1608,6 +2385,8 @@ pub mod v2 {
             scales: Vec::new(),
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         // One pass over the accumulators gives every lane's finiteness; the
         // stored columns (a dressed-row family's support, lit-dress lever D)
@@ -1681,18 +2460,21 @@ pub mod v2 {
     /// failures at entry, and are merged in numerator order: a point a
     /// numerator fails loses the later numerators' lanes and failures, as
     /// in turn, so the groups and failures do not depend on the count.
+    /// `shared`: the lanes read shared kinematic rows
+    /// ([`V2Backend::shared_kinematics`]).
     fn scatter_lanes<T: Carrier, const L: usize>(
         plan: &LoopProgramV4,
         masses: &[Complex<T>],
         scales: &[Complex<T>],
         numerators: &[FamilyNumerator<T>],
         data: &LaneData<T, L>,
+        shared: bool,
         failures: &mut [Vec<String>],
     ) -> Vec<FamilyLanes<T>> {
         if numerators.len() < 2 || rayon::current_num_threads() < 2 {
             return numerators
                 .iter()
-                .map(|numerator| lanes_of(plan, masses, scales, numerator, data, failures))
+                .map(|numerator| lanes_of(plan, masses, scales, numerator, data, shared, failures))
                 .filter(|group| !group.keys.is_empty())
                 .collect();
         }
@@ -1709,6 +2491,7 @@ pub mod v2 {
                     scales,
                     numerator,
                     data,
+                    shared,
                     &mut new,
                     |_, point| !entry[point].is_empty(),
                     |new: &mut Vec<(usize, String)>, point, failure| new.push((point, failure)),
@@ -1806,33 +2589,27 @@ pub mod v2 {
 
         /// Push the dependents of `key`'s column: `c value` (a real `c`
         /// scales both parts) under their own keys.
-        fn push(
-            &self,
-            key: &LaneKey,
-            value: &[Complex<T>],
-            out: &mut Vec<(LaneKey, Vec<Complex<T>>)>,
-        ) {
+        fn push(&self, key: &LaneKey, value: &[Complex<T>], out: &mut LaneValues<T>) {
             let k = self.accumulator(key);
             for e in self.dependents.of(k, key.column) {
                 let (_, column, _) = &self.dependents.columns[k][e];
                 let (re, im, _) = &self.factors[k][e];
-                let formed = match im {
-                    None => value
-                        .iter()
-                        .map(|z| Complex::new(re.clone() * &z.re, re.clone() * &z.im))
-                        .collect(),
+                let key = LaneKey {
+                    column: *column as usize,
+                    ..*key
+                };
+                match im {
+                    None => out.push_from(
+                        key,
+                        value
+                            .iter()
+                            .map(|z| Complex::new(re.clone() * &z.re, re.clone() * &z.im)),
+                    ),
                     Some(im) => {
                         let factor = Complex::new(re.clone(), im.clone());
-                        value.iter().map(|z| factor.clone() * z).collect()
+                        out.push_from(key, value.iter().map(|z| factor.clone() * z));
                     }
-                };
-                out.push((
-                    LaneKey {
-                        column: *column as usize,
-                        ..*key
-                    },
-                    formed,
-                ));
+                }
             }
         }
 
@@ -1851,13 +2628,103 @@ pub mod v2 {
         }
     }
 
+    /// The reduced lanes of one point, flat: per lane its key and its
+    /// Laurent values, the values of every lane in one buffer (no buffer
+    /// per lane), in the order they were added.
+    struct LaneValues<T> {
+        keys: Vec<LaneKey>,
+        /// Per lane the end of its values in `values`.
+        ends: Vec<usize>,
+        values: Vec<Complex<T>>,
+    }
+
+    impl<T> Default for LaneValues<T> {
+        fn default() -> Self {
+            Self {
+                keys: Vec::new(),
+                ends: Vec::new(),
+                values: Vec::new(),
+            }
+        }
+    }
+
+    impl<T: Clone> LaneValues<T> {
+        fn len(&self) -> usize {
+            self.keys.len()
+        }
+
+        /// Append a lane.
+        fn push(&mut self, key: LaneKey, value: &[Complex<T>]) {
+            self.values.extend_from_slice(value);
+            self.keys.push(key);
+            self.ends.push(self.values.len());
+        }
+
+        /// Append a lane whose values `value` yields.
+        fn push_from(&mut self, key: LaneKey, value: impl IntoIterator<Item = Complex<T>>) {
+            self.values.extend(value);
+            self.keys.push(key);
+            self.ends.push(self.values.len());
+        }
+
+        /// The values of lane `lane`.
+        fn value(&self, lane: usize) -> &[Complex<T>] {
+            let start = if lane == 0 { 0 } else { self.ends[lane - 1] };
+            &self.values[start..self.ends[lane]]
+        }
+
+        /// (key, values) of every lane from `first` on, in order.
+        fn iter_from(&self, first: usize) -> impl Iterator<Item = (&LaneKey, &[Complex<T>])> {
+            (first..self.len()).map(move |lane| (&self.keys[lane], self.value(lane)))
+        }
+
+        /// The lanes in key order: a stable sort (lanes of equal keys keep
+        /// the order they were added in, as `sort_by_key` keeps them).
+        fn sorted(&self) -> Vec<usize> {
+            let mut order: Vec<usize> = (0..self.len()).collect();
+            order.sort_by_key(|&lane| self.keys[lane]);
+            order
+        }
+
+        /// The lanes `order` lists as (key, values) pairs, one per key: the
+        /// lanes of one key (adjacent in key order; a rank-r dependent
+        /// column's entries, one per pivot, `plan::Dependents`) summed in
+        /// order.
+        fn pairs(&self, order: &[usize]) -> Vec<(LaneKey, Vec<Complex<T>>)>
+        where
+            T: Real,
+        {
+            let mut out: Vec<(LaneKey, Vec<Complex<T>>)> = Vec::with_capacity(order.len());
+            for &lane in order {
+                match out.last_mut() {
+                    Some((key, sum)) if *key == self.keys[lane] => {
+                        for (s, z) in sum.iter_mut().zip(self.value(lane)) {
+                            *s += z;
+                        }
+                    }
+                    _ => out.push((self.keys[lane], self.value(lane).to_vec())),
+                }
+            }
+            out
+        }
+
+        #[cfg(test)]
+        fn from_pairs(pairs: Vec<(LaneKey, Vec<Complex<T>>)>) -> Self {
+            let mut out = Self::default();
+            for (key, value) in pairs {
+                out.push(key, &value);
+            }
+            out
+        }
+    }
+
     /// What the reductions of one evaluation collect per point.
     struct Lanes<T> {
         failures: Vec<Vec<String>>,
         /// Per point the backend's measures of its refused lanes.
         measures: Vec<Vec<LaneMeasure>>,
-        families: Vec<Vec<(LaneKey, Vec<Complex<T>>)>>,
-        checks: Vec<Vec<(LaneKey, Vec<Complex<T>>)>>,
+        families: Vec<LaneValues<T>>,
+        checks: Vec<LaneValues<T>>,
         /// [`V2Options::term_scale`]: per point and (loop order, column)
         /// slot `Σ_f Σ_α |N_{f,α}| |I_{f,α}|` per coefficient (without the
         /// loop factor); empty until a point's first lane is reduced.
@@ -1927,6 +2794,8 @@ pub mod v2 {
             scales: Vec::new(),
             s_matrix: Vec::new(),
             coefficients: Vec::new(),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         for lane in 0..lanes {
             let point = group.points[lane];
@@ -1940,16 +2809,10 @@ pub mod v2 {
                     order: 0,
                     column: alpha,
                 });
-                units
-                    .shifts
-                    .extend_from_slice(&group.shifts[lane * 4 * n..(lane + 1) * 4 * n]);
-                units
-                    .masses
-                    .extend_from_slice(&group.masses[lane * n..(lane + 1) * n]);
-                units.scales.push(group.scales[lane].clone());
-                units
-                    .s_matrix
-                    .extend_from_slice(&group.s_matrix[lane * n * n..(lane + 1) * n * n]);
+                units.shifts.extend_from_slice(group.lane_shifts(lane));
+                units.masses.extend_from_slice(group.lane_masses(lane));
+                units.scales.push(group.lane_scale(lane).clone());
+                units.s_matrix.extend_from_slice(group.lane_s_matrix(lane));
                 units.coefficients.extend(
                     (0..monomials).map(|m| if m == alpha { one.clone() } else { nil.clone() }),
                 );
@@ -1994,6 +2857,7 @@ pub mod v2 {
                 self.scales,
                 numerators,
                 self.data,
+                self.backend.shared_kinematics(),
                 &mut self.sink.failures,
             );
             report.time("scatter", start);
@@ -2126,11 +2990,11 @@ pub mod v2 {
                             if let Some(formed) = &dependents {
                                 formed.push(&key, value, &mut sink.families[point]);
                             }
-                            sink.families[point].push((key, value.clone()));
+                            sink.families[point].push(key, value);
                             // The lane and the dependent columns formed from
                             // it (`c` times its value, at its precision).
                             if let Some(rule) = sink.tracked {
-                                for (_, lane) in &sink.families[point][first..] {
+                                for (_, lane) in sink.families[point].iter_from(first) {
                                     sink.tracked_sums[point].add(lane, rule.working);
                                 }
                             }
@@ -2144,7 +3008,7 @@ pub mod v2 {
                                 if let Some(formed) = &dependents {
                                     formed.push(&key, value, &mut sink.checks[point]);
                                 }
-                                sink.checks[point].push((key, value.clone()));
+                                sink.checks[point].push(key, value);
                             }
                             Err(status) => sink.failures[point].push(format!(
                                 "re-test of family {} lane {key:?}: {status}",
@@ -2465,8 +3329,7 @@ pub mod v2 {
             // The contraction alone ("seeds" also gathers the lane data).
             report.time(SEED_CONTRACTION, contraction);
             report.time("seeds", start);
-            let mut inputs =
-                ChunkInputs::new(plan).with_rows(live.map(|live| Arc::clone(&live.read)));
+            let mut inputs = ChunkInputs::new(plan).with_live(live);
             let masses: Vec<Complex<T>> = batch
                 .masses
                 .iter()
@@ -2509,6 +3372,7 @@ pub mod v2 {
                     Some((k, read_chunks, input_budget)),
                     live,
                     workspaces,
+                    true,
                 )?;
                 reduction.reduce(&numerators, report)?;
                 let mut pool = workspaces
@@ -2518,6 +3382,10 @@ pub mod v2 {
                 for numerator in numerators {
                     numerator.recycle(&mut pool);
                 }
+                // Bounded retention between bucket chunks: an exceptional
+                // chunk's buffers beyond it are released, not held for the
+                // rest of the evaluation.
+                pool.trim(RETAINED_POOL_REALS);
             }
             if !merged_parts.is_empty() {
                 let stats = run_merged(plan, merged_parts, &mut inputs, &seeds, &data, |done| {
@@ -2579,10 +3447,34 @@ pub mod v2 {
                 ));
             }
             b_families = live.families().to_vec();
-            report.count("live-row links", live.links() as u64);
-            report.count("row-pruned families", live.pruned() as u64);
-            report.count("row-pruned family bytes", live.bytes() as u64);
-            report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
+            if live.reports_counts() {
+                report.count("live-row links", live.links() as u64);
+                report.count("row-pruned families", live.pruned() as u64);
+                report.count("row-pruned family bytes", live.bytes() as u64);
+                report.count("row-liveness dressed bytes", live.dressed_bytes() as u64);
+            }
+            // The compact execution layouts: object rows
+            // the copies' steps do not store, and the lane vectors per lane
+            // the compact chunk inputs do not store.
+            if live.compact_object_rows() > 0 {
+                report.count(COMPACT_OBJECT_ROWS, live.compact_object_rows() as u64);
+            }
+            let saved: usize = [(0, &live.compact.factors), (2, &live.compact.currents)]
+                .into_iter()
+                .flat_map(|(store, ids)| {
+                    ids.iter()
+                        .enumerate()
+                        .filter(|(_, rows)| rows.is_some())
+                        .map(move |(id, _)| (store, id))
+                })
+                .map(|(store, id)| {
+                    input_vectors(plan, store, id)
+                        - input_vectors_in(plan, Some(&live.compact), store, id)
+                })
+                .sum();
+            if saved > 0 {
+                report.count(COMPACT_INPUT_VECTORS, saved as u64);
+            }
         }
         // The chunk-input budget in reals, and in lane vectors for the
         // bucket chunks' own inputs.
@@ -2592,8 +3484,24 @@ pub mod v2 {
         } else {
             input_budget / crate::loop_v2::kernels::lane_vector_len(lanes)
         };
-        let chunks_of_buckets =
-            bucket_chunks(plan, options.chunk_families, &b_families, vectors, live);
+        // The amplitude-mode numerators' own budget, in lane vectors.
+        let numerators = options.amplitude_budget.map(|bytes| {
+            if bytes == usize::MAX {
+                usize::MAX
+            } else {
+                bytes
+                    / std::mem::size_of::<T>().max(1)
+                    / crate::loop_v2::kernels::lane_vector_len(lanes)
+            }
+        });
+        let chunks_of_buckets = bucket_chunks(
+            plan,
+            options.chunk_families,
+            &b_families,
+            vectors,
+            numerators,
+            live,
+        );
         let read_chunks = ReadChunks::of(plan, &chunks_of_buckets);
         let merged_parts = merged
             .map(|merged| parts(merged, options.part_chunks, plan))
@@ -2606,8 +3514,8 @@ pub mod v2 {
         let mut sink = Lanes {
             failures: vec![Vec::new(); points],
             measures: vec![Vec::new(); points],
-            families: vec![Vec::new(); points],
-            checks: vec![Vec::new(); points],
+            families: (0..points).map(|_| LaneValues::default()).collect(),
+            checks: (0..points).map(|_| LaneValues::default()).collect(),
             terms: vec![Vec::new(); points],
             tracked: None,
             tracked_sums: (0..points).map(|_| TrackedSums::default()).collect(),
@@ -2717,8 +3625,8 @@ pub mod v2 {
             zero.one() / (zero.from_usize(16) * &pi * &pi * zero.from_usize(plan.average as usize)),
         );
         let started = Instant::now();
-        let lanes_total: usize = families.iter().map(Vec::len).sum::<usize>()
-            + checks.iter().map(Vec::len).sum::<usize>();
+        let lanes_total: usize = families.iter().map(LaneValues::len).sum::<usize>()
+            + checks.iter().map(LaneValues::len).sum::<usize>();
         let assembly = Assembly {
             plan,
             zero: &zero,
@@ -2830,12 +3738,12 @@ pub mod v2 {
             if let Some(formed) = &formed {
                 formed.push(&key, &value, &mut sink.families[point]);
             }
-            sink.families[point].push((key, value));
+            sink.families[point].push(key, &value);
             if let Some(test) = test {
                 if let Some(formed) = &formed {
                     formed.push(&key, &test, &mut sink.checks[point]);
                 }
-                sink.checks[point].push((key, test));
+                sink.checks[point].push(key, &test);
             }
             sink.rescued[point].push((key, carrier));
         }
@@ -2850,7 +3758,7 @@ pub mod v2 {
         let bits = zero.get_precision();
         for (point, (carrier, u)) in uncertain {
             let mut sizes = vec![0.0; u.len()];
-            for (_, value) in &sink.families[point] {
+            for (_, value) in sink.families[point].iter_from(0) {
                 for (s, z) in sizes.iter_mut().zip(value) {
                     *s += z.re.to_f64().abs() + z.im.to_f64().abs();
                 }
@@ -3319,8 +4227,8 @@ pub mod v2 {
     struct PointParts<T> {
         failures: Vec<String>,
         measures: Vec<LaneMeasure>,
-        lanes: Vec<(LaneKey, Vec<Complex<T>>)>,
-        tests: Vec<(LaneKey, Vec<Complex<T>>)>,
+        lanes: LaneValues<T>,
+        tests: LaneValues<T>,
         terms: Vec<Vec<T>>,
         rescued: Vec<(LaneKey, RescueCarrier)>,
         local_rescued: Vec<(LaneKey, RescueCarrier, f64)>,
@@ -3378,7 +4286,7 @@ pub mod v2 {
             let PointParts {
                 failures,
                 measures,
-                mut lanes,
+                lanes,
                 tests,
                 terms,
                 rescued,
@@ -3407,18 +4315,25 @@ pub mod v2 {
                     uncertified_bounds: Vec::new(),
                 };
             }
-            lanes.sort_by_key(|(key, _)| *key);
+            // The lanes (and the re-test's) in key order.
+            let order = lanes.sorted();
             let tests = self.check.then(|| {
-                let mut tests = tests;
-                tests.sort_by_key(|(key, _)| *key);
-                tests
+                let order = tests.sorted();
+                (tests, order)
             });
             if plan.amplitude {
                 // Amplitude-mode plans: the native amplitude sum per (loop
                 // order, column).
                 let terms = self.term_scale.then_some(terms);
-                let mut result =
-                    amplitude_result(plan, zero, width, lanes, tests, terms, self.raw_lanes);
+                let mut result = amplitude_result(
+                    plan,
+                    zero,
+                    width,
+                    (&lanes, &order),
+                    tests.as_ref().map(|(t, o)| (t, o.as_slice())),
+                    terms,
+                    self.raw_lanes,
+                );
                 result.rescued = rescued;
                 result.local_rescued = local_rescued;
                 result.uncertified = uncertified;
@@ -3428,8 +4343,11 @@ pub mod v2 {
             }
             let mut sums =
                 vec![vec![Complex::new(zero.clone(), zero.clone()); width]; plan.columns];
-            for (key, value) in &lanes {
-                for (s, z) in sums[key.column].iter_mut().zip(value) {
+            for &lane in &order {
+                for (s, z) in sums[lanes.keys[lane].column]
+                    .iter_mut()
+                    .zip(lanes.value(lane))
+                {
                     *s += z;
                 }
             }
@@ -3444,22 +4362,23 @@ pub mod v2 {
                 })
                 .collect();
             let (check, budget) = match tests {
-                Some(tests) => {
+                Some((tests, tests_order)) => {
                     let mut budget = vec![vec![zero.clone(); width]; plan.columns];
-                    for ((key, direct), (other, test)) in lanes.iter().zip(&tests) {
-                        debug_assert_eq!(key, other);
+                    for (&lane, &test) in order.iter().zip(&tests_order) {
+                        let key = &lanes.keys[lane];
+                        debug_assert_eq!(key, &tests.keys[test]);
                         add_to_budget(
                             &mut budget[key.column],
-                            &deviation(direct, test),
+                            &deviation(lanes.value(lane), tests.value(test)),
                             plan.average,
                         );
                     }
-                    (Some(tests), Some(budget))
+                    (Some(tests.pairs(&tests_order)), Some(budget))
                 }
                 None => (None, None),
             };
             PointResult {
-                families: lanes,
+                families: lanes.pairs(&order),
                 check,
                 bare,
                 budget,
@@ -3478,12 +4397,14 @@ pub mod v2 {
         }
     }
 
+    /// `lanes` and `tests`: a point's lanes and the order that sorts them
+    /// by key.
     fn amplitude_result<T: Real>(
         plan: &LoopProgramV4,
         zero: &T,
         width: usize,
-        lanes: Vec<(LaneKey, Vec<Complex<T>>)>,
-        tests: Option<Vec<(LaneKey, Vec<Complex<T>>)>>,
+        lanes: (&LaneValues<T>, &[usize]),
+        tests: Option<(&LaneValues<T>, &[usize])>,
         terms: Option<Vec<Vec<T>>>,
         raw_lanes: bool,
     ) -> PointResult<T> {
@@ -3492,10 +4413,13 @@ pub mod v2 {
         let factor = Complex::new(zero.clone(), scale.clone());
         let slots = plan.order_count * plan.columns;
         let slot = |key: &LaneKey| key.order * plan.columns + key.column;
-        let sum = |lanes: &[(LaneKey, Vec<Complex<T>>)]| {
+        let sum = |(lanes, order): (&LaneValues<T>, &[usize])| {
             let mut out = vec![vec![Complex::new(zero.clone(), zero.clone()); width]; slots];
-            for (key, value) in lanes {
-                for (s, z) in out[slot(key)].iter_mut().zip(value) {
+            for &lane in order {
+                for (s, z) in out[slot(&lanes.keys[lane])]
+                    .iter_mut()
+                    .zip(lanes.value(lane))
+                {
                     *s += z;
                 }
             }
@@ -3506,7 +4430,7 @@ pub mod v2 {
             }
             out
         };
-        let amplitudes = sum(&lanes);
+        let amplitudes = sum(lanes);
         // A point none of whose lanes was reduced has no term (all zero).
         let amplitude_scale = match terms {
             Some(terms) if terms.is_empty() => vec![vec![zero.clone(); width]; slots],
@@ -3518,22 +4442,30 @@ pub mod v2 {
             }
             None => Vec::new(),
         };
-        let (amplitude_check, amplitude_budget) = match &tests {
-            Some(tests) => {
+        let (amplitude_check, amplitude_budget) = match tests {
+            Some((test_lanes, test_order)) => {
                 let mut budget = vec![vec![zero.clone(); width]; slots];
-                for ((key, direct), (other, test)) in lanes.iter().zip(tests) {
-                    debug_assert_eq!(key, other);
-                    for (b, d) in budget[slot(key)].iter_mut().zip(deviation(direct, test)) {
+                for (&lane, &test) in lanes.1.iter().zip(test_order) {
+                    let key = &lanes.0.keys[lane];
+                    debug_assert_eq!(key, &test_lanes.keys[test]);
+                    let d = deviation(lanes.0.value(lane), test_lanes.value(test));
+                    for (b, d) in budget[slot(key)].iter_mut().zip(d) {
                         *b += scale.clone() * &d;
                     }
                 }
-                (Some(sum(tests)), Some(budget))
+                (Some(sum((test_lanes, test_order))), Some(budget))
             }
             None => (None, None),
         };
         PointResult {
-            families: if raw_lanes { lanes } else { Vec::new() },
-            check: tests.filter(|_| raw_lanes),
+            families: if raw_lanes {
+                lanes.0.pairs(lanes.1)
+            } else {
+                Vec::new()
+            },
+            check: tests
+                .filter(|_| raw_lanes)
+                .map(|(test_lanes, test_order)| test_lanes.pairs(test_order)),
             bare: Vec::new(),
             budget: None,
             amplitudes,
@@ -3615,6 +4547,202 @@ pub mod v2 {
                     })
                     .collect();
                 Ok((direct, None))
+            }
+        }
+
+        /// A rank-2 triangle family with two loop orders: the scatter's
+        /// fixture.
+        const SCATTER_FAMILY: &str = r#"{"sequence":[[1,0],[2,0],[4,0]],"rank":2,"orders":[0,1],
+            "leaves":[{"seed":0,"weight":"1"}],
+            "steps":[{"seeded":true,"trace":0,"out":0,"rows":1,"d_alpha":1,"d_out":1,"degree":0,
+                "rank_in":0,"edges":[{"leaf":0,"child":-1,"factor":0,"links":[0,0,0]}]}]}"#;
+
+        /// The bits of every vector of a group.
+        fn group_bits(group: &FamilyLanes<f64>) -> (Vec<usize>, Vec<LaneKey>, Vec<Vec<u64>>) {
+            let bits = |values: &[Complex<f64>]| {
+                values
+                    .iter()
+                    .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+                    .collect::<Vec<_>>()
+            };
+            // Either kinematic layout, read per lane.
+            let (shifts, masses, scales, s_matrix) = group.per_lane_kinematics();
+            (
+                group.points.clone(),
+                group.keys.clone(),
+                [
+                    &shifts,
+                    &masses,
+                    &scales,
+                    &s_matrix,
+                    &group.coefficients[..],
+                ]
+                .map(|v| bits(v))
+                .to_vec(),
+            )
+        }
+
+        /// The cache-linear scatter against the lane-outer reference on
+        /// one chunk of `L` lanes: several columns and loop orders, sparse
+        /// and all-zero blocks, signed zeros, a non-finite lane and a point
+        /// failed before the scatter; bit for bit, with the same failures.
+        fn scatter_matches_reference<const L: usize>(points: usize, seed: u64) {
+            let text = std::str::from_utf8(PLAN)
+                .unwrap()
+                .replace("FAMILY,FAMILY", SCATTER_FAMILY)
+                .replace(r#""legs":2"#, r#""legs":3"#)
+                .replace(r#""helicities":[[0],[0]]"#, r#""helicities":[[0],[0],[0]]"#);
+            let plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+            let momentum = |e: i64| -> Vec<Rational> {
+                [
+                    e + 3,
+                    1,
+                    -e,
+                    e + 1,
+                    e + 2,
+                    -1,
+                    e,
+                    -e - 1,
+                    2 * e,
+                    3,
+                    e - 2,
+                    5,
+                ]
+                .map(Rational::from)
+                .to_vec()
+            };
+            let batch = V2Batch {
+                momenta: (1..=points as i64).map(momentum).collect(),
+                scales: (1..=points as i64).map(Rational::from).collect(),
+                masses: vec![Rational::from(0)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![Complex::new(2.0, 0.0)],
+                block_rows: vec![Vec::new(); points],
+                born: vec![vec![Complex::new(1.0, 1.0)]; points],
+            };
+            let chunk: Vec<usize> = (0..points.min(L)).collect();
+            let data = LaneData::<f64, L>::new(&plan, &batch, &chunk, &0.0).unwrap();
+            let columns = 5;
+            let mut numerator = FamilyNumerator::zeros::<L>(0, &plan.families[0], columns, &0.0);
+            let mut state = seed;
+            let mut random = move || {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                state >> 11
+            };
+            let v = 2 * L;
+            for accumulator in &mut numerator.accumulators {
+                let width = accumulator.len() / columns;
+                for (slot, block) in accumulator.chunks_exact_mut(width).enumerate() {
+                    // Column 1 stays zero; column 3 holds signed zeros only.
+                    if slot == 1 {
+                        continue;
+                    }
+                    for z in block.chunks_exact_mut(v) {
+                        for x in z.iter_mut() {
+                            let r = random();
+                            *x = match (slot, r % 7) {
+                                (3, 0) => -0.0,
+                                (3, _) => 0.0,
+                                (_, 0 | 1) => 0.0,
+                                (_, 2) => -0.0,
+                                _ => (r % 1000) as f64 / 37.0 - 13.0,
+                            };
+                        }
+                    }
+                    // Column 4 is zero on every other lane.
+                    if slot == 4 {
+                        for z in block.chunks_exact_mut(v) {
+                            for l in (0..L).step_by(2) {
+                                z[l] = 0.0;
+                                z[L + l] = 0.0;
+                            }
+                        }
+                    }
+                }
+            }
+            // A non-finite lane (the last real one when there are three).
+            if chunk.len() >= 3 {
+                let lane = chunk.len() - 1;
+                numerator.accumulators[1][2 * v + L + lane] = f64::NAN;
+            }
+            let scales: Vec<Complex<f64>> =
+                (0..L).map(|l| Complex::new(1.5 + l as f64, 0.0)).collect();
+            let masses = vec![Complex::new(0.75, -0.25)];
+            // None: the reference; else `lanes_with` with `shared`.
+            let run = |mode: Option<bool>| {
+                let mut failures: Vec<Vec<String>> = vec![Vec::new(); points];
+                // Point 1 failed before the scatter.
+                if points > 1 {
+                    failures[1].push("earlier".into());
+                }
+                let failed = |f: &Vec<Vec<String>>, point: usize| !f[point].is_empty();
+                let fail = |f: &mut Vec<Vec<String>>, point: usize, why: String| f[point].push(why);
+                let group = match mode {
+                    None => lanes_with_reference(
+                        &plan,
+                        &masses,
+                        &scales,
+                        &numerator,
+                        &data,
+                        &mut failures,
+                        failed,
+                        fail,
+                    ),
+                    Some(shared) => lanes_with(
+                        &plan,
+                        &masses,
+                        &scales,
+                        &numerator,
+                        &data,
+                        shared,
+                        &mut failures,
+                        failed,
+                        fail,
+                    ),
+                };
+                (group, failures)
+            };
+            let bits = |(group, failures): (FamilyLanes<f64>, Vec<Vec<String>>)| {
+                (group_bits(&group), failures)
+            };
+            let (new, reference) = (bits(run(Some(false))), bits(run(None)));
+            assert!(!new.0.1.is_empty() || chunk.len() <= 1 && points > 1);
+            assert_eq!(new, reference, "L = {L}, {points} points");
+            // The shared layout: one kinematic row per point with lanes,
+            // read per lane bit for bit as the per-lane one.
+            let (mut shared, failures) = run(Some(true));
+            let mut rows = shared.points.clone();
+            rows.dedup();
+            assert_eq!(shared.scales.len(), rows.len());
+            assert!(shared.shares_kinematics() || shared.keys.is_empty());
+            assert_eq!(
+                (group_bits(&shared), failures),
+                reference,
+                "shared, L = {L}"
+            );
+            // Dropping a point keeps the other rows and renumbers them.
+            if let Some(&dropped) = rows.first() {
+                let (mut plain, _) = run(Some(false));
+                plain.retain_points(|point| point != dropped);
+                shared.retain_points(|point| point != dropped);
+                assert_eq!(shared.scales.len(), rows.len() - 1);
+                assert_eq!(group_bits(&shared), group_bits(&plain), "retained, L = {L}");
+            }
+        }
+
+        #[test]
+        fn the_cache_linear_scatter_is_bitwise_the_lane_outer_one() {
+            for seed in [1, 7, 42] {
+                scatter_matches_reference::<1>(1, seed);
+                scatter_matches_reference::<4>(4, seed);
+                scatter_matches_reference::<4>(3, seed);
+                scatter_matches_reference::<8>(8, seed);
+                scatter_matches_reference::<8>(5, seed);
+                scatter_matches_reference::<16>(16, seed);
+                scatter_matches_reference::<16>(11, seed);
             }
         }
 
@@ -3873,8 +5001,8 @@ pub mod v2 {
                         PointParts {
                             failures,
                             measures: Vec::new(),
-                            lanes,
-                            tests,
+                            lanes: LaneValues::from_pairs(lanes),
+                            tests: LaneValues::from_pairs(tests),
                             terms: Vec::new(),
                             rescued: Vec::new(),
                             local_rescued: Vec::new(),
@@ -3916,8 +5044,59 @@ pub mod v2 {
                     })
                     .collect::<Vec<_>>()
             };
+            // The reference: each point's (key, values) pairs sorted by key
+            // and summed in that order, as before the flat lane storage.
+            let pi = 0.0f64.pi();
+            let sorted = |lanes: &[(LaneKey, Vec<Complex<f64>>)]| {
+                let mut lanes = lanes.to_vec();
+                lanes.sort_by_key(|(key, _)| *key);
+                lanes
+            };
             for amplitude in [false, true] {
                 let expected = run(1, amplitude);
+                for (point, (failures, lanes, _)) in inputs.iter().enumerate() {
+                    if !failures.is_empty() {
+                        continue;
+                    }
+                    let lanes = sorted(lanes);
+                    let pairs: Vec<_> = lanes
+                        .iter()
+                        .map(|(key, v)| (*key, v.iter().map(bits).collect::<Vec<_>>()))
+                        .collect();
+                    assert_eq!(expected[point].0, pairs);
+                    let slots = if amplitude { 2 * 3 } else { 3 };
+                    let mut sums = vec![vec![Complex::new(0.0, 0.0); 3]; slots];
+                    for (key, value) in &lanes {
+                        let slot = if amplitude {
+                            key.order * 3 + key.column
+                        } else {
+                            key.column
+                        };
+                        for (s, z) in sums[slot].iter_mut().zip(value) {
+                            *s += z;
+                        }
+                    }
+                    if amplitude {
+                        let factor = Complex::new(0.0, 1.0 / (16.0 * pi * pi));
+                        let amplitudes: Vec<Vec<_>> = sums
+                            .iter()
+                            .map(|slot| slot.iter().map(|z| bits(&(factor * z))).collect())
+                            .collect();
+                        assert_eq!(expected[point].4, amplitudes);
+                    } else {
+                        let factor = Complex::new(0.0, 1.0 / (16.0 * pi * pi * 6.0));
+                        let bare: Vec<Vec<_>> = sums
+                            .iter()
+                            .map(|column| {
+                                column
+                                    .iter()
+                                    .map(|z| (2.0 * (factor * z).re).to_bits())
+                                    .collect()
+                            })
+                            .collect();
+                        assert_eq!(expected[point].2, bare);
+                    }
+                }
                 assert_eq!(expected.len(), points);
                 assert_eq!(expected[4].7, ["a failed point"]);
                 assert!(expected[4].0.is_empty() && expected[0].0.len() >= 40);
@@ -3950,6 +5129,8 @@ pub mod v2 {
                 scales: (0..4).map(|k| c(20.0 + k as f64)).collect(),
                 s_matrix: (0..4).map(|k| c(30.0 + k as f64)).collect(),
                 coefficients: (0..8).map(|k| c(40.0 + k as f64)).collect(),
+                partners: Vec::new(),
+                kinematics: Vec::new(),
             };
             lanes.retain_points(|point| point != 1);
             assert_eq!(lanes.points, [0, 2]);
@@ -3965,6 +5146,56 @@ pub mod v2 {
             assert_eq!(lanes.scales, [20.0, 23.0].map(c));
             assert_eq!(lanes.s_matrix, [30.0, 33.0].map(c));
             assert_eq!(lanes.coefficients, [40.0, 41.0, 46.0, 47.0].map(c));
+        }
+
+        /// `retain_points` renumbers the partner pairs of the kept lanes and
+        /// drops those of a removed point (a partner-only refusal removes its
+        /// point's representative too: pairs never span points).
+        #[test]
+        fn retained_lanes_renumber_their_partner_pairs() {
+            use crate::loop_v2::parity::PartnerPhase;
+            let c = |x: f64| Complex::new(x, -x);
+            let pair = |representative, partner, phase| LanePartner {
+                representative,
+                partner,
+                phase,
+            };
+            let mut lanes = FamilyLanes {
+                family: 0,
+                propagators: 1,
+                rank: 0,
+                points: vec![0, 0, 1, 1, 2, 2],
+                keys: (0..6)
+                    .map(|column| LaneKey {
+                        family: 0,
+                        order: 0,
+                        column,
+                    })
+                    .collect(),
+                shifts: (0..24).map(|k| c(k as f64)).collect(),
+                masses: (0..6).map(|k| c(k as f64)).collect(),
+                scales: (0..6).map(|k| c(k as f64)).collect(),
+                s_matrix: (0..6).map(|k| c(k as f64)).collect(),
+                coefficients: (0..6).map(|k| c(k as f64)).collect(),
+                partners: vec![
+                    pair(0, 1, PartnerPhase::PosI),
+                    pair(2, 3, PartnerPhase::NegOne),
+                    pair(5, 4, PartnerPhase::NegI),
+                ],
+                kinematics: Vec::new(),
+            };
+            lanes.retain_points(|point| point != 1);
+            assert_eq!(lanes.points, [0, 0, 2, 2]);
+            assert_eq!(
+                lanes.partners,
+                [
+                    pair(0, 1, PartnerPhase::PosI),
+                    pair(3, 2, PartnerPhase::NegI)
+                ]
+            );
+            lanes.retain_points(|point| point != 0);
+            assert_eq!(lanes.partners, [pair(1, 0, PartnerPhase::NegI)]);
+            assert_eq!(lanes.coefficients, [4.0, 5.0].map(c));
         }
 
         /// Refuses every lane of point 0 in binary64; its lane rescue
@@ -4687,6 +5918,8 @@ pub mod v2 {
                         scales: Vec::new(),
                         s_matrix: s_matrix.clone(),
                         coefficients: Vec::new(),
+                        partners: Vec::new(),
+                        kinematics: Vec::new(),
                     };
                     let zero = LaneRefinement {
                         carrier,
@@ -5307,6 +6540,99 @@ pub mod v2 {
             assert!(plain.failures.is_empty(), "{:?}", plain.failures);
         }
 
+        /// Multi-pivot linear combinations are NOT eliminated: an ill-conditioned
+        /// column combination (`[[1, 1, 0], [0, 2^-60, 1]]`) would otherwise lose
+        /// column 2's value to binary64 cancellation between columns 0 and 1.
+        #[test]
+        fn ill_conditioned_multi_pivot_column_is_directly_reduced() {
+            use serde_json::json;
+            let tiny = format!("1/{}", 1u128 << 60);
+            let weights: [[String; 3]; 2] = [
+                ["1".into(), "1".into(), "0".into()],
+                ["0".into(), tiny, "1".into()],
+            ];
+            let term = |row: usize, kernel: usize| {
+                json!({"slots": [], "dimensions": [], "vertex": -1, "split": [],
+                       "rows": [[row, []]],
+                       "bindings": [{"kernel": kernel, "inputs": [], "entries": [0]}]})
+            };
+            let mut steps = Vec::new();
+            let mut leaves = Vec::new();
+            for key in 0..weights.len() {
+                leaves.push(json!({"seed": key, "weight": "3"}));
+                steps.push(json!({"seeded": true, "trace": -1, "out": 2, "d_alpha": 1,
+                    "d_out": 1, "degree": 0, "rank_in": 0,
+                    "edges": [{"leaf": key, "child": -1, "factor": 0}]}));
+                steps.push(json!({"seeded": false, "trace": 0, "out": 0, "d_alpha": 1,
+                    "d_out": 1, "degree": 0, "rank_in": 0,
+                    "edges": [{"leaf": -1, "child": 2 * key, "factor": 1}]}));
+            }
+            let classes: Vec<_> = weights
+                .iter()
+                .map(|w| json!({"columns": w.iter().map(|x| json!([[0, x, "0"]])).collect::<Vec<_>>()}))
+                .collect();
+            let seeds: Vec<_> = (0..weights.len())
+                .map(|c| json!({"classes": [[c, "1", "0"]]}))
+                .collect();
+            let plan_json = json!({
+                "schema": 5, "legs": 2, "rows": 2, "helicities": [[0, 1], [0]], "columns": 6,
+                "average": 1, "born_components": 1, "constants": 2, "masses": 1,
+                "block_rows": [],
+                "kernels": [{"inputs": [], "outputs": [[[0, []]]]},
+                            {"inputs": [], "outputs": [[[1, []]]]}],
+                "contents": [
+                    {"d_in": 1, "d_out": 1, "degree": 0, "rows": 2, "mask": 1,
+                     "row_helicities": [[0], [1]], "fused": [[0, 0, 0, 0, 0, 0]],
+                     "terms": [term(0, 0), term(1, 1)]},
+                    {"d_in": 1, "d_out": 1, "degree": 0, "rows": 1, "mask": 2,
+                     "row_helicities": [[0]], "fused": [[0, 0, 0, 0, 0, 0]],
+                     "terms": [term(0, 1)]}],
+                "factors": [[0, 0], [1, 1]],
+                "seed_classes": classes, "seeds": seeds,
+                "families": [{"sequence": [[1, 0], [2, 0]], "rank": 0, "orders": [0],
+                              "leaves": leaves, "steps": steps}],
+                "forward": null, "merged": null,
+                "column_rows": [[0], [0], [0], [1], [1], [1]],
+                "column_weights": [0, 1, 2, 0, 1, 2], "dressed": true,
+            });
+            let plan =
+                Arc::new(LoopProgramV4::load(&serde_json::to_vec(&plan_json).unwrap()).unwrap());
+            let c = Complex::new;
+            let batch = V2Batch {
+                momenta: vec![[1, 0, 0, 1, 1, 0, 0, -1].map(Rational::from).to_vec()],
+                scales: vec![Rational::from(2)],
+                masses: vec![Rational::from(3)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![c(1.0, 0.0), c(1.0, 0.0)],
+                block_rows: vec![Vec::new()],
+                born: vec![vec![c(1.0, 0.0), c(1.0, 0.0)]],
+            };
+            let executor = V2Executor::new(plan, DEFAULT_LANES, Some(1)).unwrap();
+            let mut backend = Recording::default();
+            let options = V2Options {
+                raw_lanes: true,
+                ..V2Options::default()
+            };
+            let (results, _) = executor
+                .evaluate(&batch, &0.0, &mut backend, options)
+                .unwrap();
+            let reduced: Vec<usize> = backend
+                .groups
+                .iter()
+                .flat_map(|group| group.2.iter().map(|key| key.column))
+                .collect();
+            // All 6 columns (including columns 2 and 5) stay directly reduced.
+            assert_eq!(reduced, vec![0, 1, 2, 3, 4, 5]);
+            let lanes: BTreeMap<usize, Complex<f64>> = results[0]
+                .families
+                .iter()
+                .map(|(key, value)| (key.column, value[0]))
+                .collect();
+            assert_eq!(lanes[&2], c(3.0, 0.0));
+            assert_eq!(lanes[&5], c(3.0, 0.0));
+        }
+
         /// The chunks of a call: full chunks of the executor's lanes, then
         /// binary64's rest in one chunk of the narrowest width holding it,
         /// the scalar carriers' in filled chunks of its binary digits.
@@ -5451,7 +6777,7 @@ pub mod v2 {
             let mut plan = LoopProgramV4::load(text.as_bytes()).unwrap();
             let families = [0usize, 1];
             let chunks = |plan: &LoopProgramV4, vectors: usize| -> Vec<Vec<usize>> {
-                bucket_chunks(plan, usize::MAX, &families, vectors, None)
+                bucket_chunks(plan, usize::MAX, &families, vectors, None, None)
                     .into_iter()
                     .map(|chunk| chunk.families)
                     .collect()
@@ -5481,6 +6807,52 @@ pub mod v2 {
             assert_eq!(chunks(&plan, inputs + numerator), [vec![0], vec![1]]);
             assert_eq!(chunks(&plan, inputs + 2 * numerator), [vec![0, 1]]);
             assert_eq!(chunks(&plan, usize::MAX), [vec![0, 1]]);
+        }
+
+        /// With a budget of their own ([`V2Options::amplitude_budget`]) an
+        /// amplitude-mode plan's numerators bound its bucket chunks apart
+        /// from the chunk inputs: the two families of [`PLAN`] (their chunk
+        /// inputs fitting one chunk) split where both numerators exceed it,
+        /// whatever the input budget, a family alone over it still forms
+        /// its chunk, no budget keeps them together, and a seeded plan
+        /// ignores it.
+        #[test]
+        fn amplitude_numerators_take_their_own_chunk_budget() {
+            let text = std::str::from_utf8(PLAN).unwrap().replace("FAMILY", FAMILY);
+            let mut plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+            let families = [0usize, 1];
+            let chunks = |plan: &LoopProgramV4, vectors: usize, own: usize| -> Vec<Vec<usize>> {
+                bucket_chunks(plan, usize::MAX, &families, vectors, Some(own), None)
+                    .into_iter()
+                    .map(|chunk| chunk.families)
+                    .collect()
+            };
+            let first = &plan.families[0];
+            let inputs: usize = [&first.factors, &first.vertices, &first.currents]
+                .iter()
+                .enumerate()
+                .map(|(store, ids)| {
+                    ids.iter()
+                        .map(|&id| input_vectors(&plan, store, id))
+                        .sum::<usize>()
+                })
+                .sum();
+            assert!(!plan.amplitude);
+            assert_eq!(chunks(&plan, usize::MAX, 0), [vec![0, 1]]);
+            assert_eq!(chunks(&plan, inputs, 0), [vec![0, 1]]);
+            plan.amplitude = true;
+            let numerator = numerator_vectors(&plan, &plan.families[0]);
+            for vectors in [inputs, usize::MAX] {
+                assert_eq!(chunks(&plan, vectors, 2 * numerator), [vec![0, 1]]);
+                assert_eq!(
+                    chunks(&plan, vectors, 2 * numerator - 1),
+                    [vec![0], vec![1]]
+                );
+                assert_eq!(chunks(&plan, vectors, 0), [vec![0], vec![1]]);
+                assert_eq!(chunks(&plan, vectors, usize::MAX), [vec![0, 1]]);
+            }
+            // The chunk inputs keep their own bound.
+            assert_eq!(chunks(&plan, 0, usize::MAX), [vec![0], vec![1]]);
         }
 
         /// The next bucket chunk reading an input follows the chunks'
@@ -5547,6 +6919,409 @@ pub mod v2 {
             for (mine, theirs) in m[0].iter().zip(&b[0]) {
                 assert_eq!((mine.0, mine.1, mine.2), (theirs.0, theirs.1, theirs.2));
                 assert_eq!(mine.3, theirs.3);
+            }
+        }
+
+        /// The certified partners of [`dressed`]'s two Born rows (row 0
+        /// dressed, row 1 its partner at phase `phase` at loop order 0).
+        fn induced(phase: crate::loop_v2::parity::PartnerPhase) -> Arc<InducedPartners> {
+            Arc::new(InducedPartners::for_tests(
+                2,
+                3,
+                1,
+                vec![true, false],
+                vec![1, 0],
+                vec![Some(phase), None],
+            ))
+        }
+
+        /// Two points of [`dressed`] with the content constants `c0` (leg
+        /// 0's helicity row 0 and the leaf content's) and `c1`.
+        fn induced_batch(c0: Complex<f64>, c1: Complex<f64>) -> V2Batch<f64> {
+            let momentum = |e: i64| [e, 0, 0, e, e, 0, 0, -e].map(Rational::from).to_vec();
+            V2Batch {
+                momenta: vec![momentum(1), momentum(2)],
+                scales: vec![Rational::from(1); 2],
+                masses: vec![Rational::from(0)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![c0, c1],
+                block_rows: vec![Vec::new(); 2],
+                born: vec![vec![Complex::new(1.0, 0.5), Complex::new(0.75, -1.0)]; 2],
+            }
+        }
+
+        use crate::loop_v2::parity::{InducedPartners, PartnerPhase};
+
+        /// A received group: its keys, coefficients and partner pairs.
+        type Paired = (Vec<LaneKey>, Vec<Complex<f64>>, Vec<LanePartner>);
+
+        /// `DressHalving` at the executor: serves each lane its first
+        /// coefficient and, with a check, the same; a reconstructed partner
+        /// lane alone (`FamilyLanes::partners`) has its check times `1 +
+        /// 2^-20` (`skew`) or is refused in binary64 (`refuse`, as TIRust's
+        /// acceptance refuses one lane), its lane rescue in double-double
+        /// serving its exact coefficient.
+        #[derive(Default)]
+        struct Partnered {
+            refuse: bool,
+            skew: bool,
+            groups: Vec<Paired>,
+            rescues: Vec<(RescueCarrier, Vec<(LaneKey, [Rational; 2])>)>,
+        }
+
+        impl V2Backend<f64> for Partnered {
+            fn begin(&mut self) {}
+
+            fn reduce(
+                &mut self,
+                groups: &[FamilyLanes<f64>],
+                _poles: Poles,
+                check: Option<ReductionCheck>,
+            ) -> RusticolResult<Reduced<f64>> {
+                let (refuse, skew) = (self.refuse, self.skew);
+                let zero = Complex::new(0.0, 0.0);
+                let serve = |checked: bool| -> Vec<Vec<LaneOutcome<f64>>> {
+                    groups
+                        .iter()
+                        .map(|group| {
+                            let monomials = group.coefficients.len() / group.keys.len().max(1);
+                            let partner = |lane: usize| {
+                                group.partners.iter().any(|p| p.partner as usize == lane)
+                            };
+                            (0..group.keys.len())
+                                .map(|lane| -> LaneOutcome<f64> {
+                                    let z = group.coefficients[lane * monomials];
+                                    match (checked, partner(lane)) {
+                                        (false, true) if refuse => {
+                                            Err("TIRust lane refused by its check".into())
+                                        }
+                                        (true, true) if skew => {
+                                            let f = 1.0 + 2f64.powi(-20);
+                                            Ok(vec![Complex::new(f, 0.0) * z, zero, zero])
+                                        }
+                                        _ => Ok(vec![z, zero, zero]),
+                                    }
+                                })
+                                .collect()
+                        })
+                        .collect()
+                };
+                let outcomes = (serve(false), check.map(|_| serve(true)));
+                self.groups.extend(groups.iter().map(|group| {
+                    (
+                        group.keys.clone(),
+                        group.coefficients.clone(),
+                        group.partners.clone(),
+                    )
+                }));
+                Ok(outcomes)
+            }
+
+            fn rescue_carriers(&self, _zero: &f64) -> Vec<RescueCarrier> {
+                vec![RescueCarrier::DoubleDouble]
+            }
+
+            fn rescue(
+                &mut self,
+                carrier: RescueCarrier,
+                groups: &[ExactLanes],
+                _part: RescuePart,
+                _poles: Poles,
+                _check: Option<ReductionCheck>,
+                zero: &f64,
+            ) -> RusticolResult<RescueOutput<f64>> {
+                self.rescues.push((
+                    carrier,
+                    groups
+                        .iter()
+                        .flat_map(|g| g.keys.iter().copied().zip(g.coefficients.iter().cloned()))
+                        .collect(),
+                ));
+                let direct = groups
+                    .iter()
+                    .map(|g| {
+                        g.coefficients
+                            .iter()
+                            .map(|[re, im]| -> LaneOutcome<f64> {
+                                let z = Complex::new(cast(zero, re), cast(zero, im));
+                                Ok(vec![z, Complex::new(0.0, 0.0), Complex::new(0.0, 0.0)])
+                            })
+                            .collect()
+                    })
+                    .collect();
+                Ok(RescueOutput {
+                    outcomes: (direct, None),
+                    tracked: None,
+                    uncertified: Vec::new(),
+                })
+            }
+        }
+
+        /// The induced run of [`dressed`] on `batch` with `partners`.
+        fn run_induced(
+            batch: &V2Batch<f64>,
+            partners: &Arc<InducedPartners>,
+            backend: &mut Partnered,
+            options: V2Options,
+        ) -> Vec<PointResult<f64>> {
+            let executor = V2Executor::new(
+                Arc::new(dressed([[1, 2, 3], [4, -5, 6]])),
+                DEFAULT_LANES,
+                Some(1),
+            )
+            .unwrap();
+            let live = executor
+                .live_rows_induced(partners, Schedule::B)
+                .unwrap()
+                .expect("an induced liveness");
+            assert!(live.induced().is_some());
+            executor
+                .evaluate_families(batch, &0.0, backend, options, None, Some(&live))
+                .unwrap()
+                .0
+        }
+
+        /// Halving with an explicit negative-phase counterterm contribution
+        /// interfering with a bare loop amplitude): the partner's amplitude
+        /// carries `i / (16 π²)` once, so `A(h̄) = -η conj(A(h))` per basis
+        /// element (not `η conj(A(h))`) for `η = -1` and `η = i`; where row 1
+        /// is the dressing's own partner (constants `1 + i`), the induced
+        /// amplitudes are those of every row dressed. A counterterm ket of
+        /// the physical phase `κ(h̄) = -η conj(κ(h))` then interferes alike
+        /// on both rows: the ket `κ(h) = -A(h)` cancels the bare amplitude
+        /// exactly on the partner too, which the opposite sign would double.
+        #[test]
+        fn a_negative_partner_phase_meets_its_counterterm_once() {
+            let c = Complex::new;
+            let options = || V2Options {
+                raw_lanes: true,
+                ..V2Options::default()
+            };
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            for (phase, minus_eta) in [
+                (PartnerPhase::NegOne, c(1.0, 0.0)),
+                (PartnerPhase::PosI, c(0.0, -1.0)),
+            ] {
+                let mut backend = Partnered::default();
+                let results = run_induced(&batch, &induced(phase), &mut backend, options());
+                // Every partner lane is phase · conj of its representative,
+                // bit for bit, and declared to the backend.
+                let mut pairs = 0;
+                for (keys, coefficients, partners) in &backend.groups {
+                    for pair in partners {
+                        let (r, p) = (pair.representative as usize, pair.partner as usize);
+                        assert_eq!(pair.phase, phase);
+                        assert_eq!(
+                            (keys[r].column + 3, keys[r].family),
+                            (keys[p].column, keys[p].family)
+                        );
+                        let z = coefficients[r];
+                        let (re, im) = phase.conj_times(&z.re, &z.im);
+                        assert_eq!(
+                            (coefficients[p].re.to_bits(), coefficients[p].im.to_bits()),
+                            (re.to_bits(), im.to_bits())
+                        );
+                        pairs += 1;
+                    }
+                }
+                // Two points and two families, each family's pivot column
+                // (its other basis columns are exact multiples, formed from
+                // it after the reduction).
+                assert_eq!(pairs, 2 * 2);
+                for result in &results {
+                    assert!(result.failures.is_empty(), "{:?}", result.failures);
+                    for a in 0..3 {
+                        let (here, there) = (&result.amplitudes[a], &result.amplitudes[3 + a]);
+                        assert_ne!(here[0], c(0.0, 0.0));
+                        for (z, zb) in here.iter().zip(there) {
+                            assert_eq!(*zb, minus_eta * z.conj(), "{phase:?} basis {a}");
+                        }
+                        // The opposite convention differs.
+                        assert_ne!(there[0], -(minus_eta * here[0].conj()));
+                        // A counterterm of the physical ket phase cancelling
+                        // the bare amplitude of row h cancels row h̄'s.
+                        let ket = -here[0];
+                        let ket_partner = minus_eta * ket.conj();
+                        assert_eq!(here[0] + ket, c(0.0, 0.0));
+                        assert_eq!(there[0] + ket_partner, c(0.0, 0.0));
+                        assert_ne!(-(minus_eta * here[0].conj()) + ket_partner, c(0.0, 0.0));
+                        // Any other ket: both rows' totals keep the relation.
+                        let ket = c(0.375, -1.25) * here[0];
+                        let total = here[0] + ket;
+                        let total_partner = there[0] + minus_eta * ket.conj();
+                        assert_eq!(total_partner, minus_eta * total.conj());
+                    }
+                }
+            }
+            // Row 1 the dressing's own partner at η = -1: c0 = c1 = 1 + i,
+            // so N(1, a) = 3 c1² k_a = -conj(3 c0 c1 k_a).
+            let batch = induced_batch(c(1.0, 1.0), c(1.0, 1.0));
+            let mut backend = Partnered::default();
+            let halved = run_induced(
+                &batch,
+                &induced(PartnerPhase::NegOne),
+                &mut backend,
+                options(),
+            );
+            let executor = V2Executor::new(
+                Arc::new(dressed([[1, 2, 3], [4, -5, 6]])),
+                DEFAULT_LANES,
+                Some(1),
+            )
+            .unwrap();
+            let (full, _) = executor
+                .evaluate(&batch, &0.0, &mut Partnered::default(), options())
+                .unwrap();
+            for (halved, full) in halved.iter().zip(&full) {
+                assert!(full.failures.is_empty(), "{:?}", full.failures);
+                assert_eq!(halved.amplitudes, full.amplitudes);
+            }
+        }
+
+        /// Halving with a partner-only non-finite value (acceptance failure
+        /// and double-double rescue): a reconstructed partner lane the
+        /// backend refuses on its own (its acceptance) reaches the ordinary
+        /// lane rescue alone, with its own exact coefficients (`phase ·
+        /// conj` of the representative's, materialized), while its
+        /// representative is served in binary64; the rescued amplitudes are
+        /// those of a run that refused nothing. A partner whose
+        /// reconstructed coefficients are non-finite (its representative's
+        /// numerator) fails its point as the representative's does.
+        #[test]
+        fn a_refused_partner_lane_is_rescued_alone_with_its_own_coefficients() {
+            let c = Complex::new;
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            let partners = induced(PartnerPhase::NegI);
+            let options = || V2Options {
+                raw_lanes: true,
+                rescue: RescueInputs::Exact,
+                ..V2Options::default()
+            };
+            let mut plain = Partnered::default();
+            let served = run_induced(&batch, &partners, &mut plain, options());
+            assert!(plain.rescues.is_empty());
+            let mut backend = Partnered {
+                refuse: true,
+                ..Partnered::default()
+            };
+            let rescued = run_induced(&batch, &partners, &mut backend, options());
+            // The representatives' binary64 coefficients, by (family, column).
+            let mut representative = BTreeMap::new();
+            for (keys, coefficients, partners) in &backend.groups {
+                for pair in partners {
+                    let key = keys[pair.representative as usize];
+                    representative.insert(
+                        (key.family, key.column),
+                        coefficients[pair.representative as usize],
+                    );
+                }
+            }
+            assert_eq!(backend.rescues.len(), 1);
+            let (carrier, lanes) = &backend.rescues[0];
+            assert_eq!(*carrier, RescueCarrier::DoubleDouble);
+            assert_eq!(lanes.len(), 2 * 2, "the partner pivot lanes only");
+            for (key, [re, im]) in lanes {
+                assert!(key.column >= 3, "{key:?}");
+                let z = representative[&(key.family, key.column - 3)];
+                let (x, y) = PartnerPhase::NegI.conj_times(&z.re, &z.im);
+                assert_eq!((cast(&0.0, re), cast(&0.0, im)), (x, y), "{key:?}");
+            }
+            for (point, (rescued, served)) in rescued.iter().zip(&served).enumerate() {
+                assert!(rescued.failures.is_empty(), "{:?}", rescued.failures);
+                assert_eq!(rescued.rescued.len(), 2, "point {point}");
+                assert!(rescued.rescued.iter().all(|(key, carrier)| {
+                    key.column >= 3 && *carrier == RescueCarrier::DoubleDouble
+                }));
+                assert_eq!(rescued.amplitudes, served.amplitudes, "point {point}");
+                assert_eq!(rescued.families, served.families, "point {point}");
+            }
+            // Without the rescue the refusal fails the point, partner alone.
+            let mut backend = Partnered {
+                refuse: true,
+                ..Partnered::default()
+            };
+            let failed = run_induced(
+                &batch,
+                &partners,
+                &mut backend,
+                V2Options {
+                    rescue: RescueInputs::Off,
+                    ..options()
+                },
+            );
+            for result in &failed {
+                assert!(!result.failures.is_empty());
+                assert!(
+                    result
+                        .failures
+                        .iter()
+                        .all(|f| f.contains("refused by its check"))
+                );
+            }
+            // A non-finite representative numerator: its reconstructed
+            // partner is non-finite as well, and the point fails before any
+            // reduction.
+            let infinite = induced_batch(c(f64::INFINITY, 0.25), c(-0.5, 2.0));
+            let mut backend = Partnered::default();
+            let failed = run_induced(&infinite, &partners, &mut backend, options());
+            for result in &failed {
+                assert!(
+                    result
+                        .failures
+                        .iter()
+                        .any(|f| f.contains("non-finite numerator")),
+                    "{:?}",
+                    result.failures
+                );
+            }
+        }
+
+        /// Halving with a direct/check frame disagreement (limited limited to the
+        /// omitted partner): a check that disagrees on the reconstructed
+        /// partner lanes alone leaves the representative columns' check
+        /// equal to their amplitudes and their budget zero; the partner
+        /// columns carry their own deviation (acceptance and budget are
+        /// per physical lane, never inferred from the representative).
+        #[test]
+        fn a_check_disagreeing_on_the_partner_stays_on_its_columns() {
+            let c = Complex::new;
+            let batch = induced_batch(c(1.5, 0.25), c(-0.5, 2.0));
+            let mut backend = Partnered {
+                skew: true,
+                ..Partnered::default()
+            };
+            let options = V2Options {
+                raw_lanes: true,
+                check: Some(ReductionCheck::default()),
+                ..V2Options::default()
+            };
+            let results = run_induced(
+                &batch,
+                &induced(PartnerPhase::PosOne),
+                &mut backend,
+                options,
+            );
+            for result in &results {
+                assert!(result.failures.is_empty(), "{:?}", result.failures);
+                let check = result.amplitude_check.as_ref().unwrap();
+                let budget = result.amplitude_budget.as_ref().unwrap();
+                for a in 0..3 {
+                    assert_eq!(check[a], result.amplitudes[a], "basis {a}");
+                    assert_eq!(budget[a][0], 0.0, "basis {a}");
+                    assert_ne!(check[3 + a][0], result.amplitudes[3 + a][0], "basis {a}");
+                    assert!(budget[3 + a][0] > 0.0, "basis {a}");
+                }
+                let lanes: BTreeMap<LaneKey, Complex<f64>> =
+                    result.families.iter().map(|(k, v)| (*k, v[0])).collect();
+                for (key, value) in result.check.as_ref().unwrap() {
+                    let factor = if key.column >= 3 {
+                        1.0 + 2f64.powi(-20)
+                    } else {
+                        1.0
+                    };
+                    assert_eq!(value[0], c(factor, 0.0) * lanes[key], "{key:?}");
+                }
             }
         }
     }

@@ -394,6 +394,8 @@ One-loop profiling settings:
 - `checked: bool = false`, `runtime_threads: int = 1`
 - `all_backends: bool | null`, `completion_time: float | null` (seconds),
   `samples_output: path | null`
+- `single_helicity: bool = false` (one helicity configuration, picked at two
+  probe points; not with `helicity_ids`)
 
 For LC profiling, empty benchmark selector lists resolve at runtime to the
 generated layout's optimized workload: one physical flow and the helicity sum

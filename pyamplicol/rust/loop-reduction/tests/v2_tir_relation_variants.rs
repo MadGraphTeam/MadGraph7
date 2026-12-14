@@ -78,6 +78,8 @@ fn group(points: &[Point], rank: usize, columns: &[Vec<C>]) -> FamilyLanes<f64> 
         scales: Vec::new(),
         s_matrix: Vec::new(),
         coefficients: Vec::new(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     };
     for (p, point) in points.iter().enumerate() {
         for (column, coefficients) in columns.iter().enumerate() {
@@ -137,6 +139,8 @@ fn ninjars_80(group: &FamilyLanes<f64>) -> Vec<Vec<C>> {
         scales: lift(&group.scales),
         s_matrix: lift(&group.s_matrix),
         coefficients: lift(&group.coefficients),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     }];
     V2Backend::<Float>::begin(&mut backend);
     let (lanes, _) = V2Backend::<Float>::reduce(&mut backend, &lifted, Poles::All, None).unwrap();

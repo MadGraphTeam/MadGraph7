@@ -856,7 +856,7 @@ def _assemble_pending(evaluation: Any, squared: Mapping, width: int) -> None:
     first read (``add_amplitudes`` of the pending ``native_bare`` and
     ``native_kets``), as ``assemble`` forms them."""
 
-    from .assemble import Laurent, PointResult
+    from .assemble import Laurent, PointResult, _Formed
 
     numbers = evaluation.numbers
     slice_ = evaluation.slice
@@ -878,13 +878,14 @@ def _assemble_pending(evaluation: Any, squared: Mapping, width: int) -> None:
         zero = numbers.real(0)
         virtual = {sector: Laurent(*values) for sector, values in squared.items()}
         totals = [zero]
+        columns = list(squared.values())
         for k in range(width):
-            totals.append(sum((values[k] for values in squared.values()), zero))
+            totals.append(sum([values[k] for values in columns], zero))
     for name in ("amplitude_vectors", "bare_vectors", "counterterm_vectors"):
         found.pop(name, None)
-    found["_pending_amplitude_vectors"] = _formed(total)
-    found["_pending_bare_vectors"] = _formed(lambda: value(bare))
-    found["_pending_counterterm_vectors"] = _formed(lambda: value(kets))
+    found["_pending_amplitude_vectors"] = _Formed(total)
+    found["_pending_bare_vectors"] = _Formed(lambda: value(bare))
+    found["_pending_counterterm_vectors"] = _Formed(lambda: value(kets))
     evaluation.gram = gram
     evaluation.result = PointResult(
         {},

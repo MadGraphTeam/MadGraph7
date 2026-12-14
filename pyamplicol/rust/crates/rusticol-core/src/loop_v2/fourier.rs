@@ -38,15 +38,18 @@
 //! direct contraction are equal before rounding.
 
 use super::dress::{Carrier, LaneData, cast};
-use super::kernels::lane_vector_len;
+use super::kernels::{dispatched, lane_vector_len};
 use super::plan::{LoopProgramV4, Seed};
-use super::seeds::{Seeds, contract};
+use super::seeds::{Seeds, contract, contract_direct_classes, from_classes, live_born_rows};
 use crate::recurrence::SymmetricGroupFftPlan;
 use crate::recurrence::symmetric_group_fft::SymmetricGroupLevel;
 use crate::{RusticolError, RusticolResult};
 use rayon::prelude::*;
 use serde::Deserialize;
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use symbolica::domains::float::Real;
 use symbolica::domains::integer::Integer;
 use symbolica::domains::rational::Rational;
@@ -97,6 +100,9 @@ struct Job {
     /// Per loop orbit the indices of its pairs, in pair order (one scan of
     /// the pairs, not one per loop orbit).
     by_loop: Vec<Vec<usize>>,
+    /// The distinct Born orbits of the pairs, ascending (precomputed: the
+    /// orbits whose transforms a task forms).
+    born_used: Vec<usize>,
 }
 
 /// The certified seed FFT of one plan: its jobs and the plan's seed classes
@@ -107,6 +113,42 @@ pub struct SeedFourier {
     jobs: Vec<Job>,
     direct: Vec<Seed>,
     covered: usize,
+    /// The record's carrier data prepared once per carrier and precision
+    /// ([`PreparedFourier`]), shared by every executor holding the record.
+    prepared: PreparedCache,
+}
+
+/// The most carriers (type and precision) a record keeps prepared
+/// ([`PreparedFourier`]); the least recently used one goes first.
+pub const PREPARED_CARRIERS: usize = 4;
+
+/// The prepared carrier data of one record, keyed by (carrier type,
+/// precision), most recently used last, at most [`PREPARED_CARRIERS`].
+#[derive(Default)]
+struct PreparedCache {
+    entries: std::sync::Mutex<Vec<PreparedEntry>>,
+    /// Preparations built (diagnostics and tests).
+    builds: AtomicUsize,
+}
+
+type PreparedEntry = ((TypeId, u32), Arc<dyn Any + Send + Sync>);
+
+impl std::fmt::Debug for PreparedCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PreparedCache")
+    }
+}
+
+/// The carrier data of a seed Fourier record that no point changes:
+/// the Young factors and the forward transforms of every pair's
+/// fixed kernel (width two: one complex value, independent of the lane
+/// count), formed once per carrier and precision instead of once per lane
+/// chunk. They are the exact values the per-chunk forms gave (the same
+/// casts and transforms), so the seeds are bitwise unchanged.
+struct PreparedFourier<T> {
+    factors: Factors<T>,
+    /// Per job and pair the transformed kernel: (re, im) per coefficient.
+    kernels: Vec<Vec<Vec<T>>>,
 }
 
 fn invalid(message: impl Into<String>) -> RusticolError {
@@ -347,12 +389,19 @@ impl SeedFourier {
                 for (index, pair) in pairs.iter().enumerate() {
                     by_loop[pair.loop_orbit].push(index);
                 }
+                let born_used = pairs
+                    .iter()
+                    .map(|pair| pair.born)
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
                 jobs.push(Job {
                     column: job.column,
                     born,
                     outputs,
                     pairs,
                     by_loop,
+                    born_used,
                 });
             }
         }
@@ -372,7 +421,66 @@ impl SeedFourier {
             jobs,
             direct,
             covered: removed,
+            prepared: PreparedCache::default(),
         })
+    }
+
+    /// The record's prepared data in the carrier of `zero` (its type and
+    /// precision), formed on first use and kept ([`PreparedFourier`]).
+    fn prepared<T: Carrier + Real>(&self, zero: &T) -> Arc<PreparedFourier<T>> {
+        let key = (TypeId::of::<T>(), zero.get_precision());
+        let mut entries = self
+            .prepared
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(at) = entries.iter().position(|(k, _)| *k == key) {
+            let entry = entries.remove(at);
+            let prepared = Arc::clone(&entry.1)
+                .downcast::<PreparedFourier<T>>()
+                .expect("a prepared record of its key's carrier");
+            entries.push(entry);
+            return prepared;
+        }
+        let prepared = Arc::new(self.prepare(zero));
+        self.prepared.builds.fetch_add(1, Ordering::Relaxed);
+        if entries.len() >= PREPARED_CARRIERS {
+            entries.remove(0);
+        }
+        entries.push((key, Arc::clone(&prepared) as Arc<dyn Any + Send + Sync>));
+        prepared
+    }
+
+    /// Form the prepared data of the carrier of `zero`.
+    fn prepare<T: Carrier + Real>(&self, zero: &T) -> PreparedFourier<T> {
+        let factors = Factors::new(&self.fft, zero);
+        let group = self.fft.order();
+        let mut work = Workspace::new(group, 2, zero);
+        let kernels = self
+            .jobs
+            .iter()
+            .map(|job| {
+                job.pairs
+                    .iter()
+                    .map(|pair| {
+                        let values: Vec<T> = pair
+                            .kernel
+                            .iter()
+                            .flat_map(|[re, im]| [cast(zero, re), cast(zero, im)])
+                            .collect();
+                        let mut out = vec![zero.clone(); 2 * group];
+                        forward(&self.fft, &factors, 2, &values, &mut out, &mut work, zero);
+                        out
+                    })
+                    .collect()
+            })
+            .collect();
+        PreparedFourier { factors, kernels }
+    }
+
+    /// Carrier preparations built so far ([`PreparedFourier`]).
+    pub fn preparations(&self) -> usize {
+        self.prepared.builds.load(Ordering::Relaxed)
     }
 
     /// Jobs (weight column, Born order, loop order, Born grade) with a
@@ -478,7 +586,8 @@ impl<T: Carrier + Real> Factors<T> {
 
 /// Left multiplication of the `d × d` column-major block (`lanes` reals per
 /// entry) by one Young generator.
-fn apply_generator<T: Carrier>(
+#[inline(always)]
+fn apply_generator_body<T: Carrier>(
     dimension: usize,
     actions: &[Action<T>],
     generator: usize,
@@ -505,19 +614,38 @@ fn apply_generator<T: Carrier>(
             continue;
         }
         let partner = &actions[other];
+        let a_diag = &action.diagonal;
+        let a_mix = &action.mixing;
+        let p_mix = &partner.mixing;
+        let p_diag = &partner.diagonal;
         for column in 0..dimension {
             let first_base = (column * dimension + first) * lanes;
             let other_base = (column * dimension + other) * lanes;
+            let (first_slice, other_slice) = if first_base < other_base {
+                let (lo, hi) = block.split_at_mut(other_base);
+                (&mut lo[first_base..first_base + lanes], &mut hi[..lanes])
+            } else {
+                let (lo, hi) = block.split_at_mut(first_base);
+                (&mut hi[..lanes], &mut lo[other_base..other_base + lanes])
+            };
             for lane in 0..lanes {
-                let a = block[first_base + lane].clone();
-                let b = block[other_base + lane].clone();
-                block[first_base + lane] =
-                    action.diagonal.clone() * &a + action.mixing.clone() * &b;
-                block[other_base + lane] =
-                    partner.mixing.clone() * &a + partner.diagonal.clone() * &b;
+                let a = first_slice[lane].clone();
+                let b = other_slice[lane].clone();
+                first_slice[lane] = a_diag.clone() * &a + a_mix.clone() * &b;
+                other_slice[lane] = p_mix.clone() * &a + p_diag.clone() * &b;
             }
         }
     }
+}
+
+dispatched! {
+    fn apply_generator<T: Carrier>(
+        dimension: usize,
+        actions: &[Action<T>],
+        generator: usize,
+        block: &mut [T],
+        lanes: usize,
+    ) => apply_generator_body;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -763,11 +891,115 @@ fn inverse<T: Carrier>(
 /// tower walk over them and keeps every inner loop contiguous.
 const ROWS_PER_TASK: usize = 16;
 
-/// FFT outputs of one (job, block of Born rows): per output its Born row,
-/// seed-class record and lane vector.
-type RowOutputs<T> = Vec<(usize, usize, Vec<T>)>;
+/// Flat FFT outputs of one (job, block of Born rows): one contiguous buffer
+/// holding, per output record, `rows.len()` lane vectors (avoids allocating
+/// a separate `Vec` per (row, record) and lets callers accumulate and drop
+/// chunk by chunk).
+struct TaskOutput<T> {
+    records: Vec<usize>,
+    data: Vec<T>,
+}
+
+/// Complex block matrix multiply `product += source * kernel` over `row_count`
+/// Born rows of `L`-lane complex vectors, dispatched for widest SIMD.
+#[inline(always)]
+fn fourier_block_mul_body<T: Carrier, const L: usize>(
+    fft: &SymmetricGroupFftPlan,
+    source: &[T],
+    kernel: &[T],
+    row_count: usize,
+    product: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let n = row_count * v;
+    for block in fft.blocks() {
+        let d = block.dimension();
+        let offset = block.coefficient_offset();
+        for column in 0..d {
+            for r in 0..d {
+                let target = (offset + column * d + r) * n;
+                for inner in 0..d {
+                    let k = offset + column * d + inner;
+                    let kr = kernel[2 * k].clone();
+                    let ki = kernel[2 * k + 1].clone();
+                    if kr.is_zero() && ki.is_zero() {
+                        continue;
+                    }
+                    let s = (offset + inner * d + r) * n;
+                    if ki.is_zero() {
+                        for b in 0..row_count {
+                            let (fr, fi) = source[s + b * v..][..v].split_at(L);
+                            let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
+                            for lane in 0..L {
+                                pr[lane] += kr.clone() * &fr[lane];
+                                pi[lane] += kr.clone() * &fi[lane];
+                            }
+                        }
+                    } else {
+                        for b in 0..row_count {
+                            let (fr, fi) = source[s + b * v..][..v].split_at(L);
+                            let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
+                            for lane in 0..L {
+                                pr[lane] += kr.clone() * &fr[lane] - ki.clone() * &fi[lane];
+                                pi[lane] += kr.clone() * &fi[lane] + ki.clone() * &fr[lane];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+dispatched! {
+    fn fourier_block_mul<T: Carrier, const L: usize>(
+        fft: &SymmetricGroupFftPlan,
+        source: &[T],
+        kernel: &[T],
+        row_count: usize,
+        product: &mut [T],
+    ) => fourier_block_mul_body;
+}
+
+/// The reused buffers of one worker's Fourier tasks: the
+/// transform scratch and the value, product and convolution vectors, sized
+/// per task (`group × rows × lanes`).
+struct TaskScratch<T> {
+    work: Workspace<T>,
+    values: Vec<T>,
+    product: Vec<T>,
+    convolution: Vec<T>,
+}
+
+impl<T: Carrier> TaskScratch<T> {
+    fn new() -> Self {
+        Self {
+            work: Workspace {
+                buffer: Vec::new(),
+                block: Vec::new(),
+            },
+            values: Vec::new(),
+            product: Vec::new(),
+            convolution: Vec::new(),
+        }
+    }
+
+    /// Size every vector to `len` reals (values zero, as freshly allocated).
+    fn size(&mut self, len: usize, zero: &T) {
+        for buffer in [
+            &mut self.work.buffer,
+            &mut self.values,
+            &mut self.product,
+            &mut self.convolution,
+        ] {
+            buffer.clear();
+            buffer.resize(len, zero.clone());
+        }
+    }
+}
 
 /// The covered seeds of the Born rows `rows` for one job.
+#[allow(clippy::too_many_arguments)]
 fn job_rows<T: Carrier, const L: usize>(
     plan: &LoopProgramV4,
     fourier: &SeedFourier,
@@ -776,16 +1008,21 @@ fn job_rows<T: Carrier, const L: usize>(
     kernels: &[Vec<T>],
     data: &LaneData<T, L>,
     rows: &[usize],
-) -> RowOutputs<T> {
+    scratch: &mut TaskScratch<T>,
+) -> TaskOutput<T> {
     let v = lane_vector_len(L);
     let n = rows.len() * v;
     let group = fourier.fft.order();
     let zero = &data.zero;
-    let mut work = Workspace::new(group, n, zero);
-    let used: BTreeSet<usize> = job.pairs.iter().map(|pair| pair.born).collect();
+    scratch.size(group * n, zero);
+    let TaskScratch {
+        work,
+        values,
+        product,
+        convolution,
+    } = scratch;
     let mut born: BTreeMap<usize, Vec<T>> = BTreeMap::new();
-    let mut values = vec![zero.clone(); group * n];
-    for &a in &used {
+    for &a in &job.born_used {
         // f_a(h) = conj(A0_{b_a(h)}), per row a lane vector of the lane block.
         for (h, component) in job.born[a].iter().enumerate() {
             for (r, &row) in rows.iter().enumerate() {
@@ -807,16 +1044,16 @@ fn job_rows<T: Carrier, const L: usize>(
             &fourier.fft,
             factors,
             n,
-            &values,
+            values,
             &mut transformed,
-            &mut work,
+            work,
             zero,
         );
         born.insert(a, transformed);
     }
-    let mut out = Vec::new();
-    let mut product = vec![zero.clone(); group * n];
-    let mut convolution = vec![zero.clone(); group * n];
+    let total_records: usize = job.outputs.iter().map(Vec::len).sum();
+    let mut records = Vec::with_capacity(total_records);
+    let mut out_data = Vec::with_capacity(total_records * n);
     for (l, outputs) in job.outputs.iter().enumerate() {
         if outputs.is_empty() {
             continue;
@@ -826,57 +1063,23 @@ fn job_rows<T: Carrier, const L: usize>(
             let (pair, kernel) = (&job.pairs[index], &kernels[index]);
             let source = &born[&pair.born];
             // R(r, c) += F(r, i) K(i, c), complex, per block.
-            for block in fourier.fft.blocks() {
-                let d = block.dimension();
-                let offset = block.coefficient_offset();
-                for column in 0..d {
-                    for r in 0..d {
-                        let target = (offset + column * d + r) * n;
-                        for inner in 0..d {
-                            let k = offset + column * d + inner;
-                            let (kr, ki) = (&kernel[2 * k], &kernel[2 * k + 1]);
-                            if kr.is_zero() && ki.is_zero() {
-                                continue;
-                            }
-                            let s = (offset + inner * d + r) * n;
-                            for b in 0..rows.len() {
-                                let (fr, fi) = source[s + b * v..][..v].split_at(L);
-                                let (pr, pi) = product[target + b * v..][..v].split_at_mut(L);
-                                for lane in 0..L {
-                                    pr[lane] += kr.clone() * &fr[lane] - ki.clone() * &fi[lane];
-                                    pi[lane] += kr.clone() * &fi[lane] + ki.clone() * &fr[lane];
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            fourier_block_mul::<T, L>(&fourier.fft, source, kernel, rows.len(), product);
         }
-        inverse(
-            &fourier.fft,
-            factors,
-            n,
-            &product,
-            &mut convolution,
-            &mut work,
-            zero,
-        );
+        inverse(&fourier.fft, factors, n, product, convolution, work, zero);
         for &(record, g, negative) in outputs {
-            for (b, &row) in rows.iter().enumerate() {
-                let lanes = &convolution[g * n + b * v..][..v];
-                out.push((
-                    row,
-                    record,
-                    if negative {
-                        lanes.iter().map(|x| -x.clone()).collect()
-                    } else {
-                        lanes.to_vec()
-                    },
-                ));
+            records.push(record);
+            let slice = &convolution[g * n..(g + 1) * n];
+            if negative {
+                out_data.extend(slice.iter().map(|x| -x.clone()));
+            } else {
+                out_data.extend_from_slice(slice);
             }
         }
     }
-    out
+    TaskOutput {
+        records,
+        data: out_data,
+    }
 }
 
 /// `U0` of every seed key ([`super::seeds::seeds`]) with the certified pairs
@@ -887,39 +1090,19 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
     fourier: &SeedFourier,
     data: &LaneData<T, L>,
 ) -> Seeds<T> {
+    if plan.dressed {
+        return contract(plan, &fourier.direct, None, data);
+    }
     let zero = &data.zero;
-    let factors = Factors::new(&fourier.fft, zero);
-    let group = fourier.fft.order();
-    // Per job and pair the transformed kernel: (re, im) per coefficient.
-    let kernels: Vec<Vec<Vec<T>>> = fourier
-        .jobs
-        .iter()
-        .map(|job| {
-            job.pairs
-                .iter()
-                .map(|pair| {
-                    let mut work = Workspace::new(group, 2, zero);
-                    let values: Vec<T> = pair
-                        .kernel
-                        .iter()
-                        .flat_map(|[re, im]| [data.cast(re), data.cast(im)])
-                        .collect();
-                    let mut out = vec![zero.clone(); 2 * group];
-                    forward(
-                        &fourier.fft,
-                        &factors,
-                        2,
-                        &values,
-                        &mut out,
-                        &mut work,
-                        zero,
-                    );
-                    out
-                })
-                .collect()
-        })
-        .collect();
-    // Per job its Born rows some column of its weight column keeps, in
+    let v = lane_vector_len(L);
+    let columns = plan.columns;
+    let born_live = live_born_rows::<T, L>(plan, data);
+    let mut classes = contract_direct_classes::<T, L>(plan, &fourier.direct, &born_live, data);
+    // The Young factors and the transformed pair kernels: prepared once per
+    // carrier and precision and kept by the record.
+    let prepared = fourier.prepared(zero);
+    let (factors, kernels) = (&prepared.factors, &prepared.kernels);
+    // Per job its live Born rows some column of its weight column keeps, in
     // blocks of `ROWS_PER_TASK`.
     let tasks: Vec<(usize, Vec<usize>)> = fourier
         .jobs
@@ -928,10 +1111,12 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
         .flat_map(|(k, job)| {
             let rows: Vec<usize> = (0..plan.rows)
                 .filter(|&h| {
-                    plan.column_weights
-                        .iter()
-                        .enumerate()
-                        .any(|(o, &w)| w == job.column && plan.column_rows.keeps(h, o))
+                    born_live[h]
+                        && plan
+                            .column_weights
+                            .iter()
+                            .enumerate()
+                            .any(|(o, &w)| w == job.column && plan.column_rows.keeps(h, o))
                 })
                 .collect();
             rows.chunks(ROWS_PER_TASK)
@@ -939,28 +1124,63 @@ pub fn seeds_fourier<T: Carrier + Real, const L: usize>(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let outputs: Vec<RowOutputs<T>> = tasks
-        .par_iter()
-        .map(|(k, rows)| {
-            job_rows(
-                plan,
-                fourier,
-                &factors,
-                &fourier.jobs[*k],
-                &kernels[*k],
-                data,
-                rows,
-            )
-        })
+    // Process tasks in thread-sized batches so peak memory holds `classes`
+    // plus at most one task buffer per worker thread instead of duplicating
+    // every class across all rows simultaneously. The batch's task scratches
+    // (one per task slot, each sized afresh by its task) are kept across the
+    // batches; one worker runs its batches in order without tasks.
+    let batch_size = rayon::current_num_threads().max(1);
+    let mut scratches: Vec<TaskScratch<T>> = (0..batch_size.min(tasks.len()))
+        .map(|_| TaskScratch::new())
         .collect();
-    // Per record: (Born row, weight column, lanes).
-    let mut extra: Vec<Vec<(usize, usize, &[T])>> = vec![Vec::new(); fourier.direct.len()];
-    for ((k, _rows), outputs) in tasks.iter().zip(&outputs) {
-        for (row, record, lanes) in outputs {
-            extra[*record].push((*row, fourier.jobs[*k].column, lanes));
+    let run = |(k, rows): &(usize, Vec<usize>), scratch: &mut TaskScratch<T>| {
+        job_rows(
+            plan,
+            fourier,
+            factors,
+            &fourier.jobs[*k],
+            &kernels[*k],
+            data,
+            rows,
+            scratch,
+        )
+    };
+    for task_batch in tasks.chunks(batch_size) {
+        let outputs: Vec<TaskOutput<T>> = if batch_size == 1 {
+            task_batch
+                .iter()
+                .map(|task| run(task, &mut scratches[0]))
+                .collect()
+        } else {
+            task_batch
+                .par_iter()
+                .zip(scratches.par_iter_mut())
+                .map(|(task, scratch)| run(task, scratch))
+                .collect()
+        };
+        for ((k, rows), output) in task_batch.iter().zip(outputs) {
+            let w = fourier.jobs[*k].column;
+            let row_count = rows.len();
+            let stride = row_count * v;
+            for (idx, &record) in output.records.iter().enumerate() {
+                let record_data = &output.data[idx * stride..(idx + 1) * stride];
+                let out = &mut classes[record];
+                for (b, &h) in rows.iter().enumerate() {
+                    let lanes = &record_data[b * v..(b + 1) * v];
+                    for (o, &column) in plan.column_weights.iter().enumerate() {
+                        if column != w || !plan.column_rows.keeps(h, o) {
+                            continue;
+                        }
+                        let target = &mut out[(h * columns + o) * v..][..v];
+                        for (t, x) in target.iter_mut().zip(lanes) {
+                            *t += x;
+                        }
+                    }
+                }
+            }
         }
     }
-    contract(plan, &fourier.direct, Some(extra.as_slice()), data)
+    from_classes::<T, L>(plan, classes, data)
 }
 
 #[cfg(test)]
@@ -1098,6 +1318,74 @@ mod tests {
         let short = br#"{"schema":1,"degree":3,"jobs":[{"column":0,"born":[[0,1,2]],
             "loop":[[[0,1],[0,-1],[1,1],[1,-1],[2,1],[2,-1]]],"pairs":[[0,0]]}]}"#;
         assert!(SeedFourier::load(short, &plan).is_err());
+    }
+
+    /// The seeds of the synthetic plan through `fourier` in the carrier of
+    /// `zero`, materialised.
+    fn fourier_seeds<T: Carrier + Real>(
+        plan: &LoopProgramV4,
+        fourier: &SeedFourier,
+        zero: &T,
+    ) -> Vec<Vec<T>> {
+        let batch = batch(zero);
+        let data = LaneData::<T, 2>::new(plan, &batch, &[0, 1], zero).unwrap();
+        let mut seeds = seeds_fourier(plan, fourier, &data);
+        seeds.materialise::<2>(zero);
+        seeds.values().to_vec()
+    }
+
+    /// A record prepares each carrier (type and precision)
+    /// once and reuses it on later calls, bitwise the seeds a fresh record
+    /// forms; precisions never share a preparation (each call's values keep
+    /// its precision); at most `PREPARED_CARRIERS` are kept, the least
+    /// recently used dropped and rebuilt when used again.
+    #[test]
+    fn prepared_carriers_are_reused_and_isolated() {
+        use symbolica::domains::float::{Float, Numeric};
+        let (plan, record) = synthetic(false);
+        let plan = LoopProgramV4::load(&plan).unwrap();
+        let fourier = SeedFourier::load(&record, &plan).unwrap();
+        let fresh = || SeedFourier::load(&record, &plan).unwrap();
+        let bits = |values: &[Vec<f64>]| -> Vec<Vec<u64>> {
+            values
+                .iter()
+                .map(|v| v.iter().map(|x| x.to_bits()).collect())
+                .collect()
+        };
+        assert_eq!(fourier.preparations(), 0);
+        let first = fourier_seeds(&plan, &fourier, &0.0);
+        assert_eq!(fourier.preparations(), 1);
+        let again = fourier_seeds(&plan, &fourier, &0.0);
+        assert_eq!(fourier.preparations(), 1);
+        assert_eq!(bits(&first), bits(&again));
+        assert_eq!(bits(&first), bits(&fourier_seeds(&plan, &fresh(), &0.0)));
+        let dd = fourier_seeds(&plan, &fourier, &DoubleFloat::from(0.0));
+        assert_eq!(fourier.preparations(), 2);
+        assert_eq!(dd, fourier_seeds(&plan, &fresh(), &DoubleFloat::from(0.0)));
+        let low = fourier_seeds(&plan, &fourier, &Float::new(128));
+        let high = fourier_seeds(&plan, &fourier, &Float::new(256));
+        assert_eq!(fourier.preparations(), 4);
+        let precisions = |values: &[Vec<Float>]| -> std::collections::BTreeSet<u32> {
+            values.iter().flatten().map(|x| x.get_precision()).collect()
+        };
+        assert_eq!(high, fourier_seeds(&plan, &fresh(), &Float::new(256)));
+        let (low, high) = (precisions(&low), precisions(&high));
+        assert!(
+            low.last() <= Some(&128) && high.first() > Some(&128),
+            "{low:?} {high:?}"
+        );
+        // binary64 is still kept (four carriers); a fifth drops the least
+        // recently used (double-double), which is rebuilt on its next use.
+        assert_eq!(bits(&fourier_seeds(&plan, &fourier, &0.0)), bits(&first));
+        assert_eq!(fourier.preparations(), 4);
+        fourier_seeds(&plan, &fourier, &Float::new(512));
+        assert_eq!(fourier.preparations(), 5);
+        assert_eq!(
+            fourier.prepared.entries.lock().unwrap().len(),
+            PREPARED_CARRIERS
+        );
+        assert_eq!(fourier_seeds(&plan, &fourier, &DoubleFloat::from(0.0)), dd);
+        assert_eq!(fourier.preparations(), 6);
     }
 
     #[test]

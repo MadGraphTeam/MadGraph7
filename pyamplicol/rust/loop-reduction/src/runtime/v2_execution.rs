@@ -352,6 +352,16 @@ impl V2Backends {
 }
 
 impl<T: TypedBatch> V2Backend<T> for V2Backends {
+    /// TIRust reads one kinematic row per family point (its rows, module
+    /// docs of `v2_tir`); NinjaRS the per-lane layout.
+    fn shared_kinematics(&self) -> bool {
+        match self {
+            Self::NinjaRs(_) => false,
+            #[cfg(feature = "tir")]
+            Self::TiRust(_) => true,
+        }
+    }
+
     fn begin(&mut self) {
         match self {
             Self::NinjaRs(backend) => V2Backend::<T>::begin(backend),
@@ -558,6 +568,8 @@ where
             scales: g.scales.iter().map(real).collect(),
             s_matrix: g.s_matrix.iter().map(real).collect(),
             coefficients: g.coefficients.iter().map(complex).collect(),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         })
         .collect();
     if part.first {
@@ -978,16 +990,23 @@ impl V2ReductionBackend {
         poles: Poles,
         check: Option<ReductionCheck>,
     ) -> RusticolResult<Reduced<T>> {
-        // The executor's lanes as they are (no copy into batches).
+        // The executor's lanes as they are (no copy into batches), their
+        // kinematics in the per-lane layout NinjaRS reads (expanded only
+        // for a group handed in the shared layout).
+        let kinematics: Vec<_> = groups
+            .iter()
+            .map(FamilyLanes::per_lane_kinematics)
+            .collect();
         let views: Vec<LaneViews<'_, T>> = groups
             .iter()
-            .map(|g| LaneViews {
+            .zip(&kinematics)
+            .map(|(g, (shifts, masses, scales, s_matrix))| LaneViews {
                 propagators: g.propagators,
                 rows: g.keys.len(),
-                shifts: &g.shifts,
-                masses_squared: &g.masses,
-                scales_squared: &g.scales,
-                s_matrix: &g.s_matrix,
+                shifts,
+                masses_squared: masses,
+                scales_squared: scales,
+                s_matrix,
                 coefficients: &g.coefficients,
             })
             .collect();

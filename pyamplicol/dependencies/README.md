@@ -6,7 +6,7 @@ The native code links these Git sources at exact revisions, recorded in the
 | Source | Revision | Crates |
 | --- | --- | --- |
 | `symbolica-dev/symbolica`, `community` branch | `d0424f9e` | Symbolica 3.0.2, Numerica 3.1.0, Graphica 3.0.1 |
-| `alphal00p/ninjars` | `41e21234` | NinjaRS |
+| `alphal00p/ninjars` | `d58aa96f` | NinjaRS |
 | `alphal00p/oneloopmaster` | `a4b16f70` | the master integrals |
 | `huashengshao/TIRust` | `c9c4d126` | `iregi-rust`, `iregi-masters` |
 | `ValentinHirschi/gammaloop` | `ea3faaae` | FeynKit and Spenso |

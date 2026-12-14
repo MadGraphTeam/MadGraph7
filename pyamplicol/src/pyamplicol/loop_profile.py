@@ -782,16 +782,23 @@ class LoopProfileReport:
     # precisions`` with --runtime): {"precision": record, "runtime": rows};
     # left out of the JSON when empty (``cli_json``).
     runtime_measured: tuple[Mapping[str, Any], ...] = ()
+    # The helicity selection both tables profile (``HelicitySelection.
+    # record``: ``--single-helicity`` or ``--helicity``); None: the
+    # helicity sum, left out of the JSON.
+    helicity_selection: Mapping[str, object] | None = None
 
     def cli_json(self) -> dict[str, object]:
         """The JSON form (``cli.main``): every field, ``runtime_measured``
-        only when a precision other than binary64 was timed."""
+        only when a precision other than binary64 was timed,
+        ``helicity_selection`` only when a selection was profiled."""
 
         from dataclasses import fields
 
         out = {item.name: getattr(self, item.name) for item in fields(self)}
         if not self.runtime_measured:
             out.pop("runtime_measured")
+        if self.helicity_selection is None:
+            out.pop("helicity_selection")
         return out
 
     def json_notice(self) -> str | None:
@@ -833,6 +840,240 @@ class LoopProfileReport:
             size += 20 * (len(row.true_digits) + len(row.estimated_digits))
         records = sum(t.rows for t in tables if t is not None)
         return size, records
+
+
+# The probe of ``--single-helicity``: flat points from the run's seed, and the
+# least share of the picked helicity (below it the process has no helicity
+# worth profiling alone at the probe points: refused).
+HELICITY_PROBE_POINTS = 2
+HELICITY_MINIMUM_SHARE = 1e-6
+
+
+@dataclass(frozen=True, slots=True)
+class HelicitySelection:
+    """The helicity configurations a loop profile times and measures:
+    ``mode`` "single-helicity" (picked by ``pick_helicity`` from its probe)
+    or "explicit" (``--helicity``); their ``ids`` and ``values``; for a
+    pick its ``share`` (mean normalised weight at the probe points), the
+    ``criterion``, the ``probe`` (points, seed) and the structurally
+    vanishing configurations skipped (``vanishing_rows``)."""
+
+    mode: str
+    ids: tuple[str, ...]
+    values: tuple[tuple[int, ...], ...]
+    share: float | None = None
+    criterion: str | None = None
+    probe: Mapping[str, object] | None = None
+    vanishing_rows: tuple[str, ...] = ()
+
+    def record(self) -> dict[str, object]:
+        return {
+            "mode": self.mode,
+            "ids": list(self.ids),
+            "values": [list(v) for v in self.values],
+            "share": self.share,
+            "criterion": self.criterion,
+            "probe": None if self.probe is None else dict(self.probe),
+            "vanishing_rows": list(self.vanishing_rows),
+        }
+
+    def text(self) -> str:
+        """The header's description of the selection."""
+
+        named = ", ".join(
+            f"{h} ({','.join(f'{v:+d}' for v in values)})"
+            for h, values in zip(self.ids, self.values, strict=True)
+        )
+        if self.mode != "single-helicity":
+            return f"{named}, selected (--helicity)"
+        share = "" if self.share is None else f", {100.0 * self.share:.3g}%"
+        probe = self.probe or {}
+        return (
+            f"{named}{share} of the {self.criterion or 'weight'} at "
+            f"{probe.get('points', HELICITY_PROBE_POINTS)} probe points (seed "
+            f"{probe.get('seed')}; --single-helicity)"
+        )
+
+
+def pick_helicity(
+    weights: Sequence[Sequence[float]], vanishing: Container[int] = ()
+) -> tuple[int, float]:
+    """The helicity ``--single-helicity`` profiles from the per-point
+    weights (``weights[point][helicity]``, each >= 0): each point's weights
+    normalised by their sum (a point summing to 0 is left out), the mean
+    over the points per helicity, the ``vanishing`` (structurally zero)
+    helicities skipped; the highest mean, ties to the lowest index. Its
+    index and share; ``EvaluationError`` when no helicity reaches
+    ``HELICITY_MINIMUM_SHARE``."""
+
+    from pyamplicol.api.errors import EvaluationError
+
+    rows = [list(map(float, row)) for row in weights]
+    count = max((len(row) for row in rows), default=0)
+    shares = [0.0] * count
+    used = 0
+    for row in rows:
+        total = sum(abs(w) for w in row if math.isfinite(w))
+        if not total > 0.0:
+            continue
+        used += 1
+        for k, w in enumerate(row):
+            if math.isfinite(w):
+                shares[k] += abs(w) / total
+    if used:
+        shares = [share / used for share in shares]
+    best, share = None, -1.0
+    for k, value in enumerate(shares):
+        if k in vanishing:
+            continue
+        if value > share:
+            best, share = k, value
+    if best is None or share < HELICITY_MINIMUM_SHARE:
+        raise EvaluationError(
+            "--single-helicity found no helicity configuration with a share of "
+            f"at least {HELICITY_MINIMUM_SHARE:g} at the probe points; select "
+            "one with --helicity"
+        )
+    return best, share
+
+
+def _helicity_weights(result: Any, induced: bool) -> list[list[float]]:
+    """Per probe point the weight of each helicity from an
+    ``evaluate_resolved`` result: |Born_h| summed over the orders and the
+    colour components (Born-interfered), or |V_h|, the finite part summed
+    over the sectors and the components (loop-induced); 0 where missing."""
+
+    out: list[list[float]] = []
+    count = len(result.helicity_ids)
+    for point in range(len(result.finite)):
+        row = [0.0] * count
+        if induced:
+            sectors = result.finite[point]
+            if sectors is not None:
+                for h in range(count):
+                    total = 0.0
+                    for sector in sectors:
+                        for value in sector[h]:
+                            if value is not None:
+                                total += float(value)
+                    row[h] = abs(total)
+        else:
+            orders = result.born_values[point]
+            if orders is not None:
+                for order in orders:
+                    for h in range(count):
+                        row[h] += sum(
+                            abs(float(value)) for value in order[h] if value is not None
+                        )
+        out.append(row)
+    return out
+
+
+def single_helicity(runtime: Any, path: Path, config: RunConfig) -> HelicitySelection:
+    """``--single-helicity``'s pick (``pick_helicity``): ``HELICITY_PROBE_
+    POINTS`` flat points from ``evaluation.phase_space`` (its seed, energy
+    and cuts), evaluated resolved per helicity (finite part only, the
+    unchecked reduction), weighted by the share of the Born (loop-induced:
+    of the virtual); the structurally vanishing helicities skipped."""
+
+    from pyamplicol.benchmarking import _initial_invariant
+    from pyamplicol.cli.flat_points import draw_flat_points, runtime_binding
+
+    physics = runtime.physics
+    space = config.evaluation.phase_space
+    points = draw_flat_points(
+        path,
+        process=physics.process_id,
+        points=HELICITY_PROBE_POINTS,
+        seed=space.seed,
+        sqrt_s=space.sqrt_s,
+        cuts=space.cuts,
+        binding=runtime_binding(runtime),
+    ).as_inputs(exact=False)
+    initial = sum(1 for leg in physics.external_particles if leg.state == "incoming")
+    scales = (
+        config.evaluation.mu_r2
+        if config.evaluation.mu_r2 is not None
+        else [_initial_invariant(point, initial) for point in points]
+    )
+    induced = runtime.contribution_kind == "loop-induced"
+    result = runtime.evaluate_resolved(
+        points,
+        mu_r2=scales,
+        poles="none",
+        reduction_unchecked=True,
+        on_failure="return",
+    )
+    by_id = {h.id: h for h in physics.helicities}
+    order = [by_id[i] for i in result.helicity_ids]
+    vanishing = {k for k, h in enumerate(order) if h.structural_zero}
+    index, share = pick_helicity(_helicity_weights(result, induced), vanishing)
+    chosen = order[index]
+    return HelicitySelection(
+        "single-helicity",
+        (chosen.id,),
+        (tuple(int(v) for v in chosen.values),),
+        share=share,
+        criterion="virtual (|V_h|/sum|V|)" if induced else "Born (|B_h|/sum|B|)",
+        probe={
+            "points": HELICITY_PROBE_POINTS,
+            "seed": space.seed,
+            "poles": "none",
+            "unchecked": True,
+        },
+        vanishing_rows=tuple(order[k].id for k in sorted(vanishing)),
+    )
+
+
+def explicit_helicities(runtime: Any, texts: Sequence[str]) -> HelicitySelection:
+    """``--helicity``'s selection: each text a position, values or an ID
+    (``api.services.parse_helicity_argument``), resolved on the runtime's
+    helicity configurations (``h<k>`` or ``h:<values>``); unknown ones are
+    a ``ConfigurationError``."""
+
+    from pyamplicol.api.errors import ConfigurationError
+    from pyamplicol.api.services import _helicity_ids, parse_helicity_argument
+
+    physics = runtime.physics
+    helicities = physics.helicities
+    by_name: dict[str, Any] = {}
+    for item in helicities:
+        by_name[item.id] = item
+        by_name["h:" + ",".join(f"{int(v):+d}" for v in item.values)] = item
+    try:
+        named = _helicity_ids(
+            [parse_helicity_argument(text) for text in texts], lambda: physics
+        )
+    except (TypeError, ValueError) as error:
+        raise ConfigurationError(f"--helicity: {error}") from error
+    chosen = []
+    for name in named or ():
+        item = by_name.get(name.strip())
+        if item is None:
+            raise ConfigurationError(
+                f"--helicity {name!r} is not a helicity configuration of "
+                f"{physics.process_id} (h0 to h{len(helicities) - 1}, a "
+                "position or the values)"
+            )
+        chosen.append(item)
+    if len({item.id for item in chosen}) != len(chosen):
+        raise ConfigurationError("--helicity selectors must be unique")
+    return HelicitySelection(
+        "explicit",
+        tuple(item.id for item in chosen),
+        tuple(tuple(int(v) for v in item.values) for item in chosen),
+    )
+
+
+def _selection_signature(bench: Any, config: RunConfig) -> tuple[object, ...]:
+    """The helicity selection of a profile's settings and history (its
+    priors differ from the helicity sum's): ``--single-helicity`` with the
+    probe's seed, the ``--helicity`` texts, or nothing."""
+
+    if getattr(bench, "single_helicity", False):
+        return ("single-helicity", config.evaluation.phase_space.seed)
+    ids = tuple(getattr(bench, "helicity_ids", ()) or ())
+    return ("helicities", *ids) if ids else ()
 
 
 def _backends(requested: object, contribution: str) -> tuple[str, ...]:
@@ -885,6 +1126,7 @@ def _runtime_setup(
     truth: GroundTruth | None = None,
     lane_rescue: bool = True,
     cuts: PhaseSpaceCuts | None = None,
+    helicities: Sequence[str] | None = None,
 ) -> str:
     """The runtime setup line; ``checked``: the checked mode
     (``benchmark.checked``), else the optimistic pass; ``lane_rescue``: the
@@ -893,7 +1135,9 @@ def _runtime_setup(
     points (None: the caller's points), drawn within ``cuts``;
     ``threads``: the native threads each backend's timed calls report (one:
     one core, ``one_core``; another count is named); ``rows``: the backends'
-    runtimes (their calls, points per call, warm-ups and reference points)."""
+    runtimes (their calls, points per call, warm-ups and reference points);
+    ``helicities``: the helicity selection every call evaluates (None: the
+    helicity sum)."""
 
     from pyamplicol.loops.v2.reduction import NAMES
 
@@ -936,9 +1180,16 @@ def _runtime_setup(
         return "a warm entry" + (f" and {calls}" if profile.warmup else "")
 
     warmups = sorted({warming(row.profile) for row in profiled})
+    selected = (
+        ""
+        if not helicities
+        else f", helicit{'y' if len(helicities) == 1 else 'ies'} "
+        + ", ".join(helicities)
+        + " only"
+    )
     text = (
-        f"binary64, finite part, {reduction}, on {core}; {points}, a new batch "
-        f"every call; the median of each backend's timed calls"
+        f"binary64, finite part{selected}, {reduction}, on {core}; {points}, a "
+        f"new batch every call; the median of each backend's timed calls"
         + (f" ({calls} points)" if calls else "")
         + (f" after {' / '.join(warmups)}" if warmups else "")
     )
@@ -1133,7 +1384,9 @@ def profile_loop(
     from pyamplicol.reporting.progress import NullProgressSink
 
     history = (
-        _ProfileHistory(path, evaluation.process, truth)
+        _ProfileHistory(
+            path, evaluation.process, truth, _selection_signature(bench, config)
+        )
         if progress is not None and not isinstance(progress, NullProgressSink)
         else None
     )
@@ -1168,6 +1421,24 @@ def profile_loop(
     loading.end(runtime.physics.process_id)
     physics = runtime.physics
     contribution = runtime.contribution_kind
+    # The helicity selection of every timed and measured call (--helicity,
+    # or --single-helicity's pick): its IDs in benchmark.helicity_ids, which
+    # the runtime timing (``benchmarking.profile_virtual``) and the
+    # stability workers (``_stability``) pass on.
+    helicity_selection: HelicitySelection | None = None
+    try:
+        if bench.single_helicity:
+            helicity_selection = single_helicity(runtime, path, config)
+        elif bench.helicity_ids:
+            helicity_selection = explicit_helicities(runtime, bench.helicity_ids)
+    except BaseException:
+        monitor.close(False)
+        raise
+    if helicity_selection is not None:
+        bench = replace(
+            bench, helicity_ids=helicity_selection.ids, single_helicity=False
+        )
+        config = replace(config, benchmark=bench)
     backends = _backends(evaluation.reduction, contribution)
     want_stability = bench.stability
     want_runtime = bench.runtime or not want_stability
@@ -2444,6 +2715,7 @@ def profile_loop(
             truth,
             evaluation.lane_rescue,
             evaluation.phase_space.cuts,
+            None if helicity_selection is None else helicity_selection.ids,
         )
         if want_runtime
         else None,
@@ -2500,6 +2772,7 @@ def profile_loop(
         },
         monitor.elapsed(),
         tuple(runtime_measured),
+        None if helicity_selection is None else helicity_selection.record(),
     )
 
 
@@ -3224,11 +3497,15 @@ def _measure(
     steps = len(backends) * len(precisions)
     phase = monitor.phase("measure", "Measuring the cost per point", steps)
 
+    # The profile's helicity selection (``benchmark.helicity_ids``).
+    selected = selected_helicities(config.benchmark)
+
     def cost(backend: str, precision: str, after: float = 0.0) -> float:
         options: dict[str, Any] = {
             "poles": "none",
             "on_failure": "return",
             "reduction": backend,
+            **selected,
         }
         if precision == "binary64":
             options["reduction_unchecked"] = True
@@ -3477,6 +3754,11 @@ def _settings_key(bench: Any, config: RunConfig) -> str:
         bench.samples_output is not None,
         config.evaluation.reduction,
     )
+    # A helicity selection times other calls (left out without one: the
+    # helicity sum's key is unchanged).
+    selection = _selection_signature(bench, config)
+    if selection:
+        parts = (*parts, selection)
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
@@ -3487,9 +3769,16 @@ class _ProfileHistory:
     GenerationHistory``: bounded, atomic, a corrupt file ignored): the
     priors of the next profile's measurement and its whole estimate from the
     first second. Written only when the profile shows progress, as
-    ``generate``'s."""
+    ``generate``'s. A helicity ``selection`` (``_selection_signature``) has
+    its own history: its costs are not the helicity sum's."""
 
-    def __init__(self, artifact: Path, process: str | None, truth: GroundTruth):
+    def __init__(
+        self,
+        artifact: Path,
+        process: str | None,
+        truth: GroundTruth,
+        selection: tuple[object, ...] = (),
+    ):
         import hashlib
         import platform
 
@@ -3511,6 +3800,7 @@ class _ProfileHistory:
                 sorted(truth.record().items()),
                 platform.machine(),
                 os.cpu_count(),
+                *((repr(selection),) if selection else ()),
             )
         )
         self._store = GenerationHistory(signature)
@@ -3861,6 +4151,7 @@ def _stability_worker(
     defaulted: bool = False,
     measured: Mapping[str, Mapping[str, Any]] | None = None,
     streams: Sequence[str] | None = None,
+    helicities: Sequence[str] | None = None,
 ) -> None:
     """Initialise a stability worker process: one thread per pool, Ctrl-C
     left to the parent (which collects what finished and stops the
@@ -3868,7 +4159,8 @@ def _stability_worker(
     ``truth`` (default double-double; "none": no reference), and warmed up
     on ``backends`` with ``warm`` (a point and its scale, ``_warm_up``; the
     ``cold`` streams not, nor a checked reference stream until its first
-    task, ``_stability_task``)."""
+    task, ``_stability_task``); every evaluation of the helicity selection
+    ``helicities`` (None: the helicity sum, ``_stability_records``)."""
 
     import signal
 
@@ -3885,8 +4177,18 @@ def _stability_worker(
         cold=tuple(cold),
         measured=dict(measured or {}),
         streams=None if streams is None else tuple(streams),
+        helicities=None if not helicities else tuple(helicities),
     )
     _warm_up(backends, cold)
+
+
+def selected_helicities(bench: Any) -> dict[str, Any]:
+    """The ``Runtime.evaluate`` options of a profile's helicity selection
+    (``benchmark.helicity_ids``: resolved IDs, ``profile_loop``); none for
+    the helicity sum."""
+
+    ids = tuple(getattr(bench, "helicity_ids", ()) or ())
+    return {"helicities": list(ids)} if ids else {}
 
 
 def one_core() -> None:
@@ -4009,7 +4311,11 @@ def _stability_records(
     saying so."""
 
     state = _WORKER
-    common = {"mu_r2": scales, "poles": "none", "reduction": backend}
+    common: dict[str, Any] = {"mu_r2": scales, "poles": "none", "reduction": backend}
+    # The profile's helicity selection (``_stability_worker``): binary64, the
+    # reference and the checked reference alike.
+    if state.get("helicities"):
+        common["helicities"] = list(state["helicities"])
     # A measured precision other than binary64 (``MeasuredPrecision``): its
     # stream evaluates as binary64's, in its arithmetic, its total exact.
     measured = precision.startswith(_MEASURED)
@@ -4688,6 +4994,8 @@ def _stability(
     bench = config.benchmark
     evaluation = config.evaluation
     space = evaluation.phase_space
+    # The profile's helicity selection (``profile_loop``), every worker's.
+    helicities = tuple(bench.helicity_ids) or None
     configured = evaluation.stability_checks.to_checks()
     # The default set follows the serving backend (``reduction.default_checks``:
     # TIRust's points add the rescaled reduction-direction check); a floor
@@ -5302,6 +5610,7 @@ def _stability(
                 cold=cold,
                 measured={m.stream: m.options for m in extras},
                 streams=precisions,
+                helicities=helicities,
             )
             try:
                 _warm_up(backends, cold)
@@ -5339,6 +5648,7 @@ def _stability(
                     defaulted,
                     {m.stream: m.options for m in extras},
                     precisions,
+                    helicities,
                 ),
                 next_tasks,
                 harvest,
@@ -5561,7 +5871,10 @@ def _stability(
         "generator": (
             "flat (RAMBO on diet), beams along +-z in the centre-of-mass frame"
         ),
-        "measured": "finite part of the total (sum over the squared-order sectors)",
+        "measured": "finite part of the total (sum over the squared-order sectors)"
+        + ("" if helicities is None else f" of helicity {', '.join(helicities)}"),
+        # The helicity selection evaluated (absent: the helicity sum).
+        **({} if helicities is None else {"helicities": list(helicities)}),
         "reference": (
             f"{_truth_prose(truth)} re-run of the same point on the same backend"
             + (
@@ -6020,6 +6333,7 @@ def _write_samples(
         "seed": setup.get("seed"),
         "sqrt_s": setup.get("sqrt_s"),
         "cuts": setup.get("cuts"),
+        **({"helicities": setup["helicities"]} if setup.get("helicities") else {}),
         "inputs": held(setup.get("samples")),
         "backends": {
             row.backend: held(row.samples) for row in rows if row.samples is not None
