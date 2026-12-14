@@ -109,6 +109,13 @@ class TestFirstContributions(unittest.TestCase):
                            ('Timea Vitos timea.vitos@thep.lu.se', '2021-11-19'))
         self.assertEqual(found, {'timeavitos': '2021-11-19'})
 
+    def test_mg_user_is_marco_zaro(self):
+        found = self.first(('mg_user', '2009-01-01'),
+                           ('Marco Zaro', '2011-04-15'),
+                           ('Olivier Mattelaer', '2009-09-28'))
+        self.assertEqual(found, {'marcozaro': '2009-01-01',
+                                 'oliviermattelaer': '2009-09-28'})
+
     def test_sanitize_keeps_letters_nfkd_cannot_split(self):
         sanitize = self.release.sanitize_author
         self.assertEqual(sanitize('Jørgen Teig'), 'jorgenteig')

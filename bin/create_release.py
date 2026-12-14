@@ -100,7 +100,7 @@ ALIAS = {'herquet': 'michelherquet',
          'frederix': 'rikkertfrederix',
          'riruiz': 'richardruiz',
          'richardphysics': 'richardruiz',
-         'mguser': 'oliviermattelaer',
+         'mguser': 'marcozaro',             # marco.zaro@gmail.com
          'githubbot': 'oliviermattelaer',
          'shjeon': 'sihyunjeon',
          'paolotorriell': 'paolotorrielli',
