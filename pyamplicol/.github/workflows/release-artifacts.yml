@@ -164,7 +164,22 @@ jobs:
           set -euo pipefail
           command -v make
           cxx="$(command -v c++)"
-          fc="$(command -v gfortran || true)"
+          fc=""
+          for candidate in gfortran gfortran-16 gfortran-15 gfortran-14 gfortran-13; do
+            if found="$(command -v "$candidate" 2>/dev/null)"; then
+              fc="$found"
+              break
+            fi
+          done
+          if [[ -z "$fc" ]]; then
+            brew_prefix="$(brew --prefix 2>/dev/null || true)"
+            for candidate in "$brew_prefix/bin/gfortran" "$brew_prefix"/bin/gfortran-*; do
+              if [[ -x "$candidate" ]]; then
+                fc="$candidate"
+                break
+              fi
+            done
+          fi
           if [[ -z "$fc" ]]; then
             brew install gcc
             prefix="$(brew --prefix gcc)"
