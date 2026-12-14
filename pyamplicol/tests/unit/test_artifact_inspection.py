@@ -316,7 +316,7 @@ def test_on_the_fly_physics_roles_follow_the_process_initial_count(tmp_path) -> 
             physical_color_flow_count=1,
         )
         return _physics_inspection(
-            SimpleNamespace(root=tmp_path), process, execution
+            SimpleNamespace(root=tmp_path, payloads=()), process, execution
         )
 
     decay = inspect("z > u u~ g", (23, 2, -2, 21), ("initial", *["final"] * 3))
