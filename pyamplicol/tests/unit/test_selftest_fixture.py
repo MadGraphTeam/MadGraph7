@@ -434,6 +434,7 @@ def _umami_provider_artifact(
 def test_umami_identity_refresh_rebinds_every_provider(
     tmp_path: Path, provider_ids: dict[str, str | None], suffix: str
 ) -> None:
+    from pyamplicol.artifacts.umami import _document_payload
     from pyamplicol.artifacts.umami_c import provider_header
 
     module = _module()
@@ -454,6 +455,8 @@ def test_umami_identity_refresh_rebinds_every_provider(
         data = (tmp_path / relative).read_bytes()
         document = json.loads(gzip.decompress(data) if suffix else data)
         assert document["provider"]["artifact_id"] == "c" * 64
+        if suffix and provider_ids[identifier] != "c" * 64:  # rebound: exporter bytes
+            assert data == _document_payload("x", document, True).content
         header = (tmp_path / f"API/umami/provider_{identifier}.h").read_text(
             encoding="utf-8"
         )

@@ -15,6 +15,7 @@ import pytest
 
 from pyamplicol.artifacts.umami import (
     FLAVOR_BLIND_ASSUMPTION,
+    UMAMI_GZIP_HEADER,
     UmamiProcessInput,
     _channel_pattern,
     _identical_orbit,
@@ -1322,8 +1323,9 @@ def test_provider_documents_are_deterministic_gzip_members():
         member = first[f"API/umami/{entry['metadata']}"]
         assert member.media_type == "application/gzip"
         assert member.content == second[member.path].content
-        # gzip header: no name or other optional fields, mtime 0
-        assert member.content[3] == 0 and member.content[4:8] == bytes(4)
+        # fixed header (no name, mtime 0, OS 255) whatever zlib writes
+        assert member.content[:10] == UMAMI_GZIP_HEADER
+        assert UMAMI_GZIP_HEADER[3] == 0 and UMAMI_GZIP_HEADER[4:8] == bytes(4)
         assert document(member.content)["provider"]["id"] == entry["id"]
 
 

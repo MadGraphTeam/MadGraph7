@@ -1812,9 +1812,11 @@ def _build_provider(provider_id, sources, masses, model, particles, parameters, 
 
 
 UMAMI_PROVIDER_INDEX_KIND = "pyamplicol-umami-provider-index"
-# provider documents are gzip members (deterministic: mtime 0, no file name);
+# provider documents are gzip members, deterministic for a given zlib (fixed header);
 # level 6: 20x smaller at pp > 6j in 0.3 s, level 9 is 4x slower for 8% less
 UMAMI_METADATA_GZIP_LEVEL = 6
+# mtime 0, no name, OS 255 as Python >= 3.13 writes it (zlib writes its own OS byte)
+UMAMI_GZIP_HEADER = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
 
 
 def _json_payload(path: str, value: Any) -> ApiBundlePayload:
@@ -1833,9 +1835,10 @@ def _document_payload(path: str, value: Any, compress: bool) -> ApiBundlePayload
     payload = _json_payload(path, value)
     if not compress:
         return payload
+    member = gzip.compress(payload.content, UMAMI_METADATA_GZIP_LEVEL, mtime=0)
     return ApiBundlePayload(
         path + ".gz",
-        gzip.compress(payload.content, UMAMI_METADATA_GZIP_LEVEL, mtime=0),
+        UMAMI_GZIP_HEADER + member[len(UMAMI_GZIP_HEADER) :],
         "sdk-metadata",
         "application/gzip",
     )

@@ -151,17 +151,14 @@ def _normalize_compiled_model_version(
     payload["size_bytes"] = path.stat().st_size
 
 
-# The generated UMAMI providers (pyamplicol.artifacts.umami): one metadata.json
-# (gzip-compressed as metadata.json.gz unless exported raw) per provider
-# (API/umami/ for one provider, API/umami/providers/<id>/ for several, next to
-# an index), and provider_<id>.h rendered from the same record, whose
-# UMAMI_ARTIFACT_ID line the provider's loader compares with the loaded
-# artifact's identity.
+# UMAMI providers (pyamplicol.artifacts.umami): metadata.json(.gz) per provider plus
+# provider_<id>.h, whose UMAMI_ARTIFACT_ID the loader compares with the artifact.
 _UMAMI_PROVIDER_METADATA = re.compile(
     r"API/umami/(?:providers/[A-Za-z0-9_]+/)?metadata\.json(?:\.gz)?"
 )
-# umami.UMAMI_METADATA_GZIP_LEVEL
+# umami.UMAMI_METADATA_GZIP_LEVEL and umami.UMAMI_GZIP_HEADER
 _UMAMI_METADATA_GZIP_LEVEL = 6
+_UMAMI_GZIP_HEADER = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
 _UMAMI_PROVIDER_INDEX_KIND = "pyamplicol-umami-provider-index"
 _UMAMI_PROVIDER_ID = re.compile(r"[A-Za-z0-9_]+")
 _ARTIFACT_ID = re.compile(r"[0-9a-f]{64}")
@@ -246,9 +243,10 @@ def umami_identity_updates(
             text = json.dumps(
                 document, separators=(",", ":"), sort_keys=True, allow_nan=False
             )
-            updates[relative] = gzip.compress(
+            member = gzip.compress(
                 (text + "\n").encode(), _UMAMI_METADATA_GZIP_LEVEL, mtime=0
             )
+            updates[relative] = _UMAMI_GZIP_HEADER + member[len(_UMAMI_GZIP_HEADER) :]
         else:
             updates[relative] = (
                 json.dumps(document, indent=2, sort_keys=True, allow_nan=False) + "\n"
