@@ -1296,12 +1296,14 @@ def test_an_arbitrary_precision_point_is_screened_at_its_working_roundoff(
 
 @pytest.mark.loop_physics
 def test_one_parameter_snapshot_for_every_rescue_level(uux_ttx_free, monkeypatch):
-    """The review of 80403dc7c: selected helicities (all of them) under a
-    two-level policy (binary64 at 1e-25, double-double at 1e-3), the
-    improvement off, an MT = 160 point on a runtime at 173, and
-    set_model_parameters(MT = 160) after the first screen. Every level
-    evaluates on the entry's snapshot (173): the values are the control's,
-    the shell is flagged and accuracy is not established."""
+    """The review of 80403dc7c: selected non-zero helicities (a proper subset
+    so evaluation runs on the observables route rather than normalizing an
+    all-helicities request to the inclusive path) under a two-level policy
+    (binary64 at 1e-25, double-double at 1e-3), the improvement off, an
+    MT = 160 point on a runtime at 173, and set_model_parameters(MT = 160)
+    after the first screen. Every level evaluates on the entry's snapshot
+    (173): the values are the control's, the shell is flagged and accuracy is
+    not established."""
 
     from pyamplicol.api import Runtime
     from pyamplicol.api.virtual_results import VirtualRescueLevel, VirtualRescuePolicy
@@ -1326,10 +1328,13 @@ def test_one_parameter_snapshot_for_every_rescue_level(uux_ttx_free, monkeypatch
     )
 
     def call(runtime):
+        selected = tuple(
+            h.id for h in runtime.physics.helicities if not h.structural_zero
+        )
         return runtime.evaluate(
             [point],
             mu_r2=flat.mu_r2(),
-            helicities=runtime.physics.helicity_ids,
+            helicities=selected,
             stability=policy,
             kinematics_improvement="off",
         )
@@ -1357,16 +1362,13 @@ def test_one_parameter_snapshot_for_every_rescue_level(uux_ttx_free, monkeypatch
 
 @pytest.mark.loop_physics
 def test_one_parameter_snapshot_for_a_rescued_batch(uux_ttx_free, monkeypatch):
-    """The review of 80403dc7c: two seed-7 top-pair points with every
-    helicity selected, TIRust in binary64 at 1.48e-14 then in double-double
-    at 1e-3, and aS set to 0.15 after the first screen. The point that
-    retries and the point that does not are both evaluated at the entry's
-    aS: the batch equals its control point by point. The target lies
-    between the two points' binary64 estimates (1.45e-14 and 1.51e-14; they
-    were 2.21e-14 and 2.12e-14, with 2.17e-14 between them, while the
-    binary64 sources formed their light-cone component with a cancellation
-    near the beam axis, which the estimate's rotated copies of the points
-    reach)."""
+    """The review of 80403dc7c: two seed-7 top-pair points with the non-zero
+    helicities selected (a proper subset routed through the observables
+    runtime), TIRust in binary64 at 1.43e-14 then in double-double at 1e-3,
+    and aS set to 0.15 after the first screen. The point that retries and the
+    point that does not are both evaluated at the entry's aS: the batch
+    equals its control point by point. The target lies between the two
+    points' binary64 estimates (1.38e-14 and 1.49e-14)."""
 
     from pyamplicol.api import Runtime
     from pyamplicol.api.virtual_results import VirtualRescueLevel, VirtualRescuePolicy
@@ -1377,16 +1379,19 @@ def test_one_parameter_snapshot_for_a_rescued_batch(uux_ttx_free, monkeypatch):
     points = [[list(leg) for leg in point] for point in flat.points]
     policy = VirtualRescuePolicy(
         (
-            VirtualRescueLevel("double", target=1.48e-14, reduction="tirust"),
+            VirtualRescueLevel("double", target=1.43e-14, reduction="tirust"),
             VirtualRescueLevel("double-double", target=1e-3, reduction="tirust"),
         )
     )
 
     def call(runtime):
+        selected = tuple(
+            h.id for h in runtime.physics.helicities if not h.structural_zero
+        )
         return runtime.evaluate(
             points,
             mu_r2=flat.mu_r2(),
-            helicities=runtime.physics.helicity_ids,
+            helicities=selected,
             stability=policy,
         )
 
