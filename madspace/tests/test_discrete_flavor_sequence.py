@@ -12,7 +12,7 @@ pattern, slots and rank along a prefix tree.
   per-flavour prior, and adaptive_prob is the density of IntegrandProbability.
 
 The step paths come from madgraph.mg7.flavor_sequence on a pp > 3j and a
-pp > 4j [amplicol] subprocess (test_data/flavor_sequence_steps.json).
+pp > 4j [amplicol] subprocess (test_data/flavor_sequence/steps.json).
 """
 
 import json
@@ -29,7 +29,7 @@ from madspace.torch import FunctionModule
 pytestmark = pytest.mark.cpu_only
 
 DATA = json.loads(
-    (Path(__file__).parent / "test_data" / "flavor_sequence_steps.json").read_text()
+    (Path(__file__).parent / "test_data" / "flavor_sequence" / "steps.json").read_text()
 )
 KEYS = [
     "flavor_steps",
