@@ -7,7 +7,10 @@ n = Dim("n")
 # Kernels
 
 
-@kernel
+# gcc vectorizes the loop over the momenta for unit strides, which the momenta
+# of an event do not have in the batch-minor layout: the versioned loop costs
+# about 30 instructions per event in the scalar code (15% slower)
+@kernel(autovectorize=False)
 def cut_unphysical(
     w_in: Float, p: Float[n, 4], x1: Float, x2: Float
 ) -> {"w_out": Float}:
