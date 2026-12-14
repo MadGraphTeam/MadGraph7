@@ -567,7 +567,8 @@ def when(cond, fn, *default):
     """fn() for the events where cond holds, else the defaults: a branch, a loop
     of 0 or 1 iterations, so that fn runs only where needed. fn returns values
     like the defaults (a tuple or a single value), or without defaults nothing
-    (a branch for its stores to outputs, Output); no vector code."""
+    (a branch for its stores to outputs, Output); in vector code only for a
+    cond that is the same for all events."""
     if not is_node(cond):
         if cond:
             return fn()

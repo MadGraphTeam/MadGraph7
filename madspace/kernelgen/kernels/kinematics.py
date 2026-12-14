@@ -33,6 +33,7 @@ from ..dsl import (
     scan,
     sin,
     sqrt,
+    when,
     where,
 )
 
@@ -1069,13 +1070,11 @@ def boost_to_zero_rapidity(
     p_ext: MOMENTA, frame_mask: SingleInt[n]
 ) -> {"p_frame": MOMENTA}:
     def select(i, long_0, long_3, selected_count):
-        selected = frame_mask[i] != 0
-        p_i = p_ext[i]
-        return (
-            where(selected, long_0 + p_i[0], long_0),
-            where(selected, long_3 + p_i[3], long_3),
-            where(selected, selected_count + 1, selected_count),
-        )
+        def add():
+            p_i = p_ext[i]
+            return long_0 + p_i[0], long_3 + p_i[3], selected_count + 1
+
+        return when(frame_mask[i] != 0, add, long_0, long_3, selected_count)
 
     long_0, long_3, selected_count = fold(n, select, 0.0, 0.0, iconst(0))
     p_long = [long_0, 0.0, 0.0, long_3]
@@ -1119,16 +1118,13 @@ def invariants_from_momenta(
 @kernel
 def boost_to_frame(p_ext: MOMENTA, frame_mask: SingleInt[n]) -> {"p_frame": MOMENTA}:
     def select(i, b0, b1, b2, b3, selected_count, selected_index):
-        selected = frame_mask[i] != 0
-        p_i = p_ext[i]
-        p_boost = [
-            where(selected, b + p_i[j], b) for j, b in enumerate((b0, b1, b2, b3))
-        ]
-        return (
-            *p_boost,
-            where(selected, selected_count + 1, selected_count),
-            where(selected, i, selected_index),
-        )
+        def add():
+            p_i = p_ext[i]
+            p_boost = [b + p_i[j] for j, b in enumerate((b0, b1, b2, b3))]
+            return (*p_boost, selected_count + 1, i)
+
+        carries = (b0, b1, b2, b3, selected_count, selected_index)
+        return when(frame_mask[i] != 0, add, *carries)
 
     *p_boost, selected_count, selected_index = fold(
         n, select, 0.0, 0.0, 0.0, 0.0, iconst(0), iconst(0)

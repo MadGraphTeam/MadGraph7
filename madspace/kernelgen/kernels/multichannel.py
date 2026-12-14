@@ -16,6 +16,7 @@ from ..dsl import (
     kernel,
     loop,
     scan,
+    when,
     where,
 )
 
@@ -61,11 +62,15 @@ def collect_channel_weights(
 
     def add(i, norm):
         chan_index = channel_indices[i]
+        amp2_val = amp2[i]
+
+        def add_valid():
+            channel_weights.add(chan_index, amp2_val)
+            return norm + amp2_val
+
         # (indices that are not channels are skipped)
         valid = (chan_index >= 0) & (chan_index < channel_count)
-        amp2_val = amp2[i]
-        channel_weights.add(where(valid, chan_index, 0), where(valid, amp2_val, 0.0))
-        return where(valid, norm + amp2_val, norm)
+        return when(valid, add_valid, norm)
 
     norm = fold(n, add, 0.0)
     # If all amplitudes vanish, norm == 0; use uniform weights instead of 0/0 = nan.
