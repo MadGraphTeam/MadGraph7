@@ -1,7 +1,7 @@
       BLOCK DATA ML5_0_DENSITY_POS_INIT
-C     No density legs unless GET_DENSITY fills it. The improve_ps
-C     routines below read DENS_NPOS for every output (FKS V0 dirs,
-C     MatchBox, standalone), but only GET_DENSITY assigns it.
+C     No density legs unless GET_DENSITY or DENSITY_SET_W fills it.
+C     The improve_ps routines below read DENS_NPOS for every output (FKS
+C     V0 dirs, MatchBox, standalone), but only those two assign it.
       IMPLICIT NONE
       INTEGER    NEXTERNAL
       PARAMETER (NEXTERNAL=5)
@@ -79,7 +79,8 @@ C
 C     
 C     GLOBAL VARIABLES
 C     
-C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+C     Legs of the density matrix (set by GET_DENSITY and DENSITY_SET_W,
+C     0 otherwise)
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
       COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
 C     
@@ -640,7 +641,8 @@ C     GLOBAL VARIABLES
 C     
 
       INCLUDE 'mp_coupl.inc'
-C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+C     Legs of the density matrix (set by GET_DENSITY and DENSITY_SET_W,
+C     0 otherwise)
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
       COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
 
@@ -829,7 +831,8 @@ C     GLOBAL VARIABLES
 C     
 
       INCLUDE 'mp_coupl.inc'
-C     Legs of the density matrix (set by GET_DENSITY, 0 otherwise)
+C     Legs of the density matrix (set by GET_DENSITY and DENSITY_SET_W,
+C     0 otherwise)
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
       COMMON/ML5_0_DENSITY_POS/DENS_NPOS, DENS_POS
 
@@ -864,9 +867,10 @@ C     First make sur that the space like momentum is exactly conserved:
 C     the 3-momentum of one leg (IABSORB) is rebuilt from all the
 C      others.
 C     
-C     Density mode (DENS_NPOS > 0, set by GET_DENSITY): IABSORB is the
-C     leg NOT in the density matrix with the largest p_T/|p| (ties:
-C     largest |p|). The momenta are in the helicity frame of the
+C     Density mode (DENS_NPOS > 0, set by GET_DENSITY, or by
+C     DENSITY_SET_W for the aMC@NLO virtual): IABSORB is the leg NOT in
+C     the density matrix with the largest p_T/|p| (ties: largest |p|).
+C     From GET_DENSITY the momenta are in the helicity frame of the
 C     reference leg (ROTATIONP), where it and the leg back-to-back with
 C     it lie exactly along z; if a density leg absorbed the residual,
 C     HELAS would see a ~1e-15 p_T, give it a random azimuth and twist

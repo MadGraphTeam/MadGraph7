@@ -181,7 +181,8 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
             do i = 1, nsplitorders
                write(*,fmt="(a,a,i3,a)",advance="no") ordernames(i), ':'
      $              ,orders(i),'; '
-            enddo
+          
+          
          else
             write(*,fmt="(a)", advance="no")'Sum of all orders: '
          endif
@@ -602,7 +603,9 @@ c sum without a randomly selected flow or a stale Born-flow probability.
       colltest=.false.
 
       call generate_valid_momenta(wgt,x,p)
-      
+c     the boost to the lab frame (ybst_til_tolab), as before any matrix
+c     element: the density matrix in the frame of the reweight_card needs it
+      call set_cms_stuff(0)
       call sborn_frame(p_born,wgt1)
       write (*,*) ''
       write (*,*) ''

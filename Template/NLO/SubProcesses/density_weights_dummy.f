@@ -32,8 +32,8 @@ c     number of spin-density-matrix elements carried by each weight: none
       label='none'
       end
 
-      subroutine density_frame_rephase(p, npart)
+      subroutine density_frame_rephase(p_in, p, npart)
       implicit none
       integer npart
-      double precision p(0:3,npart)
+      double precision p_in(0:3,npart), p(0:3,npart)
       end

@@ -16,10 +16,13 @@ c
 c     The frame kinematics proper (get_frame_mask_born/real,
 c     get_me_frame_boost, boost_to_me_frame) are in me_frame_boost.f.
 c
-c     Each wrapper calls density_frame_rephase (density_weights.f) with the
-c     momenta the matrix element gets: with density_nrk, the projector of
-c     the density-matrix weights is turned into that of the {n,r,k} frame
-c     of these momenta (a no-op otherwise, and without --density).
+c     Each wrapper calls density_frame_rephase (density_weights.f) with its
+c     own momenta and those the matrix element gets: with the density
+c     options of Cards/reweight_card.dat, the projector of the
+c     density-matrix weights is turned into that of the frame of the
+c     density mode of the reweight module, built from the lab-frame momenta;
+c     with density_nrk, into that of the {n,r,k} frame of the momenta of the
+c     matrix element (a no-op otherwise, and without --density).
 c**************************************************************************
 
 
@@ -350,7 +353,7 @@ c     that only the component of kperp transverse to the mother enters.
       CALL ENSURE_NATIVE_CONTEXT()
       CALL GET_FRAME_MASK_BORN(IDS)
       CALL BOOST_TO_ME_FRAME(P_IN, NEXTERNAL-1, IDS, P_F)
-      CALL DENSITY_FRAME_REPHASE(P_F, NEXTERNAL-1)
+      CALL DENSITY_FRAME_REPHASE(P_IN, P_F, NEXTERNAL-1)
       SAVED_HELICITY_FRAME=BORN_ACTIVE_HELICITY_FRAME
       IF(ANY(IDS.NE.0).AND..NOT.(ALL(IDS(1:NINCOMING).EQ.1)
      $ .AND.ALL(IDS(NINCOMING+1:NEXTERNAL-1).EQ.0))
@@ -415,7 +418,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
-      call density_frame_rephase(p_f, nexternal-1)
+      call density_frame_rephase(p_in, p_f, nexternal-1)
       call sborn_amp(p_f,amp2,jamp2,ret_amp_split,
      $     ret_amp_split_cnt,ans_summed,ans_cnt,ret_saveamp)
 
@@ -440,7 +443,7 @@ C Each Born configuration builds its own frame; keep explicit lane/FKS indices.
       integer icoup,ilane,iFKS,flavour,ids(nexternal-1)
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
-      call density_frame_rephase(p_f, nexternal-1)
+      call density_frame_rephase(p_in, p_f, nexternal-1)
       call sborn_amp_vec(p_f,amp2,jamp2,ret_amp_split,
      $     ret_amp_split_cnt,ans_summed,ans_cnt,ret_saveamp,
      $     icoup,ilane,iFKS,flavour)
@@ -461,7 +464,7 @@ C Each Born configuration builds its own frame; keep explicit lane/FKS indices.
       CALL ENSURE_NATIVE_CONTEXT()
       CALL GET_FRAME_MASK_BORN(IDS)
       CALL BOOST_TO_ME_FRAME(P_IN, NEXTERNAL-1, IDS, P_F)
-      CALL DENSITY_FRAME_REPHASE(P_F, NEXTERNAL-1)
+      CALL DENSITY_FRAME_REPHASE(P_IN, P_F, NEXTERNAL-1)
       SAVED_HELICITY_FRAME=BORN_ACTIVE_HELICITY_FRAME
       IF(ANY(IDS.NE.0).AND..NOT.(ALL(IDS(1:NINCOMING).EQ.1)
      $ .AND.ALL(IDS(NINCOMING+1:NEXTERNAL-1).EQ.0))
@@ -500,7 +503,7 @@ C Each Born configuration builds its own frame; keep explicit lane/FKS indices.
       CALL ENSURE_NATIVE_CONTEXT()
       CALL GET_FRAME_MASK_BORN(IDS)
       CALL BOOST_TO_ME_FRAME(P_IN, NEXTERNAL-1, IDS, P_F)
-      CALL DENSITY_FRAME_REPHASE(P_F, NEXTERNAL-1)
+      CALL DENSITY_FRAME_REPHASE(P_IN, P_F, NEXTERNAL-1)
       SAVED_HELICITY_FRAME=BORN_ACTIVE_HELICITY_FRAME
       IF(ANY(IDS.NE.0).AND..NOT.(ALL(IDS(1:NINCOMING).EQ.1)
      $ .AND.ALL(IDS(NINCOMING+1:NEXTERNAL-1).EQ.0))
@@ -552,7 +555,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
-      call density_frame_rephase(p_f, nexternal-1)
+      call density_frame_rephase(p_in, p_f, nexternal-1)
       call BinothLHA(p_f,born_wgt,virt_wgt,ret_amp_split,
      $     ret_saveamp,amp_split_finite_ML,ret_amp_split_cnt)
 
@@ -574,7 +577,7 @@ c**************************************************************************
       CALL ENSURE_NATIVE_CONTEXT()
       CALL GET_FRAME_MASK_BORN(IDS)
       CALL BOOST_TO_ME_FRAME(P_IN, NEXTERNAL-1, IDS, P_F)
-      CALL DENSITY_FRAME_REPHASE(P_F, NEXTERNAL-1)
+      CALL DENSITY_FRAME_REPHASE(P_IN, P_F, NEXTERNAL-1)
       SAVED_HELICITY_FRAME=BORN_ACTIVE_HELICITY_FRAME
       IF(ANY(IDS.NE.0).AND..NOT.(ALL(IDS(1:NINCOMING).EQ.1)
      $ .AND.ALL(IDS(NINCOMING+1:NEXTERNAL-1).EQ.0))
@@ -606,7 +609,7 @@ C The supplied amplitudes are already framed, including the checked Born cache.
       integer m,n,ids(nexternal-1)
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in,nexternal-1,ids,p_f)
-      call density_frame_rephase(p_f, nexternal-1)
+      call density_frame_rephase(p_in, p_f, nexternal-1)
       call sborn_sf_amp(p_f,m,n,wgt,ans_cnt,ret_amp_split_cnt,
      $     ret_saveamp,amp_split_soft)
       end
@@ -627,7 +630,7 @@ C The supplied amplitudes are already framed, including the checked Born cache.
       CALL ENSURE_NATIVE_CONTEXT()
       CALL GET_FRAME_MASK_BORN(IDS)
       CALL BOOST_TO_ME_FRAME(P_IN, NEXTERNAL-1, IDS, P_F)
-      CALL DENSITY_FRAME_REPHASE(P_F, NEXTERNAL-1)
+      CALL DENSITY_FRAME_REPHASE(P_IN, P_F, NEXTERNAL-1)
       SAVED_HELICITY_FRAME=BORN_ACTIVE_HELICITY_FRAME
       IF(ANY(IDS.NE.0).AND..NOT.(ALL(IDS(1:NINCOMING).EQ.1)
      $ .AND.ALL(IDS(NINCOMING+1:NEXTERNAL-1).EQ.0))
@@ -675,7 +678,7 @@ C Returned split orders in the selected frame, for FO and scalar limit callers.
 
       call get_frame_mask_real(nFKSprocess, ids)
       call boost_to_me_frame(p_in, nexternal, ids, p_f)
-      call density_frame_rephase(p_f, nexternal)
+      call density_frame_rephase(p_in, p_f, nexternal)
       call smatrix_real(p_f,ret_amp_split,wgt)
 
       return
@@ -752,7 +755,7 @@ c**************************************************************************
 
       call get_frame_mask_born(ids)
       call boost_to_me_frame(p_in, nexternal-1, ids, p_f)
-      call density_frame_rephase(p_f, nexternal-1)
+      call density_frame_rephase(p_in, p_f, nexternal-1)
       call sborn_onehel_amp(p_f,hel1,chosen_hel,ans,ret_saveamp)
 
       return

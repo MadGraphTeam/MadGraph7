@@ -1179,23 +1179,28 @@ C     Legs of the density matrix, read by the PS point precision
 C     improvement (improve_ps.f): the leg absorbing the momentum
 C     conservation residual must not be one of them, otherwise
 C     HELAS can see a ~1e-15 p_T on a leg along z and twist its
-C     helicity frame by a random azimuth. 
-C     DENS_NPOS=0 outside GET_DENSITY (initialised by BLOCK DATA
-C     DENSITY_POS_INIT in improve_ps.f) = no constraint.
+C     helicity frame by a random azimuth. Set here for this call and
+C     by DENSITY_SET_W while a projector is on; DENS_NPOS=0 (BLOCK
+C     DATA DENSITY_POS_INIT in improve_ps.f) = no constraint. The
+C     caller's setting is restored afterwards.
 
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
       COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS
+      INTEGER SAVE_NPOS, SAVE_POS(NEXTERNAL)
 
       IF ((ALPHAS.ne.0D0).and.(SCALE2.ne.0D0)) THEN
         call UPDATE_AS_PARAM2(SCALE2, ALPHAS)
       ENDIF
 
+      SAVE_NPOS = DENS_NPOS
+      SAVE_POS(:) = DENS_POS(:)
       DENS_NPOS = MIN(N_CHANGING, NEXTERNAL)
       DO I = 1, DENS_NPOS
         DENS_POS(I) = POS(I)
       ENDDO
       CALL %(proc_prefix)sSLOOPMATRIX(P, AUX)
-      DENS_NPOS = 0
+      DENS_NPOS = SAVE_NPOS
+      DENS_POS(:) = SAVE_POS(:)
 
 C     HelicityFilterLevel=2 evaluates one helicity for all those equal to it
 C     up to a sign, which is right for the summed matrix element only: the
@@ -1361,15 +1366,30 @@ C     of DENSITY_PROJECT_ANS) and switches it on or off: with it on, the
 C     result of SLOOPMATRIX is Re Tr(W rho). Used by the aMC@NLO
 C     density-matrix weights (density_weights.f); it takes precedence over
 C     the file density_w.dat.
+C
+C     While the projector is on, the density legs are also kept out of
+C     the PS point precision improvement (DENS_POS, see GET_DENSITY_ALL):
+C     there the leg with the largest |p| absorbs the momentum
+C     conservation residual, and a density leg lying exactly on the -z
+C     axis would get a ~1e-15 p_T, enough to switch HELAS to its generic
+C     spinors and flip the phase of one helicity state of the loop
+C     amplitudes but not of the Born.
       IMPLICIT NONE
       INTEGER N_COMB
       PARAMETER (N_COMB=%(dens_ncomb)i)
+      INTEGER    NEXTERNAL
+      PARAMETER (NEXTERNAL=%(nexternal)i)
+      INTEGER N_CHANGING
+      PARAMETER (N_CHANGING=%(dens_nchanging)i)
       INTEGER N
       DOUBLE COMPLEX WIN(N,N)
       LOGICAL ON
       LOGICAL API_SET, API_ON
       DOUBLE COMPLEX API_W(N_COMB,N_COMB)
       COMMON/%(proc_prefix)sDENSITY_W_API/API_W, API_ON, API_SET
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS
+      INTEGER POS(N_CHANGING), I
       IF (N.NE.N_COMB) THEN
         WRITE(*,*) 'ERROR: density projector of size', N, 'for',
      &    N_COMB, 'helicity combinations'
@@ -1378,6 +1398,14 @@ C     the file density_w.dat.
       API_SET=.TRUE.
       API_ON=ON
       IF (ON) API_W(:,:)=WIN(:,:)
+      DENS_NPOS=0
+      IF (ON.AND.%(use_density)s) THEN
+        %(dens_pos)s
+        DENS_NPOS=MIN(N_CHANGING,NEXTERNAL)
+        DO I=1,DENS_NPOS
+          DENS_POS(I)=POS(I)
+        ENDDO
+      ENDIF
       END
 
 
