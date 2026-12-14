@@ -430,6 +430,25 @@ fn cmac_acc<T: FloatLike, const L: usize>(
     }
 }
 
+/// `acc += o * j` on complex lane arrays held in registers, the leaf
+/// value `o` the left factor as in [`cmac`]`(acc, o, j)`: a double-double
+/// product is not bitwise commutative, so every path of one product keeps
+/// its operand order.
+#[inline(always)]
+fn cmac_acc_by<T: FloatLike, const L: usize>(
+    acc_re: &mut [T; L],
+    acc_im: &mut [T; L],
+    o_re: &[T; L],
+    o_im: &[T; L],
+    j: &[T],
+) {
+    let (j_re, j_im) = j[..2 * L].split_at(L);
+    for l in 0..L {
+        acc_re[l] += o_re[l].clone() * &j_re[l] - o_im[l].clone() * &j_im[l];
+        acc_im[l] += o_re[l].clone() * &j_im[l] + o_im[l].clone() * &j_re[l];
+    }
+}
+
 /// Load a complex lane vector into `(re, im)` arrays.
 #[inline(always)]
 fn load_acc<T: FloatLike, const L: usize>(src: &[T], re: &mut [T; L], im: &mut [T; L]) {
@@ -1636,10 +1655,10 @@ fn split_seeded_row_body<T: FloatLike, const L: usize>(
             let (j0, rest) = j_row.split_at(v);
             let (j1, rest) = rest.split_at(v);
             let (j2, j3) = rest.split_at(v);
-            cmac_acc::<T, L>(&mut a0_re, &mut a0_im, j0, &o_re, &o_im);
-            cmac_acc::<T, L>(&mut a1_re, &mut a1_im, j1, &o_re, &o_im);
-            cmac_acc::<T, L>(&mut a2_re, &mut a2_im, j2, &o_re, &o_im);
-            cmac_acc::<T, L>(&mut a3_re, &mut a3_im, j3, &o_re, &o_im);
+            cmac_acc_by::<T, L>(&mut a0_re, &mut a0_im, &o_re, &o_im, j0);
+            cmac_acc_by::<T, L>(&mut a1_re, &mut a1_im, &o_re, &o_im, j1);
+            cmac_acc_by::<T, L>(&mut a2_re, &mut a2_im, &o_re, &o_im, j2);
+            cmac_acc_by::<T, L>(&mut a3_re, &mut a3_im, &o_re, &o_im, j3);
         }
         let (t0, rest) = t_row.split_at_mut(v);
         let (t1, rest) = rest.split_at_mut(v);
