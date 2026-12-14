@@ -54,7 +54,6 @@ CLOSING = """That is the syntax tour. A few things worth remembering:
 Where to go next:
  * `tutorial lo`         take a process all the way to events
  * `tutorial nlo`        the same process line at next-to-leading order
- * `tutorial exercises`  practise, with the answers checked
  * `tutorial list`       everything on offer
 
 Leave tutorial mode with `tutorial stop`."""
@@ -402,8 +401,8 @@ Worth running once, so that you have watched it happen:
 Dropping the photon from W pair production leaves a matrix element several
 times the full one, and destroys the cancellation that keeps it from growing
 with energy. `check gauge` computes the same thing in four gauges and compares
-them; `tutorial checks` is the one that goes through it. (`check` needs a model
-imported, which `generate` does for you but `check` does not.)
+them. (`check` needs a model imported, which `generate` does for you but
+`check` does not.)
 
 Forbid the photon everywhere and see what is left:
 %(p)s %(exclusion)s
@@ -496,8 +495,8 @@ define the rest frame:
 Those numbers are positions in the *normalised* leg order -- 1 and 2 incoming,
 then `e+ e- mu+ mu-` -- not the order you typed. All three are legitimate and
 they are different measurements: a polarised cross section quoted without its
-frame does not mean anything. (`tutorial madevent` goes through the cards
-properly; this is the one line of them that the process line cannot carry.)
+frame does not mean anything. (This is the one line of the cards that the
+process line cannot carry.)
 
 %(p)s launch
 """ % {'p': P, 'dir': _run_dir(interface)},
