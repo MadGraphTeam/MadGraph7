@@ -2,7 +2,7 @@
 
 import re
 
-from . import autodiff, backend_c, kernels  # noqa: F401 (registers the kernels)
+from . import autodiff, backend_c, ir, kernels  # noqa: F401 (registers the kernels)
 from .dsl import REGISTRY, ArgType, Dim, Trace
 
 
@@ -138,6 +138,11 @@ def _functions(trace, fname, accumulate, lines, vector_target, fma):
     branches. Returns the initializers of the two function tables."""
     scalar, vector = [], []
     vectorize = vector_target is not None and backend_c.vectorizable(trace)
+    # integers only: the compiler vectorizes the scalar code over more lanes than
+    # the vector code has, which holds integers in 64-bit lanes to match the masks
+    batched = [t for _, t in trace.inputs + trace.outputs if not t.single]
+    if batched and all(t.dtype not in ir.FLOATS for t in batched):
+        vectorize = False
     for extra in _variants(trace):
         suffix = f"_e{extra}" if extra else ""
         for target, kind, names in (
