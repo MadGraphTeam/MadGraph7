@@ -94,6 +94,8 @@ class TestMain(unittest.TestCase):
             ('setup_rust', lambda env: env),
             ('install_build_deps', lambda env, system: env),
             ('fetch_prepared_models', lambda env: True),
+            # Packs in the developer's tree must not decide the test.
+            ('local_prepared_models_current', lambda env: False),
             ('regenerate_prepared_models', lambda env: self.commands.append(['regenerate'])),
             ('check_license', lambda target: None),
         ):
