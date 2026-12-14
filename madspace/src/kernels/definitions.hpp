@@ -54,3 +54,6 @@ KERNELSPEC FVal<T> positive_pow(FVal<T> base, FVal<T> exponent) {
 
 } // namespace kernels
 } // namespace madspace
+
+// the hand-written kernels with the interface of the generated ones
+#include "kg_view.hpp"

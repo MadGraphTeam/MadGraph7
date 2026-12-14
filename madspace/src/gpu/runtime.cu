@@ -28,6 +28,12 @@
 #include "random.cuh"
 #include "tensor.cuh"
 
+// the kernels that only exist hand-written, called as the generated ones
+#include "kernelgen_handwritten.cuh"
+namespace madspace::gpu::handwritten_kernels {
+#include "handwritten_kernels.inc"
+}
+
 using namespace madspace;
 using namespace madspace::gpu;
 using namespace madspace::kernels;

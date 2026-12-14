@@ -135,6 +135,12 @@ using namespace madspace::kernels;
 // generated sources of the level of this build (see kernelgen.hpp)
 #include "kernelgen_kernels.hpp"
 
+// the kernels that only exist hand-written, called as the generated ones
+#include "kernelgen_handwritten.hpp"
+namespace madspace::cpu::handwritten_kernels {
+#include "handwritten_kernels.inc"
+}
+
 namespace {
 
 // Kernels whose backward is only generated, in builds without these extra
