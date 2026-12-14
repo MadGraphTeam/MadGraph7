@@ -335,7 +335,7 @@ __global__ void kernel_bias_activation(
     if (i < total) {
         F value = linear[i] + bias[i / batch_size];
         linear[i] = value;
-        y[i] = Act::template forward<GpuTypesT<F>>(value);
+        y[i] = Act::template forward<ValueTypes<F>>(value);
     }
 }
 
@@ -472,7 +472,7 @@ __global__ void kernel_bias_grad_activation(
     for (std::size_t i = threadIdx.x; i < batch_size; i += BIAS_GRAD_THREADS) {
         std::size_t k = offset + i;
         F value = linear_grad[k] +
-            Act::template backward<GpuTypesT<F>>(linear[k], y[k], y_grad[k]);
+            Act::template backward<ValueTypes<F>>(linear[k], y[k], y_grad[k]);
         linear_grad[k] = value;
         sum += value;
     }
@@ -715,6 +715,12 @@ void op_nonzero(
     output_tmp.reset(device);
 }
 
+// the element operation of batch_gather and batch_scatter
+template <typename T>
+__device__ void copy_element(const GpuTensorView<T, 0> in, GpuTensorView<T, 0> out) {
+    out = in;
+}
+
 template <int dim>
 __global__ void batch_gather_kernel(
     std::size_t batch_size,
@@ -724,7 +730,7 @@ __global__ void batch_gather_kernel(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy<GpuTypes>, dim - 1>(values[indices[i]], selection[i]);
+        recursive_for<copy_element<double>, dim - 1>(values[indices[i]], selection[i]);
     }
 }
 
@@ -737,7 +743,7 @@ __global__ void batch_gather_kernel_int(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy_int<GpuTypes>, dim - 1>(
+        recursive_for<copy_element<me_int_t>, dim - 1>(
             values[indices[i]], selection[i]
         );
     }
@@ -818,7 +824,7 @@ __global__ void batch_scatter_kernel(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy<GpuTypes>, dim - 1>(source[i], output[indices[i]]);
+        recursive_for<copy_element<double>, dim - 1>(source[i], output[indices[i]]);
     }
 }
 
@@ -831,7 +837,7 @@ __global__ void batch_scatter_kernel_int(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<kernel_copy_int<GpuTypes>, dim - 1>(
+        recursive_for<copy_element<me_int_t>, dim - 1>(
             source[i], output[indices[i]]
         );
     }

@@ -595,7 +595,7 @@ template <typename Act, typename F, typename D>
 void op_matmul_activation(
     const CpuRuntime::Instruction& instruction, TensorVec& locals, const D& device
 ) {
-    using T = CpuTypesT<F>;
+    using T = ValueTypes<F>;
     auto input = locals[instruction.input_indices[0]].contiguous(device);
     auto weight = locals[instruction.input_indices[1]].contiguous(device);
     auto bias = locals[instruction.input_indices[2]].contiguous(device);
@@ -643,7 +643,7 @@ void backward_op_matmul_activation(
     TensorVec& local_grads,
     const D& device
 ) {
-    using T = CpuTypesT<F>;
+    using T = ValueTypes<F>;
     auto input = locals[instruction.input_indices[0]].contiguous(device);
     auto weight = locals[instruction.input_indices[1]].contiguous(device);
     auto linear = locals[instruction.output_indices[0]].contiguous(device);
@@ -726,6 +726,12 @@ void op_nonzero(
     );
 }
 
+// the element operation of batch_gather and batch_scatter
+template <typename T>
+void copy_element(const TensorView<T, 0> in, TensorView<T, 0> out) {
+    out = in;
+}
+
 template <auto kernel, int dim, typename T, typename D>
 void batch_gather_impl_body(
     Tensor& indices, Tensor& values, Tensor& selection, const D& device
@@ -754,12 +760,12 @@ void batch_gather_impl(
     out_shape[0] = indices.size(0);
     if (values.dtype() == DataType::dt_float64) {
         selection = Tensor(DataType::dt_float64, out_shape, device);
-        batch_gather_impl_body<kernel_copy<CpuTypes>, dim, double>(
+        batch_gather_impl_body<copy_element<double>, dim, double>(
             indices, values, selection, device
         );
     } else if (values.dtype() == DataType::dt_int32) {
         selection = Tensor(DataType::dt_int32, out_shape, device);
-        batch_gather_impl_body<kernel_copy_int<CpuTypes>, dim, me_int_t>(
+        batch_gather_impl_body<copy_element<me_int_t>, dim, me_int_t>(
             indices, values, selection, device
         );
     } else {
@@ -817,11 +823,11 @@ void batch_scatter_impl(
     Tensor& indices, Tensor& source, Tensor& output, const D& device
 ) {
     if (source.dtype() == DataType::dt_float64) {
-        batch_scatter_impl_body<kernel_copy<CpuTypes>, dim, double>(
+        batch_scatter_impl_body<copy_element<double>, dim, double>(
             indices, source, output, device
         );
     } else if (source.dtype() == DataType::dt_int32) {
-        batch_scatter_impl_body<kernel_copy_int<CpuTypes>, dim, me_int_t>(
+        batch_scatter_impl_body<copy_element<me_int_t>, dim, me_int_t>(
             indices, source, output, device
         );
     } else {

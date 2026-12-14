@@ -509,6 +509,8 @@ install(
 
 set(
     KERNEL_SRC
+    src/kernels/elementwise.hpp
+    src/kernels/kg_view.hpp
     src/kernels/invariants.hpp
     src/kernels/kernels.hpp
     src/kernels/kinematics.hpp
@@ -556,6 +558,7 @@ if(COMPILE_CUDA)
         ${KERNELGEN_GPU_SOURCES_cu}
         src/gpu/kernelgen.cuh
         src/gpu/kernelgen_handwritten.cuh
+        src/gpu/elementwise.cuh
         src/gpu/kernelgen_types.cuh
         ${KERNEL_SRC}
     )
@@ -611,6 +614,7 @@ if(COMPILE_HIP)
         ${KERNELGEN_GPU_SOURCES_hip}
         src/gpu/kernelgen.cuh
         src/gpu/kernelgen_handwritten.cuh
+        src/gpu/elementwise.cuh
         src/gpu/kernelgen_types.cuh
         ${KERNEL_SRC}
     )
@@ -658,6 +662,7 @@ foreach(
         ${KERNELGEN_SOURCES_${kernelgen_level}}
         src/cpu/kernelgen.hpp
         src/cpu/kernelgen_handwritten.hpp
+        src/cpu/elementwise.hpp
         src/cpu/tensor.hpp
         src/cpu/simd.hpp
         src/cpu/simd_arm.hpp

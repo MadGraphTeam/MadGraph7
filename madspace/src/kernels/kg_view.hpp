@@ -102,6 +102,15 @@ struct KgTypes {
     using BVal = bool;
 };
 
+// The type policy of the value functions (e.g. the activations of the fused
+// matmuls) called with plain values of the float type F
+template <typename F>
+struct ValueTypes {
+    using FVal = F;
+    using IVal = me_int_t;
+    using BVal = bool;
+};
+
 namespace detail {
 
 template <typename V, typename A>
