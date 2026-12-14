@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadtRex reweighting of events.npy: a weight name with a "." (launch --rwgt_name=muR0.5_muF1)
+       failed with a FileNotFoundError when the weights were merged into events.npy (the
+       weight file was written with a "_" for the "."). Names that differed only by such a
+       character (mur.2 / mur_2), or only by case on macOS, were written to the same file,
+       one weight over the other. The weight-file name is now a one-to-one encoding of the
+       weight name, from MadtRex itself (madtrex.weight_file_path()), and the weight keeps
+       its name in events.npy and in the header. Needs 'install madtrex' again.
    VH: loop_sm: the seven R2 couplings R2_GGGpGm_* of the g g G+ G- vertex were four times
        too large (their Vector_/Axial_ parameters are twice the q q' G+ couplings) and are
        divided by 4, the G G G0 G0 normalisation. Only Feynman-gauge processes with two

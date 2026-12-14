@@ -1,7 +1,6 @@
 #include "madtrex/binary_io.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <stdexcept>
 
 namespace madtrex {
@@ -248,18 +247,32 @@ LHEParticle parton_to_lhe_particle(const REX::event& e, std::size_t i) {
     return p;
 }
 
-std::string sanitize_token(const std::string& raw) {
+} // namespace
+
+std::string weight_file_token(const std::string& weight_id) {
+    static constexpr char hex[] = "0123456789abcdef";
     std::string out;
-    out.reserve(raw.size());
-    for (char c : raw) {
-        out.push_back(
-            (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') ? c : '_'
-        );
+    out.reserve(weight_id.size());
+    for (char c : weight_id) {
+        auto byte = static_cast<unsigned char>(c);
+        if ((byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') || byte == '.' ||
+            byte == '_' || byte == '-') {
+            out.push_back(c);
+        } else if (byte >= 'A' && byte <= 'Z') {
+            out.push_back('+');
+            out.push_back(static_cast<char>(byte - 'A' + 'a'));
+        } else {
+            out.push_back('%');
+            out.push_back(hex[byte >> 4]);
+            out.push_back(hex[byte & 0xf]);
+        }
     }
-    return out.empty() ? std::string("weight") : out;
+    return out;
 }
 
-} // namespace
+std::string weight_file_path(const std::string& path_prefix, const std::string& weight_id) {
+    return path_prefix + "_" + weight_file_token(weight_id) + ".npy";
+}
 
 std::shared_ptr<REX::lhe> load_lhe_binary(EventFile& file, const LHEMeta& meta) {
     std::vector<double> matrix_elements;
@@ -339,8 +352,7 @@ void save_weights_binary(const REX::lhe& lhe, const std::string& path_prefix) {
             }
             buffer.event(i).weight() = evt->wgts_[k];
         }
-        std::string file_name =
-            path_prefix + "_" + sanitize_token((*lhe.weight_ids)[k]) + ".npy";
+        std::string file_name = weight_file_path(path_prefix, (*lhe.weight_ids)[k]);
         EventFile out(file_name, madspace::weight_file_layout, 0, EventFile::create);
         out.write(buffer);
     }
@@ -367,7 +379,7 @@ REX::eventSink open_weights_sink_binary(
         state->files.clear();
         state->files.reserve(weight_ids.size());
         for (auto& id : weight_ids) {
-            std::string file_name = path_prefix + "_" + sanitize_token(id) + ".npy";
+            std::string file_name = weight_file_path(path_prefix, id);
             state->files.push_back(std::make_unique<EventFile>(
                 file_name, madspace::weight_file_layout, 0, EventFile::create
             ));
@@ -399,7 +411,7 @@ void load_weights_binary(
     const std::string& path_prefix
 ) {
     for (auto& id : weight_ids) {
-        std::string file_name = path_prefix + "_" + sanitize_token(id) + ".npy";
+        std::string file_name = weight_file_path(path_prefix, id);
         EventFile file(file_name, madspace::weight_file_layout, 0, EventFile::load);
         if (file.event_count() != events.size()) {
             throw std::runtime_error(
