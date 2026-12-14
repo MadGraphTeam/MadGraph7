@@ -3748,6 +3748,16 @@ fn model_reads(interactions: &Interactions) -> Option<Vec<usize>> {
 /// A model entry flagged in `free` is a free real variable of the proof
 /// (which then holds for every real value of it); every other entry read
 /// is its exact value in `model`.
+///
+/// An output whose conjugation law is not proven (no partner output, an
+/// input slot without a live certificate, a zero-weight edge, an edge
+/// reading an identically zero slot, a propagator nonzero at zero) leaves
+/// its slot range without a certificate instead of refusing the program:
+/// every reader of a slot (an interaction edge, a block row, a closure term)
+/// refuses one without a certificate, so the verdict depends only on the
+/// currents something reads, and a program and its pruned form
+/// (`native_trees.prune_program`, which drops the currents nothing reads)
+/// get the same verdict.
 fn certify_interactions(
     interactions: &Interactions,
     layout: StateLayout,
@@ -4190,26 +4200,30 @@ fn certify_interactions(
 
     // Walk steps in execution order.
     for step in &interactions.steps {
-        // Group edges by accumulator; conservatively refuse zero-weight or
-        // zero-input edges rather than assuming homogeneity or 0 * NaN safety.
+        // Group edges by accumulator; conservatively leave the outputs of an
+        // accumulator with a zero-weight or zero-input edge uncertified
+        // rather than assuming homogeneity or 0 * NaN safety.
         let mut by_acc: HashMap<usize, Vec<(usize, &Edge)>> = HashMap::default();
+        let mut refused: BTreeSet<usize> = BTreeSet::new();
         for &(k, ref edges) in &step.groups {
             for e in edges {
-                if cr_is_zero(&interactions.weights[e.weight as usize]) {
-                    return None;
-                }
                 let lc = certs.get(e.left as usize).and_then(|c| *c);
                 let rc = certs.get(e.right as usize).and_then(|c| *c);
-                if matches!(lc, Some(SlotCert::Zero { .. }))
+                if cr_is_zero(&interactions.weights[e.weight as usize])
+                    || matches!(lc, Some(SlotCert::Zero { .. }))
                     || matches!(rc, Some(SlotCert::Zero { .. }))
                 {
-                    return None;
+                    refused.insert(e.accumulator as usize);
+                    continue;
                 }
                 by_acc
                     .entry(e.accumulator as usize)
                     .or_default()
                     .push((k, e));
             }
+        }
+        for acc in &refused {
+            by_acc.remove(acc);
         }
 
         // Index outputs by `(unordered_input_pair, mom, dim, pole)` for O(1) lookup.
@@ -4238,29 +4252,46 @@ fn certify_interactions(
         }
 
         let mut paired = vec![false; step.outputs.len()];
-        let mut next_writes: Vec<(usize, SlotCert)> = Vec::with_capacity(step.outputs.len());
+        // `(start, dim, certificate)`; None leaves the range uncertified.
+        let mut next_writes: Vec<(usize, usize, Option<SlotCert>)> =
+            Vec::with_capacity(step.outputs.len());
 
         for (o_idx, &(acc, prop, mom, start, dim, pole)) in step.outputs.iter().enumerate() {
             if paired[o_idx] || (pole && !include_poles) {
                 continue;
             }
+            // An output whose law is not proven (`unproven!`): its range left
+            // uncertified, and no later output's partner.
+            macro_rules! unproven {
+                () => {{
+                    paired[o_idx] = true;
+                    next_writes.push((start, dim, None));
+                    continue;
+                }};
+            }
+            if refused.contains(&acc) {
+                unproven!();
+            }
             let Some(edges_a) = by_acc.get(&acc) else {
                 // Output accumulator receives zero edges: verify propagator on 0
                 // across BOTH saved and plane representations.
-                if let Some(p_k) = prop {
-                    let ((out_s, _, _), out_p) = eval_prop_at_zero(p_k, dim, false)?;
-                    if !out_s[..dim].iter().all(ExactFrac::is_zero) {
-                        return None;
+                let zero = match prop {
+                    None => true,
+                    Some(p_k) => {
+                        eval_prop_at_zero(p_k, dim, false).is_some_and(|((out_s, _, _), out_p)| {
+                            out_s[..dim].iter().all(ExactFrac::is_zero)
+                                && out_p.is_none_or(|(op, _, _)| {
+                                    op[..dim].iter().all(ExactFrac::is_zero)
+                                })
+                        })
                     }
-                    if let Some((op, _, _)) = out_p
-                        && !op[..dim].iter().all(ExactFrac::is_zero)
-                    {
-                        return None;
-                    }
+                };
+                if zero {
+                    paired[o_idx] = true;
+                    next_writes.push((start, dim, Some(SlotCert::Zero { dim })));
+                    continue;
                 }
-                paired[o_idx] = true;
-                next_writes.push((start, SlotCert::Zero { dim }));
-                continue;
+                unproven!();
             };
 
             // Group `edges_a` by canonical unordered input pair.
@@ -4273,20 +4304,24 @@ fn certify_interactions(
                 groups_a.entry(pair).or_default().push((k, e));
             }
             let (&first_pair, _) = groups_a.iter().next()?;
-            let SlotCert::Live {
-                flip_start: fl0, ..
-            } = certs.get(first_pair.0.0).copied().flatten()?
+            let (
+                Some(SlotCert::Live {
+                    flip_start: fl0, ..
+                }),
+                Some(SlotCert::Live {
+                    flip_start: fl1, ..
+                }),
+            ) = (
+                certs.get(first_pair.0.0).copied().flatten(),
+                certs.get(first_pair.1.0).copied().flatten(),
+            )
             else {
-                return None;
-            };
-            let SlotCert::Live {
-                flip_start: fl1, ..
-            } = certs.get(first_pair.1.0).copied().flatten()?
-            else {
-                return None;
+                unproven!();
             };
             let flipped_first = canon_pair((fl0, first_pair.0.1), (fl1, first_pair.1.1));
-            let candidates = outputs_by_key.get(&(flipped_first, mom, dim, pole))?;
+            let Some(candidates) = outputs_by_key.get(&(flipped_first, mom, dim, pole)) else {
+                unproven!();
+            };
 
             // `matched`: `(o_b, Some((u_out, chi_out)))` for Live, `(o_b, None)` for Zero.
             let mut matched: Option<(usize, Option<(BasisU, GaussUnit)>)> = None;
@@ -4957,7 +4992,9 @@ fn certify_interactions(
                 }
             }
 
-            let (o_b, live_opt) = matched?;
+            let Some((o_b, live_opt)) = matched else {
+                unproven!();
+            };
             let start_b = step.outputs[o_b].3;
             paired[o_idx] = true;
             paired[o_b] = true;
@@ -4965,41 +5002,41 @@ fn certify_interactions(
                 Some((u_out, chi_out)) => {
                     next_writes.push((
                         start,
-                        SlotCert::Live {
+                        dim,
+                        Some(SlotCert::Live {
                             flip_start: start_b,
                             dim,
                             u: u_out,
                             phase: chi_out,
-                        },
+                        }),
                     ));
                     if o_b != o_idx {
                         next_writes.push((
                             start_b,
-                            SlotCert::Live {
+                            dim,
+                            Some(SlotCert::Live {
                                 flip_start: start,
                                 dim,
                                 u: u_out,
                                 phase: u_out.sq_sign().mul(chi_out),
-                            },
+                            }),
                         ));
                     }
                 }
                 None => {
-                    next_writes.push((start, SlotCert::Zero { dim }));
+                    next_writes.push((start, dim, Some(SlotCert::Zero { dim })));
                     if o_b != o_idx {
-                        next_writes.push((start_b, SlotCert::Zero { dim }));
+                        next_writes.push((start_b, dim, Some(SlotCert::Zero { dim })));
                     }
                 }
             }
         }
         // Reject overlapping output writes within the same step, and apply
         // writes via cell-range invalidation so any partial overwrite clears
-        // both the overwritten certificate and its partner.
+        // both the overwritten certificate and its partner (an unproven
+        // output's range is left without one).
         let mut step_written = vec![false; layout.size];
-        for &(start, cert) in &next_writes {
-            let dim = match cert {
-                SlotCert::Live { dim, .. } | SlotCert::Zero { dim } => dim,
-            };
+        for &(start, dim, _) in &next_writes {
             let stop = start.checked_add(dim)?;
             if stop > layout.size {
                 return None;
@@ -5011,14 +5048,13 @@ fn certify_interactions(
                 *cell = true;
             }
         }
-        for (start, cert) in next_writes {
-            let dim = match cert {
-                SlotCert::Live { dim, .. } | SlotCert::Zero { dim } => dim,
-            };
+        for (start, dim, cert) in next_writes {
             invalidate_slot_range(&mut certs, &mut cell_owner, start, dim)?;
-            certs[start] = Some(cert);
-            for cell in &mut cell_owner[start..start + dim] {
-                *cell = Some(start);
+            if let Some(cert) = cert {
+                certs[start] = Some(cert);
+                for cell in &mut cell_owner[start..start + dim] {
+                    *cell = Some(start);
+                }
             }
         }
     }
@@ -6271,6 +6307,13 @@ fn intern_sig_vars(
 /// Prove exact algebraic conjugation of every counterterm coupling slot
 /// `0..ct.couplings` across `ct.terms` and `ct.interference`, returning the
 /// exact per-slot runtime phase constraint (`Zero | Real | Imag | Any`).
+///
+/// Only the contributions to ket components an interference entry reads
+/// ([`Interference::read_ket_components`](super::interference::Interference::read_ket_components))
+/// enter the proof: any other component meets only zero metric cells, and a
+/// term without such a contribution reads no current the proof needs. A
+/// closure and its pruned form (`native_trees.prune_program`, which drops
+/// those contributions and terms) therefore get the same phases.
 #[allow(clippy::too_many_arguments)]
 fn certify_counterterm_slots(
     plan: &LoopProgramV4,
@@ -6287,11 +6330,30 @@ fn certify_counterterm_slots(
     let half = rows / 2;
     let n_slots = ct.couplings;
     let live_halves: Vec<usize> = (0..half).filter(|&h| scheme.live_born_rows[h]).collect();
-    let ct_exec_order: Vec<usize> = closure_exec_order(&ct.terms)
+    // The terms with their read contributions only (term indices kept).
+    let read = ct.interference.read_ket_components(ct.components);
+    let terms: Vec<Term> = ct
+        .terms
+        .iter()
+        .map(|term| Term {
+            kernel: term.kernel,
+            layout: term.layout,
+            blocks: term.blocks.clone(),
+            masks: term.masks.clone(),
+            sign: term.sign,
+            contributions: term
+                .contributions
+                .iter()
+                .copied()
+                .filter(|&(_, component, _)| read.get(component).copied().unwrap_or(true))
+                .collect(),
+        })
+        .collect();
+    let ct_exec_order: Vec<usize> = closure_exec_order(&terms)
         .into_iter()
         .filter(|&t_idx| {
             !only_finite
-                || ct.terms[t_idx]
+                || terms[t_idx]
                     .contributions
                     .iter()
                     .any(|&(c_slot, _, _)| ct.finite_slot[c_slot])
@@ -6299,16 +6361,15 @@ fn certify_counterterm_slots(
         .collect();
 
     let mut ct_contrib_intern: HashMap<&[(usize, usize, usize)], usize> = HashMap::default();
-    let mut ct_contrib_id: Vec<usize> = Vec::with_capacity(ct.terms.len());
-    for term in &ct.terms {
+    let mut ct_contrib_id: Vec<usize> = Vec::with_capacity(terms.len());
+    for term in &terms {
         let next = ct_contrib_intern.len();
         let id = *ct_contrib_intern
             .entry(term.contributions.as_slice())
             .or_insert(next);
         ct_contrib_id.push(id);
     }
-    let ct_term_slot_signs: Vec<Option<Vec<(usize, i8)>>> = ct
-        .terms
+    let ct_term_slot_signs: Vec<Option<Vec<(usize, i8)>>> = terms
         .iter()
         .map(|term| {
             let mut by_slot: BTreeMap<usize, i8> = BTreeMap::new();
@@ -6350,7 +6411,7 @@ fn certify_counterterm_slots(
             let by_sig_h = group_closure_terms_for_row(
                 plan,
                 trees,
-                &ct.terms,
+                &terms,
                 &ct_exec_order,
                 h,
                 born_certs,
@@ -6362,7 +6423,7 @@ fn certify_counterterm_slots(
             let by_sig_h2 = group_closure_terms_for_row(
                 plan,
                 trees,
-                &ct.terms,
+                &terms,
                 &ct_exec_order,
                 h2,
                 born_certs,
@@ -6400,7 +6461,7 @@ fn certify_counterterm_slots(
                             fast_ok = false;
                             break;
                         };
-                        let same_sign = (ct.terms[t1].sign < 0) == (ct.terms[t2].sign < 0);
+                        let same_sign = (terms[t1].sign < 0) == (terms[t2].sign < 0);
                         for &(c_slot, s_w) in slot_list {
                             if row_phase[c_slot] == CtSlotPhase::Zero {
                                 continue;
@@ -6439,7 +6500,7 @@ fn certify_counterterm_slots(
                 c1.clear();
                 c2.clear();
                 for &(t1, k1_id) in l1 {
-                    let term1 = &ct.terms[t1];
+                    let term1 = &terms[t1];
                     for &(c_slot, comp, w_idx) in &term1.contributions {
                         if (only_finite && !ct.finite_slot[c_slot])
                             || row_phase[c_slot] == CtSlotPhase::Zero
@@ -6457,7 +6518,7 @@ fn certify_counterterm_slots(
                     }
                 }
                 for &(t2, k2_id) in l2 {
-                    let term2 = &ct.terms[t2];
+                    let term2 = &terms[t2];
                     for &(c_slot, comp, w_idx) in &term2.contributions {
                         if (only_finite && !ct.finite_slot[c_slot])
                             || row_phase[c_slot] == CtSlotPhase::Zero

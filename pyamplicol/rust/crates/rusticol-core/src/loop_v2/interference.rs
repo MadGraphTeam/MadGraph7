@@ -1094,6 +1094,62 @@ impl Interference {
         (born_slots, vector_slots)
     }
 
+    /// Per ket component (`0..components`, the `ket` of [`Self::new`])
+    /// whether an entry can read it: a vector entry of its vector, a Born
+    /// component (basis element `b`, power `p`) of the entry's bra order and
+    /// a nonzero overlap cell `<b|t>` of power `n` that the projection keeps
+    /// at `n + p + q + grade` (`native_trees._live_ket`, the rule that
+    /// prunes the other components). Any other component meets only zero
+    /// metric cells. Conservative: cells that cancel in a class count as
+    /// read.
+    pub(crate) fn read_ket_components(&self, components: usize) -> Vec<bool> {
+        // Per (ket tensor, basis element) the powers of its nonzero cells.
+        let mut powers: BTreeMap<(usize, usize), BTreeSet<i32>> = BTreeMap::new();
+        match &self.cells {
+            MetricCells::List(cells) => {
+                for (b, t, n, value) in cells {
+                    if !(value[0].is_zero() && value[1].is_zero()) {
+                        powers.entry((*t, *b)).or_default().insert(*n);
+                    }
+                }
+            }
+            MetricCells::Table { values, ids } => {
+                for (t, row) in ids.iter().enumerate() {
+                    for (b, &id) in row.iter().enumerate() {
+                        for (n, value) in &values[id as usize] {
+                            if !(value[0].is_zero() && value[1].is_zero()) {
+                                powers.entry((t, b)).or_default().insert(*n);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut read = vec![false; components];
+        for entry in &self.entries {
+            let Ket::Vector(v) = entry.ket else {
+                continue;
+            };
+            for (q, kets) in &self.vectors[v] {
+                for &(t, k) in kets {
+                    if read[k] {
+                        continue;
+                    }
+                    read[k] = self.bra[entry.bra].iter().any(|(p, bras)| {
+                        bras.iter().any(|&(b, _)| {
+                            powers.get(&(t, b)).is_some_and(|ns| {
+                                ns.iter().any(|n| {
+                                    kept(n + p + q + entry.grade, entry.degree, self.depth)
+                                })
+                            })
+                        })
+                    });
+                }
+            }
+        }
+        read
+    }
+
     /// The metric classes in carrier `T`: per class, the exact sum of each
     /// (b, t) cell's kept powers times `3^e`, cast once. Table metrics share
     /// one transposed `u16`/`u32` cell-id array across all classes (saving
@@ -2198,6 +2254,41 @@ mod tests {
             depth,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn read_ket_components_follow_the_projection() {
+        // <b0|t0> at power 1 meets the bra's power 0: exponent 1. <b1|t1> at
+        // power -2 meets power 1: exponent -1 (and the zero <b0|t1> cell
+        // counts for nothing). <b1|t2> at power 1 meets power 1 and the
+        // ket's -1: exponent 1. The leading-colour projection (depth 0,
+        // degree 1) keeps exponent 1 only; full colour keeps every cell.
+        let list = vec![
+            (0, 0, 1, [r(1), r(0)]),
+            (0, 1, 1, [r(0), r(0)]),
+            (1, 1, -2, [r(2), r(0)]),
+            (1, 2, 1, [r(0), r(3)]),
+        ];
+        let table = MetricCells::Table {
+            values: vec![
+                vec![],
+                vec![(1, [r(1), r(0)])],
+                vec![(1, [r(0), r(0)])],
+                vec![(-2, [r(2), r(0)])],
+                vec![(1, [r(0), r(3)])],
+            ],
+            ids: vec![vec![1, 0], vec![2, 3], vec![0, 4]],
+        };
+        for cells in [MetricCells::List(list), table] {
+            assert_eq!(
+                program(cells.clone(), Some(0)).read_ket_components(3),
+                [true, false, true]
+            );
+            assert_eq!(
+                program(cells, None).read_ket_components(3),
+                [true, true, true]
+            );
+        }
     }
 
     #[test]
