@@ -7,9 +7,11 @@ IR node is one statement, so the result does not depend on the compiler fusing
 multiplies and adds differently per target.
 
 Values that are the same for every event (uniform: constants, single inputs,
-run-time sizes, loop indices and everything computed from them only) are scalars
-also in the vector code, broadcast where a vector operation uses them. Uniform
-values outside of loops are hoisted out of the batch loop.
+run-time sizes, loop indices, carried values of loops whose start and updates
+are uniform, and everything computed from them only) are scalars also in
+the vector code, broadcast where a vector operation uses them: loads at uniform
+indices are plain vector loads, not lane-by-lane gathers. Uniform values outside
+of loops are hoisted out of the batch loop.
 """
 
 import math
@@ -435,6 +437,8 @@ class _Emitter:
         self.graph_no = {id(trace.graph): 0}
         self.live, self.fused, self.fused_muls = {}, {}, set()
         self.need_bcast = set()
+        # id of a carry param -> whether it is the same for every event
+        self.carry_uniform = {}
         self.dims = set()
         self.tables = {}  # (values, dtype) -> array name
         # CUDA: the tables are __device__ arrays at namespace scope, named after
@@ -463,8 +467,15 @@ class _Emitter:
                 single = self.arg_types[n.attr[0]].single
                 u[id(n)] = single and all(u[id(a)] for a in n.args)
             elif n.op == "param":
-                u[id(n)] = n.attr[0] == "free" and u[id(self.root(n))]
-            elif n.op in ("scan", "proj", "store"):
+                if n.attr[0] == "free":
+                    u[id(n)] = u[id(self.root(n))]
+                else:
+                    u[id(n)] = self.carry_uniform.get(id(n), False)
+            elif n.op == "proj":
+                u[id(n)] = self.carry_uniform.get(
+                    id(n.args[0].attr.carries[n.attr]), False
+                )
+            elif n.op in ("scan", "store"):
                 u[id(n)] = False
             else:
                 u[id(n)] = all(u[id(a)] for a in n.args)
@@ -480,12 +491,33 @@ class _Emitter:
                     raise NotImplementedError(
                         f"{self.trace.name}: loop counts that differ between events"
                     )
-                body = n.attr
-                self.analyse(body.graph, list(body.new_carries) + body.graph.effects)
+                self.analyse_scan(n)
         if self.fma:
             self.fused.update(self.find_fused(nodes, roots))
             self.fused_muls |= {id(mul) for _, mul, _ in self.fused.values()}
         del no
+
+    def analyse_scan(self, n):
+        """The body of a loop. A carried value is uniform if the loop count and
+        its initial value are and the body computes a uniform new value from
+        the uniform carries (a fixed point: assume all such carries uniform,
+        drop those whose new value is not, repeat)."""
+        u = self.uniform
+        body = n.attr
+        count_uniform = u[id(n.args[0])]
+        inits = n.args[1 : 1 + len(body.carries)]
+        flags = [count_uniform and u[id(x)] for x in inits]
+        roots = list(body.new_carries) + body.graph.effects
+        while True:
+            for c, flag in zip(body.carries, flags):
+                self.carry_uniform[id(c)] = flag
+            self.analyse(body.graph, roots)
+            new_flags = [
+                flag and u[id(new)] for flag, new in zip(flags, body.new_carries)
+            ]
+            if new_flags == flags:
+                return
+            flags = new_flags
 
     def mark_broadcasts(self, graph, extra_roots=()):
         """Uniform values that vector operations use."""
@@ -505,10 +537,12 @@ class _Emitter:
                     need(x)
             elif n.op == "scan":
                 body = n.attr
-                for x in n.args[1 : 1 + len(body.carries)]:
-                    need(x)
-                for x in body.new_carries:
-                    need(x)
+                inits = n.args[1 : 1 + len(body.carries)]
+                for c, x, new in zip(body.carries, inits, body.new_carries):
+                    if not self.carry_uniform[id(c)]:
+                        # a vector carry: initial and new values as vectors
+                        need(x)
+                        need(new)
                 self.mark_broadcasts(body.graph)
             elif n.op == "store":
                 need(n.args[0])
@@ -828,10 +862,10 @@ class _Emitter:
         for n in nodes:
             key = id(n)
             if n.op == "param":
-                if n.attr[0] == "carry":
-                    self.names[key] = f"c{g}_{n.attr[1]}"
-                continue
-            if n.op == "size":
+                if n.attr[0] != "carry":
+                    continue
+                self.names[key] = f"c{g}_{n.attr[1]}"
+            elif n.op == "size":
                 self.names[key] = f"n_{n.attr}"
             elif n.op == "index":
                 self.names[key] = f"i{g}"
@@ -929,14 +963,13 @@ class _Emitter:
         return high_name if high else low_name
 
     def scan(self, n, out):
-        t = self.target
         body = n.attr
         g = self.graph_no[id(body.graph)]
         count = self.name(n.args[0])
         for k, c in enumerate(body.carries):
             init = n.args[1 + k]
-            ctype = t.type_of(c.dtype)
-            out.append(f"{ctype} c{g}_{k} = {self.vec(init)};")
+            ctype, value = self.carry_type(c), self.carry_value(c, init)
+            out.append(f"{ctype} c{g}_{k} = {value};")
         if body.reverse:
             head = f"for (me_int_t i{g} = {count} - 1; i{g} >= 0; --i{g}) {{"
         else:
@@ -948,11 +981,20 @@ class _Emitter:
         for k, (c, new) in enumerate(zip(body.carries, body.new_carries)):
             if new is c:
                 continue
-            ctype = t.type_of(c.dtype)
-            inner.append(f"const {ctype} n{g}_{k} = {self.vec(new)};")
+            ctype, value = self.carry_type(c), self.carry_value(c, new)
+            inner.append(f"const {ctype} n{g}_{k} = {value};")
             news.append(f"c{g}_{k} = n{g}_{k};")
         inner += news
         out.append((head, inner))
+
+    def carry_type(self, c):
+        """Uniform carries are scalars also in the vector code."""
+        if self.target.vector and not self.carry_uniform[id(c)]:
+            return self.target.type_of(c.dtype)
+        return scalar_type(c.dtype)
+
+    def carry_value(self, c, x):
+        return self.name(x) if self.carry_uniform[id(c)] else self.vec(x)
 
     # ------------------------------------------------------------ function
 
@@ -1033,8 +1075,14 @@ class _Emitter:
                 f"{ind}static constexpr {scalar_type(dtype)} {tname}[] = {{{lit}}};"
             )
 
+        # uniform values hoisted out of the batch loop, but not the carries of
+        # loops (which run in it) and what is computed from them
+        pinned = set()
+        for n in nodes:
+            if n.op == "proj" or any(id(x) in pinned for x in n.args):
+                pinned.add(id(n))
         hoisted = [n for n in nodes if self.hoist and self.uniform[id(n)]
-                   and n.op not in ("index",)]  # fmt: skip
+                   and n.op not in ("index",) and id(n) not in pinned]  # fmt: skip
         pre = []
         self.stmts(trace.graph, hoisted, pre)
         lines += [ind + x for x in pre]
