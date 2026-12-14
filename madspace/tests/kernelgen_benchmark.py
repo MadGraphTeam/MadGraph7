@@ -38,11 +38,26 @@ def worker(batch, repeats, kernels):
     import madspace as ms
     from madspace.torch import FunctionModule
 
+    placed_count = [0]
+
+    def placed(arr):
+        # a copy at a few cache lines into its block, as the madspace CPU
+        # allocator staggers tensors: page-aligned inputs all fall into the same
+        # L1 cache sets, which makes kernels up to 2x slower by chance
+        placed_count[0] += 1
+        offset = 8 * (placed_count[0] % 64)
+        block = torch.empty(arr.size + offset, dtype=torch.from_numpy(arr).dtype)
+        t = block[offset:].view(arr.shape)
+        t.copy_(torch.from_numpy(arr))
+        return t
+
     def batch_minor(arr, single):
-        if single or arr.ndim == 1:
+        if single:
             return torch.tensor(arr)
+        if arr.ndim == 1:
+            return placed(np.ascontiguousarray(arr))
         # (batch, ...) view on (..., batch) storage: batch stride one
-        t = torch.tensor(np.ascontiguousarray(np.moveaxis(arr, 0, -1)))
+        t = placed(np.ascontiguousarray(np.moveaxis(arr, 0, -1)))
         return t.permute(arr.ndim - 1, *range(arr.ndim - 1))
 
     context = ms.Context(ms.cpu_device(), 1)
