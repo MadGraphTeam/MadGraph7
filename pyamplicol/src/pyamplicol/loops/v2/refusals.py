@@ -1076,6 +1076,23 @@ LOOP_INTERNAL_REFUSALS = (
         "v2 engine",
         "engine fix per case",
     ),
+    LoopAdmissionRefusal(
+        "conjugate-vertex",
+        "a vertex not closed under conjugation, read at the root of a loop "
+        "through its conjugate rule, without exactly one conjugate rule at "
+        "its coupling orders, with several colour structures, with a ghost "
+        "leg, or whose conjugate rule the program leaves inert "
+        "(ct_sites.ConjugateVertexError; e.g. a counterterm vertex whose "
+        "Hermitian partner the model lacks)",
+        "the root closure reads a vertex not closed under conjugation "
+        "through the vertex of its antiparticles at the same coupling orders "
+        "(a Hermitian Lagrangian holds it), which must be unique, with one "
+        "colour structure and no ghost leg, and lowered by the program",
+        "report the request; a model that lacks the Hermitian partner of a "
+        "counterterm vertex needs it added",
+        "v2 engine",
+        "model or engine fix per case",
+    ),
 )
 _INTERNAL = {refusal.key: refusal for refusal in LOOP_INTERNAL_REFUSALS}
 

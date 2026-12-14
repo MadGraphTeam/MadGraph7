@@ -1108,7 +1108,7 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
     ConfigurationError = InvalidCmd
 
     debug_output = 'debug'
-    error_debug = """Please report this bug to developers\n
+    error_debug = """Please report this bug on https://github.com/MadGraphTeam/MadGraph7/issues\n
            More information is found in '%(debug)s'.\n
            Please attach this file to your report."""
     config_debug = error_debug
@@ -1777,10 +1777,14 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
                 misc.system_notify('Run %sfailed' % me_dir,
                               'Exception: %s' % error.__class__.__name__)
         except KeyboardInterrupt as error:
+            # the user stopped it: not a bug, so no debug file or report
+            os.chdir(self.__initpos)
             self.stop_on_keyboard_stop()
-            if __debug__:
-                self.nice_config_error(error, line)
+            logger.debug('%s interrupted', line, exc_info=True)
             logger.error(self.keyboard_stop_msg)
+            if getattr(self, 'options', {}).get('crash_on_error') is True:
+                logger.info('stop computation due to crash_on_error=True')
+                sys.exit('interrupted by the user')
 
         if stop:
             self.do_quit('all')

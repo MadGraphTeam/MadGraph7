@@ -874,7 +874,6 @@ private:
             }
             if (owns_data && data != nullptr) {
                 device.free(data);
-                --Tensor::tensor_count;
             } else if (data_owner != nullptr) {
                 data_owner->reset(device);
             } else if (external_reset) {
@@ -897,7 +896,6 @@ private:
                 } else {
                     device->free(data);
                 }
-                --Tensor::tensor_count;
             } else if (data_owner != nullptr) {
                 data_owner->reset_on_stream(stream);
             } else if (external_reset) {
@@ -961,7 +959,6 @@ private:
             impl->owns_data = false;
             impl->data_owner = parent.impl;
         } else if (data != nullptr) {
-            ++tensor_count;
             if constexpr (D::stream_ordered_alloc) {
                 impl->stream_ordered = true;
                 impl->stream = reinterpret_cast<std::uintptr_t>(device.stream());
@@ -970,10 +967,6 @@ private:
     }
 
     TensorImpl* impl;
-
-public:
-    /// Number of live tensors that currently own their storage.
-    static inline std::size_t tensor_count = 0;
 };
 
 } // namespace madspace

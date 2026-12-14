@@ -415,6 +415,18 @@ c The optional suffix preserves native provenance through offline reweighting.
                enddo
             enddo
          enddo
+c The momenta of the contribution, from which set_mu_central computes the
+c scales of the dynamical scale choices after the first one: those at
+c which the run set its scales of the first choice (scales2). These are
+c the real-emission momenta for the real emission and the MC terms
+c (real_kinematics_type), the Born-type momenta otherwise, also for the
+c G-function replacements of the counterterms in the H events (types 8,
+c 9 and 10). systematics.py takes the same momenta (real_type).
+         if (real_kinematics_type(itype(i))) then
+            momenta(:,:,i)=momenta_m(:,:,2,i)
+         else
+            momenta(:,:,i)=momenta_m(:,:,1,i)
+         endif
       enddo
       end
       
@@ -636,8 +648,9 @@ c     reset to the 0th member of the 1st set
       include 'nexternal.inc'
       include 'run.inc'
       integer ic,dd,i,j
-      double precision c_mu2_r,c_mu2_f,muR,muF,pp(0:3,nexternal)
-      if (dd.eq.1) then
+      double precision c_mu2_r,c_mu2_f,muR,muF(2),pp(0:3,nexternal)
+c A contribution without valid momenta keeps its central scales.
+      if (dd.eq.1 .or. .not.(momenta(0,1,ic).gt.0d0)) then
          c_mu2_r=scales2(2,ic)
          c_mu2_f=scales2(3,ic)
       else
@@ -651,7 +664,7 @@ c     need to recompute the scales using the momenta
          call set_ren_scale(pp,muR)
          c_mu2_r=muR**2
          call set_fac_scale(pp,muF)
-         c_mu2_f=muF**2
+         c_mu2_f=muF(1)**2
 c     reset the default dynamical_scale_choice
          dynamical_scale_choice=dyn_scale(1)
       endif

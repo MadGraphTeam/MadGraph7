@@ -314,7 +314,7 @@ R2_GGWWtb = Coupling(name = 'R2_GGWWtb',
                     order = {'QCD':2,'QED':2})
 
 R2_GGHHc = Coupling(name = 'R2_GGHHc',
-                    value = {0:'(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
+                    value = {0:'4.0*(-yc**2/2.0)*(1.0/2.0)*((complex(0,1)*G**2)/(8.0*cmath.pi**2))'},
                     order = {'QCD':2,'QED':2})
 
 # EDIT VH
@@ -404,7 +404,7 @@ UV_4Gb = Coupling(name = 'UV_4Gb',
                  value = '2.0*complex(0,1)*G_UVb*(G**2)',
                  order = {'QCD':4})
 
-UV_4Gt = Coupling(name = 'UV_4Ggt',
+UV_4Ggt = Coupling(name = 'UV_4Ggt',
                  value = '2.0*complex(0,1)*G_UVt*(G**2)',
                  order = {'QCD':4})
 
