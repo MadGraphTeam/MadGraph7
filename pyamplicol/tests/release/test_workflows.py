@@ -145,6 +145,7 @@ def test_candidate_ci_is_read_only_and_covers_release_hosts() -> None:
     assert "just source-gate" not in workflow
     assert workflow.count("tools/release/test_deployment.py") == 2
     assert "gcc-c++ gcc-gfortran make" in workflow
+    assert "gfortran-15" in workflow
     assert "brew install gcc" in workflow
     macos_job = workflow.split("  macos-candidate:\n", maxsplit=1)[1].split(
         "\n  manylinux-candidate:\n",
@@ -378,6 +379,7 @@ def test_release_workflow_uses_one_retained_sdist_and_all_targets() -> None:
     assert "python tools/release/check_dependencies.py" in workflow
     assert "tests/unit/test_dependency_gate.py" in workflow
     assert "just source-gate" not in workflow
+    assert "gfortran-15" in workflow
     assert "brew install gcc" in workflow
     assert f'RUSTUP_TOOLCHAIN: "{RUST_TOOLCHAIN}"' in macos_job
     assert "gcc-c++ gcc-gfortran make" in workflow
