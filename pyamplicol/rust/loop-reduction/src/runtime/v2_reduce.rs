@@ -355,14 +355,16 @@ pub struct V2Output {
     /// with an absolute error bound per Laurent coefficient `[finite, 1/eps,
     /// 1/eps^2]` (the largest over the frames that served the lane
     /// uncertified): the fast engine's double-double re-reduction's own
-    /// absolute estimate of a lane consistent with zero, where credible
+    /// absolute estimate of a lane consistent with zero, and the generic
+    /// engine's bound of a lane below the resolution of its own terms at
+    /// the ladder's highest rung (`below_resolution_bound`), where credible
     /// (finite, normal and positive). An uncertified lane absent here has
     /// no bound a check may use: one outside NinjaRS's rescue domain keeps
-    /// its binary64 value, and the generic engine's ladder records give none
-    /// (their rung bound is formed in f64, can overflow to a reported zero
-    /// and can belong to another rung than the value served). A check that
-    /// reads such a lane's value tests its residue together with these
-    /// bounds, and is inconclusive where one is missing.
+    /// its binary64 value, a generic ladder lane whose rung resolution is
+    /// not credible (formed in f64, an overflowing term modulus reads zero)
+    /// gives none, nor does a lane served from its best value after a
+    /// refusal. A check that reads such a lane's value tests its residue
+    /// together with these bounds, and is inconclusive where one is missing.
     pub uncertified_bounds: Vec<(usize, usize, [f64; 3])>,
 }
 
@@ -2269,6 +2271,43 @@ where
     }
 }
 
+/// The absolute error bound of the value served for a lane the generic
+/// engine's ladder found below the resolution of its own terms at its
+/// highest rung (`LadderOutcome::BelowResolution`), or None.
+///
+/// That rung's value `V'` is within its resolution `r` of the terms
+/// (`|V'| <= 2^(m - p') M'`, the record's `absolute_bound`) and its own
+/// error is within `r` as well (the growth of its rounding is below
+/// `2^m`), so the lane's true value is within `2 r` of zero, and the served
+/// value `b` (the record's best, of whichever rung or the base pass) within
+/// `|b| + 2 r` of it. Taken as the largest over the Laurent coefficients,
+/// for each. The resolution is formed in f64 from the term moduli: it is
+/// used only where it is credible ([`credible_bound`]: finite, normal and
+/// positive; an overflowing modulus reads zero or infinity), or where a
+/// coefficient has no terms and a zero value; otherwise no bound.
+fn below_resolution_bound<T: NativeFloat>(record: &crate::LadderLaneRecord<T>) -> Option<[f64; 3]>
+where
+    Complex<T>: Real + EvaluationDomain,
+{
+    let best = record.best.as_ref()?;
+    let (resolution, moduli) = (record.absolute_bound?, record.term_moduli?);
+    let mut largest = 0f64;
+    for ((z, r), m) in best.iter().zip(resolution).zip(moduli) {
+        let size = z.re.to_f64().abs() + z.im.to_f64().abs();
+        if !size.is_finite() {
+            return None;
+        }
+        if m == 0.0 && size == 0.0 {
+            continue;
+        }
+        if !(credible_bound(r) && m.is_finite()) {
+            return None;
+        }
+        largest = largest.max(size + 2.0 * r);
+    }
+    credible_bound(largest).then_some([largest; 3])
+}
+
 /// A ladder record's own absolute bound per Laurent coefficient (the
 /// record's finite bound, else its estimate times its term moduli), or None
 /// without either.
@@ -2441,6 +2480,7 @@ where
             let mut rescued: Vec<Option<(RescueCarrier, f64)>> = vec![None; end - start];
             let mut best: Vec<Option<[Complex<T>; 3]>> = vec![None; end - start];
             let mut rescued_vanishing: Vec<Option<(RescueCarrier, f64)>> = vec![None; end - start];
+            let mut vanishing_bound: Vec<Option<[f64; 3]>> = vec![None; end - start];
             let mut zero_reason: Vec<Option<&'static str>> = vec![None; end - start];
             for record in reductions.take_ladder_records() {
                 let Ok(row) = usize::try_from(record.id) else {
@@ -2476,6 +2516,7 @@ where
                     // rounding of its terms) is served at its rung value, not
                     // refused: a lane that cancels to zero by symmetry would
                     // otherwise fail at every carrier. Recorded as a rescue.
+                    vanishing_bound[row] = below_resolution_bound(&record);
                     best[row] = record.best;
                     let carrier = rescue_carrier(record.precision_bits);
                     rescued_vanishing[row] = Some((carrier, record.estimate));
@@ -2501,35 +2542,39 @@ where
                     .into_iter()
                     .zip(rescued)
                     .zip(best)
-                    .zip(rescued_vanishing)
+                    .zip(rescued_vanishing.into_iter().zip(vanishing_bound))
                     .zip(zero_reason)
-                    .map(|((((lane, rescued), best), vanishing), zero)| match best {
-                        Some(value) if lane.value.is_none() => Outcome {
-                            status: "success".into(),
-                            value: Some(value),
-                            uv: None,
-                            uncertified: vanishing.map(|_| UNCERTIFIED_BELOW_RESOLUTION).or(zero),
-                            // No check budget from the generic ladder's records:
-                            // its rung bound is formed in f64 (a term modulus
-                            // times 256 can overflow and read as zero) and can
-                            // belong to another rung than the value served.
-                            // The lane is served, its bound unavailable
-                            // (`V2Output::uncertified_bounds`).
-                            bound: None,
-                            rescued: vanishing,
+                    .map(
+                        |((((lane, rescued), best), (vanishing, below)), zero)| match best {
+                            Some(value) if lane.value.is_none() => Outcome {
+                                status: "success".into(),
+                                value: Some(value),
+                                uv: None,
+                                uncertified: vanishing
+                                    .map(|_| UNCERTIFIED_BELOW_RESOLUTION)
+                                    .or(zero),
+                                // A lane below the resolution of its own terms at
+                                // the ladder's highest rung carries that rung's
+                                // bound where it is credible
+                                // (`below_resolution_bound`); a lane served from
+                                // its best value after a refusal carries none
+                                // (`V2Output::uncertified_bounds`).
+                                bound: vanishing.and(below),
+                                rescued: vanishing,
+                            },
+                            _ => Outcome {
+                                status: lane
+                                    .status
+                                    .strip_prefix("epsilon sector 0: ")
+                                    .map_or(lane.status.clone(), str::to_owned),
+                                value: lane.value.map(|v| [v.finite, v.single_pole, v.double_pole]),
+                                uv: None,
+                                rescued,
+                                uncertified: None,
+                                bound: None,
+                            },
                         },
-                        _ => Outcome {
-                            status: lane
-                                .status
-                                .strip_prefix("epsilon sector 0: ")
-                                .map_or(lane.status.clone(), str::to_owned),
-                            value: lane.value.map(|v| [v.finite, v.single_pole, v.double_pole]),
-                            uv: None,
-                            rescued,
-                            uncertified: None,
-                            bound: None,
-                        },
-                    }),
+                    ),
             );
         }
         Ok(outcomes)
@@ -4142,9 +4187,10 @@ mod tests {
         let output = generic.reduce(&[group], options).unwrap();
         let status = output.direct[0].statuses()[0].1.clone();
         let uncertified = output.uncertified.iter().any(|&(g, r, _)| (g, r) == (0, 0));
-        // Whatever the ladder decides, an uncertified lane of the generic
-        // engine carries no check budget, and a served value is never a
-        // certified success unless it is right.
+        // Whatever the ladder decides, this lane carries no check budget
+        // (its rung's resolution is not credible: the overflowing term
+        // modulus reads zero), and a served value is never a certified
+        // success unless it is right.
         assert!(
             output.uncertified_bounds.is_empty(),
             "{:?}",
@@ -4159,6 +4205,75 @@ mod tests {
         }
         assert!(credible_bound(1e-300) && !credible_bound(0.0));
         assert!(!credible_bound(f64::INFINITY) && !credible_bound(1e-310));
+    }
+
+    /// A symmetry zero in the generic double-double engine: the bubble
+    /// `N = 1 + 2 q0` of equal masses vanishes exactly, so its ladder finds
+    /// it below the resolution of its own terms at every rung. It is served
+    /// uncertified with a bound (`below_resolution_bound`) that covers its
+    /// served value and is small next to its terms, so a check that adds the
+    /// bounds of its uncertified lanes to its residue can conclude; the lane
+    /// `N = 1 + 2 q0 + 2^-60`, whose true value is not zero, carries none
+    /// that excludes its true value.
+    #[test]
+    fn a_generic_symmetry_zero_carries_a_bound_that_covers_its_value() {
+        let _unlock = pyamplicol::unlock();
+        let dd = |x: f64| DoubleFloat::from(x);
+        let run = |c0: DoubleFloat, c1: f64| {
+            let mut generic = V2Reducer::new("double-double", None, "generic", true).unwrap();
+            let bits = generic.precision_bits();
+            let c = |x: f64| Complex::new(dd(x), dd(0.0));
+            let batch = |values: Vec<Complex<DoubleFloat>>, columns| {
+                Batch::typed(values, vec![0], columns, bits).unwrap()
+            };
+            let mut shifts = vec![c(0.0); 8];
+            shifts[4] = c(1.0);
+            let shifts = batch(shifts, 8);
+            let masses = batch(vec![c(4.0), c(4.0)], 2);
+            let scales = batch(vec![c(1.0)], 1);
+            let s_matrix = batch(vec![c(0.0), c(1.0), c(1.0), c(0.0)], 4);
+            let mut numerator = vec![c(0.0); ncoeff(1)];
+            numerator[0] = Complex::new(c0, dd(0.0));
+            numerator[1] = c(c1);
+            let coefficients = batch(numerator, ncoeff(1));
+            let group = FamilyGroup {
+                propagators: 2,
+                shifts: &shifts,
+                masses_squared: &masses,
+                scales_squared: &scales,
+                s_matrix: &s_matrix,
+                coefficients: &coefficients,
+            };
+            let options = ReduceOptions {
+                poles: Poles::None,
+                ..ReduceOptions::default()
+            };
+            generic.reduce(&[group], options).unwrap()
+        };
+        let zero = run(dd(1.0), 2.0);
+        assert_eq!(zero.uncertified.len(), 1, "{:?}", zero.uncertified);
+        assert_eq!(zero.uncertified[0].2, UNCERTIFIED_BELOW_RESOLUTION);
+        let &(_, _, bound) = zero.uncertified_bounds.first().expect("a bound");
+        let value = dd_finite(zero.direct[0].values().unwrap().data());
+        assert!(value.re.hypot(value.im) <= bound[0], "{value:?} {bound:?}");
+        assert!(credible_bound(bound[0]) && bound[0] < 1e-25, "{bound:?}");
+        assert_eq!(bound, [bound[0]; 3]);
+        // A lane that does not vanish: served certified, or uncertified with
+        // a bound that covers its true value (the bubble's finite part is
+        // linear in the constant coefficient, `2^-60` times that of `N = 1`).
+        let shift = 2f64.powi(-60);
+        let unit = dd_finite(run(dd(1.0), 0.0).direct[0].values().unwrap().data());
+        let truth = Complex::new(unit.re * shift, unit.im * shift);
+        let near = run(dd(1.0) + dd(shift), 2.0);
+        let value = dd_finite(near.direct[0].values().unwrap().data());
+        let error = (value.re - truth.re).hypot(value.im - truth.im);
+        match near.uncertified_bounds.first() {
+            Some(&(_, _, b)) => assert!(error <= b[0], "error {error:e} above {b:?}"),
+            None => assert!(
+                error <= 1e-12 * truth.re.hypot(truth.im),
+                "{value:?} against {truth:?}"
+            ),
+        }
     }
 
     #[test]
