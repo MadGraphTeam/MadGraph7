@@ -127,13 +127,18 @@ def runtime_outputs(tmp_path, device="cpu"):
     return dict(np.load(out))
 
 
+def _commands():
+    commands = {}
+    for doc in yaml.safe_load_all((HERE.parent / "instruction_set.yaml").read_text()):
+        commands.update(doc)
+    return commands
+
+
 def runtime_backward_kernels():
     """The differentiable kernels, whose madspace backward is the generated one.
     Those only differentiable through kernelgen are skipped in builds without
     their backward kernels (KERNELGEN_EXTRA_BACKWARD=OFF)."""
-    commands = {}
-    for doc in yaml.safe_load_all((HERE.parent / "instruction_set.yaml").read_text()):
-        commands.update(doc)
+    commands = _commands()
     extra = getattr(ms, "kernelgen_extra_backward", True)
     params = []
     for k in KERNELS:
@@ -160,19 +165,26 @@ def test_runtime_backward_matches_numpy(kernel):
 def check_runtime_backward(kernel, device="cpu"):
     """The generated backward in the madspace runtime on device against the
     numpy one (also run by test_kernelgen_gpu.py)."""
-    args = make_inputs(kernel, 500, massless=0.0, extra=())
+    kdef = REGISTRY[kernel]
+    # instructions over the batch and fixed extra dimensions (dims: 2, e.g. the
+    # rational quadratic splines) need them in the inputs
+    dims = _commands()[kernel].get("dims", 1) if kernel in _commands() else 1
+    extra = EXTRA[: dims - 1] if dims > 1 else ()
+    args = make_inputs(kernel, 500, massless=0.0, extra=extra)
     args = GRAD_INPUTS.get(kernel, lambda a: a)(args)
-    trace = REGISTRY[kernel].trace()
+    trace = kdef.trace()
     out = backend_numpy.run(trace, args)
     rng = np.random.default_rng(5)
     out_grads = {
-        o: rng.normal(size=np.shape(v)) * (t.dtype == "f")
+        o: rng.normal(size=np.shape(v)) * (t.dtype in ("f", "s"))
         for (o, t), v in zip(trace.outputs, out.values())
     }
-    ref = backend_numpy.run(
-        autodiff.backward(trace),
-        {**args, **{f"{o}_grad": g for o, g in out_grads.items()}},
-    )
+    grad_args = {f"{o}_grad": g for o, g in out_grads.items()}
+    # the runtime runs the manual backward of a kernel that has one
+    if kdef.backward_fn is None:
+        ref = backend_numpy.run(autodiff.backward(trace), {**args, **grad_args})
+    else:
+        ref = backend_numpy.run(_manual_backward(kdef), {**args, **out, **grad_args})
     ours = run_madspace_backward(kernel, args, out_grads, device=device)
     n = len(next(iter(ours.values())))
     expected = {k: ref.get(f"{k}_grad", np.zeros_like(g)) for k, g in ours.items()}
@@ -193,6 +205,8 @@ def check_runtime_backward(kernel, device="cpu"):
     for name, grad in ours.items():
         diff = np.abs(grad - expected[name]).reshape(n, -1)
         rtol = RUNTIME_BACKWARD_RTOL.get(kernel, 1e-6)
+        if grad.dtype == np.float32:
+            rtol = max(rtol, 1e-4)
         bad = ~(diff <= rtol * scale[:, None]) & ~(
             np.isnan(grad) & np.isnan(expected[name])
         ).reshape(n, -1)
