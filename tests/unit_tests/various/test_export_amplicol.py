@@ -15,6 +15,7 @@
 """Test the pyamplicol handling of export_amplicol, with a fake generation
 instead of pyamplicol."""
 
+import gzip
 import json
 import os
 import shutil
@@ -430,6 +431,48 @@ class TestCheckPyamplicol(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('generated with pyamplicol 0.0.0', result.stderr)
+
+
+class TestLoadMetadata(unittest.TestCase):
+    """The UMAMI metadata of an artifact, gzip-compressed or plain, with one
+    provider or an index of several."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root = os.path.join(self.tmp, 'API', 'umami')
+
+    def put(self, relative, value, compressed):
+        path = os.path.join(self.root, relative + ('.gz' if compressed else ''))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = json.dumps(value).encode()
+        with open(path, 'wb') as stream:
+            stream.write(gzip.compress(data, mtime=0) if compressed else data)
+
+    def test_documents_in_every_layout(self):
+        documents = [{'provider': {'id': 'p0'}}, {'provider': {'id': 'p1'}}]
+        for compressed in (True, False):
+            for count in (1, 2):
+                with self.subTest(compressed=compressed, count=count):
+                    shutil.rmtree(self.root, ignore_errors=True)
+                    if count == 1:
+                        self.put('metadata.json', documents[0], compressed)
+                    else:
+                        entries = []
+                        for document in documents:
+                            relative = 'providers/%s/metadata.json' % document['provider']['id']
+                            self.put(relative, document, compressed)
+                            entries.append({'id': document['provider']['id'],
+                                            'metadata': relative + ('.gz' if compressed else '')})
+                        self.put('metadata.json', {'kind': 'pyamplicol-umami-provider-index',
+                                                   'providers': entries}, False)
+                    self.assertEqual(export_amplicol.load_metadata(self.tmp), documents[:count])
+
+    def test_provider_paths_stay_in_the_bundle(self):
+        self.put('metadata.json', {'kind': 'pyamplicol-umami-provider-index',
+                                   'providers': [{'id': 'p0', 'metadata': '../x.json'}]}, False)
+        with self.assertRaises(ValueError):
+            export_amplicol.load_metadata(self.tmp)
 
 
 class FakeModel(dict):

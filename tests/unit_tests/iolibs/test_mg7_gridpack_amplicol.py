@@ -31,7 +31,8 @@ class TestAmplicolGridpackShell(unittest.TestCase):
     RUNTIME = ("artifact.json", "process-groups.json", "evaluators.pacbin",
                "payloads.pacbin", "model/compiled-model.json",
                "model/eager-kernel-pack.json", "recurrence/other.json")
-    GENERATION_ONLY = ("API/umami/metadata.json", "API/umami/umami.c",
+    GENERATION_ONLY = ("API/umami/metadata.json", "API/umami/metadata.json.gz",
+                       "API/umami/umami.c",
                        "API/validation_points.dat", "config/effective.toml",
                        "recurrence/schedule-index.json", "model/parameters.json")
 

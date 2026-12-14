@@ -31,6 +31,7 @@ relabelling that is a symmetry of the allowed vertices are generated once
 representative.
 """
 
+import gzip
 import hashlib
 import json
 import logging
@@ -120,17 +121,27 @@ def write_rusticol_config(subproc_dir, pyamplicol):
         json.dump(pyamplicol, stream, indent=2)
 
 
+def read_metadata_file(path):
+    """One UMAMI metadata file, gunzipped when it is named *.gz."""
+    with (gzip.open if path.endswith('.gz') else open)(path, 'rt', encoding='utf-8') as stream:
+        return json.load(stream)
+
+
 def load_metadata(artifact):
-    """The UMAMI metadata documents of an artifact, one per provider."""
-    root = pjoin(artifact, 'API', 'umami')
-    with open(pjoin(root, 'metadata.json')) as stream:
-        data = json.load(stream)
+    """The UMAMI metadata documents of an artifact, one per provider: the
+    document is metadata.json.gz, or metadata.json (an index with several
+    providers, or a document of an older or uncompressed artifact)."""
+    root = os.path.realpath(pjoin(artifact, 'API', 'umami'))
+    path = pjoin(root, 'metadata.json.gz')
+    data = read_metadata_file(path if os.path.isfile(path) else pjoin(root, 'metadata.json'))
     if data.get('kind') != 'pyamplicol-umami-provider-index':
         return [data]
     documents = []
     for provider in data['providers']:
-        with open(pjoin(root, provider['metadata'])) as stream:
-            documents.append(json.load(stream))
+        path = os.path.realpath(pjoin(root, provider['metadata']))
+        if os.path.commonpath([root, path]) != root:
+            raise ValueError('UMAMI metadata path %r leaves %s' % (provider['metadata'], root))
+        documents.append(read_metadata_file(path))
     return documents
 
 
