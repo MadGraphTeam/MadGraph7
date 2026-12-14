@@ -2441,6 +2441,10 @@ class NativeExecutor:
         # scatter and reduction lanes: ``plan/live.rs``, ``trees_rows.rs``)
         # and exports them only; None keeps every row.
         self.row_mask: tuple[bool, ...] | None = None
+        # Amplitude-mode plans: whether the next calls dress every row
+        # (``runs(resolved=True)``, helicity-resolved outputs): no
+        # ``DressHalving`` partner reconstruction.
+        self.dress_every_row = False
         # The plan families the next calls dress (one flag per plan family;
         # None dresses every one): a diagnostic selection, e.g. NinjaRS on
         # the families of a TIR-only plan it reduces (m-lit lit-eft).
@@ -2943,6 +2947,7 @@ class NativeExecutor:
         ward: Any = None,
         rows: Iterable[rx.Row] | None = None,
         reduction: str | None = None,
+        resolved: bool = False,
     ) -> tuple[Any, list[Any], list[list[Any]], dict[int, list[str]]]:
         """The point evaluations ``evaluate`` assembles its results from: the
         precision, the reference evaluation of every point (re-tested in the
@@ -2957,8 +2962,29 @@ class NativeExecutor:
         squared). ``reduction`` is the
         effective backend the call's result records (``VirtualReduction.
         effective``; None: the current context's, ``reduction.running``): the
-        executor calls of the run reduce on it."""
+        executor calls of the run reduce on it. ``resolved`` (amplitude mode:
+        outputs per helicity row) dresses every row the call keeps: no
+        partner row is reconstructed from its representative
+        (``DressHalving``), so each row is bitwise its single-helicity
+        selection's."""
 
+        if resolved and self.exported.amplitude is not None:
+            self.dress_every_row = True
+            try:
+                return self.runs(
+                    points,
+                    scales,
+                    parameters=parameters,
+                    precision=precision,
+                    poles=poles,
+                    stability=stability,
+                    schedule=schedule,
+                    ward=ward,
+                    rows=rows,
+                    reduction=reduction,
+                )
+            finally:
+                self.dress_every_row = False
         with nullcontext() if reduction is None else running(reduction):
             if rows is None:
                 return self._runs(
@@ -3375,6 +3401,8 @@ class NativeExecutor:
             options["term_scale"] = True
         if self.exported.amplitude is not None and self.row_mask is not None:
             options["rows"] = list(self.row_mask)
+        if self.exported.amplitude is not None and self.dress_every_row:
+            options["dress_halving"] = False
         if self.family_mask is not None:
             options["families"] = list(self.family_mask)
         # The reduction backend of the call (``reduction.running``; nothing

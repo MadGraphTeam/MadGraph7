@@ -1272,6 +1272,7 @@ class InducedColumns:
                 stability=stability,
                 rows=self._rows(),
                 reduction=reduction,
+                resolved=self.resolved,
             )
         sources = observables.sources
         forms = observables.forms(precision)

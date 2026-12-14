@@ -1143,6 +1143,7 @@ impl V2Runtime {
                 arith,
                 monitoring,
                 mask.as_deref(),
+                !matches!(call, InducedCall::Resolved { .. }),
                 &mut |index, vectors, width| {
                     let spin = spins.get(index).filter(|spin| !spin.is_empty());
                     let (amplitudes, rows, coefficients) = match spin {
@@ -1286,15 +1287,19 @@ impl V2Runtime {
             arith,
             Monitoring::default(),
             None,
+            true,
             &mut per_point,
         )
     }
 
     /// [`V2Runtime::induced_points`] with the stability monitoring's
     /// executor options and collection (`monitoring`, the reference
-    /// evaluation of a monitored batch: its re-test frame and term scale)
-    /// and the plan rows the call dresses (`rows`, one flag per plan row;
-    /// None: every row; `NativeExecutor.runs(rows=...)`).
+    /// evaluation of a monitored batch: its re-test frame and term scale),
+    /// the plan rows the call dresses (`rows`, one flag per plan row;
+    /// None: every row; `NativeExecutor.runs(rows=...)`) and whether its
+    /// outputs sum the helicity rows (`summed`: `DressHalving` may then
+    /// reconstruct the partner rows; a helicity-resolved call dresses every
+    /// row, so each row is bitwise its single-helicity selection's).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn induced_points_with<T: Native, A: Lift<T> + Squaring, R>(
         &mut self,
@@ -1307,6 +1312,7 @@ impl V2Runtime {
         arith: &A,
         mut monitoring: Monitoring<'_, A::N>,
         rows: Option<&[bool]>,
+        summed: bool,
         per_point: &mut impl FnMut(usize, &Vectors<A::N>, usize) -> RusticolResult<R>,
     ) -> RusticolResult<Vec<Result<R, PointFailure>>>
     where
@@ -1341,11 +1347,11 @@ impl V2Runtime {
                 precision, lanes, &values, scales, &incoming, poles, liveness, zero,
             )?,
         };
-        // A call dressing every row: `DressHalving` where its certificate
-        // holds (the representative rows dressed, the partners
-        // reconstructed; the trees and kets above keep every row).
+        // A helicity-summed call dressing every row: `DressHalving` where
+        // its certificate holds (the representative rows dressed, the
+        // partners reconstructed; the trees and kets above keep every row).
         let halving = match &liveness {
-            None if self.dress_halving() => Some(
+            None if summed && self.dress_halving() => Some(
                 self.process
                     .induced_liveness(lanes, &values, &bound, &options)?,
             ),
