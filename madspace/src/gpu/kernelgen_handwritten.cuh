@@ -11,9 +11,17 @@
 namespace madspace {
 namespace gpu {
 
+// number of arguments of a hand-written kernel: only those are passed to it
 template <auto kernel>
-__global__ void
-kg_handwritten_kernel(const KgArgs args, std::size_t begin, std::size_t end) {
+constexpr int kg_handwritten_n_args =
+    kernels::detail::KgEventCall<decltype(kernel)>::n_params;
+
+template <auto kernel>
+__global__ void kg_handwritten_kernel(
+    const KgArgsN<kg_handwritten_n_args<kernel>> args,
+    std::size_t begin,
+    std::size_t end
+) {
     std::size_t b = begin + blockIdx.x * blockDim.x + threadIdx.x;
     if (b >= end) {
         return;
@@ -23,7 +31,9 @@ kg_handwritten_kernel(const KgArgs args, std::size_t begin, std::size_t end) {
 
 template <auto kernel>
 void kg_handwritten_launch(const KgArgs& args, std::size_t batch_size, KgStream stream) {
-    kg_launch_kernel(kg_handwritten_kernel<kernel>, args, batch_size, stream);
+    kg_launch_kernel<kg_handwritten_n_args<kernel>>(
+        kg_handwritten_kernel<kernel>, args, batch_size, 1, stream
+    );
 }
 
 } // namespace gpu
