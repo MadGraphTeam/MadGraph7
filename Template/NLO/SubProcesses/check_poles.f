@@ -5,6 +5,7 @@ c     This is the driver for the whole calculation
 c**************************************************************************
       use mint_module
       use FKSParams
+      use weight_lines, only: dens_rerun
       implicit none
 C
 C     CONSTANTS
@@ -71,6 +72,18 @@ cc
       double complex ret_amp_split_cnt(amp_split_size,2,nsplitorders)
       double complex ret_saveamp(ngraphs,max_bhel)
       double precision amp_split_finite_ML(amp_split_size)
+c With density_weights (an output made with --density), the poles are
+c also checked for each element of the density matrix (see below)
+      integer idens, n_dens_chk, nfail_dens, ncheck_dens
+      integer density_n_active
+      external density_n_active
+      character*40 dens_label
+      double precision ml_dbl, ml_sgl, fks_dbl, fks_sgl, hel_dbl,
+     $     hel_sgl, dev_dens, worst_dens
+      double precision amp_split_poles_ML(amp_split_size,2),
+     $     amp_split_poles_FKS(amp_split_size,2)
+      common /to_amp_split_poles_ML/amp_split_poles_ML
+      common /to_amp_split_poles_FKS/amp_split_poles_FKS
 
 C-----
 C  BEGIN CODE
@@ -156,6 +169,12 @@ c need to be included, and we can simply quit the process.
 
       nfail = 0
       npointsChecked = 0
+      n_dens_chk=density_n_active()
+      nfail_dens=0
+      ncheck_dens=0
+      worst_dens=0d0
+      if (n_dens_chk.gt.0) write(*,*) 'Poles also checked for each of'/
+     $     /' the',n_dens_chk,' elements of the density matrix'
 
 c Make sure that stability checks are always used by MadLoop, even for
 c initialization
@@ -287,6 +306,59 @@ C         Otherwise, perform the check
           endif
           write(*,*)
 
+c Density matrix: the same point once per element k, with its projector
+c W_k on the Born, on the MadFKS poles and on the MadLoop virtual
+c (density_set_element), through the frame of the density weights, as
+c in the density reruns of the integration (dens_rerun: BinothLHA skips
+c its own check, whose relative measure fails on rounding for elements
+c that vanish at Born level). The poles of element k are compared with
+c the deviation relative to the poles of the helicity sum at the same
+c point, with the threshold of BinothLHA (10 x tolerance). The lines
+c start with PASSED/FAILED, as for the helicity sum, and end with
+c 'density element k': the launch counts them per element.
+          if (n_dens_chk.gt.0) then
+             hel_dbl=sum(amp_split_poles_ML(1:amp_split_size,2))
+             hel_sgl=sum(amp_split_poles_ML(1:amp_split_size,1))
+             dens_rerun=.true.
+             do idens=1,n_dens_chk
+                call density_set_element(idens)
+                call density_element_label(idens,dens_label)
+                call sborn_amp_frame(p_born,amp2,jamp2,ret_amp_split,
+     &               ret_amp_split_cnt,born,ans_cnt,ret_saveamp)
+                call binothlha_amp_frame(p_born,born,virt_wgt,
+     &               ret_amp_split,ret_saveamp,amp_split_finite_ML,
+     &               ret_amp_split_cnt)
+                ml_dbl=sum(amp_split_poles_ML(1:amp_split_size,2))
+                ml_sgl=sum(amp_split_poles_ML(1:amp_split_size,1))
+                call getpoles(p,QES2,fks_dbl,fks_sgl,fksprefact)
+                fks_dbl=sum(amp_split_poles_FKS(1:amp_split_size,2))
+                fks_sgl=sum(amp_split_poles_FKS(1:amp_split_size,1))
+                dev_dens=abs(ml_dbl-fks_dbl)+abs(ml_sgl-fks_sgl)
+                if (abs(hel_dbl)+abs(hel_sgl).gt.0d0) dev_dens=dev_dens
+     $               /(abs(hel_dbl)+abs(hel_sgl))
+                worst_dens=max(worst_dens,dev_dens)
+                ncheck_dens=ncheck_dens+1
+                if (tolerance.lt.0d0 .or.
+     $               dev_dens.lt.10d0*tolerance) then
+                   write(*,'(a,e10.3,a,e10.3,a,i3,1x,a)') ' PASSED ',
+     $                  tolerance,'  deviation ',dev_dens,
+     $                  '  density element ',idens,trim(dens_label)
+                else
+                   nfail_dens=nfail_dens+1
+                   write(*,'(a,e10.3,a,e10.3,a,i3,1x,a)') ' FAILED ',
+     $                  tolerance,'  deviation ',dev_dens,
+     $                  '  density element ',idens,trim(dens_label)
+                   write(*,*) '   double pole: MadFKS ',fks_dbl,
+     $                  ' OLP ',ml_dbl
+                   write(*,*) '   single pole: MadFKS ',fks_sgl,
+     $                  ' OLP ',ml_sgl
+                endif
+             enddo
+             call density_unset()
+             dens_rerun=.false.
+             write(*,*)
+          endif
+
       if (npointsChecked.lt.npoints) goto 200
 c Check every Born flavour, so that the helicity filters of all virtual
 c rows are written here and not by the integration jobs.
@@ -298,6 +370,11 @@ c rows are written here and not by the integration jobs.
           write(*,*) 'NUMBER OF POINTS FAILING THE CHECK', 
      1     nfail
           write(*,*) 'TOLERANCE ', tolerance
+          if (n_dens_chk.gt.0) then
+             write(*,*) 'DENSITY ELEMENTS: CHECKS PASSING',
+     1            ncheck_dens-nfail_dens,', FAILING',nfail_dens,
+     2            ', LARGEST DEVIATION',worst_dens
+          endif
 
       return
       end

@@ -6377,13 +6377,23 @@ RESTART = %(mint_mode)s
         content = open(log).read()
         npass = 0
         nfail = 0
+        # with density_weights, check_poles also checks each element of the
+        # density matrix at the same points: lines ending with 'density
+        # element k <label>', counted per element (a single element failing
+        # everywhere must stop the run too)
+        dens = {}
         for line in content.split('\n'):
-            if 'PASSED' in line:
+            if 'PASSED' not in line and 'FAILED' not in line:
+                continue
+            tolerance = float(line.split()[1])
+            if 'density element' in line:
+                key = line.split('density element')[1].strip()
+                count = dens.setdefault(key, [0, 0])
+                count['FAILED' in line] += 1
+            elif 'PASSED' in line:
                 npass +=1
-                tolerance = float(line.split()[1])
-            if 'FAILED' in line:
+            else:
                 nfail +=1
-                tolerance = float(line.split()[1])
 
         if nfail + npass == 0:
             logger.warning('0 points have been tried')
@@ -6394,6 +6404,18 @@ RESTART = %(mint_mode)s
         else:
             logger.info('   Poles successfully cancel for %d points over %d (tolerance=%2.1e)' \
                     %(npass, nfail+npass, tolerance))
+        if dens:
+            bad = sorted(k for k, (p, f) in dens.items()
+                         if float(f) / (p + f) > 0.1)
+            if bad:
+                raise aMCatNLOError('Poles do not cancel for the density-'
+                    'matrix element(s) %s, run cannot continue (see %s)'
+                    % (', '.join(bad), log))
+            nd = sum(p + f for p, f in dens.values())
+            logger.info('   Poles successfully cancel for each of the %d '
+                        'density-matrix elements (%d checks, %d failed)'
+                        % (len(dens), nd,
+                           sum(f for p, f in dens.values())))
 
 
     def write_test_input(self, test):

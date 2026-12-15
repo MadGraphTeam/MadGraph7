@@ -96,6 +96,9 @@ C      common /to_amp_split_finite/amp_split_finite_ML
       double precision amp_split_poles_ML(amp_split_size,2),
      $ amp_split_poles_FKS(amp_split_size,2)
       common /to_amp_split_poles_FKS/amp_split_poles_FKS
+c the poles of the virtual (MadLoop) of the last call, also for the
+c density reruns, whose pole check check_poles does per element
+      common /to_amp_split_poles_ML/amp_split_poles_ML
       logical force_polecheck, polecheck_passed
       common /to_polecheck/force_polecheck, polecheck_passed
       integer ret_code_common
@@ -348,8 +351,9 @@ c Check poles for the first PS points when doing MC over helicities, and
 c for all phase-space points when not doing MC over helicities. Skip
 c MadLoop initialization PS points, and the re-evaluations of the
 c density-matrix weights (the unprojected virtual at the same point is
-c checked; elements of the density matrix can vanish at Born level,
-c their poles are checked by check_poles in the standalone output).
+c checked; elements of the density matrix can vanish at Born level, so
+c that this relative test fails on rounding: check_poles checks their
+c poles, relative to those of the helicity sum, for each element).
       cpol=.false.
       ret_code_common=ret_code
       if ((firsttime .or. mc_hel_flavor(virtual_flavor).eq.0) .and.
@@ -728,6 +732,9 @@ C      common /to_amp_split_finite/amp_split_finite_ML
       double precision amp_split_poles_ML(amp_split_size,2),
      $ amp_split_poles_FKS(amp_split_size,2)
       common /to_amp_split_poles_FKS/amp_split_poles_FKS
+c the poles of the virtual (MadLoop) of the last call, also for the
+c density reruns, whose pole check check_poles does per element
+      common /to_amp_split_poles_ML/amp_split_poles_ML
       logical force_polecheck, polecheck_passed
       common /to_polecheck/force_polecheck, polecheck_passed
       integer ret_code_common

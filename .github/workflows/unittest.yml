@@ -453,7 +453,7 @@ jobs:
             cd $GITHUB_WORKSPACE
             # no sudo/apt on the self-hosted runner: user install there
             if command -v apt-get > /dev/null; then sudo pip install scipy; else python3 -m pip install --user scipy; fi
-            ./tests/test_manager.py test_DensityMatrixObservables test_DensityMatrixObservables22 test_additional_steering test_DensityMatrixObservables23 test_DensityMatrixObservables33 test_utilities test_density_selection_not_used test_density_selection_default_order test_matrix_normalisation test_density_selection_observable_order test_density_selection_observable_ranks test_density_selection_tie test_density_selection_wrong_inputs -t0
+            ./tests/test_manager.py test_DensityMatrixObservables test_DensityMatrixObservables22 test_additional_steering test_DensityMatrixObservables23 test_DensityMatrixObservables33 test_utilities test_density_selection_not_used test_density_selection_default_order test_matrix_normalisation test_density_selection_observable_order test_density_selection_observable_ranks test_density_selection_tie test_density_selection_wrong_inputs test_default_card_is_the_lab_frame test_reordered_legs_and_frame test_observable_and_ranks test_basis_order_of_each_leg test_refusals test_massive_quark_may_frame test_read_card test_hidden_card_of_a_fixed_order_launch test_inactive test_density_nrk_conflict test_no_density_output test_all_elements_pass test_one_element_failing_everywhere_stops test_one_element_failing_at_few_points_passes test_element_lines_do_not_count_for_the_helicity_sum test_without_density_lines_unchanged -t0
 
       # ---- unittest_ewsudakov ----
       - name: "unittest_ewsudakov: run the EW Sudakov unit tests"

@@ -8,6 +8,8 @@ c Wrapper routines for the fixed order analyses
       character(len=50),allocatable :: weights_info(:),ctemp(:)
       character*13 temp
       integer ii,jj,n,kk,nn,ndens,density_n_active
+      character*50 dlabel
+      character*40 svtag
       external density_n_active
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
@@ -118,6 +120,34 @@ c PDF ones, as include_density_weights appends them
          call move_alloc(ctemp,weights_info)
          call density_element_label(kk,weights_info(nwgt))
       enddo
+c and, with scale reweighting, the elements of each scale variation, in
+c the order of the scale columns: 'dsv<v> <element> dyn=.. muR=.. muF=..'
+c (not 'dens ...': these are plain weights for HwU, without the extra
+c uncertainty columns of the central elements)
+      if (ndens.gt.0 .and. do_rwgt_scale) then
+         nn=0
+         do kk=1,dyn_scale(0)
+            do ii=1,nint(scalevarF(0))
+               if ((.not. lscalevar(kk)) .and. ii.ne.1) exit
+               do jj=1,nint(scalevarR(0))
+                  if ((.not. lscalevar(kk)) .and. jj.ne.1) exit
+                  nn=nn+1
+                  write (svtag,'(a,i0,a,f5.3,a,f5.3)') ' dyn=',
+     $                 dyn_scale(kk),' muR=',scalevarR(jj),' muF=',
+     $                 scalevarF(ii)
+                  do n=1,ndens
+                     nwgt=nwgt+1
+                     allocate(ctemp(nwgt))
+                     ctemp(1:nwgt-1)=weights_info
+                     call move_alloc(ctemp,weights_info)
+                     call density_element_label(n,dlabel)
+                     write (weights_info(nwgt),'(a,i0,a,a,a)') 'dsv',nn
+     $                    ,' ',trim(dlabel(6:)),trim(svtag)
+                  enddo
+               enddo
+            enddo
+         enddo
+      endif
       call analysis_begin(nwgt,weights_info)
 c To keep track of the accumulated results:
       do kk=1,dyn_scale(0)
