@@ -908,13 +908,15 @@ def run_madspace_backward(name, args, output_grads, context=None, device="cpu"):
     input_grads, _ = runtime.call_backward(
         # integer outputs get no gradient, as in the torch interface
         [
-            torch.tensor(
-                output_grads[n],
-                dtype=torch.float32 if t.dtype == "s" else torch.float64,
-                device=device,
+            (
+                torch.tensor(
+                    output_grads[n],
+                    dtype=torch.float32 if t.dtype == "s" else torch.float64,
+                    device=device,
+                )
+                if t.dtype in FLOATS
+                else None
             )
-            if t.dtype in FLOATS
-            else None
             for n, t in kdef.outputs
         ],
         saved,
@@ -945,9 +947,11 @@ def run_madspace(name, args, context=None, layout=None, device="cpu"):
     layout = layout or torch.tensor
     outs = runtime.call(
         [
-            torch.tensor(args[n], device=device)
-            if t.single
-            else _to_device(layout(args[n]), device)
+            (
+                torch.tensor(args[n], device=device)
+                if t.single
+                else _to_device(layout(args[n]), device)
+            )
             for n, t in tensor_inputs(kdef)
         ]
     )

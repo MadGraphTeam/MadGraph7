@@ -22,8 +22,8 @@ public:
     using DType = T;
     static constexpr int dim = _dim;
 
-    KERNELSPEC KgView(T* data, const std::size_t* stride, const std::size_t* size)
-        : _data(data) {
+    KERNELSPEC KgView(T* data, const std::size_t* stride, const std::size_t* size) :
+        _data(data) {
         for (int i = 0; i < _dim; ++i) {
             _stride[i] = stride[i];
             _size[i] = size[i];

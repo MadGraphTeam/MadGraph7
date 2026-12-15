@@ -43,7 +43,8 @@ void elementwise_run(
                     return static_cast<P*>(l.data[t]) + i1 * stride[t][0] +
                         i2 * stride[t][1] + i3 * stride[t][2];
                 };
-                std::tuple<T*...> base{ptr(std::integral_constant<std::size_t, I>{})...
+                std::tuple<T*...> base{
+                    ptr(std::integral_constant<std::size_t, I>{})...
                 };
                 for (std::size_t i0 = begin; i0 < end; ++i0) {
                     op(std::get<I>(base)[i0 * l.stride[I][0]]...);

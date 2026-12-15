@@ -9,11 +9,11 @@ import numpy as np
 import torch
 from kernelgen_cases import (
     ACTIVATIONS,
-    device_context,
     KERNELS,
     REGISTRY,
     RQS32,
     base_name,
+    device_context,
     madspace_function,
     make_inputs,
     run_madspace,

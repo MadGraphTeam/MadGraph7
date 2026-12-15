@@ -404,7 +404,9 @@ void AsyncGpuDevice::tensor_copy(const Tensor& source, Tensor& target) const {
         throw std::runtime_error("invalid dtype in copy");
     }
     dispatch_value(source.dtype(), "copy", [&]<typename T>() {
-        elementwise_foreach<T, T>({&source, &target}, target.size(0), _stream, CopyOp{});
+        elementwise_foreach<T, T>(
+            {&source, &target}, target.size(0), _stream, CopyOp{}
+        );
     });
 }
 

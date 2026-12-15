@@ -6,8 +6,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include "../kernels/elementwise.hpp"
@@ -67,7 +67,12 @@ void elementwise_launch(
     gpuStream_t stream
 ) {
     launch_kernel(
-        elementwise_kernel<ndim, I, Op, T...>, total_count, stream, op, layout, total_count
+        elementwise_kernel<ndim, I, Op, T...>,
+        total_count,
+        stream,
+        op,
+        layout,
+        total_count
     );
 }
 

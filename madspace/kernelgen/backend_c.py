@@ -1191,7 +1191,9 @@ class _Emitter:
         count = self.name(scan.args[0])
         live = self.live[id(body.graph)]
         nodes = [x for x in body.graph.nodes if x.id in live]
-        same = [x for x in nodes if self.uniform[id(x)] and x.op not in ("scan", "store")]
+        same = [
+            x for x in nodes if self.uniform[id(x)] and x.op not in ("scan", "store")
+        ]
         outer, inner = [], []
         self.stmts(body.graph, same, outer)
         same_ids = {id(x) for x in same}

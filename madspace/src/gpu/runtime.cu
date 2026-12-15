@@ -837,9 +837,7 @@ __global__ void batch_scatter_kernel_int(
 ) {
     std::size_t i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i < batch_size) {
-        recursive_for<copy_element<me_int_t>, dim - 1>(
-            source[i], output[indices[i]]
-        );
+        recursive_for<copy_element<me_int_t>, dim - 1>(source[i], output[indices[i]]);
     }
 }
 

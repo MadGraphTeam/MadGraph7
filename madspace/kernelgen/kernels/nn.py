@@ -452,9 +452,7 @@ def _rqs_forward_backward(input, condition, output_grad, det_grad):
 
     # det = tmp8 * tmp14 / denominator^2
     grad_derivative_numerator = det_grad * inv_denominator2
-    grad_denominator = (
-        -2.0 * grad_derivative_numerator * tmp8 * tmp14 * inv_denominator
-    )
+    grad_denominator = -2.0 * grad_derivative_numerator * tmp8 * tmp14 * inv_denominator
     grad_tmp14 = tmp8 * grad_derivative_numerator
     grad_delta = 2.0 * delta * tmp14 * grad_derivative_numerator
     grad_tmp11 = one_minus_theta * grad_tmp14
@@ -478,9 +476,7 @@ def _rqs_forward_backward(input, condition, output_grad, det_grad):
     grad_height = tmp3 * grad_numerator
     grad_tmp3 = height * grad_numerator
     grad_derivative = grad_derivative + theta_one_minus_theta * grad_tmp3
-    grad_theta_one_minus_theta = (
-        grad_theta_one_minus_theta + derivative * grad_tmp3
-    )
+    grad_theta_one_minus_theta = grad_theta_one_minus_theta + derivative * grad_tmp3
     grad_delta = grad_delta + theta_theta * grad_tmp3
     grad_theta_theta = grad_theta_theta + delta * grad_tmp3
     grad_one_minus_theta = grad_one_minus_theta + theta * grad_theta_one_minus_theta

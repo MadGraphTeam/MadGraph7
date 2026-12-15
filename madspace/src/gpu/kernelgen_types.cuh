@@ -113,9 +113,8 @@ void kg_launch_kernel(
         return;
     }
     constexpr std::size_t multiple = 32, max_threads = 256, max_y = 65535;
-    std::size_t n_threads = std::min(
-        max_threads, ((batch_size + multiple - 1) / multiple) * multiple
-    );
+    std::size_t n_threads =
+        std::min(max_threads, ((batch_size + multiple - 1) / multiple) * multiple);
     std::size_t n_blocks = (batch_size + n_threads - 1) / n_threads;
     dim3 grid(
         static_cast<unsigned>(n_blocks), static_cast<unsigned>(std::min(n_extra, max_y))

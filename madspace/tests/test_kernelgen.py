@@ -146,7 +146,9 @@ def runtime_backward_kernels():
         if not isinstance(cmd, dict) or not cmd.get("differentiable"):
             continue
         skip = cmd["differentiable"] == "generated" and not extra
-        marks = pytest.mark.skip("built without KERNELGEN_EXTRA_BACKWARD") if skip else ()
+        marks = (
+            pytest.mark.skip("built without KERNELGEN_EXTRA_BACKWARD") if skip else ()
+        )
         params.append(pytest.param(k, marks=marks))
     return params
 

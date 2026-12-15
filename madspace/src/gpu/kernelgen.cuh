@@ -71,9 +71,8 @@ inline KgLayout kg_layout(
     return layout;
 }
 
-inline void kg_make_arg(
-    KgArg& arg, const Tensor& tensor, bool single, const KgLayout& layout
-) {
+inline void
+kg_make_arg(KgArg& arg, const Tensor& tensor, bool single, const KgLayout& layout) {
     arg.data = tensor.data();
     auto& shape = tensor.shape();
     auto& stride = tensor.stride();

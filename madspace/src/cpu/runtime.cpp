@@ -11,9 +11,9 @@
 #include "../kernels/operations.hpp"
 #include "device.hpp"
 #include "kernelgen.hpp"
-#include "tensor.hpp"
 #include "madspace/compgraphs/optimizer.hpp"
 #include "madspace/util.hpp"
+#include "tensor.hpp"
 
 extern "C" void dgemm_(
     char* transa,

@@ -40,11 +40,9 @@ void tensor_copy_impl(const Tensor& source, Tensor& target, const D& device) {
     }
     dispatch_value(source.dtype(), "copy", [&]<typename T>() {
         elementwise_foreach<T, T>(
-            {&source, &target},
-            target.size(0),
-            device,
-            true,
-            [](const T& in, T& out) { out = in; }
+            {&source, &target}, target.size(0), device, true, [](const T& in, T& out) {
+                out = in;
+            }
         );
     });
 }
@@ -68,11 +66,9 @@ void tensor_add_impl(const Tensor& source, Tensor& target, const D& device) {
     std::size_t batch_size = std::max(source.size(0), target.size(0));
     dispatch_float(source.dtype(), "add", [&]<typename T>() {
         elementwise_foreach<T, T>(
-            {&source, &target},
-            batch_size,
-            device,
-            true,
-            [](const T& in, T& out) { out += in; }
+            {&source, &target}, batch_size, device, true, [](const T& in, T& out) {
+                out += in;
+            }
         );
     });
 }

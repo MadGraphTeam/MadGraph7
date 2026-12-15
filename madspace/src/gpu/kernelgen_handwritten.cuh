@@ -30,7 +30,9 @@ __global__ void kg_handwritten_kernel(
 }
 
 template <auto kernel>
-void kg_handwritten_launch(const KgArgs& args, std::size_t batch_size, KgStream stream) {
+void kg_handwritten_launch(
+    const KgArgs& args, std::size_t batch_size, KgStream stream
+) {
     kg_launch_kernel<kg_handwritten_n_args<kernel>>(
         kg_handwritten_kernel<kernel>, args, batch_size, 1, stream
     );

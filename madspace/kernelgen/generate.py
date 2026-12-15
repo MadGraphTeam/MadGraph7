@@ -276,9 +276,11 @@ def write_cpu(
     forward, backward_lines = list(prelude), list(prelude)
     for name, (kdef, _) in generated_kernels(commands).items():
         trace = kdef.trace()
-        single = f"static const bool {name}_single[] = " + _bools(
-            t.single for _, t in kdef.inputs
-        ) + ";"
+        single = (
+            f"static const bool {name}_single[] = "
+            + _bools(t.single for _, t in kdef.inputs)
+            + ";"
+        )
         lines = forward
         lines.append(single)
         scalar, vector = _functions(trace, name, False, lines, vector_target, fma)
@@ -356,12 +358,18 @@ def _gpu_functions(trace, fname, accumulate, lines):
         )
         launch = f"{fname}_launch{suffix}"
         # product of the extra dimensions: the y size of the grid
-        ref = next(
-            i for i, (_, t) in enumerate(trace.inputs + trace.outputs) if not t.single
-        ) if extra else 0
-        n_extra = " * ".join(
-            f"args.args[{ref}].extent[{j}]" for j in range(extra)
-        ) or "1"
+        ref = (
+            next(
+                i
+                for i, (_, t) in enumerate(trace.inputs + trace.outputs)
+                if not t.single
+            )
+            if extra
+            else 0
+        )
+        n_extra = (
+            " * ".join(f"args.args[{ref}].extent[{j}]" for j in range(extra)) or "1"
+        )
         lines.append(
             f"static void {launch}(const KgArgs& args, std::size_t batch_size, "
             f"KgStream stream) {{\n"
@@ -393,9 +401,11 @@ def write_gpu(commands, out_dir, extra_backward=True, ext="cu"):
     forward, backward_lines = list(prelude), list(prelude)
     for name, (kdef, _) in generated_kernels(commands).items():
         trace = kdef.trace()
-        single = f"static const bool {name}_single[] = " + _bools(
-            t.single for _, t in kdef.inputs
-        ) + ";"
+        single = (
+            f"static const bool {name}_single[] = "
+            + _bools(t.single for _, t in kdef.inputs)
+            + ";"
+        )
         lines = forward
         lines.append(single)
         launch = _gpu_functions(trace, name, False, lines)

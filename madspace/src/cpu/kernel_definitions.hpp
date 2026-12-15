@@ -50,6 +50,5 @@ using std::tanh;
 
 using std::isnan;
 
-
 } // namespace kernels
 } // namespace madspace
