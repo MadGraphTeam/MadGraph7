@@ -57,7 +57,13 @@ jobs:
     # matches the large ones (cern6-15), and a label cannot be excluded.
     # A release event never comes from a fork, so self-hosted is safe here.
     runs-on: [self-hosted, alma10, small]
-    timeout-minutes: 360
+    # Self-hosted, so not bound by the 6-hour limit of GitHub-hosted jobs; the
+    # job's GITHUB_TOKEN lasts 24 h. Main's pyamplicol.yml alone takes 6-11 h
+    # when pyamplicol/ or VERSION changed, which every release commit does:
+    # its "Published-dependency generation" (~4.5 h) and macOS x86_64 wheel
+    # (~5 h) jobs, plus queueing behind the previous main run. v0.9.9's gate
+    # timed out at 330 min with every other suite green.
+    timeout-minutes: 900
     # actions: write lets the gate re-dispatch suites that main cancelled
     # (redispatch_ref below); a workflow_dispatch made with GITHUB_TOKEN does
     # start a run, unlike most other events.
@@ -106,7 +112,7 @@ jobs:
           branch: main
           absent_is_failure: 'true'
           redispatch_ref: ${{ github.ref_name }}
-          poll_timeout_minutes: '330'
+          poll_timeout_minutes: '870'
           poll_interval_seconds: '60'
           required_workflows: |
             .github/workflows/unittest.yml
@@ -127,8 +133,14 @@ jobs:
   # Builds the wheels for every supported Python/platform. This one suite does
   # have to run at release time: the CI build on main only builds the
   # smoke-test subset, and nothing on main uploads to PyPI.
+  #
+  # It does not wait for require_green_ci, and neither does pyamplicol: both
+  # only build and test, so they run while the gate polls and a release takes
+  # max(gate, builds) instead of their sum. Every job that publishes or
+  # uploads (publish_pypi, attach_pyamplicol, and through them tarball) waits
+  # for the gate.
   madspace:
-    needs: require_green_ci
+    needs: check_version
     uses: ./.github/workflows/madspace.yml
     with:
       full_matrix: true
@@ -149,7 +161,7 @@ jobs:
   # leave the claim MISSING and fail the same way.
   publish_pypi:
     name: Publish to PyPI
-    needs: madspace
+    needs: [madspace, require_green_ci]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -169,7 +181,7 @@ jobs:
   # Builds and tests the pyamplicol sdist and wheels (and the prepared-model
   # archive they contain), validated by pyamplicol's own release tooling.
   pyamplicol:
-    needs: require_green_ci
+    needs: check_version
     uses: ./.github/workflows/pyamplicol.yml
     # pyamplicol.yml declares actions: write (its PR fail-fast step cancels
     # runs). A called workflow cannot ask for more than its caller grants, and
@@ -186,7 +198,7 @@ jobs:
   # whose smoke test installs the wheel from there.
   attach_pyamplicol:
     name: Attach the pyamplicol wheels to the release
-    needs: [check_version, pyamplicol]
+    needs: [check_version, require_green_ci, pyamplicol]
     runs-on: ubuntu-latest
     permissions:
       contents: write
