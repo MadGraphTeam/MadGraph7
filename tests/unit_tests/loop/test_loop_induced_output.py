@@ -26,8 +26,8 @@ LoopAmplitude and the matrix element a LoopHelasMatrixElement.
 Every format used to hand that loop matrix element to a tree-level exporter and
 die deep inside it -- 'output standalone_fortran' with an IndexError in
 write_check_sa, 'output matrix' with "wavefunction_rank has not been computed",
-'output mg7' with a KeyError on the first loop leg, which the mg7 exporter's
-edge-name map does not contain.  Two things were wrong:
+'output mg7' with a KeyError on the first loop leg ('mg7' now has its own
+loop-induced exporter, export_mg7_loop).  Two things were wrong:
 
   * `HelasMatrixElement._flavor_enumeration_context` counted *every* motherless
     wavefunction as an external leg.  A LoopHelasMatrixElement's L-cut
@@ -56,23 +56,28 @@ recommends would be refused along with everything else.
 from __future__ import absolute_import
 
 import copy
+import json
 import os
 import shutil
 import sys
 import tempfile
+from unittest import mock
 
 root_path = os.path.split(os.path.dirname(os.path.realpath(__file__)))[0]
 sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
 
 import tests.unit_tests as unittest
 
+import madgraph.core.base_objects as base_objects
 import madgraph.interface.master_interface as MGCmd
 import madgraph.interface.loop_interface as loop_interface
+import madgraph.iolibs.export_mg7_loop as export_mg7_loop
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.models.import_ufo as import_ufo
+import madgraph.various.misc as misc
 
 from madgraph import InvalidCmd, MadGraph5Error, MG5DIR
 
@@ -368,11 +373,109 @@ class TestLoopInducedOutput(unittest.TestCase):
 
         self.assert_output_refused('matrix')
 
-    def test_output_mg7_refuses_loop_induced(self):
-        """'output mg7' -- the default format -- used to die with a KeyError on
-        the first loop leg.  mg7/madmatrix has no MadLoop backend at all."""
+    def get_mg7_subprocesses(self, process, grouped=True, options=''):
+        """The subprocesses.json of the 'output mg7' of a process."""
 
-        self.assert_output_refused('mg7')
+        interface = get_interface()
+        interface.options['group_subprocesses'] = grouped
+        interface.exec_cmd('generate %s' % process, printcmd=False, precmd=True)
+        out_dir = pjoin(self.tmpdir, 'mg7')
+        interface.exec_cmd('output mg7 %s -f %s' % (out_dir, options),
+                           printcmd=False, precmd=True)
+        with open(pjoin(out_dir, 'SubProcesses', 'subprocesses.json')) as file:
+            return out_dir, json.load(file)
+
+    @staticmethod
+    def channel_summary(subprocess):
+        """The propagators of each channel and its (diagram, permutation)s."""
+
+        return [(channel['propagators'],
+                 [(diagram['diagram'], diagram['permutation'])
+                  for diagram in channel['diagrams']])
+                for channel in subprocess['channels']]
+
+    def test_output_mg7_loop_induced(self):
+        """The channels of 'output mg7' are the configs of madevent: the
+        diagram is its CONFSUB (counted from 0)."""
+
+        identity = [0, 1, 2, 3]
+        out_dir, (subprocess,) = self.get_mg7_subprocesses(
+                                                  LOOP_INDUCED_PROCESS_2TO2)
+        self.assertEqual(subprocess['backend'], 'madloop')
+        self.assertEqual(subprocess['diagram_count'], 16)
+        self.assertEqual(subprocess['qcd_power'], 2)
+        self.assertEqual(self.channel_summary(subprocess),
+                         [([], [(0, identity)]), ([25], [(2, identity)])])
+        for path in ['Cards/param_card.dat', 'Cards/run_card.toml',
+                     'bin/generate_events',
+                     'SubProcesses/P0_gg_hh/diagrams.json.gz']:
+            self.assertTrue(os.path.exists(pjoin(out_dir, path)), path)
+        self.assertFalse(os.path.exists(pjoin(out_dir, 'src')))
+
+    def test_output_mg7_loop_induced_t_channel(self):
+        """s-, t- and u-channel propagators and both color flows, with and
+        without grouping."""
+
+        for grouped in (True, False):
+            _, (subprocess,) = self.get_mg7_subprocesses(
+                                   'g g > h g [noborn=QCD]', grouped)
+            self.assertEqual(
+                [(channel['propagators'], channel['vertices'])
+                 for channel in subprocess['channels']],
+                [([21], [['i0', 'i1', 'p0'], ['o0', 'o1', 'p0']]),
+                 ([21], [['i0', 'o1', 'p0'], ['i1', 'o0', 'p0']]),
+                 ([21], [['i1', 'o1', 'p0'], ['i0', 'o0', 'p0']]),
+                 ([], [['i0', 'i1', 'o1', 'o0']])])
+            for channel in subprocess['channels']:
+                self.assertEqual(channel['diagrams'][0]['active_colors'], [0, 1])
+
+    def test_output_mg7_loop_induced_symmetry(self):
+        """Symmetric configurations share a channel, with their permutations."""
+
+        _, (subprocess,) = self.get_mg7_subprocesses('g g > h h h [noborn=QCD]')
+        perms = [[0, 1, 2, 3, 4], [0, 1, 2, 4, 3], [0, 1, 4, 2, 3]]
+        self.assertEqual(self.channel_summary(subprocess), [
+            ([], [(0, perms[0])]),
+            ([25, 25], list(zip([6, 9, 12], perms))),
+            ([25], list(zip([7, 10, 13], perms)))])
+
+    def test_output_mg7_channels_ignore_madevent_limits(self):
+        """An earlier 'output madevent' limits the loops taken as channels
+        through class attributes, which must not leak into mg7."""
+
+        vertex = base_objects.Vertex
+        with misc.TMP_variable(vertex, 'max_n_loop_for_multichanneling', 3):
+            _, (subprocess,) = self.get_mg7_subprocesses(
+                                                  LOOP_INDUCED_PROCESS_2TO2)
+            self.assertEqual(vertex.max_n_loop_for_multichanneling, 3)
+        self.assertEqual(len(subprocess['channels']), 2)
+
+    def test_output_mg7_unknown_loop_provider(self):
+        """--loop_provider names one of the known providers."""
+
+        self.assert_refusal_keeps_directory(
+                                'output mg7 %s -f --loop_provider=none')
+
+    def test_output_mg7_refuses_loop_tree_interference(self):
+        """The tree diagrams of [LIxtree=] would have no channels."""
+
+        self.assert_refusal_keeps_directory('output mg7 %s -f',
+                                    'g g > h > t t~ [LIxtree=QCD] g g > t t~')
+
+    def test_mg7_loop_induced_interference_flag(self):
+        """Set when the squared orders drop a component of |M|^2."""
+
+        metadata = object.__new__(export_mg7_loop.LoopInducedMetadataMG7)
+        amp_orders = {'loop_amp_orders': [((2, 2), (1,)), ((2, 3), (2,))]}
+        squared_orders = [((4, order), (-1, -1, 1, 1)) for order in (4, 5, 6)]
+        for constraint, expected in [({}, False), ({'QED': 5}, True)]:
+            process = base_objects.Process({
+                'split_orders': ['QCD', 'QED'], 'squared_orders': constraint,
+                'sqorders_types': {'QED': '=='}})
+            metadata.matrix_element = mock.Mock(
+                get=lambda name: [process],
+                get_split_orders_mapping=lambda: (squared_orders, amp_orders))
+            self.assertEqual(metadata.is_interference(), expected)
 
     def test_output_standalone_refuses_loop_induced(self):
         """The prefix trap: plain 'standalone' is the MadMatrix output.
@@ -390,7 +493,7 @@ class TestLoopInducedOutput(unittest.TestCase):
 
         self.assert_output_refused('standalone_msP')
 
-    def assert_refusal_keeps_directory(self, line):
+    def assert_refusal_keeps_directory(self, line, process=LOOP_INDUCED_PROCESS):
         """A refused 'output' must not delete the directory it would write to.
 
         This is why do_output checks ahead of its own rmtree: the factories
@@ -402,7 +505,7 @@ class TestLoopInducedOutput(unittest.TestCase):
         sentinel = pjoin(out_dir, 'sentinel.txt')
         open(sentinel, 'w').write('do not delete me\n')
 
-        interface = get_interface()
+        interface = get_interface(process)
         self.assertRaises(InvalidCmd, interface.exec_cmd, line % out_dir)
         self.assertTrue(os.path.exists(sentinel),
                         '%s wiped the existing directory' % (line % out_dir))
@@ -410,7 +513,7 @@ class TestLoopInducedOutput(unittest.TestCase):
     def test_refusal_leaves_an_existing_directory_alone(self):
         """The refused format is the one asked for."""
 
-        self.assert_refusal_keeps_directory('output mg7 %s -f')
+        self.assert_refusal_keeps_directory('output standalone %s -f')
 
     def test_me_exporter_refusal_leaves_an_existing_directory_alone(self):
         """--me_exporter= writes into the same directory, so it has to be

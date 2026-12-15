@@ -72,6 +72,11 @@ if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
 
+def is_loop_induced(meta: dict) -> bool:
+    """Whether the matrix element of a subprocess comes from a loop provider."""
+    return meta.get("backend") == "madloop"
+
+
 def check_unique_channel_names(names, where: str) -> None:
     """Refuse channel names that occur more than once in ``names``: a channel's
     name gives its event files and its entry in the channels.json of a

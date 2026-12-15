@@ -47,7 +47,7 @@ from madgraph.mg7.subprocess_amplicol import (
 )
 from madgraph.mg7.subprocess_madmatrix import (
     MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
-    check_unique_channel_names,
+    check_unique_channel_names, is_loop_induced,
 )
 
 # From this many subprocess directories to compile, the standard headers are
@@ -1961,8 +1961,10 @@ class MadgraphProcess:
         # FPTYPE is part of the library names ({fptype} in me_path)
         fptype = self.fptype = fptype_of(self.run_card["run"]["precision"])
         self.compile_amplicol()
+        self.check_loop_providers()
         madmatrix_data = [
-            meta for meta in self.subprocess_data if not is_amplicol(meta)
+            meta for meta in self.subprocess_data
+            if not is_amplicol(meta) and not is_loop_induced(meta)
         ]
         self.helicity_choice_build = None
         self.precision_check_builds = None
@@ -2058,6 +2060,19 @@ class MadgraphProcess:
             madmatrix_data, subproc_path, cpu_backends, fptype, builds,
             hr_args, hr_flags, nb_core, log_path)
         return resolved
+
+    def check_loop_providers(self) -> None:
+        """Stop if a loop-induced subprocess needs its matrix element, which
+        no loop provider gives yet."""
+        if self.run_card["run"]["dummy_matrix_element"]:
+            return
+        paths = [meta["path"] for meta in self.subprocess_data if is_loop_induced(meta)]
+        if paths:
+            raise RuntimeError(
+                "the matrix elements of loop-induced processes are not available in "
+                f"mg7 yet ({', '.join(paths)}): use 'output madevent', or "
+                "run.dummy_matrix_element = true to test the phase space"
+            )
 
     def precision_check_enabled(self, fptype: str) -> bool:
         """Whether this run checks the precision of its matrix elements on a

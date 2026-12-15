@@ -22,7 +22,7 @@ Statements marked **(check)** are assumptions from reading the code that the nam
 | `output mg7` | Refuses a `LoopAmplitude`: `LOOP_INDUCED_FORMATS` (`export_v4.py:20001`), checked twice in `madgraph_interface.py` (about 14428 and 14446) and again in `export_cpp.py:3715` |
 | Channel metadata | `export_mg7.py` reads `amplitude['diagrams']`, which for a loop amplitude mixes loop and counterterm diagrams |
 | Contracted diagrams | `get_contracted_loop_diagram` exists, and `find_symmetry` already uses it |
-| madspace | Takes vertices with any number of legs **(check, M1)**. Has both channel-weight strategies: `denominators` needs nothing from the provider, `diagrams` needs `UMAMI_OUT_DIAGRAM_AMP2` |
+| madspace | Takes vertices with any number of legs (checked up to 5). Has both channel-weight strategies: `denominators` needs nothing from the provider, `diagrams` needs `UMAMI_OUT_DIAGRAM_AMP2` |
 | MadLoop | No C or UMAMI interface. Not thread-safe. Computes channel weights (AMP2) and colour-flow weights (JAMP2) in its madevent loop-induced output |
 | pyAmpliCol | Evaluates loop-induced processes, but writes no `umami_*` library for them (`artifact_writer.py:1015`, `:1388`). Has no colour flows and no diagrams |
 
@@ -172,6 +172,13 @@ Both branches append keys to `umami.h`. `OUT_LOOP_STATUS` is therefore provision
 **M1: channels without a matrix element.** Loop-aware exporter, refusals lifted, `dummy_matrix_element`.
 - The channels of g g > h h, g g > z z and g g > h g match the topologies in madevent's `configs.inc`.
 - With the dummy matrix element, the phase-space volume agrees with a flat generator for all three.
+
+Status: done (`madgraph/iolibs/export_mg7_loop.py`), checked for g g > h h, g g > z z, g g > h g, p p > h j and g g > h h h.
+
+- A channel has one entry per configuration (the propagators outside the loop), at the index of its first loop diagram, counterterms not counted. This is madevent's `CONFSUB` minus 1, so `UMAMI_OUT_DIAGRAM_AMP2` needs the configuration's weight in that slot.
+- All loops are taken as channels; madevent drops those with more than `max_npoint_for_channel` legs (3 by default), so g g > h h h has a pentagon channel here only.
+- `[LIxtree=...]` is refused: its tree diagrams would have no channels.
+- Until M2, a launch without `dummy_matrix_element` stops with an error.
 
 **M2: MadLoop adapter.** Worker, client library, build step.
 - Single points agree with MadLoop standalone to near machine precision.

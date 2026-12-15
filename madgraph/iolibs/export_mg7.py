@@ -95,8 +95,8 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
                 self.matrix_element, lambda diag: IdentifySGConfigTag(diag, self.model)
             )
 
-        self.diagrams = self.amplitude.get("diagrams")
-        self.helas_diagrams = self.matrix_element.get("diagrams")
+        self.diagrams = self.get_diagrams()
+        self.helas_diagrams = self.get_helas_diagrams()
         self.all_flavors, self.all_flavors_pdgs = self.matrix_element.get_external_flavors_with_iden(return_pdgs=True)
         self.all_flavors = [list(flavors) for flavors in self.all_flavors]
         self.all_flavors_pdgs = [list(pdgs) for pdgs in self.all_flavors_pdgs]
@@ -116,6 +116,14 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
         self.set_flavor_indices()
         self.set_active_flavors()
         self.set_channels_colors_map()
+
+    def get_diagrams(self):
+        """The diagrams the channels are built from."""
+        return self.amplitude.get("diagrams")
+
+    def get_helas_diagrams(self):
+        """The helas diagrams, index-aligned with get_diagrams."""
+        return self.matrix_element.get("diagrams")
 
     def generate_process_files(self):
         super().generate_process_files()
@@ -223,7 +231,7 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
         for indices, flavors in zip(self.all_flavors_indices, self.all_flavors):
             flavor = tuple(flavors[0])
             for active_flavors, diag in zip(
-                self.active_flavors, self.matrix_element.get('diagrams')
+                self.active_flavors, self.helas_diagrams
             ):
                 if diag.has_flavor(flavor):
                     active_flavors.extend(indices)
@@ -304,23 +312,34 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
             )
         return [pdg_by_leg_set[leg_set] for leg_set in channel_leg_sets]
 
+    def is_interference(self):
+        """Whether the squared split orders drop a component of |M|^2."""
+        from madgraph.iolibs.export_v4 import split_order_tables
+        so = split_order_tables(self.matrix_element)
+        return bool(so) and so['nampso'] > 1 and not all(so['chosen'])
+
+    def get_diagram_jamps(self):
+        """The leading color flows of each diagram, by diagram index."""
+        # active_colors ends up in the icolamp mask, which is walked over
+        # the color flows, so it must be indexed on the flow basis
+        flow_basis = self.color_flow_basis
+        diag_jamps = defaultdict(list)
+        # Only leading-Nc jamps are planar-compatible with a diagram's own
+        # topology; like export_v4's get_icolamp_lines, drop the rest.
+        max_Nc = max(
+            v[4] - v[5]
+            for val in flow_basis.values()
+            for v in val
+        )
+        for ijamp, col_basis_elem in enumerate(sorted(flow_basis.keys())):
+            for diag_tuple in flow_basis[col_basis_elem]:
+                if diag_tuple[4] - diag_tuple[5] == max_Nc:
+                    diag_jamps[diag_tuple[0]].append(ijamp)
+        return diag_jamps
+
     def set_channels_colors_map(self):
         if self.color_basis:
-            # active_colors ends up in the icolamp mask, which is walked over
-            # the color flows, so it must be indexed on the flow basis
-            flow_basis = self.color_flow_basis
-            diag_jamps = defaultdict(list)
-            # Only leading-Nc jamps are planar-compatible with a diagram's own
-            # topology; like export_v4's get_icolamp_lines, drop the rest.
-            max_Nc = max(
-                v[4] - v[5]
-                for val in flow_basis.values()
-                for v in val
-            )
-            for ijamp, col_basis_elem in enumerate(sorted(flow_basis.keys())):
-                for diag_tuple in flow_basis[col_basis_elem]:
-                    if diag_tuple[4] - diag_tuple[5] == max_Nc:
-                        diag_jamps[diag_tuple[0]].append(ijamp)
+            diag_jamps = self.get_diagram_jamps()
             # kept for the crossed subprocesses, which pick their colour flow
             # in this basis (get_crossed_subprocess_info)
             self.diag_jamps = diag_jamps
@@ -573,9 +592,7 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
         # helicity sum and the LHE helicities of this subprocess are written as 9
         interference = False
         try:
-            from madgraph.iolibs.export_v4 import split_order_tables
-            so = split_order_tables(self.matrix_element)
-            interference = bool(so) and so['nampso'] > 1 and not all(so['chosen'])
+            interference = self.is_interference()
         except Exception as error:
             logger.debug('could not determine the split orders: %s', error)
 
