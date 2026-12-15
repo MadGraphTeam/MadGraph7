@@ -258,6 +258,25 @@ so no extra timer runs:
 The groups add up to the time per point, and the last column gives the
 ratio between the two backends per group.
 
+### One helicity configuration
+
+By default a one-loop profile times and measures the sum over helicities.
+`--helicity` selects configurations instead, by identifier (`h3`), by
+zero-based position (`3`) or by values (`-1,1,-1,1`), and the runtime
+timing and the stability run both evaluate that selection.
+`--single-helicity` profiles one configuration that the command picks
+itself: it evaluates two flat points of the run's seed per helicity, finite
+part only, and takes the configuration with the largest mean share
+$$|B_h|/\sum_{h'} |B_{h'}|$$ of the Born ($$|V_h|/\sum_{h'} |V_{h'}|$$ of the
+virtual for a loop-induced process). Configurations whose Born vanishes
+structurally are skipped, and ties go to the lowest index. A process where
+no configuration reaches a share of $$10^{-6}$$ is refused.
+`--single-helicity` cannot be combined with `--helicity`. The selection is
+named in the header (`helicity`), in the runtime setup line and in the
+stability table titles, and `--json` records it as `helicity_selection`
+(`mode`, `ids`, `values`, `share`, `criterion`, `probe`, `vanishing_rows`).
+The stage split covers the selected calls as well.
+
 ### More threads per call
 
 `--runtime-threads N` times each call with $$N$$ native threads working

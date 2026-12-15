@@ -37,35 +37,194 @@ fn case(terms: usize, inputs: usize) -> (Vec<KernelTerm>, Vec<Complex<f64>>, Vec
 #[test]
 fn wide_closure_kernels_are_bitwise_the_baseline() {
     let (kernel, constants, x) = case(72, 24);
-    let baseline = kernel_lanes::<f64, 8>(&kernel, &constants, &x, &0.0);
-    let bits = |(re, im): ([f64; 8], [f64; 8])| (re.map(f64::to_bits), im.map(f64::to_bits));
+    let layout: Vec<TermInput> = (0..24)
+        .map(|i| {
+            if i % 4 == 0 {
+                TermInput::Momentum {
+                    slot: i / 4,
+                    mu: i % 4,
+                }
+            } else {
+                TermInput::Current {
+                    slot: i / 4,
+                    component: i % 4,
+                }
+            }
+        })
+        .collect();
+    let ck = CompiledKernel::build(&kernel, &layout);
+    let out_reg = ck.output.expect("non-empty kernel") as usize;
+    let n_real = ck.real_inputs.len() + ck.real_ops.len();
+    let n_cplx = ck.cplx_inputs.len() + ck.cplx_ops.len();
+    let mut real_regs = vec![[0.0_f64; 8]; n_real];
+    let mut cplx_re_in = vec![[0.0_f64; 8]; n_cplx];
+    let mut cplx_im_in = vec![[0.0_f64; 8]; n_cplx];
+    let mut ri = 0;
+    let mut ci = 0;
+    for (idx, inp) in layout.iter().enumerate() {
+        match inp {
+            TermInput::Momentum { .. } => {
+                for l in 0..8 {
+                    real_regs[ri][l] = x[idx * 16 + l];
+                }
+                ri += 1;
+            }
+            TermInput::Current { .. } => {
+                for l in 0..8 {
+                    cplx_re_in[ci][l] = x[idx * 16 + l];
+                    cplx_im_in[ci][l] = x[idx * 16 + 8 + l];
+                }
+                ci += 1;
+            }
+        }
+    }
+    eval_dag_real::<f64, 8>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn eval_avx512(
+        ops: &[DagCplxOp],
+        constants: &[Complex<f64>],
+        real_regs: &[[f64; 8]],
+        re: &mut [[f64; 8]],
+        im: &mut [[f64; 8]],
+        base: usize,
+    ) {
+        eval_dag_cplx::<f64, 8>(ops, constants, real_regs, re, im, base);
+    }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn eval_avx2(
+        ops: &[DagCplxOp],
+        constants: &[Complex<f64>],
+        real_regs: &[[f64; 8]],
+        re: &mut [[f64; 8]],
+        im: &mut [[f64; 8]],
+        base: usize,
+    ) {
+        eval_dag_cplx::<f64, 8>(ops, constants, real_regs, re, im, base);
+    }
+    let run = |mode: super::super::kernels::Simd| -> ([u64; 8], [u64; 8]) {
+        let mut re = cplx_re_in.clone();
+        let mut im = cplx_im_in.clone();
+        match mode {
+            #[cfg(target_arch = "x86_64")]
+            super::super::kernels::Simd::Avx512 => unsafe {
+                eval_avx512(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            },
+            #[cfg(target_arch = "x86_64")]
+            super::super::kernels::Simd::Avx2 => unsafe {
+                eval_avx2(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            },
+            _ => {
+                eval_dag_cplx::<f64, 8>(
+                    &ck.cplx_ops,
+                    &constants,
+                    &real_regs,
+                    &mut re,
+                    &mut im,
+                    ck.cplx_inputs.len(),
+                );
+            }
+        }
+        (re[out_reg].map(f64::to_bits), im[out_reg].map(f64::to_bits))
+    };
+    let baseline = run(super::super::kernels::Simd::Baseline);
     #[cfg(target_arch = "x86_64")]
     {
         if std::arch::is_x86_feature_detected!("avx2") {
-            // SAFETY: the CPU reports AVX2.
-            let wide = unsafe { kernel_lanes_avx2::<f64, 8>(&kernel, &constants, &x, &0.0) };
-            assert_eq!(bits(wide), bits(baseline));
+            assert_eq!(run(super::super::kernels::Simd::Avx2), baseline);
         }
         if std::arch::is_x86_feature_detected!("avx512f") {
-            // SAFETY: the CPU reports AVX-512F.
-            let wide = unsafe { kernel_lanes_avx512::<f64, 8>(&kernel, &constants, &x, &0.0) };
-            assert_eq!(bits(wide), bits(baseline));
+            assert_eq!(run(super::super::kernels::Simd::Avx512), baseline);
         }
     }
-    // Each lane is the scalar evaluation of `Complex<f64>`.
+    // Each lane agrees with scalar direct polynomial evaluation.
     for lane in 0..8 {
         let mut value = Complex::new(0.0, 0.0);
         for term in &kernel {
             let mut product = constants[term.constant];
             for &(input, power) in &term.monomial {
+                let factor = match layout[input] {
+                    TermInput::Momentum { .. } => Complex::new(x[input * 16 + lane], 0.0),
+                    TermInput::Current { .. } => {
+                        Complex::new(x[input * 16 + lane], x[input * 16 + 8 + lane])
+                    }
+                };
                 for _ in 0..power {
-                    product *= Complex::new(x[input * 16 + lane], x[input * 16 + 8 + lane]);
+                    product *= factor;
                 }
             }
             value += product;
         }
-        assert_eq!(baseline.0[lane].to_bits(), value.re.to_bits());
-        assert_eq!(baseline.1[lane].to_bits(), value.im.to_bits());
+        let got_re = f64::from_bits(baseline.0[lane]);
+        let got_im = f64::from_bits(baseline.1[lane]);
+        let scale = value.re.abs().max(value.im.abs()).max(1e-12);
+        assert!(
+            (got_re - value.re).abs() <= 1e-12 * scale
+                && (got_im - value.im).abs() <= 1e-12 * scale,
+            "lane {lane}: got ({got_re}, {got_im}) vs ({}, {})",
+            value.re,
+            value.im
+        );
+    }
+}
+
+#[test]
+fn squared_metric_dense_and_sparse_match_scalar_and_simd_widths() {
+    let comp = 10usize;
+    let mut entries: Vec<MetricCell> = Vec::new();
+    for l in 0..comp {
+        for r in 0..comp {
+            let v = Rational::from(((l + 1) * (r + 1) % 7) as i64 - 3);
+            if !v.is_zero() {
+                entries.push((0, l, r, [v, Rational::from(0)]));
+            }
+        }
+    }
+    let dense = SquaredMetric::build(1, comp, &entries, &0.0_f64).unwrap();
+    assert!(matches!(dense, SquaredMetric::RealSymmetricDense { .. }));
+    let mut bra = vec![Vec::new(); 3];
+    for p in 0..3 {
+        for r in 0..4 {
+            for c in 0..comp {
+                bra[p].push(Complex::new(
+                    ((p * 17 + r * 5 + c) as f64) * 0.1 - 0.5,
+                    ((p * 11 + r * 3 + c * 2) as f64) * 0.07 - 0.3,
+                ));
+            }
+        }
+    }
+    let live: Vec<(usize, usize)> = (0..3).flat_map(|p| (0..4).map(move |r| (p, r))).collect();
+    let mut got = vec![vec![0.0_f64; 1]; 3];
+    dense.accumulate_batch(&bra, &bra, true, comp, &live, &mut got, &0.0_f64);
+    for p in 0..3 {
+        let mut expected = 0.0_f64;
+        for r in 0..4 {
+            let row = &bra[p][r * comp..(r + 1) * comp];
+            for &(_, l, rr, ref val) in &entries {
+                let m = cast(&0.0_f64, &val[0]);
+                expected += (row[l].conj() * Complex::new(m, 0.0) * row[rr]).re;
+            }
+        }
+        assert!(
+            (got[p][0] - expected).abs() <= 1e-12 * expected.abs().max(1.0),
+            "point {p}: got {} vs {expected}",
+            got[p][0]
+        );
     }
 }
 
@@ -537,6 +696,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(6, 64),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
+                calls: std::sync::OnceLock::new(),
             },
             Step {
                 groups: vec![(0, second)],
@@ -544,6 +704,7 @@ fn parallel_program() -> (Interactions, StateLayout, Vec<Complex<f64>>) {
                 outputs: outputs(4, 76),
                 index: std::sync::OnceLock::new(),
                 own_reads: std::sync::OnceLock::new(),
+                calls: std::sync::OnceLock::new(),
             },
         ],
         weights: vec![[Rational::from(1), Rational::from(0)]; 3],
@@ -947,4 +1108,768 @@ fn wide_carrier_fills_on_several_workers_copy_no_evaluator() {
     }
     check(DoubleFloat::from(0.0));
     check(Float::new(200));
+}
+
+/// Regression tests for `CompiledKernel::build` stack-overflow safety on huge
+/// shared exponents (`x^1_000_000 + x^1_000_001`) and deep power series
+/// (`sum_{k=1}^{128} x^k`), plus `RowSet::all` constant closure coverage.
+#[test]
+fn compiled_kernel_handles_large_exponents_and_deep_power_series() {
+    let layout = [TermInput::Momentum { slot: 0, mu: 0 }];
+    // Two monomials sharing exponent 1_000_000 previously recursed 1M times.
+    let huge = vec![
+        KernelTerm {
+            constant: 0,
+            monomial: vec![(0, 1_000_000)],
+        },
+        KernelTerm {
+            constant: 0,
+            monomial: vec![(0, 1_000_001)],
+        },
+    ];
+    let ck = CompiledKernel::build(&huge, &layout);
+    let out_reg = ck.output.expect("non-empty kernel") as usize;
+    let constants = [Complex::new(1.0_f64, 0.0)];
+    let mut real_regs = vec![[1.0_f64; 1]; ck.real_inputs.len() + ck.real_ops.len()];
+    let mut cplx_re = vec![[0.0_f64; 1]; ck.cplx_inputs.len() + ck.cplx_ops.len()];
+    let mut cplx_im = vec![[0.0_f64; 1]; ck.cplx_inputs.len() + ck.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck.real_ops, &mut real_regs, ck.real_inputs.len());
+    eval_dag_cplx::<f64, 1>(
+        &ck.cplx_ops,
+        &constants,
+        &real_regs,
+        &mut cplx_re,
+        &mut cplx_im,
+        ck.cplx_inputs.len(),
+    );
+    assert!((cplx_re[out_reg][0] - 2.0).abs() < 1e-12);
+    assert!(cplx_im[out_reg][0].abs() < 1e-12);
+
+    // 128 distinct powers `sum_{k=1}^{128} x^k` at `x = 0.5` -> `1 - 2^-128`.
+    let series: Vec<KernelTerm> = (1..=128)
+        .map(|k| KernelTerm {
+            constant: 0,
+            monomial: vec![(0, k)],
+        })
+        .collect();
+    let ck_s = CompiledKernel::build(&series, &layout);
+    let out_s = ck_s.output.expect("non-empty series kernel") as usize;
+    let mut real_s = vec![[0.5_f64; 1]; ck_s.real_inputs.len() + ck_s.real_ops.len()];
+    let mut cplx_re_s = vec![[0.0_f64; 1]; ck_s.cplx_inputs.len() + ck_s.cplx_ops.len()];
+    let mut cplx_im_s = vec![[0.0_f64; 1]; ck_s.cplx_inputs.len() + ck_s.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck_s.real_ops, &mut real_s, ck_s.real_inputs.len());
+    eval_dag_cplx::<f64, 1>(
+        &ck_s.cplx_ops,
+        &constants,
+        &real_s,
+        &mut cplx_re_s,
+        &mut cplx_im_s,
+        ck_s.cplx_inputs.len(),
+    );
+    assert!((cplx_re_s[out_s][0] - 1.0).abs() < 1e-12);
+    assert!(cplx_im_s[out_s][0].abs() < 1e-12);
+
+    // RowSet::all sets every bit in 0..rows (including multi-word rows > 64)
+    // and leaves trailing bits clear.
+    for rows in [1usize, 3, 64, 65, 130] {
+        let all = RowSet::all(rows);
+        let mut out = Vec::new();
+        all.collect_intersection(&all, &mut out);
+        assert_eq!(out, (0..rows).collect::<Vec<_>>());
+    }
+}
+
+/// Regression test for Finding #1 (small live_count 1..=3 with points >= 4
+/// previously panicked on `.clamp(4, live_count)`).
+#[test]
+fn closure_small_live_row_counts_with_multi_point_batch_do_not_panic() {
+    let plan_json = br#"{"schema":4,"legs":2,"rows":4,"helicities":[[-1,1],[-1,1]],"columns":1,
+        "average":1,"born_components":1,"constants":1,"masses":1,"block_rows":[],
+        "kernels":[{"inputs":[],"outputs":[[[0,[]]]]}],
+        "contents":[],
+        "factors":[],
+        "seed_classes":[],
+        "seeds":[],
+        "families":[],
+        "forward":null,"merged":null,"column_rows":null}"#;
+    let plan = LoopProgramV4::load(plan_json).unwrap();
+    // Constant empty-block closure term (Finding #7) evaluated on 4 points
+    // with 1, 2, 3, and 4 live rows (Finding #1).
+    let term = Term {
+        blocks: Vec::new(),
+        masks: Vec::new(),
+        kernel: 0,
+        layout: 0,
+        sign: 1,
+        contributions: vec![(0, 0, 0)],
+    };
+    let program = TreeProgram {
+        legs: 2,
+        rows: 4,
+        initial: vec![true, false],
+        state_size: 0,
+        model_offset: 0,
+        model_count: 0,
+        couplings: 1,
+        components: 1,
+        plan_components: vec![Some(0)],
+        squared: vec![Vec::new()],
+        metric: None,
+        average: Rational::from(1),
+        sources: SchemaSources::from_value(&serde_json::json!({"source_count": 0, "sources": []}))
+            .unwrap(),
+        momentum_slots: Vec::new(),
+        interactions: Interactions {
+            steps: Vec::new(),
+            saved: Vec::new(),
+            planes: None,
+            shapes: Vec::new(),
+            weights: Vec::new(),
+            models: Vec::new(),
+        },
+        blocks: Vec::new(),
+        block_rows: Vec::new(),
+        block_row_terms: Vec::new(),
+        block_row_offsets: Vec::new(),
+        masks: Vec::new(),
+        layouts: vec![Vec::new()],
+        weights: vec![([Rational::from(1), Rational::from(0)], 0)],
+        terms: vec![term],
+        parameters: Parameters {
+            names: Vec::new(),
+            defaults: Vec::new(),
+            outputs: 0,
+            saved: Vec::new(),
+            plane: None,
+            model: Vec::new(),
+            counterterm_model: Vec::new(),
+            couplings: Vec::new(),
+            counterterm_couplings: Vec::new(),
+            finite: Vec::new(),
+            constants: Vec::new(),
+            positive: Vec::new(),
+            masses: Vec::new(),
+            derived_masses: Vec::new(),
+            plan_masses: Vec::new(),
+            scale: None,
+            scale_outputs: None,
+            photons: None,
+            guards: None,
+        },
+        counterterm_trees: None,
+        counterterms: None,
+        columns: None,
+        restriction: None,
+        closure_rows: None,
+        closure_plan: std::sync::OnceLock::new(),
+        slot_maps: None,
+    };
+    let weights = [Complex::new(1.0_f64, 0.0)];
+    let c0 = [Complex::new(2.5_f64, -1.25_f64)];
+    let couplings = vec![c0.as_slice(); 4];
+    let constants = [Complex::new(3.0_f64, 0.0)];
+    let momenta = vec![Vec::new(); 4];
+    for live_count in 1..=4usize {
+        let mut flags = vec![false; 4];
+        for flag in flags.iter_mut().take(live_count) {
+            *flag = true;
+        }
+        let out = program.close_planned(
+            &program.closure_plan,
+            &program.terms,
+            None,
+            &weights,
+            &couplings,
+            None,
+            Some(&flags),
+            1,
+            &plan,
+            &momenta,
+            (&[], 0),
+            (&[], 0),
+            &constants,
+            &0.0_f64,
+        );
+        assert_eq!(out.len(), 4);
+        for pt in &out {
+            assert_eq!(pt.len(), 4);
+            for (r, z) in pt.iter().enumerate() {
+                if r < live_count {
+                    assert!((z.re - 7.5).abs() < 1e-12 && (z.im + 3.75).abs() < 1e-12);
+                } else {
+                    assert_eq!(z.re, 0.0);
+                    assert_eq!(z.im, 0.0);
+                }
+            }
+        }
+    }
+}
+
+/// Regression tests for binary64 floating-point sensitivity:
+/// - `CompiledKernel::build` must preserve distinct constant summation order
+///   (`[2^54, -2^54, 1] -> 1.0`, not `(2^54 + 1) - 2^54 = 0.0`).
+/// - Born metric diagonal squaring must multiply by `d` before squaring
+///   (`a = 1e200`, `d = 1e-200` -> `1e200`, not `+inf`).
+#[test]
+fn closure_dag_constant_order_and_born_metric_scaling_no_overflow() {
+    let m = (1u64 << 54) as f64;
+    let constants = [
+        Complex::new(m, 0.0),
+        Complex::new(1.0, 0.0),
+        Complex::new(-m, 0.0),
+    ];
+    let terms = vec![
+        KernelTerm {
+            constant: 0,
+            monomial: Vec::new(),
+        },
+        KernelTerm {
+            constant: 2,
+            monomial: Vec::new(),
+        },
+        KernelTerm {
+            constant: 1,
+            monomial: Vec::new(),
+        },
+    ];
+    let ck = CompiledKernel::build(&terms, &[]);
+    let out_reg = ck.output.expect("non-empty constant kernel") as usize;
+    let mut real_regs: Vec<[f64; 1]> = Vec::new();
+    let mut cplx_re = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
+    let mut cplx_im = vec![[0.0_f64; 1]; ck.cplx_ops.len()];
+    eval_dag_real::<f64, 1>(&ck.real_ops, &mut real_regs, 0);
+    eval_dag_cplx::<f64, 1>(
+        &ck.cplx_ops,
+        &constants,
+        &real_regs,
+        &mut cplx_re,
+        &mut cplx_im,
+        0,
+    );
+    assert_eq!(cplx_re[out_reg][0], 1.0);
+    assert_eq!(cplx_im[out_reg][0], 0.0);
+
+    // Born metric scaling: `a = 1e200`, `diag = 1e-200` -> `1e200` (finite!).
+    let a_re = [[1e200_f64; 1]];
+    let a_im = [[0.0_f64; 1]];
+    let dense_out = sq_dense_sym(&[1e-200_f64], &[], &[0, 0], &a_re, &a_im, &0.0_f64);
+    assert!(dense_out[0].is_finite() && (dense_out[0] - 1e200).abs() < 1e188);
+    let sparse_out = sq_sparse_sym(
+        &[(0, 1e-200_f64)],
+        &[0, 0],
+        &[],
+        &[],
+        &a_re,
+        &a_im,
+        &0.0_f64,
+    );
+    assert!(sparse_out[0].is_finite() && (sparse_out[0] - 1e200).abs() < 1e188);
+}
+
+#[test]
+fn deduplicated_plane_calls_accumulate_bitwise_the_per_interaction_sums() {
+    // Repeated kernel calls of a group (same currents and momenta) evaluate
+    // once on the plane path (`plane_interactions`, `Step::calls`); every
+    // interaction still adds its call's row with its own weight, into its
+    // own accumulator, in the original order. The sums must be bitwise the
+    // ones of a row per interaction, signed zeros, subnormals, infinities
+    // and NaNs included, for one point and for lane tails.
+    use symbolica::atom::AtomCore;
+    let _unlock = crate::licence::unlock();
+    let names = ["l", "r", "p0", "p1", "p2", "p3", "q0", "q1", "q2", "q3"];
+    let vars: Vec<_> = names
+        .iter()
+        .map(|n| symbolica::parse!(&format!("pyamplicol_trees_tests::dd_{n}")))
+        .collect();
+    let v = |n: &str| format!("pyamplicol_trees_tests::dd_{n}");
+    let exprs = [
+        symbolica::parse!(&format!(
+            "{}*{} + {}^2/{} - {}",
+            v("l"),
+            v("r"),
+            v("p0"),
+            v("l"),
+            v("q3")
+        )),
+        symbolica::parse!(&format!(
+            "{} - {}*{} + {}*{}",
+            v("l"),
+            v("r"),
+            v("q1"),
+            v("p2"),
+            v("q0")
+        )),
+    ];
+    let evaluator = symbolica::atom::Atom::evaluator_multiple(&exprs, &vars)
+        .build()
+        .expect("an evaluator");
+    let binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+    let (bytes, inputs, outputs) =
+        crate::engine::compile_symbolica_evaluator_to_plane_application_bytes(&binary64, 2, false)
+            .expect("a plane application");
+    assert_eq!((inputs, outputs), (10, 2));
+    let mut plane = BinaryPlane::load(&bytes, (inputs, outputs)).expect("loads");
+    // State: components 0..6 are currents (dimension 1), 6..14 two momenta.
+    let specials = [
+        0.0,
+        -0.0,
+        f64::MIN_POSITIVE / 8.0,
+        -1.5,
+        2.25,
+        f64::INFINITY,
+        f64::NAN,
+        1e300,
+    ];
+    let layout = StateLayout {
+        size: 14,
+        model_offset: 14,
+        model_block: 0,
+    };
+    let edge = |left: u32, right: u32, momentum: u32, accumulator: u32, weight: u32| Edge {
+        left,
+        left_dimension: 1,
+        right,
+        right_dimension: 1,
+        left_momentum: 6 + 4 * momentum,
+        right_momentum: 6 + 4 * (1 - momentum),
+        accumulator,
+        weight,
+        pole: false,
+    };
+    // Duplicates with differing weights and accumulators, interleaved.
+    let edges = [
+        edge(0, 1, 0, 0, 0),
+        edge(2, 3, 1, 1, 1),
+        edge(0, 1, 0, 2, 2),
+        edge(4, 5, 0, 0, 3),
+        edge(2, 3, 1, 0, 0),
+        edge(0, 1, 0, 1, 4),
+        edge(4, 5, 0, 3, 1),
+    ];
+    let weights = [
+        Complex::new(1.0, 0.0),
+        Complex::new(-0.0, 1.0),
+        Complex::new(-1.0, -0.0),
+        Complex::new(0.5, -2.0),
+        Complex::new(0.0, 0.0),
+    ];
+    let bits = |sums: &[Complex<f64>]| -> Vec<(u64, u64)> {
+        sums.iter()
+            .map(|z| (z.re.to_bits(), z.im.to_bits()))
+            .collect()
+    };
+    for points in [1usize, 3, 9] {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64 ^ points as u64;
+        let mut pick = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            specials[(seed % specials.len() as u64) as usize]
+        };
+        let states: Vec<Complex<f64>> = (0..layout.size * points)
+            .map(|_| Complex::new(pick(), pick()))
+            .collect();
+        let active: Vec<(&Edge, &Complex<f64>)> = edges
+            .iter()
+            .map(|e| (e, &weights[e.weight as usize]))
+            .collect();
+        let width = 4;
+        let calls = CallIds::of(&edges).expect("the edges repeat calls");
+        let mut call_rows = Vec::new();
+        let mut run = |repeats: bool| {
+            let mut sums = vec![Complex::new(0.0, 0.0); points * width];
+            plane_interactions(
+                &mut plane,
+                layout,
+                &[],
+                &active,
+                repeats.then_some((calls.ids.as_slice(), calls.distinct)),
+                &mut call_rows,
+                (&states, points),
+                (&mut sums, width),
+            )
+            .expect("runs");
+            sums
+        };
+        let (deduplicated, direct) = (run(true), run(false));
+        assert_eq!(bits(&deduplicated), bits(&direct), "{points} points");
+    }
+}
+
+/// The row liveness keeping everything of `program` (every interaction and
+/// output of both interaction programs), with the given closure rows.
+fn keep_everything(
+    program: &TreeProgram,
+    closure_rows: Vec<bool>,
+    partners: Option<std::sync::Arc<crate::loop_v2::parity::BornPartners>>,
+    fallback: Option<Box<TreeRows>>,
+) -> TreeRows {
+    let all = |interactions: &Interactions| rows::Liveness {
+        steps: interactions
+            .steps
+            .iter()
+            .map(|step| {
+                (
+                    step.groups
+                        .iter()
+                        .map(|(_, edges)| vec![true; edges.len()])
+                        .collect(),
+                    vec![true; step.outputs.len()],
+                )
+            })
+            .collect(),
+    };
+    TreeRows {
+        ct_closure_rows: Some(vec![true; program.rows]),
+        born_square_rows: None,
+        trees: all(&program.interactions),
+        counterterms: program
+            .counterterm_trees
+            .as_ref()
+            .map(|ct| all(&ct.interactions)),
+        closure_rows,
+        structural: true,
+        born_partners: partners,
+        fallback,
+    }
+}
+
+fn complex_bits(values: &[Vec<Complex<f64>>]) -> Vec<(u64, u64)> {
+    values
+        .iter()
+        .flatten()
+        .map(|z| (z.re.to_bits(), z.im.to_bits()))
+        .collect()
+}
+
+#[test]
+fn born_partner_fills_reconstruct_after_the_closures_and_replay_otherwise() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let components = program.components;
+    assert!(rows >= 4 && components > 0);
+    // Every pair, alternating directions and units.
+    let pairs: Vec<(usize, usize, usize)> = (0..rows / 2)
+        .map(|h| {
+            if h % 2 == 0 {
+                (h, rows - 1 - h, h % 4)
+            } else {
+                (rows - 1 - h, h, h % 4)
+            }
+        })
+        .collect();
+    let partners = std::sync::Arc::new(crate::loop_v2::parity::BornPartners::for_tests(
+        rows, &pairs,
+    ));
+    let whole = || keep_everything(&program, vec![true; rows], None, None);
+    let reconstructing = keep_everything(
+        &program,
+        partners.representatives().to_vec(),
+        Some(partners.clone()),
+        Some(Box::new(whole())),
+    );
+    let fill = |rows: Option<&TreeRows>, loop_sources: bool, infinite: bool| {
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let mut momenta = stored.incoming(&program);
+        momenta.extend(stored.incoming(&program));
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let mut bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
+        if infinite {
+            // A nonfinite model value of the second point.
+            bound.trees.model[1][0] = f64::INFINITY;
+        }
+        let empty: Vec<LoopSources<f64>> = vec![Vec::new(); momenta.len()];
+        program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                loop_sources.then_some(empty.as_slice()),
+                0,
+                rows,
+                &0.0,
+            )
+            .unwrap()
+    };
+    let full = fill(None, false, false);
+    let rebuilt = fill(Some(&reconstructing), false, false);
+    for (point, (full, rebuilt)) in full.amplitudes.iter().zip(&rebuilt.amplitudes).enumerate() {
+        for &(rep, partner, unit) in &pairs {
+            for c in 0..components {
+                let z = &full[rep * components + c];
+                // The representatives ran their closures as the full fill.
+                let got = &rebuilt[rep * components + c];
+                assert_eq!(
+                    (got.re.to_bits(), got.im.to_bits()),
+                    (z.re.to_bits(), z.im.to_bits())
+                );
+                let expected = match unit {
+                    0 => (z.re, -z.im),
+                    1 => (-z.re, z.im),
+                    2 => (z.im, z.re),
+                    _ => (-z.im, -z.re),
+                };
+                let got = &rebuilt[partner * components + c];
+                assert_eq!(
+                    (got.re.to_bits(), got.im.to_bits()),
+                    (expected.0.to_bits(), expected.1.to_bits()),
+                    "point {point} pair ({rep}, {partner}) component {c}"
+                );
+            }
+        }
+    }
+    // Loop-side sources (another ket) and nonfinite values replay the fill
+    // with the fallback liveness: bitwise its fill.
+    for (loop_sources, infinite) in [(true, false), (false, true)] {
+        let replayed = fill(Some(&reconstructing), loop_sources, infinite);
+        let fallback = fill(Some(&whole()), loop_sources, infinite);
+        assert_eq!(
+            complex_bits(&replayed.amplitudes),
+            complex_bits(&fallback.amplitudes)
+        );
+        assert_eq!(
+            complex_bits(&replayed.block_rows),
+            complex_bits(&fallback.block_rows)
+        );
+        assert_eq!(
+            super::compact::tests::fill_bits(&replayed),
+            super::compact::tests::fill_bits(&fallback)
+        );
+    }
+}
+
+/// Signed zeros, subnormals and NaNs (single and multiple points; one
+/// and several workers): with a NaN model value of point 1 the
+/// whole fill replays without the reconstruction (bitwise its fallback's
+/// fill), and a fill chunked per point replays point 1 alone, the other
+/// points keeping the reconstruction of the clean fill; a subnormal model
+/// value is finite and reconstructed by exact exchange and negation; the
+/// reconstructing fill is bitwise the same on one and on four workers.
+#[test]
+fn born_partner_fills_replay_nans_per_chunk_and_keep_subnormals_on_any_workers() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let components = program.components;
+    let pairs: Vec<(usize, usize, usize)> = (0..rows / 2)
+        .map(|h| (h, rows - 1 - h, (h + 1) % 4))
+        .collect();
+    let partners = std::sync::Arc::new(crate::loop_v2::parity::BornPartners::for_tests(
+        rows, &pairs,
+    ));
+    let whole = || keep_everything(&program, vec![true; rows], None, None);
+    let reconstructing = keep_everything(
+        &program,
+        partners.representatives().to_vec(),
+        Some(partners.clone()),
+        Some(Box::new(whole())),
+    );
+    // Three equal points; `model` replaces point 1's first model value.
+    let fill = |rows: Option<&TreeRows>, model: Option<f64>, chunk: usize| {
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let mut momenta = stored.incoming(&program);
+        for _ in 0..2 {
+            momenta.extend(stored.incoming(&program));
+        }
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let mut bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
+        if let Some(value) = model {
+            bound.trees.model[1][0] = value;
+        }
+        program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                None,
+                chunk,
+                rows,
+                &0.0,
+            )
+            .unwrap()
+    };
+    let point_bits =
+        |values: &[Vec<Complex<f64>>], point: usize| complex_bits(&values[point..=point]);
+    let clean = fill(Some(&reconstructing), None, 0);
+    // A NaN: the whole fill replays.
+    let replayed = fill(Some(&reconstructing), Some(f64::NAN), 0);
+    let fallback = fill(Some(&whole()), Some(f64::NAN), 0);
+    assert_eq!(
+        super::compact::tests::fill_bits(&replayed),
+        super::compact::tests::fill_bits(&fallback)
+    );
+    // (The test pairs are no physical partners: a reconstructed point
+    // differs from its full fill, so the equality above is a replay.)
+    assert_ne!(
+        point_bits(&clean.amplitudes, 0),
+        point_bits(&fallback.amplitudes, 0)
+    );
+    // Per point: point 1 replays alone.
+    let chunked = fill(Some(&reconstructing), Some(f64::NAN), 1);
+    for point in [0, 2] {
+        assert_eq!(
+            point_bits(&chunked.amplitudes, point),
+            point_bits(&clean.amplitudes, point),
+            "point {point}"
+        );
+    }
+    assert_eq!(
+        point_bits(&chunked.amplitudes, 1),
+        point_bits(&fallback.amplitudes, 1)
+    );
+    // A subnormal (and a negative zero): finite, reconstructed exactly.
+    for value in [f64::MIN_POSITIVE / 1024.0, -0.0] {
+        assert!(!value.is_normal());
+        let full = fill(None, Some(value), 0);
+        let rebuilt = fill(Some(&reconstructing), Some(value), 0);
+        for (point, (full, rebuilt)) in full.amplitudes.iter().zip(&rebuilt.amplitudes).enumerate()
+        {
+            for &(rep, partner, unit) in &pairs {
+                for c in 0..components {
+                    let z = &full[rep * components + c];
+                    let got = &rebuilt[rep * components + c];
+                    assert_eq!(
+                        (got.re.to_bits(), got.im.to_bits()),
+                        (z.re.to_bits(), z.im.to_bits())
+                    );
+                    let expected = match unit {
+                        0 => (z.re, -z.im),
+                        1 => (-z.re, z.im),
+                        2 => (z.im, z.re),
+                        _ => (-z.im, -z.re),
+                    };
+                    let got = &rebuilt[partner * components + c];
+                    assert_eq!(
+                        (got.re.to_bits(), got.im.to_bits()),
+                        (expected.0.to_bits(), expected.1.to_bits()),
+                        "{value:e} point {point} pair ({rep}, {partner}) component {c}"
+                    );
+                }
+            }
+        }
+    }
+    // One and four workers, whole and per point.
+    let on = |threads: usize, chunk: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| fill(Some(&reconstructing), None, chunk))
+    };
+    let one = super::compact::tests::fill_bits(&on(1, 0));
+    assert_eq!(one, super::compact::tests::fill_bits(&clean));
+    assert_eq!(one, super::compact::tests::fill_bits(&on(4, 0)));
+    assert_eq!(
+        complex_bits(&on(4, 1).amplitudes),
+        complex_bits(&clean.amplitudes)
+    );
+}
+
+#[test]
+fn a_skipped_closure_row_keeps_the_currents_a_read_block_row_needs() {
+    use super::compact::tests::{selftest, stored};
+    let stored = stored(&selftest("ew"));
+    let program = stored.trees(true);
+    let rows = program.rows;
+    let full = super::compact::tests::fill(&stored, &program, 1, true);
+    let offsets: Vec<usize> = program
+        .block_rows
+        .iter()
+        .scan(0, |offset, &(_, dimension, _)| {
+            let start = *offset;
+            *offset += dimension;
+            Some(start)
+        })
+        .collect();
+    for block in 0..program.block_rows.len() {
+        // Born closures on row 0 only, counterterm closures on none; one
+        // read block row.
+        let mut read = vec![false; program.block_rows.len()];
+        read[block] = true;
+        let mut born_rows = vec![false; rows];
+        born_rows[0] = true;
+        let (mut trees, mut counterterms) =
+            program.needed_split(&born_rows, &vec![false; rows], &read);
+        let liveness = TreeRows {
+            trees: rows::liveness(&program.interactions, program.model_offset, &mut trees),
+            counterterms: program.counterterm_trees.as_ref().map(|ct| {
+                rows::liveness(&ct.interactions, ct.layout.model_offset, &mut counterterms)
+            }),
+            closure_rows: born_rows,
+            ct_closure_rows: Some(vec![false; rows]),
+            born_square_rows: None,
+            structural: true,
+            born_partners: None,
+            fallback: None,
+        };
+        let mut runtime = program.runtime::<f64>(&0.0).unwrap();
+        let momenta = stored.incoming(&program);
+        let scales = vec![Rational::from(8315); momenta.len()];
+        let values = program.parameter_defaults().to_vec();
+        let bound = program.bind(&mut runtime, &values, &scales, &0.0).unwrap();
+        let pruned = program
+            .inputs_chunked(
+                &mut runtime,
+                &stored.plan,
+                &bound.trees,
+                &momenta,
+                &bound.constants,
+                true,
+                None,
+                None,
+                0,
+                Some(&liveness),
+                &0.0,
+            )
+            .unwrap();
+        let dimension = program.block_rows[block].1;
+        let range = offsets[block]..offsets[block] + dimension;
+        let bits = |values: &[Complex<f64>]| -> Vec<(u64, u64)> {
+            values
+                .iter()
+                .map(|z| (z.re.to_bits(), z.im.to_bits()))
+                .collect()
+        };
+        assert_eq!(
+            bits(&pruned.block_rows[0][range.clone()]),
+            bits(&full.block_rows[0][range]),
+            "block row {block}"
+        );
+    }
+}
+
+/// Lane registers that fill whole 64- or 32-byte lines start on such a
+/// boundary and keep their values as a plain contiguous register array.
+#[test]
+fn lane_registers_start_on_their_line_boundaries() {
+    fn check<const L: usize>(align: usize) {
+        let fill: [f64; L] = std::array::from_fn(|l| l as f64 + 0.5);
+        let mut regs = LaneRegs::<f64, L>::new(&fill, 7);
+        assert_eq!(regs.len(), 7);
+        assert_eq!(regs.as_ptr() as usize % align, 0, "L = {L}");
+        assert!(regs.iter().all(|r| r == &fill));
+        regs[3][L - 1] = -1.0;
+        let flat: Vec<f64> = regs.iter().flatten().copied().collect();
+        assert_eq!(flat.len(), 7 * L);
+        assert_eq!(flat[3 * L + L - 1], -1.0);
+        assert_eq!(flat.iter().filter(|&&x| x == -1.0).count(), 1);
+    }
+    check::<1>(std::mem::align_of::<f64>());
+    check::<2>(std::mem::align_of::<f64>());
+    check::<4>(32);
+    check::<8>(64);
+    check::<16>(64);
 }

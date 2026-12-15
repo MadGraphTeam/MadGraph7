@@ -894,6 +894,15 @@ class _Selection:
         self.masks = masks
         self.rename = rename
 
+    # ``evaluate`` takes per-point Born row masks (``point_rows``).
+    point_rows = True
+
+    def prepare(self, precision, backends, unchecked: bool) -> None:
+        """Warm what the first evaluation of this selection in carrier
+        ``precision`` builds lazily (``StoredColumns.prepare``)."""
+
+        self.columns.prepare(precision, backends, unchecked, self.masks)
+
     def leg_masses(self, point, scale, parameters, precision):
         """``StoredColumns.leg_masses`` of the columns it reads."""
 
@@ -1934,6 +1943,23 @@ class StoredColumns:
         self._formed = template or subset is not None
         self.last_report: dict[str, Any] | None = None
 
+    def prepare(self, precision, backends, unchecked: bool, masks=None) -> None:
+        """Build the carrier's native executor (its tree runtime, walk data
+        and each of ``backends``' reduction engine, ``V2Executor.warm``)
+        and a selection's row liveness under its ``masks``
+        (``V2Executor.warm_selection``), without evaluating a point."""
+
+        from .plan_export import NativeExecutor
+
+        arithmetic, digits = NativeExecutor._arithmetic(precision, False)
+        native = self._executor(arithmetic, digits, 0, False)
+        for backend in backends:
+            native.warm(backend, unchecked=bool(unchecked))
+        warm = getattr(native, "warm_selection", None)
+        if masks is not None and masks.rows is not None and warm is not None:
+            options = masks.options(0)
+            warm(options["rows"], options.get("families"))
+
     def check_resolution(self, resolution: Any) -> None:
         stored = self.observables.stored.record["resolution"]
         if resolution != stored:
@@ -2123,13 +2149,18 @@ class StoredColumns:
         stability=None,
         masks=None,
         rename=None,
+        point_rows=None,
     ):
         """``observables.NativeObservables.evaluate`` on the stored columns:
         the outputs of the columns ``wanted`` (keys; None: every column), or
         with ``group`` their sum as the one output ``group`` (its estimate
         from the budgets of all their lanes); ``masks`` a selection's per-call
         masks on the selection template (``SelectionTemplate.masks``) and
-        ``rename`` output keys to report under another."""
+        ``rename`` output keys to report under another. ``point_rows``: per
+        point the Born helicity rows it keeps (a mask over the stored rows,
+        None keeps every one; ``helicity_by_point``): the tree fill zeroes the
+        others' Born amplitudes at that point, so its interferences and
+        lanes are those of its own rows, in the same batch."""
 
         from .assemble import Precision
         from .observables import (
@@ -2153,6 +2184,8 @@ class StoredColumns:
         )
         if len(spins) != len(points):
             raise ValueError("one spin source assignment per point")
+        if point_rows is not None and len(point_rows) != len(points):
+            raise ValueError("one Born row mask per point")
         member = self.member
         if member is not None:
             points = [member.point(point) for point in points]
@@ -2161,7 +2194,15 @@ class StoredColumns:
         if masks is not None and self.template is None:
             raise ValueError("selection masks run on the selection template")
         references, failures = self._evaluations(
-            points, scales, spins, parameters, precision, poles, stability.frame, masks
+            points,
+            scales,
+            spins,
+            parameters,
+            precision,
+            poles,
+            stability.frame,
+            masks,
+            point_rows=point_rows,
         )
         runs = []
         for k, rotation in enumerate(stability.rotations):
@@ -2174,6 +2215,7 @@ class StoredColumns:
                 poles,
                 None,
                 masks,
+                point_rows=point_rows,
             )
             runs.append(evaluations)
             for index, reasons in failed.items():
@@ -2184,7 +2226,7 @@ class StoredColumns:
         crossed = None
         if stability.cross_backend:
             crossed = self._cross_runs(
-                points, scales, spins, parameters, precision, poles, masks
+                points, scales, spins, parameters, precision, poles, masks, point_rows
             )
         out = []
         for index, reference in enumerate(references):
@@ -2228,7 +2270,9 @@ class StoredColumns:
             raise FailedPoints(out, failures)
         return out
 
-    def _cross_runs(self, points, scales, spins, parameters, precision, poles, masks):
+    def _cross_runs(
+        self, points, scales, spins, parameters, precision, poles, masks, point_rows
+    ):
         """The cross-backend check's evaluations (``stability.CROSS``): every
         point again on the other reduction backend (``reduction.cross`` of
         the context's), without re-test; a point the other backend fails, or
@@ -2244,18 +2288,36 @@ class StoredColumns:
         try:
             with running(backend):
                 runs, failed = self._evaluations(
-                    points, scales, spins, parameters, precision, poles, None, masks
+                    points,
+                    scales,
+                    spins,
+                    parameters,
+                    precision,
+                    poles,
+                    None,
+                    masks,
+                    point_rows=point_rows,
                 )
         except ReductionUnavailable as error:
             return CrossRuns(NAMES[backend], [None] * len(points), {}, str(error))
         return CrossRuns(NAMES[backend], runs, failed)
 
     def _evaluations(
-        self, points, scales, spins, parameters, precision, poles, retest, masks=None
+        self,
+        points,
+        scales,
+        spins,
+        parameters,
+        precision,
+        poles,
+        retest,
+        masks=None,
+        point_rows=None,
     ):
         """Point evaluations with every column's lanes reduced natively (and
         re-reduced in the frame ``retest``) and the native interferences,
-        under a selection's ``masks``; also the failures per point."""
+        under a selection's ``masks`` and per-point Born row masks
+        (``point_rows``, ``evaluate``); also the failures per point."""
 
         from .assemble import _fraction, _NativePoint, _Numbers
         from .native_trees import batch_parameters
@@ -2289,6 +2351,11 @@ class StoredColumns:
             "parameters": batch_parameters(process.trees, evaluations),
         }
         sources = [self._sources(spin) for spin in spins]
+        if point_rows is not None:
+            sources = [
+                _kept_rows(source, rows)
+                for source, rows in zip(sources, point_rows, strict=True)
+            ]
         if any(source is not None for source in sources):
             inputs["sources"] = [
                 ([], None) if source is None else source for source in sources
@@ -2308,6 +2375,9 @@ class StoredColumns:
         # The native report of the latest batch (stages and counts, as
         # ``plan_export.NativeExecutor.last_report``).
         self.last_report = output["report"]
+        from pyamplicol.runtime.virtual import publish_native_report
+
+        publish_native_report(self.last_report)
         # A model with pole regulators: the split selections also form every
         # column's interferences with the IR regulator at 0, the
         # counterterms' UV parts (``poles``): one more pass of the tree
@@ -2479,6 +2549,19 @@ class StoredColumns:
                 local[component, sector, power] = values[len(squared) + k]
             out.append((born, local))
         return out
+
+
+def _kept_rows(source, rows):
+    """A point's native sources (``StoredColumns._sources``: spin vectors
+    and the Born rows they keep, or None) also keeping only ``rows`` (a mask
+    over the stored rows; None keeps every one)."""
+
+    if rows is None:
+        return source
+    if source is None:
+        return ([], [bool(kept) for kept in rows])
+    vectors, keep = source
+    return (vectors, [bool(a and b) for a, b in zip(keep, rows, strict=True)])
 
 
 def _value(value, numbers):

@@ -40,12 +40,64 @@
 
 use super::super::kernels::RowLink;
 use super::{
-    Content, Edge, Family, LinkInterner, LoopProgramV4, PackedLinks, ReadRows, Source, SplitGroup,
-    SplitPart, SplitStep, Step, StepCost, Vertex, fused_cost, step_shape,
+    CompactInputs, Content, Edge, Family, LinkInterner, LoopProgramV4, PackedLinks, ReadRows,
+    RowLayout, Source, SplitGroup, SplitPart, SplitStep, Step, StepCost, Vertex, fused_cost,
+    step_shape,
 };
 use crate::RusticolResult;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
+
+thread_local! {
+    /// Whether a row liveness formed on this thread stores its execution
+    /// copies in compact layouts ([`with_compact_layouts`]).
+    static COMPACT_LAYOUTS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Run `f` with the compact execution layouts of a row liveness
+/// ([`RowLayout::Compact`] object rows and [`CompactInputs`]
+/// slabs) switched on or off on the calling thread, where the liveness is
+/// formed. A comparison seam for tests and measurements: production keeps
+/// them on, and both settings give bitwise the same numerators.
+#[doc(hidden)]
+pub fn with_compact_layouts<R>(enabled: bool, f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            COMPACT_LAYOUTS.with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(COMPACT_LAYOUTS.with(|flag| flag.replace(enabled)));
+    f()
+}
+
+fn compact_layouts() -> bool {
+    COMPACT_LAYOUTS.with(Cell::get)
+}
+
+thread_local! {
+    /// The listed family count from which a row liveness formed on this
+    /// thread prunes its families in parallel (`with_parallel_prune` in tests).
+    static PARALLEL_PRUNE: Cell<usize> = const { Cell::new(PARALLEL_PRUNE_FAMILIES) };
+}
+
+/// Run `f` with the listed family count from which a row liveness formed on
+/// the calling thread prunes its families on the executor's pool set to
+/// `families` (default [`PARALLEL_PRUNE_FAMILIES`]). A comparison seam for
+/// tests and measurements: both paths give the same copies, lists and
+/// bytes.
+#[cfg(test)]
+pub(crate) fn with_parallel_prune<R>(families: usize, f: impl FnOnce() -> R) -> R {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PARALLEL_PRUNE.with(|count| count.set(self.0));
+        }
+    }
+    let _restore = Restore(PARALLEL_PRUNE.with(|count| count.replace(families)));
+    f()
+}
 
 impl LoopProgramV4 {
     /// Drop the schedule-B row links, edges and steps that only carry the
@@ -178,13 +230,16 @@ impl LoopProgramV4 {
 /// whole on the masked seeds, and if the kept copies together would hold
 /// more heap than the dressed families themselves (their own lists, steps,
 /// edges, fused links, split groups and parts, and the part lists they
-/// read, each once), every family runs whole. The families are pruned
-/// on the calling thread with one link interner, so the copies and the
-/// pruning's scratch sit in one allocator arena and equal shortened lists
-/// are shared across families (a parallel prune spread them over the
-/// worker threads' arenas: about 50 MB more peak on u u~ > g g g g g at
-/// eight threads for 17 MB of copies). The executor keeps one liveness and
-/// drops it before it forms another (`V2Executor::live_rows`).
+/// read, each once), every family runs whole. The families are pruned on
+/// the calling thread with one link interner, or, given a pool of several
+/// threads ([`LoopProgramV4::live_rows_on`]), in parallel on that pool,
+/// each family with its own interner, its shortened lists then merged in
+/// family order into one interner: the copies share equal lists and count
+/// their bytes exactly as the serial prune does (the workers' allocator
+/// arenas hold the transient lists: some tens of MB more peak on
+/// u u~ > g g g g g at eight threads). The executor keeps the recently used
+/// livenesses within a byte budget (`V2Executor::live_rows`), and each one
+/// forms its tree program's liveness once ([`Self::tree_rows`]).
 pub struct LiveRows {
     /// The kept Born rows, one flag per plan row.
     pub rows: Vec<bool>,
@@ -201,9 +256,41 @@ pub struct LiveRows {
     /// same, with the part lists they read, each once).
     bytes: usize,
     dressed: usize,
-    /// The factor and current rows the dressed links read.
+    /// The factor and current rows the dressed links read (in the original
+    /// row numbering: the tree liveness and the proofs read it).
     pub read: Arc<ReadRows>,
+    /// The chunk inputs stored in compact layouts ([`CompactInputs`]; the
+    /// copies' links address them by local row).
+    pub compact: Arc<CompactInputs>,
+    /// Object rows the copies' compact layouts do not store, summed over
+    /// their steps (`step.rows × columns` less the rows kept).
+    compact_rows: usize,
+    /// True when constructed internally from structurally zero Born rows rather
+    /// than a caller-requested helicity selection (omits selection report counts).
+    structural: bool,
+    /// True when this liveness keeps only a certified antipodal parity half
+    /// per family; family numerators must be folded to `2i * Im(N(q; H_1))`
+    /// before scatter/reduction.
+    parity_fold: bool,
+    /// Exact `(leg_masks, family_legs)` assignment when built by
+    /// [`LoopProgramV4::live_rows_parity_families`], preventing cache aliasing
+    /// between distinct parity schemes that share the same union `rows`.
+    parity_key: Option<(Vec<Vec<bool>>, Vec<usize>)>,
+    /// Certified dressed-row partners (`DressHalving`, built by
+    /// [`LoopProgramV4::live_rows_induced`]): the copies dress the
+    /// representative rows only, and every family numerator's partner
+    /// columns are reconstructed by exact sign/swap before scatter.
+    induced: Option<Arc<crate::loop_v2::parity::InducedPartners>>,
+    /// The tree program's liveness of these rows
+    /// (`TreeProgram::live_rows`), formed on first use by the tree program
+    /// whose address is the key ([`Self::tree_rows`]).
+    tree_rows: std::sync::OnceLock<(usize, Option<Arc<crate::loop_v2::trees::TreeRows>>)>,
 }
+
+/// Families a pool of several threads prunes in parallel at least
+/// ([`LoopProgramV4::live_rows_on`]); fewer are pruned on the calling
+/// thread.
+const PARALLEL_PRUNE_FAMILIES: usize = 16;
 
 /// The share (numerator, denominator) of its family's row links a kept
 /// pruned copy of a seeded plan ran at most before lit-fc-hel (G4)
@@ -336,6 +423,93 @@ impl LiveRows {
     pub fn pruned(&self) -> usize {
         self.pruned.iter().flatten().count()
     }
+
+    /// Object rows the copies' compact step layouts drop, summed over the
+    /// copies' steps ([`RowLayout::Compact`]).
+    pub fn compact_object_rows(&self) -> usize {
+        self.compact_rows
+    }
+
+    /// Whether this liveness came from internal structural zero-Born pruning.
+    pub fn structural(&self) -> bool {
+        self.structural
+    }
+
+    /// Whether this liveness keeps only a certified antipodal parity half and
+    /// requires folding family numerators to `2i * Im(N(q; H_1))`.
+    pub fn parity_fold(&self) -> bool {
+        self.parity_fold
+    }
+
+    /// Whether this liveness matches the exact per-family parity assignment
+    /// `(leg_masks, family_legs)`.
+    pub fn parity_matches(&self, leg_masks: &[Vec<bool>], family_legs: &[usize]) -> bool {
+        self.parity_key.as_ref().is_some_and(|(masks, legs)| {
+            masks.as_slice() == leg_masks && legs.as_slice() == family_legs
+        })
+    }
+
+    /// Whether selection-specific report counters (`live-row links`, etc.)
+    /// should be emitted for this liveness.
+    pub fn reports_counts(&self) -> bool {
+        !self.structural
+    }
+
+    /// The certified dressed-row partners whose representative rows this
+    /// liveness dresses (`DressHalving`), when it is one.
+    pub fn induced(&self) -> Option<&Arc<crate::loop_v2::parity::InducedPartners>> {
+        self.induced.as_ref()
+    }
+
+    /// The tree program liveness of these rows formed by `form` for the
+    /// tree program keyed `owner` (its address): formed once and kept, so a
+    /// call repeating a cached liveness (`V2Executor::live_rows`) does not
+    /// form it again. Another program's is formed by `form` and not kept.
+    pub fn tree_rows(
+        &self,
+        owner: usize,
+        form: impl FnOnce() -> Option<crate::loop_v2::trees::TreeRows>,
+    ) -> Option<Arc<crate::loop_v2::trees::TreeRows>> {
+        if let Some((key, rows)) = self.tree_rows.get() {
+            return if *key == owner {
+                rows.clone()
+            } else {
+                form().map(Arc::new)
+            };
+        }
+        let formed = form().map(Arc::new);
+        // A concurrent first use keeps the first one set (equal values).
+        let _ = self.tree_rows.set((owner, formed.clone()));
+        formed
+    }
+
+    /// The heap this liveness holds in bytes, approximately: its pruned
+    /// copies ([`Self::bytes`]), its read and compact row maps and its
+    /// flags (the executor's liveness cache budget).
+    pub fn held_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let flags: usize = self
+            .read
+            .factors
+            .iter()
+            .chain(&self.read.currents)
+            .map(Vec::len)
+            .sum();
+        let maps: usize = self
+            .compact
+            .factor_rows
+            .iter()
+            .chain(&self.compact.current_rows)
+            .flatten()
+            .map(|rows| rows.len() * size_of::<u32>())
+            .sum();
+        self.bytes
+            + flags
+            + maps
+            + self.rows.len()
+            + (self.listed.len() + self.live.len()) * size_of::<usize>()
+            + self.pruned.len() * size_of::<Option<Family>>()
+    }
 }
 
 impl LoopProgramV4 {
@@ -348,7 +522,203 @@ impl LoopProgramV4 {
     /// drops no row a column seeds (nothing to prune). The families are
     /// pruned on the calling thread.
     pub fn live_rows(&self, rows: &[bool], families: &[usize]) -> RusticolResult<Option<LiveRows>> {
-        self.live_rows_with(rows, families, Keep::Restriction)
+        self.live_rows_with(None, rows, families, Keep::Restriction, false, false)
+    }
+
+    /// [`Self::live_rows`] with the families pruned in parallel on `pool`
+    /// when it has several threads ([`LiveRows`]: the same copies, lists
+    /// and counts as the serial prune).
+    pub fn live_rows_on(
+        &self,
+        pool: &rayon::ThreadPool,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(Some(pool), rows, families, Keep::Restriction, false, false)
+    }
+
+    /// [`Self::live_rows_structural`] pruned on `pool` ([`Self::live_rows_on`]).
+    pub fn live_rows_structural_on(
+        &self,
+        pool: &rayon::ThreadPool,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(Some(pool), rows, families, Keep::Restriction, true, false)
+    }
+
+    /// Internal row liveness from structurally zero Born rows: identical
+    /// pruning to [`Self::live_rows`] without emitting caller-selection report
+    /// counters (`LiveRows::reports_counts() == false`).
+    pub fn live_rows_structural(
+        &self,
+        rows: &[bool],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        self.live_rows_with(None, rows, families, Keep::Restriction, true, false)
+    }
+
+    /// Internal per-family optimal parity halving: each family `f` is pruned to
+    /// its own antipodal half-helicity mask `leg_masks[family_legs[f]]` (fixing
+    /// the leg dressed LAST in family `f` so every step of the family is cut by
+    /// an exact factor of 2). `born_rows` records the union of kept Born rows
+    /// across families. Marks `structural: true` and `parity_fold: true`.
+    /// Restricted to `pub(crate)` so external callers cannot enable folding
+    /// without a certified `ParityScheme`.
+    pub(crate) fn live_rows_parity_families(
+        &self,
+        pool: Option<&rayon::ThreadPool>,
+        born_rows: &[bool],
+        leg_masks: &[Vec<bool>],
+        family_legs: &[usize],
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        if self.dressed || self.amplitude || leg_masks.is_empty() || !self.rows.is_multiple_of(2) {
+            return Ok(None);
+        }
+        super::require(born_rows.len() == self.rows, "one kept flag per Born row")?;
+        super::require(
+            family_legs.len() == self.families.len(),
+            "one parity leg index per plan family",
+        )?;
+        super::require(
+            family_legs.iter().all(|&idx| idx < leg_masks.len()),
+            "parity leg index out of range",
+        )?;
+        super::require(
+            families.windows(2).all(|pair| pair[0] < pair[1])
+                && families.last().is_none_or(|&f| f < self.families.len()),
+            "ascending plan families",
+        )?;
+        let half = self.rows / 2;
+        for mask in leg_masks {
+            super::require(mask.len() == self.rows, "one kept flag per Born row")?;
+            super::require(
+                (0..half).all(|h| !(mask[h] && mask[self.rows - 1 - h])),
+                "parity leg mask may not keep both antipodal rows",
+            )?;
+        }
+        let columns = self.columns;
+        let keeps = |row: usize| self.column_rows.keeps(row / columns, row % columns);
+        let seeded_per_leg: Vec<Vec<bool>> = leg_masks
+            .iter()
+            .map(|mask| {
+                super::require(mask.len() == self.rows, "one kept flag per Born row")?;
+                Ok((0..self.rows * columns)
+                    .map(|row| mask[row / columns] && keeps(row))
+                    .collect())
+            })
+            .collect::<RusticolResult<_>>()?;
+        let mut interner = LinkInterner::default();
+        let raw = self.prune_listed(
+            pool,
+            families,
+            |f| seeded_per_leg[family_legs[f]].as_slice(),
+            columns,
+            None,
+            &mut interner,
+        );
+        let mut pruned: Vec<(Option<Family>, usize, usize)> = families
+            .iter()
+            .zip(raw)
+            .map(|(&f, (mut copy, lists))| {
+                let template = &self.families[f];
+                copy.support = self.support_of(&copy);
+                let (links, whole) = (family_links(&copy), family_links(template));
+                if copy.steps.is_empty() || links < whole {
+                    let bytes = own_bytes(&copy) + steps_bytes(&copy) + lists;
+                    (Some(copy), links, bytes)
+                } else {
+                    (None, whole, 0)
+                }
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        let dressed: usize = families
+            .iter()
+            .map(|&f| {
+                let family = &self.families[f];
+                own_bytes(family) + steps_bytes(family) + list_bytes(family, &mut seen)
+            })
+            .sum();
+        fn dressed_family<'a>(
+            template: &'a [Family],
+            (&f, (copy, ..)): (&usize, &'a (Option<Family>, usize, usize)),
+        ) -> &'a Family {
+            copy.as_ref().unwrap_or(&template[f])
+        }
+        let live = families
+            .iter()
+            .zip(&pruned)
+            .filter(|&pair| !dressed_family(&self.families, pair).steps.is_empty())
+            .map(|(&f, _)| f)
+            .collect();
+        let read = Arc::new(
+            self.rows_read_by(
+                families
+                    .iter()
+                    .zip(&pruned)
+                    .map(|pair| dressed_family(&self.families, pair)),
+            ),
+        );
+        let links = pruned.iter().map(|&(_, links, _)| links).sum();
+        let (compact, compact_rows) =
+            self.compact_copies(families, &mut pruned, &read, columns, &mut interner);
+        let bytes = pruned.iter().map(|&(.., bytes)| bytes).sum();
+        Ok(Some(LiveRows {
+            rows: born_rows.to_vec(),
+            listed: families.to_vec(),
+            pruned: pruned.into_iter().map(|(copy, ..)| copy).collect(),
+            live,
+            links,
+            bytes,
+            dressed,
+            read,
+            compact,
+            compact_rows,
+            structural: true,
+            parity_fold: true,
+            parity_key: Some((leg_masks.to_vec(), family_legs.to_vec())),
+            induced: None,
+            tree_rows: std::sync::OnceLock::new(),
+        }))
+    }
+
+    /// The row liveness of certified dressed-row partners (`DressHalving`):
+    /// the families pruned to the representative rows
+    /// ([`InducedPartners::representatives`](crate::loop_v2::parity::InducedPartners::representatives),
+    /// as a helicity selection of them), marked to reconstruct the partner
+    /// columns. Restricted to the crate so that only a certificate enables
+    /// the reconstruction.
+    pub(crate) fn live_rows_induced(
+        &self,
+        partners: &Arc<crate::loop_v2::parity::InducedPartners>,
+        families: &[usize],
+    ) -> RusticolResult<Option<LiveRows>> {
+        if !self.dressed || !self.amplitude {
+            return Ok(None);
+        }
+        Ok(self
+            .live_rows_with(
+                None,
+                partners.representatives(),
+                families,
+                Keep::Restriction,
+                true,
+                false,
+            )?
+            .map(|mut live| {
+                // The copies store their template's columns (their own
+                // closures write the representative rows' columns only), so
+                // the partner columns are reconstructed in place.
+                for (&f, copy) in live.listed.iter().zip(&mut live.pruned) {
+                    if let Some(copy) = copy {
+                        copy.support.clone_from(&self.families[f].support);
+                    }
+                }
+                live.induced = Some(Arc::clone(partners));
+                live
+            }))
     }
 
     /// [`Self::live_rows`] keeping a seeded plan's pruned copy only when it
@@ -367,14 +737,68 @@ impl LoopProgramV4 {
         } else {
             Keep::Share(share.0, share.1)
         };
-        self.live_rows_with(rows, families, keep)
+        self.live_rows_with(None, rows, families, keep, false, false)
+    }
+
+    /// Prune each listed family ([`prune_family`]; `seeded`: its seeded
+    /// rows): on the calling thread with `interner`, or with `pool` of
+    /// several threads and enough families in parallel, each family with
+    /// its own interner, then its shortened lists merged into `interner` in
+    /// family order ([`adopt_lists`]): the same copies (equal lists shared),
+    /// and per family the bytes of the lists it adds, as the serial prune.
+    fn prune_listed<'a>(
+        &self,
+        pool: Option<&rayon::ThreadPool>,
+        families: &[usize],
+        seeded: impl Fn(usize) -> &'a [bool] + Sync,
+        columns: usize,
+        traced: Option<&[bool]>,
+        interner: &mut LinkInterner,
+    ) -> Vec<(Family, usize)> {
+        use rayon::prelude::*;
+        let prune = |f: usize, interner: &mut LinkInterner| {
+            prune_family(
+                &self.families[f],
+                seeded(f),
+                columns,
+                &self.contents,
+                &self.vertices,
+                interner,
+                traced,
+            )
+        };
+        match pool {
+            Some(pool)
+                if pool.current_num_threads() > 1
+                    && families.len() >= PARALLEL_PRUNE.with(Cell::get) =>
+            {
+                let copies: Vec<Family> = pool.install(|| {
+                    families
+                        .par_iter()
+                        .map(|&f| prune(f, &mut LinkInterner::default()).0)
+                        .collect()
+                });
+                copies
+                    .into_iter()
+                    .zip(families)
+                    .map(|(mut copy, &f)| {
+                        let lists = adopt_lists(&mut copy, &self.families[f], interner);
+                        (copy, lists)
+                    })
+                    .collect()
+            }
+            _ => families.iter().map(|&f| prune(f, interner)).collect(),
+        }
     }
 
     fn live_rows_with(
         &self,
+        pool: Option<&rayon::ThreadPool>,
         rows: &[bool],
         families: &[usize],
         keep: Keep,
+        structural: bool,
+        parity_fold: bool,
     ) -> RusticolResult<Option<LiveRows>> {
         super::require(rows.len() == self.rows, "one kept flag per Born row")?;
         super::require(
@@ -417,19 +841,19 @@ impl LoopProgramV4 {
         // Per listed family: the copy (None: it runs whole), the links it
         // runs, and the heap the copy adds.
         let mut interner = LinkInterner::default();
+        let raw = self.prune_listed(
+            pool,
+            families,
+            |_| seeded.as_slice(),
+            columns,
+            traced.as_deref(),
+            &mut interner,
+        );
         let mut pruned: Vec<(Option<Family>, usize, usize)> = families
             .iter()
-            .map(|&f| {
+            .zip(raw)
+            .map(|(&f, (copy, lists))| {
                 let template = &self.families[f];
-                let (copy, lists) = prune_family(
-                    template,
-                    &seeded,
-                    columns,
-                    &self.contents,
-                    &self.vertices,
-                    &mut interner,
-                    traced.as_deref(),
-                );
                 let mut copy = copy;
                 copy.support = self.support_of(&copy);
                 let (links, whole) = (family_links(&copy), family_links(template));
@@ -492,6 +916,8 @@ impl LoopProgramV4 {
             ),
         );
         let links = pruned.iter().map(|&(_, links, _)| links).sum();
+        let (compact, compact_rows) =
+            self.compact_copies(families, &mut pruned, &read, columns, &mut interner);
         let bytes = pruned.iter().map(|&(.., bytes)| bytes).sum();
         Ok(Some(LiveRows {
             rows: rows.to_vec(),
@@ -502,8 +928,305 @@ impl LoopProgramV4 {
             bytes,
             dressed,
             read,
+            compact,
+            compact_rows,
+            structural,
+            parity_fold,
+            parity_key: None,
+            induced: None,
+            tree_rows: std::sync::OnceLock::new(),
         }))
     }
+}
+
+impl LoopProgramV4 {
+    /// Store the execution copies of a row liveness in compact layouts
+    /// (off under [`with_compact_layouts`]`(false)`):
+    /// each copy's object rows ([`compact_object_rows`]), then the fused
+    /// factors and split currents only copies read ([`CompactInputs`], from
+    /// `read`, the union of the dressed links' reads) with the copies'
+    /// `link.block` rewritten into their local rows. The loaded plan and
+    /// `read` stay as they are. Adds each copy's layout metadata to its
+    /// bytes; returns the compact inputs and the object rows dropped.
+    fn compact_copies(
+        &self,
+        families: &[usize],
+        pruned: &mut [(Option<Family>, usize, usize)],
+        read: &ReadRows,
+        columns: usize,
+        interner: &mut LinkInterner,
+    ) -> (Arc<CompactInputs>, usize) {
+        let mut inputs = CompactInputs {
+            factors: vec![None; self.factors.len()],
+            currents: vec![None; self.currents.len()],
+            ..CompactInputs::default()
+        };
+        if !compact_layouts() {
+            return (Arc::new(inputs), 0);
+        }
+        let mut dropped = 0usize;
+        for (copy, _, bytes) in pruned.iter_mut() {
+            if let Some(copy) = copy
+                && let Some((rows, metadata)) = compact_object_rows(copy, columns, interner)
+            {
+                dropped += rows;
+                *bytes += metadata;
+            }
+        }
+        // An input a whole (template) family reads keeps the full layout:
+        // its links address the original rows.
+        let mut whole_factors = vec![false; self.factors.len()];
+        let mut whole_currents = vec![false; self.currents.len()];
+        for (&f, (copy, ..)) in families.iter().zip(pruned.iter()) {
+            if copy.is_none() {
+                let family = &self.families[f];
+                family
+                    .factors
+                    .iter()
+                    .for_each(|&id| whole_factors[id] = true);
+                family
+                    .currents
+                    .iter()
+                    .for_each(|&id| whole_currents[id] = true);
+            }
+        }
+        let compact = |rows: &[bool], whole: bool| -> Option<u32> {
+            let kept = rows.iter().filter(|&&r| r).count();
+            (!whole && kept > 0 && kept < rows.len())
+                .then(|| u32::try_from(kept).ok())
+                .flatten()
+        };
+        for (id, rows) in read.factors.iter().enumerate() {
+            inputs.factors[id] = compact(rows, whole_factors[id]);
+        }
+        for (id, rows) in read.currents.iter().enumerate() {
+            inputs.currents[id] = compact(rows, whole_currents[id]);
+        }
+        if inputs.is_empty() {
+            return (Arc::new(inputs), dropped);
+        }
+        // The local row of every read row of each compact input.
+        let local = |compact: &[Option<u32>], rows: &[Vec<bool>]| -> Vec<Option<Vec<u32>>> {
+            compact
+                .iter()
+                .zip(rows)
+                .map(|(c, rows)| c.map(|_| CompactInputs::local_rows(rows)))
+                .collect()
+        };
+        let factor_rows = local(&inputs.factors, &read.factors);
+        let current_rows = local(&inputs.currents, &read.currents);
+        for copy in pruned.iter_mut().filter_map(|(copy, ..)| copy.as_mut()) {
+            remap_blocks(copy, &factor_rows, &current_rows, interner);
+        }
+        inputs.factor_rows = factor_rows;
+        inputs.current_rows = current_rows;
+        (Arc::new(inputs), dropped)
+    }
+}
+
+/// Rewrite the `block` of every link of `family` (an execution copy) that
+/// reads a compact input into its local row (`factors`, `currents`: per
+/// input id the local row of each original row, `None`: full layout). Every
+/// row a copy's link reads is flagged in the liveness's read rows, so the
+/// local row exists.
+fn remap_blocks(
+    family: &mut Family,
+    factors: &[Option<Vec<u32>>],
+    currents: &[Option<Vec<u32>>],
+    interner: &mut LinkInterner,
+) {
+    let local = |map: &[u32], block: u32| -> u32 {
+        let row = map[block as usize];
+        assert!(
+            row != u32::MAX,
+            "a compact input row read by a link is kept"
+        );
+        row
+    };
+    for step in &mut family.steps {
+        match &mut step.split {
+            None => {
+                for edge in &mut step.edges {
+                    if let Some(map) = &factors[edge.factor] {
+                        for link in &mut edge.links {
+                            link.block = local(map, link.block);
+                        }
+                    }
+                }
+            }
+            Some(split) => {
+                for part in split.parts.iter_mut().flatten() {
+                    if let Some(map) = &currents[part.current] {
+                        let packed = PackedLinks::collect(|| {
+                            part.links.iter().map(|link| RowLink {
+                                block: local(map, link.block),
+                                ..link
+                            })
+                        });
+                        part.links = interner.intern(packed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Store the object rows of `family`'s steps (a row-pruned execution copy)
+/// densely ([`RowLayout::Compact`]): per step the rows some
+/// kept link or split target writes, ascending; the step's link outputs,
+/// split targets and, for a dressed trace step, its [`RowTrace::rows`]
+/// (gathered) are rewritten into the local rows, and every consumer link's
+/// `input` through its child's map (leaf inputs keep the seed numbering).
+/// A seeded plan's trace step keeps its small identity layout (its rows are
+/// the observable columns its closure reads). The numbering is monotone, so
+/// every list keeps its order; the walk data ([`super::Walk`]) is derived
+/// from the copy on its first walk. Returns the object rows dropped and the
+/// bytes of the layout metadata, or `None` (the family left as it is) when
+/// no step drops a row or a consumer reads a row its child does not write
+/// (which a pruned copy never does).
+fn compact_object_rows(
+    family: &mut Family,
+    columns: usize,
+    interner: &mut LinkInterner,
+) -> Option<(usize, usize)> {
+    // Per step: (original -> local, local -> original), `None`: identity.
+    type Map = (Vec<u32>, Box<[u32]>);
+    let mut maps: Vec<Option<Map>> = Vec::with_capacity(family.steps.len());
+    for (s, step) in family.steps.iter().enumerate() {
+        let dressed_trace = family.row_traces.get(s).is_some_and(Option::is_some);
+        if step.trace.is_some() && !dressed_trace {
+            maps.push(None);
+            continue;
+        }
+        let total = step.rows.checked_mul(columns)?;
+        u32::try_from(total).ok()?;
+        let mut retained = vec![false; total];
+        let mut inside = true;
+        let mut mark = |output: u32| match retained.get_mut(output as usize) {
+            Some(flag) => *flag = true,
+            None => inside = false,
+        };
+        match &step.split {
+            None => step
+                .edges
+                .iter()
+                .flat_map(|edge| &edge.links)
+                .for_each(|link| mark(link.output)),
+            Some(split) => {
+                split
+                    .groups
+                    .iter()
+                    .flat_map(|group| &group.targets)
+                    .for_each(|&target| mark(target));
+                for part in split.parts.iter().flatten() {
+                    part.links.for_each_output(&mut mark);
+                }
+            }
+        }
+        if !inside {
+            return None;
+        }
+        let local_to_original: Vec<u32> = (0..total)
+            .filter(|&row| retained[row])
+            .map(|row| row as u32)
+            .collect();
+        if local_to_original.len() == total {
+            maps.push(None);
+            continue;
+        }
+        let mut original_to_local = vec![u32::MAX; total];
+        for (local, &original) in local_to_original.iter().enumerate() {
+            original_to_local[original as usize] = local as u32;
+        }
+        maps.push(Some((
+            original_to_local,
+            local_to_original.into_boxed_slice(),
+        )));
+    }
+    if maps.iter().all(Option::is_none) {
+        return None;
+    }
+    let child_map = |edge: &Edge| -> Option<&[u32]> {
+        match edge.source {
+            Source::Step(child) => maps[child].as_ref().map(|(map, _)| map.as_slice()),
+            Source::Leaf(_) => None,
+        }
+    };
+    let kept = |map: Option<&[u32]>, row: u32| {
+        map.is_none_or(|map| map.get(row as usize).is_some_and(|&l| l != u32::MAX))
+    };
+    // Every consumer reads rows its child writes.
+    for step in &family.steps {
+        for (e, edge) in step.edges.iter().enumerate() {
+            let map = child_map(edge);
+            if map.is_none() {
+                continue;
+            }
+            let reads_kept = match &step.split {
+                None => edge.links.iter().all(|link| kept(map, link.input)),
+                Some(split) => split.parts[e]
+                    .iter()
+                    .all(|part| part.links.iter().all(|link| kept(map, link.input))),
+            };
+            if !reads_kept {
+                return None;
+            }
+        }
+    }
+    let remap = |map: Option<&[u32]>, row: u32| map.map_or(row, |map| map[row as usize]);
+    let mut dropped = 0usize;
+    let mut metadata = 0usize;
+    for (s, step) in family.steps.iter_mut().enumerate() {
+        let out_map = maps[s].as_ref().map(|(map, _)| map.as_slice());
+        let in_maps: Vec<Option<&[u32]>> = step.edges.iter().map(|edge| child_map(edge)).collect();
+        match &mut step.split {
+            None => {
+                for (edge, &in_map) in step.edges.iter_mut().zip(&in_maps) {
+                    if out_map.is_none() && in_map.is_none() {
+                        continue;
+                    }
+                    for link in &mut edge.links {
+                        link.output = remap(out_map, link.output);
+                        link.input = remap(in_map, link.input);
+                    }
+                }
+            }
+            Some(split) => {
+                for target in split.groups.iter_mut().flat_map(|group| &mut group.targets) {
+                    *target = remap(out_map, *target);
+                }
+                for (parts, &in_map) in split.parts.iter_mut().zip(&in_maps) {
+                    if out_map.is_none() && in_map.is_none() {
+                        continue;
+                    }
+                    for part in parts {
+                        let packed = PackedLinks::collect(|| {
+                            part.links.iter().map(|link| RowLink {
+                                output: remap(out_map, link.output),
+                                input: remap(in_map, link.input),
+                                block: link.block,
+                            })
+                        });
+                        part.links = interner.intern(packed);
+                    }
+                }
+            }
+        }
+        if let Some((_, local_to_original)) = &maps[s] {
+            if let Some(Some(trace)) = family.row_traces.get_mut(s) {
+                trace.rows = local_to_original
+                    .iter()
+                    .map(|&original| trace.rows[original as usize])
+                    .collect();
+            }
+            dropped += step.rows * columns - local_to_original.len();
+            metadata += local_to_original.len() * std::mem::size_of::<u32>();
+            step.layout = RowLayout::Compact {
+                local_to_original: local_to_original.clone(),
+            };
+        }
+    }
+    Some((dropped, metadata))
 }
 
 /// The live rows of each edge's source: the kept seed rows of a leaf, or
@@ -524,6 +1247,30 @@ fn sources<'a>(step: &Step, seeded: &'a [bool], live: &'a [Vec<bool>]) -> Vec<&'
 /// part's list that keeps every link stays shared with `family`; a shorter
 /// one is interned in `interner`). The template is read only. Also returns
 /// the heap of the shortened part lists it added to `interner`.
+/// Merge the shortened part lists of `copy` (a [`prune_family`] copy of
+/// `template` formed with its own interner) into `interner`: a list equal
+/// to one already there is replaced by it, a list the template holds stays
+/// shared with it. Returns the bytes of the lists added, as the serial
+/// prune counts them.
+fn adopt_lists(copy: &mut Family, template: &Family, interner: &mut LinkInterner) -> usize {
+    let held: HashSet<*const PackedLinks> = template
+        .steps
+        .iter()
+        .filter_map(|step| step.split.as_ref())
+        .flat_map(|split| split.parts.iter().flatten())
+        .map(|part| Arc::as_ptr(&part.links))
+        .collect();
+    let mut lists = 0;
+    for split in copy.steps.iter_mut().filter_map(|step| step.split.as_mut()) {
+        for part in split.parts.iter_mut().flatten() {
+            if !held.contains(&Arc::as_ptr(&part.links)) && interner.adopt(&mut part.links) {
+                lists += part.links.shared_bytes();
+            }
+        }
+    }
+    lists
+}
+
 fn prune_family(
     family: &Family,
     seeded: &[bool],
@@ -662,8 +1409,15 @@ fn prune_family(
                 let mut renumbered: Vec<Option<usize>> = vec![None; split.groups.len()];
                 let mut groups = Vec::new();
                 for (g, (group, members)) in split.groups.iter().zip(&members).enumerate() {
-                    let links = || members.iter().flat_map(|&(e, p)| parts[e][p].links.iter());
-                    links().for_each(|link| written[link.output as usize] = true);
+                    // Output rows only: the packed output columns.
+                    let mark = |written: &mut [bool], value: bool| {
+                        for &(e, p) in members {
+                            parts[e][p]
+                                .links
+                                .for_each_output(|output| written[output as usize] = value);
+                        }
+                    };
+                    mark(&mut written, true);
                     let targets = exact(
                         group
                             .targets
@@ -671,7 +1425,7 @@ fn prune_family(
                             .copied()
                             .filter(|&t| written[t as usize]),
                     );
-                    links().for_each(|link| written[link.output as usize] = false);
+                    mark(&mut written, false);
                     if !targets.is_empty() {
                         renumbered[g] = Some(groups.len());
                         groups.push(SplitGroup {
@@ -707,6 +1461,7 @@ fn prune_family(
             edges,
             split,
             costs: step.costs,
+            layout: RowLayout::Identity,
         });
     }
     drop(live);
@@ -810,6 +1565,7 @@ fn costs(step: &Step, contents: &[Content], vertices: &[Vertex]) -> (StepCost, O
 mod tests {
     use super::KEPT_SHARE;
     use crate::loop_v2::dress::{ChunkInputs, LaneData, Reads, V2Batch, Workspaces};
+    use crate::loop_v2::plan::LiveRows;
     use crate::loop_v2::plan::{LoopProgramV4, Source};
     use crate::loop_v2::seeds::seeds;
     use crate::loop_v2::trie::{run_family, run_family_on};
@@ -1061,6 +1817,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1070,11 +1827,15 @@ mod tests {
         assert_eq!(run.numerator.accumulators, numerators(&template, &batch)[0]);
         // Per column: column 1 keeps row 0 only and the call row 1 only, so
         // only object row 2 (row 1, column 0) is seeded.
+        // (The original object numbering: the compact layout renumbers the
+        // kept rows, `compact_layouts_are_bitwise_the_identity_layouts`.)
         let per_column = plan("[null,[0]]", 2);
-        let live = per_column
-            .live_rows_keeping(&[false, true], &[0, 1], (1, 1))
-            .unwrap()
-            .unwrap();
+        let live = super::with_compact_layouts(false, || {
+            per_column
+                .live_rows_keeping(&[false, true], &[0, 1], (1, 1))
+                .unwrap()
+                .unwrap()
+        });
         let pairs = |links: &[crate::loop_v2::kernels::RowLink]| -> Vec<(u32, u32)> {
             links.iter().map(|l| (l.output, l.input)).collect()
         };
@@ -1135,6 +1896,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1185,6 +1947,7 @@ mod tests {
             &seeds,
             &data,
             &Workspaces::new(1, &zero),
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -1193,12 +1956,12 @@ mod tests {
         );
     }
 
-    /// The executor keeps its latest row liveness and returns it again for
-    /// the same rows and family mask; other rows or masks form a new one
-    /// (the latest dropped first), and a mask of the wrong length is
-    /// refused.
+    /// The executor keeps its row livenesses, most recently used last, and
+    /// returns a kept one again for the same rows and family mask (an
+    /// alternating selection forms each once); other rows or masks form a
+    /// new one, and a mask of the wrong length is refused.
     #[test]
-    fn the_executor_reuses_its_latest_row_liveness() {
+    fn the_executor_reuses_its_row_livenesses() {
         use crate::loop_execution::v2::{Schedule, V2Executor};
         use std::sync::Arc;
         let executor = V2Executor::new(Arc::new(plan("null", 1)), 2, Some(1)).unwrap();
@@ -1218,14 +1981,30 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!Arc::ptr_eq(&first, &masked));
-        // A miss dropped the executor's before forming the new one.
-        assert_eq!(Arc::strong_count(&first), 2);
+        // A miss keeps the earlier one.
+        assert_eq!(Arc::strong_count(&first), 3);
         assert_eq!(masked.listed(), [0]);
         let other = executor
             .live_rows(&[false, true], None, Schedule::B)
             .unwrap()
             .unwrap();
         assert_eq!(other.families(), [0, 1]);
+        for _ in 0..2 {
+            for kept in [&first, &other] {
+                let rows: Vec<bool> = kept.rows.clone();
+                let found = executor
+                    .live_rows(&rows, None, Schedule::B)
+                    .unwrap()
+                    .unwrap();
+                assert!(Arc::ptr_eq(kept, &found));
+            }
+        }
+        let (kept, held, formed) = executor.liveness_cache();
+        assert_eq!((kept, formed), (3, 3));
+        assert_eq!(
+            held,
+            first.held_bytes() + masked.held_bytes() + other.held_bytes()
+        );
         assert!(
             executor
                 .live_rows(&[true, true], None, Schedule::B)
@@ -1237,6 +2016,73 @@ mod tests {
                 .live_rows(&[true, false], Some(&[true]), Schedule::B)
                 .is_err()
         );
+    }
+
+    /// The liveness cache keeps the most recently used livenesses within
+    /// its count and heap bounds, dropping the least recently used first,
+    /// and always keeps the latest one.
+    #[test]
+    fn the_liveness_cache_drops_the_least_recently_used() {
+        use crate::loop_execution::v2::LiveCache;
+        use std::sync::Arc;
+        let template = plan("null", 1);
+        let live = |rows: &[bool], families: &[usize]| {
+            Arc::new(template.live_rows(rows, families).unwrap().unwrap())
+        };
+        let a = live(&[true, false], &[0, 1]);
+        let b = live(&[false, true], &[0, 1]);
+        let c = live(&[true, false], &[0]);
+        let is = |x: &Arc<LiveRows>| {
+            let x = Arc::clone(x);
+            move |l: &LiveRows| std::ptr::eq(l, &*x)
+        };
+        let mut cache = LiveCache::with_bounds(usize::MAX, 2);
+        cache.keep(&a);
+        cache.keep(&b);
+        assert!(Arc::ptr_eq(&cache.find(is(&a)).unwrap(), &a));
+        cache.keep(&c);
+        assert_eq!((cache.len(), cache.formed()), (2, 3));
+        assert!(cache.find(is(&b)).is_none());
+        assert!(cache.find(is(&a)).is_some() && cache.find(is(&c)).is_some());
+        assert_eq!(cache.held_bytes(), a.held_bytes() + c.held_bytes());
+        let mut cache = LiveCache::with_bounds(a.held_bytes(), usize::MAX);
+        cache.keep(&a);
+        cache.keep(&b);
+        assert_eq!(cache.len(), 1);
+        assert!(cache.find(is(&b)).is_some());
+        assert_eq!(cache.held_bytes(), b.held_bytes());
+        let mut cache = LiveCache::with_bounds(0, usize::MAX);
+        cache.keep(&a);
+        assert_eq!(cache.len(), 1);
+        assert!(a.held_bytes() > 0);
+    }
+
+    /// Pruning the listed families on several workers forms the serial
+    /// liveness: the same copies, shared lists, read rows and bytes.
+    #[test]
+    fn the_parallel_prune_is_the_serial_one() {
+        let template = plan("null", 1);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(3)
+            .build()
+            .unwrap();
+        for rows in [[true, false], [false, true]] {
+            let serial = template.live_rows(&rows, &[0, 1]).unwrap().unwrap();
+            let parallel =
+                super::with_parallel_prune(1, || template.live_rows_on(&pool, &rows, &[0, 1]))
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(serial.listed(), parallel.listed());
+            assert_eq!(serial.families(), parallel.families());
+            fn copies(live: &LiveRows) -> Vec<&crate::loop_v2::plan::Family> {
+                (0..2).filter_map(|f| live.family(f)).collect()
+            }
+            assert_eq!(links_of(&copies(&serial)), links_of(&copies(&parallel)));
+            assert_eq!(serial.links(), parallel.links());
+            assert_eq!(serial.read.factors, parallel.read.factors);
+            assert_eq!(serial.read.currents, parallel.read.currents);
+            assert_eq!(serial.held_bytes(), parallel.held_bytes());
+        }
     }
 
     /// Only schedule B takes a row liveness: schedules M and F dress their
@@ -1260,5 +2106,356 @@ mod tests {
                 .live_rows(&[true, false], Some(&[true]), Schedule::M)
                 .is_err()
         );
+    }
+
+    /// The numerators of every live family of `live` on `batch` (schedule B
+    /// on the liveness's copies, its chunk inputs in its layouts), and the
+    /// largest open-object peak of a walk.
+    fn live_numerators<T: crate::loop_v2::dress::Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        live: &super::LiveRows,
+        batch: &V2Batch<T>,
+        zero: &T,
+    ) -> (Vec<Vec<Vec<T>>>, usize) {
+        let points: Vec<usize> = (0..batch.points().min(L)).collect();
+        let data = LaneData::<T, L>::new(plan, batch, &points, zero).unwrap();
+        let seeds = seeds(plan, &data);
+        let mut inputs = ChunkInputs::new(plan).with_live(Some(live));
+        let family = |f: usize| live.family(f).unwrap_or(&plan.families[f]);
+        let reads = Reads::of_families(live.families().iter().map(|&f| family(f)));
+        inputs.prepare(plan, &data, &reads, &reads);
+        let workspaces = Workspaces::new(1, zero);
+        let mut peak = 0;
+        let out = live
+            .families()
+            .iter()
+            .map(|&f| {
+                let run = run_family_on::<T, L>(
+                    plan,
+                    f,
+                    family(f),
+                    &inputs,
+                    &seeds,
+                    &data,
+                    &workspaces,
+                    None,
+                )
+                .unwrap();
+                peak = peak.max(run.peak_reals);
+                run.numerator.accumulators
+            })
+            .collect();
+        (out, peak)
+    }
+
+    /// The compact execution layouts of a selection on
+    /// two observable columns with non-contiguous kept object rows: the
+    /// copies store only the rows their links write (not whole Born rows:
+    /// `object_rows` is no multiple of the columns), the factor slabs only
+    /// the rows the copies read, the loaded plan and the original read rows
+    /// are untouched, and the numerators are bitwise those of the identity
+    /// layouts (exact and binary64 carriers).
+    #[test]
+    fn compact_layouts_are_bitwise_the_identity_layouts() {
+        use crate::loop_v2::plan::RowLayout;
+        let template = plan("[null,[0]]", 2);
+        let digest = crate::loop_v2::plan::binary::program_digest(&template);
+        let rows = [false, true];
+        let compact = super::with_compact_layouts(true, || {
+            template.live_rows(&rows, &[0, 1]).unwrap().unwrap()
+        });
+        let identity = super::with_compact_layouts(false, || {
+            template.live_rows(&rows, &[0, 1]).unwrap().unwrap()
+        });
+        assert_eq!(compact.read.factors, identity.read.factors);
+        assert_eq!(compact.families(), identity.families());
+        // The copies' steps store only the rows their links write: fewer
+        // than `rows x columns`, and their links are the identity layout's
+        // through `local_to_original` (outputs, and inputs of child steps).
+        let expand = |layout: &RowLayout, row: u32| match layout {
+            RowLayout::Identity => row,
+            RowLayout::Compact { local_to_original } => local_to_original[row as usize],
+        };
+        let mut compacted = 0;
+        for &f in compact.families() {
+            let whole = &template.families[f];
+            let (a, b) = (
+                compact.family(f).unwrap_or(whole),
+                identity.family(f).unwrap_or(whole),
+            );
+            assert_eq!(a.steps.len(), b.steps.len());
+            for (step, reference) in a.steps.iter().zip(&b.steps) {
+                assert_eq!(reference.layout, RowLayout::Identity);
+                if let RowLayout::Compact { local_to_original } = &step.layout {
+                    compacted += 1;
+                    assert!(local_to_original.len() < step.rows * template.columns);
+                    assert!(local_to_original.windows(2).all(|w| w[0] < w[1]));
+                    assert_eq!(step.object_rows(template.columns), local_to_original.len());
+                }
+                for (edge, other) in step.edges.iter().zip(&reference.edges) {
+                    let child = match edge.source {
+                        Source::Step(child) => Some(&a.steps[child].layout),
+                        Source::Leaf(_) => None,
+                    };
+                    let links: Vec<_> = edge
+                        .links
+                        .iter()
+                        .map(|l| {
+                            let input = child.map_or(l.input, |c| expand(c, l.input));
+                            (expand(&step.layout, l.output), input)
+                        })
+                        .collect();
+                    let expected: Vec<_> =
+                        other.links.iter().map(|l| (l.output, l.input)).collect();
+                    assert_eq!(links, expected);
+                }
+            }
+        }
+        assert!(compacted > 0);
+        assert!(compact.compact_object_rows() > 0);
+        // Factor 0 (content rows 0 and 1) is read on one row only: one
+        // stored row, the copy's links address it as row 0.
+        assert_eq!(compact.compact.factors[0], Some(1));
+        let first = &compact.family(0).unwrap().steps[0].edges[0];
+        assert!(first.links.iter().all(|l| l.block == 0));
+        let original = &identity.family(0).unwrap().steps[0].edges[0];
+        assert!(
+            original
+                .links
+                .iter()
+                .all(|l| compact.read.factors[0][l.block as usize])
+        );
+        assert!(identity.compact.is_empty());
+        let zero = Rational::from(0);
+        let (exact, _) = live_numerators::<Rational, 2>(&template, &compact, &batch(false), &zero);
+        let (expected, _) =
+            live_numerators::<Rational, 2>(&template, &identity, &batch(false), &zero);
+        assert_eq!(exact, expected);
+        let float = |b: &V2Batch<Rational>| V2Batch::<f64> {
+            momenta: b.momenta.clone(),
+            scales: b.scales.clone(),
+            masses: b.masses.clone(),
+            masses_imaginary: Vec::new(),
+            leg_masses: Vec::new(),
+            constants: b
+                .constants
+                .iter()
+                .map(|c| Complex::new(c.re.to_f64(), c.im.to_f64() + 0.25))
+                .collect(),
+            block_rows: b
+                .block_rows
+                .clone()
+                .into_iter()
+                .map(|_| Vec::new())
+                .collect(),
+            born: b
+                .born
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|c| Complex::new(c.re.to_f64() / 3.0, c.im.to_f64()))
+                        .collect()
+                })
+                .collect(),
+        };
+        let bits = |values: Vec<Vec<Vec<f64>>>| -> Vec<Vec<Vec<u64>>> {
+            values
+                .into_iter()
+                .map(|f| {
+                    f.into_iter()
+                        .map(|a| a.into_iter().map(f64::to_bits).collect())
+                        .collect()
+                })
+                .collect()
+        };
+        let floats = float(&batch(false));
+        let (on, peak_on) = live_numerators::<f64, 2>(&template, &compact, &floats, &0.0);
+        let (off, peak_off) = live_numerators::<f64, 2>(&template, &identity, &floats, &0.0);
+        assert_eq!(bits(on), bits(off));
+        assert!(peak_on <= peak_off, "{peak_on} <= {peak_off}");
+        // The loaded plan is immutable.
+        assert_eq!(
+            crate::loop_v2::plan::binary::program_digest(&template),
+            digest
+        );
+        assert!(
+            template
+                .families
+                .iter()
+                .flat_map(|f| &f.steps)
+                .all(|s| s.layout == RowLayout::Identity)
+        );
+    }
+
+    /// A factor that a whole family (no copy: every link reached) also
+    /// reads keeps its full layout, and its copy's links keep the original
+    /// rows; a liveness keeping every row of an input keeps it whole.
+    #[test]
+    fn inputs_a_whole_family_reads_keep_the_full_layout() {
+        let template = plan("null", 1);
+        // Family 1 reads factor 2 (content 2, one row) and runs whole
+        // under the share rule; family 0's copy reads factor 1 (one row).
+        let live = template
+            .live_rows_keeping(&[true, false], &[0, 1], (1, 1))
+            .unwrap()
+            .unwrap();
+        // Factor 1 has one content row: read whole, full layout.
+        assert_eq!(live.compact.factors[1], None);
+        assert_eq!(live.compact.factors[0], Some(1));
+        let shared = template
+            .live_rows_keeping(&[true, false], &[0, 1], KEPT_SHARE)
+            .unwrap()
+            .unwrap();
+        // Family 0 runs whole: its factor 0 keeps the full layout.
+        assert!(shared.family(0).is_none());
+        assert_eq!(shared.compact.factors[0], None);
+        let zero = Rational::from(0);
+        let (a, _) = live_numerators::<Rational, 2>(&template, &live, &batch(true), &zero);
+        let (b, _) = live_numerators::<Rational, 2>(&template, &shared, &batch(true), &zero);
+        assert_eq!(a, b);
+    }
+
+    /// A worker scratch reused across walks (alternating
+    /// families), after a walk that failed and after one that never ended
+    /// (a panic: the scratch left dirty, its row map poisoned and a step
+    /// output held) gives bitwise the numerators of a fresh workspace.
+    #[test]
+    fn reused_worker_scratch_is_bitwise_a_fresh_one() {
+        const L: usize = 2;
+        let zero = Rational::from(0);
+        let plan = plan("[null,[0]]", 2);
+        let batch = batch(false);
+        let data = LaneData::<Rational, L>::new(&plan, &batch, &[0, 1], &zero).unwrap();
+        let seeds = seeds(&plan, &data);
+        let mut inputs = ChunkInputs::new(&plan);
+        let reads = Reads::of(&plan, &[0, 1]);
+        inputs.prepare(&plan, &data, &reads, &reads);
+        let run = |f: usize, workspaces: &Workspaces<Rational>| {
+            run_family_on::<Rational, L>(
+                &plan,
+                f,
+                &plan.families[f],
+                &inputs,
+                &seeds,
+                &data,
+                workspaces,
+                None,
+            )
+            .unwrap()
+            .numerator
+            .accumulators
+        };
+        let fresh = |f: usize| run(f, &Workspaces::new(1, &zero));
+        let shared = Workspaces::new(1, &zero);
+        for f in [0, 1, 0, 1, 1, 0] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        // A failed walk: family 0's trace step reading its child twice.
+        let mut broken = plan.families[0].clone();
+        let edge = broken.steps[1].edges[0].clone();
+        broken.steps[1].edges.push(edge);
+        broken.walk = Default::default();
+        let failed =
+            run_family_on::<Rational, L>(&plan, 0, &broken, &inputs, &seeds, &data, &shared, None);
+        assert!(failed.is_err());
+        assert!(!shared.objects().is_dirty());
+        for f in [1, 0] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        // A walk that never ended.
+        {
+            let mut guard = shared.objects();
+            guard.begin_walk(3);
+            guard.row_to_slot.clear();
+            guard.row_to_slot.resize(64, 0);
+            let held = guard.objects.take(5);
+            guard.outputs[1] = Some(held);
+            guard.starts.push(9);
+        }
+        assert!(shared.objects().is_dirty());
+        for f in [0, 1] {
+            assert_eq!(run(f, &shared), fresh(f));
+        }
+        assert!(!shared.objects().is_dirty());
+        assert!(shared.walks() >= 11);
+    }
+
+    /// A failed walk gives every buffer it took back to the
+    /// worker's pool (none is counted live after it, and the pool holds
+    /// them for reuse), so the next walk's peak is a fresh workspace's; a
+    /// walk that never ended (a panic dropping a buffer it took) is no
+    /// longer counted live once the next walk resets the scratch.
+    #[test]
+    fn a_failed_walk_gives_every_buffer_back() {
+        const L: usize = 2;
+        let zero = Rational::from(0);
+        let plan = plan("[null,[0]]", 2);
+        let batch = batch(false);
+        let data = LaneData::<Rational, L>::new(&plan, &batch, &[0, 1], &zero).unwrap();
+        let seeds = seeds(&plan, &data);
+        let mut inputs = ChunkInputs::new(&plan);
+        let reads = Reads::of(&plan, &[0, 1]);
+        inputs.prepare(&plan, &data, &reads, &reads);
+        let run = |family: &crate::loop_v2::plan::Family, workspaces: &Workspaces<Rational>| {
+            run_family_on::<Rational, L>(&plan, 0, family, &inputs, &seeds, &data, workspaces, None)
+        };
+        let live = |workspaces: &Workspaces<Rational>| workspaces.objects().objects.live();
+        let fresh = run(&plan.families[0], &Workspaces::new(1, &zero)).unwrap();
+        // Every step of family 0 failing in turn: a step reading its child
+        // twice (the second read fails after the step took its output and
+        // its first source).
+        for s in 1..plan.families[0].steps.len() {
+            let mut broken = plan.families[0].clone();
+            let edge = broken.steps[s].edges[0].clone();
+            broken.steps[s].edges.push(edge);
+            broken.walk = Default::default();
+            let shared = Workspaces::new(1, &zero);
+            assert!(run(&broken, &shared).is_err(), "step {s}");
+            assert!(!shared.objects().is_dirty());
+            assert_eq!(live(&shared), 0, "step {s}");
+            assert!(shared.objects().objects.held() > 0, "step {s}");
+            let again = run(&plan.families[0], &shared).unwrap();
+            assert_eq!(again.peak_reals, fresh.peak_reals, "step {s}");
+            assert_eq!(again.numerator.accumulators, fresh.numerator.accumulators);
+            assert_eq!(live(&shared), 0);
+        }
+        // A walk that never ended, a buffer it took dropped by the unwind.
+        let shared = Workspaces::new(1, &zero);
+        {
+            let mut guard = shared.objects();
+            guard.begin_walk(3);
+            drop(guard.objects.take(7));
+            let held = guard.objects.take(5);
+            guard.outputs[1] = Some(held);
+        }
+        assert_eq!(live(&shared), 12);
+        let again = run(&plan.families[0], &shared).unwrap();
+        assert_eq!(again.peak_reals, fresh.peak_reals);
+        assert_eq!(live(&shared), 0);
+    }
+
+    /// An executor's numerators (schedule B, cost-ordered
+    /// dispatch) are bitwise the same on one and on several workers, and
+    /// alternating calls on one executor repeat them.
+    #[test]
+    fn numerators_are_the_same_on_any_number_of_workers() {
+        use crate::loop_execution::v2::{Schedule, V2Executor};
+        use std::sync::Arc;
+        let plan = Arc::new(plan("[null,[0]]", 2));
+        let batch = batch(false);
+        let zero = Rational::from(0);
+        let one = V2Executor::new(plan.clone(), 2, Some(1)).unwrap();
+        let four = V2Executor::new(plan, 2, Some(4)).unwrap();
+        let reference = one.numerators(&batch, &zero, Schedule::B).unwrap();
+        for _ in 0..3 {
+            assert_eq!(
+                four.numerators(&batch, &zero, Schedule::B).unwrap(),
+                reference
+            );
+            assert_eq!(
+                one.numerators(&batch, &zero, Schedule::B).unwrap(),
+                reference
+            );
+        }
     }
 }

@@ -302,7 +302,7 @@ and [Numerical stability](../user/one-loop-stability.md) for `--stability`.
 | `--warmup-runs N`<br>`benchmark.warmup_runs` | `2` | untimed calls first |
 | `--minimum-samples N`<br>`benchmark.minimum_samples` | `5` | the least number of timed blocks |
 | `--precision DIGITS`<br>`benchmark.precision` | `16` | tree level: the digits of the timed evaluation |
-| `--helicity ID`, `--color-flow ID`<br>`benchmark.helicity_ids`, `benchmark.color_flow_ids` | the artifact's profiling workload | the helicities and color flows timed |
+| `--helicity ID`, `--color-flow ID`<br>`benchmark.helicity_ids`, `benchmark.color_flow_ids` | the artifact's profiling workload | the helicities and color flows timed; a helicity is also a zero-based position or its values (`-1,1,-1,1`); at one loop both tables evaluate the selected helicities |
 | `--process EXPR`<br>`evaluation.process` | the default process | the process timed |
 | `--momenta PATH`<br>`evaluation.momenta` | flat points | the points timed, cycled |
 | `--seed SEED`<br>`evaluation.phase_space.seed` | `1` | the seed of the first flat point |
@@ -320,6 +320,7 @@ Counts given on the command line or in a run card are honored.
 | `--stability-points N`<br>`benchmark.stability_points` | what one minute per worker affords, at least 5 | flat points of the stability run |
 | `--n_core N`, `--n-core N`<br>`benchmark.n_core` | `10`, at most the usable cores | worker processes of the stability run; `1` runs in-process |
 | `--runtime-threads N`<br>`benchmark.runtime_threads` | `1` | native threads inside each timed call; above 1 the time is no longer that of one core |
+| `--single-helicity`<br>`benchmark.single_helicity` | off | time and measure one helicity configuration, the largest share of the Born (loop-induced: of the virtual) at two probe points; not with `--helicity` |
 | `--[no-]all-backends`<br>`benchmark.all_backends` | every backend, unless the default one alone exceeds the budget | time every backend whatever the budget, or the default one only |
 | `--measured-precisions P [P ...]`<br>`benchmark.measured_precisions` | `binary64` | the precisions the stability run measures: `binary64`, `double-double`, `arbitrary` or `arbitrary:DIGITS`, at most the ground truth |
 | `--ground-truth G`<br>`benchmark.ground_truth` | `double-double` | the reference: `double-double`, `arbitrary`, `arbitrary:DIGITS` (default 500 digits) or `none` (estimates only) |

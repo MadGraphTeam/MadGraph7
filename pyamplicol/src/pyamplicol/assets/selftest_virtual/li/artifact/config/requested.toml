@@ -165,6 +165,7 @@ ground_truth = "double-double"
 measured_precisions = ["binary64"]
 checked = false
 runtime_threads = 1
+single_helicity = false
 
 [check]
 points = 3

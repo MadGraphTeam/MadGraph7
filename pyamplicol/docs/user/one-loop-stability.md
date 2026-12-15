@@ -198,7 +198,11 @@ process types and every arithmetic. Choose one with `reduction=` on
 
 - `"auto"` takes TIRust for a loop-induced process and NinjaRS for a virtual
   correction. A point TIRust refuses or fails is evaluated again on NinjaRS
-  (the per-point fallback), and its diagnostic says so.
+  (the per-point fallback), and its diagnostic says so. A loop-induced call
+  selecting one helicity configuration also takes TIRust: NinjaRS is as
+  stable there, and more accurate, but not faster across processes (faster
+  on some configurations of `g g > h h g g`, slower on those of
+  `g g > z z g g`).
 - `"ninjars"` or `"tirust"` uses that backend for every point, with no
   fallback. A backend that cannot serve the call is refused before any point
   is evaluated (`ReductionUnavailable`, key `reduction-unavailable`).

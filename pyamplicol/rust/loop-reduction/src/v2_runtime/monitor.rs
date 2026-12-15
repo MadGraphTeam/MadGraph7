@@ -281,6 +281,7 @@ impl V2Runtime {
                 collected: Some(&mut collected),
             },
             None,
+            true,
             &mut |_, vectors, width| {
                 induced.square_vectors(&Binary64, vectors, &rows, &gram, width, average)
             },
@@ -309,6 +310,7 @@ impl V2Runtime {
                     collected: Some(&mut runs),
                 },
                 None,
+                true,
                 &mut |_, _, _| Ok(()),
             )?;
             self.merge_rescued(&mut rescued);
@@ -493,6 +495,7 @@ impl V2Runtime {
                     collected: Some(&mut runs),
                 },
                 None,
+                true,
                 &mut |_, _, _| Ok(()),
             )?;
             points
@@ -837,6 +840,7 @@ impl V2Runtime {
                 collected: Some(&mut collected),
             },
             None,
+            true,
             &mut |_, vectors, width| {
                 induced.square_vectors(arith, vectors, &rows, &gram, width, average)
             },
@@ -942,6 +946,7 @@ impl V2Runtime {
                 collected: Some(&mut runs),
             },
             None,
+            true,
             &mut |_, _, _| Ok(()),
         )?;
         Ok((turned, runs))

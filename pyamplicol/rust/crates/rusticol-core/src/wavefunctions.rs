@@ -354,7 +354,7 @@ pub(super) fn ext_antiquark_dirac(momentum: [f64; 4], helicity: i32) -> [Complex
     }
 }
 
-pub(super) fn ext_quark_dirac_massive(
+pub(crate) fn ext_quark_dirac_massive(
     momentum: [f64; 4],
     helicity: i32,
     mass: f64,
@@ -409,7 +409,7 @@ pub(super) fn ext_quark_dirac_massive(
     ]
 }
 
-pub(super) fn ext_antiquark_dirac_massive(
+pub(crate) fn ext_antiquark_dirac_massive(
     momentum: [f64; 4],
     helicity: i32,
     mass: f64,
@@ -691,7 +691,7 @@ where
     ])
 }
 
-pub(super) fn ext_massive_vector(
+pub(crate) fn ext_massive_vector(
     momentum: [f64; 4],
     helicity: i32,
     mass: f64,
@@ -930,7 +930,7 @@ where
     }))
 }
 
-pub(super) fn ext_gluon(momentum: [f64; 4], helicity: i32) -> [Complex<f64>; 4] {
+pub(crate) fn ext_gluon(momentum: [f64; 4], helicity: i32) -> [Complex<f64>; 4] {
     let [energy, px, py, pz] = momentum;
     let sqh = 0.5f64.sqrt();
     if energy > 0.0 {
@@ -1025,7 +1025,7 @@ where
     [complex_zero(), wf1, wf2, wf3]
 }
 
-pub(super) fn ext_quark_weyl_array(
+pub(crate) fn ext_quark_weyl_array(
     momentum: [f64; 4],
     helicity: i32,
     chirality: i32,
@@ -1165,7 +1165,7 @@ where
     }
 }
 
-pub(super) fn ext_antiquark_weyl_array(
+pub(crate) fn ext_antiquark_weyl_array(
     momentum: [f64; 4],
     helicity: i32,
     chirality: i32,

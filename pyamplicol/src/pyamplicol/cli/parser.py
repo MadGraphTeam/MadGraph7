@@ -940,6 +940,11 @@ def _add_evaluation_options(
         dest="evaluation.helicity_ids",
         action="append",
         default=argparse.SUPPRESS,
+        metavar="SELECTOR",
+        help=(
+            "select a helicity configuration (repeatable): a stable ID (h3), "
+            "a zero-based position (3) or its values (-1,1,-1,1)"
+        ),
     )
     parser.add_argument(
         "--color-flow",
@@ -1166,7 +1171,9 @@ def _add_profile_options(parser: argparse.ArgumentParser) -> None:
         metavar="ID",
         help=(
             "stable helicity ID; omitting both selector options chooses the "
-            "artifact layout's optimized profiling workload"
+            "artifact layout's optimized profiling workload (one loop: the "
+            "helicity sum); also a zero-based position (3) or the values "
+            "(-1,1,-1,1)"
         ),
     )
     parser.add_argument(

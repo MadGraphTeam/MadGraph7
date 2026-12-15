@@ -9,12 +9,14 @@
   mask is the side not holding that leg in every family (shared
   propagators meet with equal masks, in inclusion order), and
   the value is the default frame's to rounding;
-* the amplitude-mode numerator chunks (``V2Options::input_budget``), end
-  to end: a budget that puts every family in its own bucket chunk leaves
-  every value bitwise and lowers the peak of one chunk's family numerators
-  (the split the numerator term alone causes is the Rust unit test
+* the amplitude-mode numerator chunks (``V2Options::input_budget``, and
+  the numerators' own ``V2Options::amplitude_budget``), end to end: a
+  budget that puts every family in its own bucket chunk leaves every value
+  bitwise and lowers the peak of one chunk's family numerators (the split
+  the numerator term alone causes is the Rust unit tests
   ``loop_execution::v2::tests::
-  amplitude_numerators_count_against_the_chunk_budget``);
+  amplitude_numerators_count_against_the_chunk_budget`` and
+  ``amplitude_numerators_take_their_own_chunk_budget``);
 * TIRust's profile (``V2Executor.prepare_reduction(profile=True)``): its
   stages join the report and the values stay bitwise;
 * TIRust's tensor store (``prepare_reduction(store=True)``, opt-in): the
@@ -145,6 +147,18 @@ def test_amplitude_numerator_chunks_bound_the_peak_bitwise(li, loop_native, redu
     assert whole[0] == alone[0]
     peak = "family numerators (one bucket chunk)"
     assert alone[2]["reals_per_lane"][peak] < whole[2]["reals_per_lane"][peak]
+    # The numerators' own budget (the chunk inputs unbounded) splits the
+    # same way, every family still progressing alone.
+    own = _native_run(
+        executor,
+        li,
+        name,
+        reduction=reduction,
+        input_budget=1 << 62,
+        amplitude_budget=1,
+    )
+    assert own[1] == [[]] and own[0] == whole[0]
+    assert own[2]["reals_per_lane"][peak] == alone[2]["reals_per_lane"][peak]
 
 
 @pytest.mark.loop_physics
@@ -187,7 +201,7 @@ def test_tirust_tensor_store_keeps_the_values_and_counts_its_reuse(li, loop_nati
     native = executor.native("double", None, 1)
     with pytest.raises(Exception, match="TIRust's settings"):
         native.prepare_reduction("ninjars", store=True)
-    native.prepare_reduction("tirust")
+    native.prepare_reduction("tirust", store=False)
     plain = _native_run(executor, li, name, reduction="tirust")
     native.prepare_reduction("tirust", store=True)
     stored = _native_run(executor, li, name, reduction="tirust")
@@ -212,6 +226,114 @@ def test_tirust_tensor_store_keeps_the_values_and_counts_its_reuse(li, loop_nati
             census[2]["counts"][f"TIR masters census: {family} {count}"]
             for family in families
         )
+
+
+@pytest.mark.loop_physics
+@pytest.mark.parametrize("check", [False, True])
+def test_tirust_store_is_the_default_on_one_thread_only(li, loop_native, check):
+    """Without a store setting (``prepare_reduction("tirust")``, as every
+    evaluation prepares it) a one-thread executor reduces with the bounded
+    tensor store (``TirOptions::serial_store``): its lanes, re-tests and
+    failures are bitwise those of ``store=False`` and its reuse is counted;
+    an executor of two threads takes no store, so its calls keep their
+    workers."""
+
+    from pyamplicol.loops.v2.plan_export import NativeExecutor
+
+    if not loop_native.tirust_available():
+        pytest.skip("the staged native extension is built without TIRust")
+    name = "li_gg_zz"
+
+    from pyamplicol.loops.v2.assemble import Precision
+
+    point, scale, parameters = li.point(name)
+
+    def run(threads, **store):
+        """(the lanes, re-tests and failures, the report's counts)."""
+        executor = NativeExecutor(
+            li.slice(name), forward=False, inputs="native", threads=threads
+        )
+        native = executor.native("double", None, 1)
+        native.prepare_reduction("tirust", **store)
+        evaluations = executor._native_points(
+            [point], [scale], parameters, Precision.double()
+        )
+        output = native.evaluate(
+            executor._inputs(evaluations, "double"),
+            raw_lanes=True,
+            reduction="tirust",
+            check=check,
+        )
+        kept = ("families", "failures", "check", "measures")
+        return {key: output[key] for key in kept if key in output}, output["report"][
+            "counts"
+        ]
+
+    off, off_counts = run(1, store=False)
+    serial, counts = run(1)
+    assert serial == off and off["failures"] == [[]]
+    assert not any(key.startswith("TIR store") for key in off_counts)
+    assert counts["TIR store masters reused"] > 0
+    parallel, counts = run(2)
+    assert parallel == off
+    assert not any(key.startswith("TIR store") for key in counts)
+
+
+@pytest.mark.loop_physics
+def test_derived_executors_keep_independent_tirust_store_policies(li, loop_native):
+    """Derived executors share the TIRust backend slot, so each executor must
+    enforce its own effective TIRust store policy on checkout instead of
+    inheriting a sibling's ``prepare_reduction`` call. Also checks native
+    sequence compatibility (empty cross-carrier ``==`` and huge-index
+    ``IndexError``)."""
+
+    from pyamplicol.loops.v2.assemble import Precision
+    from pyamplicol.loops.v2.plan_export import NativeExecutor
+
+    if not loop_native.tirust_available():
+        pytest.skip("the staged native extension is built without TIRust")
+    name = "li_gg_zz"
+    point, scale, parameters = li.point(name)
+    executor = NativeExecutor(li.slice(name), forward=False, inputs="native", threads=1)
+    serial = executor.native("double", None, 1)
+    parallel = serial.derive(threads=2, lanes=1, trees=True, fourier=False)
+    explicit_off = serial.derive(threads=1, lanes=1, trees=True, fourier=False)
+
+    evaluations = executor._native_points(
+        [point], [scale], parameters, Precision.double()
+    )
+    inputs = executor._inputs(evaluations, "double")
+
+    parallel.prepare_reduction("tirust")
+    serial.prepare_reduction("tirust")
+    res_par = parallel.evaluate(inputs, reduction="tirust", check=True)
+    assert not any(k.startswith("TIR store") for k in res_par["report"]["counts"])
+
+    res_ser = serial.evaluate(inputs, reduction="tirust", check=True)
+    assert res_ser["report"]["counts"]["TIR store masters reused"] > 0
+
+    explicit_off.prepare_reduction("tirust", store=False)
+    serial.prepare_reduction("tirust", store=True)
+    res_off = explicit_off.evaluate(inputs, reduction="tirust", check=True)
+    assert not any(k.startswith("TIR store") for k in res_off["report"]["counts"])
+
+    # Native sequence edge cases: empty V2Lanes across binary64 and
+    # double-double compare equal to [] and to each other, and indices outside
+    # isize raise IndexError rather than OverflowError.
+    dd = serial.derive("double-double", lanes=1, trees=True, fourier=False)
+    dd_eval = executor._native_points(
+        [point], [scale], parameters, Precision.double_double()
+    )
+    res_dd = dd.evaluate(executor._inputs(dd_eval, "double-double"), reduction="tirust")
+    lanes_b64 = res_ser["families"][0]
+    lanes_dd = res_dd["families"][0]
+    assert lanes_b64 == [] and lanes_dd == []
+    assert lanes_b64 == lanes_dd
+    for seq in (lanes_b64, lanes_dd, res_ser["amplitudes"][0]):
+        with pytest.raises(IndexError):
+            _ = seq[2**100]
+        with pytest.raises(IndexError):
+            _ = seq[-(2**100)]
 
 
 @pytest.mark.loop_fast

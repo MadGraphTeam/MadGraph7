@@ -490,6 +490,129 @@ def _point_selector_ids(
     return tuple(identifiers) or None
 
 
+HelicitySelector = str | int | tuple[int, ...] | HelicityConfiguration
+"""One helicity selector: a stable ID (``"h3"``, ``"h:-1,+1,-1,+1"``), a
+zero-based position in ``physics.helicities``, a tuple of helicity values or
+a ``HelicityConfiguration``."""
+
+
+def _helicity_values(value: object) -> bool:
+    """Whether ``value`` is one tuple of helicity values (integers)."""
+
+    return (
+        isinstance(value, tuple)
+        and bool(value)
+        and all(isinstance(h, int) and not isinstance(h, bool) for h in value)
+    )
+
+
+def _helicity_id(
+    value: object, physics: Callable[[], ProcessPhysics], name: str
+) -> str:
+    """The stable ID of one helicity selector (``HelicitySelector``);
+    ``physics`` is read only for a position or a values tuple."""
+
+    if isinstance(value, bool):
+        raise TypeError(f"{name} selectors must not be booleans")
+    if isinstance(value, str):
+        if not value:
+            raise TypeError(f"{name} selectors must be non-empty IDs")
+        return value
+    if isinstance(value, HelicityConfiguration):
+        return value.id
+    if isinstance(value, int):
+        configurations = physics().helicities
+        if not 0 <= value < len(configurations):
+            raise ValueError(
+                f"{name} position {value} is out of range: the process has "
+                f"{len(configurations)} helicity configurations (0 to "
+                f"{len(configurations) - 1})"
+            )
+        return configurations[value].id
+    if _helicity_values(value):
+        configurations = physics().helicities
+        values = tuple(int(h) for h in cast(tuple[int, ...], value))
+        lengths = {len(item.values) for item in configurations}
+        if lengths and len(values) not in lengths:
+            raise ValueError(
+                f"{name} values {values} have {len(values)} entries; the "
+                f"process has {sorted(lengths)[0]} external legs (to select "
+                "several configurations by position pass a list of integers)"
+            )
+        for item in configurations:
+            if tuple(item.values) == values:
+                return item.id
+        raise ValueError(f"no helicity configuration has the values {values}")
+    raise TypeError(
+        f"{name} selectors must be IDs, zero-based positions, tuples of "
+        "helicity values or HelicityConfiguration"
+    )
+
+
+def _helicity_ids(
+    values: object, physics: Callable[[], ProcessPhysics], *, name: str = "helicity"
+) -> tuple[str, ...] | None:
+    """The stable IDs of a ``helicities=`` selection: one selector
+    (``HelicitySelector``; a bare string is one ID, a tuple of integers one
+    configuration's values) or an iterable of selectors (a list, a set; a
+    list of integers selects by position)."""
+
+    if values is None:
+        return None
+    if isinstance(values, (str, int, HelicityConfiguration)) or _helicity_values(
+        values
+    ):
+        items: list[object] = [values]
+    elif isinstance(values, (Mapping, bytes)) or not isinstance(values, Iterable):
+        raise TypeError(
+            f"{name} selectors must be an ID, a position, a tuple of helicity "
+            "values, a HelicityConfiguration or an iterable of them"
+        )
+    else:
+        items = list(values)
+    identifiers = [_helicity_id(value, physics, name) for value in items]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError(f"{name} selectors must be unique")
+    return tuple(identifiers) or None
+
+
+def _point_helicity_ids(
+    values: object, physics: Callable[[], ProcessPhysics]
+) -> tuple[str, ...] | None:
+    """The stable ID of each point's helicity (``helicity_by_point=``: one
+    ``HelicitySelector`` per point)."""
+
+    if values is None:
+        return None
+    if isinstance(values, (str, bytes, Mapping)) or not isinstance(values, Iterable):
+        raise TypeError(
+            "helicity_by_point must be a sequence of one selector per point"
+        )
+    return (
+        tuple(_helicity_id(value, physics, "per-point helicity") for value in values)
+        or None
+    )
+
+
+def parse_helicity_argument(text: str) -> HelicitySelector:
+    """One command-line helicity selector: an integer is a zero-based
+    position (``3``), comma-separated integers, optionally parenthesised,
+    one configuration's values (``-1,+1,-1,+1``), anything else an ID."""
+
+    stripped = text.strip()
+    inner = stripped[1:-1] if stripped[:1] == "(" and stripped[-1:] == ")" else stripped
+    parts = [part.strip() for part in inner.split(",")]
+
+    def integer(part: str) -> bool:
+        return part.lstrip("+-").isdigit()
+
+    if len(parts) == 1 and stripped == inner and parts[0].isdigit():
+        return int(parts[0])
+    if len(parts) > 1 and all(integer(part) for part in parts):
+        return tuple(int(part) for part in parts)
+    return text
+
+
 def _accepts_keyword_arguments(operation: object, *names: str) -> bool:
     keywords = _keyword_parameters(operation)
     if keywords is None:
@@ -1017,6 +1140,12 @@ class Runtime:
             raise EvaluationError("runtime backend returned invalid process physics")
         return result
 
+    def _physics_view(self) -> ProcessPhysics:
+        """``physics``, read when a helicity selector names a configuration
+        by position or by its values (``_helicity_ids``)."""
+
+        return self.physics
+
     @property
     def artifact_id(self) -> str:
         """Identity of the artifact manifest authenticated by the native loader."""
@@ -1225,9 +1354,9 @@ class Runtime:
         self,
         momenta: Momenta,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
-        helicity_by_point: Sequence[str | HelicityConfiguration] | None = None,
+        helicity_by_point: Sequence[HelicitySelector] | None = None,
         color_flow_by_point: Sequence[str | ColorFlow] | None = None,
         precision: int | None = None,
         arithmetic: Literal["double", "double-double", "arbitrary"] | None = None,
@@ -1250,7 +1379,12 @@ class Runtime:
         coefficient or coupling-order sum is selected implicitly.
 
         Selectors accept stable string IDs or the typed objects exposed by
-        :attr:`physics`. Omitted precision uses the runtime's load-time default,
+        :attr:`physics`; a helicity is also named by its zero-based position
+        in ``physics.helicities`` (an integer) or by its values (a tuple of
+        integers). ``helicities`` takes one selector (a bare string is one
+        ID) or an iterable of them; ``helicity_by_point`` one selector per
+        point, which a v2 virtual runtime evaluates in one batch. Omitted
+        precision uses the runtime's load-time default,
         or 16 when the backend has no precision default. Tree precision 16 uses
         the native f64 path; larger values use the retained high-precision
         evaluator state. Explicit ``arithmetic`` selects double, DoubleFloat or
@@ -1314,21 +1448,13 @@ class Runtime:
         it); False leaves it to fail its point.
         """
 
-        helicity_ids = _selector_ids(
-            helicities,
-            expected_type=HelicityConfiguration,
-            name="helicity",
-        )
+        helicity_ids = _helicity_ids(helicities, self._physics_view)
         color_ids = _selector_ids(
             color_flows,
             expected_type=ColorFlow,
             name="color-flow",
         )
-        point_helicity_ids = _point_selector_ids(
-            helicity_by_point,
-            expected_type=HelicityConfiguration,
-            name="per-point helicity",
-        )
+        point_helicity_ids = _point_helicity_ids(helicity_by_point, self._physics_view)
         point_color_ids = _point_selector_ids(
             color_flow_by_point,
             expected_type=ColorFlow,
@@ -1552,7 +1678,7 @@ class Runtime:
         momenta: Momenta,
         *,
         precision: int = 16,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
         progress: ProgressSink | None = None,
         n_cores: int | None = None,
@@ -1601,11 +1727,7 @@ class Runtime:
             )
         result = operation(
             momenta,
-            helicities=_selector_ids(
-                helicities,
-                expected_type=HelicityConfiguration,
-                name="helicity",
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             color_flows=_selector_ids(
                 color_flows,
                 expected_type=ColorFlow,
@@ -1625,7 +1747,7 @@ class Runtime:
         momenta: Momenta,
         precision: int,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
         arithmetic: Literal["double", "double-double", "arbitrary"] | None = None,
         mu_r2: ScalarInput | Sequence[ScalarInput] | None = None,
@@ -1666,7 +1788,7 @@ class Runtime:
         self,
         momenta: Momenta,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
         precision: int | None = None,
         arithmetic: Literal["double", "double-double", "arbitrary"] | None = None,
@@ -1730,11 +1852,7 @@ class Runtime:
         self._require_evaluation_options(self._backend.evaluate_resolved, options)
         result = self._backend.evaluate_resolved(
             momenta,
-            helicities=_selector_ids(
-                helicities,
-                expected_type=HelicityConfiguration,
-                name="helicity",
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             color_flows=_selector_ids(
                 color_flows,
                 expected_type=ColorFlow,
@@ -1762,7 +1880,7 @@ class Runtime:
         momenta: Momenta,
         precision: int,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
         arithmetic: Literal["double", "double-double", "arbitrary"] | None = None,
         mu_r2: ScalarInput | Sequence[ScalarInput] | None = None,
@@ -1805,7 +1923,7 @@ class Runtime:
         self,
         momenta: Momenta,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         color_flows: Sequence[str | ColorFlow] | None = None,
         precision: int | None = None,
         **virtual_options: Any,
@@ -1864,11 +1982,7 @@ class Runtime:
         precision = self._call_precision(precision, None)
         result = operation(
             momenta,
-            helicities=_selector_ids(
-                helicities,
-                expected_type=HelicityConfiguration,
-                name="helicity",
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             color_flows=_selector_ids(
                 color_flows,
                 expected_type=ColorFlow,
@@ -1888,7 +2002,7 @@ class Runtime:
         self,
         momenta: Momenta,
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         precision: int | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
@@ -2062,7 +2176,7 @@ class Runtime:
         momenta: Momenta,
         *,
         color_correlation: str = "born",
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         precision: int | None = None,
         arithmetic: str | None = None,
         mu_r2: ScalarInput | Sequence[ScalarInput] | None = None,
@@ -2121,9 +2235,7 @@ class Runtime:
             value = operation(
                 momenta,
                 color_correlation=color_correlation,
-                helicities=_selector_ids(
-                    helicities, expected_type=HelicityConfiguration, name="helicity"
-                ),
+                helicities=_helicity_ids(helicities, self._physics_view),
                 precision=self._call_precision(precision, arithmetic),
                 **options,
             )
@@ -2137,9 +2249,7 @@ class Runtime:
         return self._correlator_evaluator().evaluate(
             self._tree_improved(momenta, digits, carrier, options),
             color_correlation=color_correlation,
-            helicities=_selector_ids(
-                helicities, expected_type=HelicityConfiguration, name="helicity"
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             precision=digits,
             arithmetic=carrier,
         )
@@ -2174,7 +2284,7 @@ class Runtime:
         momenta: Momenta,
         *,
         color_correlation: str = "born",
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         precision: int | None = None,
         arithmetic: str | None = None,
         kinematics_improvement: str | None = None,
@@ -2196,9 +2306,7 @@ class Runtime:
         return self._correlator_evaluator().evaluate_graded(
             self._tree_improved(momenta, digits, carrier, options),
             color_correlation=color_correlation,
-            helicities=_selector_ids(
-                helicities, expected_type=HelicityConfiguration, name="helicity"
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             precision=digits,
             arithmetic=carrier,
         )
@@ -2209,7 +2317,7 @@ class Runtime:
         momenta: Momenta,
         requests: Mapping[str, _pyamplicol.CorrelatedRequest],
         *,
-        helicities: Sequence[str | HelicityConfiguration] | None = None,
+        helicities: HelicitySelector | Iterable[HelicitySelector] | None = None,
         precision: int | None = None,
         arithmetic: str | None = None,
         mu_r2: ScalarInput | Sequence[ScalarInput] | None = None,
@@ -2270,9 +2378,7 @@ class Runtime:
             values = operation(
                 momenta,
                 requests,
-                helicities=_selector_ids(
-                    helicities, expected_type=HelicityConfiguration, name="helicity"
-                ),
+                helicities=_helicity_ids(helicities, self._physics_view),
                 precision=self._call_precision(precision, arithmetic),
                 **options,
             )
@@ -2293,9 +2399,7 @@ class Runtime:
         return self._correlator_evaluator().evaluate_many(
             self._tree_improved(momenta, digits, carrier, options),
             requests,
-            helicities=_selector_ids(
-                helicities, expected_type=HelicityConfiguration, name="helicity"
-            ),
+            helicities=_helicity_ids(helicities, self._physics_view),
             precision=digits,
             arithmetic=carrier,
         )

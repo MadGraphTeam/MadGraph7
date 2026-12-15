@@ -4,7 +4,9 @@ measures (``--runtime``, ``--stability``; neither: the runtime only), the
 number of flat points of the stability statistics and the seed and energy of
 the flat points (``evaluation.phase_space``, ``cli.flat_points``). The
 reduction backends compared are both by default; ``--loop-reduction``
-selects one (``auto``: the process type's default)."""
+selects one (``auto``: the process type's default). ``--single-helicity``
+profiles one helicity configuration, picked by its share at two probe
+points (``loop_profile.single_helicity``)."""
 
 from __future__ import annotations
 
@@ -33,6 +35,19 @@ def add_profile_mode_options(parser: argparse.ArgumentParser) -> None:
             "--ground-truth precision) and the accuracy of the default estimate "
             "(one default rotation; on TIRust's points also the rescaled "
             "reduction-direction check)"
+        ),
+    )
+    parser.add_argument(
+        "--single-helicity",
+        dest="benchmark.single_helicity",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "loop artifacts: profile one helicity configuration, for "
+            "--runtime and --stability alike: the one with the largest share "
+            "of the Born (loop-induced: of the virtual) at two probe flat "
+            "points of --seed, structural zeros skipped, ties to the lowest "
+            "index (benchmark.single_helicity); not with --helicity"
         ),
     )
     parser.add_argument(

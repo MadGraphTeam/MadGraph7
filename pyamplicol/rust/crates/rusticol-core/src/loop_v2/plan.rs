@@ -45,13 +45,13 @@ use super::poly::{MonomialProductTable, SegmentEntry, SegmentLayout};
 use crate::{RusticolError, RusticolResult};
 
 pub mod binary;
-mod hash;
+pub(crate) mod hash;
 mod links;
 mod live;
 mod packed;
 pub use binary::{read_binary, read_binary_with};
 use hash::WordMap;
-pub use live::{KEPT_SHARE, LiveRows};
+pub use live::{KEPT_SHARE, LiveRows, with_compact_layouts};
 use ninjars::fast::tensor_layout::ncoeff;
 pub use packed::{LinkInterner, PackedLinks, SharedLinks};
 use serde::Deserialize;
@@ -643,6 +643,11 @@ pub struct Content {
     pub d_out: usize,
     pub degree: usize,
     pub rows: usize,
+    /// Bitmask of external legs dressed by this content.
+    pub mask: u64,
+    /// For each content row `r`, the index of its negated-helicity partner
+    /// row (`-row_helicities[r]`), or `u32::MAX` when absent.
+    pub flip_row: Arc<Vec<u32>>,
     pub terms: Vec<ContentTerm>,
     /// `(d_in, d_out)` layout for open-loop inputs (shared by the contents
     /// of one fused list and dimensions).
@@ -908,6 +913,10 @@ pub struct Step {
     pub split: Option<SplitStep>,
     /// Modelled kernel work in the fused and (when it can split) split form.
     pub costs: (StepCost, Option<StepCost>),
+    /// The physical layout of the output's object rows ([`RowLayout`]):
+    /// the identity in a loaded plan, compact in an evaluation's row-pruned
+    /// execution copies (`plan::LiveRows`).
+    pub layout: RowLayout,
 }
 
 impl Step {
@@ -915,6 +924,39 @@ impl Step {
     pub fn out_row(&self) -> usize {
         self.d_alpha * self.d_out * ncoeff(self.rank_out)
     }
+
+    /// The object rows the output stores physically: `rows × columns` for
+    /// the identity layout, the retained rows of a compact one. A compact
+    /// step's retained rows are object indices `row × columns + column`
+    /// that need not form whole rows, so this is never their count divided
+    /// by `columns`.
+    pub fn object_rows(&self, columns: usize) -> usize {
+        match &self.layout {
+            RowLayout::Identity => self.rows * columns,
+            RowLayout::Compact { local_to_original } => local_to_original.len(),
+        }
+    }
+}
+
+/// The physical layout of a step's output object rows.
+///
+/// A loaded plan stores every object row `row × columns + column` of a step
+/// ([`RowLayout::Identity`]). An evaluation's row-pruned execution copy
+/// (`plan::LiveRows`) writes and reads only the rows its kept links reach,
+/// so it stores those rows densely ([`RowLayout::Compact`]): its links'
+/// `output`, its consumers' `input`, its split groups' `targets` and a
+/// dressed trace step's [`RowTrace::rows`] are rewritten into the local
+/// numbering, and `local_to_original` keeps each local row's original
+/// object index (ascending). Leaf inputs stay in the seed numbering. The
+/// kernels see the same rows with the same values in the same order, so the
+/// numerators are bitwise those of the identity layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RowLayout {
+    #[default]
+    Identity,
+    Compact {
+        local_to_original: Box<[u32]>,
+    },
 }
 
 /// One family: its trie-frame reading `(leg mask, mass id)`, rank, loop
@@ -1005,9 +1047,13 @@ impl std::fmt::Debug for DependentsCache {
 /// term scale) are `c` (`|c|`) times `o`'s, formed after the reduction.
 /// The rule reads the plan's exact key vectors, not the fold: an unfolded
 /// family whose keys weight two columns in one exact ratio (u u~ > d d~ h:
-/// one key whose colour vector has two entries) has them too. Empty for
-/// seeded plans and for a family without such columns (every stored column
-/// reduced, as before).
+/// one key whose colour vector has two entries) has them too.
+///
+/// Only exact rank-1 proportional duplicates are eliminated here; multi-pivot
+/// linear combinations are left directly reduced so ill-conditioned column
+/// combinations cannot suffer silent cancellation or overflow in floating-point
+/// reconstruction. Empty for seeded plans and for a family without such
+/// columns (every stored column reduced, as before).
 #[derive(Clone, Debug, Default)]
 pub struct Dependents {
     /// Per accumulator, per observable column whether it is dependent (not
@@ -1016,7 +1062,7 @@ pub struct Dependents {
     /// (a dependency of every trace step holds for any subset of them).
     pub dependent: Vec<Vec<bool>>,
     /// Per accumulator `(representative, dependent, c)` sorted by
-    /// representative column, `c` exact `[re, im]`.
+    /// representative column (then dependent), `c` exact `[re, im]`.
     pub columns: Vec<Vec<(u32, u32, [Rational; 2])>>,
 }
 
@@ -1335,6 +1381,9 @@ pub struct LoopProgramV4 {
     pub legs: usize,
     /// Born helicity rows (seed rows).
     pub rows: usize,
+    /// Per leg its sorted helicities: the Born rows are their Cartesian product
+    /// (last leg fastest).
+    pub helicities: Vec<Vec<i32>>,
     /// Observable columns (per squared-order sector and observable).
     pub columns: usize,
     /// The Born helicity rows each column seeds.
@@ -1484,20 +1533,23 @@ impl LoopProgramV4 {
                     }
                 }
             }
+            let index = |v: usize| u32::try_from(v).expect("columns exceed u32");
+            let stored = |column: usize| support.slots[column] != u32::MAX;
             let mut found = Vec::new();
             for row in &self.row_columns {
                 let mut of_weight = vec![usize::MAX; width];
                 for &(o, w) in row {
                     of_weight[w] = o;
                 }
+                let column_of =
+                    |w: usize| Some(of_weight[w]).filter(|&o| o != usize::MAX && stored(o));
                 for &(o, w) in row {
-                    let Some((r, c)) = &representative[w] else {
+                    if !stored(o) {
                         continue;
-                    };
-                    let rep = of_weight[*r];
-                    let stored = |column: usize| support.slots[column] != u32::MAX;
-                    if rep != usize::MAX && stored(rep) && stored(o) {
-                        let index = |v: usize| u32::try_from(v).expect("columns exceed u32");
+                    }
+                    if let Some((r, c)) = &representative[w]
+                        && let Some(rep) = column_of(*r)
+                    {
                         found.push((index(rep), index(o), c.clone()));
                     }
                 }
@@ -1690,6 +1742,21 @@ impl LoopProgramV4 {
         self.gathers.get(content, products, seeded)
     }
 
+    /// The gather schedule of a split vertex `vertex` on products table
+    /// `products` (`None`: the vertex runs [`super::kernels::split_vertex`]).
+    #[inline]
+    pub fn vertex_gather(
+        &self,
+        vertex: usize,
+        products: usize,
+        seeded: bool,
+    ) -> Option<&super::kernels::GatherSchedule> {
+        self.gathers
+            .vertex_gathers
+            .get(&(vertex, products, seeded))
+            .map(|&id| &self.gathers.vertex_schedules[id])
+    }
+
     /// The diagonal schedule of a fused trace step's edge of content
     /// `content` on products table `products` with `d_alpha` cut indices
     /// (lit-dress lever A; `None`: the step forms its whole output).
@@ -1737,10 +1804,14 @@ pub struct Gathers {
     /// [`LoopProgramV4::diagonal`].
     diagonals: BTreeMap<(usize, usize, bool, usize), usize>,
     diagonal_schedules: Vec<super::kernels::DiagonalSchedule>,
+    /// Per `(vertex, products table, seeded)` of a split step's vertex group,
+    /// its index in `vertex_schedules` (ordered for canonical `Debug`).
+    vertex_gathers: BTreeMap<(usize, usize, bool), usize>,
+    vertex_schedules: Vec<super::kernels::GatherSchedule>,
 }
 
 impl Gathers {
-    /// The schedules of every fused edge of `program`.
+    /// The schedules of every fused edge and split vertex of `program`.
     fn build(program: &LoopProgramV4) -> Self {
         let products = program.products.len();
         let mut gathers = Self {
@@ -1749,23 +1820,36 @@ impl Gathers {
             schedules: Vec::new(),
             diagonals: BTreeMap::new(),
             diagonal_schedules: Vec::new(),
+            vertex_gathers: BTreeMap::new(),
+            vertex_schedules: Vec::new(),
         };
         let mut used = BTreeSet::new();
-        let fused = |step: &Step, used: &mut BTreeSet<(usize, usize, bool)>| {
-            if step.split.is_none() {
-                for edge in &step.edges {
-                    used.insert((edge.content, edge.products, step.seeded));
+        let mut used_vertices = BTreeSet::new();
+        let collect_step =
+            |step: &Step,
+             used: &mut BTreeSet<(usize, usize, bool)>,
+             used_vertices: &mut BTreeSet<(usize, usize, bool)>| {
+                match &step.split {
+                    None => {
+                        for edge in &step.edges {
+                            used.insert((edge.content, edge.products, step.seeded));
+                        }
+                    }
+                    Some(split) => {
+                        for group in &split.groups {
+                            used_vertices.insert((group.vertex, group.products, step.seeded));
+                        }
+                    }
                 }
-            }
-        };
+            };
         for family in &program.families {
             for step in &family.steps {
-                fused(step, &mut used);
+                collect_step(step, &mut used, &mut used_vertices);
             }
         }
         if let Some(merged) = &program.merged {
             for state in &merged.states {
-                fused(&state.step, &mut used);
+                collect_step(&state.step, &mut used, &mut used_vertices);
             }
         }
         for state in program.forward.iter().flatten() {
@@ -1783,6 +1867,20 @@ impl Gathers {
                 let slot = gathers.slot(content, table, seeded);
                 gathers.index[slot] =
                     u32::try_from(gathers.schedules.len()).expect("gather schedules exceed u32");
+            }
+        }
+        for (vertex, table, seeded) in used_vertices {
+            let layout = if seeded {
+                &program.vertices[vertex].seeded
+            } else {
+                &program.vertices[vertex].open
+            };
+            let products = &program.products[table];
+            if let Some(schedule) = super::kernels::GatherSchedule::new(layout, products) {
+                gathers
+                    .vertex_gathers
+                    .insert((vertex, table, seeded), gathers.vertex_schedules.len());
+                gathers.vertex_schedules.push(schedule);
             }
         }
         // The diagonals of schedule B's fused trace steps (the row-pruned
@@ -1847,6 +1945,55 @@ pub struct ReadRows {
     pub factors: Vec<Vec<bool>>,
     /// Per split current, per term row.
     pub currents: Vec<Vec<bool>>,
+}
+
+/// The compact chunk-input slabs of an evaluation's row liveness
+/// (`plan::LiveRows`): a fused factor or split current that only the
+/// liveness's row-pruned execution copies read is built on the rows they
+/// read only ([`ReadRows`]), stored densely in ascending original order, and
+/// the copies' links address it by that local row (`link.block`). An input
+/// a whole family (the loaded plan's, whose links stay in the original
+/// numbering) also reads keeps the full layout, as does one whose every
+/// row is read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompactInputs {
+    /// Per fused factor, its stored content rows when compact (`None`: the
+    /// full layout).
+    pub factors: Vec<Option<u32>>,
+    /// Per split current, its stored term rows when compact.
+    pub currents: Vec<Option<u32>>,
+    /// Per compact fused factor, the local row of each original content
+    /// row ([`Self::local_rows`] of its read rows), formed once for every
+    /// build of the factor (empty: formed per build).
+    pub factor_rows: Vec<Option<Vec<u32>>>,
+    /// Per compact split current, the local row of each original term row.
+    pub current_rows: Vec<Option<Vec<u32>>>,
+}
+
+impl CompactInputs {
+    /// Whether no input is compact.
+    pub fn is_empty(&self) -> bool {
+        self.factors
+            .iter()
+            .chain(&self.currents)
+            .all(Option::is_none)
+    }
+
+    /// The local row of each original row flagged in `read` (`u32::MAX`
+    /// for the others): the rank of the row among the flagged ones.
+    pub fn local_rows(read: &[bool]) -> Vec<u32> {
+        let mut next = 0u32;
+        read.iter()
+            .map(|&kept| {
+                if kept {
+                    next += 1;
+                    next - 1
+                } else {
+                    u32::MAX
+                }
+            })
+            .collect()
+    }
 }
 
 struct Tables {
@@ -2700,6 +2847,17 @@ impl LoopProgramV4 {
                                     monomial.iter().all(|&(p, _)| p < k.inputs.len()),
                                     "kernel monomial input index",
                                 )?;
+                                // Reject duplicate input exponents whose combined power overflows `u32`.
+                                let mut totals: Vec<(usize, u32)> = Vec::new();
+                                for &(p, e) in monomial {
+                                    if let Some(slot) = totals.iter_mut().find(|(v, _)| *v == p) {
+                                        slot.1 = slot.1.checked_add(e).ok_or_else(|| {
+                                            invalid("kernel monomial exponent overflow")
+                                        })?;
+                                    } else {
+                                        totals.push((p, e));
+                                    }
+                                }
                                 Ok(KernelTerm {
                                     constant: *constant,
                                     monomial: monomial.clone(),
@@ -2720,8 +2878,45 @@ impl LoopProgramV4 {
         // decoded) and dimensions: the contents of one key share them.
         type Layouts = (Arc<SegmentLayout>, Arc<SegmentLayout>);
         let mut layouts_of: WordMap<(usize, usize, usize), Layouts> = WordMap::default();
+        let mut flip_of: WordMap<usize, Arc<Vec<u32>>> = WordMap::default();
         for index in 0..file.contents.len() {
             let c = &file.contents[index];
+            let flip_key = Arc::as_ptr(&c.row_helicities) as usize;
+            let flip_row = match flip_of.get(&flip_key) {
+                Some(found) => Arc::clone(found),
+                None => {
+                    let hels = c.row_helicities.as_slice();
+                    let mut by_hel: HashMap<&[i32], u32> = HashMap::with_capacity(hels.len());
+                    for (r, h) in hels.iter().enumerate() {
+                        if let Ok(r32) = u32::try_from(r) {
+                            by_hel.insert(h.as_slice(), r32);
+                        }
+                    }
+                    let mut neg = Vec::new();
+                    let mut flip = Vec::with_capacity(hels.len());
+                    for h in hels {
+                        neg.clear();
+                        let mut valid = true;
+                        for &v in h {
+                            match v.checked_neg() {
+                                Some(nv) => neg.push(nv),
+                                None => {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if valid {
+                            flip.push(by_hel.get(neg.as_slice()).copied().unwrap_or(u32::MAX));
+                        } else {
+                            flip.push(u32::MAX);
+                        }
+                    }
+                    let made = Arc::new(flip);
+                    flip_of.insert(flip_key, Arc::clone(&made));
+                    made
+                }
+            };
             let key = (Arc::as_ptr(&c.fused) as usize, c.d_in, c.d_out);
             let (open, seeded) = match layouts_of.get(&key) {
                 Some((open, seeded)) => (Arc::clone(open), Arc::clone(seeded)),
@@ -2882,7 +3077,7 @@ impl LoopProgramV4 {
                     rows: TermRows::default(),
                 });
             }
-            let (d_in, d_out, degree, rows) = (c.d_in, c.d_out, c.degree, c.rows);
+            let (d_in, d_out, degree, rows, mask) = (c.d_in, c.d_out, c.degree, c.rows, c.mask);
             // The file's term rows are read only here: the program takes them.
             for (term, from) in terms.iter_mut().zip(&mut file.contents[index].terms) {
                 term.rows = std::mem::take(&mut from.rows);
@@ -2892,6 +3087,8 @@ impl LoopProgramV4 {
                 d_out,
                 degree,
                 rows,
+                mask,
+                flip_row,
                 terms,
                 open,
                 seeded,
@@ -3074,6 +3271,7 @@ impl LoopProgramV4 {
         let mut program = Self {
             legs: file.legs,
             rows: file.rows,
+            helicities: file.helicities,
             columns,
             column_rows: ColumnRows::new(file.rows, columns, file.column_rows.as_deref())?,
             column_weights,
@@ -3587,6 +3785,7 @@ impl LoopProgramV4 {
                 edges,
                 split,
                 costs,
+                layout: RowLayout::Identity,
             });
         }
         for (index, step) in steps.iter().enumerate() {
@@ -3892,6 +4091,7 @@ impl LoopProgramV4 {
                     edges,
                     split,
                     costs,
+                    layout: RowLayout::Identity,
                 },
                 weights: edge_weights,
                 closure,
@@ -4008,7 +4208,18 @@ mod tests {
     /// seed keys of class weights `weights` (one key per entry; each its own
     /// seeded leaf and trace step into accumulator 0).
     fn dressed(weights: &[[i64; 3]]) -> LoopProgramV4 {
+        let weights: Vec<Vec<[String; 2]>> = weights
+            .iter()
+            .map(|w| w.iter().map(|x| [x.to_string(), "0".into()]).collect())
+            .collect();
+        dressed_exact(&weights)
+    }
+
+    /// [`dressed`] over as many basis elements as each key has weights,
+    /// exact complex weights `[re, im]`.
+    fn dressed_exact(weights: &[Vec<[String; 2]>]) -> LoopProgramV4 {
         use serde_json::json;
+        let width = weights[0].len();
         let term = |row: usize, kernel: usize| {
             json!({"slots": [], "dimensions": [], "vertex": -1, "split": [],
                    "rows": [[row, []]],
@@ -4027,13 +4238,19 @@ mod tests {
         }
         let classes: Vec<_> = weights
             .iter()
-            .map(|w| json!({"columns": w.map(|x| json!([[0, x.to_string(), "0"]]))}))
+            .map(|w| {
+                let columns: Vec<_> = w.iter().map(|[re, im]| json!([[0, re, im]])).collect();
+                json!({ "columns": columns })
+            })
             .collect();
+        let column_rows: Vec<_> = (0..2 * width).map(|o| json!([o / width])).collect();
+        let column_weights: Vec<_> = (0..2 * width).map(|o| o % width).collect();
         let seeds: Vec<_> = (0..weights.len())
             .map(|c| json!({"classes": [[c, "1", "0"]]}))
             .collect();
         let plan = json!({
-            "schema": 5, "legs": 2, "rows": 2, "helicities": [[0, 1], [0]], "columns": 6,
+            "schema": 5, "legs": 2, "rows": 2, "helicities": [[0, 1], [0]],
+            "columns": 2 * width,
             "average": 1, "born_components": 1, "constants": 2, "masses": 1,
             "block_rows": [],
             "kernels": [{"inputs": [], "outputs": [[[0, []]]]},
@@ -4050,8 +4267,8 @@ mod tests {
             "families": [{"sequence": [[1, 0], [2, 0]], "rank": 0, "orders": [0],
                           "leaves": leaves, "steps": steps}],
             "forward": null, "merged": null,
-            "column_rows": [[0], [0], [0], [1], [1], [1]],
-            "column_weights": [0, 1, 2, 0, 1, 2], "dressed": true,
+            "column_rows": column_rows,
+            "column_weights": column_weights, "dressed": true,
         });
         LoopProgramV4::load(&serde_json::to_vec(&plan).unwrap()).unwrap()
     }
@@ -4088,5 +4305,54 @@ mod tests {
         // One key with one non-zero weight: nothing is dependent.
         let lone = dressed(&[[0, 7, 0]]);
         assert!(lone.dependents_of(&lone.families[0]).is_empty());
+    }
+
+    /// Multi-pivot linear combinations are NOT eliminated (they stay directly
+    /// reduced to avoid ill-conditioned floating-point cancellation/overflow),
+    /// while exact rank-1 proportional duplicates still share a representative.
+    #[test]
+    fn multi_pivot_columns_stay_independent_while_rank1_deduplicates() {
+        let q = |re: i64, im: i64| [Rational::from(re), Rational::from(im)];
+        let exact = |keys: &[&[(i64, i64)]]| {
+            let weights: Vec<Vec<[String; 2]>> = keys
+                .iter()
+                .map(|w| {
+                    w.iter()
+                        .map(|(a, b)| [a.to_string(), b.to_string()])
+                        .collect()
+                })
+                .collect();
+            dressed_exact(&weights)
+        };
+        // Rank 2, real: v2 = v0 + v1 stays directly reduced.
+        let plan = dressed(&[[1, 0, 1], [0, 1, 1]]);
+        assert!(plan.dependents_of(&plan.families[0]).is_empty());
+        // Ill-conditioned multi-pivot example: [[1, 1, 0], [0, 2^-60, 1]].
+        let tiny = format!("1/{}", 1u128 << 60);
+        let plan = dressed_exact(&[
+            vec![
+                ["1".into(), "0".into()],
+                ["1".into(), "0".into()],
+                ["0".into(), "0".into()],
+            ],
+            vec![
+                ["0".into(), "0".into()],
+                [tiny, "0".into()],
+                ["1".into(), "0".into()],
+            ],
+        ]);
+        assert!(plan.dependents_of(&plan.families[0]).is_empty());
+        // Rank-1 proportional duplicate (v3 = 2 v2) is still eliminated even when
+        // v2 itself is a multi-pivot combination of v0 and v1.
+        let plan = exact(&[
+            &[(1, 0), (0, 0), (1, 0), (2, 0)],
+            &[(0, 0), (1, 0), (1, 0), (2, 0)],
+        ]);
+        let found = plan.dependents_of(&plan.families[0]);
+        assert_eq!(found.columns, [vec![(2, 3, q(2, 0)), (6, 7, q(2, 0))]]);
+        assert_eq!(
+            found.dependent,
+            [vec![false, false, false, true, false, false, false, true]]
+        );
     }
 }

@@ -115,6 +115,24 @@ def _double_pairs(values: Iterable[Sequence[Any]]) -> list[complex]:
     return [complex(float(re), float(im)) for re, im in values]
 
 
+def _real_parts(
+    keys: Iterable[Any], pairs: Iterable[Sequence[Any]], numbers: Any
+) -> dict[Any, Any]:
+    """``{key: numbers.real(Decimal(str(re)))}`` of a native output's
+    [re, im] pairs. A finite binary64 ``re`` is that value already (its
+    shortest text is exact and converts back to it), so it is kept as is."""
+
+    if numbers.double:
+        return {
+            key: re if type(re) is float and re - re == 0.0 else float(Decimal(str(re)))
+            for key, (re, _im) in zip(keys, pairs, strict=True)
+        }
+    real = numbers.real
+    return {
+        key: real(Decimal(str(re))) for key, (re, _im) in zip(keys, pairs, strict=True)
+    }
+
+
 def _carrier_pairs(numbers: Any) -> Callable[[Iterable[Sequence[Any]]], list[Any]]:
     """A native lane's [re, im] decimal texts in ``numbers``' carrier."""
 
@@ -2423,6 +2441,10 @@ class NativeExecutor:
         # scatter and reduction lanes: ``plan/live.rs``, ``trees_rows.rs``)
         # and exports them only; None keeps every row.
         self.row_mask: tuple[bool, ...] | None = None
+        # Amplitude-mode plans: whether the next calls dress every row
+        # (``runs(resolved=True)``, helicity-resolved outputs): no
+        # ``DressHalving`` partner reconstruction.
+        self.dress_every_row = False
         # The plan families the next calls dress (one flag per plan family;
         # None dresses every one): a diagnostic selection, e.g. NinjaRS on
         # the families of a TIR-only plan it reduces (m-lit lit-eft).
@@ -2925,6 +2947,7 @@ class NativeExecutor:
         ward: Any = None,
         rows: Iterable[rx.Row] | None = None,
         reduction: str | None = None,
+        resolved: bool = False,
     ) -> tuple[Any, list[Any], list[list[Any]], dict[int, list[str]]]:
         """The point evaluations ``evaluate`` assembles its results from: the
         precision, the reference evaluation of every point (re-tested in the
@@ -2939,8 +2962,29 @@ class NativeExecutor:
         squared). ``reduction`` is the
         effective backend the call's result records (``VirtualReduction.
         effective``; None: the current context's, ``reduction.running``): the
-        executor calls of the run reduce on it."""
+        executor calls of the run reduce on it. ``resolved`` (amplitude mode:
+        outputs per helicity row) dresses every row the call keeps: no
+        partner row is reconstructed from its representative
+        (``DressHalving``), so each row is bitwise its single-helicity
+        selection's."""
 
+        if resolved and self.exported.amplitude is not None:
+            self.dress_every_row = True
+            try:
+                return self.runs(
+                    points,
+                    scales,
+                    parameters=parameters,
+                    precision=precision,
+                    poles=poles,
+                    stability=stability,
+                    schedule=schedule,
+                    ward=ward,
+                    rows=rows,
+                    reduction=reduction,
+                )
+            finally:
+                self.dress_every_row = False
         with nullcontext() if reduction is None else running(reduction):
             if rows is None:
                 return self._runs(
@@ -3357,6 +3401,8 @@ class NativeExecutor:
             options["term_scale"] = True
         if self.exported.amplitude is not None and self.row_mask is not None:
             options["rows"] = list(self.row_mask)
+        if self.exported.amplitude is not None and self.dress_every_row:
+            options["dress_halving"] = False
         if self.family_mask is not None:
             options["families"] = list(self.family_mask)
         # The reduction backend of the call (``reduction.running``; nothing
@@ -3467,44 +3513,28 @@ class NativeExecutor:
                     if extra["check"] is not None:
                         scaleless_check = read(extra["check"][index], twin.exported)
                 if output.get("counterterms") is not None:
-                    evaluation.counterterms = {
-                        key: numbers.real(Decimal(str(re)))
-                        for key, (re, _im) in zip(
-                            exported.trees.counterterm_outputs,
-                            output["counterterms"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.counterterms = _real_parts(
+                        exported.trees.counterterm_outputs,
+                        output["counterterms"][index],
+                        numbers,
+                    )
                     evaluation.native_counterterms = True
                 if regulated is not None:
-                    evaluation.counterterms_uv = {
-                        key: numbers.real(Decimal(str(re)))
-                        for key, (re, _im) in zip(
-                            exported.trees.counterterm_outputs,
-                            regulated[index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.counterterms_uv = _real_parts(
+                        exported.trees.counterterm_outputs, regulated[index], numbers
+                    )
                 if output.get("born") is not None:
-                    evaluation.born = {
-                        order: numbers.real(Decimal(str(re)))
-                        for order, (re, _im) in zip(
-                            exported.trees.squared_orders,
-                            output["born"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.born = _real_parts(
+                        exported.trees.squared_orders, output["born"][index], numbers
+                    )
                 if output.get("loop_born") is not None and getattr(
                     evaluation, "loop_sources", None
                 ):
-                    evaluation.loop_born = {
-                        order: numbers.real(Decimal(str(re)))
-                        for order, (re, _im) in zip(
-                            exported.trees.squared_orders,
-                            output["loop_born"][index],
-                            strict=True,
-                        )
-                    }
+                    evaluation.loop_born = _real_parts(
+                        exported.trees.squared_orders,
+                        output["loop_born"][index],
+                        numbers,
+                    )
                 if exported.amplitude is not None:
                     # Loop-induced: the native amplitude sum per (loop order,
                     # column), its re-test, budget and scale (``induced``).

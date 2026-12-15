@@ -8,7 +8,7 @@
 //! and master clears. After EVERY step the harness records every figure the
 //! public API exposes: the call's values (exact decimals), statuses, rescued,
 //! uncertified and bounded lanes, its error text or panic message, the
-//! master statistics and exact / rescued lane counts, and the retained state
+//! master rows evaluated and exact / rescued lane counts, and the retained state
 //! (target, checked mode, precision, tracked precision, refinement carrier,
 //! cached masters and, through `api::retained`, the built templates). The
 //! same history is replayed serially (the reference) and with its calls on
@@ -409,10 +409,10 @@ fn state(reducer: &mut V2Reducer, after_call: bool) -> String {
     text += &api::retained(reducer);
     if after_call {
         if let Some(s) = reducer.take_master_statistics() {
-            text += &format!(
-                "  masters requests {:?} evaluated {:?} hits {:?}\n",
-                s.requests, s.evaluated, s.hits
-            );
+            // NinjaRS asks for a master once per run of consecutive lanes
+            // of one call with identical kinematics: the requests and hits
+            // depend on the worker count, the evaluated rows do not.
+            text += &format!("  masters evaluated {:?}\n", s.evaluated);
         }
         text += &format!(
             "  exact lanes {} rescued lanes {}\n",

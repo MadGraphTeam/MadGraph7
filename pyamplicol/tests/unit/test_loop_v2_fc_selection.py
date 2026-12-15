@@ -310,6 +310,7 @@ def test_a_selection_forms_only_its_rows(artifacts, monkeypatch, process, points
     runtime = _runtime(artifacts(process, "full"))
     pts, scales = _points(points, 2)
     hel = [h.id for h in runtime.physics.helicities]
+    zeros = {h.id for h in runtime.physics.helicities if h.structural_zero}
     one = _largest(runtime, pts, scales)
     backend = runtime._backend._observable_runtime()
     observables = backend._observables
@@ -334,17 +335,25 @@ def test_a_selection_forms_only_its_rows(artifacts, monkeypatch, process, points
         assert [[_bits(x) for x in r[column.key].totals] for r in got] == [
             [_bits(x) for x in r[column.key].totals] for r in expected
         ], chosen
+        # The masked call keeps the structurally live rows only (rows whose
+        # Born amplitude vanishes at every point dress nothing): its work is
+        # the row restriction of the live chosen rows.
+        live = [h for h in chosen if h not in zeros]
+        restriction = no.StoredColumns(
+            observables,
+            "resolved",
+            selection=lc.column(*catalogue.resolve(live, None)),
+        )
+        restriction.evaluate(points_, scales_, **settings)
         counts = masked.columns.last_report["counts"]
-        restricted = oracle.last_report["counts"]
+        restricted = restriction.last_report["counts"]
         for name in (
             "dressing work (modelled complex MAC per lane)",
             "reduction lanes",
         ):
             assert counts[name] == restricted[name], (chosen, name)
         assert (
-            counts["tree closure rows"]
-            == restricted["tree closure rows"]
-            == len(chosen)
+            counts["tree closure rows"] == restricted["tree closure rows"] == len(live)
         )
         assert counts["live-row links"] > 0
         assert counts["row-pruned families"] > 0
@@ -432,9 +441,9 @@ def test_a_rescued_selection_evaluates_its_rows_at_every_level(artifacts, monkey
     calls: list[Any] = []
     evaluations = no.StoredColumns._evaluations
 
-    def recorded(self: Any, *args: Any) -> Any:
+    def recorded(self: Any, *args: Any, **kwargs: Any) -> Any:
         calls.append((self.kind, self.template is not None, args[-1], args[4]))
-        return evaluations(self, *args)
+        return evaluations(self, *args, **kwargs)
 
     monkeypatch.setattr(no.StoredColumns, "_evaluations", recorded)
     result = runtime.evaluate(pts, mu_r2=scales, helicities=[one], stability=forced)
