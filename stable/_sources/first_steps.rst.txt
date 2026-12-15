@@ -27,10 +27,8 @@ The first lessons are a good start:
 ``syntax``
     The process syntax: orders, interference, decay chains and polarization.
 
-Other lessons cover gridpacks and cluster runs, MLM merging, models, decays, standalone
-matrix elements, NLO and MadLoop, the ``check`` commands and the MadEvent mode. The
-``exercises`` lesson checks your answers and tells you which mistake you made. Leave a
-lesson with ``tutorial stop``.
+Other lessons cover gridpacks and cluster runs, MLM merging, models, decays, NLO and
+MadLoop. Leave a lesson with ``tutorial stop``.
 
 Where to go next
 ----------------

@@ -1,0 +1,1401 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Evaluating matrix elements" href="runtime-and-selectors.html"><link rel="prev" title="Color" href="color.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/generation-modes-and-evaluators.html">
+        <link rel="prefetch" href="../../_static/logo-light.png" as="image">
+        <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
+
+    <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>Execution modes and backends - MadGraph7 0.4.0 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo only-light" src="../../_static/logo-light.png" alt="Light Logo"/>
+    <img class="sidebar-logo only-dark" src="../../_static/logo-dark.png" alt="Dark Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div>
+<div class="mg7-versions" id="mg7-versions" hidden>
+  <label class="mg7-versions__label" for="mg7-version-select">Version</label>
+  <select id="mg7-version-select" aria-label="Documentation version"></select>
+</div>
+<style>
+  .mg7-versions {
+    margin: 0 var(--sidebar-item-spacing-horizontal, 1rem) .75rem;
+  }
+  .mg7-versions__label {
+    display: block;
+    margin-bottom: .2rem;
+    font-size: var(--font-size--small--2, .75rem);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--color-foreground-muted);
+  }
+  .mg7-versions select {
+    width: 100%;
+    padding: .3rem .4rem;
+    border-radius: .25rem;
+    font-size: var(--font-size--small, .875rem);
+    color: var(--color-foreground-primary);
+    background: var(--color-background-primary);
+    border: 1px solid var(--color-background-border);
+  }
+</style>
+<script>
+(function () {
+  var current = "v0.9.9";
+  var versionRoot = new URL("../../" || "./", window.location.href);
+  var siteRoot = new URL("../", versionRoot);
+
+  fetch(new URL("versions.json", siteRoot).href, { cache: "no-cache" })
+    .then(function (r) {
+      if (!r.ok) throw new Error("status " + r.status);
+      return r.json();
+    })
+    .then(function (data) {
+      var sel = document.getElementById("mg7-version-select");
+      var seen = false;
+
+      (data.versions || []).forEach(function (v) {
+        var opt = document.createElement("option");
+        opt.value = new URL(v.url, siteRoot).href;
+        opt.textContent = v.title || v.name;
+        if (v.name === current) {
+          opt.selected = true;
+          seen = true;
+        }
+        sel.appendChild(opt);
+      });
+
+      if (!seen) {
+        // The build running this page isn't in versions.json (e.g. a
+        // workflow_dispatch dry run). Label it rather than silently
+        // selecting the wrong entry, and don't navigate away from it.
+        var opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = current + " (this build)";
+        opt.selected = true;
+        sel.insertBefore(opt, sel.firstChild);
+      }
+
+      sel.addEventListener("change", function () {
+        // Navigate to the other version's root, not the current page path:
+        // this exact page may not exist in that version.
+        if (sel.value) {
+          window.location.assign(sel.value);
+        }
+      });
+
+      document.getElementById("mg7-versions").hidden = false;
+    })
+    .catch(function () {
+      // No versions.json reachable (local build, or served off-site):
+      // leave the switcher hidden rather than show a broken control.
+    });
+})();
+</script><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a><input aria-label="Toggle navigation of Standalone matrix elements" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../standalone_python.html">Standalone matrix elements from Python</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">NLO and MadLoop</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../real_channels.html">Real-emission integration channels at fixed-order NLO</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../loop_pole_selection.html">Selecting UV and IR poles in MadLoop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../madloop_return_codes.html">MadLoop return-code format 2</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../ninjars_benchmarks.html">MadLoop NinjaRS benchmark report</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../tirust.html">TIRust in MadLoop</a><input aria-label="Toggle navigation of TIRust in MadLoop" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../tirust_benchmarks.html">MadLoop TIRust benchmark report</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">MadSpace</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../madspace/installation.html">Installation</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/examples.html">Examples</a><input aria-label="Toggle navigation of Examples" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/simple-mappings.html">Constructing and calling a phase-space mapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/cuts.html">Defining fiducial cuts</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/diagram-mapping.html">Building a mapping for a Feynman diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/integration-order.html">Multiple on-shell configurations and integration order</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/matrix-element.html">Calling a MadGraph-generated matrix element</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/gpu.html">Running on a GPU</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/pdf.html">The built-in PDF interpolator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/integrator.html">Building a simple integrator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/integrator-madnis.html">Neural importance sampling with MadNIS</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/flow-training.html">Fusing RNG, flow, mapping and matrix element into one graph</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../madspace/umami-api.html">UMAMI API</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChiliMapping.html">ChiliMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DoubleT.html">DoubleT</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Flow.html">Flow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Luminosity.html">Luminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Mapping.html">Mapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PhaseSpaceMapping.html">PhaseSpaceMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TPropagatorMapping.html">TPropagatorMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ThreeBodyDecay.html">ThreeBodyDecay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TwoBodyDecay.html">TwoBodyDecay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TwoToThreeParticleScattering.html">TwoToThreeParticleScattering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TwoToTwoParticleScattering.html">TwoToTwoParticleScattering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/VegasMapping.html">VegasMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BufferUnweighter.html">BufferUnweighter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CachedPdf.html">CachedPdf</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CachedScale.html">CachedScale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChannelWeightNetwork.html">ChannelWeightNetwork</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CustomFunction.html">CustomFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CutItem.html">CutItem</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Cuts.html">Cuts</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EnergyScale.html">EnergyScale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/HistItem.html">HistItem</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Integrand.html">Integrand</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/IntegrandProbability.html">IntegrandProbability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MLMClustering.html">MLMClustering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MLMClusteringAlongDiagram.html">MLMClusteringAlongDiagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MLMClusteringWithFlavors.html">MLMClusteringWithFlavors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MLP.html">MLP</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MadnisLoss.html">MadnisLoss</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingScale.html">MergingScale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Observable.html">Observable</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ObservableHistograms.html">ObservableHistograms</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ObservableValues.html">ObservableValues</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PartonDensity.html">PartonDensity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/RunningCoupling.html">RunningCoupling</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Unweighter.html">Unweighter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/VegasHistogram.html">VegasHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringLine.html">ClusteringLine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CustomPdf.html">CustomPdf</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Decay.html">Decay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LineRef.html">LineRef</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PdfGrid.html">PdfGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Propagator.html">Propagator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Topology.html">Topology</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/WeightingStep.html">WeightingStep</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/initialize_vegas_grid.html">initialize_vegas_grid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BatchSize.html">BatchSize</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DataType.html">DataType</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Function.html">Function</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FunctionBuilder.html">FunctionBuilder</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FunctionRuntime.html">FunctionRuntime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Instruction.html">Instruction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/InstructionCall.html">InstructionCall</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Type.html">Type</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Value.html">Value</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/batch_float_array.html">batch_float_array</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/batch_four_vec_array.html">batch_four_vec_array</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/fuse_instructions.html">fuse_instructions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/multichannel_batch_size.html">multichannel_batch_size</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/AdamOptimizer.html">AdamOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChannelEventGenerator.html">ChannelEventGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Context.html">Context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Device.html">Device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteOptimizer.html">DiscreteOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EventGenerator.html">EventGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EventHistogramSpec.html">EventHistogramSpec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EventHistograms.html">EventHistograms</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EventStream.html">EventStream</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/GeneratorConfig.html">GeneratorConfig</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Histogram.html">Histogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHECompleter.html">LHECompleter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEEvent.html">LHEEvent</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEFileWriter.html">LHEFileWriter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEHeader.html">LHEHeader</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEMeta.html">LHEMeta</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEParticle.html">LHEParticle</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LHEProcess.html">LHEProcess</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Logger.html">Logger</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MadnisConfig.html">MadnisConfig</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MadnisTraining.html">MadnisTraining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MatrixElementApi.html">MatrixElementApi</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MixMaxRandom.html">MixMaxRandom</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiMadnisTraining.html">MultiMadnisTraining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PdfGroupInfo.html">PdfGroupInfo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PdfMemberSpec.html">PdfMemberSpec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PrettyBox.html">PrettyBox</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/StatusFile.html">StatusFile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubprocArgs.html">SubprocArgs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubprocessObservables.html">SubprocessObservables</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SystematicsCalculator.html">SystematicsCalculator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SystematicsConfig.html">SystematicsConfig</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Tensor.html">Tensor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TrainingArgs.html">TrainingArgs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Variation.html">Variation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/VegasGridOptimizer.html">VegasGridOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Verbosity.html">Verbosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/WeightingGroup.html">WeightingGroup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/apply_mlm_collider_shower_scale.html">apply_mlm_collider_shower_scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/apply_mlm_hardest_shower_scale.html">apply_mlm_hardest_shower_scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/available_backends.html">available_backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/compute_generation_batch_event_count.html">compute_generation_batch_event_count</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/cpu_device.html">cpu_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/cuda_device.html">cuda_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/default_context.html">default_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/default_cuda_context.html">default_cuda_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/default_hip_context.html">default_hip_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/format_progress.html">format_progress</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/format_si_prefix.html">format_si_prefix</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/format_with_error.html">format_with_error</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/hip_device.html">hip_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/select_combine_channel_index.html">select_combine_channel_index</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/set_lib_path.html">set_lib_path</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/set_simd_mode.html">set_simd_mode</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingCut.html">MergingCut</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedTypes.html">NamedTypes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedValues.html">NamedValues</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PythonFunction.html">PythonFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/get_stream.html">get_stream</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/set_stream.html">set_stream</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/stream.html">stream</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DoubleT.html">DoubleT</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Flow.html">Flow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Luminosity.html">Luminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Mapping.html">Mapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PhaseSpaceMapping.html">PhaseSpaceMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TPropagatorMapping.html">TPropagatorMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ThreeBodyDecay.html">ThreeBodyDecay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TwoBodyDecay.html">TwoBodyDecay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TwoToThreeParticleScattering.html">TwoToThreeParticleScattering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TwoToTwoParticleScattering.html">TwoToTwoParticleScattering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/VegasMapping.html">VegasMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BatchSampler.html">BatchSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BufferUnweighter.html">BufferUnweighter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChannelWeightNetwork.html">ChannelWeightNetwork</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/CustomFunction.html">CustomFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Cuts.html">Cuts</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EnergyScale.html">EnergyScale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GradientClipper.html">GradientClipper</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Integrand.html">Integrand</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/IntegrandChannelPart.html">IntegrandChannelPart</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/IntegrandCommonPart.html">IntegrandCommonPart</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/IntegrandConcatenator.html">IntegrandConcatenator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/IntegrandProbability.html">IntegrandProbability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MLMClustering.html">MLMClustering</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MLMClusteringAlongDiagram.html">MLMClusteringAlongDiagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MLMClusteringWithFlavors.html">MLMClusteringWithFlavors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MLP.html">MLP</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MergingScale.html">MergingScale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Observable.html">Observable</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ObservableHistograms.html">ObservableHistograms</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ObservableValues.html">ObservableValues</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PartonDensity.html">PartonDensity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Unweighter.html">Unweighter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/CustomPdf.html">CustomPdf</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PdfGrid.html">PdfGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Propagator.html">Propagator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Topology.html">Topology</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingStep.html">WeightingStep</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/initialize_vegas_grid.html">initialize_vegas_grid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BatchSize.html">BatchSize</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Function.html">Function</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FunctionBuilder.html">FunctionBuilder</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Instruction.html">Instruction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/InstructionCall.html">InstructionCall</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Type.html">Type</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Value.html">Value</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/batch_float_array.html">batch_float_array</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/batch_four_vec_array.html">batch_four_vec_array</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/fuse_instructions.html">fuse_instructions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/multichannel_batch_size.html">multichannel_batch_size</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/AdamOptimizer.html">AdamOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChannelEventGenerator.html">ChannelEventGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Context.html">Context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DataLayout.html">DataLayout</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DerivedSeed.html">DerivedSeed</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Device.html">Device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteOptimizer.html">DiscreteOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventBuffer.html">EventBuffer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventFile.html">EventFile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventGenerator.html">EventGenerator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventHistogramSpec.html">EventHistogramSpec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventHistograms.html">EventHistograms</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventRecord.html">EventRecord</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EventStream.html">EventStream</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FieldLayout.html">FieldLayout</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Histogram.html">Histogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHECompleter.html">LHECompleter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEEvent.html">LHEEvent</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEFileWriter.html">LHEFileWriter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEHeader.html">LHEHeader</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEMeta.html">LHEMeta</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEParticle.html">LHEParticle</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEProcess.html">LHEProcess</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LOReweightInfo.html">LOReweightInfo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Logger.html">Logger</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MadnisTraining.html">MadnisTraining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MatrixElementApi.html">MatrixElementApi</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MixMaxRandom.html">MixMaxRandom</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiMadnisTraining.html">MultiMadnisTraining</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PackedTensorView.html">PackedTensorView</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ParticleRecord.html">ParticleRecord</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PdfGroupInfo.html">PdfGroupInfo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PdfMemberSpec.html">PdfMemberSpec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PrettyBox.html">PrettyBox</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ReadyJob.html">ReadyJob</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ResultQueue.html">ResultQueue</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/RunSeedSkip.html">RunSeedSkip</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/RunningIntegral.html">RunningIntegral</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Runtime.html">Runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Sizes.html">Sizes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StatusFile.html">StatusFile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepChainResult.html">StepChainResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepEvents.html">StepEvents</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepIntegral.html">StepIntegral</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSums.html">StepSums</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SystematicsConfig.html">SystematicsConfig</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TarReader.html">TarReader</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TarWriter.html">TarWriter</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Tensor.html">Tensor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TensorView.html">TensorView</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ThreadPool.html">ThreadPool</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ThreadResource.html">ThreadResource</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/UmamiFunctions.html">UmamiFunctions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/UnalignedRef.html">UnalignedRef</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Variation.html">Variation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/VegasGridOptimizer.html">VegasGridOptimizer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingGroup.html">WeightingGroup</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingPipeline.html">WeightingPipeline</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/apply_mlm_collider_shower_scale.html">apply_mlm_collider_shower_scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/apply_mlm_hardest_shower_scale.html">apply_mlm_hardest_shower_scale</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/available_backends.html">available_backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/compute_generation_batch_event_count.html">compute_generation_batch_event_count</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/cpu_device.html">cpu_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/cuda_device.html">cuda_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/default_context.html">default_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/default_cuda_context.html">default_cuda_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/default_hip_context.html">default_hip_context</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/format_progress.html">format_progress</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/format_si_prefix.html">format_si_prefix</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/format_with_error.html">format_with_error</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/hip_device.html">hip_device</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/select_combine_channel_index.html">select_combine_channel_index</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/set_lib_path.html">set_lib_path</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/set_simd_mode.html">set_simd_mode</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/supported_simd_modes.html">supported_simd_modes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/NamedVector.html">NamedVector</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Overloaded.html">Overloaded</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples-gallery.html">Examples</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="guides.html">Guides</a><input aria-label="Toggle navigation of Guides" checked="" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="processes.html">Processes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="process-grouping.html">Process grouping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="color.html">Color</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="profiling-and-benchmarking.html">Profiling</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="native-apis.html">C, C++, Fortran and Rust</a></li>
+<li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="support.html">Support</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../development/README.html">Development</a><input aria-label="Toggle navigation of Development" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../development/API_CONTRACT.html">Public API Contract</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/CONFIG_CONTRACT.html">Configuration Contract</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/PACKAGING_CONTRACT.html">Packaging And Release Contract</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/PHYSICS_EXTRACTION_CONTRACT.html">Physics Extraction Contract</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html">Model Asset Provenance</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../development/model-assets/README.html">Packaged Model Assets</a><input aria-label="Toggle navigation of Packaged Model Assets" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../development/model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="../development/ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../development/recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
+</ul>
+</li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="../../_sources/pyamplicol/user/generation-modes-and-evaluators.md.txt" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div>
+<div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <!-- SPDX-License-Identifier: 0BSD -->
+<section class="tex2jax_ignore mathjax_ignore" id="execution-modes-and-backends">
+<h1>Execution modes and backends<a class="headerlink" href="#execution-modes-and-backends" title="Link to this heading">¶</a></h1>
+<p>When <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code> builds an artifact (the generated process
+directory), it makes two independent choices. The <em>execution mode</em> decides
+how the work of a process is organized and when it is prepared: at
+generation, or at the first evaluation. The <em>evaluator backend</em> decides how
+the expressions become machine code. Neither changes the physics: every mode
+and backend returns the same values, up to rounding. The defaults, <code class="docutils literal notranslate"><span class="pre">auto</span></code> and
+JIT, suit most work; this page tells you when to choose otherwise.</p>
+<section id="choose-an-execution-mode">
+<h2>Choose an execution mode<a class="headerlink" href="#choose-an-execution-mode" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Mode</p></th>
+<th class="head"><p>What generation stores</p></th>
+<th class="head"><p>Choose it for</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recurrence</span></code></p></td>
+<td><p>an ordered recipe for building and combining the currents of the recursion</p></td>
+<td><p>general use: what <code class="docutils literal notranslate"><span class="pre">auto</span></code> takes for a tree-level request</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">compiled</span></code></p></td>
+<td><p>machine code for the whole process</p></td>
+<td><p>a model without a prepared model; strict and graded color; backend experiments</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">on-the-fly</span></code> (OTF)</p></td>
+<td><p>a compact recipe; the evaluation for a selection is built at its first use</p></td>
+<td><p>high-multiplicity LC work where one selection is evaluated many times</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">eager</span></code></p></td>
+<td><p>a list of calls to prepared model kernels</p></td>
+<td><p>existing eager workflows only</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The default, <code class="docutils literal notranslate"><span class="pre">auto</span></code>, takes <code class="docutils literal notranslate"><span class="pre">recurrence</span></code> for a tree-level request (on a JSON or
+UFO model without a <a class="reference internal" href="#prepared-models">prepared model</a> that request is
+refused: pass <code class="docutils literal notranslate"><span class="pre">--execution-mode</span> <span class="pre">compiled</span></code> or prepare the model), <code class="docutils literal notranslate"><span class="pre">compiled</span></code>
+for strict or graded color (<a class="reference internal" href="color.html#strict-expansion"><span class="std std-ref">Color</span></a>), and the
+one-loop engine (recorded as <code class="docutils literal notranslate"><span class="pre">loop_recurrence</span></code>) for a one-loop request, which
+takes no other mode. Set the mode and the backend in the <code class="docutils literal notranslate"><span class="pre">[evaluator]</span></code> table
+of the run card:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator]</span>
+<span class="n">execution_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;compiled&quot;</span><span class="w">  </span><span class="c1"># auto (default), recurrence, compiled, on-the-fly</span>
+<span class="w">                              </span><span class="c1"># or eager</span>
+<span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;jit&quot;</span><span class="w">             </span><span class="c1"># jit (default), cpp, asm</span>
+</pre></div>
+</div>
+<p>or on the command line:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="w"> </span>artifacts/uu_gg_compiled<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--execution-mode<span class="w"> </span>compiled<span class="w"> </span>--backend<span class="w"> </span>jit
+</pre></div>
+</div>
+<p>The modes give the same values:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
+<span class="kn">from</span> <span class="nn">pyamplicol.config</span> <span class="kn">import</span> <span class="n">EvaluatorConfig</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="k">for</span> <span class="n">mode</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">&quot;recurrence&quot;</span><span class="p">,</span> <span class="s2">&quot;compiled&quot;</span><span class="p">,</span> <span class="s2">&quot;on-the-fly&quot;</span><span class="p">):</span>
+    <span class="n">config</span> <span class="o">=</span> <span class="n">RunConfig</span><span class="p">(</span><span class="n">action</span><span class="o">=</span><span class="s2">&quot;generate&quot;</span><span class="p">,</span>
+                       <span class="n">evaluator</span><span class="o">=</span><span class="n">EvaluatorConfig</span><span class="p">(</span><span class="n">execution_mode</span><span class="o">=</span><span class="n">mode</span><span class="p">))</span>
+    <span class="n">generate</span><span class="p">(</span><span class="s2">&quot;u u~ &gt; g g&quot;</span><span class="p">,</span> <span class="sa">f</span><span class="s2">&quot;artifacts/uu_gg_</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">,</span>
+             <span class="n">model</span><span class="o">=</span><span class="n">ModelSource</span><span class="o">.</span><span class="n">built_in_sm</span><span class="p">(),</span> <span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">&quot;replace&quot;</span><span class="p">)</span>
+    <span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;artifacts/uu_gg_</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">runtime</span><span class="o">.</span><span class="n">execution_mode</span><span class="p">,</span> <span class="n">runtime</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">])[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># recurrence 12.320553002419807</span>
+<span class="c1"># compiled 12.320553002419812</span>
+<span class="c1"># on-the-fly 12.320553002419809</span>
+</pre></div>
+</div>
+<p>Use a different output directory for each mode you compare: an artifact is
+one finished process, not a folder to mix plans in.</p>
+<section id="recurrence">
+<h3>Recurrence<a class="headerlink" href="#recurrence" title="Link to this heading">¶</a></h3>
+<p>Recurrence stores the recursion of currents as a compact recipe and runs it
+through the prepared kernels of the model. It serves LC, NLC and full color,
+every selection at evaluation, the FFT color contraction and the
+coupling-order split. It needs a <a class="reference internal" href="#prepared-models">prepared model</a>,
+which the built-in models ship.</p>
+<p>Large batches of points are cut into tiles to bound the temporary memory:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.recurrence]</span>
+<span class="n">point_tile_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1024</span><span class="w">          </span><span class="c1"># most points per tile (default)</span>
+<span class="n">workspace_mib</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">256</span><span class="w">             </span><span class="c1"># target workspace per tile, in MiB (default)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">workspace_mib</span></code> is a target, not a limit: the runtime makes tiles smaller to
+approach it, but always allocates what one point needs. Use an external
+watchdog if you need a hard memory limit.</p>
+</section>
+<section id="compiled">
+<h3>Compiled<a class="headerlink" href="#compiled" title="Link to this heading">¶</a></h3>
+<p>Compiled mode turns the whole process into machine code at generation. It
+costs more generation time and lets the compiler optimize across the whole
+process. It starts from any model, a raw JSON or UFO model included, without
+a prepared model, and it is the mode of strict and graded color and of
+correlations. The shipped card <code class="docutils literal notranslate"><span class="pre">generate_pp_zjj_from_ufo_sm.toml</span></code> uses it.</p>
+</section>
+<section id="eager">
+<h3>Eager<a class="headerlink" href="#eager" title="Link to this heading">¶</a></h3>
+<p>The eager mode is deprecated: it receives no new capability, and what it does
+not serve is refused with a typed error. Use recurrence, compiled or
+on-the-fly for new work.
+{: .warning }</p>
+<p>Eager mode stores a table of calls to the prepared kernels and needs a
+prepared model; an eager artifact carries the kernels it uses. It refuses,
+with an error that names the modes that serve them:</p>
+<ul class="simple">
+<li><p>a selection of color sectors other than the leading sectors $<span class="math notranslate nohighlight">\(0, \dots, k-1\)</span>$,
+and sector subsets with folded or closed gluon traces;</p></li>
+<li><p>processes whose trees close external gluons into a color singlet beside
+two or more open color lines, close a trace of three or more gluons, close
+two or more traces beside an open line or three or more in all, or exchange
+a color singlet between two quark lines through a vertex of gluons alone;</p></li>
+<li><p>the FFT contraction, strict and graded color, and one-loop requests;</p></li>
+<li><p>the split by squared coupling order (<code class="docutils literal notranslate"><span class="pre">evaluate_orders</span></code>, <code class="docutils literal notranslate"><span class="pre">--orders</span></code>).</p></li>
+</ul>
+</section>
+<section id="on-the-fly">
+<h3>On-the-fly<a class="headerlink" href="#on-the-fly" title="Link to this heading">¶</a></h3>
+<p>An on-the-fly (OTF) artifact stores a compact recipe of the process. At the
+first evaluation, the runtime builds the evaluation for the selection asked
+for (a <em>family</em>: for example one LC color flow summed over all helicities)
+and keeps it for the next calls. This moves the cost of building from
+generation to the first use, and keeps the artifact small at high
+multiplicity.</p>
+<ul class="simple">
+<li><p>OTF is built for LC with one selected flow summed over helicities, and
+serves all flows at one selected helicity as well. NLC and full color work
+at low multiplicity; their first build grows fast with the number of
+partons.</p></li>
+<li><p>OTF evaluates in binary64 only (<code class="docutils literal notranslate"><span class="pre">precision=16</span></code>) and needs a prepared
+model.</p></li>
+<li><p>It has no stored LC flow layout and refuses a selection at generation:
+the selection at evaluation defines what is built.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code> (<code class="docutils literal notranslate"><span class="pre">--cores</span></code>) sets how many workers build a
+family; it does not set the threads of later evaluations.</p></li>
+</ul>
+<p><a class="reference internal" href="#on-the-fly-warm-up-and-caches">On-the-fly warm-up and caches</a> explains how
+to control the first build and keep it.</p>
+</section>
+<section id="correlated-generation">
+<h3>Correlated generation<a class="headerlink" href="#correlated-generation" title="Link to this heading">¶</a></h3>
+<p>Declaring <a class="reference internal" href="correlations.html"><span class="std std-doc">spin and color correlations</span></a> at generation
+overrides part of these choices: a tree-level correlated artifact uses the
+compiled mode, the complete color basis and the direct contraction, with
+numerical current reuse off, whatever the run card asks. The requested color
+accuracy still decides the color matrices. A selection at generation and the
+<code class="docutils literal notranslate"><span class="pre">append</span></code> output mode are refused.</p>
+</section>
+</section>
+<section id="prepared-models">
+<h2>Prepared models<a class="headerlink" href="#prepared-models" title="Link to this heading">¶</a></h2>
+<p>Recurrence, on-the-fly and eager run the kernels of a <em>prepared model</em>,
+a file ending in <code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code> that holds the compiled model and one
+compiled set of local kernels. The built-in models <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>
+and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> ship one, which these modes use without any setting.
+For any other model, prepare one once with <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span></code>
+(<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>) and pass it as the model, or use the compiled mode.</p>
+<p>A missing or incompatible prepared model stops generation with an error: a
+mode never falls back to another. A prepared model whose format numbers
+differ from those of the installed pyAmpliCol is refused in every mode:
+compile it again
+(<a class="reference internal" href="artifacts-and-portability.html#artifacts-and-prepared-models-of-earlier-builds"><span class="std std-ref">Process artifacts and portability</span></a>).</p>
+</section>
+<section id="choose-an-evaluator-backend">
+<h2>Choose an evaluator backend<a class="headerlink" href="#choose-an-evaluator-backend" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Backend</p></th>
+<th class="head"><p>What it produces</p></th>
+<th class="head"><p>Target</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">jit</span></code> (default)</p></td>
+<td><p>machine code compiled directly by Symbolica’s JIT</p></td>
+<td><p>portable at optimization levels 1 and 2</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cpp</span></code></p></td>
+<td><p>a generated C++ library, compiled with your C++ compiler</p></td>
+<td><p>the machine’s target</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">asm</span></code></p></td>
+<td><p>a Symbolica assembly library</p></td>
+<td><p>the machine’s target</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Prepared JIT kernels always use optimization level 2; C++ and assembly are
+mainly backends of the compiled mode. Generation with any backend
+needs Symbolica; binary64 evaluation of the finished artifact does not
+(<a class="reference internal" href="symbolica-and-licensing.html"><span class="std std-doc">Symbolica and licensing</span></a>).</p>
+<section id="jit">
+<h3>JIT<a class="headerlink" href="#jit" title="Link to this heading">¶</a></h3>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.jit]</span>
+<span class="n">optimization_level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="w">          </span><span class="c1"># 0 to 3 (default 2)</span>
+<span class="n">compress</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;auto&quot;</span><span class="w">               </span><span class="c1"># true, false, or auto (default)</span>
+</pre></div>
+</div>
+<p>Levels 0 and 3 give target-native artifacts for experiments on one machine.
+Compression shares repeated arithmetic: it gives smaller code at the cost of
+extra calls. <code class="docutils literal notranslate"><span class="pre">auto</span></code> turns it on for the compiled mode at level 2 and off
+elsewhere. Either choice can be faster, so time both with
+<a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">profile</span></code></span></a> for an important workload; force
+one with <code class="docutils literal notranslate"><span class="pre">--jit-compress</span></code> or <code class="docutils literal notranslate"><span class="pre">--no-jit-compress</span></code>.</p>
+</section>
+<section id="c">
+<h3>C++<a class="headerlink" href="#c" title="Link to this heading">¶</a></h3>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[evaluator.cpp]</span>
+<span class="n">optimization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;O3&quot;</span><span class="w">             </span><span class="c1"># compiler optimization (default)</span>
+<span class="n">native_arch</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="w">             </span><span class="c1"># true: use and record the host&#39;s CPU features</span>
+</pre></div>
+</div>
+<p>The default generates portable C++ code. With <code class="docutils literal notranslate"><span class="pre">native_arch</span> <span class="pre">=</span> <span class="pre">true</span></code> the
+artifact uses the instructions of the host and records them; a machine that
+lacks them refuses to load it. <code class="docutils literal notranslate"><span class="pre">compiler</span></code> names the compiler executable, and
+<code class="docutils literal notranslate"><span class="pre">extra_flags</span></code> accepts only flags that cannot add instruction-set
+requirements.</p>
+</section>
+<section id="assembly">
+<h3>Assembly<a class="headerlink" href="#assembly" title="Link to this heading">¶</a></h3>
+<p>The assembly backend writes Symbolica’s assembly evaluator. Like C++, it is
+mainly a backend of the compiled mode and is tied to the machine’s target.</p>
+<p>Where an artifact can go after generation is shown by <code class="docutils literal notranslate"><span class="pre">inspect</span></code> as its
+<code class="docutils literal notranslate"><span class="pre">target</span></code>: <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> (any 64-bit little-endian host, x86-64 or AArch64)
+for a compiled artifact with JIT at level 1 or 2,
+and for recurrence and on-the-fly artifacts built on a prepared model with JIT kernels;
+the machine’s target for JIT levels 0 and 3, C++ and assembly.
+<a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a> explains
+moving artifacts between machines.</p>
+</section>
+</section>
+<section id="on-the-fly-warm-up-and-caches">
+<h2>On-the-fly warm-up and caches<a class="headerlink" href="#on-the-fly-warm-up-and-caches" title="Link to this heading">¶</a></h2>
+<p>An OTF runtime starts <em>cold</em>. The first evaluation of a selection builds its
+family, which can take much longer than an evaluation at high multiplicity,
+and later calls with the same selection reuse it. Plan the first build as a
+step of its own: call <code class="docutils literal notranslate"><span class="pre">warm_up</span></code>, keep the runtime loaded, and save the result
+to disk if another program will need it.</p>
+<section id="explicit-otf-warm-up">
+<h3>Explicit OTF warm-up<a class="headerlink" href="#explicit-otf-warm-up" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">warm_up</span></code> builds the family of a selection and evaluates exactly one point,
+in binary64. It takes the selectors of <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>. The examples of this
+section use a small OTF artifact:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;g g &gt; g g&quot;</span><span class="w"> </span>artifacts/otf_gg_gg<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--execution-mode<span class="w"> </span>on-the-fly
+</pre></div>
+</div>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">flow</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="n">color_flows</span><span class="o">=</span><span class="p">[</span><span class="n">flow</span><span class="p">],</span> <span class="n">n_cores</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">already_warm</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">warmed_query_count</span><span class="p">)</span>
+<span class="c1"># False 16</span>
+</pre></div>
+</div>
+<p>The 16 queries built are the 16 helicities of the flow.</p>
+<ul class="simple">
+<li><p>The batch holds exactly one point, and <code class="docutils literal notranslate"><span class="pre">precision</span></code> is 16; anything else is
+refused.</p></li>
+<li><p>Without <code class="docutils literal notranslate"><span class="pre">helicities=</span></code>, the helicities are summed; without <code class="docutils literal notranslate"><span class="pre">color_flows=</span></code>,
+the flows are. At NLC and full color only helicities can be selected.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">n_cores</span></code> limits the workers of this build only (default: the artifact’s
+<code class="docutils literal notranslate"><span class="pre">evaluator.optimization.cores</span></code>). It is not saved and does not change later
+evaluations.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">progress</span></code> is optional; it reports four stages (preparing the process,
+building the family, finalizing it, evaluating the point) with the memory
+in use where the platform reports it.</p></li>
+<li><p>The returned <code class="docutils literal notranslate"><span class="pre">WarmUpResult</span></code> gives <code class="docutils literal notranslate"><span class="pre">already_warm</span></code>, the number of queries of
+the family and how many were built now, the elapsed time and the memory.</p></li>
+</ul>
+<p>Repeating the warm-up of a warm selection builds nothing and evaluates the
+point again. An ordinary <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> builds the same family when it is
+needed, so the warm-up is optional; it makes the cost visible. The shipped
+script <code class="docutils literal notranslate"><span class="pre">python/otf_pp_zjj_warm_up.py</span></code> of the example workspace shows a
+warm-up with a progress display, after <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span> <span class="pre">--card</span> <span class="pre">otf_pp_zjj.toml</span></code>.</p>
+</section>
+<section id="cold-warm-replaced-and-cleared">
+<h3>Cold, warm, replaced, and cleared<a class="headerlink" href="#cold-warm-replaced-and-cleared" title="Link to this heading">¶</a></h3>
+<p>A loaded OTF runtime keeps one family, the last one built:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Action</p></th>
+<th class="head"><p>Afterwards</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>load the artifact</p></td>
+<td><p>cold: no family</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">warm_up</span></code> or <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> with selection A</p></td>
+<td><p>A is kept</p></td>
+</tr>
+<tr class="row-even"><td><p>evaluate selection A again</p></td>
+<td><p>A is reused</p></td>
+</tr>
+<tr class="row-odd"><td><p>warm up or evaluate selection B</p></td>
+<td><p>B replaces A</p></td>
+</tr>
+<tr class="row-even"><td><p>change model parameters</p></td>
+<td><p>the family is kept; the next call uses the new values</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.save(path)</span></code></p></td>
+<td><p>the family is written to a file; the runtime is unchanged</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.load_cache(path)</span></code> on a freshly loaded runtime</p></td>
+<td><p>the saved family is restored without building it</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">runtime.clear()</span></code></p></td>
+<td><p>cold again; the artifact and the model parameters stay loaded</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The family lives in one runtime object. Each <code class="docutils literal notranslate"><span class="pre">pyamplicol</span></code> command loads its
+own runtime, so a second command starts cold: keep one Python or native
+runtime alive across the calls that should share the family, or save it.
+There is no setting to keep several families.</p>
+</section>
+<section id="saving-an-otf-warm-cache">
+<h3>Saving an OTF warm cache<a class="headerlink" href="#saving-an-otf-warm-cache" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">save(path)</span></code> writes the family the runtime holds; <code class="docutils literal notranslate"><span class="pre">load_cache(path)</span></code>
+restores it into a runtime loaded from the same artifact, in the same or a
+later program (here the artifact <code class="docutils literal notranslate"><span class="pre">artifacts/otf_gg_gg</span></code> of the warm-up above):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
+
+<span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
+         <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">400</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="o">-</span><span class="mi">300</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">400</span><span class="p">]]</span>
+<span class="n">runtime</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">selection</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;color_flows&quot;</span><span class="p">:</span> <span class="p">[</span><span class="n">runtime</span><span class="o">.</span><span class="n">physics</span><span class="o">.</span><span class="n">color_flow_ids</span><span class="p">[</span><span class="mi">0</span><span class="p">]]}</span>
+<span class="n">runtime</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
+<span class="n">runtime</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
+
+<span class="n">restored</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/otf_gg_gg&quot;</span><span class="p">)</span>
+<span class="n">restored</span><span class="o">.</span><span class="n">load_cache</span><span class="p">(</span><span class="s2">&quot;gg.otf-cache&quot;</span><span class="p">)</span>
+<span class="n">report</span> <span class="o">=</span> <span class="n">restored</span><span class="o">.</span><span class="n">warm_up</span><span class="p">([</span><span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">report</span><span class="o">.</span><span class="n">already_warm</span><span class="p">,</span> <span class="n">report</span><span class="o">.</span><span class="n">warmed_query_count</span><span class="p">)</span>
+<span class="c1"># True 0</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">restored</span><span class="o">.</span><span class="n">evaluate</span><span class="p">([</span><span class="n">point</span><span class="p">,</span> <span class="n">point</span><span class="p">],</span> <span class="o">**</span><span class="n">selection</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">real</span><span class="p">)</span>
+<span class="c1"># 1.4225140273605525</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>Restore the cache before the first evaluation, and evaluate with the same
+selection as when it was saved: the cache holds work done, not defaults
+for later calls.</p></li>
+<li><p>The cache needs the artifact it came from; it is not a standalone export.
+A cache of another artifact or format is refused, and the runtime keeps
+what it held.</p></li>
+<li><p>New momenta and batch sizes are fine; the restoring runtime keeps its own
+model parameters.</p></li>
+<li><p>The path names a file in an existing directory. Saving again replaces it;
+a failed save leaves the previous file intact.</p></li>
+<li><p>A cache holds the last family only, not earlier ones, and never an
+unfinished build.</p></li>
+</ul>
+<p>The C, C++, Fortran and Rust interfaces have the same warm-up, save and
+restore (<a class="reference internal" href="native-apis.html#on-the-fly-warm-up-and-caches"><span class="std std-ref">On-the-fly warm-up and caches</span></a>).</p>
+</section>
+</section>
+<section id="specialize-generation-to-a-selection">
+<h2>Specialize generation to a selection<a class="headerlink" href="#specialize-generation-to-a-selection" title="Link to this heading">¶</a></h2>
+<p>A complete artifact answers every selection at evaluation. If a production
+run uses one known color flow or helicity only, generation can leave out
+the rest; the artifact is then smaller and faster, and cannot answer another
+selection. Two <code class="docutils literal notranslate"><span class="pre">[process]</span></code> fields do this, in the recurrence, compiled and
+eager modes:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[process]</span>
+<span class="n">entries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">expression</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">&quot;u u~ &gt; g g g&quot;</span><span class="w"> </span><span class="p">}]</span>
+<span class="n">selected_color_sector_ids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="w">           </span><span class="c1"># keep one color sector</span>
+<span class="c1"># selected_source_helicities = { &quot;1&quot; = -1, &quot;2&quot; = 1, &quot;3&quot; = -1, &quot;4&quot; = 1, &quot;5&quot; = -1 }</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code> are zero-based sectors of the generation’s
+leading-color plan, ordered by <code class="docutils literal notranslate"><span class="pre">reference_color_order</span></code>; they are not the
+one-based flow numbers of <code class="docutils literal notranslate"><span class="pre">--color-flow</span></code>. <code class="docutils literal notranslate"><span class="pre">selected_source_helicities</span></code> maps
+leg labels, counted from 1 (<code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;2&quot;</span></code>, …), to helicities. <code class="docutils literal notranslate"><span class="pre">inspect</span></code> then reports the coverage as <code class="docutils literal notranslate"><span class="pre">selected</span></code>
+and the runtime selectors as <code class="docutils literal notranslate"><span class="pre">generation-specialized</span></code>. Take the shipped
+cards <code class="docutils literal notranslate"><span class="pre">benchmark_z6g_generation_specialized_*.toml</span></code> as worked examples
+rather than guessing sector numbers.</p>
+<p>On-the-fly artifacts refuse these fields. The <code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code> layout refuses
+them in the compiled and eager modes, and refuses <code class="docutils literal notranslate"><span class="pre">process.max_color_sectors</span></code>
+in every mode. Keep generation complete until a measured workload justifies
+a specialized artifact.</p>
+</section>
+<section id="generation-validation">
+<h2>Generation validation<a class="headerlink" href="#generation-validation" title="Link to this heading">¶</a></h2>
+<p>Generation checks what it built before it writes the artifact. Structural
+checks of the artifact (schema, references, sizes, digests) always run.
+The numerical checks are set in <code class="docutils literal notranslate"><span class="pre">[generation.validation]</span></code>:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">enabled</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">true</span></code></p></td>
+<td><p>compare the generated evaluators with the symbolic construction</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">samples</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">2</span></code></p></td>
+<td><p>number of sample points</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">seed</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">12345</span></code></p></td>
+<td><p>seed of the sample points</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">relative_tolerance</span></code>, <code class="docutils literal notranslate"><span class="pre">absolute_tolerance</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1e-12</span></code>, <code class="docutils literal notranslate"><span class="pre">1e-300</span></code></p></td>
+<td><p>agreement required</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">post_build_validation</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
+<td><p>reopen the written artifact and evaluate it again</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_resolved_components</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">1000000</span></code></p></td>
+<td><p>in the post-build validation of the compiled mode, the most components checked one by one; above it one slice is checked; <code class="docutils literal notranslate"><span class="pre">null</span></code>: all</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Post-build validation (<code class="docutils literal notranslate"><span class="pre">--post-build-validation</span></code>) is off because it can cost
+more than the generation of a large process. For a one-loop request it also
+keeps every generated subprocess in memory until the end, so a multiprocess
+generation needs more memory with it. Turn it on when you want an immediate
+check of the written artifact. The generation-time probes of loop-induced
+processes (<code class="docutils literal notranslate"><span class="pre">--loop-induced-probes</span></code>) are described on
+<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>.</p>
+</section>
+<section id="numerical-current-reuse">
+<h2>Numerical current reuse<a class="headerlink" href="#numerical-current-reuse" title="Link to this heading">¶</a></h2>
+<p>Generation can search for currents that are equal, opposite or zero and
+compute them once. The search uses high-precision probes, which cost
+generation time, so it is off by default. Turn it on with
+<code class="docutils literal notranslate"><span class="pre">--numerical-current-reuse</span></code>, or in the run card:</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[generation.relation_discovery]</span>
+<span class="n">mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;certified-reuse&quot;</span><span class="w">        </span><span class="c1"># off (default), diagnostic, certified-reuse</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">certified-reuse</span></code> applies a relation only after an independent check
+confirms it, and warns once when it applies a relation that has numerical
+evidence but no structural proof. <code class="docutils literal notranslate"><span class="pre">diagnostic</span></code> records the relations without
+using them. The values do not change, and the search may find nothing. It
+runs in the recurrence, compiled and eager modes; OTF and correlated
+artifacts do not use it. The probe settings are listed in the
+<a class="reference internal" href="configuration.html"><span class="std std-doc">Run card</span></a>.</p>
+</section>
+<section id="decision-guide">
+<h2>Decision guide<a class="headerlink" href="#decision-guide" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Goal</p></th>
+<th class="head"><p>Choice</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>A first artifact with a built-in model</p></td>
+<td><p>the defaults: <code class="docutils literal notranslate"><span class="pre">auto</span></code> and JIT</p></td>
+</tr>
+<tr class="row-odd"><td><p>A JSON or UFO model without a prepared model</p></td>
+<td><p>compiled, or prepare the model first</p></td>
+</tr>
+<tr class="row-even"><td><p>Strict or graded color</p></td>
+<td><p>compiled (chosen by <code class="docutils literal notranslate"><span class="pre">auto</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Spin and color correlations</p></td>
+<td><p>declare them; generation picks compiled</p></td>
+</tr>
+<tr class="row-even"><td><p>A compact high-multiplicity LC artifact, one selection evaluated many times</p></td>
+<td><p>on-the-fly with an explicit warm-up</p></td>
+</tr>
+<tr class="row-odd"><td><p>An artifact to move to other machines</p></td>
+<td><p>JIT at level 1 or 2 (compiled), or recurrence or on-the-fly on a prepared model with JIT kernels</p></td>
+</tr>
+<tr class="row-even"><td><p>Experiments on one machine</p></td>
+<td><p>compiled with JIT level 3, C++ (also with <code class="docutils literal notranslate"><span class="pre">native_arch</span></code>) or assembly, timed against the default</p></td>
+</tr>
+<tr class="row-odd"><td><p>A quick check of the written artifact</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">--post-build-validation</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The example workspace (<code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">examples</span> <span class="pre">copy</span> <span class="pre">DIR</span></code>) holds matched cards
+for the same LC workload, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">Z</span></code> with six gluons, in three modes:
+<code class="docutils literal notranslate"><span class="pre">qq_z6g_recurrence_jit_o2.toml</span></code>, <code class="docutils literal notranslate"><span class="pre">qq_z6g_compiled_jit_o3.toml</span></code> and
+<code class="docutils literal notranslate"><span class="pre">qq_z6g_eager_jit_o2.toml</span></code>. Generate and <code class="docutils literal notranslate"><span class="pre">profile</span></code> each to compare; at six
+gluons each generation takes a while.</p>
+</section>
+<section id="limits">
+<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>On-the-fly evaluates in binary64 only, keeps one family per runtime, and
+refuses a selection at generation.</p></li>
+<li><p>Recurrence, on-the-fly and eager need a prepared model and never fall back
+to the compiled mode.</p></li>
+<li><p>The eager mode refuses the requests listed under <a class="reference internal" href="#eager">Eager</a>.</p></li>
+<li><p>Target-native artifacts (JIT levels 0 and 3, C++, assembly) load only on a
+compatible machine.</p></li>
+</ul>
+</section>
+<section id="see-also">
+<h2>See also<a class="headerlink" href="#see-also" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="color.html"><span class="std std-doc">Color</span></a>: the color accuracies, the FFT contraction and the LC flow layouts.</p></li>
+<li><p><a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a>: selections at evaluation.</p></li>
+<li><p><a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>: time an artifact.</p></li>
+<li><p><a class="reference internal" href="artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a>: what an artifact holds and where it runs.</p></li>
+<li><p><a class="reference internal" href="configuration.html#execution-mode-and-evaluator-backend"><span class="std std-ref">Run card</span></a>: every <code class="docutils literal notranslate"><span class="pre">[evaluator]</span></code> and <code class="docutils literal notranslate"><span class="pre">[generation]</span></code> field.</p></li>
+</ul>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="runtime-and-selectors.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">Evaluating matrix elements</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="color.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Color</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2025-2026, The MadGraph7 Development Team
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Execution modes and backends</a><ul>
+<li><a class="reference internal" href="#choose-an-execution-mode">Choose an execution mode</a><ul>
+<li><a class="reference internal" href="#recurrence">Recurrence</a></li>
+<li><a class="reference internal" href="#compiled">Compiled</a></li>
+<li><a class="reference internal" href="#eager">Eager</a></li>
+<li><a class="reference internal" href="#on-the-fly">On-the-fly</a></li>
+<li><a class="reference internal" href="#correlated-generation">Correlated generation</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#prepared-models">Prepared models</a></li>
+<li><a class="reference internal" href="#choose-an-evaluator-backend">Choose an evaluator backend</a><ul>
+<li><a class="reference internal" href="#jit">JIT</a></li>
+<li><a class="reference internal" href="#c">C++</a></li>
+<li><a class="reference internal" href="#assembly">Assembly</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#on-the-fly-warm-up-and-caches">On-the-fly warm-up and caches</a><ul>
+<li><a class="reference internal" href="#explicit-otf-warm-up">Explicit OTF warm-up</a></li>
+<li><a class="reference internal" href="#cold-warm-replaced-and-cleared">Cold, warm, replaced, and cleared</a></li>
+<li><a class="reference internal" href="#saving-an-otf-warm-cache">Saving an OTF warm cache</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#specialize-generation-to-a-selection">Specialize generation to a selection</a></li>
+<li><a class="reference internal" href="#generation-validation">Generation validation</a></li>
+<li><a class="reference internal" href="#numerical-current-reuse">Numerical current reuse</a></li>
+<li><a class="reference internal" href="#decision-guide">Decision guide</a></li>
+<li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#see-also">See also</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
+    <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
+    <script>window.MathJax = {"options": {"processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    </body>
+</html>

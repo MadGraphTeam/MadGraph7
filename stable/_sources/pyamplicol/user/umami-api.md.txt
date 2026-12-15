@@ -1,109 +1,103 @@
 ---
-title: "UMAMI and MadSpace"
-nav_order: 3
-parent: "Python API"
+title: UMAMI and MadSpace
+parent: Interfaces
+nav_order: 4
+description: "Build a pyAmpliCol artifact into a UMAMI matrix-element library for MadSpace or your own program, and read its inputs, normalization and grouping."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # UMAMI and MadSpace
 
-The generated `API/umami` SDK exports a matrix-element shared library implementing
-the [Unified MAtrix eleMent Interface (UMAMI)](http://docs.madgraph.org/latest/madspace/umami-api.html).
-It lets a C/C++ executable or MadSpace evaluate a pyAmpliCol artifact through the
-same Rusticol runtime used by the other [native APIs](native-apis.md).
-The library needs no Python interpreter at evaluation time.
+Every tree-level artifact (the generated process directory) contains the
+sources of a shared library that implements the
+[Unified MAtrix eleMent Interface (UMAMI)](https://docs.madgraph.org/latest/madspace/umami-api.html).
+MadSpace loads it to integrate the process, and any C or C++ program can link
+it. The library evaluates through the same native runtime as the
+[C, C++, Fortran and Rust](native-apis.md) interfaces and needs neither Python
+nor the pyAmpliCol installation at run time.
 
-The UMAMI exporter ships with the package. `pip install` (or `just
-dev-install` in a checkout) updates the installed package, not `git pull`;
-check which interpreter and exporter are imported with:
+## The calls at a glance
 
-```console
-python -c "import sys; import pyamplicol.artifacts.umami as umami; print(sys.executable); print(umami.__file__)"
-```
+| Step | Call |
+|---|---|
+| open the library's process | `umami_initialize` |
+| what it reads, needs and returns | `umami_supported_inputs`, `umami_required_inputs`, `umami_supported_outputs`, `umami_get_meta` |
+| change a model parameter | `umami_set_parameter`, `umami_get_parameter` |
+| evaluate a batch of events | `umami_matrix_element` |
+| close | `umami_free` |
+| one-loop artifacts | `pyamplicol_umami_virtual_v1_evaluate` ([Versioned virtual extension](#versioned-virtual-extension)) |
+
+Every call returns a `UmamiStatus`: check it, and stop on any value but
+`UMAMI_SUCCESS`.
 
 ## Generate and build
 
-Ordinary generation includes the API bundle by default:
+Generation writes the UMAMI sources into `API/umami` by default; `make` builds
+the library and a small driver, and `make run` evaluates the stored
+validation point:
 
-```console
+```sh
 pyamplicol generate 'g g > g g g' ./artifacts/gg_ggg \
   --model built-in-sm --color-accuracy full
 make -C artifacts/gg_ggg/API/umami
 make -C artifacts/gg_ggg/API/umami run
 ```
 
-The generated directory contains `umami.h`, the adapter and provider tables, a
-Makefile, `umami_driver.c`, `metadata.json`, and usage/licensing information.
-The Makefile obtains headers and native link arguments from the active
-pyAmpliCol environment:
-
-```console
-rusticol-config --cflags
-rusticol-config --libs
+```text
+{"provider":"p0","channel":0,"flavour":0,"matrix_element":0.1449634342885866,
+ "helicity_label":24}
 ```
 
-If necessary, select the installation and build directory explicitly:
+The driver prints the provider that served the event
+([Providers](#providers-and-generated-metadata)), the channel and flavor
+indices it evaluated, the matrix element and the sampled helicity.
 
-```console
+The build takes its headers and link arguments from `rusticol-config` of the
+active pyAmpliCol environment, so activate it first
+([What the wheel provides](native-apis.md#what-the-wheel-provides)). The
+results go to `artifacts/.pyamplicol-api-build/gg_ggg/umami/`, outside the
+artifact. To choose the installation and the build directory:
+
+```sh
 make -C /absolute/artifact/API/umami \
   RUSTICOL_CONFIG=/absolute/venv/bin/rusticol-config \
   BUILD_DIR=/absolute/build/umami
-/absolute/build/umami/umami_driver /absolute/artifact
-```
-
-The default build directory is the sibling
-`.pyamplicol-api-build/<artifact-name>/umami`, outside the immutable artifact.
-A single provider produces **`libumami.so`** and **`umami_driver`** on both Linux
-and macOS; the `.so` suffix is retained on macOS. Rusticol is statically included
-in the provider and its symbols are hidden. The standalone driver links only
-the UMAMI library, not another copy of Rusticol. GMP, MPFR and MPC are
-statically included as well (they are part of the Rusticol archive; see
-[GMP, MPFR and MPC in the wheels](installation.md#gmp-mpfr-and-mpc-in-the-wheels)),
-so the provider needs no file of the pyAmpliCol installation at run time and
-can be moved with its driver to another machine.
-The Rusticol archive itself ships xz-compressed in the wheels: the Makefile's
-first `rusticol-config --library` unpacks it once into the per-user cache
-(`$PYAMPLICOL_CACHE_DIR/sdk/`, otherwise `~/.cache/pyamplicol/sdk/` on Linux
-and `~/Library/Caches/pyamplicol/sdk/` on macOS), and the provider links that
-copy ([The SDK archive cache](native-apis.md#the-sdk-archive-cache)). It reads a saved validation
-point and prints the matrix element as JSON. Optional arguments select a
-zero-based channel and flavour:
-
-```console
 /absolute/build/umami/umami_driver /absolute/artifact 0 0
 ```
 
-### Link your executable
+The two optional arguments of the driver are the zero-based channel and
+flavor indices. The build produces `libumami.so` and `umami_driver`, on Linux
+and on macOS alike (the suffix stays `.so`). The native runtime is linked into
+the library with its symbols hidden, and so are GMP, MPFR and MPC; the driver
+links only the library. The library and its driver can therefore move to
+another machine, together with the artifact.
 
-Include the generated `umami.h` and link your executable to the generated
-library. The generated Makefile and driver are complete examples. For a
-single-provider library and paths without shell quoting requirements:
+## Link your executable
+
+Include the generated `umami.h` and link the library; `umami_driver.c` beside
+it is a complete example. With paths that need no shell quoting:
 
 ```sh
-# Linux: place the executable beside libumami.so.
+# Linux: the executable beside libumami.so
 cc -I/absolute/artifact/API/umami my_driver.c \
   -L/absolute/build/umami -lumami -Wl,-rpath,'$ORIGIN' \
   -o /absolute/build/umami/my_driver
 
-# macOS: the filename remains libumami.so.
+# macOS: the file name stays libumami.so
 cc -I/absolute/artifact/API/umami my_driver.c \
   /absolute/build/umami/libumami.so -Wl,-rpath,@loader_path \
   -o /absolute/build/umami/my_driver
 ```
 
-Keep the executable and provider together when relocating them, and retain the
-whole generated artifact and any native evaluator dependencies; a provider
-built from a distribution wheel also needs its three runtime libraries next
-to it or on its library path once moved away from that environment. `rusticol-config`
-is needed to **build the provider**, not to add a second Rusticol library to its
-consumer. Distribute the generated `UMAMI_LICENSE` notice with the provider;
-the upstream public header retains its license, independently of the adapter's
-0BSD license.
+Keep the executable and the library together, and keep the whole artifact. Your
+executable needs no second copy of the native runtime, and `rusticol-config`
+is needed only to build the library. Distribute the generated
+`UMAMI_LICENSE` notice with the library: the UMAMI header keeps its own
+license, independently of the 0BSD license of the adapter.
 
 ## Initialization, inputs and normalization
 
-This adapter intentionally gives `param_card_path` a different meaning from the
-usual UMAMI convention: pass the **absolute artifact-directory path**, not a
-parameter-card file.
+`umami_initialize` takes, in place of UMAMI's parameter-card path, the
+absolute path of the artifact directory:
 
 ```c
 #include "umami.h"
@@ -117,248 +111,230 @@ if (status != UMAMI_SUCCESS) {
 umami_free(handle);
 ```
 
-Each handle starts from the saved model defaults and owns independent mutable
-state. Use a separate handle per thread. The provider checks that the loaded
-artifact matches the one used to generate its tables. Metadata is available before
-initialization because it is compiled into the library.
+Each handle starts from the model's saved defaults and has its own state: use
+one handle per thread. The library refuses an artifact other than the one its
+tables were generated from, or one written by another pyAmpliCol build. Metadata (`umami_get_meta`) is available before
+initialization, since it is compiled into the library.
 
-Momenta have components `(E, px, py, pz)` and UMAMI's column-major layout:
+Momenta are $$(E, p_x, p_y, p_z)$$ in GeV, in UMAMI's column-major layout:
 
 ```text
 momenta[event + stride * (particle + particle_count * component)]
 ```
 
-`count` events are evaluated beginning at `offset`, with
-`offset + count <= stride`. Scalar input and output arrays use the same event
-indices. Values outside the requested output slice are untouched. Inputs must
-be finite and indices valid. Check every returned `UmamiStatus`.
+`umami_matrix_element(handle, count, stride, offset, ...)` evaluates `count`
+events starting at `offset` in arrays of `stride` events, with
+`offset + count <= stride`. Scalar inputs and outputs use the same event
+index, and nothing outside that slice is written.
+Inputs must be finite and indices valid; check every returned `UmamiStatus`.
+The generated driver evaluates one event like this:
+
+```c
+UmamiInputKey input_keys[] = {UMAMI_IN_MOMENTA, UMAMI_IN_CHANNEL_INDEX,
+                              UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_RANDOM_HELICITY};
+void const *inputs[] = {momenta, &channel, &flavour, &random};
+UmamiOutputKey output_keys[] = {UMAMI_OUT_MATRIX_ELEMENT,
+                                UMAMI_OUT_HELICITY_INDEX};
+void *outputs[] = {&value, &helicity};
+/* count 1, stride 1, offset 0; 4 inputs, 2 outputs */
+check(umami_matrix_element(handle, 1, 1, 0, 4, input_keys, inputs, 2, output_keys,
+                           outputs), "evaluate");
+```
+
+The inputs the library accepts:
 
 | Input | Meaning |
-| --- | --- |
-| `UMAMI_IN_MOMENTA` | Required momenta in the physical external order from metadata. |
-| `UMAMI_IN_CHANNEL_INDEX` | Zero-based index into `channels`; defaults to zero. |
-| `UMAMI_IN_FLAVOR_INDEX` | Zero-based index into that channel's `processes`; defaults to zero. |
-| `UMAMI_IN_ALPHA_S` | Optional per-event strong coupling, only when the model supplies an unambiguous declaration. |
-| `UMAMI_IN_RANDOM_HELICITY` | A number in `[0,1)` selecting the returned helicity index with probability proportional to its contribution. |
-| `UMAMI_IN_HELICITY_INDEX` | Evaluates only this exported helicity, an index into the metadata `helicities`. |
+|---|---|
+| `UMAMI_IN_MOMENTA` | required; the particles in the order of the metadata |
+| `UMAMI_IN_CHANNEL_INDEX` | zero-based index into `channels`; default 0 |
+| `UMAMI_IN_FLAVOR_INDEX` | zero-based index into that channel's `processes`; default 0 |
+| `UMAMI_IN_ALPHA_S` | the strong coupling per event, only where the model declares it ([Parameters](#parameters)) |
+| `UMAMI_IN_RANDOM_HELICITY` | a number in $$[0, 1)$$ that picks the returned helicity index with probability proportional to its contribution |
+| `UMAMI_IN_HELICITY_INDEX` | evaluate only this helicity, an index into the metadata `helicities` |
 
-The matrix-element output sums the artifact's **available helicities**, unless
-`UMAMI_IN_HELICITY_INDEX` selects one of them. A
-generation restricted to one helicity is therefore not an unpolarized provider;
-consult `runtime_processes[].coverage` and `helicity_ids` in the metadata.
-The result already includes Rusticol's incoming spin/colour averaging and
-identical-final-state normalization. Do not apply these factors again.
+The matrix element sums the helicities the artifact contains, or gives the
+one `UMAMI_IN_HELICITY_INDEX` selects. An artifact generated for selected
+helicities is therefore not an unpolarized provider: read
+`runtime_processes[].coverage` and `helicity_ids` in the metadata. The value
+already contains the average over initial-state spins and colors and the
+symmetry factor of identical final-state particles; do not apply them again.
 
-LC channels select additive physical colour contributions. NLC/full-colour
-channels return the already contracted colour result, not a separately sampled
-colour flow. In particular, the absence of an LHE colour-flow reference for a
-contracted result is intentional. Metadata integration multiplicities are
-**not** silently included in `UMAMI_OUT_MATRIX_ELEMENT`: the integrator applies
-them once when assembling physical contributions.
+At leading color (LC) each channel is one additive color contribution. At
+next-to-leading color (NLC) and full color the color is contracted: a channel
+returns the full result, and there is no color flow to sample or to write
+into an LHE file. The integration factors of the metadata are not
+included in `UMAMI_OUT_MATRIX_ELEMENT`: the integrator applies them once.
 
-The adapter reports supported and required inputs and supported outputs through
-`umami_supported_inputs`, `umami_required_inputs` and
-`umami_supported_outputs`. Besides matrix elements, it supplies informational
-helicity indices, and colour indices for LC only. Exported helicity indices
-refer to the metadata `helicities` table, with the values in the physical
-external order of the momenta, and the sampled index follows the helicity
-distribution of the contribution. Contracted-colour providers
-do not advertise a colour-flow count or colour-index output. Random colour
-selection,
-diagram-resolved outputs and GPU execution are currently unsupported. Query
-capabilities rather than assuming every UMAMI operation is implemented.
+Besides the matrix element, the library outputs the helicity index (an index
+into the metadata `helicities`, sampled by the contribution of each helicity)
+and, at LC only, the color index. `umami_supported_inputs`,
+`umami_required_inputs` and `umami_supported_outputs` say what is available;
+query them instead of assuming.
 
 ### Parameters
 
-`umami_set_parameter` and `umami_get_parameter` use the model's parameter names.
-Updates use Rusticol's validated setter and refresh dependent parameters;
-immutable or invalid values are rejected. Event-wise αs overrides are temporary
-and restore the persistent handle value after evaluation.
+`umami_set_parameter` and `umami_get_parameter` take the model's parameter
+names. An update goes through the same checks as in the other interfaces and
+recomputes the dependent parameters; a fixed or invalid value is refused. A
+strong coupling given per event (`UMAMI_IN_ALPHA_S`) applies to that call only.
 
-An αs input is advertised only for an explicit model mapping or a standard UFO
-external `SMINPUTS[3]` declaration. It is not guessed from particle names or
-coupling powers. The built-in demonstration model has no such declaration, so
-its integration uses the saved coupling defaults; a suitable UFO model can
-support the optional running-coupling workflow.
+The library accepts `UMAMI_IN_ALPHA_S` only when the model declares the
+strong coupling: an explicit mapping, or the standard UFO external parameter
+of block `SMINPUTS`, entry 3. It is never guessed from particle names or
+coupling powers. The built-in models have no such declaration, so their
+libraries refuse the input with `UMAMI_ERROR_UNSUPPORTED_INPUT` and use the
+saved couplings; a suitable UFO model provides a running coupling. On the
+built-in models, change the fixed coupling with
+`umami_set_parameter("normalization.alpha_s_me_check", ...)`, their name for
+$$\alpha_s$$, which rescales each coupling order and refuses a value outside
+its range ([Models](models.md#limits)).
 
-`UMAMI_META_MASSES` contains the **saved default** external masses and is not
-handle-specific. An integrator using these fixed masses must not change mass
-parameters without also updating its kinematics and checking the grouping
-assumptions. Regenerating the provider at the desired masses is the simplest
-consistent workflow.
+`UMAMI_META_MASSES` holds the saved default masses of the external particles,
+the same for every handle. If you change a mass parameter, change your
+kinematics with it and check the grouping assumptions below; regenerating at
+the masses you want is simpler.
 
 ## Providers and generated metadata
 
-UMAMI metadata is fixed for a library, so one library cannot transparently
-switch between incompatible external sizes or mass patterns. Compatible
-processes share a provider; otherwise the SDK emits `libumami_p0.so`,
-`libumami_p1.so`, and corresponding `umami_driver_p0`, etc. The root
-`metadata.json` is then a provider index pointing to
-`providers/p0/metadata.json`, etc. Select a matching library and metadata entry;
-do not sum alternative providers without checking their process selections.
+The metadata of a library is fixed, so one library cannot serve processes of
+different particle counts or mass patterns. Processes that fit together share
+one provider; otherwise the build produces `libumami_p0.so`,
+`libumami_p1.so`, ... with drivers `umami_driver_p0`, ..., and the
+`metadata.json` beside them becomes an index of `providers/p0/metadata.json`,
+... Pick a library and its metadata; do not add providers without checking
+which processes each covers. To run one:
 
-For example:
-
-```console
+```sh
 make -C /absolute/artifact/API/umami run PROVIDER=p0
 ```
 
-A provider's metadata contains:
+The metadata of a provider holds:
 
-- `provider`: fixed external size, incoming count, masses, colour accuracy and
-  optional αs parameter.
-- `channels[].processes`: the channel/flavour selectors consumed by UMAMI, with
-  physical PDGs and integration weights referenced by `matrix_elements`.
-- `channels[].phasespace_channels`: the colour-ordered phase-space channels
-  of a channel, each a cyclic `phasespace_order` of the legs and the s-channel
-  `resonances` (`pdg`, decay `legs`) it maps out. The first one is the
-  channel's own, which samples it; the others only enter the weights. A
-  selector lists its own and its partners' phase-space channels in
-  `multichannels`, its own first; the partners differ in where its colour
-  singlets attach to the colour lines (after the antiquark ends, in every
-  order and distribution, as in AmpliCol), in the non-cyclic order of three or
-  more lines, and in which compatible (nested or disjoint) set of
-  colour-singlet resonances of the process they follow, with a non-resonant one
-  always included. The candidates are every resonance whose mass and width are
-  not zero in the model: drop those that cannot go on shell with the
-  parameter-card values, without merging the channels that then agree. A
-  contribution is exported once per partner, as a selector of that partner's
-  channel with its final-state legs relabelled so that the channel is the
-  canonical one of its pattern; the physical `members` are listed by the first
-  copy only. Weight each copy by its own density over the densities of all its
-  `multichannels`: the copies then add up to the contribution.
-- `channels[].colored_resonances`: the coloured resonances (`pdg`, decay
-  `legs`, `color`) of its selectors, which the phase-space channels do not
-  follow; reject the parameters if one of them can go on shell.
-- `pdg_ids`, `color_orders`, `color_flows` and `helicities`: shared physical
-  configuration tables. Indices are zero-based and colour-flow references can
-  be absent for contracted colour.
-- `runtime` and `members`: the representative evaluator, certified momentum
-  permutations and covered physical contributions.
-- `grouping` and `runtime_processes`: the assumptions and available coverage
-  needed to interpret those contributions correctly.
+| Field | Content |
+|---|---|
+| `provider` | the particle count, incoming count, masses, color accuracy and strong-coupling parameter, if any |
+| `channels[].processes` | the channel and flavor selectors, with physical PDG codes and the integration factors of their `matrix_elements`; each entry also gives its `runtime` (the representative evaluated) and its `members` (the physical contributions it covers, with their momentum permutations) |
+| `channels[].phasespace_channels` | the colour-ordered phase-space channels of a channel, each a cyclic `phasespace_order` of the legs and the s-channel `resonances` (`pdg`, decay `legs`) it maps out. The first one is the channel's own, which samples it; the others only enter the weights. A selector lists its own and its partners' phase-space channels in `multichannels`, its own first; the partners differ in where its colour singlets attach to the colour lines (after the antiquark ends, in every order and distribution, as in AmpliCol), in the non-cyclic order of three or more lines, and in which compatible (nested or disjoint) set of colour-singlet resonances of the process they follow, with a non-resonant one always included. The candidates are every resonance whose mass and width are not zero in the model: drop those that cannot go on shell with the parameter-card values, without merging the channels that then agree. A contribution is exported once per partner, as a selector of that partner's channel with its final-state legs relabelled so that the channel is the canonical one of its pattern; the physical `members` are listed by the first copy only. Weight each copy by its own density over the densities of all its `multichannels`: the copies then add up to the contribution. |
+| `channels[].colored_resonances` | the coloured resonances (`pdg`, decay `legs`, `color`) of its selectors, which the phase-space channels do not follow; reject the parameters if one of them can go on shell |
+| `pdg_ids`, `color_orders`, `color_flows`, `helicities` | shared tables, indexed from 0; color flows are absent for contracted color |
+| `grouping`, `runtime_processes` | the assumptions of the grouping and the coverage of each runtime process |
 
-Physical incoming PDGs remain oriented for PDF evaluation. Aliases name the
-same computation; they are not automatically extra integrable contributions.
-The copies of a contribution must be weighted as above, since their naive sum
-would count it once per partner.
+Incoming PDG codes keep their orientation for the parton densities. Aliases
+name the same computation and are not extra contributions. The copies of a
+contribution must be weighted as above, since their naive sum would count it
+once per partner.
 
 ## Automatic symmetry grouping
 
-UMAMI always applies proven computation reuse and integration grouping, including
-equivalent contributions with different physical final-state flavours. There is
-no grouping setting. Using the compact integration contributions assumes
-**permutation-invariant, flavour-blind cuts and observables**, as recorded in
-`grouping.assumptions`. The `grouping` object also reports physical and exported
-contribution counts; it has no mode selector.
+The library always merges contributions that are proven equal, also when
+they differ in final-state flavor; there is no setting. Using the merged
+contributions assumes observables and cuts that are invariant under
+permutations of identical final-state particles and blind to final-state
+flavor. `grouping.assumptions` records this, and `grouping` gives the numbers
+of physical and exported contributions.
 
-An exporter still accepting a `grouping` argument, or saved metadata containing
-`grouping.mode`, belongs to the older contract. The example scripts reject such
-metadata, and the orchestrator checks the installed exporter before optional
-integration imports. After updating the Python code, regenerate into a new
-`--output` directory without `--reuse` and build the matching shared library.
-Old JSON and `.so` pairs cannot be repaired by editing metadata counts or
-multiplicities: the provider tables are compiled into the library. The example
-reports actual channel, representative and physical-member counts from its
-metadata.
+Contributions are merged under permutations of identical final-state
+particles, with their oriented color topology and their helicity coverage.
+There is no reflection and no exchange of the incoming beams. With every LC
+color flow, `g g > g g g` exports 4 representatives for its 24 physical color
+contributions, each with integration factor 6. At full color it stays one
+contribution, without an extra factor. This factor is separate from the
+symmetry factor of identical particles, which the matrix element already
+contains.
 
-Integration contributions are quotiented by permutations of identical
-final-state PDGs, using physical **oriented** colour topology and preserving
-the available helicity coverage. There is no additional reflection quotient or
-incoming-beam exchange. With complete LC coverage, `g g > g g g` therefore
-exports four representatives for its 24 physical colour contributions, with
-integration multiplicity six each. The full-colour result is already contracted:
-it remains one contribution, with no extra factorial
-multiplier. This integration multiplicity is distinct from Rusticol's existing
-identical-final-state normalization.
+Equality is derived from the model's expressions and the generated
+computation, never from default parameter values or particle names; unequal
+masses are never merged.
 
-Equivalence is derived from model expressions and generated computation, not
-equal default parameters, particle categories or a hard-coded Standard Model
-process list. Unproved relations remain separate, except for the explicit
-`--flavor-blind` assumption described below. Grouping never assumes equal
-PDFs, exchanges the two beams, or identifies unequal mass parameters.
+A representative times its factor reproduces the integral of its group only
+under the recorded assumptions; it is not the sum of the members at one
+labeled phase-space point. For cuts that depend on labeled legs or on the
+species, expand the `members` of the metadata (each with its momentum
+mapping) and apply the cut to each physical contribution. The grouping
+metadata does not change the build identity of the native evaluator.
 
-A representative's weighted integral reproduces its orbit
-**only under the recorded assumptions**, including cuts invariant under the
-recorded permutations and blind to final-state flavour. Multiplicity times a
-representative is not the pointwise sum at a given labelled momentum point.
-Metadata retains all physical `members` and their momentum mappings for
-pointwise reconstruction.
-Arbitrary labelled-leg or species-sensitive cuts require expanding those members
-and applying each cut to its physical contribution; they cannot be applied to
-the compact weighted representatives. Physical incoming PDGs and their PDF
-weights remain distinct. Grouping metadata does not change the native evaluator
-build identity.
+### Flavor-blind members
 
-### Flavour-blind members
+With `--flavor-blind`, generation keeps one representative per flavor class
+and lists the other processes as members in `process-groups.json`
+([Process grouping](process-grouping.md)). The library exports every member,
+without a `runtime_processes` row of its own: its selectors evaluate the
+representative through the recorded momentum permutation, and its
+`members[].runtime` names the representative. A member with the incoming PDG
+codes of an existing selector becomes one more entry of that selector's
+`matrix_elements`; otherwise it gets a selector of its own.
 
-With `--flavor-blind`, generation keeps one representative per flavour class
-and records the other processes as ungenerated members in
-`process-groups.json`. The provider still exports every member, without a
-`runtime_processes` row of its own: its selectors evaluate the representative's
-runtime through the recorded momentum permutation, and its `members[].runtime`
-names the representative. A member with the incoming PDGs of an existing
-selector evaluated identically becomes one more `matrix_elements` row of that
-selector, like other final-state flavours; otherwise it is a selector of its
-own.
-
-The permutation may exchange the incoming legs, as between `u g > u g` and
-`g u > u g`. This relabels the member's momenta explicitly and is not a beam
-exchange assumption: the selector keeps the member's physical incoming PDGs for
-its PDF weights. Members related by charge conjugation, such as `u~ g > u~ g`,
-use the representative's colour flows reversed, so their LHE colour tags and
-helicity labels are those of the member.
-
-The equality of these matrix elements is the user's `--flavor-blind`
-assumption, not a proof. Every provider exporting such members records it as an
-additional `grouping.assumptions` entry; `process-groups.json` keeps any
-warning issued when a relabelling is not a symmetry of the model. A member
-whose relabelling moves unequal masses, or maps a restricted helicity selection
-onto a different set, is exported by a separate provider that loads the
-representative's runtime. Processes grouped numerically were generated and keep
-their ordinary export. [Process Grouping](process-grouping.md) defines the
-flavour classes, the recorded relations and their warnings.
+- The permutation may exchange the incoming legs, as between `u g > u g` and
+  `g u > u g`. This relabels the member's momenta; the selector keeps the
+  member's incoming PDG codes for the parton densities.
+- A charge-conjugated member, such as `u~ g > u~ g`, uses the
+  representative's color flows reversed, so its LHE color tags and helicity
+  labels are its own.
+- The equality of these matrix elements is your `--flavor-blind` assumption,
+  not a proof: every provider exporting members records it in
+  `grouping.assumptions`, and `process-groups.json` keeps any warning about a
+  relabeling that is not a symmetry of the model.
+- A member whose relabeling moves unequal masses, or maps a helicity
+  selection onto another one, gets a separate provider that loads the
+  representative.
+- Processes that a numerical grouping found equal were generated, and keep
+  their ordinary export.
 
 ## MadSpace
 
-MadSpace loads the generated `API/umami` library through its UMAMI
-matrix-element loader with the `metadata.json` written beside it (see
-[Generate and build](#generate-and-build) and
-[Providers and generated metadata](#providers-and-generated-metadata)). The
-library needs no Python interpreter; the generated `umami_driver.c` is a
-minimal C caller of the same entry points. MadSpace, MadNIS and PDF sets are
-not pyAmpliCol dependencies; install them separately. MadSpace's massless
-two-beam scattering flux rejects massive incoming legs; the UMAMI provider
-itself has no such restriction. The other native interfaces are described in
-[Native APIs](native-apis.md).
+MadSpace loads the library through its UMAMI matrix-element loader, with the
+`metadata.json` written beside it. MadSpace, MadNIS and parton-density sets
+are not dependencies of pyAmpliCol: install them separately. MadSpace's flux
+for two massless beams refuses massive incoming particles; the library itself
+does not.
 
-## Versioned virtual extension (source delivery)
+## Versioned virtual extension
 
-The loop development source also provides an explicitly versioned
-[pyAmpliCol UMAMI virtual extension](../../rust/loop-reduction/sdk/umami/README.md).
-It reuses UMAMI's column-major batch layout and offset/count/stride conventions
-while returning all Born/virtual squared orders, all three Laurent coefficients
-and mandatory point statuses. It makes one bulk call to the shared virtual SDK
-and serves a plan v4 (v2 engine) process's helicity-resolved and colour- and
-spin-correlated outputs from its stored observable columns, in the handle's
-pole selection and arithmetic (`rusticol_virtual_set_arithmetic`: binary64,
-double-double or arbitrary precision; the exact decimals of the extended
-carriers come with the optional diagnostic result), bitwise equal to the Python
-API in binary64; it has no verification policy (the stability rescue is the
-Python API's alone). Refused reduction lanes are rescued as the handle's
-lane-rescue setting says (`rusticol_virtual_set_lane_rescue`, on by
-default). For a loop-induced process it also takes the tree
-provider's `UMAMI_IN_HELICITY_INDEX` (per event the zero-based helicity row:
-that row's |A(h)|²/avg, only that row evaluated) and, for resolved output, the
-key `PYAMPLICOL_UMAMI_V1_IN_COLOR_RESOLUTION` (`"amplitude-basis"`: per
-helicity row the amplitude-basis anchors, an explicitly basis-dependent split
-summing to the row's value); a loop-induced process has no colour flows (full
-colour only), and random helicity or colour selection is not offered.
+One-loop artifacts are served by a pyAmpliCol extension of UMAMI, shipped in
+the SDK (`include/pyamplicol_umami_virtual_v1.h` and
+`umami/pyamplicol_umami_virtual_v1.c`; generated `API/umami` folders do not
+include it). It keeps UMAMI's batch layout (count, stride, offset) and
+returns, per event, every Born and virtual squared coupling order, the three
+Laurent coefficients (the finite part, the single pole and the double pole)
+and a status that you must read, as well as the helicity-resolved and the
+color- and spin-correlated outputs the artifact stores. One call evaluates a
+batch.
 
-This is a pyAmpliCol extension, not standard UMAMI virtual interoperability.
-It adds separate versioned symbols and keys; the tree ABI described above is
-unchanged. Signed virtual values are never sampled as probabilities, and the
-extension does not replace `UMAMI_OUT_MATRIX_ELEMENT` with a finite-only value.
-The current delivery is source-level; ordinary generated `API/umami` bundles do
-not yet include it. Mapped-process channels remain unsupported in this
-extension.
+- A handle serves one process of the artifact, named as in
+  [C, C++, Fortran and Rust](native-apis.md#evaluate-from-your-program);
+  the standard channel and flavor inputs are not supported.
+- Values follow the handle's pole selection and arithmetic (binary64,
+  double-double or arbitrary precision), equal to the Python interface's in
+  binary64. Refused reduction lanes are rescued while the lane rescue is on
+  (the default). There is no rescue policy; it exists in Python only.
+- `UMAMI_IN_HELICITY_INDEX` selects one helicity row per event. For a
+  loop-induced process, `PYAMPLICOL_UMAMI_V1_IN_COLOR_RESOLUTION` with
+  `"amplitude-basis"` returns per helicity row the amplitude-basis components,
+  a basis-dependent split that sums to the row's value.
+- Helicities and colors are never sampled, since virtual values are signed,
+  and `UMAMI_OUT_MATRIX_ELEMENT` is not replaced by the finite part.
+
+A program opens the process with `rusticol_virtual_open` of the one-loop SDK
+([C, C++, Fortran and Rust](native-apis.md#one-loop-matrix-elements)), then
+calls `pyamplicol_umami_virtual_v1_evaluate(handle, count, stride, offset,
+...)` with its input and output keys, and reads the status output of every
+event before its values; `pyamplicol_umami_virtual_v1_last_error_message`
+explains a failed call. Its functions, keys and array layouts are described
+in the
+[UMAMI virtual extension reference](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/loop-reduction/sdk/umami/README.md).
+
+## Limits
+
+- No random color selection, diagram-resolved outputs or GPU execution; the
+  strong coupling per event needs a model that declares it.
+- Merged contributions hold only for permutation-invariant, flavor-blind cuts
+  and observables; otherwise expand the members.
+
+## See also
+
+- [C, C++, Fortran and Rust](native-apis.md): the SDK and the other native
+  interfaces.
+- [Process grouping](process-grouping.md): flavor classes and their warnings.
+- [Process artifacts and portability](artifacts-and-portability.md): moving
+  artifacts between machines.
+- The [UMAMI specification](https://docs.madgraph.org/latest/madspace/umami-api.html).

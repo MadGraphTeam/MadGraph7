@@ -4,7 +4,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Packaged Model Assets" href="model-assets/README.html"><link rel="prev" title="Physics Extraction Contract" href="PHYSICS_EXTRACTION_CONTRACT.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/pyamplicol/development/MODEL_ASSET_PROVENANCE.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/development/MODEL_ASSET_PROVENANCE.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
@@ -175,7 +175,7 @@
           <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
         </button>
       </div>
-      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
         <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
       </label>
     </div>
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.4.0";
+  var current = "v0.9.9";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,21 +278,34 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a><input aria-label="Toggle navigation of Standalone matrix elements" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../standalone_python.html">Standalone matrix elements from Python</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">NLO and MadLoop</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../real_channels.html">Real-emission integration channels at fixed-order NLO</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../loop_pole_selection.html">Selecting UV and IR poles in MadLoop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../madloop_return_codes.html">MadLoop return-code format 2</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../ninjars_benchmarks.html">MadLoop NinjaRS benchmark report</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../tirust.html">TIRust in MadLoop</a><input aria-label="Toggle navigation of TIRust in MadLoop" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../tirust_benchmarks.html">MadLoop TIRust benchmark report</a></li>
+</ul>
+</li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">MadSpace</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../madspace/installation.html">Installation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/examples.html">Examples</a><input aria-label="Toggle navigation of Examples" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/examples.html">Examples</a><input aria-label="Toggle navigation of Examples" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/simple-mappings.html">Constructing and calling a phase-space mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/cuts.html">Defining fiducial cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/examples/diagram-mapping.html">Building a mapping for a Feynman diagram</a></li>
@@ -306,7 +319,7 @@
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../../madspace/umami-api.html">UMAMI API</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
@@ -461,7 +474,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/stream.html">stream</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
@@ -640,59 +653,79 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Start here</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#install-and-try-it">Install and try it</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#one-artifact-several-interfaces">One artifact, several interfaces</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html#explore-the-documentation">Explore the documentation</a></li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/installation.html">Installation</a><input aria-label="Toggle navigation of Installation" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick Start</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples Gallery</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-quick-start.html">Quick start: one loop</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/examples-gallery.html">Examples</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/gentle-walkthrough.html">Get started: a gentle walkthrough</a><input aria-label="Toggle navigation of Get started: a gentle walkthrough" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/lc-workloads-and-execution-modes.html">LC workloads and execution modes</a></li>
-</ul>
-</li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/configuration.html">Configuration</a><input aria-label="Toggle navigation of Configuration" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/models-and-processes.html">Models and Processes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO Model Coverage</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/process-selection-and-permutations.html">Process Selection and Permutations</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/guides.html">Guides</a><input aria-label="Toggle navigation of Guides" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/models.html">Models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/processes.html">Processes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/process-grouping.html">Process grouping</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Generation Modes and Evaluators</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command-Line Interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/color.html">Color</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/generation-modes-and-evaluators.html">Execution modes and backends</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Evaluating matrix elements</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/correlations.html">Spin and color correlations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Process artifacts and portability</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/runtime-and-selectors.html">Runtime and Selectors</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">Native APIs</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/artifacts-and-portability.html">Artifacts and Portability</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/one-loop.html">One-loop matrix elements</a><input aria-label="Toggle navigation of One-loop matrix elements" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/interfaces.html">Interfaces</a><input aria-label="Toggle navigation of Interfaces" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/command-line-interface.html">Command line</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/python-api.html">Python</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/native-apis.html">C, C++, Fortran and Rust</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/umami-api.html">UMAMI and MadSpace</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/profiling-and-benchmarking.html">Profiling and Benchmarking</a><input aria-label="Toggle navigation of Profiling and Benchmarking" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../user/release-and-support.html">Release and Support</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../reference/index.html">Reference</a><input aria-label="Toggle navigation of Reference" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/configuration.html">Run card</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/command-line.html">Command-line options</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/correlation-conventions.html">Correlation and color conventions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/ufo-model-coverage.html">UFO model coverage</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/refusals-and-errors.html">Refusals and errors</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Recurrence export format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/glossary.html">Glossary</a></li>
 </ul>
 </li>
-<li class="toctree-l1 has-children"><a class="reference internal" href="../user/architecture-overview.html">Architecture Overview</a><input aria-label="Toggle navigation of Architecture Overview" class="toctree-checkbox" id="toctree-checkbox-9" name="toctree-checkbox-9" role="switch" type="checkbox"/><label for="toctree-checkbox-9"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
-<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and Licensing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../user/troubleshooting.html">Troubleshooting</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../user/about.html">About</a><input aria-label="Toggle navigation of About" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../user/architecture-overview.html">How pyAmpliCol works</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/symbolica-and-licensing.html">Symbolica and licensing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/release-notes.html">Release notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../user/support.html">Support</a></li>
 </ul>
 </li>
-<li class="toctree-l1 current has-children"><a class="reference internal" href="README.html">Development Documentation</a><input aria-label="Toggle navigation of Development Documentation" checked="" class="toctree-checkbox" id="toctree-checkbox-10" name="toctree-checkbox-10" role="switch" type="checkbox"/><label for="toctree-checkbox-10"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l1 current has-children"><a class="reference internal" href="README.html">Development</a><input aria-label="Toggle navigation of Development" checked="" class="toctree-checkbox" id="toctree-checkbox-12" name="toctree-checkbox-12" role="switch" type="checkbox"/><label for="toctree-checkbox-12"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="API_CONTRACT.html">Public API Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="CONFIG_CONTRACT.html">Configuration Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
 <li class="toctree-l2"><a class="reference internal" href="PACKAGING_CONTRACT.html">Packaging And Release Contract</a></li>
 <li class="toctree-l2"><a class="reference internal" href="PHYSICS_EXTRACTION_CONTRACT.html">Physics Extraction Contract</a></li>
 <li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Model Asset Provenance</a></li>
-<li class="toctree-l2 has-children"><a class="reference internal" href="model-assets/README.html">Packaged Model Assets</a><input aria-label="Toggle navigation of Packaged Model Assets" class="toctree-checkbox" id="toctree-checkbox-11" name="toctree-checkbox-11" role="switch" type="checkbox"/><label for="toctree-checkbox-11"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="model-assets/README.html">Packaged Model Assets</a><input aria-label="Toggle navigation of Packaged Model Assets" class="toctree-checkbox" id="toctree-checkbox-13" name="toctree-checkbox-13" role="switch" type="checkbox"/><label for="toctree-checkbox-13"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l3"><a class="reference internal" href="model-assets/TRANSFORMATIONS.html">Model Asset Transformations</a></li>
 </ul>
 </li>
-<li class="toctree-l2"><a class="reference internal" href="ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture and Implementation Record</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l2"><a class="reference internal" href="loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
 </ul>
 </li>
 </ul>
@@ -728,7 +761,7 @@
               <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
             </button>
           </div>
-          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
             <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
           </label>
         </div>
@@ -750,10 +783,10 @@ used.</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Built-in SM</p></td>
-<td><p>Original pyAmpliCol model implementation</p></td>
+<tr class="row-even"><td><p>Built-in SM, with or without HEFT</p></td>
+<td><p>Original pyAmpliCol model implementation (<code class="docutils literal notranslate"><span class="pre">pyamplicol.models.builtin</span></code>, <code class="docutils literal notranslate"><span class="pre">pyamplicol._internal.sm_heft</span></code>)</p></td>
 <td><p>0BSD</p></td>
-<td><p>Eligible; code-backed implementation is ported separately</p></td>
+<td><p>Code-backed, no asset file</p></td>
 </tr>
 <tr class="row-odd"><td><p>SM UFO 1.3</p></td>
 <td><p>FeynRules UFO by N. Christensen and C. Duhr, distributed through GammaLoop</p></td>
@@ -770,6 +803,16 @@ used.</p>
 <td><p>0BSD for original model material; preserve generated UFO helper attribution</p></td>
 <td><p>Extracted with deterministic static defaults</p></td>
 </tr>
+<tr class="row-even"><td><p>loop_sm</p></td>
+<td><p>MadGraph5_aMC&#64;NLO 3.7.0</p></td>
+<td><p>MadGraph5_aMC&#64;NLO license</p></td>
+<td><p>Every UFO module and restriction card byte for byte, but the seven <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm</span></code> couplings of <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> corrected by a factor 1/4 and the QCD counterterms of the c~ d G+ and t~ d G+ vertices added (<code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code>, <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>loop_qcd_qed_sm, loop_qcd_qed_sm_Gmu</p></td>
+<td><p>UFOmodeldb commit <code class="docutils literal notranslate"><span class="pre">6ca4b120</span></code> (QCD+QED loop models by H.-S. Shao)</p></td>
+<td><p>MadGraph5_aMC&#64;NLO license</p></td>
+<td><p>With the model patch of UFOmodeldb issue 1; the Gmu modules converted to Python 3; <code class="docutils literal notranslate"><span class="pre">CKM21</span></code> for <code class="docutils literal notranslate"><span class="pre">CKM11</span></code> in the parameters <code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code> of <code class="docutils literal notranslate"><span class="pre">parameters.py</span></code>; the quark-Goldstone counterterm fixes of <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>; Yukawa masses equal to the pole masses on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> cards and loop_qcd_qed_sm’s <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> card</p></td>
+</tr>
 <tr class="row-even"><td><p>Serialized JSON</p></td>
 <td><p>Deterministic <code class="docutils literal notranslate"><span class="pre">ufo-model-loader</span></code> serialization of the corresponding UFO</p></td>
 <td><p>Same terms and provenance as source UFO; loader is MIT</p></td>
@@ -778,13 +821,15 @@ used.</p>
 </tbody>
 </table>
 </div>
-<p>The SM UFO contains <code class="docutils literal notranslate"><span class="pre">build_restrict.py</span></code> from MadGraph5_aMC&#64;NLO. Its license is
-included as <code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>; model, GammaLoop, and loader
+<p>The SM UFO contains <code class="docutils literal notranslate"><span class="pre">build_restrict.py</span></code> from MadGraph5_aMC&#64;NLO, and the loop
+models are distributed with it. Its license is included as
+<code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>; model, GammaLoop, and loader
 provenance are recorded separately so generated JSON does not obscure the
 terms of its source UFO.</p>
-<p>The completed extraction:</p>
+<p><a id="before-extraction"></a>
+The extraction of the SM, scalar, and scalar-gravity models:</p>
 <ol class="arabic simple">
-<li><p>Inventories 66 payload files plus <code class="docutils literal notranslate"><span class="pre">PROVENANCE.toml</span></code> from the pinned source.</p></li>
+<li><p>Inventories 66 payload files from the pinned source.</p></li>
 <li><p>Excludes caches, interpreter output, symlinks, and host paths.</p></li>
 <li><p>Freezes scalar model environment switches to their historical defaults.</p></li>
 <li><p>Regenerates JSON with <code class="docutils literal notranslate"><span class="pre">ufo-model-loader</span></code> 0.1.8 and records both source and
@@ -793,8 +838,243 @@ package hashes.</p></li>
 <code class="docutils literal notranslate"><span class="pre">model-assets/TRANSFORMATIONS.md</span></code> and verifies all package payloads through
 <code class="docutils literal notranslate"><span class="pre">MANIFEST.sha256</span></code>.</p></li>
 </ol>
+<p>The loop models are copied from their upstream distributions; their
+transformations are in the same table and in <code class="docutils literal notranslate"><span class="pre">PROVENANCE.toml</span></code>.</p>
 <p>Numerical UFO/JSON/compiled-model parity remains an integration gate owned by
 the model compiler rather than an asset-copying claim.</p>
+<section id="prepared-models">
+<h2>Prepared Models<a class="headerlink" href="#prepared-models" title="Link to this heading">¶</a></h2>
+<p>The shipped prepared models (<code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>) are build
+products of these sources, not model assets. What binds a pack (the runtime
+physics version, the model-compiler digest and the files it covers, the
+dependency ABIs) and how the packs are regenerated is in
+<a class="reference internal" href="PACKAGING_CONTRACT.html#shipped-prepared-models"><span class="std std-ref">Shipped Prepared Models</span></a> of the
+packaging contract.</p>
+</section>
+<section id="shipped-one-loop-models">
+<h2>Shipped one-loop models<a class="headerlink" href="#shipped-one-loop-models" title="Link to this heading">¶</a></h2>
+<p>The user pages <a class="reference internal" href="../user/loop-sm-and-madloop.html"><span class="std std-doc">One-loop QCD with loop_sm</span></a> and
+<a class="reference internal" href="../user/electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a> refer
+here for the origin of the shipped loop models. File checksums are in
+<code class="docutils literal notranslate"><span class="pre">src/pyamplicol/assets/models/PROVENANCE.toml</span></code>.</p>
+<p><strong>loop_sm.</strong> MG5_aMC 3.7.0’s <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code>, every UFO module and
+restriction card unmodified except <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code>;
+MG5_aMC’s license is in <code class="docutils literal notranslate"><span class="pre">licenses/MadGraph5_aMCatNLO.txt</span></code>. The model has
+three source defects:</p>
+<ul>
+<li><p>The four-G0 vertex <code class="docutils literal notranslate"><span class="pre">V_1001</span></code> is declared with the three-slot tensor <code class="docutils literal notranslate"><span class="pre">SSS1</span></code>.
+It is repaired at model preparation, not in the files.</p></li>
+<li><p>The R2 counterterm of the g g G+ G- vertex is four times too large. Its
+seven couplings <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm_{ub,cd,cs,cb,td,ts,tb}</span></code> are built from the
+parameters <code class="docutils literal notranslate"><span class="pre">Vector_*Gp</span></code>, <code class="docutils literal notranslate"><span class="pre">Axial_*Gp</span></code>, <code class="docutils literal notranslate"><span class="pre">Vector_*Gm</span></code> and <code class="docutils literal notranslate"><span class="pre">Axial_*Gm</span></code>, which
+are twice the vector and axial couplings of the quark-Goldstone vertices, so
+each coupling is four times the normalisation of the model’s own g g G0 G0
+and g g H H R2 (and of <code class="docutils literal notranslate"><span class="pre">R2_GGGmGp*</span></code> in loop_qcd_qed_sm). The shipped
+<code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> multiplies these seven couplings by <code class="docutils literal notranslate"><span class="pre">(1.0/4.0)</span></code>
+(transformation <code class="docutils literal notranslate"><span class="pre">loop-sm-r2-gggpgm-normalisation-v1</span></code>).</p>
+<p>With the correction, the Goldstone-boson equivalence theorem holds: the
+ratio |M(g g &gt; G+ G-)|^2 / |M(g g &gt; W+_L W-_L)|^2 at 90 degrees goes to
+1.000 at high energy, where it goes to 1.905 without it. This was checked in
+Feynman gauge, with standalone MadLoop and with pyAmpliCol.</p>
+<p>The vertex needs two Goldstone lines. On the default route pyAmpliCol
+compiles loop_sm’s QCD corrections in unitary gauge and admits no external
+Goldstones, so no such process reaches it. In Feynman gauge, as in MadLoop,
+2 -&gt; 4 processes such as g g &gt; W+ W- H H can reach it.</p>
+</li>
+<li><p>The c~ d G+ and t~ d G+ vertices have no QCD counterterms, where every
+other quark-Goldstone vertex with a massive quark has its R2 and UV
+counterterm. The shipped files add them as c~ s G+ and t~ s G+ have them:
+the tree coupling times <code class="docutils literal notranslate"><span class="pre">2*R2MixedFactor</span></code> (R2) or times the Yukawa
+counterterm <code class="docutils literal notranslate"><span class="pre">UV_yuk_c</span></code>, <code class="docutils literal notranslate"><span class="pre">UV_yuk_t</span></code> of the up-type quark (UV), on the tree
+vertex’s chirality (vertices <code class="docutils literal notranslate"><span class="pre">V_R2_1082</span></code>, <code class="docutils literal notranslate"><span class="pre">V_R2_1083</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV_1082</span></code>,
+<code class="docutils literal notranslate"><span class="pre">V_UV_1083</span></code>; transformation <code class="docutils literal notranslate"><span class="pre">loop-sm-goldstone-counterterms-v1</span></code>, which also
+gives two module bindings, <code class="docutils literal notranslate"><span class="pre">UV_4Gt</span></code> and <code class="docutils literal notranslate"><span class="pre">V_UV4G</span></code>, their objects’ names).</p>
+<p>The t~ d G+ coupling needs a non-diagonal CKM matrix (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> and
+<code class="docutils literal notranslate"><span class="pre">zeromass_ckm</span></code> restrictions), and c~ d G+ also a massive charm, which no
+restriction card has together with it. In Feynman gauge, MadLoop on the
+<code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction gives <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t~</span> <span class="pre">t</span></code> [QCD] a single pole of 0.257 times
+the Born at sqrt(s) = 500 GeV without the counterterms and 0.212 with
+them, which is the unitary-gauge value (finite parts equal to 1e-9). On
+pyAmpliCol’s route loop_sm’s QCD corrections are compiled in unitary gauge,
+so no value changes there.</p>
+<p>The shipped declaration (<code class="docutils literal notranslate"><span class="pre">loops.shipped_profiles</span></code>) accepts the corrected
+copy, the copy with the R2_GGGpGm correction alone and MG5_aMC’s directory
+as distributed.</p>
+</li>
+</ul>
+<p><strong>loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu.</strong> H.-S. Shao’s NLO UFO models with
+QCD and QED counterterms (arXiv:1804.10017), as UFOmodeldb ships them at
+commit <code class="docutils literal notranslate"><span class="pre">6ca4b120</span></code>, with all their restriction cards and the model patch of
+<a class="reference external" href="https://github.com/mg5amcnlo/UFOmodeldb/issues/1">UFOmodeldb issue 1</a> (also
+posted as mg5amcnlo#475; the patch’s location and checksum are in
+<code class="docutils literal notranslate"><span class="pre">PROVENANCE.toml</span></code>):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> (alpha(M_Z) input scheme): as downloaded, patched.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> (G_mu input scheme): patched, as the mechanical
+Python-3 conversion of its Python-2 download (package-relative imports and
+<code class="docutils literal notranslate"><span class="pre">.iteritems()</span></code> to <code class="docutils literal notranslate"><span class="pre">.items()</span></code> only; no declaration changes). The patch’s four
+<code class="docutils literal notranslate"><span class="pre">eCoup_*_UV_EW.value[k]</span> <span class="pre">+=</span> <span class="pre">'...'</span></code> statements are folded into those
+counterterms’ constructors (same strings), because the model loader
+certifies no value written after its constructor.</p></li>
+</ul>
+<p>The patch:</p>
+<ol class="arabic simple">
+<li><p>splits the G0 t t~ R2 couplings <code class="docutils literal notranslate"><span class="pre">R2_G0tt_{d,s,b}</span></code> by loop content,
+<code class="docutils literal notranslate"><span class="pre">[W+,</span> <span class="pre">G+,</span> <span class="pre">q]</span></code> and <code class="docutils literal notranslate"><span class="pre">[G+,</span> <span class="pre">q]</span></code>, keeping their sum. MadLoop, which inserts an R2
+coupling only for a loop of exactly its label, then inserts them: its
+finite part of <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">h</span></code> moves by up to 8 % and of <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> by up
+to 2.5 %. pyAmpliCol, which inserts every R2 vertex once, is unchanged;</p></li>
+<li><p>makes the CKM matrix of the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction exactly unitary (standard
+parametrization from the same four Wolfenstein inputs; it was truncated at
+O(lambda^3));</p></li>
+<li><p>restores the bottom-mass term of the G_mu charge counterterm: with a
+massive b, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code> moves by 9.5e-5 of the Born and equals Recola;</p></li>
+<li><p>adds the missing <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">1</span></code> line to the G_mu <code class="docutils literal notranslate"><span class="pre">restrict_with_b_mass.dat</span></code>.</p></li>
+</ol>
+<p>UFOmodeldb’s commit <code class="docutils literal notranslate"><span class="pre">60ee58bb</span></code> took item 1 for the b quark; the rest is local
+to the shipped copies until UFOmodeldb takes it. UFOmodeldb’s models (that
+commit and the unpatched <code class="docutils literal notranslate"><span class="pre">6ca4b120</span></code>) and the copies MG5_aMC’s online model
+database downloads take the same shipped <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> profile. The
+downloads differ from UFOmodeldb’s in one coupling, <code class="docutils literal notranslate"><span class="pre">R2_ZZHH</span></code> (UFOmodeldb’s
+fix of the R2 vertices Z Z H H and Z Z G0 G0), so <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>-type processes
+differ between the two.</p>
+<p>The shipped <code class="docutils literal notranslate"><span class="pre">parameters.py</span></code> of both models has one more correction, which
+neither the patch nor UFOmodeldb has (transformation
+<code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-ckm21-goldstone-axial-v1</span></code>). In UFOmodeldb’s files the
+quark-Goldstone parameters <code class="docutils literal notranslate"><span class="pre">VectorGpUx&lt;i&gt;D&lt;j&gt;</span></code>, <code class="docutils literal notranslate"><span class="pre">AxialGpUx&lt;i&gt;D&lt;j&gt;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">VectorGmDx&lt;j&gt;U&lt;i&gt;</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx&lt;j&gt;U&lt;i&gt;</span></code> of an up-type quark u_i and a
+down-type quark d_j carry the CKM element V_ij of their pair, except two:
+<code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code>, of the charm-down pair, use <code class="docutils literal notranslate"><span class="pre">CKM11</span></code> where
+their vector partners <code class="docutils literal notranslate"><span class="pre">VectorGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">VectorGmDx1U2</span></code> use <code class="docutils literal notranslate"><span class="pre">CKM21</span></code>. The
+shipped files use <code class="docutils literal notranslate"><span class="pre">CKM21</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span> <span class="pre">=</span> <span class="pre">((-1.)/2.)*complexconjugate(CKM21)*(yc+ydo)</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span> <span class="pre">=</span> <span class="pre">(-1./2.)*CKM21*(yc+ydo)</span></code>.</p></li>
+</ul>
+<p>The two parameters enter only the R2 couplings <code class="docutils literal notranslate"><span class="pre">R2_cxdGpA</span></code> and <code class="docutils literal notranslate"><span class="pre">R2_dxcGmA</span></code>
+(the axial parts of the c~ d G+ and d~ c G- vertices) and <code class="docutils literal notranslate"><span class="pre">R2_GGGmGpcd</span></code> (the
+g g G- G+ vertex of a charm-down loop). With the correction, the g g G- G+
+R2 coupling of every quark pair is |V_ij|^2 times the sum of the g g H H R2
+couplings of its two quarks, the SU(2) partner of the models’ own
+g g G0 G0 = g g H H relation; without it the charm-down pair breaks this
+whenever y_c + y_d is nonzero (by a factor 3.1 at the generic unitary CKM
+and Yukawa couplings of the regression test).</p>
+<p>Every restriction card of the two models sets the charm and down Yukawa
+couplings to zero (YUKAWA 1 and 4), so no value changes on any of them. A
+value changes only with a massive charm or down quark, for example on the
+model without a restriction card (<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>), whose defaults
+have ymc = 1.27 and ymdo = 0.00504. None of the MadLoop reference rows of
+the test suite has one.</p>
+<p>The shipped <code class="docutils literal notranslate"><span class="pre">CT_couplings.py</span></code> and <code class="docutils literal notranslate"><span class="pre">CT_vertices.py</span></code> of both models have the
+quark-Goldstone counterterm fixes, which neither the patch nor UFOmodeldb
+has (transformation <code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-goldstone-counterterms-v1</span></code>):</p>
+<ul class="simple">
+<li><p>the QCD UV counterterms of the c~ d G+ and t~ d G+ vertices are added
+(<code class="docutils literal notranslate"><span class="pre">V_UV_cxdGp</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV_txdGp</span></code>), as c~ s G+ and t~ s G+ have them, and that of
+c~ c H (<code class="docutils literal notranslate"><span class="pre">V_UVHcc</span></code>), as t~ t H has it;</p></li>
+<li><p>the QCD UV counterterm of b~ u G- (<code class="docutils literal notranslate"><span class="pre">V_UV_bxuGm</span></code>) sits on the chirality of
+its tree vertex’s b Yukawa (<code class="docutils literal notranslate"><span class="pre">FFS3</span></code>), not on the other one (<code class="docutils literal notranslate"><span class="pre">FFS1</span></code>);</p></li>
+<li><p>the electroweak UV couplings <code class="docutils literal notranslate"><span class="pre">c_UVtxdGp2EW</span></code> and <code class="docutils literal notranslate"><span class="pre">c_UVtxsGp2EW</span></code> take the
+top mass counterterm <code class="docutils literal notranslate"><span class="pre">2*tMass_UV_EW</span></code> of their top-Yukawa component, as
+<code class="docutils literal notranslate"><span class="pre">c_UVtxbGp2EW</span></code> and the hermitian partners have it; <code class="docutils literal notranslate"><span class="pre">c_UVuxbGp2EW</span></code> and
+<code class="docutils literal notranslate"><span class="pre">c_UVcxbGp2EW</span></code> lose it, because their components are the u and c Yukawas,
+which have no mass counterterm in these models;</p></li>
+<li><p>four record names (<code class="docutils literal notranslate"><span class="pre">R2_sxcGm</span></code>, <code class="docutils literal notranslate"><span class="pre">R2_GBB2Cmu</span></code>, <code class="docutils literal notranslate"><span class="pre">V_sxcGm</span></code>, and <code class="docutils literal notranslate"><span class="pre">V_R2ZGmGp</span></code>,
+which had the photon vertex’s name <code class="docutils literal notranslate"><span class="pre">V_R2AGmGp</span></code>) and three module bindings
+(<code class="docutils literal notranslate"><span class="pre">R2_QQCplv</span></code>, <code class="docutils literal notranslate"><span class="pre">UV_4Ggt</span></code>, <code class="docutils literal notranslate"><span class="pre">V_UV1eps4G</span></code>) are made equal to their
+counterparts. No value depends on them.</p></li>
+</ul>
+<p>Each quark-quark-scalar vertex then has a QCD R2 counterterm proportional to
+its tree coupling and a QCD UV counterterm proportional to the c, b and t
+Yukawa components of its tree coupling, and each q q’ G+ electroweak
+counterterm is the hermitian partner of its q’ q G- one;
+<code class="docutils literal notranslate"><span class="pre">tests/unit/test_loop_v2_ew_public_models.py</span></code> checks both at a generic
+complex CKM matrix with every quark massive. The Goldstone couplings involved
+need a non-diagonal CKM matrix (t~ d G+: V_td, t~ s G+: V_ts, b~ u G- and
+u~ b G+: V_ub, c~ d G+: V_cd, c~ b G+: V_cb), and the c~ d G+ and
+u~ b G+ / c~ b G+ mass terms also need a massive u or c quark. So of the
+shipped restriction cards only <code class="docutils literal notranslate"><span class="pre">ckm</span></code> is affected (and the model without a
+restriction card, whose defaults have a non-diagonal CKM matrix and
+ymc = 1.27), and only in electroweak (<code class="docutils literal notranslate"><span class="pre">[&quot;QED&quot;]</span></code>) or joint
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>) requests, which run in Feynman gauge. The c~ c H
+counterterm needs no CKM element but a massive charm, which only the model
+without a restriction card has (every card sets ymc = 0); there it changes
+QCD (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) requests as well, in any gauge: <code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">c~</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> at
+sqrt(s) = mu_R = 125 GeV changes its finite part by -21 %, as twice
+UV_yuk_c times the Born gives. On <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, MadLoop (Feynman gauge) gives <code class="docutils literal notranslate"><span class="pre">d~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">t~</span> <span class="pre">t</span></code>
+[QCD] a single pole of 0.134 times the Born at sqrt(s) = 500 GeV before the
+fix and 0.0921 after it, equal to its CP conjugate <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>; and gives
+<code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> [QCD] 0.13587 before and 0.13641 after, equal to <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">h</span></code>.
+The shipped declaration (<code class="docutils literal notranslate"><span class="pre">loops.shipped_profiles</span></code>) accepts the corrected
+copies, the copies with the CKM21 correction alone and the copies the patch
+gives.</p>
+<p>Three restriction cards set a Yukawa mass apart from its pole mass in every
+upstream copy (UFOmodeldb, the patch, MG5_aMC’s test copy): the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> card of
+loop_qcd_qed_sm (ymt = 164.5 for MT = 173, ymb = 4.2 for MB = 4.7), its
+<code class="docutils literal notranslate"><span class="pre">no_widths</span></code> card (ymt = 164.5 for MT = 174.3) and the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> card of
+loop_qcd_qed_sm_Gmu (ymb = 4.2 for MB = 4.7). The values are those of
+MG5_aMC’s tree <code class="docutils literal notranslate"><span class="pre">sm</span></code> <code class="docutils literal notranslate"><span class="pre">restrict_no_widths.dat</span></code>. The models’ electroweak
+counterterms are written with MT and MB (the on-shell Yukawa
+renormalisation), and the Feynman-gauge Goldstone couplings need
+y = sqrt(2) m / v, so an electroweak request needs ym = m: with the card
+values the Feynman-gauge Born of <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> on <code class="docutils literal notranslate"><span class="pre">ckm</span></code> was 0.83 times the
+unitary-gauge one, and <code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> [QED] on <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> kept a UV pole
+residual of 9.2e-4 of the Born. The shipped cards set ym = m
+(transformation <code class="docutils literal notranslate"><span class="pre">loop-qcd-qed-sm-yukawa-pole-masses-v1</span></code>), as every other
+card of both models does. Declarations, profiles and certificates do not
+depend on the card values and are unchanged.</p>
+<p>Both models renormalise the CKM matrix as the identity: their
+<code class="docutils literal notranslate"><span class="pre">CT_parameters.py</span></code> has no CKM counterterm, no two-point counterterm vertex
+changes quark flavour, and the diagonal field counterterms are those of a
+unit CKM matrix, while the trees, loops and R2 vertices carry the full
+matrix. On the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction, and on the model without a card (whose
+parameters.py defaults have the same Wolfenstein values), the electroweak
+corrections of a process whose Born carries V_ub, V_cb, V_td or V_ts
+therefore keep a UV single pole of a few 1e-3 of the Born (measured on
+<code class="docutils literal notranslate"><span class="pre">ckm</span></code>, with ym = m and a massless tau: <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> -3.4e-3, of which
+-3.2e-3 is proportional to m_t^2 and -2.0e-4 is the untagged massive-b IR
+term that the poles=’uv’ view books as UV, as on the diagonal <code class="docutils literal notranslate"><span class="pre">with_b_mass</span></code>
+card; <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> +2.9e-3), independent of the CKM parameters, and an
+unreliable finite part. MadLoop gives the same values (to 3e-7 of the Born
+for <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>; for <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> the single pole to 2e-7 and the finite
+part to 6e-7) and MG5_aMC’s own pole check
+fails on <code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">ve</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">b~</span></code> at every point. Processes on V_ud, V_us, V_cs, V_cd
+and V_tb keep the GIM remainder of the missing flavour-changing counterterms,
+proportional to ymt^2 |V_ts V_td|: below 3e-8 of the Born for
+<code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">s</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> and <code class="docutils literal notranslate"><span class="pre">ve</span> <span class="pre">e+</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code>, but 1.2e-6 for the
+four-quark <code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code> (it vanishes at AWS = 0 and scales with ymt^2,
+the top Yukawa coupling (MT^2 at ymt = MT, as on every card), and
+lamWS^4). Pure QCD corrections (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) need no CKM renormalisation,
+but the order-alpha_s sector of a joint request holds mixed W-gluon loops
+and keeps the residual (<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>: -3.5e-3 to -7.7e-3 of the Born, as in
+MadLoop; <code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code>: 2.3e-5). Every restriction card other than <code class="docutils literal notranslate"><span class="pre">ckm</span></code> has
+a diagonal CKM matrix. A fix needs the off-diagonal quark field and CKM counterterms in the
+models (an upstream matter); the limit is documented for users in
+<code class="docutils literal notranslate"><span class="pre">docs/user/electroweak-and-madloop.md</span></code>.</p>
+<p>The counterterms of both models are written for massless u, d, s and c
+quarks: only b and t have QCD mass counterterm vertices (V_UVbMass,
+V_UVtMass) and R2 mass terms (R2_QQb, R2_QQt); cMass_UV is declared but no
+vertex uses it, V_R2CC has no mass term, and the charm’s wave-function and
+gluon/alpha_s counterterms are those of a massless quark (qWcft_UV, the light
+group of G_UVq and GWcft_UV_q). Only c, b and t have Yukawa counterterms
+(UV_yuk_c, UV_yuk_b, UV_yuk_t), so there is no QCD UV counterterm
+proportional to a u, d or s Yukawa; and only t and b have
+electroweak mass counterterms (tMass_UV_EW, dMB_bMass_UV_EW), none u, d, s
+or c (their electroweak two-point counterterms are wave-function terms
+only). Every
+restriction card sets these masses and Yukawas to zero; on the model without
+a card (MU = ymup = 0.00255, MD = ymdo = 0.00504, MS = yms = 0.101,
+MC = ymc = 1.27) UV poles proportional to them stay uncancelled, as in
+MadLoop. The user page states it next to the CKM limit.</p>
+<p>The complex-mass-scheme refusal with a massive b
+(<code class="docutils literal notranslate"><span class="pre">cms-five-flavour-massive-b</span></code>) rests on the models’ author’s statement
+(UFOmodeldb issue 2) and on a measurement: <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code> with electroweak
+corrections at MB = 4.5 and the physical W, Z and H widths had its finite
+part off Recola 2.3.0 (complex-mass scheme) by 17, 56 and 37 % at three
+points (5 % of the Born), growing linearly with the widths, while MadLoop on
+the same model equaled pyAmpliCol to 7e-12 and the poles agreed. An artifact
+generated in this domain before the refusal held values 17 to 56 % off.</p>
+</section>
 </section>
 
         </article>
@@ -840,8 +1120,28 @@ the model compiler rather than an asset-copying claim.</p>
         
       </footer>
     </div>
-    <aside class="toc-drawer no-toc">
+    <aside class="toc-drawer">
       
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Model Asset Provenance</a><ul>
+<li><a class="reference internal" href="#prepared-models">Prepared Models</a></li>
+<li><a class="reference internal" href="#shipped-one-loop-models">Shipped one-loop models</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
       
       
     </aside>
