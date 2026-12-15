@@ -1376,7 +1376,7 @@ def unpack_density_triangle(packed, len_tri=None):
     triangle is filled with B[k,i] = conj(B[i,k]), giving B[h,h'] = M_h M*_h'
     as DensityMatrix.contract uses it.
     Density_functions.DensityMatrixObservables.square_matrix returns the
-    transpose of this matrix.
+    same matrix (it returned the transpose until 2026-12-15).
 
     Only the first len_tri entries are used (all if None). Returns a complex
     (n, n) array; raises ValueError unless they form a 1D line of n(n+1)/2
