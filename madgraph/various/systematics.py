@@ -52,7 +52,7 @@ class SystematicsError(Exception):
 class LazyPDF(object):
     """A PDF member whose grid is in memory only while it is being used.
 
-    With LHAPDF 6.4 each member costs a few MB and the error sets add up to
+    With LHAPDF, each member costs a few MB and the error sets add up to
     hundreds of members, so holding them all takes several GB per process."""
 
     methods = ('xfxQ', 'xfxQ2', 'alphasQ', 'alphasQ2')
