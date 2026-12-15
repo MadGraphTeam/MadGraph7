@@ -62,6 +62,11 @@ class IdentifySGTopologyTag(IdentifySGConfigTag):
 
 class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
 
+    # the tags of the diagrams that share a channel, with and without
+    # merge_same_topologies
+    topology_tag = IdentifySGTopologyTag
+    config_tag = IdentifySGConfigTag
+
     def __init__(self, matrix_element, cpp_helas_call_writer, merge_same_topologies=True):
         if isinstance(matrix_element, helas_objects.HelasMultiProcess):
             matrix_element = matrix_element.get('matrix_elements')
@@ -87,12 +92,12 @@ class OneProcessExporterMG7(export_cpp.OneProcessExporterCPP):
         if merge_same_topologies:
             self.sym_indices, self.sym_perms, _ = find_symmetry(
                 self.matrix_element,
-                lambda diag: IdentifySGTopologyTag(diag, self.model),
+                lambda diag: self.topology_tag(diag, self.model),
                 skip_identical_check=True,
             )
         else:
             self.sym_indices, self.sym_perms, _ = find_symmetry(
-                self.matrix_element, lambda diag: IdentifySGConfigTag(diag, self.model)
+                self.matrix_element, lambda diag: self.config_tag(diag, self.model)
             )
 
         self.diagrams = self.get_diagrams()

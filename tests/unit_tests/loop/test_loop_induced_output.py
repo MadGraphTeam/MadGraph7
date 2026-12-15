@@ -77,6 +77,7 @@ import madgraph.loop.loop_diagram_generation as loop_diagram_generation
 import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.models.import_ufo as import_ufo
+import madgraph.various.banner as banner_mod
 import madgraph.various.misc as misc
 
 from madgraph import InvalidCmd, MadGraph5Error, MG5DIR
@@ -411,6 +412,30 @@ class TestLoopInducedOutput(unittest.TestCase):
                      'SubProcesses/P0_gg_hh/diagrams.json.gz']:
             self.assertTrue(os.path.exists(pjoin(out_dir, path)), path)
         self.assertFalse(os.path.exists(pjoin(out_dir, 'src')))
+        self.assert_madloop_worker(out_dir, subprocess)
+
+    def assert_madloop_worker(self, out_dir, subprocess):
+        """The sources of the MadLoop worker agree with the metadata, and
+        MadLoop leaves the choice of the helicities to it."""
+
+        proc_dir = pjoin(out_dir, os.path.dirname(subprocess['me_path']))
+        self.assertTrue(proc_dir.endswith(pjoin('MadLoop', 'SubProcesses', 'P0_gg_hh')))
+        for name in ['loop_worker.c', 'loop_worker.h', 'loop_umami.cpp',
+                     'umami.h', 'makefile_worker', 'loop_worker_interface.f',
+                     'compute_color_flows.f', 'loop_matrix.f']:
+            self.assertTrue(os.path.exists(pjoin(proc_dir, name)), name)
+        with open(pjoin(proc_dir, 'loop_worker_process.h')) as header:
+            text = header.read()
+        for name, value in [('LOOP_INDUCED', 1), ('NEXTERNAL', 4), ('NINITIAL', 2),
+                            ('NCOMB', 4), ('NDIAGRAMS', subprocess['diagram_count']),
+                            ('NFLOWS', 1), ('NCHANNELS', 2), ('HELICITY_AVERAGE', 4)]:
+            self.assertIn('#define WORKER_%s %d\n' % (name, value), text)
+        self.assertIn('has_channel[WORKER_NDIAGRAMS] = { 1, 0, 1, 0,', text)
+        card = banner_mod.MadLoopParam(pjoin(out_dir, 'MadLoop', 'Cards',
+                                             'MadLoopParams.dat'))
+        self.assertEqual(card['HelicityFilterLevel'], 0)
+        self.assertFalse(card['WriteOutFilters'])
+        self.assertFalse(card['COLLIERComputeUVpoles'])
 
     def test_output_mg7_loop_induced_t_channel(self):
         """s-, t- and u-channel propagators and both color flows, with and

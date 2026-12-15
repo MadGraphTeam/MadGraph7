@@ -85,7 +85,7 @@ Two points need care:
 
 ### 5. Colour
 
-MadLoop projects the amplitudes on a trace basis and sums over colour exactly. Its JAMP2 gives one positive weight per basis element. The exporter writes the basis elements as `color_flows`, and the adapter picks one with `IN_RANDOM_COLOR`, restricted to the flows allowed for the chosen diagram as at tree level. The translation of trace-basis elements, including products of traces, to LHE colour lines follows the madevent output **(check, M2)**.
+MadLoop projects the amplitudes on a trace basis and sums over colour exactly. Its JAMP2 gives one positive weight per basis element. The exporter writes the basis elements as `color_flows`, and the adapter picks one with `IN_RANDOM_COLOR`, restricted to the flows allowed for the chosen diagram as at tree level. The translation of trace-basis elements, including products of traces, to LHE colour lines follows the madevent output **(check, M3)**.
 
 pyAmpliCol has no colour flows for loop-induced processes. In this phase it is accepted only when the process has a single colour flow, such as g g > h h or g g > z z. Other processes are refused at output, with a message pointing to MadLoop. Lifting this needs colour-flow weights from pyAmpliCol.
 
@@ -100,7 +100,7 @@ The amplitude is squared after the loop integration, so every helicity needs its
 
 ### 7. Unstable points
 
-`UmamiStatus` describes a whole call, so one bad point would abort the run. Instead, the library returns a status per event in `OUT_LOOP_STATUS`, the key already proposed in [NLO matrix elements through UMAMI](NLO_matrix_elements_through_UMAMI.md), with one common meaning for both providers:
+`UmamiStatus` describes a whole call, so one bad point would abort the run. Instead, every event gets a status. For now the MadLoop library only counts them (`loop_statistics`), and the driver prints the counts at the end of the run; `umami.h` is unchanged. The per-event output is `OUT_LOOP_STATUS`, the key already proposed in [NLO matrix elements through UMAMI](NLO_matrix_elements_through_UMAMI.md), with one common meaning for both providers:
 
 | Status | Meaning | Treatment |
 | --- | --- | --- |
@@ -108,6 +108,10 @@ The amplitude is squared after the loop integration, so every helicity needs its
 | 1 | rescued at higher precision | used, counted |
 | 2 | accuracy not established | used, counted |
 | 3 | failed, or not finite | weight 0, counted |
+
+MadLoop gives a return code per helicity. A helicity that is unstable at every precision fails the point only if its estimated error exceeds 1% of the sum, otherwise the point has status 2. Vanishing helicities are often "unstable" and would fail good points.
+
+MadLoop's own rescue is not safe. In g g > z z at small transverse momentum, Ninja and CutTools are wrong by many orders of magnitude, also in quadruple precision, and still pass the accuracy test with estimates like 1e-8. COLLIER is smooth there. The default order `7|6|1`, also used by madevent, hands points to Ninja when COLLIER's estimate is poor, which gave g g > z z cross sections of 1350(950) pb instead of 1.6 pb. The output therefore uses COLLIER alone (`MLReductionLib = 7`), and warns if it is not installed. Why both other libraries fail together is not understood; the scalar integrals they share are a candidate.
 
 Rescue at higher precision is done inside the provider. The run prints the fractions and warns when the fraction with status 3 exceeds 1e-3. It does not stop. Setting failed points to zero biases the cross section by roughly their share, so the count must be visible in the results.
 
@@ -118,14 +122,15 @@ madspace thread -> libmadloop_umami.so -> shared memory -> worker process (MadLo
 ```
 
 - **Worker:** one executable per subprocess directory, linked there against the normal MadLoop build. It loops over: wait for a batch, evaluate it, write the results, signal.
+- **Place:** a standalone MadLoop output nested in the process directory, `MadLoop/{Cards,Source,lib,SubProcesses/P*}`, with the code of the channel weights that madevent has. The worker and the client library are built there at the launch.
 - **Client library:** one per subprocess directory, next to the worker. It exports `umami_*` and contains no Fortran. `umami_matrix_element` copies the inputs to shared memory, wakes a worker and waits.
-- **Protocol:** a versioned header (command, batch size, requested outputs) followed by flat arrays. Nothing in it is specific to loop-induced processes.
-- **Number of workers:** each client library keeps a list of its idle workers. A call takes one, or starts one if none is idle. No more workers than madspace threads can compute at the same time, because each calling thread waits for its worker. Idle workers cost memory but no CPU, and exit after a timeout. Workers of one subprocess share their code pages, so the cost is the private memory per worker, measured in M2.
+- **Protocol:** a versioned header (command, range of rows, progress) followed by one row of inputs and one of outputs per event. The rows of a loop-induced process and of a virtual are in `loop_worker.h`.
+- **Number of workers:** one per UMAMI instance, so one per madspace thread and subprocess, started at the first call. Idle workers cost memory but no CPU, and exit after 5 minutes; the next call starts a new one. Workers of one subprocess share their code pages, the private memory is about 5 MB for g g > z z.
 - **Start:** `posix_spawn`, not `fork`, since the driver already has threads. Workers find `MadLoop5_resources` through an explicit path.
-- **Initialization:** the helicity and loop filters are computed once when the library is built. Workers only read them.
+- **Initialization:** MadLoop's own filters are off. The library finds the vanishing and the equal helicities once per param card, at 5 fixed points, and gives the result to all its workers. Every worker then starts with the same warm-up calls: COLLIER's cache and the helicity filter of the Born are learned on the first calls and change the last digits.
 - **Parameters:** the param card is read at start, and α_s is updated per event.
 - **End:** `umami_free` closes the connection. Workers also exit when their pipe to the parent closes, so a killed run leaves nothing behind.
-- **Crashes:** the client restarts the worker and retries the batch point by point. A point that crashes again gets status 3. After a fixed number of restarts the run stops with the worker's log.
+- **Crashes:** the client restarts the worker and goes on at the point that crashed. If it crashes again it gets status 3. After 20 restarts the run stops with the worker's log.
 
 **Why not one pool for all subprocesses.** It would need an executable that links all of them, built outside the subprocess directories. This works for loop-induced outputs, where routines carry a prefix per subprocess (`ML5_<id>_<group>_<element>_`) and each has its own `UNIQUE_ID`. It does not work for NLO:
 
@@ -178,7 +183,7 @@ Status: done (`madgraph/iolibs/export_mg7_loop.py`), checked for g g > h h, g g 
 - A channel has one entry per configuration (the propagators outside the loop), at the index of its first loop diagram, counterterms not counted. This is madevent's `CONFSUB` minus 1, so `UMAMI_OUT_DIAGRAM_AMP2` needs the configuration's weight in that slot.
 - All loops are taken as channels; madevent drops those with more than `max_npoint_for_channel` legs (3 by default), so g g > h h h has a pentagon channel here only.
 - `[LIxtree=...]` is refused: its tree diagrams would have no channels.
-- Until M2, a launch without `dummy_matrix_element` stops with an error.
+- The exporter refused some processes with quark lines (p p > z j, p p > z z), because diagrams of one configuration got different symmetry tags. Fixed in M2.
 
 **M2: MadLoop adapter.** Worker, client library, build step.
 - Single points agree with MadLoop standalone to near machine precision.
@@ -186,6 +191,17 @@ Status: done (`madgraph/iolibs/export_mg7_loop.py`), checked for g g > h h, g g 
 - Killing a worker, or the parent, behaves as described in section 8.
 - The virtual of p p > t t~ through the same layer agrees with MadLoop standalone, finite part and poles.
 - The private memory per worker is measured.
+
+Status: done (`madgraph/iolibs/template_files/loop_worker/`, `export_mg7_loop.py`, `compile_madloop` in `madgraph_process.py`), measured on an Apple laptop with COLLIER.
+
+- 40 points each of g g > h h, g g > h g and g g > z z, from near threshold to 6 TeV, agree with MadLoop standalone to 3e-12. g g > t t~ and u u~ > t t~ virtuals agree to 1e-13 for the finite part and both poles.
+- The results of 1 and 4 workers are identical to the last bit, also when workers are killed on the way. 4 workers are 3.3 to 3.7 times faster than 1.
+- A worker exits when its parent is killed. A point that crashes the worker gets weight 0 and changes no other point.
+- The footprint is 4 to 5 MB per worker.
+- A point costs 0.8 ms for g g > h h, 1.4 ms for g g > h g and 5.3 ms for g g > z z.
+- Cross sections of the two channel-weight strategies agree: g g > h h, g g > h g (also with flat phase space), p p > h j. No comparison with madevent yet (M3).
+- Refused for now: gridpacks, GPU devices, and a matrix element that merges several flavours in MadLoop.
+- A virtual with several flavours per matrix element would need the flavour index in the input row.
 
 **M3: full runs with MadLoop.**
 - Cross sections agree with MG5 madevent within errors for g g > h h, g g > z z, g g > h g and g g > z z > 4l.

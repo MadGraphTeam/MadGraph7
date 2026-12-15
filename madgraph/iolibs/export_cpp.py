@@ -3725,6 +3725,10 @@ def ExportCPPFactory(cmd, group_subprocesses=False, cmd_options={}):
         return ProcessExporterMG7(cmd._export_dir, opt)
     elif cformat == 'mg7' and loop_induced:
         from madgraph.iolibs.export_mg7_loop import ProcessExporterMG7LoopInduced
+        # offers to install a reduction library if there is none
+        cmd.install_reduction_library()
+        opt['madloop_options'] = export_v4.madloop_sa_options(
+            cmd, False, cmd_options)
         return ProcessExporterMG7LoopInduced(cmd._export_dir, opt)
     elif cformat == 'mg7':
         from madmatrix.output import ProcessExporterMadMatrix

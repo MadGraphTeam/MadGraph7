@@ -1,6 +1,7 @@
 """The run of one process directory: cards, integration, events and output."""
 
 import contextlib
+import ctypes
 import glob
 import json
 import math
@@ -647,6 +648,8 @@ class MadgraphProcess:
         # the helicity choice of each madmatrix library (by path format), see
         # helicity_choice()
         self.helicity_choices = {}
+        # the MadLoop libraries of this run, see compile_madloop()
+        self.loop_libraries = []
         self.device_types = []
         self.devices = []
         self.pool_sizes = []
@@ -710,6 +713,9 @@ class MadgraphProcess:
         beamstrahlung, and in the partonic centre-of-mass and lab frames. None
         if the library cannot choose so: each instance then chooses on its
         first events."""
+        # the library of a loop-induced process makes its own choice
+        if path_format in self.loop_libraries:
+            return None
         if path_format not in self.helicity_choices:
             backend, fptype = self.helicity_choice_build
             spread = not self.is_decay and (
@@ -1961,7 +1967,7 @@ class MadgraphProcess:
         # FPTYPE is part of the library names ({fptype} in me_path)
         fptype = self.fptype = fptype_of(self.run_card["run"]["precision"])
         self.compile_amplicol()
-        self.check_loop_providers()
+        self.compile_madloop()
         madmatrix_data = [
             meta for meta in self.subprocess_data
             if not is_amplicol(meta) and not is_loop_induced(meta)
@@ -2061,18 +2067,60 @@ class MadgraphProcess:
             hr_args, hr_flags, nb_core, log_path)
         return resolved
 
-    def check_loop_providers(self) -> None:
-        """Stop if a loop-induced subprocess needs its matrix element, which
-        no loop provider gives yet."""
-        if self.run_card["run"]["dummy_matrix_element"]:
+    def compile_madloop(self) -> None:
+        """Build the MadLoop workers and libraries of the loop-induced
+        subprocesses (make skips those that are up to date)."""
+        metas = [meta for meta in self.subprocess_data if is_loop_induced(meta)]
+        self.loop_libraries = []
+        if not metas or self.run_card["run"]["dummy_matrix_element"]:
             return
-        paths = [meta["path"] for meta in self.subprocess_data if is_loop_induced(meta)]
-        if paths:
-            raise RuntimeError(
-                "the matrix elements of loop-induced processes are not available in "
-                f"mg7 yet ({', '.join(paths)}): use 'output madevent', or "
-                "run.dummy_matrix_element = true to test the phase space"
-            )
+        devices = self.run_card["run"]["device"]
+        for device in devices if isinstance(devices, list) else [devices]:
+            if backend_of(device, "scalar") != "scalar":
+                raise RuntimeError(
+                    "the matrix elements of loop-induced processes run on a CPU only, "
+                    f"not on the device '{device}'")
+        if self.run_card["gridpack"]["save_gridpack"]:
+            raise RuntimeError("loop-induced processes cannot be stored in a gridpack yet")
+        nb_core = self.run_card["run"]["cpu_thread_pool_size"]
+        if not nb_core or nb_core < 0:
+            nb_core = os.cpu_count() or 1
+        log_path = os.path.join(self.run_path, "compile_madloop.log")
+        logger.info("Compiling the MadLoop matrix elements, see %s", log_path)
+        start_time = time.time()
+        self.loop_libraries = sorted({meta["me_path"] for meta in metas})
+        self.make_subprocesses(
+            os.path.dirname(os.path.dirname(self.loop_libraries[0])),
+            ["-f", "makefile_workers"], nb_core, log_path)
+        logger.info("Compilation of MadLoop done in %.1f s", time.time() - start_time)
+        # the counts go on from one run of this process to the next
+        self.loop_statistics_start = self.loop_statistics()
+
+    def loop_statistics(self) -> list[int]:
+        """The number of points MadLoop found stable, rescued at higher
+        precision, of unknown accuracy and unstable (weight 0), see
+        loop_worker.h."""
+        total = [0] * 4
+        for path in self.loop_libraries:
+            counts = (ctypes.c_longlong * len(total))()
+            ctypes.CDLL(os.path.abspath(path)).loop_statistics(counts)
+            total = [a + b for a, b in zip(total, counts)]
+        return total
+
+    def report_loop_statistics(self) -> None:
+        """The stability of the MadLoop evaluations of this run."""
+        if not self.loop_libraries:
+            return
+        counts = [now - start for now, start in zip(
+            self.loop_statistics(), self.loop_statistics_start)]
+        total = sum(counts)
+        logger.info(
+            "MadLoop evaluated %d points: %d stable, %d rescued at higher precision, "
+            "%d of unknown accuracy, %d unstable", total, *counts)
+        if counts[3]:
+            log = logger.warning if counts[3] > 1e-3 * total else logger.info
+            log("%d unstable points (%.2g of all) have weight 0",
+                counts[3], counts[3] / total)
 
     def precision_check_enabled(self, fptype: str) -> bool:
         """Whether this run checks the precision of its matrix elements on a
@@ -2616,6 +2664,7 @@ class MadgraphProcess:
             self.event_generator.generate()
             control.armed = False
             self.write_events(output_format)
+        self.report_loop_statistics()
         precision_check.run(self)
 
     def write_events(self, output_format) -> None:
