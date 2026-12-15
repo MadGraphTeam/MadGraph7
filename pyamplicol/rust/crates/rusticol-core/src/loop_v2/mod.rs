@@ -18,6 +18,7 @@
 
 pub mod bounds;
 pub mod closure;
+pub mod contract;
 pub mod dag;
 pub mod dipole_correlations;
 pub mod dipole_orbits;
@@ -29,6 +30,7 @@ pub mod interference;
 pub mod kernels;
 pub mod merged;
 pub mod observables;
+pub mod parity;
 pub mod plan;
 pub mod poly;
 pub mod prime;

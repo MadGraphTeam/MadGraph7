@@ -861,6 +861,31 @@ impl<T: Real + Clone> SourceMasses<T> for CarrierMasses<'_, T> {
 /// masses (the tree runtime's path); DoubleFloat and MPFR take the masses in
 /// the carrier, so the wavefunctions carry its precision.
 #[cfg(feature = "symbolica-runtime")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceWaveKind {
+    Scalar,
+    Weyl { antiparticle: bool },
+    Dirac { antiparticle: bool, massive: bool },
+    MasslessVector,
+    MassiveVector,
+}
+
+#[cfg(feature = "symbolica-runtime")]
+#[derive(Clone, Debug)]
+pub(crate) struct SourceParityInfo {
+    pub(crate) leg: usize,
+    pub(crate) source_helicity: i32,
+    pub(crate) state_helicity: i32,
+    pub(crate) chirality: i32,
+    pub(crate) start: usize,
+    pub(crate) stop: usize,
+    pub(crate) kind: SourceWaveKind,
+    pub(crate) mass: Rational,
+    pub(crate) negate_momentum: bool,
+    pub(crate) crossing_phase: [f64; 2],
+}
+
+#[cfg(feature = "symbolica-runtime")]
 pub struct SchemaSources {
     sources: Vec<GenericSourceRecordManifest>,
 }
@@ -904,6 +929,51 @@ impl SchemaSources {
             .collect()
     }
 
+    /// The value slots (component start, stop) of every source, in fill
+    /// order.
+    pub(crate) fn value_slots(&self) -> Vec<(usize, usize)> {
+        self.sources
+            .iter()
+            .map(|source| {
+                (
+                    source.value_slot.component_start,
+                    source.value_slot.component_stop,
+                )
+            })
+            .collect()
+    }
+
+    /// Move every source's value slot to the start `relabel(start, stop)`
+    /// gives (its extent unchanged; a current range equal to the value
+    /// slot moves with it). All or nothing: None leaves the sources as
+    /// they were.
+    pub(crate) fn relabel_value_slots(
+        &mut self,
+        mut relabel: impl FnMut(usize, usize) -> Option<usize>,
+    ) -> Option<()> {
+        let starts = self
+            .sources
+            .iter()
+            .map(|source| {
+                let slot = &source.value_slot;
+                relabel(slot.component_start, slot.component_stop)
+            })
+            .collect::<Option<Vec<usize>>>()?;
+        for (source, start) in self.sources.iter_mut().zip(starts) {
+            let slot = &mut source.value_slot;
+            let length = slot.component_stop - slot.component_start;
+            let same = source.current_component_start == slot.component_start
+                && source.current_component_stop == slot.component_stop;
+            slot.component_start = start;
+            slot.component_stop = start + length;
+            if same {
+                source.current_component_start = start;
+                source.current_component_stop = start + length;
+            }
+        }
+        Some(())
+    }
+
     /// The value slots (component start, stop) of every source of the
     /// 1-based leg `leg` (each of its helicities), in fill order.
     pub(crate) fn leg_slots(&self, leg: usize) -> Vec<(usize, usize)> {
@@ -917,6 +987,72 @@ impl SchemaSources {
                 )
             })
             .collect()
+    }
+
+    /// Exact wavefunction metadata per external source for algebraic parity
+    /// certification (`loop_v2::parity`). Returns `None` if any source uses an
+    /// unsupported wavefunction family or non-external source kind.
+    pub(crate) fn parity_sources(
+        &self,
+        legs: usize,
+        masses: &BTreeMap<i32, Rational>,
+    ) -> Option<Vec<SourceParityInfo>> {
+        let mut out = Vec::with_capacity(self.sources.len());
+        for source in &self.sources {
+            if source.source_kind != "external-wavefunction" {
+                return None;
+            }
+            let leg = source.leg_label.checked_sub(1).filter(|&i| i < legs)?;
+            let start = source.value_slot.component_start;
+            let stop = source.value_slot.component_stop;
+            let dim = stop.checked_sub(start)?;
+            if dim != source.source_ir.component_dimension {
+                return None;
+            }
+            let state = default_source_state(source).ok()?;
+            let identity = &source.source_ir.identity;
+            let mass = masses
+                .get(&identity.pdg_label)
+                .or_else(|| masses.get(&identity.anti_pdg_label))
+                .cloned()
+                .unwrap_or_else(|| Rational::from(0));
+            let is_massive = !mass.is_zero();
+            let kind = match (source.source_ir.wavefunction_family, dim) {
+                (GenericWavefunctionFamilyManifest::Scalar, 1) => SourceWaveKind::Scalar,
+                (GenericWavefunctionFamilyManifest::Fermion, 2) => SourceWaveKind::Weyl {
+                    antiparticle: source_is_antiparticle(source).ok()?,
+                },
+                (GenericWavefunctionFamilyManifest::Fermion, 4) => SourceWaveKind::Dirac {
+                    antiparticle: source_is_antiparticle(source).ok()?,
+                    massive: is_massive,
+                },
+                (GenericWavefunctionFamilyManifest::Vector, 4) => {
+                    if is_massive {
+                        SourceWaveKind::MassiveVector
+                    } else {
+                        SourceWaveKind::MasslessVector
+                    }
+                }
+                _ => return None,
+            };
+            let negate_momentum = match source.applied_crossing.momentum_transform {
+                GenericMomentumTransformManifest::Identity => false,
+                GenericMomentumTransformManifest::NegateFourMomentum => true,
+            };
+            out.push(SourceParityInfo {
+                leg,
+                source_helicity: source.source_helicity,
+                state_helicity: state.helicity,
+                chirality: state.chirality,
+                start,
+                stop,
+                kind,
+                mass,
+                negate_momentum,
+                crossing_phase: source.applied_crossing.phase,
+            });
+        }
+        Some(out)
     }
 
     /// The squared mass of each of `legs` legs' external states, in leg

@@ -22,9 +22,10 @@
 //! product is that of the Python reference executor.
 
 use super::kernels::{
-    GatherSchedule, RowLink, clear, fused_edge, fused_edge_gathered, lane_vector_len,
+    GatherSchedule, RowLink, SplitRowEntry, clear, dispatched, fused_edge, fused_edge_gathered,
+    lane_vector_len,
 };
-use super::plan::{Content, Family, KernelInput, LoopProgramV4, ReadRows};
+use super::plan::{CompactInputs, Content, Family, KernelInput, LoopProgramV4, ReadRows};
 use super::poly::MonomialProductTable;
 use crate::{RusticolError, RusticolResult};
 use std::collections::HashMap;
@@ -165,21 +166,39 @@ impl<T: Carrier> V2Batch<T> {
 // --------------------------------------------------------------- lane algebra
 
 /// `out = a * b` on complex lane vectors.
-#[inline]
+#[inline(always)]
 pub(super) fn cmul_into<T: Carrier, const L: usize>(out: &mut [T], a: &[T], b: &[T]) {
+    let (a_re, a_im) = a[..2 * L].split_at(L);
+    let (b_re, b_im) = b[..2 * L].split_at(L);
+    let (o_re, o_im) = out[..2 * L].split_at_mut(L);
     for l in 0..L {
-        let re = a[l].clone() * &b[l] - a[L + l].clone() * &b[L + l];
-        let im = a[l].clone() * &b[L + l] + a[L + l].clone() * &b[l];
-        out[l] = re;
-        out[L + l] = im;
+        o_re[l] = a_re[l].clone() * &b_re[l] - a_im[l].clone() * &b_im[l];
+        o_im[l] = a_re[l].clone() * &b_im[l] + a_im[l].clone() * &b_re[l];
     }
 }
 
 /// `acc += a` on complex lane vectors.
-#[inline]
+#[inline(always)]
 pub(super) fn cadd<T: Carrier, const L: usize>(acc: &mut [T], a: &[T]) {
-    for (x, y) in acc[..2 * L].iter_mut().zip(&a[..2 * L]) {
-        *x += y;
+    let acc = &mut acc[..2 * L];
+    let a = &a[..2 * L];
+    for l in 0..2 * L {
+        acc[l] += &a[l];
+    }
+}
+
+/// `acc += a * b` on complex lane vectors (no FMA contraction; bitwise
+/// identical to [`cmul_into`] followed by [`cadd`]).
+#[inline(always)]
+fn cmac_into<T: Carrier, const L: usize>(acc: &mut [T], a: &[T], b: &[T]) {
+    let (a_re, a_im) = a[..2 * L].split_at(L);
+    let (b_re, b_im) = b[..2 * L].split_at(L);
+    let (o_re, o_im) = acc[..2 * L].split_at_mut(L);
+    for l in 0..L {
+        let re = a_re[l].clone() * &b_re[l] - a_im[l].clone() * &b_im[l];
+        let im = a_re[l].clone() * &b_im[l] + a_im[l].clone() * &b_re[l];
+        o_re[l] += &re;
+        o_im[l] += &im;
     }
 }
 
@@ -455,6 +474,11 @@ impl<T: Carrier, const L: usize> LaneData<T, L> {
         let v = lane_vector_len(L);
         &self.block_rows[row][k * v..][..v]
     }
+
+    /// All components of block row `row` as consecutive lane vectors.
+    pub fn block_row(&self, row: usize) -> &[T] {
+        &self.block_rows[row]
+    }
 }
 
 // ----------------------------------------------------------- chunk inputs
@@ -579,6 +603,9 @@ pub struct ChunkInputs<T> {
     /// The factor and current rows an evaluation's row liveness reads
     /// (`plan::LiveRows`; none: the plan's own `read_rows`).
     rows: Option<std::sync::Arc<ReadRows>>,
+    /// The inputs the liveness stores compactly (`plan::CompactInputs`:
+    /// the read rows only, densely; none: every input in full).
+    compact: Option<std::sync::Arc<CompactInputs>>,
 }
 
 impl<T: Carrier> ChunkInputs<T> {
@@ -588,7 +615,20 @@ impl<T: Carrier> ChunkInputs<T> {
             vertices: LaneStore::new(plan.vertex_instances.len()),
             currents: LaneStore::new(plan.currents.len()),
             rows: None,
+            compact: None,
         }
+    }
+
+    /// The chunk inputs of an evaluation's row liveness: its read rows
+    /// ([`Self::with_rows`]) and the inputs it stores compactly, which its
+    /// row-pruned copies' links address by local row (`plan::LiveRows`).
+    pub fn with_live(self, live: Option<&super::plan::LiveRows>) -> Self {
+        let compact = live
+            .map(|live| std::sync::Arc::clone(&live.compact))
+            .filter(|compact| !compact.is_empty());
+        let mut out = self.with_rows(live.map(|live| std::sync::Arc::clone(&live.read)));
+        out.compact = compact;
+        out
     }
 
     /// Build the factor and current rows `rows` reads only (an evaluation's
@@ -609,14 +649,25 @@ impl<T: Carrier> ChunkInputs<T> {
         self.factors.retain(&live.factors);
         self.vertices.retain(&live.vertices);
         self.currents.retain(&live.currents);
+        self.build_needed(plan, data, needed);
+    }
+
+    /// Build the inputs of `needed` not built yet.
+    fn build_needed<const L: usize>(
+        &mut self,
+        plan: &LoopProgramV4,
+        data: &LaneData<T, L>,
+        needed: &Reads,
+    ) {
         let read = self.rows.as_deref().or(plan.read_rows.as_ref());
+        let compact = self.compact.as_deref();
         self.factors.build(&needed.factors, |id| {
-            build_factor::<T, L>(plan, id, data, read)
+            build_factor_in::<T, L>(plan, id, data, read, compact)
         });
         self.vertices
             .build(&needed.vertices, |id| build_vertex::<T, L>(plan, id, data));
         self.currents.build(&needed.currents, |id| {
-            build_current::<T, L>(plan, id, data, read)
+            build_current_in::<T, L>(plan, id, data, read, compact)
         });
     }
 
@@ -683,15 +734,7 @@ impl<T: Carrier> ChunkInputs<T> {
                 dropped += 1;
             }
         }
-        let read = self.rows.as_deref().or(plan.read_rows.as_ref());
-        self.factors.build(&needed.factors, |id| {
-            build_factor::<T, L>(plan, id, data, read)
-        });
-        self.vertices
-            .build(&needed.vertices, |id| build_vertex::<T, L>(plan, id, data));
-        self.currents.build(&needed.currents, |id| {
-            build_current::<T, L>(plan, id, data, read)
-        });
+        self.build_needed(plan, data, needed);
         dropped
     }
 
@@ -699,19 +742,16 @@ impl<T: Carrier> ChunkInputs<T> {
     /// lanes (the lengths `build_factor`, `build_vertex` and `build_current`
     /// give them).
     fn missing(&self, plan: &LoopProgramV4, needed: &Reads, lanes: usize) -> usize {
-        let factors = self
-            .factors
-            .unbuilt(&needed.factors)
-            .map(|id| input_vectors(plan, 0, id));
-        let vertices = self
-            .vertices
-            .unbuilt(&needed.vertices)
-            .map(|id| input_vectors(plan, 1, id));
-        let currents = self
-            .currents
-            .unbuilt(&needed.currents)
-            .map(|id| input_vectors(plan, 2, id));
-        factors.chain(vertices).chain(currents).sum::<usize>() * lane_vector_len(lanes)
+        let compact = self.compact.as_deref();
+        let vectors = |store: usize| move |id: usize| input_vectors_in(plan, compact, store, id);
+        let factors = self.factors.unbuilt(&needed.factors).map(vectors(0));
+        let vertices = self.vertices.unbuilt(&needed.vertices).map(vectors(1));
+        let currents = self.currents.unbuilt(&needed.currents).map(vectors(2));
+        factors
+            .chain(vertices)
+            .chain(currents)
+            .fold(0usize, usize::saturating_add)
+            .saturating_mul(lane_vector_len(lanes))
     }
 }
 
@@ -719,13 +759,34 @@ impl<T: Carrier> ChunkInputs<T> {
 /// split vertex tensor, split current): the lengths `build_factor`,
 /// `build_vertex` and `build_current` give it, per lane vector.
 pub fn input_vectors(plan: &LoopProgramV4, store: usize, id: usize) -> usize {
+    input_vectors_in(plan, None, store, id)
+}
+
+/// [`input_vectors`] in the layouts of `compact` (an evaluation's row
+/// liveness, `plan::CompactInputs`: a compact input holds its read rows
+/// only; none: every input in full).
+pub fn input_vectors_in(
+    plan: &LoopProgramV4,
+    compact: Option<&CompactInputs>,
+    store: usize,
+    id: usize,
+) -> usize {
     match store {
-        0 => plan.factor_len(id),
+        0 => {
+            let content = &plan.contents[plan.factors[id].0];
+            let rows = compact
+                .and_then(|compact| compact.factors[id])
+                .map_or(content.rows, |rows| rows as usize);
+            rows.saturating_mul(content.factor_row())
+        }
         1 => plan.vertices[plan.vertex_instances[id].0].entries.len(),
         _ => {
             let (content, term) = plan.currents[id];
             let term = &plan.contents[content].terms[term];
-            term.rows.len() * term.width()
+            let rows = compact
+                .and_then(|compact| compact.currents[id])
+                .map_or(term.rows.len(), |rows| rows as usize);
+            rows.saturating_mul(term.width())
         }
     }
 }
@@ -751,6 +812,47 @@ fn kernel_input<'a, T: Carrier, const L: usize>(
     }
 }
 
+#[inline(always)]
+fn eval_vertex_bindings_body<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    vertex: &super::plan::Vertex,
+    loop_momentum: &[T],
+    slot_momenta: &[std::sync::Arc<Vec<T>>],
+    data: &LaneData<T, L>,
+    scratch: &mut Scratch<T>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let mut inputs: Vec<Option<&[T]>> = Vec::new();
+    for binding in &vertex.bindings {
+        let kernel = &plan.kernels[binding.kernel];
+        inputs.clear();
+        inputs.extend(
+            binding
+                .inputs
+                .iter()
+                .map(|&i| kernel_input(i, loop_momentum, slot_momenta, None, data)),
+        );
+        for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
+            scratch.evaluate::<L>(terms, &inputs, data);
+            cadd::<T, L>(&mut out[entry * v..][..v], &scratch.total);
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn eval_vertex_bindings<T: Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        vertex: &super::plan::Vertex,
+        loop_momentum: &[T],
+        slot_momenta: &[std::sync::Arc<Vec<T>>],
+        data: &LaneData<T, L>,
+        scratch: &mut Scratch<T>,
+        out: &mut [T],
+    ) => eval_vertex_bindings_body;
+}
+
 /// `V` of vertex `vertex` at frame shift `shift`: one lane vector per vertex
 /// entry, the sum of its kernels' outputs.
 fn vertex_values<T: Carrier, const L: usize>(
@@ -769,18 +871,15 @@ fn vertex_values<T: Carrier, const L: usize>(
         .map(|&mask| data.momentum(mask))
         .collect();
     let mut out = vec![data.zero.clone(); vertex.entries.len() * v];
-    for binding in &vertex.bindings {
-        let kernel = &plan.kernels[binding.kernel];
-        let inputs: Vec<Option<&[T]>> = binding
-            .inputs
-            .iter()
-            .map(|&i| kernel_input(i, &loop_momentum, &slot_momenta, None, data))
-            .collect();
-        for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
-            scratch.evaluate::<L>(terms, &inputs, data);
-            cadd::<T, L>(&mut out[entry * v..][..v], &scratch.total);
-        }
-    }
+    eval_vertex_bindings::<T, L>(
+        plan,
+        vertex,
+        &loop_momentum,
+        &slot_momenta,
+        data,
+        scratch,
+        &mut out,
+    );
     out
 }
 
@@ -795,6 +894,41 @@ pub fn build_vertex<T: Carrier, const L: usize>(
     vertex_values(plan, vertex, shift, data, &mut scratch)
 }
 
+#[inline(always)]
+fn build_current_rows_body<T: Carrier, const L: usize>(
+    term: &super::plan::ContentTerm,
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    local: Option<&[u32]>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let row_len = term.width() * v;
+    let mut head = if term.dimensions.len() > 1 {
+        vec![data.zero.clone(); v]
+    } else {
+        Vec::new()
+    };
+    for (k, (_row, blocks)) in term.rows.iter().enumerate() {
+        if read.is_some_and(|read| !read[k]) {
+            continue;
+        }
+        let at = local.map_or(k, |local| local[k] as usize);
+        let target = &mut out[at * row_len..][..row_len];
+        block_components_body::<T, L>(term, blocks, data, target, &mut head);
+    }
+}
+
+dispatched! {
+    fn build_current_rows<T: Carrier, const L: usize>(
+        term: &super::plan::ContentTerm,
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        local: Option<&[u32]>,
+        out: &mut [T],
+    ) => build_current_rows_body;
+}
+
 /// Split current `id` of the plan: per term row, the `width` products `J[ν]`
 /// of the slots' block components; the rows `read` reads only (the plan's
 /// or a call's live rows; none: every row).
@@ -804,26 +938,177 @@ pub fn build_current<T: Carrier, const L: usize>(
     data: &LaneData<T, L>,
     read: Option<&ReadRows>,
 ) -> Vec<T> {
+    build_current_in::<T, L>(plan, id, data, read, None)
+}
+
+/// [`build_current`] in the layout of `compact`: a compact current holds the
+/// term rows `read` flags only, densely in ascending order (the same
+/// products per row).
+pub fn build_current_in<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    id: usize,
+    data: &LaneData<T, L>,
+    read: Option<&ReadRows>,
+    compact: Option<&CompactInputs>,
+) -> Vec<T> {
     let (content, term) = plan.currents[id];
     let term = &plan.contents[content].terms[term];
     let v = lane_vector_len(L);
     let row_len = term.width() * v;
-    let mut out = vec![data.zero.clone(); term.rows.len() * row_len];
-    let mut scratch = vec![data.zero.clone(); v];
     // The rows schedule B reads (all without the live-row pruning).
     let read = read.map(|rows| rows.currents[id].as_slice());
-    for (k, ((_row, blocks), target)) in term
-        .rows
-        .iter()
-        .zip(out.chunks_exact_mut(row_len))
-        .enumerate()
-    {
-        if read.is_some_and(|read| !read[k]) {
-            continue;
-        }
-        block_components::<T, L>(term, blocks, data, target, &mut scratch);
-    }
+    let local = compact_rows(
+        read,
+        compact.and_then(|compact| compact.currents[id]),
+        compact.and_then(|compact| compact.current_rows.get(id)?.as_deref()),
+    );
+    let rows = local.as_ref().map_or(term.rows.len(), |(_, kept)| *kept);
+    let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
+    let local = local.as_ref().map(|(local, _)| &**local);
+    build_current_rows::<T, L>(term, data, read, local, &mut out);
     out
+}
+
+/// The local row of each read row of a compact input (`kept` rows of the
+/// `read` ones; `formed`: the [`CompactInputs`]' map of them, if formed)
+/// and their count, or `None` for the full layout. A compact input is
+/// always built on its read rows.
+fn compact_rows<'a>(
+    read: Option<&[bool]>,
+    kept: Option<u32>,
+    formed: Option<&'a [u32]>,
+) -> Option<(std::borrow::Cow<'a, [u32]>, usize)> {
+    let kept = kept? as usize;
+    let read = read.expect("a compact input has its read rows");
+    debug_assert_eq!(read.iter().filter(|&&r| r).count(), kept);
+    let local = match formed {
+        Some(local) => {
+            debug_assert_eq!(local, CompactInputs::local_rows(read).as_slice());
+            std::borrow::Cow::Borrowed(local)
+        }
+        None => std::borrow::Cow::Owned(CompactInputs::local_rows(read)),
+    };
+    Some((local, kept))
+}
+
+/// Reals of `rows` rows of `row_len` reals (checked).
+fn slab_len(rows: usize, row_len: usize) -> usize {
+    rows.checked_mul(row_len)
+        .expect("a chunk input slab exceeds the address space")
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn contract_split_factor_term_body<T: Carrier, const L: usize>(
+    term: &super::plan::ContentTerm,
+    entries: &[super::plan::VertexEntry],
+    fused: &[usize],
+    values: &[T],
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    local: Option<&[u32]>,
+    row_len: usize,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let reads = |row: usize| read.is_none_or(|read| read[row]);
+    let at = |row: usize| local.map_or(row, |local| local[row] as usize);
+    if term.dimensions.len() == 1 {
+        let width_len = term.dimensions[0] * v;
+        for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+            let comps = &data.block_row(blocks[0] as usize)[..width_len];
+            let target = &mut out[at(row) * row_len..][..row_len];
+            for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
+                cmac_into::<T, L>(
+                    &mut target[f * v..][..v],
+                    &values[e * v..][..v],
+                    &comps[nu * v..][..v],
+                );
+            }
+        }
+        return;
+    }
+    let mut components = vec![data.zero.clone(); term.width() * v];
+    let mut head = vec![data.zero.clone(); v];
+    for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+        block_components_body::<T, L>(term, blocks, data, &mut components, &mut head);
+        let target = &mut out[at(row) * row_len..][..row_len];
+        for (e, (&(_b, nu, _bp, _exponents), &f)) in entries.iter().zip(fused).enumerate() {
+            cmac_into::<T, L>(
+                &mut target[f * v..][..v],
+                &values[e * v..][..v],
+                &components[nu * v..][..v],
+            );
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn contract_split_factor_term<T: Carrier, const L: usize>(
+        term: &super::plan::ContentTerm,
+        entries: &[super::plan::VertexEntry],
+        fused: &[usize],
+        values: &[T],
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        local: Option<&[u32]>,
+        row_len: usize,
+        out: &mut [T],
+    ) => contract_split_factor_term_body;
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn eval_fused_factor_term_body<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    term: &super::plan::ContentTerm,
+    loop_momentum: &[T],
+    slot_momenta: &[std::sync::Arc<Vec<T>>],
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    local: Option<&[u32]>,
+    row_len: usize,
+    scratch: &mut Scratch<T>,
+    out: &mut [T],
+) {
+    let v = lane_vector_len(L);
+    let reads = |row: usize| read.is_none_or(|read| read[row]);
+    let mut inputs: Vec<Option<&[T]>> = Vec::new();
+    for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
+        let at = local.map_or(row, |local| local[row] as usize);
+        let target = &mut out[at * row_len..][..row_len];
+        for binding in &term.bindings {
+            let kernel = &plan.kernels[binding.kernel];
+            inputs.clear();
+            inputs.extend(
+                binding
+                    .inputs
+                    .iter()
+                    .map(|&i| kernel_input(i, loop_momentum, slot_momenta, Some(blocks), data)),
+            );
+            for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
+                scratch.evaluate::<L>(terms, &inputs, data);
+                cadd::<T, L>(&mut target[entry * v..][..v], &scratch.total);
+            }
+        }
+    }
+}
+
+dispatched! {
+    #[allow(clippy::too_many_arguments)]
+    fn eval_fused_factor_term<T: Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        term: &super::plan::ContentTerm,
+        loop_momentum: &[T],
+        slot_momenta: &[std::sync::Arc<Vec<T>>],
+        data: &LaneData<T, L>,
+        read: Option<&[bool]>,
+        local: Option<&[u32]>,
+        row_len: usize,
+        scratch: &mut Scratch<T>,
+        out: &mut [T],
+    ) => eval_fused_factor_term_body;
 }
 
 /// `X(J)` of factor `id`: per content row, one lane vector per fused entry.
@@ -840,16 +1125,51 @@ pub fn build_factor<T: Carrier, const L: usize>(
     data: &LaneData<T, L>,
     read: Option<&ReadRows>,
 ) -> Vec<T> {
+    build_factor_in::<T, L>(plan, id, data, read, None)
+}
+
+/// [`build_factor`] in the layout of `compact`: a compact factor holds the
+/// content rows `read` flags only, densely in ascending order, each formed
+/// by the same terms in the same order (several terms may add into one
+/// content row).
+pub fn build_factor_in<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    id: usize,
+    data: &LaneData<T, L>,
+    read: Option<&ReadRows>,
+    compact: Option<&CompactInputs>,
+) -> Vec<T> {
     let (content_index, shift) = plan.factors[id];
+    let read = read.map(|rows| rows.factors[id].as_slice());
+    let local = compact_rows(
+        read,
+        compact.and_then(|compact| compact.factors[id]),
+        compact.and_then(|compact| compact.factor_rows.get(id)?.as_deref()),
+    );
+    build_factor_of::<T, L>(plan, content_index, shift, data, read, local)
+}
+
+/// Build the fused factor `X(J)` for `(content_index, shift)` directly
+/// (independent of whether `(content_index, shift)` appears in `plan.factors`
+/// or only in a split step's `(part.content, group.shift)`).
+fn build_factor_of<T: Carrier, const L: usize>(
+    plan: &LoopProgramV4,
+    content_index: usize,
+    shift: u64,
+    data: &LaneData<T, L>,
+    read: Option<&[bool]>,
+    local: Option<(std::borrow::Cow<'_, [u32]>, usize)>,
+) -> Vec<T> {
     let content = &plan.contents[content_index];
     let v = lane_vector_len(L);
     let row_len = content.factor_row() * v;
-    let mut out = vec![data.zero.clone(); content.rows * row_len];
+    let rows = local.as_ref().map_or(content.rows, |(_, kept)| *kept);
+    let mut out = vec![data.zero.clone(); slab_len(rows, row_len)];
+    let local = local.as_ref().map(|(local, _)| &**local);
     let loop_momentum = data.momentum(shift);
     let mut scratch = Scratch::<T>::new(&data.zero, v);
     // The content rows schedule B reads (all without the live-row pruning):
     // the others stay zero.
-    let read = read.map(|rows| rows.factors[id].as_slice());
     let reads = |row: usize| read.is_none_or(|read| read[row]);
     for term in &content.terms {
         if let Some(split) = &term.vertex {
@@ -858,73 +1178,75 @@ pub fn build_factor<T: Carrier, const L: usize>(
             }
             let vertex = &plan.vertices[split.id];
             let values = vertex_values(plan, split.id, shift, data, &mut scratch);
-            let mut components = vec![data.zero.clone(); term.width() * v];
-            let mut product = vec![data.zero.clone(); v];
-            for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
-                block_components::<T, L>(term, blocks, data, &mut components, &mut product);
-                let target = &mut out[row * row_len..][..row_len];
-                for (e, (&(_b, nu, _bp, _exponents), &fused)) in
-                    vertex.entries.iter().zip(&split.fused).enumerate()
-                {
-                    cmul_into::<T, L>(
-                        &mut product,
-                        &values[e * v..][..v],
-                        &components[nu * v..][..v],
-                    );
-                    cadd::<T, L>(&mut target[fused * v..][..v], &product);
-                }
-            }
+            contract_split_factor_term::<T, L>(
+                term,
+                &vertex.entries,
+                &split.fused,
+                &values,
+                data,
+                read,
+                local,
+                row_len,
+                &mut out,
+            );
+            continue;
+        }
+        if !term.rows.iter().any(|(row, _)| reads(row)) {
             continue;
         }
         let slot_momenta: Vec<_> = term.slots.iter().map(|&mask| data.momentum(mask)).collect();
-        for (row, blocks) in term.rows.iter().filter(|&(row, _)| reads(row)) {
-            let target = &mut out[row * row_len..][..row_len];
-            for binding in &term.bindings {
-                let kernel = &plan.kernels[binding.kernel];
-                let inputs: Vec<Option<&[T]>> = binding
-                    .inputs
-                    .iter()
-                    .map(|&i| kernel_input(i, &loop_momentum, &slot_momenta, Some(blocks), data))
-                    .collect();
-                for (terms, &entry) in kernel.outputs.iter().zip(&binding.entries) {
-                    scratch.evaluate::<L>(terms, &inputs, data);
-                    cadd::<T, L>(&mut target[entry * v..][..v], &scratch.total);
-                }
-            }
-        }
+        eval_fused_factor_term::<T, L>(
+            plan,
+            term,
+            &loop_momentum,
+            &slot_momenta,
+            data,
+            read,
+            local,
+            row_len,
+            &mut scratch,
+            &mut out,
+        );
     }
     out
 }
 
 /// `J[nu]`: the products of the slots' block components of one row, flat
 /// over the slots with the first slot slowest.
-fn block_components<T: Carrier, const L: usize>(
+#[inline(always)]
+fn block_components_body<T: Carrier, const L: usize>(
     term: &super::plan::ContentTerm,
     blocks: &[u32],
     data: &LaneData<T, L>,
     out: &mut [T],
-    scratch: &mut [T],
+    head: &mut [T],
 ) {
     let v = lane_vector_len(L);
-    let mut filled = 1;
-    for x in &mut out[..v] {
-        *x = data.zero.clone();
+    if term.dimensions.is_empty() {
+        for x in &mut out[..L] {
+            *x = data.zero.one();
+        }
+        for x in &mut out[L..v] {
+            *x = data.zero.clone();
+        }
+        return;
     }
-    for x in &mut out[..L] {
-        *x = data.zero.one();
-    }
-    let mut head = vec![data.zero.clone(); v];
-    for (slot, &dimension) in term.dimensions.iter().enumerate() {
+    let d0 = term.dimensions[0];
+    let first_row = &data.block_row(blocks[0] as usize)[..d0 * v];
+    out[..d0 * v].clone_from_slice(first_row);
+    let mut filled = d0;
+    for (slot, &dimension) in term.dimensions.iter().enumerate().skip(1) {
+        let block_id = blocks[slot] as usize;
         // Expand in place from the back: nu = previous * dimension + k.
         for previous in (0..filled).rev() {
-            head.clone_from_slice(&out[previous * v..][..v]);
+            head[..v].clone_from_slice(&out[previous * v..][..v]);
             for k in (0..dimension).rev() {
+                let dst_off = (previous * dimension + k) * v;
                 cmul_into::<T, L>(
-                    scratch,
-                    &head,
-                    data.block_component(blocks[slot] as usize, k),
+                    &mut out[dst_off..dst_off + v],
+                    &head[..v],
+                    data.block_component(block_id, k),
                 );
-                out[(previous * dimension + k) * v..][..v].clone_from_slice(scratch);
             }
         }
         filled *= dimension;
@@ -947,10 +1269,14 @@ impl<T: Carrier> Scratch<T> {
         }
     }
 
-    fn total_clear(&mut self) {
-        clear(&mut self.total);
+    #[inline(always)]
+    fn total_clear(&mut self, zero: &T) {
+        for x in &mut self.total {
+            *x = zero.clone();
+        }
     }
 
+    #[inline(always)]
     fn value_set(&mut self, constant: &Complex<T>) {
         let half = self.value.len() / 2;
         for l in 0..half {
@@ -959,24 +1285,27 @@ impl<T: Carrier> Scratch<T> {
         }
     }
 
+    #[inline(always)]
     fn value_mul<const L: usize>(&mut self, factor: &[T]) {
         cmul_into::<T, L>(&mut self.product, &self.value, factor);
         std::mem::swap(&mut self.value, &mut self.product);
     }
 
+    #[inline(always)]
     fn total_add<const L: usize>(&mut self) {
         cadd::<T, L>(&mut self.total, &self.value);
     }
 
     /// `total = Σ_terms constant Π input^power` (the reference executor's
     /// `ExactKernel.evaluate` order).
+    #[inline(always)]
     fn evaluate<const L: usize>(
         &mut self,
         terms: &[super::plan::KernelTerm],
         inputs: &[Option<&[T]>],
         data: &LaneData<T, L>,
     ) {
-        self.total_clear();
+        self.total_clear(&data.zero);
         for term in terms {
             self.value_set(data.constant(term.constant));
             for &(position, power) in &term.monomial {
@@ -1041,10 +1370,25 @@ impl<T: Carrier> Pool<T> {
         })
     }
 
+    /// A buffer of `len` reals without zeroing a reused held buffer: the
+    /// caller overwrites every element that any later step reads.
+    pub fn take_unzeroed(&mut self, len: usize) -> Vec<T> {
+        self.take_with(len, |_| {})
+    }
+
     /// A buffer of `len` reals: the held buffer of the smallest capacity
     /// that fits (never reallocated), its held values (up to `len`) given
     /// to `zero` and the rest zero, else a new zero one.
     fn take_with(&mut self, len: usize, zero: impl FnOnce(&mut [T])) -> Vec<T> {
+        let held = self.checkout(len);
+        Self::form(held, len, &self.zero, zero)
+    }
+
+    /// [`Self::take`] in two halves, for a pool shared between workers:
+    /// under its lock, the held buffer of the smallest capacity that fits
+    /// (`None`: none does), its values as they are, `len` reals counted
+    /// live; then, with the lock released, [`Self::zeroed`] of it.
+    pub fn checkout(&mut self, len: usize) -> Option<Vec<T>> {
         let fit = self
             .free
             .iter()
@@ -1052,24 +1396,224 @@ impl<T: Carrier> Pool<T> {
             .filter(|(_, buffer)| buffer.capacity() >= len)
             .min_by_key(|(_, buffer)| buffer.capacity())
             .map(|(index, _)| index);
-        let buffer = match fit {
-            Some(index) => {
-                let mut buffer = self.free.swap_remove(index);
-                buffer.truncate(len);
-                zero(&mut buffer);
-                buffer.resize(len, self.zero.clone());
-                buffer
-            }
-            None => vec![self.zero.clone(); len],
-        };
         self.live += len;
         self.peak = self.peak.max(self.live);
-        buffer
+        fit.map(|index| self.free.swap_remove(index))
+    }
+
+    /// The zero buffer of `len` reals [`Self::take`] hands out, formed from
+    /// a [`Self::checkout`]'s `held` buffer (`zero`: the pool's
+    /// [`Self::zero`]).
+    pub fn zeroed(held: Option<Vec<T>>, len: usize, zero: &T) -> Vec<T> {
+        Self::form(held, len, zero, |held| clear(held))
+    }
+
+    fn form(held: Option<Vec<T>>, len: usize, zero: &T, clear: impl FnOnce(&mut [T])) -> Vec<T> {
+        match held {
+            Some(mut buffer) => {
+                buffer.truncate(len);
+                clear(&mut buffer);
+                buffer.resize(len, zero.clone());
+                buffer
+            }
+            None => vec![zero.clone(); len],
+        }
+    }
+
+    /// The zero of the pool's buffers.
+    pub fn zero(&self) -> &T {
+        &self.zero
     }
 
     pub fn give(&mut self, buffer: Vec<T>) {
         self.live -= buffer.len();
         self.free.push(buffer);
+    }
+
+    /// Reals of the buffers handed out and not given back.
+    pub fn live(&self) -> usize {
+        self.live
+    }
+
+    /// Drop held buffers, largest first, until those kept hold at most
+    /// `reals` (bounded retention between walks; a later walk allocates
+    /// what it needs again).
+    pub fn trim(&mut self, reals: usize) {
+        let mut held: usize = self.free.iter().map(Vec::capacity).sum();
+        if held <= reals {
+            return;
+        }
+        self.free.sort_unstable_by_key(Vec::capacity);
+        while held > reals {
+            let Some(buffer) = self.free.pop() else {
+                break;
+            };
+            held -= buffer.capacity();
+        }
+    }
+
+    /// Reals the held buffers can store.
+    pub fn held(&self) -> usize {
+        self.free.iter().map(Vec::capacity).sum()
+    }
+}
+
+/// The reals a worker's object pool keeps between family walks
+/// (bounded retention): 2^27 reals, 1 GiB of binary64.
+pub const RETAINED_POOL_REALS: usize = 1 << 27;
+
+/// The bytes a worker's scratch vector keeps between walks; a larger one
+/// (an exceptional walk) is released after use.
+pub const RETAINED_SCRATCH_BYTES: usize = 8 << 20;
+
+/// The owned scratch of one worker's family walks: its
+/// open-object [`Pool`] and the walk's index and accumulator buffers, kept
+/// across the walks of an evaluation instead of allocated per walk.
+/// Borrowed views (`FusedTerm`, `SeededSplitPart`, the evaluator slices)
+/// stay walk-local. Every walk starts from the same logical state: empty
+/// lists, `row_to_slot` all `u32::MAX` (a walk resets the entries it sets),
+/// no step output held. A walk that fails gives every buffer it holds back
+/// to the pool before it returns ([`Self::end_walk`] the step outputs still
+/// held), so its live reals return to their value at the walk's start. A
+/// walk that never ends (a panic) leaves the scratch dirty, and the next
+/// walk resets it whole ([`Self::begin_walk`]): the buffers the panic
+/// dropped are no longer counted live.
+pub struct WorkerScratch<T> {
+    pub objects: Pool<T>,
+    pub(super) outputs: Vec<Option<Vec<T>>>,
+    pub(super) weights: Vec<T>,
+    pub(super) row_to_slot: Vec<u32>,
+    pub(super) starts: Vec<u32>,
+    pub(super) write_pos: Vec<u32>,
+    pub(super) split_entries: Vec<SplitRowEntry>,
+    pub(super) fused_rows: Vec<u32>,
+    pub(super) fused_links: Vec<(u32, u32)>,
+    pub(super) unpacked: Vec<RowLink>,
+    pub(super) need_zero: Vec<bool>,
+    pub(super) t_row: Vec<T>,
+    pub(super) t_seeded: Vec<T>,
+    pub(super) parts_by_group: Vec<Vec<(usize, usize)>>,
+    /// A walk began and has not ended through [`Self::end_walk`].
+    dirty: bool,
+    /// The pool's live reals when the current walk began: every buffer a
+    /// walk takes is given back or dropped by its end.
+    base: usize,
+    /// Walks begun on this scratch (diagnostics and tests).
+    walks: usize,
+}
+
+impl<T: Carrier> WorkerScratch<T> {
+    pub fn new(zero: &T) -> Self {
+        Self {
+            objects: Pool::new(zero),
+            outputs: Vec::new(),
+            weights: Vec::new(),
+            row_to_slot: Vec::new(),
+            starts: Vec::new(),
+            write_pos: Vec::new(),
+            split_entries: Vec::new(),
+            fused_rows: Vec::new(),
+            fused_links: Vec::new(),
+            unpacked: Vec::new(),
+            need_zero: Vec::new(),
+            t_row: Vec::new(),
+            t_seeded: Vec::new(),
+            parts_by_group: Vec::new(),
+            dirty: false,
+            base: 0,
+            walks: 0,
+        }
+    }
+
+    /// Start a walk of `steps` steps: a scratch an earlier walk left dirty
+    /// is reset whole first; the step outputs start empty.
+    pub(super) fn begin_walk(&mut self, steps: usize) {
+        if self.dirty {
+            self.reset();
+        }
+        self.dirty = true;
+        self.walks += 1;
+        self.base = self.objects.live;
+        self.objects.begin();
+        self.outputs.clear();
+        self.outputs.resize_with(steps, || None);
+        self.weights.clear();
+    }
+
+    /// End a walk: the outputs still held go back to the pool, the
+    /// row map is reset whole after a walk that failed (it may have stopped
+    /// between setting and resetting entries), and buffers beyond the
+    /// retention bounds are released. Every buffer the walk took is then
+    /// back in the pool: its live reals are those at its start.
+    pub(super) fn end_walk(&mut self, completed: bool) {
+        for out in self.outputs.drain(..).flatten() {
+            self.objects.give(out);
+        }
+        if !completed {
+            self.row_to_slot.fill(u32::MAX);
+        }
+        debug_assert_eq!(
+            self.objects.live, self.base,
+            "a family walk gives back every buffer it takes"
+        );
+        self.release_oversized();
+        self.dirty = false;
+    }
+
+    /// Back to the logical start state (after a walk that never ended):
+    /// the step outputs still held go back to the pool, and the buffers the
+    /// walk dropped (unwinding) are no longer counted live.
+    fn reset(&mut self) {
+        for out in self.outputs.drain(..).flatten() {
+            self.objects.give(out);
+        }
+        self.objects.live = self.base;
+        self.row_to_slot.fill(u32::MAX);
+        self.starts.clear();
+        self.write_pos.clear();
+        self.split_entries.clear();
+        self.fused_rows.clear();
+        self.fused_links.clear();
+        self.unpacked.clear();
+        self.need_zero.clear();
+        for parts in &mut self.parts_by_group {
+            parts.clear();
+        }
+        self.dirty = false;
+    }
+
+    fn release_oversized(&mut self) {
+        fn bounded<X>(values: &mut Vec<X>) {
+            if values.capacity() * std::mem::size_of::<X>().max(1) > RETAINED_SCRATCH_BYTES {
+                *values = Vec::new();
+            }
+        }
+        bounded(&mut self.weights);
+        bounded(&mut self.row_to_slot);
+        bounded(&mut self.starts);
+        bounded(&mut self.write_pos);
+        bounded(&mut self.split_entries);
+        bounded(&mut self.fused_rows);
+        bounded(&mut self.fused_links);
+        bounded(&mut self.unpacked);
+        bounded(&mut self.need_zero);
+        bounded(&mut self.t_row);
+        bounded(&mut self.t_seeded);
+        if self.parts_by_group.len() > 4096 {
+            self.parts_by_group = Vec::new();
+        }
+        self.parts_by_group.iter_mut().for_each(bounded);
+        self.objects.trim(RETAINED_POOL_REALS);
+    }
+
+    /// Walks begun on this scratch.
+    pub fn walks(&self) -> usize {
+        self.walks
+    }
+
+    /// Whether a walk began and did not end (an early exit).
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
     }
 }
 
@@ -1084,11 +1628,22 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
     let mut written: Vec<Option<Vec<bool>>> = steps
         .iter()
         .map(|step| {
-            (step.split.is_none() && step.trace.is_none()).then(|| {
-                let mut rows = vec![false; step.rows * columns];
-                for link in step.edges.iter().flat_map(|edge| &edge.links) {
-                    if let Some(row) = rows.get_mut(link.output as usize) {
-                        *row = true;
+            step.trace.is_none().then(|| {
+                let mut rows = vec![false; step.object_rows(columns)];
+                match &step.split {
+                    None => {
+                        for link in step.edges.iter().flat_map(|edge| &edge.links) {
+                            if let Some(row) = rows.get_mut(link.output as usize) {
+                                *row = true;
+                            }
+                        }
+                    }
+                    Some(split) => {
+                        for &target in split.groups.iter().flat_map(|g| &g.targets) {
+                            if let Some(row) = rows.get_mut(target as usize) {
+                                *row = true;
+                            }
+                        }
                     }
                 }
                 rows
@@ -1124,11 +1679,12 @@ pub fn written_rows(family: &super::plan::Family, columns: usize) -> Vec<Option<
 }
 
 /// The buffer pools of one evaluation (lit-dress lever E): per worker thread
-/// of the executor's pool its open-object [`Pool`], and one pool of family
-/// accumulator buffers, kept across the family walks and chunks of the call
-/// (their sizes follow the plan; freed with the call).
+/// of the executor's pool its [`WorkerScratch`] (open-object [`Pool`] and
+/// walk buffers), and one pool of family accumulator buffers,
+/// kept across the family walks and chunks of the call (their sizes follow
+/// the plan; freed with the call).
 pub struct Workspaces<T> {
-    objects: Vec<std::sync::Mutex<Pool<T>>>,
+    objects: Vec<std::sync::Mutex<WorkerScratch<T>>>,
     pub numerators: std::sync::Mutex<Pool<T>>,
     zero: T,
 }
@@ -1137,16 +1693,18 @@ impl<T: Carrier> Workspaces<T> {
     pub fn new(threads: usize, zero: &T) -> Self {
         Self {
             objects: (0..threads.max(1))
-                .map(|_| std::sync::Mutex::new(Pool::new(zero)))
+                .map(|_| std::sync::Mutex::new(WorkerScratch::new(zero)))
                 .collect(),
             numerators: std::sync::Mutex::new(Pool::new(zero)),
             zero: zero.zero(),
         }
     }
 
-    /// The open-object pool of the calling worker thread (the first one off
-    /// the executor's pool), or a pool of its own where that one is in use
-    /// (a walk never waits for another).
+    /// The scratch of the calling worker thread (the first one off the
+    /// executor's pool), or a scratch of its own where that one is in use
+    /// (nested Rayon execution: a walk never waits for another). A scratch
+    /// whose last walk panicked (its mutex poisoned) is taken as it is: it
+    /// is dirty, so the next walk resets it ([`WorkerScratch::begin_walk`]).
     pub fn objects(&self) -> Objects<'_, T> {
         let index = rayon::current_thread_index().unwrap_or(0) % self.objects.len();
         match self.objects[index].try_lock() {
@@ -1154,32 +1712,47 @@ impl<T: Carrier> Workspaces<T> {
             Err(std::sync::TryLockError::Poisoned(poisoned)) => {
                 Objects::Shared(poisoned.into_inner())
             }
-            Err(std::sync::TryLockError::WouldBlock) => Objects::Own(Pool::new(&self.zero)),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                Objects::Own(Box::new(WorkerScratch::new(&self.zero)))
+            }
         }
+    }
+
+    /// The walks begun on the shared worker scratches.
+    pub fn walks(&self) -> usize {
+        self.objects
+            .iter()
+            .map(|scratch| {
+                scratch
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .walks()
+            })
+            .sum()
     }
 }
 
-/// A family walk's open-object pool ([`Workspaces::objects`]).
+/// A family walk's worker scratch ([`Workspaces::objects`]).
 pub enum Objects<'a, T> {
-    Shared(std::sync::MutexGuard<'a, Pool<T>>),
-    Own(Pool<T>),
+    Shared(std::sync::MutexGuard<'a, WorkerScratch<T>>),
+    Own(Box<WorkerScratch<T>>),
 }
 
 impl<T> std::ops::Deref for Objects<'_, T> {
-    type Target = Pool<T>;
-    fn deref(&self) -> &Pool<T> {
+    type Target = WorkerScratch<T>;
+    fn deref(&self) -> &WorkerScratch<T> {
         match self {
             Self::Shared(guard) => guard,
-            Self::Own(pool) => pool,
+            Self::Own(scratch) => scratch,
         }
     }
 }
 
 impl<T> std::ops::DerefMut for Objects<'_, T> {
-    fn deref_mut(&mut self) -> &mut Pool<T> {
+    fn deref_mut(&mut self) -> &mut WorkerScratch<T> {
         match self {
             Self::Shared(guard) => guard,
-            Self::Own(pool) => pool,
+            Self::Own(scratch) => scratch,
         }
     }
 }

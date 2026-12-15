@@ -1272,6 +1272,7 @@ class InducedColumns:
                 stability=stability,
                 rows=self._rows(),
                 reduction=reduction,
+                resolved=self.resolved,
             )
         sources = observables.sources
         forms = observables.forms(precision)
@@ -1502,11 +1503,12 @@ class InducedObservables:
         evaluate_correlated_many``), ``resolved`` (a colour resolution,
         ``COLOUR_RESOLUTIONS``, or (resolution, the selected helicity rows):
         a resolved helicity selection, whose outputs read, so whose
-        executor dresses, the selected rows only) or ``selection`` (a
-        ``selection.column``: its helicity rows). Rows are a ``member``'s
-        own."""
+        executor dresses, the selected rows only), ``selection`` (a
+        ``selection.column``: its helicity rows) or ``point-selection``
+        (several columns, one output each: per-point selections of one
+        batch). Rows are a ``member``'s own."""
 
-        from .selection import SELECTION
+        from .selection import POINT_SELECTION, SELECTION
 
         def representative(rows: Any) -> Any:
             if member is None or rows is None:
@@ -1545,6 +1547,15 @@ class InducedObservables:
             if value.basis is not None:
                 raise ValueError("a loop-induced process has no colour-flow selection")
             outputs = [Output(value.key, INCLUSIVE, representative(value.rows))]
+        elif kind == POINT_SELECTION:
+            # Per-point selections (``helicity_by_point``): one output per
+            # distinct column, dressed as one union of rows.
+            if any(column.basis is not None for column in value):
+                raise ValueError("a loop-induced process has no colour-flow selection")
+            outputs = [
+                Output(column.key, INCLUSIVE, representative(column.rows))
+                for column in dict.fromkeys(value)
+            ]
         else:
             raise ValueError(f"unknown column set {kind!r}")
         return InducedColumns(self, outputs, member, resolved=kind == "resolved")

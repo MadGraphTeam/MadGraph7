@@ -97,6 +97,8 @@ fn lanes(
         scales: Vec::new(),
         s_matrix: Vec::new(),
         coefficients: Vec::new(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     };
     for (p, point) in points.iter().enumerate() {
         for column in 0..columns {
@@ -141,6 +143,8 @@ fn copy(group: &FamilyLanes<f64>) -> FamilyLanes<f64> {
         scales: group.scales.clone(),
         s_matrix: group.s_matrix.clone(),
         coefficients: group.coefficients.clone(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     }
 }
 
@@ -161,6 +165,8 @@ fn dd(group: &FamilyLanes<f64>) -> FamilyLanes<DoubleFloat> {
         scales: lift(&group.scales),
         s_matrix: lift(&group.s_matrix),
         coefficients: lift(&group.coefficients),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     }
 }
 
@@ -261,6 +267,8 @@ fn reference_arbitrary(groups: &[FamilyLanes<f64>], poles: Poles, digits: u32) -
             scales: lift(&g.scales),
             s_matrix: lift(&g.s_matrix),
             coefficients: lift(&g.coefficients),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         })
         .collect();
     V2Backend::<Float>::begin(&mut backend);
@@ -729,6 +737,8 @@ fn batch_composition_and_chunking_are_bitwise() {
             scales: a.scales[range.clone()].to_vec(),
             s_matrix: a.s_matrix[range.start * n * n..range.end * n * n].to_vec(),
             coefficients: a.coefficients[range.start * width..range.end * width].to_vec(),
+            partners: Vec::new(),
+            kinematics: Vec::new(),
         };
         let (one, _) = reduce(&mut backend, &[part], Poles::All, None);
         assert_eq!(one[0], together[0][range], "point {p}");
@@ -917,6 +927,8 @@ fn lifted(groups: &[FamilyLanes<f64>], bits: u32) -> Vec<FamilyLanes<Float>> {
                 scales: g.scales.iter().map(complex).collect(),
                 s_matrix,
                 coefficients: g.coefficients.iter().map(complex).collect(),
+                partners: Vec::new(),
+                kinematics: Vec::new(),
             }
         })
         .collect()
@@ -983,6 +995,8 @@ fn extended_worst(
                     scales: c(&g.scales),
                     s_matrix: c(&g.s_matrix),
                     coefficients: c(&g.coefficients),
+                    partners: Vec::new(),
+                    kinematics: Vec::new(),
                 }
             })
             .collect();
@@ -1411,6 +1425,8 @@ fn rotation_blind_row() -> Vec<FamilyLanes<f64>> {
         scales: Vec::new(),
         s_matrix: Vec::new(),
         coefficients: Vec::new(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     };
     for (column, lane) in lanes.iter().enumerate() {
         group.points.push(0);
@@ -2130,6 +2146,8 @@ fn the_unchecked_extended_carriers_serve_the_gates_refusals_by_the_last_resort()
                 scales: c(&g.scales),
                 s_matrix: c(&g.s_matrix),
                 coefficients: c(&g.coefficients),
+                partners: Vec::new(),
+                kinematics: Vec::new(),
             }
         })
         .collect();
@@ -2361,6 +2379,8 @@ fn an_arbitrary_rescaled_check_is_at_the_working_precision() {
         scales: g.scales[1..2].to_vec(),
         s_matrix: g.s_matrix[n * n..2 * n * n].to_vec(),
         coefficients: g.coefficients[width..2 * width].to_vec(),
+        partners: Vec::new(),
+        kinematics: Vec::new(),
     };
     let (_, single) = run(std::slice::from_ref(&alone), ReductionCheck::RESCALED);
     assert_eq!(single[0][0], rescaled[0][1]);

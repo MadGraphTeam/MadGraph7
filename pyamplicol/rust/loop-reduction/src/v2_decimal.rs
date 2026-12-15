@@ -590,9 +590,9 @@ pub type AmplitudeVector<N> = Vec<Vec<C<N>>>;
 /// `rusticol_core::loop_v2::interference::square_amplitudes` (Python's
 /// `induced.native_square`).
 #[allow(clippy::too_many_arguments)]
-pub fn square_amplitudes_python<A: Arith>(
+pub fn square_amplitudes_python<A: Arith, V: std::borrow::Borrow<AmplitudeVector<A::N>>>(
     arith: &A,
-    vectors: &[Option<AmplitudeVector<A::N>>],
+    vectors: &[Option<V>],
     rows: usize,
     size: usize,
     width: usize,
@@ -614,23 +614,33 @@ pub fn square_amplitudes_python<A: Arith>(
                 else {
                     continue;
                 };
+                let (a, b) = (a.borrow(), b.borrow());
+                // `Σ_u G_{tu} b_{u,j}` once per (t, j): the same operations
+                // the convolution below reads for every (k, i).
+                let terms = a.len().min(size);
+                let mut inners = Vec::with_capacity(terms * width);
+                for t in 0..terms {
+                    for j in 0..width {
+                        let mut inner = zero.clone();
+                        for (u, right_cell) in b.iter().enumerate().take(size) {
+                            inner = cadd(
+                                arith,
+                                &inner,
+                                &cmul(arith, &metric[t * size + u], &right_cell[j]),
+                            );
+                        }
+                        inners.push(inner);
+                    }
+                }
                 for (k, slot) in totals.iter_mut().enumerate() {
                     let mut total = zero.clone();
                     for i in 0..=k {
                         let j = k - i;
                         for (t, left_cell) in a.iter().enumerate().take(size) {
-                            let mut inner = zero.clone();
-                            for (u, right_cell) in b.iter().enumerate().take(size) {
-                                inner = cadd(
-                                    arith,
-                                    &inner,
-                                    &cmul(arith, &metric[t * size + u], &right_cell[j]),
-                                );
-                            }
                             total = cadd(
                                 arith,
                                 &total,
-                                &cmul(arith, &conj(arith, &left_cell[i]), &inner),
+                                &cmul(arith, &conj(arith, &left_cell[i]), &inners[t * width + j]),
                             );
                         }
                     }

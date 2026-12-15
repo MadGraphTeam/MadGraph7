@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from numbers import Integral, Real
@@ -123,14 +124,56 @@ def profile_stages(
     return out
 
 
+class StageTotals(dict[str, float]):
+    """The stage seconds ``collected_stage_seconds`` adds up, and the native
+    threads of the latest report it saw (``threads``; None: none
+    reported)."""
+
+    threads: int | None = None
+
+
+# The totals of the active ``collected_stage_seconds`` context, which the
+# selection columns' native calls (``publish_native_report``) also feed.
+_REPORT_SINK: ContextVar[StageTotals | None] = ContextVar(
+    "pyamplicol_native_report_sink", default=None
+)
+
+
+def _add_report(totals: StageTotals, report: Any) -> None:
+    """Add a native report's stage seconds (and threads) to ``totals``."""
+
+    if not isinstance(report, Mapping):
+        return
+    seconds = report.get("seconds")
+    if isinstance(seconds, Mapping):
+        for name, value in seconds.items():
+            totals[str(name)] = totals.get(str(name), 0.0) + float(value)
+    threads = report.get("threads")
+    if isinstance(threads, int) and not isinstance(threads, bool) and threads > 0:
+        totals.threads = threads
+
+
+def publish_native_report(report: Any) -> None:
+    """Record the report of a native call outside the runtime's own
+    executor (a helicity selection's columns, ``native_observables.
+    StoredColumns``) in the active ``collected_stage_seconds`` context;
+    nothing outside one."""
+
+    totals = _REPORT_SINK.get()
+    if totals is not None:
+        _add_report(totals, report)
+
+
 @contextmanager
-def collected_stage_seconds(runtime: Any) -> Iterator[dict[str, float] | None]:
+def collected_stage_seconds(runtime: Any) -> Iterator[StageTotals | None]:
     """Collect the stage seconds of every native call a loaded v2 virtual
-    runtime's executor makes while the context is active: each call's
-    always-on stage report (``NativeExecutor.last_report["seconds"]``) is
-    added to the yielded mapping, so a public call that runs several native
-    batches (a per-point fallback, a rescue level, one batch per scale)
-    counts every one. Nothing is timed for it, and only this runtime's
+    runtime makes while the context is active: each call's always-on stage
+    report (``NativeExecutor.last_report["seconds"]``) is added to the
+    yielded mapping, so a public call that runs several native batches (a
+    per-point fallback, a rescue level, one batch per scale) counts every
+    one, and so does a helicity selection's columns' call
+    (``publish_native_report``); ``threads`` keeps the latest report's
+    native threads. Nothing is timed for it, and only this runtime's
     executor records, for the duration of the context (its class is switched
     to a recording subclass and back); None is yielded for a runtime without
     a native executor report."""
@@ -141,12 +184,14 @@ def collected_stage_seconds(runtime: Any) -> Iterator[dict[str, float] | None]:
         yield None
         return
     original = type(executor)
-    totals: dict[str, float] = {}
+    totals = StageTotals()
     executor.__class__ = _recording_executor(original)
     executor.__dict__[_STAGE_TOTALS] = totals
+    token = _REPORT_SINK.set(totals)
     try:
         yield totals
     finally:
+        _REPORT_SINK.reset(token)
         executor.__class__ = original
         executor.__dict__.pop(_STAGE_TOTALS, None)
 
@@ -169,10 +214,8 @@ def _recording_executor(base: type) -> type:
     def put(self: Any, report: Any) -> None:
         self.__dict__["last_report"] = report
         totals = self.__dict__.get(_STAGE_TOTALS)
-        seconds = report.get("seconds") if isinstance(report, Mapping) else None
-        if totals is not None and isinstance(seconds, Mapping):
-            for name, value in seconds.items():
-                totals[str(name)] = totals.get(str(name), 0.0) + float(value)
+        if totals is not None:
+            _add_report(totals, report)
 
     recording = type(base.__name__, (base,), {"last_report": property(get, put)})
     recording.__qualname__ = base.__qualname__
@@ -763,7 +806,7 @@ class V2ObservablesRuntime:
         from pyamplicol.loops.v2.observables import NativeObservables
 
         with self._lock:
-            if key[0] == lc.SELECTION or (
+            if key[0] in (lc.SELECTION, lc.POINT_SELECTION) or (
                 key[0] == "resolved" and not isinstance(key[1], str)
             ):
                 # An evaluation-time selection, or a resolved selection's
@@ -825,6 +868,7 @@ class V2ObservablesRuntime:
         reduction: VirtualReduction | None = None,
         best_effort: bool = False,
         kinematics: tuple[str | None, bool | None] | None = None,
+        point_rows: Sequence[Any] | None = None,
     ) -> tuple[list[Any], dict[int, list[str]], dict[int, VirtualReduction]]:
         """Per-point outputs (``None`` for a failed point), the failures and
         the per-point fallback's records; ``reduction`` is the call's backend
@@ -840,7 +884,9 @@ class V2ObservablesRuntime:
         one runtime keep their own records). ``kinematics``: the call's
         kinematics improvement settings (setting, binary64 switch), whose
         resolved variant the rescues' improved points follow
-        (``kinematics.calling``), for this call only."""
+        (``kinematics.calling``), for this call only. ``point_rows``: per
+        point the Born row mask the native columns keep
+        (``StoredColumns.evaluate``; ``helicity_by_point``)."""
 
         from pyamplicol.kinematics import calling
 
@@ -859,6 +905,7 @@ class V2ObservablesRuntime:
                 options,
                 reduction,
                 best_effort,
+                point_rows,
             )
 
     def _run_in(
@@ -871,6 +918,7 @@ class V2ObservablesRuntime:
         options: Mapping[str, Any],
         reduction: VirtualReduction | None,
         best_effort: bool,
+        point_rows: Sequence[Any] | None = None,
     ) -> tuple[list[Any], dict[int, list[str]], dict[int, VirtualReduction]]:
         """``_run`` within the call's kinematics setting."""
 
@@ -891,6 +939,8 @@ class V2ObservablesRuntime:
                 extra = self._column_options(current() if reduction else None)
                 if chosen is not None:
                     indices = [chosen[i] for i in indices]
+                if point_rows is not None:
+                    extra = {**extra, "point_rows": [point_rows[i] for i in indices]}
                 try:
                     return (
                         list(
@@ -1512,12 +1562,15 @@ class V2ObservablesRuntime:
         reductions: Mapping[str, VirtualReduction] | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        helicity_by_point: Sequence[str] | None = None,
         **options: Any,
     ) -> VirtualEvaluation:
         """The virtual of every point; at leading colour ``helicities`` and
         ``color_flows`` select Born helicity rows and colour flows with the
         tree engine's IDs and ordinals (``loops.v2.selection``): the sum of
-        their Born-anchored entries, Born included. ``stability`` runs a
+        their Born-anchored entries, Born included. ``helicity_by_point``
+        selects one helicity row per point instead, in one batch
+        (``_evaluate_selected``). ``stability`` runs a
         rescue policy (``loops.v2.rescue``) over these evaluations.
         ``reductions`` (every call): the reduction backend per carrier that
         each lane diagnostic records (the artifact runtime's resolved
@@ -1538,9 +1591,10 @@ class V2ObservablesRuntime:
                 helicities=helicities,
                 color_flows=color_flows,
                 reductions=reductions,
+                helicity_by_point=helicity_by_point,
                 **options,
             )
-        if helicities or color_flows:
+        if helicities or color_flows or helicity_by_point:
             return self._evaluate_selected(
                 momenta,
                 helicities,
@@ -1549,6 +1603,7 @@ class V2ObservablesRuntime:
                 precision=precision,
                 arithmetic=arithmetic,
                 reductions=reductions,
+                helicity_by_point=helicity_by_point,
                 **options,
             )
         return self.evaluate_correlated_many(
@@ -1578,11 +1633,13 @@ class V2ObservablesRuntime:
         reductions: Mapping[Any, VirtualReduction | None] | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        helicity_by_point: Sequence[str] | None = None,
         **options: Any,
     ) -> VirtualEvaluation:
         """``evaluate`` under a rescue policy: each level one ``evaluate``
         of the points it receives, from their original exact inputs (each
-        level improves them in its own carrier, m-lit lit-psimprove)."""
+        level improves them in its own carrier, m-lit lit-psimprove), with
+        their own ``helicity_by_point`` selectors."""
 
         from pyamplicol.loops.v2.rescue import rescue, rescue_policy
 
@@ -1646,6 +1703,11 @@ class V2ObservablesRuntime:
                 precision=rung.precision,
                 helicities=helicities,
                 color_flows=color_flows,
+                helicity_by_point=(
+                    None
+                    if helicity_by_point is None
+                    else [helicity_by_point[i] for i in indices]
+                ),
                 stability_checks=rung.checks,
                 # Only the last level serves best-effort values; the earlier
                 # ones return their refused points to the next level.
@@ -1736,6 +1798,75 @@ class V2ObservablesRuntime:
             return ids, ids
         return (str(accuracy),), (str(accuracy),)
 
+    def prepare_selection(
+        self,
+        helicities: Sequence[str],
+        *,
+        arithmetic: str | None,
+        precision: int | None,
+        backends: Sequence[str],
+        unchecked: bool,
+    ) -> None:
+        """Warm a helicity selection's native columns in a carrier without
+        evaluating a point: the selection's runner (kept among the
+        runtime's evaluation-time selections), its executor and reduction
+        engines, and its row liveness (``StoredColumns.prepare``), so the
+        first selected call does not form them. Nothing for the reference
+        executor or a runner without a warm entry."""
+
+        from pyamplicol.loops.v2 import selection as lc
+
+        self._require_selection(helicities, None)
+        rows, basis = self.selection_catalogue().resolve(helicities, None)
+        column = lc.column(self._stored_rows(rows), basis)
+        if self._executor != "native":
+            return
+        runner = self._native_columns((lc.SELECTION, column))
+        warm = getattr(runner, "prepare", None)
+        if warm is None:
+            return
+        _, carrier = self._precision(arithmetic, precision)
+        warm(carrier, backends, unchecked)
+
+    def _point_selection(
+        self, helicity_by_point: Sequence[str], basis: frozenset[int] | None
+    ) -> tuple[Any, tuple[Any, ...], list[Any], list[Any] | None]:
+        """A ``helicity_by_point`` batch's (union column, native key, each
+        point's own column, each point's Born row mask): the native columns
+        of the union of the points' rows (the masks of their selection, the
+        families any of them reaches), the tree fill keeping each point's
+        own row only (``StoredColumns.evaluate(point_rows=...)``), so one
+        native call evaluates the batch. A loop-induced process forms one
+        output per distinct column on the same amplitude vectors (its
+        executor dresses their union, ``lc.POINT_SELECTION``)."""
+
+        from pyamplicol.loops.v2 import selection as lc
+
+        catalogue = self.selection_catalogue()
+        resolved: dict[str, frozenset[Any]] = {}
+        point_columns = []
+        for name in helicity_by_point:
+            rows = resolved.get(name)
+            if rows is None:
+                found, _ = catalogue.resolve([name], None)
+                rows = resolved[name] = cast(frozenset[Any], self._stored_rows(found))
+            point_columns.append(lc.column(rows, basis))
+        union = frozenset().union(*(c.rows for c in point_columns))
+        column = lc.column(union, basis)
+        if self.contribution_kind == "loop-induced":
+            distinct = tuple(sorted(set(point_columns), key=lambda c: c.key))
+            return column, (lc.POINT_SELECTION, distinct), point_columns, None
+        if self._executor == "native":
+            runner = self._native_columns((lc.SELECTION, column))
+            if not getattr(runner, "point_rows", False):
+                raise CompatibilityError(
+                    "helicity_by_point runs on a loaded process's native columns; "
+                    "select one helicity set per call (helicities=...) here"
+                )
+        stored = self._observables.rows
+        point_rows = [tuple(row in c.rows for row in stored) for c in point_columns]
+        return column, (lc.SELECTION, column), point_columns, point_rows
+
     def _evaluate_selected(
         self,
         momenta: Momenta,
@@ -1749,9 +1880,12 @@ class V2ObservablesRuntime:
         reductions: Mapping[str, VirtualReduction] | None = None,
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
+        helicity_by_point: Sequence[str] | None = None,
         **options: Any,
     ) -> VirtualEvaluation:
-        """One selection column (``selection.column``) of every point."""
+        """One selection column (``selection.column``) of every point; with
+        ``helicity_by_point`` each point's own helicity row, the batch in
+        one native call (``_point_selection``)."""
 
         from pyamplicol.loops.v2 import selection as lc
 
@@ -1766,6 +1900,18 @@ class V2ObservablesRuntime:
         column = lc.column(self._stored_rows(rows), basis)
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        native_key: tuple[Any, ...] = (lc.SELECTION, column)
+        point_columns: list[Any] | None = None
+        point_rows: list[Any] | None = None
+        if helicity_by_point is not None:
+            if len(helicity_by_point) != len(points):
+                raise ValueError(
+                    "helicity_by_point needs one helicity selector per point: "
+                    f"{len(helicity_by_point)} for {len(points)} points"
+                )
+            column, native_key, point_columns, point_rows = self._point_selection(
+                helicity_by_point, basis
+            )
         # One immutable parameter snapshot for the call (the entry's, passed
         # down, else taken here): the improvement, the screen and the
         # evaluation all take it.
@@ -1796,9 +1942,11 @@ class V2ObservablesRuntime:
 
         member = self._member
 
-        def python(point: Any, scale: Any, _spin: Any) -> Any:
+        def python(point: Any, scale: Any, own: Any) -> Any:
+            # ``own``: the point's column under ``helicity_by_point`` (the
+            # reference executor evaluates each point's own selection).
             return observables._run(
-                [column],
+                [column if own is None else own],
                 point if member is None else member.point(point),
                 scale,
                 settings["parameters"],
@@ -1809,23 +1957,38 @@ class V2ObservablesRuntime:
                 settings["stability"],
             )
 
+        native = self._executor == "native"
+        own_columns = (
+            point_columns
+            if point_columns is not None and not native
+            else [None] * len(points)
+        )
         per_point, failures, served = self._run(
-            (lc.SELECTION, column),
+            native_key,
             python,
             points,
             scales,
-            [None] * len(points),
+            own_columns,
             settings,
             None if reductions is None else reductions[arithmetic],
             best_effort=on_failure == "best-effort",
             kinematics=(kinematics_improvement, kinematics_improvement_binary64),
+            point_rows=point_rows if native else None,
         )
         self._failed(failures, on_failure)
+        # Each point's output key: its own column's on a loop-induced batch
+        # and the reference executor, else the batch's union column.
+        keys = [
+            column.key
+            if point_columns is None or (native and native_key[0] == lc.SELECTION)
+            else point_columns[index].key
+            for index in range(len(points))
+        ]
         return with_kinematics(
             self._evaluation(
                 [
-                    None if result is None else result[column.key]
-                    for result in per_point
+                    None if result is None else result[keys[index]]
+                    for index, result in enumerate(per_point)
                 ],
                 failures,
                 arithmetic,

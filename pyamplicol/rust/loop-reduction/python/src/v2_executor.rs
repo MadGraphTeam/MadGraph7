@@ -20,7 +20,8 @@
 use super::*;
 use crate::v2_colour::NativeDipoleCorrelator;
 use pyo3::IntoPyObject;
-use pyo3::types::PyDict;
+use pyo3::pyclass::CompareOp;
+use pyo3::types::{PyBool, PyDict, PyIterator, PyList, PySlice};
 use rusticol_core::loop_execution::v2::{
     Contraction, PointNumerators, PointResult, Report, Schedule, V2Executor as Executor, V2Options,
 };
@@ -65,6 +66,18 @@ trait Exchanged: V2Carrier {
     fn magnitude_texts(_values: &[Self]) -> Option<Vec<String>> {
         None
     }
+    /// An empty store of `total` exported lane values (`V2Lanes`).
+    fn lane_values(total: usize) -> LaneValues {
+        LaneValues::Text(Vec::with_capacity(total))
+    }
+    /// Appends `export(values, bits)` to `store` (of `lane_values`).
+    fn export_into(values: &[Complex<Self>], bits: u32, store: &mut LaneValues) {
+        match (Self::export(values, bits), store) {
+            (Values::Float(v), LaneValues::Float(s)) => s.extend(v),
+            (Values::Text(v), LaneValues::Text(s)) => s.extend(v),
+            _ => unreachable!("a carrier exports one kind of value"),
+        }
+    }
 }
 
 /// A real's binary64 value (`Real::to_f64`).
@@ -103,6 +116,15 @@ impl Exchanged for f64 {
     }
     fn export(values: &[Complex<Self>], _bits: u32) -> Values {
         Values::Float(values.iter().map(|z| [z.re, z.im]).collect())
+    }
+    fn lane_values(total: usize) -> LaneValues {
+        LaneValues::Float(Vec::with_capacity(total))
+    }
+    fn export_into(values: &[Complex<Self>], _bits: u32, store: &mut LaneValues) {
+        match store {
+            LaneValues::Float(s) => s.extend(values.iter().map(|z| [z.re, z.im])),
+            LaneValues::Text(_) => unreachable!("binary64 lanes are stored as binary64"),
+        }
     }
 }
 
@@ -281,6 +303,15 @@ struct Trees {
     /// first use; the executor is shared with Python threads, hence the lock
     /// (and executors of one carrier derived from each other share it).
     runtime: Arc<Mutex<Option<Box<dyn Any + Send>>>>,
+    /// Cached tree liveness for structurally zero Born rows (built once per
+    /// program for inclusive schedule-B evaluations without observable columns).
+    structural_trees:
+        Arc<std::sync::OnceLock<Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>>>,
+    /// The program's structurally live Born rows
+    /// (`TreeProgram::structurally_live_born_rows`), formed on first use.
+    structural_born: Arc<std::sync::OnceLock<Option<Vec<bool>>>>,
+    /// Cached runtime parity (`h <-> -h`) certification per external parameter binding.
+    parity_cache: Arc<rusticol_core::loop_v2::parity::ParityCache>,
 }
 
 /// What a batch's tree fills share (`Trees::prepare`): the bound
@@ -288,12 +319,13 @@ struct Trees {
 /// they hold one entry per point (else the batch fills at once, which
 /// refuses them).
 struct Filling<T> {
+    values: Vec<Rational>,
     bound: BoundParameters<T>,
     sources: Option<Vec<rusticol_core::loop_v2::trees::PointSources<T>>>,
     loop_sources: Option<Vec<rusticol_core::loop_v2::trees::LoopSources<T>>>,
     points: usize,
     /// A selection's row liveness of the tree program (`evaluate_with`).
-    rows: Option<rusticol_core::loop_v2::trees::TreeRows>,
+    rows: Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
 }
 
 impl<T: Clone> Filling<T> {
@@ -319,6 +351,9 @@ const ROW_BUDGET: usize = 3 << 30;
 struct Bounds {
     part_points: Option<usize>,
     fill_points: Option<usize>,
+    /// Whether an amplitude-mode call keeping every row may dress one row of
+    /// each certified helicity pair (`parity::select_induced`).
+    dress_halving: bool,
 }
 
 /// Build the carrier's tree runtime of `trees` now unless it is built
@@ -352,6 +387,14 @@ where
 }
 
 impl Trees {
+    /// The program's structurally live Born rows (None: every row may have
+    /// a Born amplitude), formed once.
+    fn structural_born(&self) -> Option<&[bool]> {
+        self.structural_born
+            .get_or_init(|| self.program.structurally_live_born_rows())
+            .as_deref()
+    }
+
     /// The batch's bound parameters (`TreeProgram::bind`) and the carrier's
     /// tree runtime, built on first use.
     fn bind<'a, T: Exchanged + Real + TreeCarrier>(
@@ -447,6 +490,7 @@ impl Trees {
             Ok(Self::bind(program, slot, &values, scales, zero)?.1)
         })?;
         Ok(Filling {
+            values,
             bound,
             sources,
             loop_sources,
@@ -522,7 +566,7 @@ impl Trees {
                     sources,
                     loop_sources,
                     chunk,
-                    filling.rows.as_ref(),
+                    filling.rows.as_deref(),
                     zero,
                 )
                 .map_err(error)
@@ -647,7 +691,407 @@ fn export_numerators<T: Exchanged>(
         .collect()
 }
 
-type Lanes = Vec<((usize, usize, usize), Values)>;
+/// The lane values of one point, in lane order: binary64 pairs, or decimal
+/// text pairs (`Values`).
+enum LaneValues {
+    Float(Vec<[f64; 2]>),
+    Text(Vec<[String; 2]>),
+}
+
+impl LaneValues {
+    fn len(&self) -> usize {
+        match self {
+            Self::Float(v) => v.len(),
+            Self::Text(v) => v.len(),
+        }
+    }
+
+    /// Values `range` as the list of `[re, im]` pairs `Values` exports.
+    fn pairs<'py>(
+        &self,
+        py: Python<'py>,
+        range: std::ops::Range<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match self {
+            Self::Float(v) => v[range].into_pyobject(py)?.into_any(),
+            Self::Text(v) => v[range].into_pyobject(py)?.into_any(),
+        })
+    }
+
+    /// Value `index` as the `[re, im]` pair `Values` exports.
+    fn pair<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        Ok(match self {
+            Self::Float(v) => v[index].into_pyobject(py)?.into_any(),
+            Self::Text(v) => v[index].clone().into_pyobject(py)?.into_any(),
+        })
+    }
+
+    /// Python's `==` of the formed values (binary64 by `==`: a NaN never
+    /// equals itself, -0.0 equals 0.0; empty float and text stores both form
+    /// `[]` and therefore compare equal).
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Float(a), Self::Float(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Float(a), Self::Text(b)) => a.is_empty() && b.is_empty(),
+            (Self::Text(a), Self::Float(b)) => a.is_empty() && b.is_empty(),
+        }
+    }
+}
+
+/// A position of a native sequence (`V2Lanes`, `V2Values`): `index` as
+/// Python reads it (a negative one from the end), checked against `count`.
+fn sequence_index(index: &Bound<'_, PyAny>, count: usize) -> PyResult<usize> {
+    // Run Python's `__index__` protocol separately from `isize` narrowing so an
+    // `OverflowError` raised by a custom `__index__` propagates as on Python
+    // lists, while narrowing a huge `int` (`±2**100`) maps to `IndexError`.
+    let int_owned;
+    let int_obj = if index.is_instance_of::<pyo3::types::PyInt>() {
+        index
+    } else {
+        int_owned = index
+            .py()
+            .import("operator")?
+            .call_method1("index", (index,))?;
+        &int_owned
+    };
+    let position: isize = match int_obj.extract::<isize>() {
+        Ok(position) => position,
+        Err(err) if err.is_instance_of::<pyo3::exceptions::PyOverflowError>(index.py()) => {
+            return Err(pyo3::exceptions::PyIndexError::new_err(
+                "sequence index out of range",
+            ));
+        }
+        Err(err) => return Err(err),
+    };
+    let count = count as isize;
+    let found = if position < 0 {
+        position
+            .checked_add(count)
+            .ok_or_else(|| pyo3::exceptions::PyIndexError::new_err("sequence index out of range"))?
+    } else {
+        position
+    };
+    if !(0..count).contains(&found) {
+        return Err(pyo3::exceptions::PyIndexError::new_err(
+            "sequence index out of range",
+        ));
+    }
+    Ok(found as usize)
+}
+
+/// The items `slice` selects of a native sequence of `count` items, formed
+/// by `item` (only the selected ones), as the list Python's slicing gives.
+fn sequence_slice<'py>(
+    py: Python<'py>,
+    slice: &Bound<'py, PySlice>,
+    count: usize,
+    item: impl Fn(usize) -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let found = slice.indices(count as isize)?;
+    let items = (0..found.slicelength)
+        .map(|k| item((found.start + k as isize * found.step) as usize))
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(PyList::new(py, items)?.into_any())
+}
+
+/// A point's exported complex values, owned natively (`Values`): its
+/// amplitude slots (`runs`: per slot its `[re, im]` pairs, the sequence of
+/// slots `Evaluation::amplitudes` exported before) or its counterterm kets
+/// (no runs: the flat sequence of `[re, im]` pairs). Items are formed only
+/// when read; [`induced_squares`] reads the binary64 values in place.
+/// Equal to another sequence of the same items; copies and pickles are
+/// plain lists of them.
+#[pyclass(name = "V2Values", frozen, sequence)]
+struct V2Values {
+    /// Slot `i` is `values[offsets[i]..offsets[i + 1]]`; None: flat.
+    offsets: Option<Vec<usize>>,
+    values: LaneValues,
+}
+
+impl V2Values {
+    /// The slots `slots`, one run each.
+    fn slots<T: Exchanged>(slots: &[Vec<Complex<T>>], bits: u32) -> Self {
+        let total = slots.iter().map(Vec::len).sum();
+        let mut values = T::lane_values(total);
+        let mut offsets = Vec::with_capacity(slots.len() + 1);
+        offsets.push(0);
+        for slot in slots {
+            T::export_into(slot, bits, &mut values);
+            offsets.push(values.len());
+        }
+        Self {
+            offsets: Some(offsets),
+            values,
+        }
+    }
+
+    /// The flat values `values`.
+    fn flat(values: Values) -> Self {
+        Self {
+            offsets: None,
+            values: match values {
+                Values::Float(v) => LaneValues::Float(v),
+                Values::Text(v) => LaneValues::Text(v),
+            },
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.offsets
+            .as_ref()
+            .map_or(self.values.len(), |offsets| offsets.len() - 1)
+    }
+
+    fn item<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        match &self.offsets {
+            Some(offsets) => self.values.pairs(py, offsets[index]..offsets[index + 1]),
+            None => self.values.pair(py, index),
+        }
+    }
+
+    fn list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let items = (0..self.count())
+            .map(|index| self.item(py, index))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyList::new(py, items)
+    }
+
+    /// The binary64 run `index` (a slot, or with no runs every value).
+    fn floats(&self, index: Option<usize>) -> Option<&[[f64; 2]]> {
+        let LaneValues::Float(values) = &self.values else {
+            return None;
+        };
+        match (&self.offsets, index) {
+            (Some(offsets), Some(i)) => Some(&values[offsets[i]..offsets[i + 1]]),
+            (None, None) => Some(values),
+            _ => None,
+        }
+    }
+}
+
+#[pymethods]
+impl V2Values {
+    fn __len__(&self) -> usize {
+        let _unlock = pyamplicol::unlock();
+        self.count()
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        index: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        if let Ok(slice) = index.cast::<PySlice>() {
+            return sequence_slice(py, slice, self.count(), |i| self.item(py, i));
+        }
+        self.item(py, sequence_index(index, self.count())?)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)?.as_any().try_iter()
+    }
+
+    fn __richcmp__<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, PyAny>,
+        op: CompareOp,
+    ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let equal = match op {
+            CompareOp::Eq | CompareOp::Ne => {
+                if let Ok(other) = other.cast::<V2Values>() {
+                    let other = other.get();
+                    (self.count() == 0 && other.count() == 0)
+                        || (self.offsets == other.offsets && self.values.same(&other.values))
+                } else {
+                    self.list(py)?.as_any().eq(other)?
+                }
+            }
+            _ => return Ok(py.NotImplemented()),
+        };
+        Ok(PyBool::new(py, equal == matches!(op, CompareOp::Eq))
+            .to_owned()
+            .into_any()
+            .unbind())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        Ok(self.list(py)?.repr()?.to_string())
+    }
+
+    /// Copies and pickles are the plain list of the items.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let list = self.list(py)?;
+        (py.get_type::<PyList>(), (list,))
+            .into_pyobject(py)
+            .map(Bound::into_any)
+    }
+
+    fn __deepcopy__<'py>(
+        &self,
+        py: Python<'py>,
+        _memo: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)
+    }
+
+    fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)
+    }
+}
+
+/// One point's reduction lanes, owned natively: per lane `((family, order,
+/// column), values)` with `values` its `[re, im]` pairs, as a read-only
+/// sequence of exactly the tuples the executor exported before (`Values`).
+/// A lane's tuple is formed only when it is read (indexed or iterated):
+/// assemblies that read the executor's lane sums (`Evaluation::lane_sums`)
+/// never form one. Equal to another sequence of the same tuples; copies
+/// and pickles are plain lists of them.
+#[pyclass(name = "V2Lanes", frozen, sequence)]
+struct V2Lanes {
+    keys: Vec<(usize, usize, usize)>,
+    /// Lane `i`'s values are `values[offsets[i]..offsets[i + 1]]`.
+    offsets: Vec<usize>,
+    values: LaneValues,
+}
+
+impl Default for V2Lanes {
+    /// No lanes (a point without a re-test).
+    fn default() -> Self {
+        Self {
+            keys: Vec::new(),
+            offsets: vec![0],
+            values: LaneValues::Float(Vec::new()),
+        }
+    }
+}
+
+impl V2Lanes {
+    fn new<T: Exchanged>(
+        lanes: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)],
+        bits: u32,
+    ) -> Self {
+        let mut keys = Vec::with_capacity(lanes.len());
+        let mut offsets = Vec::with_capacity(lanes.len() + 1);
+        offsets.push(0);
+        let total = lanes.iter().map(|(_, value)| value.len()).sum();
+        let mut values = T::lane_values(total);
+        for (key, value) in lanes {
+            keys.push((key.family, key.order, key.column));
+            T::export_into(value, bits, &mut values);
+            offsets.push(values.len());
+        }
+        Self {
+            keys,
+            offsets,
+            values,
+        }
+    }
+
+    fn lane<'py>(&self, py: Python<'py>, index: usize) -> PyResult<Bound<'py, PyAny>> {
+        let values = self
+            .values
+            .pairs(py, self.offsets[index]..self.offsets[index + 1])?;
+        Ok((self.keys[index], values).into_pyobject(py)?.into_any())
+    }
+
+    fn list<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let items = (0..self.keys.len())
+            .map(|index| self.lane(py, index))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyList::new(py, items)
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        // Python's comparison of the formed tuples.
+        self.keys == other.keys && self.offsets == other.offsets && self.values.same(&other.values)
+    }
+}
+
+#[pymethods]
+impl V2Lanes {
+    fn __len__(&self) -> usize {
+        let _unlock = pyamplicol::unlock();
+        self.keys.len()
+    }
+
+    fn __getitem__<'py>(
+        &self,
+        py: Python<'py>,
+        index: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        if let Ok(slice) = index.cast::<PySlice>() {
+            return sequence_slice(py, slice, self.keys.len(), |i| self.lane(py, i));
+        }
+        self.lane(py, sequence_index(index, self.keys.len())?)
+    }
+
+    fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)?.as_any().try_iter()
+    }
+
+    fn __richcmp__<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, PyAny>,
+        op: CompareOp,
+    ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let equal = match op {
+            CompareOp::Eq | CompareOp::Ne => {
+                if let Ok(other) = other.cast::<V2Lanes>() {
+                    self.same(other.get())
+                } else {
+                    self.list(py)?.as_any().eq(other)?
+                }
+            }
+            _ => return Ok(py.NotImplemented()),
+        };
+        Ok(PyBool::new(py, equal == matches!(op, CompareOp::Eq))
+            .to_owned()
+            .into_any()
+            .unbind())
+    }
+
+    fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        Ok(self.list(py)?.repr()?.to_string())
+    }
+
+    /// Copies and pickles are the plain list of the lane tuples.
+    fn __reduce__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let list = self.list(py)?;
+        (py.get_type::<PyList>(), (list,))
+            .into_pyobject(py)
+            .map(Bound::into_any)
+    }
+
+    /// `__reduce__`'s list (fresh tuples), for `copy.deepcopy` too.
+    fn __deepcopy__<'py>(
+        &self,
+        py: Python<'py>,
+        _memo: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)
+    }
+
+    fn __copy__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let _unlock = pyamplicol::unlock();
+        self.list(py)
+    }
+}
 
 /// Python form of an evaluation.
 #[derive(IntoPyObject)]
@@ -669,8 +1113,8 @@ struct Evaluation {
     /// the Born vectors (`Correlator::evaluate`: per sandwich the `c × c`
     /// values, flattened), else None.
     dipoles: Option<Vec<Values>>,
-    families: Vec<Lanes>,
-    check: Option<Vec<Lanes>>,
+    families: Vec<V2Lanes>,
+    check: Option<Vec<V2Lanes>>,
     /// Per point and numerator column that has lanes, `(column, lanes,
     /// sums)`: the column's lane integrals summed per Laurent coefficient in
     /// lane order (`families`' order, from zero), the sums the Python
@@ -681,7 +1125,7 @@ struct Evaluation {
     /// Amplitude-mode plans (loop-induced): per point and (loop order,
     /// column) slot `order * columns + column` the bare loop amplitude per
     /// Laurent coefficient (`PointResult::amplitudes`), else None.
-    amplitudes: Option<Vec<Vec<Values>>>,
+    amplitudes: Option<Vec<V2Values>>,
     /// Their re-test, when a check ran.
     amplitude_check: Option<Vec<Vec<Values>>>,
     /// Per point and slot `Σ_f |ΔΩ_f| / (16π²)` per coefficient (`Reals`),
@@ -694,7 +1138,7 @@ struct Evaluation {
     /// Amplitude-mode plans with native trees and counterterms: per point
     /// the counterterm kets (`TreeInputs::kets`: rows × ket components in
     /// the counterterm program's layout), else None.
-    counterterm_kets: Option<Vec<Values>>,
+    counterterm_kets: Option<Vec<V2Values>>,
     /// An amplitude-mode row selection (`rows`): the plan rows, ascending,
     /// whose slots `amplitudes`, their re-test, budget and term scale and
     /// `counterterm_kets` carry (the layout of every row restricted to
@@ -788,10 +1232,7 @@ fn export_evaluation<T: Exchanged + Real>(
     columns: Option<Vec<Vec<Values>>>,
 ) -> Evaluation {
     let lanes = |values: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)]| {
-        values
-            .iter()
-            .map(|(key, value)| ((key.family, key.order, key.column), T::export(value, bits)))
-            .collect::<Lanes>()
+        V2Lanes::new(values, bits)
     };
     let checked = results.iter().any(|r| r.check.is_some());
     let amplitude = results.iter().any(|r| !r.amplitudes.is_empty());
@@ -802,7 +1243,12 @@ fn export_evaluation<T: Exchanged + Real>(
             .map(|slot| T::export(slot, bits))
             .collect::<Vec<_>>()
     };
-    let amplitudes = amplitude.then(|| results.iter().map(|r| slots(&r.amplitudes)).collect());
+    let amplitudes = amplitude.then(|| {
+        results
+            .iter()
+            .map(|r| V2Values::slots(&r.amplitudes, bits))
+            .collect()
+    });
     let amplitude_check = amplitude_checked.then(|| {
         results
             .iter()
@@ -979,6 +1425,68 @@ struct V2Executor {
     /// Whether the plan is TIR-only (a family beyond NinjaRS's rank <= N + 2,
     /// m-lit lit-eft): NinjaRS then checks the dressed families per call.
     tir_only: bool,
+    /// This executor's own TIRust options (`prepare_reduction`), enforced
+    /// whenever checking out the shared TIRust backend so derived executors
+    /// with different thread counts or explicit store/target settings never
+    /// inherit another executor's TIRust policy.
+    #[cfg(feature = "tir")]
+    tir_options: Option<rusticol_loop_reduction::v2_tir::TirOptions>,
+}
+
+#[cfg(feature = "tir")]
+fn ensure_tir_backend(
+    slots: &mut [Option<V2Backends>; 2],
+    carrier: Carriers,
+    plan: &LoopProgramV4,
+    options: rusticol_loop_reduction::v2_tir::TirOptions,
+) -> PyResult<()> {
+    if matches!(carrier, Carriers::Exact | Carriers::Prime) {
+        return Err(error("the exact carrier dresses numerators only"));
+    }
+    let bits = carrier_bits(carrier)?;
+    let slot = &mut slots[Reduction::TiRust as usize];
+    let current = match slot {
+        Some(V2Backends::TiRust(backend)) => Some(*backend.options()),
+        _ => None,
+    };
+    let target_only = current.is_some_and(|current| {
+        current != options
+            && (rusticol_loop_reduction::v2_tir::TirOptions {
+                acceptance: options.acceptance,
+                unchecked: options.unchecked,
+                ..current
+            }) == options
+    });
+    if let (true, Some(backend)) = (target_only, slot.as_mut()) {
+        // Another target or unchecked setting: the acceptance and the mode
+        // only, the plans stay.
+        backend.set_target_acceptance(options.acceptance);
+        backend.set_unchecked(options.unchecked);
+    } else if current != Some(options) {
+        *slot = Some(
+            V2Backends::tirust_with(runtime::plan_histogram(plan), bits, options).map_err(error)?,
+        );
+    }
+    Ok(())
+}
+
+impl V2Executor {
+    /// This executor's effective TIRust options for a call with `unchecked`:
+    /// its own `prepare_reduction` options if configured, otherwise the
+    /// default target options (store off).
+    #[cfg(feature = "tir")]
+    fn effective_tir_options(
+        &self,
+        unchecked: bool,
+    ) -> rusticol_loop_reduction::v2_tir::TirOptions {
+        let mut options = self.tir_options.unwrap_or_else(|| {
+            rusticol_loop_reduction::v2_tir::TirOptions::for_target(
+                rusticol_loop_reduction::reduction_policy::DEFAULT_TARGET,
+            )
+        });
+        options.unchecked = unchecked;
+        options
+    }
 }
 
 /// The reduction backends of one carrier and binary64 engine, NinjaRS's
@@ -1175,6 +1683,33 @@ impl Kept {
     }
 }
 
+/// Per point whether every Born component vanishes exactly (`born`: per
+/// point its rows' components), when some point's do (None otherwise).
+fn vanishing_born<T: V2Carrier>(born: &[Vec<Complex<T>>]) -> Option<Vec<bool>> {
+    let flags: Vec<bool> = born
+        .iter()
+        .map(|point| point.iter().all(|z| z.re.is_zero() && z.im.is_zero()))
+        .collect();
+    flags.iter().any(|&vanishes| vanishes).then_some(flags)
+}
+
+/// The points `points` of `batch` (its shared inputs cloned).
+fn batch_points<T: Clone>(batch: &V2Batch<T>, points: &[usize]) -> V2Batch<T> {
+    let pick = |values: &[Vec<Complex<T>>]| -> Vec<Vec<Complex<T>>> {
+        points.iter().map(|&p| values[p].clone()).collect()
+    };
+    V2Batch {
+        momenta: points.iter().map(|&p| batch.momenta[p].clone()).collect(),
+        scales: points.iter().map(|&p| batch.scales[p].clone()).collect(),
+        masses: batch.masses.clone(),
+        masses_imaginary: batch.masses_imaginary.clone(),
+        leg_masses: batch.leg_masses.clone(),
+        constants: batch.constants.clone(),
+        block_rows: pick(&batch.block_rows),
+        born: pick(&batch.born),
+    }
+}
+
 /// Evaluate a batch. With native trees it streams in parts of whole lane
 /// chunks (`Bounds`; `Trees::part_points`): each part's tree fill, then its
 /// dressing and reduction, so the batch's tree states, block rows and Born
@@ -1221,35 +1756,29 @@ where
         });
     }
     let trees = trees.ok_or_else(|| error("the executor has no tree program"))?;
+    // A Born-interfered helicity selection keeps its structurally live rows
+    // only (`TreeProgram::structurally_live_born_rows`: every other row's
+    // Born amplitude vanishes at every point), so its liveness dresses
+    // nothing for them; the values are unchanged.
+    let born_interfered = !executor.plan().amplitude && !executor.plan().dressed;
+    let intersected = match (&selection.rows, born_interfered) {
+        (Some(rows), true) => trees.structural_born().and_then(|live| {
+            let kept: Vec<bool> = rows.iter().zip(live).map(|(a, b)| *a && *b).collect();
+            (kept != *rows).then(|| Selection {
+                rows: Some(kept),
+                ..selection.clone()
+            })
+        }),
+        _ => None,
+    };
+    let selection = intersected.as_ref().unwrap_or(selection);
     // The counterterm pole outputs are formed unless finite-only (the
     // split modes read the same per-power outputs).
     let poles = !matches!(
         options.poles,
         rusticol_core::loop_execution::v2::Poles::None
     );
-    // The kept rows' liveness (DESIGN §8.5): the dressed families pruned to
-    // the rows they reach and the tree program to what those read (schedule
-    // B only: `V2Executor::live_rows` forms none for schedules M and F).
-    let started = std::time::Instant::now();
-    let (live, tree_rows, liveness) = match &selection.rows {
-        Some(rows) => py
-            .detach(|| {
-                let families = selection.families.as_deref();
-                let live = executor.live_rows(rows, families, options.schedule)?;
-                let plan_seconds = started.elapsed().as_secs_f64();
-                let tree_rows = live
-                    .as_deref()
-                    .and_then(|live| trees.program.live_rows(executor.plan(), live));
-                let seconds = live.as_ref().map(|_| {
-                    let total = started.elapsed().as_secs_f64();
-                    (total, total - plan_seconds)
-                });
-                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds))
-            })
-            .map_err(error)?,
-        None => (None, None, None),
-    };
-    let started = std::time::Instant::now();
+    let started_prepare = std::time::Instant::now();
     let mut filling = trees.prepare(executor, inputs, &batch.scales, &zero)?;
     // Amplitude mode: the kept rows restrict the dressing and the tree fill
     // (`live_rows`: the kept rows' trees and counterterm kets); its trees
@@ -1257,8 +1786,141 @@ where
     if !executor.plan().amplitude {
         filling.sources = selection.sources(filling.sources.take(), batch.momenta.len());
     }
+    let mut tree_seconds = started_prepare.elapsed().as_secs_f64();
+    // The kept rows' liveness (DESIGN §8.5): the dressed families pruned to
+    // the rows they reach and the tree program to what those read (schedule
+    // B only: `V2Executor::live_rows` forms none for schedules M and F).
+    let started = std::time::Instant::now();
+    let (live, tree_rows, liveness, parity) = match &selection.rows {
+        Some(rows) => py
+            .detach(|| {
+                let families = selection.families.as_deref();
+                let live = executor.live_rows(rows, families, options.schedule)?;
+                let plan_seconds = started.elapsed().as_secs_f64();
+                let tree_rows = live
+                    .as_deref()
+                    .and_then(|live| trees.program.live_rows_cached(executor.plan(), live));
+                let seconds = live.as_ref().map(|_| {
+                    let total = started.elapsed().as_secs_f64();
+                    (total, total - plan_seconds)
+                });
+                Ok::<_, rusticol_core::RusticolError>((live, tree_rows, seconds, None))
+            })
+            .map_err(error)?,
+        None => {
+            let inclusive_no_sources = selection.is_empty()
+                && filling.sources.is_none()
+                && filling.loop_sources.is_none()
+                && dipoles.is_none()
+                && !executor.plan().amplitude
+                && !executor.plan().dressed
+                && !trees.program.has_columns();
+            // Certify or look up the parity verdict BEFORE building structural
+            // liveness so `executor.live` never thrashes between structural and
+            // parity-halved pruned families, and so the verdict depends solely
+            // on `(plan, trees, filling.values)` (never on batch momenta/scales);
+            // the policy is the native runtime's (`parity::select_parity`).
+            let mut chosen: Option<(
+                Option<Arc<rusticol_core::loop_v2::plan::LiveRows>>,
+                Option<Arc<rusticol_core::loop_v2::trees::TreeRows>>,
+                Option<(f64, f64)>,
+                Option<rusticol_core::loop_v2::parity::ParityExecution>,
+            )> = None;
+            if inclusive_no_sources
+                && let Some(bound_f64) =
+                    (&filling.bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
+            {
+                let selection = py
+                    .detach(|| {
+                        rusticol_core::loop_v2::parity::select_parity(
+                            executor,
+                            &trees.program,
+                            &trees.parity_cache,
+                            &filling.values,
+                            bound_f64,
+                            options.schedule,
+                        )
+                    })
+                    .map_err(error)?;
+                if let Some(selection) = selection {
+                    chosen = Some((
+                        Some(selection.live),
+                        Some(selection.tree_rows),
+                        None,
+                        Some(selection.execution),
+                    ));
+                }
+            }
+            // An amplitude-mode call dressing every row: `DressHalving`
+            // where the binding's dressed-row partner certificate holds (the
+            // representative rows dressed, their partners reconstructed
+            // after the dressing; the tree fill and the counterterm kets
+            // keep every row). Binary64 only, the native runtime's policy.
+            if chosen.is_none()
+                && bounds.dress_halving
+                && executor.plan().amplitude
+                && selection.is_empty()
+                && filling.sources.is_none()
+                && filling.loop_sources.is_none()
+                && dipoles.is_none()
+                && let Some(bound_f64) =
+                    (&filling.bound as &dyn Any).downcast_ref::<BoundParameters<f64>>()
+            {
+                let live = py
+                    .detach(|| {
+                        rusticol_core::loop_v2::parity::select_induced(
+                            executor,
+                            &trees.program,
+                            &trees.parity_cache,
+                            &filling.values,
+                            bound_f64,
+                            options.schedule,
+                        )
+                    })
+                    .map_err(error)?;
+                if live.is_some() {
+                    chosen = Some((live, None, None, None));
+                }
+            }
+            if let Some(hit) = chosen {
+                hit
+            } else if selection.families.is_none()
+                && filling.loop_sources.is_none()
+                && !executor.plan().amplitude
+                && !executor.plan().dressed
+                && !trees.program.has_columns()
+            {
+                if let Some(structural_born) = trees.program.structurally_live_born_rows() {
+                    py.detach(|| {
+                        let live = executor.live_rows_structural(
+                            &structural_born,
+                            None,
+                            options.schedule,
+                        )?;
+                        let tree_rows = live.as_deref().and_then(|live| {
+                            trees
+                                .structural_trees
+                                .get_or_init(|| {
+                                    trees
+                                        .program
+                                        .live_rows_structural(executor.plan(), live)
+                                        .map(Arc::new)
+                                })
+                                .clone()
+                        });
+                        Ok::<_, rusticol_core::RusticolError>((live, tree_rows, None, None))
+                    })
+                    .map_err(error)?
+                } else {
+                    (None, None, None, None)
+                }
+            } else {
+                (None, None, None, None)
+            }
+        }
+    };
     filling.rows = tree_rows;
-    let tree_counts = trees.program.row_counts(filling.rows.as_ref());
+    let tree_counts = trees.program.row_counts(filling.rows.as_deref());
     // An amplitude-mode row selection exports its kept rows only (their
     // amplitude slots and counterterm kets; lit-dress (H)).
     let kept = match (&selection.rows, executor.plan().amplitude) {
@@ -1267,7 +1929,6 @@ where
     };
     // The report's "trees" stage: the whole native input fill, then its
     // parts (`TreeInputs::seconds`).
-    let mut tree_seconds = started.elapsed().as_secs_f64();
     let mut tree_parts: Vec<(&'static str, f64)> = Vec::new();
     let points = batch.momenta.len();
     let lanes = executor.lanes().max(1);
@@ -1288,7 +1949,7 @@ where
         }
     };
     let (mut born, mut loop_born, mut counterterms) = (None, None, None);
-    let mut kets: Option<Vec<Values>> = None;
+    let mut kets: Option<Vec<V2Values>> = None;
     let mut columns: Option<Vec<Vec<Values>>> = None;
     let mut correlations: Option<Vec<Values>> = None;
     let mut results = Vec::with_capacity(points);
@@ -1307,7 +1968,7 @@ where
         };
         let started = std::time::Instant::now();
         let fill_points = bounds.fill_points;
-        let native = py.detach(|| {
+        let mut native = py.detach(|| {
             trees.fill_part(
                 executor,
                 &filling,
@@ -1318,6 +1979,11 @@ where
                 &zero,
             )
         })?;
+        // Double each output that ran on a parity half, once
+        // (`ParityExecution`; reconstructed Born rows are whole amplitudes).
+        if let Some(parity) = parity {
+            parity.double(&mut native.born_squared, &mut native.counterterms);
+        }
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {
             match tree_parts.iter_mut().find(|(name, _)| name == stage) {
@@ -1328,18 +1994,15 @@ where
         extend(&mut born, native.born_squared.map(export));
         extend(&mut loop_born, native.loop_born.map(export));
         extend(&mut counterterms, native.counterterms.map(export));
-        extend(
-            &mut kets,
-            native.kets.map(|points| {
-                points
-                    .iter()
-                    .map(|values| match &kept {
+        if let Some(points) = native.kets {
+            kets.get_or_insert_with(Vec::new)
+                .extend(points.iter().map(|values| {
+                    V2Values::flat(match &kept {
                         Some(kept) => T::export(&kept.rows_of(values), bits),
                         None => T::export(values, bits),
                     })
-                    .collect()
-            }),
-        );
+                }));
+        }
         if let Some(correlator) = dipoles {
             // The Born vectors' colour correlations (M-FINAL MF-8G-3), in
             // the report's "trees: dipoles" stage.
@@ -1379,9 +2042,72 @@ where
         }
         selection.mask_born(&mut sub.born, &zero).map_err(error)?;
         let families = selection.families.as_deref();
+        // A Born-interfered helicity selection whose kept Born components
+        // all vanish exactly at a point (a helicity whose Born amplitude is
+        // zero there) has a vanishing virtual and counterterm interference
+        // there (both read M0^*): such points dress no family (their lanes
+        // are absent, their values exact zeros) and the others are dressed
+        // as a batch of their own (every lane alone: bitwise their values in
+        // the whole batch). An inclusive call never takes this path.
+        let vanishing = match (&selection.rows, born_interfered) {
+            (Some(_), true) => vanishing_born(&sub.born),
+            _ => None,
+        };
         let (part_results, part_report) = py
-            .detach(|| {
-                executor.evaluate_families(&sub, &zero, backend, options, families, live.as_deref())
+            .detach(|| match &vanishing {
+                None => executor.evaluate_families(
+                    &sub,
+                    &zero,
+                    backend,
+                    options,
+                    families,
+                    live.as_deref(),
+                ),
+                Some(flags) => {
+                    let (zeros, kept): (Vec<usize>, Vec<usize>) =
+                        (0..flags.len()).partition(|&point| flags[point]);
+                    let none = vec![false; executor.plan().families.len()];
+                    let (zero_results, mut total) = executor.evaluate_families(
+                        &batch_points(&sub, &zeros),
+                        &zero,
+                        backend,
+                        options,
+                        Some(&none),
+                        None,
+                    )?;
+                    total
+                        .counts
+                        .insert("vanishing Born points", zeros.len() as u64);
+                    let mut kept_results = Vec::new();
+                    if !kept.is_empty() {
+                        let (found, part) = executor.evaluate_families(
+                            &batch_points(&sub, &kept),
+                            &zero,
+                            backend,
+                            options,
+                            families,
+                            live.as_deref(),
+                        )?;
+                        kept_results = found;
+                        let mut merged = Some(total);
+                        merge_report(&mut merged, part);
+                        total = merged.expect("a merged report");
+                    }
+                    let mut zero_results = zero_results.into_iter();
+                    let mut kept_results = kept_results.into_iter();
+                    let ordered = flags
+                        .iter()
+                        .map(|&vanishes| {
+                            if vanishes {
+                                zero_results.next()
+                            } else {
+                                kept_results.next()
+                            }
+                            .expect("a result per point")
+                        })
+                        .collect();
+                    Ok((ordered, total))
+                }
             })
             .map_err(error)?;
         results.extend(part_results);
@@ -1402,6 +2128,21 @@ where
     report
         .counts
         .insert("tree interactions", tree_counts.1 as u64);
+    // Certified Born partner reconstruction: the Born closure rows that ran
+    // and those reconstructed from them (the count above keeps its meaning).
+    if let Some(rows) = filling
+        .rows
+        .as_deref()
+        .filter(|rows| rows.reconstructs_born())
+    {
+        let (executed, reconstructed) = rows.closure_work();
+        report
+            .counts
+            .insert("tree born closure rows executed", executed as u64);
+        report
+            .counts
+            .insert("tree born closure rows reconstructed", reconstructed as u64);
+    }
     if let Some(kept) = &kept {
         for result in &mut results {
             kept.restrict(result);
@@ -1622,6 +2363,18 @@ fn program_bytes<'a>(source: &'a Bound<'_, PyAny>) -> PyResult<std::borrow::Cow<
     Ok(Cow::Owned(out))
 }
 
+/// The structurally live Born rows of a tree program (`program_bytes`: its
+/// JSON, binary container or stored member), read from its Born part
+/// without loading it (`trees::structurally_live_born_rows_of`; None: every
+/// row may have a Born amplitude).
+#[pyfunction]
+fn structural_born_rows(py: Python<'_>, program: Bound<'_, PyAny>) -> PyResult<Option<Vec<bool>>> {
+    let _unlock = pyamplicol::unlock();
+    let bytes = program_bytes(&program)?;
+    py.detach(|| rusticol_core::loop_v2::trees::structurally_live_born_rows_of(&bytes))
+        .map_err(error)
+}
+
 /// Section `section` of a stored binary tree program `(member, zlib
 /// payload)`, inflating no further than it (None: absent): the head a loaded
 /// process's Python view reads (`artifact.StoredMember.section`).
@@ -1744,6 +2497,9 @@ impl V2Executor {
                 Ok::<_, rusticol_core::RusticolError>(Trees {
                     program: Arc::new(program),
                     runtime: Arc::new(Mutex::new(None)),
+                    structural_trees: Arc::new(std::sync::OnceLock::new()),
+                    structural_born: Arc::new(std::sync::OnceLock::new()),
+                    parity_cache: Arc::new(rusticol_core::loop_v2::parity::ParityCache::default()),
                 })
             })
             .transpose()
@@ -1769,6 +2525,8 @@ impl V2Executor {
             backends: SharedBackends::default(),
             trees,
             tir_only,
+            #[cfg(feature = "tir")]
+            tir_options: None,
         })
     }
 
@@ -1829,6 +2587,9 @@ impl V2Executor {
                 } else {
                     Arc::new(Mutex::new(None))
                 },
+                structural_trees: shared.structural_trees.clone(),
+                structural_born: shared.structural_born.clone(),
+                parity_cache: shared.parity_cache.clone(),
             }),
             _ => None,
         };
@@ -1849,6 +2610,8 @@ impl V2Executor {
             backends,
             trees,
             tir_only: self.tir_only,
+            #[cfg(feature = "tir")]
+            tir_options: None,
         })
     }
 
@@ -1868,9 +2631,11 @@ impl V2Executor {
     /// the backend's defaults) set its settings: its backend is rebuilt when
     /// they differ from its current ones. `profile` (a measurement:
     /// `v2_tir::TirOptions::profile`, TIRust's own stage profile in the
-    /// report's "reduction: TIR ..." seconds) and `store` (a measurement:
-    /// `v2_tir::TirOptions::store`, TIRust's tensor store shared between the
-    /// families of a point chunk; values unchanged) and `masters_census`
+    /// report's "reduction: TIR ..." seconds) and `store`
+    /// (`v2_tir::TirOptions::store`, TIRust's tensor store shared between the
+    /// families of a point chunk; values unchanged; it makes every call run
+    /// on one worker; None: on, bounded, exactly on a one-thread executor,
+    /// `TirOptions::serial_store`) and `masters_census`
     /// (with `store`: `v2_tir::TirOptions::masters_census`, the bound of a
     /// canonical masters provider; values unchanged) likewise. NinjaRS
     /// refuses them. `unchecked` is the call's unchecked setting (both
@@ -1939,35 +2704,18 @@ impl V2Executor {
                     &acceptance_frame,
                 )?
             };
-            let bits = self.bits()?;
-            let slot = &mut taken.slots[reduction as usize];
-            let current = match slot {
-                Some(V2Backends::TiRust(backend)) => Some(*backend.options()),
-                _ => None,
+            // No store setting: the bounded store on a one-thread executor.
+            let options = match store {
+                Some(_) => options,
+                None => options.serial_store(self.executor.threads()),
             };
-            let target_only = current.is_some_and(|current| {
-                current != options
-                    && (rusticol_loop_reduction::v2_tir::TirOptions {
-                        acceptance: options.acceptance,
-                        unchecked: options.unchecked,
-                        ..current
-                    }) == options
-            });
-            if let (true, Some(backend)) = (target_only, slot.as_mut()) {
-                // Another target or unchecked setting: the acceptance and
-                // the mode only, the plans stay.
-                backend.set_target_acceptance(options.acceptance);
-                backend.set_unchecked(options.unchecked);
-            } else if current != Some(options) {
-                *slot = Some(
-                    V2Backends::tirust_with(
-                        runtime::plan_histogram(self.executor.plan()),
-                        bits,
-                        options,
-                    )
-                    .map_err(error)?,
-                );
-            }
+            ensure_tir_backend(
+                &mut taken.slots,
+                self.carrier,
+                self.executor.plan(),
+                options,
+            )?;
+            self.tir_options = Some(options);
         }
         #[cfg(not(feature = "tir"))]
         let _ = (
@@ -2055,6 +2803,15 @@ impl V2Executor {
             .into_iter()
             .collect();
         let mut taken = self.backends.take();
+        #[cfg(feature = "tir")]
+        if reduction == Reduction::TiRust {
+            ensure_tir_backend(
+                &mut taken.slots,
+                self.carrier,
+                self.executor.plan(),
+                self.effective_tir_options(unchecked),
+            )?;
+        }
         let backend = backend_of(
             &mut taken.slots,
             self.carrier,
@@ -2087,6 +2844,61 @@ impl V2Executor {
     #[getter]
     fn has_trees(&self) -> bool {
         self.trees.is_some()
+    }
+
+    /// The tree program's structurally live Born rows (one flag per Born
+    /// row; None: every row may have a Born amplitude, or no tree
+    /// program): the others' Born amplitudes vanish at every point.
+    fn structural_born_rows(&self) -> Option<Vec<bool>> {
+        let _unlock = pyamplicol::unlock();
+        self.trees
+            .as_ref()
+            .and_then(|trees| trees.structural_born().map(<[bool]>::to_vec))
+    }
+
+    /// The executor's row-liveness cache (`V2Executor::live_rows`): (kept,
+    /// their heap in bytes, formed since the executor was built).
+    fn liveness_cache(&self) -> (usize, usize, usize) {
+        let _unlock = pyamplicol::unlock();
+        self.executor.liveness_cache()
+    }
+
+    /// Form and keep a helicity selection's row liveness (`rows`, and the
+    /// dressed `families`; as `evaluate`'s masks) and the tree program's
+    /// part it reads, without evaluating a point: the first selected call
+    /// then finds them in the executor's cache (`V2Executor::live_rows`).
+    /// A Born-interfered selection keeps its structurally live rows only,
+    /// as `evaluate` does. Whether a liveness was formed (None for a
+    /// selection keeping every row and family).
+    #[pyo3(signature = (rows, families=None))]
+    fn warm_selection(
+        &mut self,
+        py: Python<'_>,
+        rows: Vec<bool>,
+        families: Option<Vec<bool>>,
+    ) -> PyResult<bool> {
+        let _unlock = pyamplicol::unlock();
+        let executor = &self.executor;
+        let plan = executor.plan();
+        let mut rows = rows;
+        if let Some(trees) = &self.trees {
+            if !plan.amplitude && !plan.dressed {
+                if let Some(live) = trees.structural_born() {
+                    for (row, live) in rows.iter_mut().zip(live) {
+                        *row &= *live;
+                    }
+                }
+            }
+        }
+        let trees = self.trees.as_ref();
+        py.detach(|| {
+            let live = executor.live_rows(&rows, families.as_deref(), Schedule::B)?;
+            if let (Some(live), Some(trees)) = (live.as_deref(), trees) {
+                trees.program.live_rows_cached(plan, live);
+            }
+            Ok::<_, rusticol_core::RusticolError>(live.is_some())
+        })
+        .map_err(error)
     }
 
     /// Refuse a binding (`parameters`: the exact external values in the tree
@@ -2394,7 +3206,10 @@ impl V2Executor {
     /// streamed part of a batch with native trees (rounded up to whole lane
     /// chunks; None: block rows and Born components within 3 GiB),
     /// `fill_points` points per tree fill (None: tree states within 4 GiB)
-    /// and `input_budget` bytes of chunk inputs per lane chunk (None: 8 GiB).
+    /// `input_budget` bytes of chunk inputs per lane chunk (None: 8 GiB) and
+    /// `amplitude_budget` bytes of an amplitude-mode plan's family numerators
+    /// and reduction lanes per bucket chunk (None: 1 GiB, or, with an
+    /// `input_budget` given, counted against it with the chunk inputs).
     /// Selection masks (native trees only; None keeps every one; `Selection`):
     /// `rows` the kept Born helicity rows, `basis` the observable columns'
     /// kept bra Born basis elements, `components` the seeds' kept plan Born
@@ -2428,7 +3243,9 @@ impl V2Executor {
     /// the point improved in the rescue carrier (`RescueInputs::Improved`);
     /// without it they are the given point's exact inputs. `lane_rescue`
     /// false turns the lane rescue off (`evaluation.lane_rescue`).
-    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, target=None, best_effort=false, kinematics_improvement=None))]
+    /// `dress_halving` false dresses every row of an amplitude-mode call
+    /// (the reference of `DressHalving`, on by default where certified).
+    #[pyo3(signature = (inputs, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false, chunk_families=None, schedule="B", part_chunks=None, master_poles="both", contraction="auto", part_points=None, fill_points=None, input_budget=None, amplitude_budget=None, rows=None, basis=None, components=None, families=None, dipoles=None, raw_lanes=false, term_scale=false, reduction="ninjars", unchecked=false, initial_states=None, lane_rescue=true, dress_halving=true, target=None, best_effort=false, kinematics_improvement=None))]
     #[allow(clippy::too_many_arguments)]
     fn evaluate(
         &mut self,
@@ -2448,6 +3265,7 @@ impl V2Executor {
         part_points: Option<usize>,
         fill_points: Option<usize>,
         input_budget: Option<usize>,
+        amplitude_budget: Option<usize>,
         rows: Option<Vec<bool>>,
         basis: Option<Vec<bool>>,
         components: Option<Vec<bool>>,
@@ -2459,6 +3277,7 @@ impl V2Executor {
         unchecked: bool,
         initial_states: Option<usize>,
         lane_rescue: bool,
+        dress_halving: bool,
         target: Option<f64>,
         best_effort: bool,
         kinematics_improvement: Option<&str>,
@@ -2530,10 +3349,15 @@ impl V2Executor {
         }
         if let Some(budget) = input_budget {
             options.input_budget = budget;
+            options.amplitude_budget = None;
+        }
+        if let Some(budget) = amplitude_budget {
+            options.amplitude_budget = Some(budget);
         }
         let bounds = Bounds {
             part_points,
             fill_points,
+            dress_halving,
         };
         let selection = Selection {
             rows,
@@ -2593,6 +3417,15 @@ impl V2Executor {
         .then(pyamplicol::unlock)
         .flatten();
         let mut taken = self.backends.take();
+        #[cfg(feature = "tir")]
+        if reduction == Reduction::TiRust {
+            ensure_tir_backend(
+                &mut taken.slots,
+                carrier,
+                self.executor.plan(),
+                self.effective_tir_options(unchecked),
+            )?;
+        }
         let backend = backend_of(
             &mut taken.slots,
             carrier,
@@ -3081,8 +3914,76 @@ fn square_amplitudes(
 type KetLayout = (usize, usize, Vec<(usize, usize, usize, usize, f64)>);
 
 /// One loop-induced point of [`induced_squares`]: `(slots, kets, average)`:
-/// its slot values, its counterterm kets (or None) and its average.
-type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
+/// its slot values, its counterterm kets (or None) and its average. The
+/// slots and kets are the executor's native outputs (`V2Values`, read in
+/// place) or plain sequences of `[re, im]` pairs.
+type InducedPoint<'py> = (Bound<'py, PyAny>, Option<Bound<'py, PyAny>>, f64);
+
+/// Binary64 values of [`induced_squares`]: an executor output, read in
+/// place, or values extracted from a Python sequence.
+enum Floats<T> {
+    Native(Py<V2Values>),
+    Owned(T),
+}
+
+impl Floats<Vec<Vec<[f64; 2]>>> {
+    fn slots(values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match values.cast::<V2Values>() {
+            Ok(native) if native.get().offsets.is_some() => {
+                native_floats(native)?;
+                Ok(Self::Native(native.clone().unbind()))
+            }
+            _ => Ok(Self::Owned(values.extract()?)),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Self::Native(values) => values.get().count(),
+            Self::Owned(values) => values.len(),
+        }
+    }
+
+    fn cell(&self, index: usize) -> &[[f64; 2]] {
+        match self {
+            Self::Native(values) => values
+                .get()
+                .floats(Some(index))
+                .expect("binary64 slots (checked when read)"),
+            Self::Owned(values) => &values[index],
+        }
+    }
+}
+
+impl Floats<Vec<[f64; 2]>> {
+    fn flat(values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        match values.cast::<V2Values>() {
+            Ok(native) if native.get().offsets.is_none() => {
+                native_floats(native)?;
+                Ok(Self::Native(native.clone().unbind()))
+            }
+            _ => Ok(Self::Owned(values.extract()?)),
+        }
+    }
+
+    fn values(&self) -> &[[f64; 2]] {
+        match self {
+            Self::Native(values) => values
+                .get()
+                .floats(None)
+                .expect("binary64 values (checked when read)"),
+            Self::Owned(values) => values,
+        }
+    }
+}
+
+/// A native output of [`induced_squares`] must carry binary64 values.
+fn native_floats(values: &Bound<'_, V2Values>) -> PyResult<()> {
+    match values.get().values {
+        LaneValues::Float(_) => Ok(()),
+        LaneValues::Text(_) => Err(error("binary64 amplitude outputs")),
+    }
+}
 
 /// |A|^2 of every binary64 point of a loop-induced batch from the
 /// executor's own outputs (`V2Executor.evaluate`'s `amplitudes` and
@@ -3100,7 +4001,7 @@ type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
 #[allow(clippy::too_many_arguments)]
 fn induced_squares(
     py: Python<'_>,
-    points: Vec<InducedPoint>,
+    points: Vec<InducedPoint<'_>>,
     rows: usize,
     basis: usize,
     width: usize,
@@ -3116,12 +4017,22 @@ fn induced_squares(
         .iter()
         .map(|[re, im]| Complex::new(*re, *im))
         .collect();
+    let points = points
+        .iter()
+        .map(|(cells, values, average)| {
+            Ok((
+                Floats::slots(cells)?,
+                values.as_ref().map(Floats::flat).transpose()?,
+                *average,
+            ))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
     py.detach(|| {
         let zero = Complex::new(0.0, 0.0);
         points
             .iter()
             .map(|(cells, values, average)| {
-                if cells.len() != slots * rows * basis {
+                if cells.count() != slots * rows * basis {
                     return Err(error(
                         "amplitude slots per (loop order, row, basis element)",
                     ));
@@ -3133,9 +4044,9 @@ fn induced_squares(
                     for r in 0..rows {
                         let base = (o * rows + r) * basis;
                         total[o * rows + r] = Some(
-                            cells[base..base + basis]
-                                .iter()
-                                .map(|cell| {
+                            (base..base + basis)
+                                .map(|index| {
+                                    let cell = cells.cell(index);
                                     let n = if width == 1 { 1 } else { width.min(cell.len()) };
                                     cell[..n]
                                         .iter()
@@ -3147,6 +4058,7 @@ fn induced_squares(
                     }
                 }
                 if let Some(values) = values {
+                    let values = values.values();
                     if values.len() != rows * components {
                         return Err(error("counterterm kets per (row, ket component)"));
                     }
@@ -3465,6 +4377,8 @@ fn resolved_subset(
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<V2Executor>()?;
+    module.add_class::<V2Lanes>()?;
+    module.add_class::<V2Values>()?;
     module.add_class::<PySelectionTemplate>()?;
     module.add_function(wrap_pyfunction!(selection_template, module)?)?;
     module.add_function(wrap_pyfunction!(resolved_subset, module)?)?;
@@ -3491,5 +4405,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(admit_v2_artifact_program, module)?)?;
     module.add_class::<V2AdmittedPlan>()?;
     module.add_function(wrap_pyfunction!(stored_tree_program_section, module)?)?;
+    module.add_function(wrap_pyfunction!(structural_born_rows, module)?)?;
     module.add_function(wrap_pyfunction!(evaluate_v2_artifact, module)?)
 }

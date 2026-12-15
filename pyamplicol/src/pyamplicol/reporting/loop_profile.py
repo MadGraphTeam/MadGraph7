@@ -252,6 +252,27 @@ def _omitted_text(plan: Any, color: bool) -> str:
     return palette.paint("; " + "; ".join(parts), palette.RECOVERED, color=color)
 
 
+def _helicity_cell(report: Any) -> str | None:
+    """The header's helicity selection (``LoopProfileReport.
+    helicity_selection``; None: the helicity sum)."""
+
+    record = getattr(report, "helicity_selection", None)
+    if not record:
+        return None
+    from pyamplicol.loop_profile import HelicitySelection
+
+    probe = record.get("probe")
+    return HelicitySelection(
+        str(record.get("mode")),
+        tuple(record.get("ids") or ()),
+        tuple(tuple(v) for v in record.get("values") or ()),
+        record.get("share"),
+        record.get("criterion"),
+        probe,
+        tuple(record.get("vanishing_rows") or ()),
+    ).text()
+
+
 def _header(report: Any, prettytable: Any, color: bool) -> str:
     setup = (
         (("runtime setup", report.runtime_setup),)
@@ -262,6 +283,8 @@ def _header(report: Any, prettytable: Any, color: bool) -> str:
     reference = (("ground truth", truth),) if truth is not None else ()
     counts_text = _counts_cell(report, color)
     counts = (("counts", counts_text),) if counts_text is not None else ()
+    selection = _helicity_cell(report)
+    helicity = (("helicity", selection),) if selection is not None else ()
     table = palette.table(
         prettytable, ("field", "value"), "pyAmpliCol loop profile", color=color
     )
@@ -273,6 +296,7 @@ def _header(report: Any, prettytable: Any, color: bool) -> str:
                 f"{report.process_id} ({report.process_expression})",
             ),
             ("contribution", report.contribution),
+            *helicity,
             *setup,
             *counts,
             *reference,
@@ -888,7 +912,12 @@ def _estimate_tables(report: Any, prettytable: Any, color: bool) -> list[str]:
         f"Estimated digits of {_measured_name(setup)} ("
         + ("the ground truth" if _truth_present(setup) else "no ground truth")
         + f"), {points} flat points "
-        f"(sqrt(s) = {setup['sqrt_s']:g}, seed {setup['seed']}{_cuts(setup)})",
+        f"(sqrt(s) = {setup['sqrt_s']:g}, seed {setup['seed']}{_cuts(setup)})"
+        + (
+            f", helicity {', '.join(setup['helicities'])}"
+            if setup.get("helicities")
+            else ""
+        ),
         color=color,
     )
     count = len(served[0].percentiles) if served else 0
@@ -1078,6 +1107,11 @@ def _stability_tables(report: Any, prettytable: Any, color: bool) -> list[str]:
         f"Stable digits of {_measured_name(setup)} vs {_truth(report)[1]}, "
         f"{points} flat points (sqrt(s) = {setup['sqrt_s']:g}, seed "
         f"{setup['seed']}{_cuts(setup)})"
+        + (
+            f", helicity {', '.join(setup['helicities'])}"
+            if setup.get("helicities")
+            else ""
+        )
         + (
             ", each point capped at what its reference certifies (the "
             "backends' agreement or its checked estimate)"
