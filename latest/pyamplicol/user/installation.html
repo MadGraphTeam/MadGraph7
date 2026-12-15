@@ -788,7 +788,7 @@ the active Python environment untouched.</p>
 </div>
 <p>or directly:</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">python pyamplicol/install.py            # interactive</span>
-<span class="go">python pyamplicol/install.py --bin      # wheel from PyPI (release tarballs)</span>
+<span class="go">python pyamplicol/install.py --bin      # wheel of the release (release tarballs)</span>
 <span class="go">python pyamplicol/install.py --source   # build from source</span>
 </pre></div>
 </div>
@@ -804,7 +804,7 @@ the active Python environment untouched.</p>
 <td><p>No prompts; reuse the previous install mode.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--bin</span></code></p></td>
-<td><p>Install the PyPI wheel of this MadGraph7 version. Offered by default in release tarballs on platforms with a wheel.</p></td>
+<td><p>Install the wheel attached to this MadGraph7 release on GitHub, checked against the SHA-256 recorded in the tarball. Only available in release tarballs, where it is offered by default on platforms with a wheel.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--source</span></code></p></td>
 <td><p>Build from source.</p></td>
