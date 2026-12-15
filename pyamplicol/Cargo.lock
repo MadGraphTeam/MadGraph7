@@ -2080,7 +2080,7 @@ dependencies = [
 
 [[package]]
 name = "pyamplicol"
-version = "0.4.0"
+version = "0.9.9"
 dependencies = [
  "symbolica",
 ]
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "rusticol-capi"
-version = "0.4.0"
+version = "0.9.9"
 dependencies = [
  "pyamplicol",
  "rusticol-core",
@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "rusticol-core"
-version = "0.4.0"
+version = "0.9.9"
 dependencies = [
  "base64",
  "bincode",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "rusticol-python"
-version = "0.4.0"
+version = "0.9.9"
 dependencies = [
  "flate2",
  "num-bigint",
