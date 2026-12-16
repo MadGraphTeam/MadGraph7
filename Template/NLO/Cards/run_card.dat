@@ -111,7 +111,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_run_hard lines
+                    ! reads only the deltar_qcut to deltar_ordering lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -131,26 +131,53 @@ $ion_pdf
                     ! keep their S starts. False reproduces the old diagnostic.
  %(deltar_qcut)s = deltar_qcut ! mode 3 only: technical resolution q0 in
                     ! GeV (>0), radiation at or below it goes to the Born
- %(deltar_ratio)s = deltar_ratio ! mode 3 only: r>=1. Kernel 0 uses the real
-                    ! at r=1. Kernels 1 and 2 take at most r times the
-                    ! proposed subtraction into the radiative sample.
+ %(deltar_ratio)s = deltar_ratio ! mode 3 only: r>=1 bounds the first-
+                    ! emission subtraction m against the real R. Kernel 0
+                    ! keeps m in [R/r, r R] and follows R at r=1, kernel 1
+                    ! caps m at r R, kernels 1 and 2 take at most r m of R
+                    ! into the radiative sample
  %(deltar_density)s = deltar_density ! mode 3 only: factor >=1 on the default
                     ! logarithmic proposal intensity
  %(deltar_running)s = deltar_running ! mode 3 only: running coupling and PDF
                     ! ratio in the first-emission law
  %(deltar_kernel)s = deltar_kernel ! mode 3 only: first-emission kernel,
-                    ! 0 guided by the real emission (earlier default),
                     ! 1 anchored to the positive native MC and at most
-                    ! deltar_ratio times the real emission, 2 the same
-                    ! anchor without that upper bound (diagnostics only)
- %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! mode 3 only: also
-                    ! apply the first-emission survival to the hard
-                    ! complement (False keeps the earlier behaviour)
+                    ! deltar_ratio times the real emission (default),
+                    ! 0 guided by the real emission (earlier mode 3),
+                    ! 2 the anchor of 1 without that upper bound
+                    ! (diagnostics only)
+ %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! mode 3 only: True
+                    ! (default) also multiplies the explicit real
+                    ! complement by the first-emission survival above
+                    ! its own scale, False omits it (earlier mode 3)
  %(deltar_run_hard)s = deltar_run_hard ! mode 3 only: if the coupling runs,
-                    ! dress the hard part too (earlier default). False puts
-                    ! the running coupling and PDF factor on the unitary
-                    ! hazard only and keeps the finite hard difference at
-                    ! fixed scales
+                    ! True also dresses the finite difference of showered
+                    ! real and subtraction in the radiative events (earlier
+                    ! mode 3). False (default) puts the running coupling
+                    ! and PDF factor on the unitary hazard only and keeps
+                    ! that difference at the fixed-order scales
+ %(deltar_screen)s = deltar_screen ! mode 3 only: screen of the maximum
+                    ! per-site K/g. 1 positive and bounded (default),
+                    ! 2 also allows signed factors down to -1,
+                    ! 0 no screen (signed and unbounded, diagnostics only)
+ %(deltar_pt0)s = deltar_pt0 ! mode 3 only: smooth infrared regulator in
+                    ! GeV (>=0, 0 disables) of the ISR in the proposed
+                    ! showered part, multiplied by q^2/(q^2+pt0^2)
+ %(deltar_project)s = deltar_project ! mode 3 only, with a positive
+                    ! deltar_pt0: False keeps the screened real excess in
+                    ! the explicit complement (full first-order resolved
+                    ! R), True projects the excluded part onto the Born
+                    ! (a cutoff power correction)
+ %(deltar_dipoles)s = deltar_dipoles ! mode 3 only: additional native
+                    ! dipole caps (default). False uses only the common
+                    ! ceiling
+ %(deltar_pdf)s = deltar_pdf ! mode 3 only: if the coupling runs
+                    ! (deltar_running), also evolve the incoming parton
+                    ! density ratios with the emission scale (default)
+ %(deltar_ordering)s = deltar_ordering ! mode 3 only: ordering of the
+                    ! first step, 0 beam pT and mass-aware Durham
+                    ! (default), 1 virtuality and momentum-sharing
+                    ! evolution pT
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

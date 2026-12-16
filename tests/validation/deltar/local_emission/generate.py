@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the four mode-3 benchmarks or their independent Delta controls.
+"""Build four mode-3 benchmarks or their independent MC@NLO and Delta controls.
 
 Run from the MadGraph7 root. The optional weak-coupling experiments change
 only fresh private exports, and are unsuitable for physics samples.
@@ -39,8 +39,9 @@ def fix_coupling(export, level):
 def cards(args):
     local = args.mode == 3
     case = Case('first' if local else 'delta', args.seed, args.mode,
-                n=args.events, fold=True, xi_folds=args.folds, in_s=True,
-                hel_sum=True, guard=True, damping=True, kl=args.kl,
+                n=args.events, fold=args.folds > 1, xi_folds=args.folds,
+                in_s=not args.separate_loop, hel_sum=not args.separate_loop,
+                guard=True, damping=True, kl=args.kl,
                 ordinary_factor=args.envelope, start_factor=args.start,
                 generation_pt=args.ptj)
     commands = dict(campaign.commands(args.process, args.export, args.jobs, args.events))
@@ -50,11 +51,16 @@ def cards(args):
                  else line for line in lines]
     run = case.commands(commands['full'], args.events)
     settings = {'nevt_job': args.split}
+    if args.standard:
+        settings['mcatnlo_delta'] = False
     if local:
         settings.update(deltar_qcut=args.cut, deltar_ratio=args.ratio,
                         deltar_density=args.density, deltar_kernel=args.kernel,
                         deltar_sudakov_remnant=args.sudakov_remnant,
-                        deltar_run_hard=not args.fixed_hard,
+                        deltar_run_hard=not args.fixed_hard, deltar_screen=args.screen,
+                        deltar_pt0=args.pt0, deltar_project=args.project,
+                        deltar_dipoles=not args.common_ceiling, deltar_pdf=not args.no_pdf,
+                        deltar_ordering=args.ordering,
                         deltar_running=not args.fixed_scales and args.level is None)
     for key, value in settings.items():
         item = f'set run_card {key} '
@@ -68,22 +74,36 @@ def main():
     p.add_argument("export", type=Path, help="new directory for this one process and seed")
     p.add_argument("process", choices=('top', 'dy', 'higgs', 'jet'))
     p.add_argument("--mode", choices=(0, 3), default=3, type=int)
+    p.add_argument("--separate-loop", action="store_true",
+                   help="sample the virtual residual as a separate stream in a mode-0 control")
+    p.add_argument("--standard", action="store_true",
+                   help="ordinary MC@NLO with mcatnlo_delta off (mode 0 only)")
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--events", type=int, required=True)
     p.add_argument("--jobs", type=int, default=3)
     p.add_argument("--split", type=int, default=2500, help="maximum events per generation job")
-    p.add_argument("--folds", type=int, choices=(1, 2, 4, 8, 16, 32), default=2)
+    p.add_argument("--folds", type=int, choices=(1, 2, 4, 8, 16, 32), default=1,
+                   help="1 disables folding (1 1 1). Values N > 1 use N 2 1. The folded Delta benchmark uses 2.")
     p.add_argument("--envelope", type=int, default=2)
     p.add_argument("--start", type=float, default=1.)
     p.add_argument("--ptj", type=float, default=30.)
     p.add_argument("--cut", type=float, default=1.)
     p.add_argument("--ratio", type=float, default=1.5)
     p.add_argument("--density", type=float, default=1.)
-    p.add_argument("--kernel", type=int, choices=(0, 1, 2), default=0,
+    p.add_argument("--kernel", type=int, choices=(0, 1, 2), default=1,
                    help="0 guided, 1 bounded native, 2 no upper bound on the native counterterm")
-    p.add_argument("--sudakov-remnant", action="store_true", help="dress F with first-step survival")
-    p.add_argument("--fixed-hard", action="store_true", help="apply running factors only to the hazard")
+    p.add_argument("--sudakov-remnant", action=argparse.BooleanOptionalAction, default=True,
+                   help="dress F with first-step survival")
+    p.add_argument("--fixed-hard", action=argparse.BooleanOptionalAction, default=True,
+                   help="apply running factors only to the hazard")
     p.add_argument("--fixed-scales", action="store_true", help="turn off the first-step scale change")
+    p.add_argument("--screen", type=int, choices=(0, 1, 2), default=1,
+                   help="1 positive, 2 bounded signed thinning, 0 unbounded diagnostic")
+    p.add_argument("--pt0", type=float, default=0., help="ISR infrared scale in GeV")
+    p.add_argument("--project", action="store_true", help="project the regulated tail onto its Born")
+    p.add_argument("--common-ceiling", action="store_true", help="start each active dipole at the event ceiling")
+    p.add_argument("--no-pdf", action="store_true", help="keep factorization scales in the first step")
+    p.add_argument("--ordering", type=int, choices=(0, 1), default=0, help="0 beam/Durham, 1 evolution pT")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
     p.add_argument("--model", type=Path, help="local path to the Higgs EFT model")
     p.add_argument("--level", type=int, choices=range(9),
@@ -95,6 +115,10 @@ def main():
         p.error('work in the MadGraph7 root')
     if out.exists() or min(args.seed, args.events, args.jobs, args.split, args.envelope) <= 0:
         p.error('use a new export directory and positive counts')
+    if args.separate_loop and args.mode != 0:
+        p.error('--separate-loop requires mode 0')
+    if args.standard and args.mode != 0:
+        p.error('--standard requires mode 0')
     if args.kl and args.mode != 0:
         p.error('mode 3 implements its own sum over radiation maps')
     if args.model and args.process != 'higgs':
@@ -102,11 +126,14 @@ def main():
     if args.ptj != 30. and args.process != 'jet':
         p.error('--ptj applies to the jet benchmark')
     if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales, args.kernel,
-                           args.sudakov_remnant, args.fixed_hard) != (1., 1.5, 1., False, 0, False, False):
+                           args.sudakov_remnant, args.fixed_hard, args.screen, args.pt0, args.project,
+                           args.common_ceiling, args.no_pdf, args.ordering) != (
+             1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0):
         p.error('first-emission settings only apply to mode 3')
     os.environ.update(MG7_MINT_AUDIT='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     out.parent.mkdir(parents=True, exist_ok=True)
     case, build, run = cards(args)
+    args.folding = [int(x) for x in case.folding.split()]
     path = out.parent / (out.name + '_export.mg7')
     path.write_text('\n'.join(build) + '\n')
     execute('bin/madgraph', path)

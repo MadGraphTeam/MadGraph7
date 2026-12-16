@@ -100,14 +100,19 @@ c Require the mark to clear the shower's forced-branching bound.
       common /c_deltar_guard/ deltar_guard
 c deltar_mode 3 is another prescription: MG7 makes the first emission
 c from two independent lists with a common matching Sudakov. It reads
-c only the seven settings below (modes 0 to 2 ignore them) and needs the
-c forward-trial settings above at their defaults. Any combination of
-c the seven is accepted; the defaults reproduce the earlier mode 3.
+c only the thirteen settings below (modes 0 to 2 ignore them) and needs
+c the forward-trial settings above at their defaults. Any combination
+c of the thirteen is accepted. The defaults of deltar_kernel (1),
+c deltar_sudakov_remnant and deltar_run_hard are the benchmarked
+c mode 3. The earlier experimental mode 3 needs kernel 0, no remnant
+c survival and running on the hard difference, set explicitly.
 c Technical resolution q0 in GeV (positive); below it, Born projection.
       double precision      deltar_qcut
       common /c_deltar_qcut/ deltar_qcut
-c Bound r (at least 1) on native MC coefficient over real or inverse.
-c r = 1 takes the real emission itself as the first-emission kernel.
+c Bound r (at least 1) between the first-emission subtraction m and
+c the real R: kernel 0 keeps m in [R/r, r R] (at r = 1 only kernel 0
+c follows R), kernel 1 caps m at r R, and kernels 1 and 2 keep at
+c most r m of R in the showered part.
       double precision       deltar_ratio
       common /c_deltar_ratio/ deltar_ratio
 c Factor (at least 1) on the default logarithmic proposal intensity.
@@ -116,20 +121,49 @@ c Factor (at least 1) on the default logarithmic proposal intensity.
 c Running alpha_s(q) in the first-emission law.
       logical                  deltar_running
       common /c_deltar_running/ deltar_running
-c First-emission kernel: 0 guided by the real emission (bounded by
-c deltar_ratio, the earlier default), 1 anchored to the positive native
-c MC and bounded above by deltar_ratio times the real emission, 2 the
-c same anchor without the upper bound (diagnostics only).
+c First-emission kernel: 1 (default) anchored to the positive native
+c MC and bounded above by deltar_ratio times the real emission, 0
+c guided by the real emission within deltar_ratio (earlier mode 3),
+c 2 the anchor of 1 without the upper bound (diagnostics only).
       integer                 deltar_kernel
       common /c_deltar_kernel/ deltar_kernel
-c Also apply the first-emission survival to the hard complement.
+c .true. (default): also multiply the explicit real complement by the
+c first-emission survival above its own scale. .false.: earlier mode 3.
       logical                          deltar_sudakov_remnant
       common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
-c With deltar_running, also dress the hard part with the running
-c coupling and PDF factor (earlier default). False dresses only the
-c unitary hazard and keeps the finite hard difference at fixed scales.
+c With deltar_running: .true. also dresses the finite difference of
+c showered real and subtraction (the hard difference) of the radiative
+c events with the running coupling and PDF factor (earlier mode 3).
+c .false. (default) dresses only the unitary hazard and keeps the
+c hard difference at the fixed-order scales.
       logical                   deltar_run_hard
       common /c_deltar_run_hard/ deltar_run_hard
+c Screen of the per-site K/g: 1 positive and bounded (default),
+c 2 also allows signed factors down to -1, 0 none (signed, unbounded,
+c diagnostics only).
+      integer                 deltar_screen
+      common /c_deltar_screen/ deltar_screen
+c Infrared regulator pt0 in GeV (at least 0, 0 = off) multiplying the
+c ISR of the proposed showered part by q^2/(q^2+pt0^2).
+      double precision     deltar_pt0
+      common /c_deltar_pt0/ deltar_pt0
+c With pt0 > 0: .false. keeps the screened real excess in the explicit
+c complement (full first-order resolved R, default), .true.
+c projects the excluded part onto the Born (cutoff power correction).
+      logical                  deltar_project
+      common /c_deltar_project/ deltar_project
+c Additional native dipole caps (default); .false. uses only the
+c common ceiling.
+      logical                  deltar_dipoles
+      common /c_deltar_dipoles/ deltar_dipoles
+c With deltar_running, also evolve the incoming PDF ratios with the
+c emission scale (default).
+      logical              deltar_pdf
+      common /c_deltar_pdf/ deltar_pdf
+c Ordering variable of the first step: 0 beam pT and mass-aware Durham
+c (default), 1 virtuality and momentum-sharing evolution pT.
+      integer                   deltar_ordering
+      common /c_deltar_ordering/ deltar_ordering
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

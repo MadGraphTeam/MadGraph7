@@ -2772,7 +2772,14 @@ RESTART = %(mint_mode)s
                     # sum in quadrature
                     write_string = [math.sqrt(sum([err**2 for err in floatgrp])) for floatgrp in floatgrps]
                 elif 'IDE' in action:
-                    # they should all be identical (INTEGERS)
+                    # IDE 18 records the local first-emission distribution.
+                    # Combining different settings would publish bounds for
+                    # one law with the marker from a different law. The
+                    # encoded int32 words are exactly representable here.
+                    if any(values and values[0] == 18 for values in floatsbyfile):
+                        if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
+                                or any(not value.is_integer() for value in floatsbyfile[0])):
+                            raise aMCatNLOError('Inconsistent DeltaR settings (IDE 18) in split grids.')
                     write_string = [int(round(floatgrp[0])) for floatgrp in floatgrps]
                 elif 'VSU' in action:
                     # A surrogate's choice and coefficients are not additive.

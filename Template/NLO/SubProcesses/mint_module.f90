@@ -213,7 +213,7 @@ module mint_module
   double precision, private :: upper_bound,vol_chan
   integer, private :: audit_unit=-1
   integer, private :: copy_audit_unit=-1, first_audit_unit=-1
-  double precision, public :: first_norms(14)=0d0
+  double precision, public :: first_norms(17)=0d0
   double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
@@ -304,9 +304,12 @@ module mint_module
   ! (8) deltar_running, (9) MCVirtualInS, (10) FKSExplicitSum,
   ! (11) MCExplicitKLSum, (12) MCSFoldCopies, (13:15) physical xi, y and
   ! phi fold counts, (16) deltar_kernel, (17) deltar_sudakov_remnant,
-  ! (18) deltar_run_hard. A new layout needs a new version number. Version
-  ! 1 rows (fields 1 to 15 only) predate fields 16 to 18 and are refused.
-  integer, parameter, public :: deltar3_marker_len=18, deltar3_schema_version=2
+  ! (18) deltar_run_hard, (19) deltar_screen, (20:21) deltar_pt0 as two
+  ! words, (22) deltar_project, (23) deltar_dipoles, (24) deltar_pdf,
+  ! (25) deltar_ordering. A new layout needs a new version number. Rows of
+  ! version 1 (fields 1 to 15) and version 2 (fields 1 to 18) predate the
+  ! later fields and are refused.
+  integer, parameter, public :: deltar3_marker_len=25, deltar3_schema_version=3
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2806,9 +2809,10 @@ contains
     implicit none
     logical, intent(out) :: active
     integer, intent(out) :: values(deltar3_marker_len)
-    integer :: deltar_mode,deltar_kernel
-    double precision :: deltar_qcut,deltar_ratio,deltar_density
+    integer :: deltar_mode,deltar_kernel,deltar_screen,deltar_ordering
+    double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
+    logical :: deltar_project,deltar_dipoles,deltar_pdf
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2818,6 +2822,12 @@ contains
     common /c_deltar_kernel/ deltar_kernel
     common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
     common /c_deltar_run_hard/ deltar_run_hard
+    common /c_deltar_screen/ deltar_screen
+    common /c_deltar_pt0/ deltar_pt0
+    common /c_deltar_project/ deltar_project
+    common /c_deltar_dipoles/ deltar_dipoles
+    common /c_deltar_pdf/ deltar_pdf
+    common /c_deltar_ordering/ deltar_ordering
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2836,6 +2846,12 @@ contains
     values(16)=deltar_kernel
     values(17)=merge(1,0,deltar_sudakov_remnant)
     values(18)=merge(1,0,deltar_run_hard)
+    values(19)=deltar_screen
+    values(20:21)=transfer(merge(0d0,deltar_pt0,deltar_pt0==0d0),words)
+    values(22)=merge(1,0,deltar_project)
+    values(23)=merge(1,0,deltar_dipoles)
+    values(24)=merge(1,0,deltar_pdf)
+    values(25)=deltar_ordering
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2845,26 +2861,29 @@ contains
     implicit none
     integer, intent(in) :: values(deltar3_marker_len)
     character(len=96) :: problem
-    character(len=14), parameter :: names(3)=[character(len=14) :: &
-         'deltar_qcut','deltar_ratio','deltar_density']
-    double precision :: x(3)
+    character(len=14), parameter :: names(4)=[character(len=14) :: &
+         'deltar_qcut','deltar_ratio','deltar_density','deltar_pt0']
+    ! Low word of each double; the high word follows it.
+    integer, parameter :: at(4)=[2,4,6,20]
+    double precision :: x(4)
     integer :: k
     problem=''
     if (values(1)/=deltar3_schema_version) then
        problem='unsupported schema version'
        return
     endif
-    do k=1,3
+    do k=1,4
        ! High word: sign bit, 11 exponent bits (all set for Inf and NaN).
-       if (values(2*k+1)<0) then
+       ! deltar_pt0 may be zero; finite and non-negative is all it needs.
+       if (values(at(k)+1)<0) then
           problem=trim(names(k))//' is negative or a negative zero'
           return
        endif
-       if (iand(ishft(values(2*k+1),-20),2047)==2047) then
+       if (iand(ishft(values(at(k)+1),-20),2047)==2047) then
           problem=trim(names(k))//' is not finite'
           return
        endif
-       x(k)=transfer(int(values(2*k:2*k+1),int32),x(k))
+       x(k)=transfer(int(values(at(k):at(k)+1),int32),x(k))
     enddo
     ! The ranges deltar_local.f accepts for deltar_mode=3.
     if (x(1)<=0d0) then
@@ -2874,10 +2893,15 @@ contains
     elseif (x(3)<1d0) then
        problem='deltar_density is below 1'
     elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
-         any(values(17:18)<0).or.any(values(17:18)>1)) then
+         any(values(17:18)<0).or.any(values(17:18)>1).or. &
+         any(values(22:24)<0).or.any(values(22:24)>1)) then
        problem='a logical field is not 0 or 1'
     elseif (values(16)<0.or.values(16)>2) then
        problem='deltar_kernel is not 0, 1 or 2'
+    elseif (values(19)<0.or.values(19)>2) then
+       problem='deltar_screen is not 0, 1 or 2'
+    elseif (values(25)<0.or.values(25)>1) then
+       problem='deltar_ordering is not 0 or 1'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then
@@ -2931,6 +2955,9 @@ contains
             ', this build reads version ',deltar3_schema_version
        if (version==1) write(*,*) 'Version 1 grids do not record deltar_kernel,', &
             ' deltar_sudakov_remnant and deltar_run_hard.'
+       if (version==1.or.version==2) write(*,'(1x,a,i0,2a)') 'Version ',version, &
+            ' grids do not record deltar_screen, deltar_pt0, deltar_project,', &
+            ' deltar_dipoles, deltar_pdf and deltar_ordering.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -2989,8 +3016,11 @@ contains
          ' MCVirtualInS=',values(9),' FKSExplicitSum=',values(10), &
          ' MCExplicitKLSum=',values(11),' MCSFoldCopies=',values(12), &
          ' folds(xi,y,phi)=',values(13:15)
-    write(*,'(1x,a,i0,a,i0,a,i0)') '  kernel=',values(16), &
-         ' sudakov_remnant=',values(17),' run_hard=',values(18)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0)',advance='no') '  kernel=',values(16), &
+         ' sudakov_remnant=',values(17),' run_hard=',values(18),' screen=',values(19)
+    write(*,'(a,es24.16)') ' pt0=',transfer(int(values(20:21),int32),x)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0)') '  project=',values(22), &
+         ' dipoles=',values(23),' pdf=',values(24),' ordering=',values(25)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)
@@ -3489,7 +3519,7 @@ contains
        ! original envelope, so divide each mass by its pre-hit bound.
        if (first_audit_unit/=-1) then
           if (.not.(bound>0d0)) error stop 'Invalid bound in first-emission audit'
-          write(first_audit_unit,'(2(i0,1x),16(es26.17e3,1x))') vn,merge(1,0,found_point), &
+          write(first_audit_unit,'(2(i0,1x),19(es26.17e3,1x))') vn,merge(1,0,found_point), &
                f(1:2)/bound,first_norms/bound
        endif
        if (copy_audit_unit/=-1) then

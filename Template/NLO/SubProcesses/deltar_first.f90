@@ -15,6 +15,7 @@ module deltar_first
      real(dp) :: beam_log = 0, xi_min = 0, angle_min = 0
      real(dp) :: beam_band = 0
      real(dp) :: mass_angle = 0
+     logical :: evolution_order = .false.
    contains
      procedure :: density
      procedure :: draw
@@ -56,7 +57,14 @@ contains
        ! For a massive FKS sister q is nonzero at y=0. On the first
        ! branch xi <= x/rat_xi**2 <= 4 x as rat_xi >= 1/2. On the
        ! second branch u >= 1/2 and xi <= 1. In both cases q <= xi Q.
-       if (4*x <= exp(-self%length)) return
+       if (self%evolution_order) then
+          ! t^2 = z(1-z) 2 pi.pj <= Ei Ej <= xi Q^2/2 for a
+          ! massless emitted parton. The old linear bound on q is
+          ! insufficient here, since 1-z need not vanish for soft i.
+          if (4*x <= exp(-2*self%length)) return
+       else
+          if (4*x <= exp(-self%length)) return
+       end if
     else
        if (max(x,2*sinh(0.5_dp*self%beam_log*x))*sqrt(y) <= exp(-self%length)) return
     end if
@@ -129,10 +137,17 @@ contains
   ! Beam kT for initial-state radiation and the Durham scale for FSR.
   ! With a massive daughter the four-vector dot product keeps a finite
   ! mass term, including for a vanishing three-momentum.
-  pure function resolution(p, i, j) result(q)
+  pure function resolution(p, i, j, ordering) result(q)
     real(dp), intent(in) :: p(0:,:)
     integer, intent(in) :: i, j
+    integer, intent(in), optional :: ordering
     real(dp) :: q, ei, ej, angle
+    if (present(ordering)) then
+       if (ordering == 1) then
+          q = evolution_pt(p,i,j)
+          return
+       end if
+    end if
     q = norm2(p(1:2,i))
     if (j <= 2) return
     ei = p(0,i)
@@ -141,6 +156,38 @@ contains
     if (min(ei,ej) <= 0) return
     angle = 1-dot_product(p(1:3,i),p(1:3,j))/(ei*ej)
     q = min(ei,ej)*sqrt(max(0._dp, 2*angle))
+  end function
+
+  ! PYTHIA 8 SimpleShower first step, non-dipole ISR or global FSR.
+  ! Input i is the massless FKS parton, j the beam or the sister.
+  ! Use invariant energies in the partonic CM. The stored momenta
+  ! can be longitudinally boosted. Keep the mass of the FSR sister
+  ! both before and after Q -> Qg. Massless q qbar has a gluon parent.
+  pure function evolution_pt(p,i,j) result(q)
+    real(dp), intent(in) :: p(0:,:)
+    integer, intent(in) :: i,j
+    real(dp) :: q, t(0:3), s, di, dj, mij, mj2, z, omz
+    q = 0
+    t = p(0:3,1)+p(0:3,2)
+    s = t(0)**2-sum(t(1:3)**2)
+    di = t(0)*p(0,i)-dot_product(t(1:3),p(1:3,i))
+    mj2 = max(0._dp, p(0,j)**2-sum(p(1:3,j)**2))
+    mij = 2*(p(0,i)*p(0,j)-dot_product(p(1:3,i),p(1:3,j)))
+    if (mij <= 0.or.di <= 0.or.s <= 0) return
+    if (j <= 2) then
+       ! 1-z = 2 P.pi/P^2, virtuality = -(pj-pi)^2.
+       q = sqrt(2*di/s*mij)
+    else
+       ! z is the energy fraction after removing the daughter's
+       ! mass fraction from the pre-branching invariant. Compute
+       ! 1-z independently for a soft gluon.
+       dj = t(0)*p(0,j)-dot_product(t(1:3),p(1:3,j))
+       if (dj <= 0) return
+       if (mj2 < 64*epsilon(1._dp)*p(0,j)**2) mj2 = 0
+       omz = (di + mj2*di/mij)/(di+dj)
+       z = (dj - mj2*di/mij)/(di+dj)
+       q = sqrt(max(0._dp,z*omz*mij))
+    end if
   end function
 
   ! Partition the real measure into a singular part and a complementary
@@ -152,14 +199,29 @@ contains
   ! bound on M/R to diagnose oversubtraction and large signed weights.
   ! The running factor always enters the hazard. Optionally leave the
   ! hard difference at its native fixed-order scales.
-  subroutine split_real(born, real_w, mc, q, q0, hard, ratio, running, g, prob, target, remnant, kernel, run_hard)
+  ! A positive pt0 regulates the ISR hazard only. Unless project is
+  ! requested, return ALL removed real weight in the hard complement.
+  ! screen = 0 (unbounded) and 2 (bounded signed) allow signed survival.
+  subroutine split_real(born, real_w, mc, q, q0, hard, ratio, running, g, prob, target, remnant, kernel, run_hard, &
+       screen, pt0, project, shortfall)
     real(dp), intent(in) :: born, real_w(:), mc(:), q(:), q0, hard, ratio, running(:), g
     real(dp), intent(out) :: prob(:), target(:), remnant(:)
-    integer, intent(in), optional :: kernel
-    logical, intent(in), optional :: run_hard
-    real(dp) :: mass, scale, profile, m, native, subtraction(size(q))
-    integer :: i, choice
-    logical :: dress
+    integer, intent(in), optional :: kernel, screen
+    logical, intent(in), optional :: run_hard, project
+    real(dp), intent(in), optional :: pt0
+    real(dp), intent(out), optional :: shortfall
+    real(dp) :: mass, scale, profile, m, native, subtraction(size(q)), regulator, rho, norm
+    integer :: i, choice, cap
+    logical :: dress, smooth
+    cap = 1
+    if (present(screen)) cap = screen
+    if (cap < 0.or.cap > 2) error stop 'DeltaR: invalid hazard screen'
+    if (present(shortfall)) shortfall = 0
+    regulator = 0
+    if (present(pt0)) regulator = pt0
+    if (.not.ieee_is_finite(regulator).or.regulator < 0) error stop 'DeltaR: invalid ISR regulator'
+    smooth = .false.
+    if (present(project)) smooth = project
     choice = 0
     if (present(kernel)) choice = kernel
     dress = .true.
@@ -191,49 +253,73 @@ contains
           target(i) = min(real_w(i),ratio*m)
           subtraction(i) = m
        end if
+       if (regulator > 0) then
+          rho = (q(i)/hypot(q(i),regulator))**2
+          if (smooth) remnant(i) = (remnant(i)-target(i)) + rho*target(i)
+          target(i) = rho*target(i)
+          subtraction(i) = rho*subtraction(i)
+       end if
        prob(i) = subtraction(i)*running(i)
     end do
     mass = sum(prob)
     if (mass == 0) return
-    scale = min(1._dp, born*g/mass)
+    norm = born*g
+    scale = 1
+    if (cap > 0) then
+       scale = min(1._dp,cap*norm/mass)
+       norm = max(norm,mass/cap)
+    end if
+    if (present(shortfall)) shortfall = (1-scale)*mass
     remnant = remnant-scale*target
-    prob = prob/max(mass,born*g)
+    prob = prob/norm
     if (dress) then
-       target = target*running/max(mass,born*g)
+       target = target*running/norm
     else
        ! target - prob = d (R_s - M)/(b g), while prob = d L M/(b g).
        ! Evaluating the difference before dividing avoids loss of
        ! precision in the soft limit and makes R_s = M an exact null.
-       target = prob + (target-subtraction)/max(mass,born*g)
+       target = prob + (target-subtraction)/norm
     end if
   end subroutine
 
   ! An independent X point has no self-site to exclude. Veto every
   ! strictly harder mark, summing within each mutually exclusive site.
-  pure function survival_above(cut, q, k) result(probability)
+  pure function survival_above(cut, q, k, screen) result(probability)
     real(dp), intent(in) :: cut, q(:,:), k(:,:)
+    integer, intent(in), optional :: screen
+    logical :: signed
     real(dp) :: probability, total
     integer :: p
+    signed = .false.
+    if (present(screen)) signed = screen /= 1
     probability = 1
     do p = 1,size(k,2)
        total = sum(k(:,p),mask=q(:,p)>cut)
-       probability = probability*max(0._dp,1-total)
+       if (.not.signed) total = min(1._dp,total)
+       probability = probability*(1-total)
     end do
   end function
 
   ! Conditional survival against every OTHER site in the same list.
   ! Summing mutually exclusive marks precedes multiplying independent
   ! sites. For equal scales the smaller site index wins deterministically.
-  subroutine compete(q, k, survive, empty)
+  subroutine compete(q, k, survive, empty, screen)
+    integer, intent(in), optional :: screen
     real(dp), intent(in) :: q(:,:), k(:,:)
     real(dp), intent(out) :: survive(:,:), empty
-    integer :: a, p, i, j, n
+    integer :: a, p, i, j, n, cap
     real(dp) :: veto, remaining(size(k,2)), error
     n = size(k,2)
+    cap = 1
+    if (present(screen)) cap = screen
+    if (cap < 0.or.cap > 2) error stop 'DeltaR: invalid hazard screen'
     if (any(k < 0).or..not.all(ieee_is_finite(k))) error stop 'DeltaR: invalid proposal probability'
     remaining = 1-sum(k,dim=1)
-    if (any(remaining < -1.e-12_dp)) error stop 'DeltaR: invalid total rate at a Poisson site'
-    empty = product(max(0._dp,remaining))
+    if (cap > 0.and.any(remaining < (1-cap)-1.e-12_dp)) error stop 'DeltaR: invalid total rate at a Poisson site'
+    ! Signed thinning is the Poisson product estimator. Replacing a
+    ! negative factor by zero would silently change the exponent.
+    if (cap == 1) remaining = max(0._dp,remaining)
+    empty = product(remaining)
     survive = 0
     do p = 1,n
        do i = 1,size(k,1)
@@ -245,13 +331,15 @@ contains
              do j = 1,size(k,1)
                 if (q(j,a) > q(i,p).or.(q(j,a) == q(i,p).and.a < p)) veto = veto+k(j,a)
              end do
-             remaining(a) = max(0._dp,1-veto)
+             remaining(a) = 1-veto
+             if (cap == 1) remaining(a) = max(0._dp,remaining(a))
           end do
           survive(i,p) = product(remaining)
        end do
     end do
     error = empty + sum(survive*k) - 1
-    if (.not.ieee_is_finite(error).or.abs(error) > 1.e-10_dp) error stop 'DeltaR: first-step unitarity'
+    if (.not.ieee_is_finite(error).or.abs(error) > 1.e-10_dp*max(1._dp,abs(empty),sum(abs(survive*k)))) &
+         error stop 'DeltaR: first-step unitarity'
   end subroutine
 
   ! Given TWO independent lists at one Born, use the complementary
@@ -260,7 +348,9 @@ contains
   ! With a Sudakov-weighted complement, half_diff = (F1-F2)/2
   ! makes the base for list l use ONLY the opposite list for F.
   ! The only output measures are W and W0 (plus the mean F at the caller).
-  subroutine combine_first(born, base, last, q, k, target, w, w0, h, empty, debit, half_diff)
+  subroutine combine_first(born, base, last, q, k, target, w, w0, h, empty, debit, half_diff, screen, signed_loss)
+    integer, intent(in), optional :: screen
+    real(dp), intent(out), optional :: signed_loss
     real(dp), intent(in) :: born, base, q(:,:), k(:,:), target(:,:)
     integer, intent(in) :: last(0:2)
     real(dp), intent(out) :: w(:,:), w0, h(:,:), empty(2), debit(2)
@@ -272,7 +362,7 @@ contains
     do l = 1,2
        i = last(l-1)+1
        j = last(l)
-       call compete(q(:,i:j), k(:,i:j), survival(:,i:j), empty(l))
+       call compete(q(:,i:j), k(:,i:j), survival(:,i:j), empty(l), screen)
        h(:,i:j) = born*survival(:,i:j)*(target(:,i:j)-k(:,i:j))
        debit(l) = sum(h(:,i:j))
     end do
@@ -287,7 +377,8 @@ contains
        w(:,i:j) = 0.5_dp*(h(:,i:j)+survival(:,i:j)*k(:,i:j)*a)
        w0 = w0+0.5_dp*empty(l)*a
     end do
-    norm = max(abs(born),abs(base),abs(delta),sum(abs(h)),tiny(1._dp))
+    if (present(signed_loss)) signed_loss = sum(max(-w,0._dp),mask=survival < 0)
+    norm = max(abs(born),abs(base),abs(delta),sum(abs(h)),sum(abs(w)),abs(w0),tiny(1._dp))
     if (.not.ieee_is_finite(w0).or..not.all(ieee_is_finite(w)).or. &
         abs(w0+sum(w)-base) > 1.e-10_dp*norm) error stop 'DeltaR: first-emission sum rule'
   end subroutine

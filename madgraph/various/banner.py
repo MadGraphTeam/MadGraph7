@@ -6452,9 +6452,13 @@ class RunCardNLO(RunCard):
         # MC counterterm in the radiative integrand before unweighting.
         # Mode 3 ignores the forward-trial settings (strength to guard) and
         # reads only deltar_qcut, deltar_ratio, deltar_density,
-        # deltar_running, deltar_kernel, deltar_sudakov_remnant and
-        # deltar_run_hard, which modes 0, 1 and 2 ignore in turn. The
-        # defaults of the last three reproduce the earlier mode 3.
+        # deltar_running, deltar_kernel, deltar_sudakov_remnant,
+        # deltar_run_hard, deltar_screen, deltar_pt0, deltar_project,
+        # deltar_dipoles, deltar_pdf and deltar_ordering, which modes 0, 1
+        # and 2 ignore in turn. The defaults of deltar_kernel (1),
+        # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
+        # benchmarked mode 3; the earlier experimental mode 3 (0, False,
+        # True) must be given explicitly.
         self.add_param('deltar_mode', 0, allowed=[0, 1, 2, 3],
                        comment='MC@NLO-Delta-r: 0 untouched Delta (reference), '
                                '1 closure (trials run, weights unchanged), '
@@ -6464,7 +6468,9 @@ class RunCardNLO(RunCard):
                                'from 1 and 2; uses only deltar_qcut, '
                                'deltar_ratio, deltar_density, deltar_running, '
                                'deltar_kernel, deltar_sudakov_remnant, '
-                               'deltar_run_hard)')
+                               'deltar_run_hard, deltar_screen, deltar_pt0, '
+                               'deltar_project, deltar_dipoles, deltar_pdf, '
+                               'deltar_ordering)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6493,12 +6499,13 @@ class RunCardNLO(RunCard):
                                'Forced shower branchings raise the cutoff '
                                'for incoming heavy flavours')
         self.add_param('deltar_ratio', 1.5,
-                       comment='MC@NLO-Delta-r mode 3: r >= 1 limits the '
-                               'native MC coefficient relative to the real '
-                               'emission for kernels 0 and 1. At r=1 kernel 0 '
-                               'follows the real. Kernels 1 and 2 retain at '
-                               'most r times the proposed subtraction in '
-                               'the showered part of the real emission.')
+                       comment='MC@NLO-Delta-r mode 3: r >= 1 bounds the '
+                               'first-emission subtraction m against the '
+                               'real emission R. Kernel 0 keeps m between '
+                               'R/r and r R (at r=1 only kernel 0 follows '
+                               'R), kernel 1 caps m at r R, and kernels 1 '
+                               'and 2 retain at most r m of R in the '
+                               'showered part of the real emission')
         self.add_param('deltar_density', 1.0,
                        comment='MC@NLO-Delta-r mode 3: factor >= 1 '
                                'multiplying the default logarithmic proposal '
@@ -6507,25 +6514,60 @@ class RunCardNLO(RunCard):
                        comment='MC@NLO-Delta-r mode 3: use the running '
                                'coupling and backward-evolution PDF ratio '
                                'in the first-emission law')
-        self.add_param('deltar_kernel', 0, allowed=[0, 1, 2],
+        self.add_param('deltar_kernel', 1, allowed=[0, 1, 2],
                        comment='MC@NLO-Delta-r mode 3: first-emission kernel. '
-                               '0 guided by the real emission (bounded by '
-                               'deltar_ratio, the earlier default), 1 anchored '
-                               'to the positive native MC coefficient and '
-                               'bounded above by deltar_ratio times the real '
-                               'emission, 2 the same anchor without the upper '
-                               'bound (diagnostics only)')
-        self.add_param('deltar_sudakov_remnant', False,
-                       comment='MC@NLO-Delta-r mode 3: also apply the '
-                               'first-emission survival probability to the '
-                               'hard complement (False: earlier behaviour)')
-        self.add_param('deltar_run_hard', True,
+                               '1 (default) anchored to the positive native '
+                               'MC coefficient and bounded above by '
+                               'deltar_ratio times the real emission, 0 '
+                               'guided by the real emission within '
+                               'deltar_ratio (the earlier mode 3), 2 the '
+                               'anchor of 1 without the upper bound '
+                               '(diagnostics only)')
+        self.add_param('deltar_sudakov_remnant', True,
+                       comment='MC@NLO-Delta-r mode 3: True (default) also '
+                               'multiplies the explicit real-emission '
+                               'complement by the first-emission survival '
+                               'above its own scale, estimated from the '
+                               'independent proposal lists. False leaves it '
+                               'without survival (the earlier mode 3)')
+        self.add_param('deltar_run_hard', False,
                        comment='MC@NLO-Delta-r mode 3: with deltar_running, '
-                               'apply the running coupling and PDF factor to '
-                               'the hard part as well (True: earlier '
-                               'behaviour). False dresses only the unitary '
-                               'hazard and keeps the finite hard difference '
-                               'at fixed scales')
+                               'True applies the running coupling and PDF '
+                               'factor also to the finite difference between '
+                               'the showered real emission and the '
+                               'subtraction in the radiative events (the '
+                               'earlier mode 3). False (default) applies '
+                               'them to the unitary hazard only and keeps '
+                               'that difference at the fixed-order scales')
+        self.add_param('deltar_screen', 1, allowed=[0, 1, 2],
+                       comment='MC@NLO-Delta-r mode 3: screen of the maximum '
+                               'per-site K/g. 1 positive and bounded (the '
+                               'present estimator), 2 also allows signed '
+                               'factors down to -1, 0 no screen (signed and '
+                               'unbounded, diagnostics only)')
+        self.add_param('deltar_pt0', 0.0,
+                       comment='MC@NLO-Delta-r mode 3: finite, non-negative '
+                               'smooth infrared regulator pt0 in GeV of the '
+                               'ISR in the proposed showered part, which is '
+                               'multiplied by q^2/(q^2+pt0^2) (0: off)')
+        self.add_param('deltar_project', False,
+                       comment='MC@NLO-Delta-r mode 3, with deltar_pt0 > 0: '
+                               'False keeps the screened real excess in the '
+                               'explicit complement (full first-order '
+                               'resolved R), True projects the excluded part '
+                               'onto the Born (a cutoff power correction)')
+        self.add_param('deltar_dipoles', True,
+                       comment='MC@NLO-Delta-r mode 3: additional native '
+                               'dipole caps. False uses only the common '
+                               'ceiling')
+        self.add_param('deltar_pdf', True,
+                       comment='MC@NLO-Delta-r mode 3: with deltar_running, '
+                               'also evolve the incoming PDF ratios with the '
+                               'emission scale')
+        self.add_param('deltar_ordering', 0, allowed=[0, 1],
+                       comment='MC@NLO-Delta-r mode 3: ordering of the first '
+                               'step. 0 beam pT and mass-aware Durham, 1 '
+                               'virtuality and momentum-sharing evolution pT')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6637,7 +6679,14 @@ class RunCardNLO(RunCard):
     def __setitem__(self, name, value, change_userdefine=False, raiseerror=False):
         # A removed matching mode must not silently become an unmerged run
         # when a legacy card is read or edited.
-        if name.strip().lower() == 'ickkw':
+        lower_name = name.strip().lower()
+        if lower_name == 'ickkw':
+            raiseerror = InvalidRunCard
+        # Nor may an unknown MC@NLO-Delta-r mode, first-emission kernel,
+        # screen or ordering keep the previous value, i.e. another
+        # prescription or variant. The set command of the card editor still
+        # turns the error into a warning, or stops a scripted run.
+        elif lower_name in self.DELTAR_STRICT_CHOICES:
             raiseerror = InvalidRunCard
         return super(RunCardNLO, self).__setitem__(
             name, value, change_userdefine, raiseerror)
@@ -6873,20 +6922,48 @@ class RunCardNLO(RunCard):
                                ('deltar_profile', 0),
                                ('deltar_guard', True))
     # Settings read by deltar_mode = 3 only, with their defaults.
-    # Any combination of them is accepted; the defaults of the last three
-    # reproduce mode 3 as it was before they were added.
+    # Any combination of them is accepted. The defaults of deltar_kernel,
+    # deltar_sudakov_remnant and deltar_run_hard are the benchmarked mode
+    # 3; DELTAR_MODE3_EARLIER gives the values of the earlier experimental
+    # mode 3, which a card must now set explicitly. deltar_project matters
+    # only with a positive deltar_pt0, deltar_pdf (like deltar_run_hard)
+    # only with deltar_running.
     DELTAR_MODE3_SETTINGS = (('deltar_qcut', 1.0),
                              ('deltar_ratio', 1.5),
                              ('deltar_density', 1.0),
                              ('deltar_running', True),
-                             ('deltar_kernel', 0),
-                             ('deltar_sudakov_remnant', False),
-                             ('deltar_run_hard', True))
+                             ('deltar_kernel', 1),
+                             ('deltar_sudakov_remnant', True),
+                             ('deltar_run_hard', False),
+                             ('deltar_screen', 1),
+                             ('deltar_pt0', 0.0),
+                             ('deltar_project', False),
+                             ('deltar_dipoles', True),
+                             ('deltar_pdf', True),
+                             ('deltar_ordering', 0))
+    # The earlier experimental mode 3: guided kernel, no survival on the
+    # explicit real complement, running coupling and PDF factor on the
+    # whole radiative weight.
+    DELTAR_MODE3_EARLIER = (('deltar_kernel', 0),
+                            ('deltar_sudakov_remnant', False),
+                            ('deltar_run_hard', True))
     # deltar_kernel: 0 guided by the real emission, 1 anchored to the
     # positive native MC coefficient and bounded above by deltar_ratio
     # times the real emission, 2 the same anchor without the upper bound
     # (diagnostics).
     DELTAR_KERNELS = (0, 1, 2)
+    # deltar_screen of the maximum per-site K/g: 0 none (signed,
+    # unbounded, diagnostics), 1 positive and bounded (present estimator),
+    # 2 also signed factors down to -1.
+    DELTAR_SCREENS = (0, 1, 2)
+    # deltar_ordering of the first step: 0 beam pT and mass-aware Durham,
+    # 1 virtuality and momentum-sharing evolution pT.
+    DELTAR_ORDERINGS = (0, 1)
+    # Choices whose value outside the allowed ones is refused when a card
+    # is read or edited, instead of keeping the previous value: that would
+    # silently run another prescription or variant (see __setitem__).
+    DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
+                             'deltar_screen', 'deltar_ordering')
 
     def check_deltar(self):
         """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
@@ -7000,21 +7077,37 @@ class RunCardNLO(RunCard):
                                  "must be finite and positive")
         if not finite_float('deltar_ratio') >= 1.0:
             raise InvalidRunCard("'deltar_ratio' must be finite and at least 1 "
-                                 "(1 uses the real emission as the kernel)")
+                                 "(at 1, deltar_kernel = 0 follows the real "
+                                 "emission)")
         if not finite_float('deltar_density') >= 1.0:
             raise InvalidRunCard("'deltar_density' must be finite and at "
                                  "least 1")
+        if not finite_float('deltar_pt0') >= 0.0:
+            raise InvalidRunCard("'deltar_pt0' (infrared regulator in GeV) "
+                                 "must be finite and non-negative")
         for name in ('deltar_running', 'deltar_sudakov_remnant',
-                     'deltar_run_hard'):
+                     'deltar_run_hard', 'deltar_project', 'deltar_dipoles',
+                     'deltar_pdf'):
             if not isinstance(self[name], bool):
                 raise InvalidRunCard("'%s' must be True or False" % name)
-        kernel = self['deltar_kernel']
-        if isinstance(kernel, bool) or not isinstance(kernel, int) or \
-                kernel not in self.DELTAR_KERNELS:
+
+        def choice(name, allowed):
+            value = self[name]
+            return not isinstance(value, bool) and \
+                isinstance(value, int) and value in allowed
+        if not choice('deltar_kernel', self.DELTAR_KERNELS):
             raise InvalidRunCard("'deltar_kernel' must be 0 (guided by the "
                                  "real emission), 1 (anchored to the native "
                                  "MC, bounded above) or 2 (anchored, "
                                  "unbounded, diagnostics)")
+        if not choice('deltar_screen', self.DELTAR_SCREENS):
+            raise InvalidRunCard("'deltar_screen' must be 0 (no screen, "
+                                 "diagnostics), 1 (positive and bounded) or "
+                                 "2 (signed factors down to -1)")
+        if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
+            raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
+                                 "mass-aware Durham) or 1 (virtuality and "
+                                 "momentum-sharing evolution pT)")
 
     def check_deltar_mode3(self):
         """deltar_mode = 3: a prescription of its own, which must not be

@@ -343,3 +343,13 @@ def test_guards_stop(driver, case, message):
     result = subprocess.run([str(driver), case], capture_output=True, text=True, timeout=60)
     assert result.returncode != 0 and 'guard did not stop' not in result.stdout
     assert re.search(r'DeltaR:.*' + message, result.stderr), result.stderr
+
+
+def test_signed_thinning_projection_and_evolution_order(driver):
+    """A nonzero regulator preserves the full real unless explicitly projected.
+    Signed survival is required above unit intensity, including in F."""
+    result = {k: v for k, (v, _) in run(driver, 'controls').items()}
+    assert result.pop('evolution_in') > 0
+    assert len(result) == 24
+    for name, diff in result.items():
+        assert abs(diff) < 2e-12, (name, diff)

@@ -118,6 +118,7 @@ program first_test
   case ('eq49'); call first_order()
   case ('limits'); call limits()
   case ('native'); call native_case()
+  case ('controls'); call controls()
   case ('stop_folds', 'stop_negative', 'stop_infinite', 'stop_rate', 'stop_chart', 'stop_lists'); call guards()
   case default; error stop 'first_test: unknown case'
   end select
@@ -335,6 +336,61 @@ contains
     end do
     call combine_first(born, born, last, q, prob, target, w, w0, h, empty, debit)
     call show('h_ratio_one', maxval(abs(h)))
+  end subroutine
+
+  subroutine controls()
+    real(dp) :: q(2), r(2), m(2), l(2), pr(2), y(2), f(2), x, rho(2), capdiff
+    real(dp) :: t(1,3), k(1,3), w(1,3), h(1,3), empty(2), debit(2), w0, neg, c
+    real(dp) :: p(0:3,4), b(0:3,4), a, z, qpy
+    integer :: cap
+    type(proposal) :: g
+    q=[2,4]
+    r=[1,2]
+    m=[1.2_dp,2.2_dp]
+    l=1
+    rho=[0.5_dp,0.8_dp]
+    call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,l,1._dp,pr,y,f,1,.false.,1,2._dp,.false.,capdiff)
+    call show('kept',maxval(abs(f+5*y-r)))
+    call show('regulator',maxval(abs(5*pr-m*rho)))
+    call show('kept_hard',maxval(abs(5*(y-pr)-rho*(r-m))))
+    call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,l,1._dp,pr,y,f,1,.false.,1,2._dp,.true.)
+    call show('projected',maxval(abs(f+5*y-r*rho)))
+    t(1,:) = [2,4,8]
+    do cap=0,2
+       call split_real(1._dp,r,m,q,1._dp,100._dp,1.5_dp,l,1._dp,pr,y,f,1,.false.,cap,0._dp,.false.,capdiff)
+       c=merge(sum(m),real(cap,dp),cap==0)
+       call show_indexed('cap',cap,abs(sum(pr)-c)+abs(sum(m)-c-capdiff))
+       call show_indexed('screen_identity',cap,maxval(abs(f+y-r)))
+       k(1,:)=[.4_dp,c,.5_dp]
+       x=survival_above(3._dp,t(:,:2),k(:,:2),cap)
+       call show_indexed('survival',cap,abs(x-(1-c)))
+       call combine_first(1._dp,1._dp,[0,2,3],t,k,k,w,w0,h,empty,debit,screen=cap,signed_loss=neg)
+       call show_indexed('unit',cap,abs(sum(w)+w0-1)+abs(empty(1)-.6_dp*(1-c)))
+       call show_indexed('signed_loss',cap,abs(neg-.2_dp*(c-1)))
+    end do
+    p(:,1)=[100,0,0,100]
+    p(:,2)=[100,0,0,-100]
+    p(:,3)=[10,6,0,8]
+    p(:,4)=[30,0,-24,0]
+    ! ISR: z=0.9, virtuality 400 or 3600. FSR: sister mass 18,
+    ! parent virtuality above its mass shell = 600. Compare an
+    ! independent expression using the rest-frame energy fractions.
+    call show('isr',abs(resolution(p,3,1,1)-sqrt(40._dp))+abs(resolution(p,3,2,1)-sqrt(360._dp)))
+    z=(.75_dp-324._dp/924)/(1-324._dp/924)
+    qpy=sqrt(z*(1-z)*600)
+    call show('massive',abs(resolution(p,3,4,1)-qpy))
+    b=p
+    a=0.65_dp
+    b(0,:)=cosh(a)*p(0,:)+sinh(a)*p(3,:)
+    b(3,:)=sinh(a)*p(0,:)+cosh(a)*p(3,:)
+    call show('boost',abs(resolution(b,3,4,1)-qpy)+abs(resolution(b,3,1,1)-sqrt(40._dp)))
+    p(:,4)=[30,0,-30,0]
+    call show('massless',abs(resolution(p,3,4,1)-sqrt(.75_dp*.25_dp*600)))
+    g=proposal(length=log(100._dp),coefficient=1._dp,beam_log=tiny(1._dp), &
+       xi_min=1.e-6_dp,angle_min=5.e-7_dp,mass_angle=.05_dp)
+    call show('durham_out',g%density([.012_dp,.04_dp,.1_dp]))
+    g%evolution_order=.true.
+    call show('evolution_in',g%density([.012_dp,.04_dp,.1_dp]))
   end subroutine
 
   subroutine native_case()

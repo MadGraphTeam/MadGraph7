@@ -51,9 +51,18 @@ c any of them. In particular a missing guard must not opt out of it.
       deltar_ratio=1.5d0
       deltar_density=1d0
       deltar_running=.true.
-      deltar_kernel=0
-      deltar_sudakov_remnant=.false.
-      deltar_run_hard=.true.
+c The mode 3 defaults are those of the card. The earlier experimental
+c mode 3 (kernel 0, no remnant survival, running hard difference) is
+c only selected explicitly, never by a missing line.
+      deltar_kernel=1
+      deltar_sudakov_remnant=.true.
+      deltar_run_hard=.false.
+      deltar_screen=1
+      deltar_pt0=0d0
+      deltar_project=.false.
+      deltar_dipoles=.true.
+      deltar_pdf=.true.
+      deltar_ordering=0
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

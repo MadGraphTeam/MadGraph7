@@ -6,13 +6,17 @@ The row is written by write_grids_to_file for deltar_mode=3 stage-1 grids
     IDE 18 version qcut(2) ratio(2) density(2) running virtual_in_s
            explicit_sum kl_sum copies fold_xi fold_y fold_phi
            kernel sudakov_remnant run_hard
+           screen pt0(2) project dipoles pdf ordering
 
-This is version 2. Version 1 rows (written before deltar_kernel,
-deltar_sudakov_remnant and deltar_run_hard existed) stop at fold_phi. The
-Fortran reader refuses them, so such grids never generate with a newer build,
+This is version 3. Version 1 rows (written before deltar_kernel,
+deltar_sudakov_remnant and deltar_run_hard existed) stop at fold_phi, and
+version 2 rows (written before deltar_screen, deltar_pt0, deltar_project,
+deltar_dipoles, deltar_pdf and deltar_ordering existed) stop at run_hard. The
+Fortran reader refuses both, so such grids never generate with a newer build,
 but read_marker, decode and problem still accept them for offline analysis of
 historical runs (signs.py); problem(values, current=True) mirrors the
-Fortran reader of this build instead.
+Fortran reader of this build instead. Each version appends to the previous
+layout, so a field keeps its position in every version that has it.
 
 Doubles are stored as the two little-endian 32-bit words of Fortran
 transfer(x, int32(2)), so the split-grid combiner, which turns IDE fields into
@@ -28,20 +32,37 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 
 TAG = 'IDE 18'
-VERSION = 2
+VERSION = 3
 # Row length (integers after the tag) of every schema version so far.
-LENGTHS = {1: 15, 2: 18}
+LENGTHS = {1: 15, 2: 18, 3: 25}
 LENGTH = LENGTHS[VERSION]
 FIELDS = ('version', 'qcut', 'ratio', 'density', 'running', 'virtual_in_s',
           'explicit_sum', 'kl_sum', 'copies', 'fold_xi', 'fold_y', 'fold_phi',
-          'kernel', 'sudakov_remnant', 'run_hard')
-# Fields of each version (version 1 lacks the last three).
-VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS}
-DOUBLES = ('qcut', 'ratio', 'density')
-LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnant', 'run_hard')
+          'kernel', 'sudakov_remnant', 'run_hard',
+          'screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering')
+# Fields of each version (version 1 stops at fold_phi, version 2 at run_hard).
+VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS[:15], 3: FIELDS}
+# Index of each field in the row (0-based; Fortran values(k) is k-1 here).
+# A double takes the two words at its index and the next one.
+POSITIONS = {'version': 0, 'qcut': 1, 'ratio': 3, 'density': 5, 'running': 7,
+             'virtual_in_s': 8, 'explicit_sum': 9, 'kl_sum': 10, 'copies': 11,
+             'fold_xi': 12, 'fold_y': 13, 'fold_phi': 14, 'kernel': 15,
+             'sudakov_remnant': 16, 'run_hard': 17, 'screen': 18, 'pt0': 19,
+             'project': 21, 'dipoles': 22, 'pdf': 23, 'ordering': 24}
+DOUBLES = ('qcut', 'ratio', 'density', 'pt0')
+LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnant', 'run_hard',
+            'project', 'dipoles', 'pdf')
 KERNELS = (0, 1, 2)
+SCREENS = (0, 1, 2)
+ORDERINGS = (0, 1)
+# Allowed values of the integer choices.
+CHOICES = {'kernel': KERNELS, 'screen': SCREENS, 'ordering': ORDERINGS}
+# Settings each version adds to the previous one.
+ADDED = {2: ('kernel', 'sudakov_remnant', 'run_hard'),
+         3: ('screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering')}
 # Settings mode 3 requires; anything else is an invalid row.
 REQUIRED = {'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1}
 
@@ -64,12 +85,20 @@ RUN_INC = ROOT / 'Template/NLO/Source/run.inc'
 
 # run.inc commons each mode 3 input is read from (all in c_deltar_<name>).
 INPUTS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running',
-          'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard')
+          'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
+          'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf',
+          'deltar_ordering')
 
-# kernel, sudakov_remnant and run_hard at their setrun.f defaults.
-SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': False,
+# The settings of versions 2 and 3 (kernel to ordering) at their run card
+# defaults.
+SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': True,
             'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1,
-            'folds': (1, 1, 1), 'kernel': 0, 'sudakov_remnant': False, 'run_hard': True}
+            'folds': (1, 1, 1), 'kernel': 1, 'sudakov_remnant': True, 'run_hard': False,
+            'screen': 1, 'pt0': 0.0, 'project': False, 'dipoles': True, 'pdf': True,
+            'ordering': 0}
+# Settings the run card sets (the others come from FKS_params.dat and the
+# channel's folds).
+CARD = ('qcut', 'ratio', 'density', 'running', *ADDED[2], *ADDED[3])
 
 
 def words(x):
@@ -83,18 +112,24 @@ def double(lo, hi):
 
 def encode(s, version=VERSION):
     """IDE 18 fields of settings s (with the writer's +0 canonicalization).
-    version=1 gives the row a version 1 build wrote for the same settings."""
+    version=1 or 2 gives the row a build of that version wrote for the same
+    settings."""
     if version not in LENGTHS:
         raise ValueError(f'unknown {TAG} version {version}')
     s = {**SETTINGS, **s}
+    plus = lambda x: 0.0 if x == 0 else x
     row = [version]
-    for name in DOUBLES:
-        row += words(0.0 if s[name] == 0 else s[name])
+    for name in ('qcut', 'ratio', 'density'):
+        row += words(plus(s[name]))
     row += [int(s['running']), int(s['virtual_in_s']), int(s['explicit_sum']),
             int(s['kl_sum']), s['copies']]
     row += list(s['folds'])
     if version >= 2:
         row += [s['kernel'], int(s['sudakov_remnant']), int(s['run_hard'])]
+    if version >= 3:
+        row += [s['screen'], *words(plus(s['pt0'])), int(s['project']), int(s['dipoles']),
+                int(s['pdf']), s['ordering']]
+    assert len(row) == LENGTHS[version]
     return row
 
 
@@ -112,6 +147,9 @@ def decode(values):
          'folds': tuple(v[12:15])}
     if v[0] >= 2:
         s.update(kernel=v[15], sudakov_remnant=bool(v[16]), run_hard=bool(v[17]))
+    if v[0] >= 3:
+        s.update(screen=v[18], pt0=double(*v[19:21]), project=bool(v[21]),
+                 dipoles=bool(v[22]), pdf=bool(v[23]), ordering=v[24])
     return s
 
 
@@ -127,24 +165,29 @@ def problem(values, current=False):
         return 'unsupported schema version'
     if len(values) != LENGTHS[version] or any(not -2**31 <= v < 2**31 for v in values):
         return f'not {LENGTHS[version]} int32 values'
-    for k, name in enumerate(DOUBLES):
-        hi = values[2 + 2 * k]
+    fields = VERSION_FIELDS[version]
+    for name in DOUBLES:
+        if name not in fields:
+            continue
+        hi = values[POSITIONS[name] + 1]
         if hi < 0:
             return f'{name} is negative or a negative zero'
         if (hi >> 20) & 2047 == 2047:
             return f'{name} is not finite'
     s = decode(values)
-    # The ranges deltar_local.f accepts for deltar_mode=3.
+    # The ranges deltar_local.f accepts for deltar_mode=3 (pt0 needs only
+    # to be finite and non-negative).
     if s['qcut'] <= 0:
         return 'qcut not positive'
     if s['ratio'] < 1:
         return 'ratio below 1'
     if s['density'] < 1:
         return 'density below 1'
-    if any(v not in (0, 1) for v in values[7:11] + values[16:18]):
+    if any(values[POSITIONS[name]] not in (0, 1) for name in LOGICALS if name in fields):
         return 'logical field'
-    if version >= 2 and values[15] not in KERNELS:
-        return 'kernel not 0, 1 or 2'
+    for name, allowed in CHOICES.items():
+        if name in fields and values[POSITIONS[name]] not in allowed:
+            return f'{name} not ' + ', '.join(map(str, allowed[:-1])) + f' or {allowed[-1]}'
     for name, required in REQUIRED.items():
         if s[name] != required:
             return f'deltar_mode=3 requires {name}={required}'
@@ -201,31 +244,41 @@ def next_double(x):
 
 
 def altered(values, field):
-    """Smallest change of one field: one ulp for doubles, a flip for logicals,
-    the next allowed fold count."""
+    """Smallest change of one field: one ulp up for doubles, a flip for
+    logicals, the next allowed value of an integer choice, another fold count
+    or copy number."""
     v = list(values)
+    k = POSITIONS[field]
     if field in DOUBLES:
-        k = 1 + 2 * DOUBLES.index(field)
         v[k:k + 2] = words(next_double(double(v[k], v[k + 1])))
     elif field == 'version':
         v[0] += 1
     elif field in LOGICALS:
-        k = FIELDS.index(field) + 3  # after the three doubles' second words
         v[k] = 1 - v[k]
-    elif field == 'copies':
-        v[11] = 2 if v[11] == 1 else 1
-    elif field == 'kernel':
-        v[15] = (v[15] + 1) % len(KERNELS)
-    else:
-        k = 12 + ('fold_xi', 'fold_y', 'fold_phi').index(field)
+    elif field in CHOICES:
+        allowed = CHOICES[field]
+        v[k] = allowed[(allowed.index(v[k]) + 1) % len(allowed)]
+    else:  # copies and fold counts
         v[k] = 2 if v[k] == 1 else 1
     return v
+
+
+def combiner():
+    """aMCatNLOCmd of this checkout (ROOT is put on sys.path if needed), so
+    the split-grid tests never skip for want of PYTHONPATH."""
+    if str(ROOT) not in sys.path:
+        sys.path.append(str(ROOT))
+    from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd
+    module = sys.modules['madgraph']
+    if Path(module.__file__).resolve().parent != ROOT / 'madgraph':
+        raise ImportError(f'madgraph imported from {module.__file__}, not from {ROOT}')
+    return aMCatNLOCmd
 
 
 def combine(directories, target):
     """The real amcatnlo_run_interface.combine_split_order_grids on the
     mint_grids of split jobs all_G1_<n> into target (named all_G1)."""
-    from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd
+    aMCatNLOCmd = combiner()
     command = object.__new__(aMCatNLOCmd)
     command.stop_for_runweb = True
     jobs = [{'dirname': str(d), 'p_dir': 'P0_test', 'channel': '1'} for d in directories]
@@ -320,14 +373,18 @@ program grid18_harness
 ! stdin: action imode fixed_order deltar_mode qcut ratio density running
 !        virtual_in_s explicit_sum kl_sum copies fold_xi fold_y fold_phi
 !        strength cap kernel sudakov_remnant run_hard
+!        screen pt0 project dipoles pdf ordering
+! (older mint_module.f90 versions ignore the settings they do not know)
   use mint_module
   implicit none
   character(len=8) :: action
   integer :: deltar_mode,deltar_trials,deltar_profile,folds(3),deltar_kernel
+  integer :: deltar_screen,deltar_ordering
   double precision :: deltar_strength,deltar_cap,deltar_qfactor
-  double precision :: deltar_qcut,deltar_ratio,deltar_density
+  double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
   logical :: deltar_damping,deltar_guard,deltar_running
   logical :: deltar_sudakov_remnant,deltar_run_hard
+  logical :: deltar_project,deltar_dipoles,deltar_pdf
   common /c_deltar_mode/ deltar_mode
   common /c_deltar_strength/ deltar_strength
   common /c_deltar_cap/ deltar_cap
@@ -343,6 +400,12 @@ program grid18_harness
   common /c_deltar_kernel/ deltar_kernel
   common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
   common /c_deltar_run_hard/ deltar_run_hard
+  common /c_deltar_screen/ deltar_screen
+  common /c_deltar_pt0/ deltar_pt0
+  common /c_deltar_project/ deltar_project
+  common /c_deltar_dipoles/ deltar_dipoles
+  common /c_deltar_pdf/ deltar_pdf
+  common /c_deltar_ordering/ deltar_ordering
   deltar_qfactor=2.5d0
   deltar_trials=4
   deltar_damping=.true.
@@ -350,7 +413,8 @@ program grid18_harness
   deltar_profile=3
   read(*,*) action,imode,fixed_order,deltar_mode,deltar_qcut,deltar_ratio,deltar_density, &
        deltar_running,MCVirtualInS,FKSExplicitSum,MCExplicitKLSum,MCSFoldCopies,folds, &
-       deltar_strength,deltar_cap,deltar_kernel,deltar_sudakov_remnant,deltar_run_hard
+       deltar_strength,deltar_cap,deltar_kernel,deltar_sudakov_remnant,deltar_run_hard, &
+       deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
   ifold(ndim-2)=folds(1)*MCSFoldCopies
   ifold(ndim-1)=folds(2)
   ifold(ndim)=folds(3)
@@ -409,7 +473,9 @@ def run_harness(binary, directory, action, imode, mode, s=SETTINGS, fixed_order=
               fortran_logical(s['running']), fortran_logical(s['virtual_in_s']),
               fortran_logical(s['explicit_sum']), fortran_logical(s['kl_sum']), s['copies'],
               *s['folds'], repr(float(strength)), repr(float(cap)), s['kernel'],
-              fortran_logical(s['sudakov_remnant']), fortran_logical(s['run_hard'])]
+              fortran_logical(s['sudakov_remnant']), fortran_logical(s['run_hard']),
+              s['screen'], repr(float(s['pt0'])), fortran_logical(s['project']),
+              fortran_logical(s['dipoles']), fortran_logical(s['pdf']), s['ordering']]
     text = ' '.join(str(f) for f in fields) + '\n'
     return subprocess.run([str(binary)], cwd=directory, input=text, capture_output=True,
                           text=True, timeout=60)

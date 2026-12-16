@@ -9,10 +9,10 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1 row of
-the same settings (as an older build wrote it) and changed fold counts must
-stop generation with the matching message, and the unchanged grid must
-generate. For other modes a valid foreign IDE 18 row must stop
+For deltar_mode=3 every row alteration, a missing row, the version 1 and
+version 2 rows of the same settings (as older builds wrote them) and changed
+fold counts must stop generation with the matching message, and the unchanged
+grid must generate. For other modes a valid foreign IDE 18 row must stop
 generation. With --integrate, steps 0 and 1 are first rerun in a temporary
 directory.
 """
@@ -38,13 +38,16 @@ def run_card_settings(text):
     real = lambda key, default: float(found.get(key, default).upper().replace('D', 'E'))
     logical = lambda key, default: found.get(key, default).upper() == '.TRUE.'
     return {'mode': int(found['mode']), 'qcut': real('qcut', '1'), 'ratio': real('ratio', '1.5'),
-            'density': real('density', '1'), 'running': logical('running', '.FALSE.'),
-            'kernel': int(found.get('kernel', '0')),
-            'sudakov_remnant': logical('sudakov_remnant', '.FALSE.'),
-            'run_hard': logical('run_hard', '.TRUE.')}
+            'density': real('density', '1'), 'running': logical('running', '.TRUE.'),
+            'kernel': int(found.get('kernel', '1')),
+            'sudakov_remnant': logical('sudakov_remnant', '.TRUE.'),
+            'run_hard': logical('run_hard', '.FALSE.'),
+            'screen': int(found.get('screen', '1')), 'pt0': real('pt0', '0'),
+            'project': logical('project', '.FALSE.'), 'dipoles': logical('dipoles', '.TRUE.'),
+            'pdf': logical('pdf', '.TRUE.'), 'ordering': int(found.get('ordering', '0'))}
 
 
-CARD_KEYS = g.DOUBLES + ('running', 'kernel', 'sudakov_remnant', 'run_hard')
+CARD_KEYS = g.CARD
 
 
 def request_folds(request):
@@ -73,9 +76,10 @@ def cases(grid, request, mode):
         expected = (g.VERSIONED if field == 'version' else
                     g.INVALID if g.problem(values, current=True) else g.DIFFERENT)
         result.append((f'grid {field}', row(values), request, expected))
-    # Grids of an older build: same settings, version 1 layout.
-    result.append(('version 1 row', row(g.encode(g.decode(saved), version=1)), request,
-                   g.VERSIONED))
+    # Grids of older builds: same settings, version 1 and 2 layouts.
+    for version in (1, 2):
+        result.append((f'version {version} row', row(g.encode(g.decode(saved), version=version)),
+                       request, g.VERSIONED))
     folds = request_folds(request)
     for k, name in enumerate(('xi', 'y', 'phi')):
         changed = list(folds)
@@ -89,6 +93,12 @@ def cases(grid, request, mode):
                ('null field', row(saved[:-1] + [',']), request, g.MALFORMED),
                ('NaN qcut', row(saved[:1] + g.words(float('nan')) + saved[3:]), request, g.INVALID),
                ('kernel 3', row(saved[:15] + [3] + saved[16:]), request, g.INVALID),
+               ('screen 3', row(saved[:18] + [3] + saved[19:]), request, g.INVALID),
+               ('NaN pt0', row(saved[:19] + g.words(float('nan')) + saved[21:]), request,
+                g.INVALID),
+               ('negative pt0', row(saved[:19] + g.words(-1.0) + saved[21:]), request, g.INVALID),
+               ('project 2', row(saved[:21] + [2] + saved[22:]), request, g.INVALID),
+               ('ordering 2', row(saved[:24] + [2]), request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 
@@ -97,6 +107,9 @@ def verify(channel, events=2, timeout=600, integrate_first=False, keep_going=Fal
     channel = channel.resolve()
     card = run_card_settings((channel.parent.parent.parent / 'Source/run_card.inc').read_text())
     request = (channel / 'input_app.txt').read_text()
+    if 'MINT imode' in request and 'number of events requested' not in request and len(request.splitlines()) < 12:
+        raise ValueError('select a step-2 channel with a process label and event count '
+                         '(for a split job, use e.g. GF2.0_1 instead of GF2.0)')
     grid = (base.integrate(channel, request, timeout) if integrate_first
             else (channel / 'mint_grids').read_text())
     request = base.set_input(request, imode=2, events=events)

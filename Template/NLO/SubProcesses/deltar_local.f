@@ -37,6 +37,9 @@
      $    error stop 'DeltaR mode 3 requires forward-trial parameters at their defaults'
       if (deltar_kernel.lt.0.or.deltar_kernel.gt.2)
      $    error stop 'DeltaR mode 3: invalid first-emission kernel'
+      if (deltar_screen.lt.0.or.deltar_screen.gt.2.or.deltar_ordering.lt.0.or.deltar_ordering.gt.1.or.
+     $    .not.ieee_is_finite(deltar_pt0).or.deltar_pt0.lt.0d0)
+     $    error stop 'DeltaR mode 3: invalid screen, ordering or pt0'
       enabled=imode.ge.1
       if (.not.allocated(law)) allocate(law(nexternal-1))
       naux=product(ifold(1:ndim))
@@ -45,6 +48,8 @@
      $           deltar_qcut,deltar_ratio,deltar_density,deltar_running
       write(*,*) 'MG7_DR3 kernel sudakov_remnant run_hard:',
      $           deltar_kernel,deltar_sudakov_remnant,deltar_run_hard
+      write(*,*) 'MG7_DR3 screen pt0 project dipoles pdf ordering:',
+     $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
       end subroutine
 
       subroutine local_reset()
@@ -115,6 +120,7 @@
 ! flavour changes and FKS partitions of one leg compete at a single
 ! site. The marks of all legs compete for the same hardest emission.
          law(i)%length=log(born%sqrtshat/deltar_qcut)
+         law(i)%evolution_order=deltar_ordering.eq.1
          law(i)%beam_log=tiny(1d0)
          if (i.le.nincoming) law(i)%beam_log=max(tiny(1d0),-log(born%xbjrk(i)))
          if (i.le.nincoming.and.deltar_running) law(i)%beam_band=5d0/born%sqrtshat
@@ -200,7 +206,7 @@
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
       integer i,j,s,f,ib,is,f0,s0,a,na,p,ny,js,nr,leg,lo,hi,edge(0:nexternal-1)
       integer jb,nrow,idx
-      double precision fx1,fx2,half_diff
+      double precision fx1,fx2,half_diff,pt0,shortfall,neg_survival
       integer,allocatable :: leader(:,:),sec(:),row(:)
       double precision,allocatable :: rw(:,:,:),mc(:,:,:),q(:,:),ratio(:,:),born(:),nlo(:)
       double precision,allocatable :: radiative(:,:),hazard(:,:),strength(:,:),t(:,:),h(:,:)
@@ -258,13 +264,14 @@
          case (1)
             if (leader(s,f).eq.0) then
                leader(s,f)=i
-               local_q=resolution(momenta(:,:,i),fks_i_d(s),fks_j_d(s))
+               local_q=resolution(momenta(:,:,i),fks_i_d(s),fks_j_d(s),deltar_ordering)
                q(s,f)=local_q
                first_scale(i)=max(deltar_qcut,local_q)
                if (deltar_running.and.local_q.gt.deltar_qcut) then
                   alpha=g_strong(i)**2/(4d0*pi)
                   if (alpha.le.0d0) error stop 'DeltaR: invalid coupling'
-                  ratio(s,f)=alphas(max(2d0,local_q))/alpha
+                  pt0=merge(deltar_pt0,0d0,fks_j_d(s).le.nincoming)
+                  ratio(s,f)=alphas(max(2d0,hypot(local_q,pt0)))/alpha
                endif
             endif
             rw(1:niproc(i),s,f)=rw(1:niproc(i),s,f)+parton_iproc(1:niproc(i),i)
@@ -350,7 +357,7 @@
 ! change may leave a heavy incoming real leg below its threshold.
 ! Keep that real point. The continuation may freeze that leg, but
 ! projecting it here would remove a resolved first-order term.
-               if (deltar_running.and.fks_j_d(s).le.nincoming) then
+               if (deltar_running.and.deltar_pdf.and.fks_j_d(s).le.nincoming) then
                   fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)
                endif
             enddo
@@ -364,9 +371,14 @@
                lo=edge(leg-1)+1
                hi=edge(leg)
                if (hi.lt.lo) cycle
+               pt0=merge(deltar_pt0,0d0,leg.le.nincoming)
                call split_real(flat,r(lo:hi),m(lo:hi),res(lo:hi),q0,
      $              hard,deltar_ratio,fac(lo:hi),law(leg)%density(sites(:,f)),
-     $              k(lo:hi),y(lo:hi),fin(lo:hi),deltar_kernel,deltar_run_hard)
+     $              k(lo:hi),y(lo:hi),fin(lo:hi),deltar_kernel,deltar_run_hard,
+     $              deltar_screen,pt0,deltar_project,shortfall)
+! In X units, the hazard removed by the cap. Save the mass before
+! any survival factor is attached. This diagnostic is never an event.
+               if (f.le.naux) first_norms(15)=first_norms(15)+shortfall
             enddo
             if (f.le.naux) then
 ! Integrate F in the native MINT measure. Do not add it again on
@@ -376,8 +388,8 @@
                if (deltar_sudakov_remnant) then
                   do a=1,na
                      if (fin(a).eq.0d0) cycle
-                     fx1=fin(a)*survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)))
-                     fx2=fin(a)*survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:))
+                     fx1=fin(a)*survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
+                     fx2=fin(a)*survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
                      half_diff=half_diff+0.5d0*(fx1-fx2)
                      fin(a)=0.5d0*(fx1+fx2)
                   enddo
@@ -404,7 +416,10 @@
 ! F already contains those lines. A different summation order in
 ! N_X - F_X can leave a rounding residual with no physical carrier.
          if (is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
-         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,half_diff)
+         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,
+     $                      half_diff,deltar_screen,neg_survival)
+         first_norms(16)=first_norms(16)+neg_survival
+         first_norms(17)=first_norms(17)+0.5d0*sum(abs(empty))*abs(born(ib))
          if (w0.ne.0d0) then
             if (is.eq.0) error stop 'DeltaR: nonzero empty weight without Born carrier'
             unwgt(ib,is)=w0

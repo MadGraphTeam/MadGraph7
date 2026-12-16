@@ -138,6 +138,8 @@ c get info on beam and PDFs
       character*1000 buff
       double precision predicted_cap
       integer first_kind
+      logical deltar_dipoles
+      common /c_deltar_dipoles/ deltar_dipoles
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -188,7 +190,12 @@ c
          SCALUP=first_scale(icontr_picked)
          if (iSorH_lhe.eq.1) SCALUP=deltar_ceiling(iproc_picked)
          if (.not.(SCALUP.gt.0d0)) error stop 'DeltaR: missing continuation scale'
-         scalup_a(:npart,:npart)=min(scalup_a(:npart,:npart),SCALUP)
+         if (deltar_dipoles) then
+            scalup_a(:npart,:npart)=min(scalup_a(:npart,:npart),SCALUP)
+         else
+! A common starting ceiling on existing colour lines only.
+            where (scalup_a(:npart,:npart).gt.0d0) scalup_a(:npart,:npart)=SCALUP
+         endif
       endif
 c The coupling in coupl.inc is that of the last phase-space evaluation
 c (and 'setrun' in 'write_header_init' resets it). Use the one stored

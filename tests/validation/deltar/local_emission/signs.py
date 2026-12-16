@@ -69,6 +69,7 @@ TOL = 1e-9          # relative tolerance of exact per-trial identities
 # Settings compared against the reference (run_card, then FKS_params.dat).
 RUN_KEYS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running',
             'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
+            'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf', 'deltar_ordering',
             'mcatnlo_delta', 'parton_shower', 'folding', 'pdlabel', 'lhaid', 'ebeam1', 'ebeam2',
             'mll_sf', 'ptj', 'shower_scale_factor', 'born_spreading', 'nevents', 'nevt_job')
 FKS_KEYS = ('MCVirtualInS', 'FKSExplicitSum', 'MCExplicitKLSum', 'MCSumVirtualHelicities',
@@ -79,7 +80,8 @@ FKS_KEYS = ('MCVirtualInS', 'FKSExplicitSum', 'MCExplicitKLSum', 'MCSumVirtualHe
 SOURCES = ('.f', '.f90', '.F', '.F90', '.c', '.cc', '.cpp')
 EXPECTED_DIFFERENCES = {'deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density',
                         'deltar_running', 'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
-                        'nevents', 'nevt_job'}
+                        'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles',
+                        'deltar_pdf', 'deltar_ordering', 'nevents', 'nevt_job'}
 
 
 # ----------------------------------------------------------------------------
@@ -458,7 +460,11 @@ class Layout:
     """
 
     def __init__(self, extra):
-        self.extra = [f'x{15 + k}' for k in range(extra)]
+        # Schema 3 appends these three diagnostics as a group. None is
+        # an extra event class. Old, user-extended ledgers remain readable.
+        known = ('capped_hazard', 'negative_survival_w', 'empty_born_abs')
+        self.extra = [known[k] if extra >= len(known) and k < len(known)
+                      else f'x{15 + k}' for k in range(extra)]
         base = ['y', 's', 'yc', 'excess', 'sat'] + list(FIELDS) + MASSES + ['neg'] + BASE + self.extra
         clipped = MASSES + ['neg']
         self.columns = base + [m + '_c' for m in clipped]
@@ -487,7 +493,7 @@ class Layout:
         return np.column_stack([col[c] for c in self.columns])
 
 
-def trial_checks(a, tally, where):
+def trial_checks(a, tally, where, screen=1):
     """Exact per-trial identities of local_combine and of the MINT hit test."""
     vn, acc, y, s = a[:, 0], a[:, 1], a[:, 2], a[:, 3]
     n = dict(zip(FIELDS, a[:, 4:18].T))
@@ -506,6 +512,16 @@ def trial_checks(a, tally, where):
         'trigger_flags': ~np.isin(acc, (0, 1)) | ((y >= 1) & (acc != 1)) | ((y <= 0) & (acc != 0)),
         'stream_ids': ~np.isin(vn, (1, 2, 3)),
     }
+    if screen in (0, 2):
+        # Signed Poisson products can be negative. With cap 2 their
+        # magnitude is bounded by one per underlying Born flavour.
+        del tests['empty_within_born']
+    if a.shape[1] >= 21:
+        tests['cap_mass'] = (a[:, 18] < -tol) | ((screen == 0) & (a[:, 18] > tol))
+        tests['signed_W_subset'] = ((a[:, 19] < -tol) |
+                                    (a[:, 19] > .5 * (n['w_abs'] - n['w']) + tol) |
+                                    ((screen == 1) & (a[:, 19] > tol)))
+        tests['empty_absolute'] = np.abs(n['empty_born']) > a[:, 20] + tol
     for name, bad in tests.items():
         tally[name][0] += int(bad.sum())
         tally[name][1] += len(a)
@@ -548,7 +564,7 @@ def read_audits(ex):
         if job.rel not in tables:
             continue
         a = tables[job.rel][:, :18 + len(layout.extra)]
-        trial_checks(a, tally, job.rel)
+        trial_checks(a, tally, job.rel, int(ex.settings.get('deltar_screen', 1)))
         x = layout.matrix(a)
         hit = a[:, 2] > 0
         jm = Moments(x.shape[1])
@@ -1079,7 +1095,8 @@ def grid_checks(ex):
             ex.check('grids', 'ide18_valid', 'fail' if problem else 'ok',
                      ' '.join(f'{k}={v}' for k, v in grid18_tools.decode(values).items()
                               if k in ('qcut', 'ratio', 'density', 'running', 'folds', 'kernel',
-                                       'sudakov_remnant', 'run_hard')), problem)
+                                       'sudakov_remnant', 'run_hard', 'screen', 'pt0', 'project',
+                                       'dipoles', 'pdf', 'ordering')), problem)
 
 
 def analyse(ex, opt, tables):
