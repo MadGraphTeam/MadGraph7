@@ -1,0 +1,23 @@
+{
+ "trials": 777,
+ "accepted": 150,
+ "s0": {
+  "abs_share": 2.8280649066046986e-06,
+  "neg_fraction": 5.055592867630275e-10
+ },
+ "w": {
+  "abs_share": 0.9069133988752103,
+  "neg_fraction": 3.7204441218830365e-08
+ },
+ "f": {
+  "abs_share": 0.09308377305988505,
+  "neg_fraction": 0.0
+ },
+ "all": {
+  "neg_fraction": 3.374120766877689e-08,
+  "cost": 1.0000001349648444,
+  "closure": 1.940137099069024e-15
+ },
+ "hstar_neg_over_w_abs": 0.058090426878132255,
+ "w_neg_where_hstar_neg_over_w_abs": 3.1679186357017785e-08
+}

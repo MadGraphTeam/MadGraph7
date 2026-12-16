@@ -73,8 +73,21 @@ def test_stream_count_and_virtual_guard(tmp_path):
     (tmp_path/'nevents_unweighted').write_text('P0/GF1/events.lhe 2\nP0/GF2/events.lhe 0\n')
     path = tmp_path/'P0/GF1/mint_audit.dat'
     path.parent.mkdir(parents=True)
+    path.with_name('events.lhe').write_text('<event>\n 4 0 1D0\n</event>\n<event>\n 4 0 -1\n</event>\n')
     path.write_text('2 .5\n2 .2\n')
-    data.check_hits(tmp_path, 2)
+    assert data.check_hits(tmp_path, 2, 1)['corrected_rate_pct'] == 50
+    path.write_text('2 .5\n2 3D0\n')
+    out = data.check_hits(tmp_path, 2, 1)
+    assert out == dict(above_bound=1, above_bound_neg=1, lost_abs_pct=50.,
+                       lost_neg_pct=50., corrected_rate_pct=75., corrected_se_pct=37.5)
+    path.write_text('2 3\n2 .1\n')
+    assert data.check_hits(tmp_path, 2)['corrected_rate_pct'] == 25
+    with pytest.raises(ValueError, match='after merging'):
+        data.check_hits(tmp_path, 2, 2)
+    path.write_text('2 nan\n2 .1\n')
+    with pytest.raises(ValueError, match='invalid'):
+        data.check_hits(tmp_path, 2)
+    path.write_text('2 .5\n2 .2\n')
     with pytest.raises(ValueError, match='hits'):
         data.check_hits(tmp_path, 1)
     path.write_text('2 .2\n1 .6\n')

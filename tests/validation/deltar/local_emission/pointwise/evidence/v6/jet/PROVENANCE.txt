@@ -1,0 +1,41 @@
+code: MadGraph7 09e7045f0d; deltar_local.f and deltar_first.f90 are byte-identical at 431ce106f9
+      and 9ff0daef56 (HEAD 2026-12-16 22:30 UTC), not in later uncommitted Template edits;
+      instrument.py accepts only these hashes (KNOWN_V6), instrumented copy rebuilt in place
+source export: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/jet_anchor
+copied: 2026-12-16T21:36:58Z
+2fbe11851274a69a34f0928055dc1f0602f076a67f347bff3a1d8d95b365e30d  deltar_local.f
+8a62fa25c6aef581f612c51e7066a393598d21eefa29189ce90279114fcbf877  deltar_first.f90
+P dir: P0_gu_uemep
+imode-2 seed: GF_seed  nevents: 200
+imode-0 grids: production /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/jet_anchor/SubProcesses/P0_gu_uemep/GF1.0
+9caff4b4e4802d2a6955de968dfdca44f1e3e70312dde1980e417c12f6cdf4da  mint_grids
+c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274  grid.MC_integer
+imode-1 envelope: private 800x2
+xy: 12000 imode-1 points from imode-0 grids (mint0) of GF_seed
+head points: 1230,1614   mirror head points: 6,22
+run_card (export):
+    30000	= nevents ! Number of unweighted events requested
+    0	= iseed ! rnd seed (0=assigned automatically=default))
+    6500.0	= ebeam1 ! beam 1 energy in GeV
+    6500.0	= ebeam2 ! beam 2 energy in GeV
+    nn23nlo	= pdlabel ! PDF set
+    PYTHIA8	= parton_shower
+    True	= mcatnlo_delta ! use MC@NLO-Delta matching, arXiv:2002.12716
+    3	= deltar_mode ! MC@NLO-Delta-r on top of the above: 0 off
+    1.0	= deltar_strength ! fraction in [0,1] of the marked H/S
+    0.0	= deltar_cap ! independent fraction in [0,1] of the unmarked
+    1.0	= deltar_qfactor ! resolution multiplier before the
+    1	= deltar_trials ! live Pythia8 trials per paired S row (>0)
+    True	= deltar_damping ! suppress both changes in the unresolved
+    0	= deltar_profile ! with damping, 0 uses x=min(1,kT/Q)
+    True	= deltar_guard ! exclude potentially forced emissions and
+    1.0	= deltar_qcut ! mode 3 only: technical resolution q0 in
+    1.5	= deltar_ratio ! mode 3 only: bound r>=1 on the native MC
+    1.0	= deltar_density ! mode 3 only: factor >=1 on the default
+    True	= deltar_running ! mode 3 only: running coupling and PDF
+    1	= deltar_kernel ! mode 3 only: first-emission kernel,
+    True	= deltar_sudakov_remnant ! mode 3 only: also
+    False	= deltar_run_hard ! mode 3 only: if the coupling runs,
+    0	= ickkw
+    False	= born_spreading ! Fit a normalized 40x40 table in step 0 (adds 1M calibration points)
+    2, 2, 1	= folding ! correspond to folding in xi_i, y_ij, and phi_i

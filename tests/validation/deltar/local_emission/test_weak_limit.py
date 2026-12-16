@@ -1,0 +1,91 @@
+"""Analytic weak-coupling limits and failures of the archive contract."""
+from pathlib import Path
+from unittest import TestCase
+import importlib.util
+import math
+
+spec = importlib.util.spec_from_file_location('dr3_limit', Path(__file__).with_name('weak_limit.py'))
+limit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(limit)
+
+
+class TestFit(TestCase):
+    def test_known_intercept_and_error(self):
+        r = limit.fit({.25: (2.75, .1), .5: (3.5, .1)}, 1.9, .1)
+        self.assertAlmostEqual(r['intercept_pb'], 2)
+        self.assertAlmostEqual(r['slope_pb'], 3)
+        self.assertAlmostEqual(r['error_pb'], math.sqrt(5)*.1)
+        self.assertAlmostEqual(r['pull'], 1/math.sqrt(6))
+
+    def test_quadratic(self):
+        points = {x: (3-x+2*x*x, .005*(1+x)) for x in (.5, .25, .125, .0625)}
+        r = limit.fit(points, 3, .01, 2)
+        self.assertEqual(r['dof'], 1)
+        self.assertAlmostEqual(r['chi2'], 0)
+        self.assertAlmostEqual(r['intercept_pb'], 3)
+        self.assertGreater(abs(limit.fit(points, 3, .01)['pull']), 5)
+
+    def test_invalid(self):
+        for x in [0., math.nan, 2.]:
+            with self.assertRaises(ValueError):
+                limit.fit({x: (1., .1), .5: (2., .1)}, 1., .1)
+        for err in [-1., 0., math.inf]:
+            with self.assertRaises(ValueError):
+                limit.fit({.1: (2., err), .5: (2., .1)}, 1., .1)
+        with self.assertRaises(ValueError):
+            limit.fit({.1: (1., .1)}, 1., .1)
+
+
+class TestScan(TestCase):
+    def setUp(self):
+        self.c = []
+        self.s = []
+        self.r = []
+        self.ref = [dict(proc='top', cut_GeV='30', lambda_power='3', sigma_fixed_pb=2, err_pb=.05)]
+        for level in range(2, 6):
+            x = 2.**-level
+            tag = 'top_w'+str(level)
+            self.c.append(dict(tag=tag, process='top', level=level, mode='3', kernel=1,
+                               fixed_hard='True', sudakov_remnant='True', folds=2, cut=1,
+                               seed=level, lhe='abc'+str(level)))
+            self.s.append(dict(tag=tag, seed=level+500, level=level, mode='3'))
+            for stage in ('LHE', 'PS'):
+                self.r.append(dict(stage=stage, tag=tag, var='tt_pt', pt='30', level=level,
+                                   pb=(2+x)*x**3, se_pb=.1*x**3, coefficient_pb=2+x,
+                                   coefficient_se_pb=.1))
+
+    def scan(self):
+        return list(limit.compare(self.c, self.s, self.r, self.ref))
+
+    def test_both_stages(self):
+        fits = self.scan()
+        self.assertEqual(len(fits), 4)
+        for r in fits:
+            self.assertAlmostEqual(r['pull'], 0.)
+
+    def test_reference(self):
+        for c in self.c+self.s:
+            c['mode'] = '0'
+        self.assertEqual([r['stage'] for r in self.scan()], ['PS', 'PS'])
+
+    def test_wrong_power(self):
+        self.ref[0]['lambda_power'] = 1
+        with self.assertRaisesRegex(ValueError, 'wrong power'):
+            self.scan()
+
+    def test_repeated_sample(self):
+        for rows, field in [(self.c, 'seed'), (self.s, 'seed'), (self.c, 'lhe')]:
+            before = rows[1][field]
+            rows[1][field] = rows[0][field]
+            with self.assertRaisesRegex(ValueError, 'repeated'):
+                self.scan()
+            rows[1][field] = before
+
+    def test_configuration_changed(self):
+        for field, bad in [('kernel', 0), ('folds', 1), ('cut', 3), ('pt0', 2),
+                           ('fixed_hard', 'False'), ('sudakov_remnant', 'False')]:
+            before = self.c[0].get(field)
+            self.c[0][field] = bad
+            with self.assertRaisesRegex(ValueError, 'unexpected matching'):
+                self.scan()
+            self.c[0][field] = before

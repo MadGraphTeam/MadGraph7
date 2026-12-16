@@ -1,0 +1,10 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise6/top/SubProcesses/P0_gg_ttx  seed: GF_prod  nevents: 150
+trained grids: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/top_anchor/SubProcesses/P0_gg_ttx/GF2.0
+c29f29cc3ef47463fe74f67aa79095a7f79b3a5a074b7b79c1a81953e4b3a7c3  mint_grids
+c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274  grid.MC_integer
+events.lhe       ref vs off identical (1679 lines, sha256 a2f6a068fb0c8d92)
+events.lhe       ref vs on  identical (1679 lines, sha256 a2f6a068fb0c8d92)
+first_audit.dat  ref vs off identical (777 lines, sha256 524f6f4670306fb2)
+first_audit.dat  ref vs on  identical (777 lines, sha256 524f6f4670306fb2)
+mint_audit.dat   ref vs off identical (150 lines, sha256 ffa1291175724945)
+mint_audit.dat   ref vs on  identical (150 lines, sha256 ffa1291175724945)

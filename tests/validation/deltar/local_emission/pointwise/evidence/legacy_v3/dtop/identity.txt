@@ -1,0 +1,7 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise/dtop/SubProcesses/P0_gg_ttx  nevents: 150
+events.lhe       ref vs off identical (1679 lines, sha256 c529845c420c8035)
+events.lhe       ref vs on  identical (1679 lines, sha256 c529845c420c8035)
+first_audit.dat  ref vs off identical (354 lines, sha256 2e83933553212a59)
+first_audit.dat  ref vs on  identical (354 lines, sha256 2e83933553212a59)
+mint_audit.dat   ref vs off identical (150 lines, sha256 5faf23bba05a2b13)
+mint_audit.dat   ref vs on  identical (150 lines, sha256 5faf23bba05a2b13)

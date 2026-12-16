@@ -1,0 +1,7 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise/ddy/SubProcesses/P0_uxu_emep  nevents: 300
+events.lhe       ref vs off identical (3620 lines, sha256 32a1b0c1a1c9d009)
+events.lhe       ref vs on  identical (3620 lines, sha256 32a1b0c1a1c9d009)
+first_audit.dat  ref vs off identical (570 lines, sha256 6479d92fc238383f)
+first_audit.dat  ref vs on  identical (570 lines, sha256 6479d92fc238383f)
+mint_audit.dat   ref vs off identical (300 lines, sha256 c5c9139acc4fe282)
+mint_audit.dat   ref vs on  identical (300 lines, sha256 c5c9139acc4fe282)

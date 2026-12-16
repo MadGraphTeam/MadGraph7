@@ -1,0 +1,7 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise/jet/SubProcesses/P0_gu_uemep  nevents: 200
+events.lhe       ref vs off identical (2429 lines, sha256 e96289041ff0c84f)
+events.lhe       ref vs on  identical (2429 lines, sha256 e96289041ff0c84f)
+first_audit.dat  ref vs off identical (1748 lines, sha256 5605c6cd94dce53a)
+first_audit.dat  ref vs on  identical (1748 lines, sha256 5605c6cd94dce53a)
+mint_audit.dat   ref vs off identical (200 lines, sha256 40c5b15001e14df2)
+mint_audit.dat   ref vs on  identical (200 lines, sha256 40c5b15001e14df2)

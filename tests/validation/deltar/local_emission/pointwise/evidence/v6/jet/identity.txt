@@ -1,0 +1,11 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise6/jet/SubProcesses/P0_gu_uemep  seed: GF_seed  nevents: 200
+imode-0 grids: production /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/jet_anchor/SubProcesses/P0_gu_uemep/GF1.0
+9caff4b4e4802d2a6955de968dfdca44f1e3e70312dde1980e417c12f6cdf4da  mint_grids
+c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274  grid.MC_integer
+imode-1 envelope: private 800x2
+events.lhe       ref vs off identical (2428 lines, sha256 56af33cab9f2ce78)
+events.lhe       ref vs on  identical (2428 lines, sha256 56af33cab9f2ce78)
+first_audit.dat  ref vs off identical (1970 lines, sha256 c281d5f2562a1723)
+first_audit.dat  ref vs on  identical (1970 lines, sha256 c281d5f2562a1723)
+mint_audit.dat   ref vs off identical (200 lines, sha256 5a3fc2c5a05fb139)
+mint_audit.dat   ref vs on  identical (200 lines, sha256 5a3fc2c5a05fb139)

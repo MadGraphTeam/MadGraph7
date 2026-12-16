@@ -73,7 +73,9 @@ def settings(header, fks, process, method):
         for k, v in [('deltar_screen', '1'), ('deltar_ordering', '0'), ('deltar_dipoles', 'true'),
                      ('deltar_project', 'false'), ('deltar_pdf', 'true')]:
             check(card.get(k, v).lower() == v, f'non-default {k}')
-        check(float(card.get('deltar_pt0', 0.)) == 0, 'ISR regulator changed')
+        for k in ('deltar_pt0', 'deltar_shared', 'deltar_fsr_ptmin'):
+            check(float(card.get(k, 0.)) == 0, f'non-default {k}')
+        check(card.get('deltar_ordered', 'false').lower() == 'false', 'ordered debit is on')
     check(contract['fks_params_md5'] == hashlib.md5(fks).hexdigest(), 'FKS card changed after generation')
     for k, v in [('MCVirtualInS', '.true.'), ('MCSumVirtualHelicities', '.true.'),
                  ('MCExplicitKLSum', '.false.'), ('FKSExplicitSum', '.true.'),
@@ -130,19 +132,49 @@ def tally(lines, local):
     return counts, neg
 
 
-def check_hits(folder, total):
-    """Read exactly the jobs used in the merged file. Stream 2 is ordinary."""
-    hits = 0
+def check_hits(folder, total, merged_neg=None):
+    """Match each accepted bound ratio with its sign in generation order.
+
+    MINT accepts with min(1,y) for y = |f|/U. Weighting an accepted
+    event by max(1,y) restores y, conditional on its integration channel.
+    This diagnostic leaves channel allocations and the LHE untouched.
+    """
+    hits = nneg = nover = nneg_over = 0
+    sums = [0., 0.]
+    squares = [0., 0.]
     for line in (folder/'nevents_unweighted').read_text().splitlines():
         name, n, *_ = line.split()
         if not int(n):
             continue
         stream = folder / Path(name).parent / 'mint_audit.dat'
         with stream.open('rb') as src:
-            ids = Counter(x.split()[0] for x in src)
+            rows = [x.split() for x in src]
+        ids = Counter(r[0] for r in rows)
         check(ids == {b'2': int(n)}, f'{name}: residual stream or wrong hit count {ids}')
-        hits += int(n)
-    check(hits == total, f'found {hits} MINT hits for {total} events')
+        with (folder / name).open('rb') as src:
+            headers = (next(src, b'').split() for record in src if record.strip() == b'<event>')
+            for meta, row in zip(headers, rows, strict=True):
+                check(len(meta) >= 3 and len(row) == 2, f'{name}: malformed event or audit row')
+                w, y = (float(value.replace(b'D', b'E')) for value in (meta[2], row[1]))
+                check(w != 0 and math.isfinite(w) and y > 0 and math.isfinite(y),
+                      f'{name}: invalid sign or bound ratio')
+                a, neg = max(1., y), int(w < 0)
+                sums[neg] += a
+                squares[neg] += a*a
+                hits += 1
+                nneg += neg
+                nover += y > 1
+                nneg_over += neg and y > 1
+    check(hits == total and hits > 0, f'found {hits} MINT hits for {total} events')
+    check(merged_neg is None or nneg == merged_neg, 'negative count differs after merging')
+    norm = sum(sums)
+    p = sums[1]/norm
+    var = squares[0]*p*p + squares[1]*(1-p)**2
+    se = math.sqrt(var*total/(total-1))/norm if total > 1 else None
+    return dict(above_bound=nover, above_bound_neg=nneg_over,
+                lost_abs_pct=100*(norm-total)/norm,
+                lost_neg_pct=100*(sums[1]-nneg)/norm,
+                corrected_rate_pct=100*p, corrected_se_pct=100*se if se is not None else None)
 
 
 def rate_integrals(run):
@@ -168,11 +200,12 @@ def recount(folder, process, method):
                                   process, method)
         counts, neg = tally(src, method.startswith('DeltaR'))
     check(n == counts['all'], f'{folder}: expected {n}, found {counts["all"]}')
-    check_hits(folder/'SubProcesses', n)
+    bounds = check_hits(folder/'SubProcesses', n, neg['all'])
     with path.open('rb') as src:
         digest = hashlib.file_digest(src, 'sha256').hexdigest()
     row = dict(process=process, method=method, tag=folder.name, seed=seed, folding=folds, sha256=digest)
     row.update(rate_integrals(path.parent))
+    row.update(bounds)
     for c in CLASSES:
         row[c+'_events'] = counts[c]
         row[c+'_neg'] = neg[c]

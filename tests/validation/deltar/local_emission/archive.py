@@ -19,7 +19,8 @@ TABLES = dict(summary=('tag',), classes=('tag', 'cls'), bins=('tag', 'stage', 'v
               diagnostics=('export', 'quantity'), proposals=('export', 'cls', 'quantity'))
 KNOBS = ('process', 'mode', 'seed', 'events', 'split', 'folds', 'envelope', 'start', 'ptj',
          'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level',
-         'screen', 'pt0', 'project', 'common_ceiling', 'no_pdf', 'ordering', 'standard', 'separate_loop')
+         'screen', 'pt0', 'project', 'common_ceiling', 'no_pdf', 'ordering', 'standard', 'separate_loop',
+         'shared', 'ordered', 'fsr_ptmin')
 
 
 def fetch(path):
@@ -37,8 +38,15 @@ def archive(root, out, name, spectra, signs):
         rows[t][key] = rec
 
     for group in spectra:
-        for t in ('summary', 'classes', 'bins', 'resolved', 'shifts', 'comparisons'):
-            for rec in fetch(root/'spectra'/group/f'{t}.csv'):
+        directory = root/'spectra'/group
+        samples = list(fetch(directory/'summary.csv'))
+        # A single sample has no reference pair. This is used in the
+        # weak-coupling scan at its smallest coupling.
+        tables = ('summary', 'classes', 'bins', 'resolved')
+        if len(samples) > 1:
+            tables += ('shifts', 'comparisons')
+        for t in tables:
+            for rec in samples if t == 'summary' else fetch(directory/f'{t}.csv'):
                 add(t, rec)
     for group in signs:
         for rec in fetch(root/'measurements'/group/'compare.csv'):

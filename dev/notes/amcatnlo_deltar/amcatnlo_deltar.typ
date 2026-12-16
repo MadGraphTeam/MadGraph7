@@ -12,7 +12,7 @@
 #let code = branch + "Template/NLO/SubProcesses/"
 #let tests = branch + "tests/validation/deltar/local_emission/"
 #let data = branch + "dev/notes/amcatnlo_deltar/data/"
-#let updated = datetime(year: 2026, month: 12, day: 16, hour: 21, minute: 33, second: 0)
+#let updated = datetime(year: 2026, month: 12, day: 16, hour: 22, minute: 51, second: 0)
 #let mast = [MC\@NLO–Δr]
 #let fine(body) = text(font: sans, size: 9.0pt, fill: muted, body)
 #let kicker(body) = text(font: sans, size: 8.9pt, weight: "bold", fill: teal, tracking: 0.65pt, body)
@@ -31,16 +31,7 @@
 #let tabledata(name) = csv("data/first_" + name + ".csv", row-type: dictionary)
 #let nfmt(x) = {
   let t = str(x)
-  if t.len() > 3 { t.slice(0,-3) + "," + t.slice(-3) } else { t }
-}
-#let ctable = tabledata("classes")
-#let count(tag, cls) = {
-  let r = ctable.filter(r => r.tag == tag and (r.cls == cls or cls == "all"))
-  if r.len() == 0 { return [—] }
-  let neg = r.map(x => int(x.neg)).sum()
-  let n = r.map(x => int(x.n)).sum()
-  if n == 0 { return [0 events] }
-  [#nfmt(neg) / #nfmt(n)]
+  if t.len() > 3 { nfmt(int(t.slice(0,-3))) + "," + t.slice(-3) } else { t }
 }
 #set document(title: "MC@NLO–Δr | Combining the hard weight and the first emission",
   description: "Local first-order cancellation before unweighting in MadGraph7", date: updated)
@@ -62,9 +53,111 @@
 #show table.cell: set text(font: sans, size: 9.0pt)
 #show table.cell.where(y: 0): set text(fill: white, weight: "bold")
 
+#heading(level: 1)[MC\@NLO–Δr   #text(fill: teal)[∕]   Negative weights] <start>
+#v(2pt)
+#text(font: sans, size: 10.4pt, fill: muted)[Unweighted events before showering  ·  $p p$ at 13 TeV  ·  Independent samples]
+#v(5pt)
+#let front = tabledata("benchmarks")
+#let nm(x) = if x == "" { "—" } else { nfmt(int(x)) }
+#let fixed(x, places) = {
+  let f = calc.pow(10, places)
+  let n = int(calc.round(calc.abs(x)*f))
+  str(calc.quo(n,f)) + "." + str(f + calc.rem(n,f)).slice(1)
+}
+#let pct(x, places: 3) = if x == "" { "—" } else { fixed(float(x), places) + "%" }
+#let step(x) = {
+  if x == "" { text(fill: muted)[—] } else {
+    let d = float(x)
+    let s = if d < -0.0005 { "−" } else if d >= 0.0005 { "+" } else { "" }
+    text(fill: if s == "−" { teal } else if s == "+" { rust } else { muted },
+      size: 8.3pt, weight: "semibold", s + fixed(d, 3))
+  }
+}
+#let lines(a, b, bold: false) = {
+  set par(leading: 3.0pt)
+  text(size: 9.3pt, weight: if bold {"bold"} else {"regular"}, a)
+  linebreak()
+  text(size: 8.0pt, fill: muted, b)
+}
+#let classcols(r, tag) = {
+  let nn = int(r.at(tag+"_events"))
+  let neg = int(r.at(tag+"_neg"))
+  let rate = r.at(tag+"_rate_pct")
+  let all = int(r.all_events)
+  let hshare = calc.round(100000 * int(r.H_events) / all) / 1000
+  let share = if tag == "H" {hshare} else {100 - hshare}
+  let p = if nn == 0 { "—" } else if neg == 0 { "0%" } else {
+    pct(rate, places: if nn < 500 {1} else if float(rate) >= 1 {2} else {3})
+  }
+  (lines(pct(share), nfmt(nn)), lines(p, nfmt(neg) + " neg.", bold: true),
+   text(size: 8.6pt, fill: muted, pct(100 * neg / all)))
+}
+#let frontblock(key, title, subtitle) = {
+  let rs = front.filter(x => x.process == key)
+  let rate(m) = {
+    let r = rs.find(x => x.method == m)
+    if r == none { return "" }
+    r.all_vs_equally_folded_Delta_pp
+  }
+  let out = (table.cell(colspan: 9, align:left, inset:(x: 4.6pt, y: 4.9pt), fill: rgb("#dcebed"),
+    [#text(size:9.45pt, weight:"bold", fill:navy)[#title] #h(3pt) #text(size:8.05pt, fill:muted)[·  #subtitle] #h(1fr) #text(size:8.2pt, fill:ink)[Δr − Δ (pp)   #h(3pt) unfolded #step(rate("DeltaR")) #h(4pt) folded #step(rate("DeltaR_fold"))]]),)
+  for (i,method) in ("MC@NLO","Delta","Delta_fold","DeltaR","DeltaR_fold").enumerate() {
+    let lab = ("MC@NLO","MC@NLO–Δ","Δ + folding","MC@NLO–Δr","Δr + folding").at(i)
+    let r = rs.find(r => r.method == method)
+    let col = lines(lab, if i == 2 or i == 4 { "2 × 2 × 1" } else { "1 × 1 × 1" }, bold: i >= 3)
+    if i==3 { out += (table.hline(stroke: .6pt + rgb("#aac4c9")),) }
+    if r == none {
+      out += (col,table.cell(colspan: 8, align: center)[#fine[Awaiting a checked sample]])
+    } else {
+      let change = r.all_change_pp
+      let label = ("","vs MC@NLO","vs Δ","vs Δ","vs Δr").at(i)
+      let diff = if i == 0 { [—] } else {
+        [#step(change) \ #text(size:7.2pt, fill:muted, label)]
+      }
+      out += (col,) + classcols(r, "H") + classcols(r, "S") + (
+        lines(pct(r.all_rate_pct), nm(r.all_neg) + " / " + nm(r.all_events), bold:true), diff)
+    }
+  }
+  out
+}
+#{
+  set par(leading: 2pt)
+  let hd(a,b) = [#text(size:8.5pt)[#a] \ #text(size:7.55pt, weight:"regular")[#b]]
+  table(
+   columns:(1.41fr,1.04fr,.98fr,.89fr,1.04fr,.98fr,.89fr,1.37fr,.99fr),
+   align:(left+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon),
+   inset:(x:2.9pt,y:3.65pt), stroke:none,
+   fill:(x,y)=> if y==0 {navy} else if x >= 7 {if calc.even(y) {tint} else {rgb("#f3faf8")}} else if calc.even(y) {rgb("#f3f6f8")},
+   hd("Method","Folding"),hd("H share","H count"),hd("Neg. H","% of H"),hd("H− / N","% of all"),
+   hd("S share","S count"),hd("Neg. S","% of S"),hd("S− / N","% of all"),hd("All negative","Count / N"),hd("Change","pp"),
+   ..frontblock("dy", [Drell–Yan], [Dilepton mass above 60 GeV]),
+   ..frontblock("higgs", [Higgs production], [Heavy-top limit]),
+   ..frontblock("top", [Top pair], [Stable tops]),
+   ..frontblock("jet", [Drell–Yan + jet], [30 GeV jet cut]))
+}
+#v(4pt)
+#block(inset: (x: 1.5pt, y: 0pt))[
+  #set par(leading: 3.55pt, spacing: 5pt)
+  #set text(font: sans, size: 9.1pt, fill: ink)
+  *Classes.* $N$ counts both signs. In Δr, H combines the first emission $W$ and hard complement $F$.
+  S becomes $S_0$ with no resolved emission above the floor (nominally 1 GeV). *Separate virtual records
+  are zero throughout.* The loop enters S, or the projected weight feeding $W$ and $S_0$ in Δr.
+  #v(3pt)
+  *Reading the rates.* H−/$N$ and S−/$N$ add to the total before rounding. In folded Δr for Drell–Yan + jet,
+  37 of 122 S events are negative (30.3%), just 0.123% of $N$. A dash means no events or no comparison.
+  Each change uses the named baseline. The bands compare Δr and Δ at equal folding in $(xi,y,phi)$.
+  #v(3pt)
+  *Raw counts.* #link(<integrals>)[Correcting for unweighting bounds] raises folded jet rates from 14.79% to 14.94% (Δ) and
+  5.18% to 5.44% (Δr). All rows sum FKS sectors and loop helicities with Born spreading off.
+  Zero of 100,000 gives a 95% upper limit of 0.003%. #link(<recoil>)[Shower discrepancies remain open.]
+]
+#v(3pt)
+#fine[#link(data+"first_benchmarks.csv")[All counts and changes]   ·   #link(tests+"benchmark_signs.py")[Event audit]   ·   #link(<identity>)[Local cancellation]   ·   #link(<signs>)[$W$ and $F$ counts]   ·   #link(<integrals>)[Absolute integrals]]
+
+#pagebreak()
 #kicker[LOCAL CANCELLATION     /     THEORY AND IMPLEMENTATION]
 #v(5pt)
-#heading(level: 1)[#text(size: 30pt)[MC\@NLO–Δr]] <start>
+#heading(level: 1)[#text(size: 30pt)[MC\@NLO–Δr]] <scope>
 #text(font: sans, size: 14.1pt, fill: muted)[Local cancellation before event unweighting]
 #v(5pt)
 
@@ -72,7 +165,7 @@ A real-emission configuration has two origins. It can be produced directly
 by a hard event, or by the first branching of a Born event. The latter
 contains a copy of the subtraction in the former. Adding the two weights
 at the same kinematics lets the Born term cancel that subtraction *before*
-MINT takes an absolute value. The same combined state then supplies every nonzero multiplicity through a single shower continuation.
+MINT takes an absolute value. The combined event continues from the scale of that emission.
 
 #panel[
   #kicker[THE CANCELLATION IN EQ. (49)]
@@ -92,28 +185,40 @@ new first-emission law. Exact equivalence to the original MC\@NLO–Δ
 shower would require additional identities between that shower and its
 MC counterterms.
 
-#headingline[What the first measurements establish]
-#table(columns: (1.4fr, 1.12fr, 1.3fr, 1.17fr), align: (left,right,right,right),
- [Process], [Δ negatives], [Δr negatives], [Δr all trials],
- [Drell–Yan], [#count("dy_match","all")], [#count("dy_anchor","all")], [0.1032%],
- [Higgs], [#count("higgs_match","all")], [#count("higgs_anchor","all")], [0.0000067%],
- [Top pair], [#count("top_match","all")], [#count("top_anchor","all")], [0.00255%])
-#fine[Negative / generated, including every class. “All trials” estimates the
-negative fraction before unweighting. The reference and Δr use the same
-build and independent seeds. The first-emission cutoff is 1 GeV before
-heavy-flavour thresholds.]
+#headingline[What is gained at the same folding?]
+#let bench(key, method) = front.find(r => r.process == key and r.method == method)
+#let gain(key, folded) = {
+  let delta = bench(key, if folded {"Delta_fold"} else {"Delta"})
+  let local = bench(key, if folded {"DeltaR_fold"} else {"DeltaR"})
+  let f = row => float(row.all_rate_pct) / 100
+  if delta == none or local == none {return [—]}
+  pct(100*(1-((1-2*f(delta))/(1-2*f(local))) * ((1-2*f(delta))/(1-2*f(local)))), places:1)
+}
+#let groups = (("dy","Drell–Yan"),("higgs","Higgs"),("top","Top pair"),("jet","Drell–Yan + jet"))
+#table(columns:(1.4fr,1fr,1.1fr,1.15fr,1.15fr), align:(left,right,right,right,right),
+ [Cost of signs], [Δ unfolded], [Δr unfolded], [Saved unfolded], [Saved folded],
+ ..groups.map(p => {
+   let a = bench(p.first(), "Delta")
+   let b = bench(p.first(), "DeltaR")
+   (p.last(),if a==none {"—"} else {pct(a.all_rate_pct)}, if b==none {"—"} else {pct(b.all_rate_pct)},
+     gain(p.first(),false), gain(p.first(),true))
+ }).flatten())
+#fine[The first two rates count all negative records. For equal absolute event weights,
+the sign penalty is $1/(1-2f_-)^2$. The last columns estimate the fraction of events
+saved relative to Δ at the same folding for an inclusive count. The estimate excludes
+generation cost. Gains for individual analysis bins can differ.]
 
-#panel(warn: true)[*Physics status.* The negative fraction drops sharply.
-The first recoil bin after showering changes by −32% in Drell–Yan, −24%
-in Higgs production and +16% in top production. These shifts and the
-logarithmic accuracy of the handoff are still under investigation.]
+#panel(warn: true)[*Physics status.* Negative weights fall, but the first
+recoil bin changes by −32% in Drell–Yan, −24% in Higgs production and
++16% in top production for the folded benchmark. The origin of these shifts
+and the accuracy of the shower handoff require separate tests.]
 
 #v(3pt)
 #grid(columns: (1fr,1fr), gutter: 6pt,
  refbody("01–03", <identity>, [Derivation and QCD measure]),
  refbody("04–05", <sample>, [Sampling and shower interface]),
- refbody("06–07", <signs>, [Signs and recoil spectra]),
- refbody("08–09", <accuracy>, [Power counting and reproduction]))
+ refbody("06–07", <signs>, [Contributions and sign checks]),
+ refbody("08", <recoil>, [Absolute showered spectra]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -310,77 +415,152 @@ freezes that incoming leg.
 
 #headingline[The contract with Pythia 8.318]
 The interface supplies a state, a class and an evolution ceiling. The
-shower respects the smaller of this ceiling and the directed dipole limits.
-The validation driver uses a separate instance for real records with global
-recoil disabled, since the explicit emission has already occurred.
-Born records retain the first global recoil. Both instances generate a
-unit-normalized continuation, with MPI, hadronisation, primordial transverse
-momentum and QED radiation disabled in these tests.
+benchmark uses the smaller of that ceiling and the directed dipole limits.
+The real records have already emitted once and use local recoil. An empty
+record with coloured final legs retains the first global recoil. The
+validation driver uses separate instances to enforce these choices.
+
+Production uses one instance. For a coloured Born, Pythia identifies a
+real record by its additional parton. For a colour singlet, global recoil
+is disabled throughout, since the empty record has no final QCD radiator.
+With per-event seeds the two drivers gave identical emission records for
+Drell–Yan, Higgs, top and jet test files. These parton-level tests disable MPI,
+hadronisation, primordial transverse momentum and QED radiation.
 
 The ceiling applies to the shower's evolution transverse momentum. A
 final-state Durham distance can differ from that variable at finite
 energy sharing. The physical transverse momentum of the recoiling
 system can also exceed the scale of any one emission.
 
-#panel[*What was checked.* For each of the six Δr samples on the next
-pages, the driver checked the LHE tags, starts, flavours, momentum,
-shower success and every accepted hard-system ISR and FSR scale. No
-shower exceeded its assigned ceiling. This tests a boundary condition.
-It does not identify the first-emission kernel with Pythia's law.]
+#panel[*What was checked.* The audit compares each accepted hard-system
+branching with the event ceiling. The folded samples had no violations.
+For the jet sample a private generation replay also reproduced all 30,000
+events. It checks the scale at selection, before the mass adjustment
+used to write the file. This distinction matters when reconstructing
+the evolution scale from the final momenta.]
 
-#fine[#link(code + "write_event.f")[Event writer]  ·  #link(tests + "continuation/run.py")[Shower audit]  ·  #link(tests + "continuation/lhe_audit.py")[Independent record checks]]
+#fine[#link(code + "write_event.f")[Event writer]  ·  #link(tests + "continuation/run.py")[Shower audit]  ·  #link(tests + "continuation/mass_replay.py")[Mass replay]   ·   #link(tests+"continuation/production/README.md")[Recoil comparison]]
 
 #pagebreak()
-#chapter("06", "All event classes", [How much negative weight remains?],
-[Count every class on the same footing. Compare the signed and absolute integrals before looking at the signs of written events.]) <signs>
+#chapter("06", "Composition", [Where do the remaining negatives sit?],
+[The radiative class has two parts. Keeping them separate here reveals how much of the apparent gain comes from a change of denominator.]) <signs>
 
-#headingline[Independent event files at 13 TeV]
-#let signrow(name, key, local: false) = {
-  let s = if local {"S0"} else {"S"}
-  let h = if local {"W"} else {"H"}
-  ([#name], count(key,s), count(key,h), count(key,"F"), count(key,"all"))
+#headingline[Every Δr record before showering]
+#let detailrow(r) = {
+  let col(k) = [#nm(r.at(k+"_neg")) / #nm(r.at(k+"_events"))]
+  let lab = groups.find(p=>p.first()==r.process).last()
+  let fld = if r.method == "DeltaR" {"1 × 1 × 1"} else {"2 × 2 × 1"}
+  (lab, fld, col("S"), col("W"), col("F"), col("all"))
 }
-#table(columns: (1.15fr, 1.12fr, 1.20fr, .93fr, 1.28fr), align: (left,right,right,right,right),
-  [Sample], [S or $S_0$], [H or $W$], [$F$], [All],
-  ..signrow([Drell–Yan Δ],"dy_match"),
-  ..signrow([Drell–Yan Δr],"dy_anchor",local:true),
-  ..signrow([Higgs Δ],"higgs_match"),
-  ..signrow([Higgs Δr],"higgs_anchor",local:true),
-  ..signrow([Top pair Δ],"top_match"),
-  ..signrow([Top pair Δr],"top_anchor",local:true))
-#fine[Each entry gives negative / total events of both signs. The loop is
-included in S. Higgs production has no empty record in this Δr sample.
-Zero observed negatives in 100,000 trials gives a one-sided 95% upper
-limit of 0.0030% under independent unweighting.]
+#let rr = front.filter(r => r.method.starts-with("DeltaR"))
+#table(columns: (1.32fr,.93fr,1.08fr,1.25fr,1.06fr,1.20fr),
+ align:(left,left,right,right,right,right), inset:(x:3pt,y:5pt),
+  [Process], [Folding], [Empty $S_0$], [Combined $W$], [Other $F$], [All records],
+  ..rr.map(detailrow).flatten())
+#fine[Each cell gives negative events / total events. A count of 0 / 0 means there were
+no events of that class. No residual file or additional correction stream is required.]
 
-#headingline[Before unweighting]
-For each sample let $I$ denote the signed integral, and $J$ the integral
-of the sum of the absolute values of the *final* records. The negative
-fraction is $f_-=(J-I)/(2J)$. The last column estimates it directly from
-generation proposals, including rejections and dividing out the local
-unweighting bound. It resolves rare negative contributions more precisely.
+#headingline[Measure the transfer before taking absolute values]
+#let diag = tabledata("diagnostics")
+#let prop = tabledata("proposals")
+#let movement(r) = {
+  let d(k) = float(diag.find(x=>x.export==r.tag and x.quantity==k).value)
+  let w = prop.find(x=>x.export==r.tag and x.cls=="W" and x.quantity=="neg_share")
+  let label = groups.find(x=>x.first()==r.process).last()
+  (label, fixed(d("transfer_over_born"),3), pct(100*d("hstar_neg_over_born")),
+    pct(100*d("hstar_neg_surviving"), places: if r.process=="jet" {1} else {3}),
+    pct(100*float(w.value),places: if r.process=="higgs" {6} else if r.process=="top" {4} else {3}))
+}
+#table(columns:(1.46fr,1fr,1.08fr,1.04fr,1.07fr),align:(left,right,right,right,right),
+  inset:(x:3.6pt,y:3.1pt),
+  [Folded sample], [$(W-H^*)$ / $B$], [$(H^*)^(-)$ / $B$], [On $H^*<0$], [$W^(-)$ / $J$],
+  ..rr.filter(r=>r.method=="DeltaR_fold").map(movement).flatten())
+#fine[The entries are ratios of integrals. A minus superscript denotes the positive magnitude
+of the negative part. “On $H^*<0$” gives the negative mass of $W$ on those marks divided by
+the original negative mass of $H^*$. The last column includes *all* negative $W$ relative to
+the all-class absolute integral $J$.]
 
-#table(columns: (1.2fr,.94fr,.94fr,.92fr,1.45fr), align: (left,right,right,right,right),
- [Δr process], [$I$ (pb)], [$J$ (pb)], [$f_-$ (step 1)], [$f_-$ (all trials)],
- [Drell–Yan], [1,829.132], [1,832.895], [0.1027%], [0.1032 ± 0.0010%],
- [Higgs], [32.211778], [32.211785], [0.000011%], [(6.66 ± 0.84) × 10⁻⁶%],
- [Top pair], [673.54153], [673.58280], [0.00306%], [0.00255 ± 0.00027%])
-#fine[The small step-1 differences use rounded run integrals. The trial
-errors are conditional on the learned grids and channel normalizations.
-The corresponding Δ step-1 estimates are 1.885%, 0.732% and 9.595%.]
+#headingline[An emission can inherit a negative Born correction]
+On each list, the signed projected factor $A_l$ multiplies both the empty
+probability and every first-emission probability. A negative fluctuation
+of $A_l$ can therefore survive in $W$ even when the first-order
+subtraction has cancelled. A real complement with a negative parton
+density also counts with its sign.
 
-#headingline[Why there can still be negative events]
-A negative fluctuation of $A_l$ enters both the empty and radiative
-weights. In top production about 82% of the negative mass lies on proposals
-with a negative projected weight after taking out the real complement.
-The absolute weight affected by saturation is about 0.018% of $J$.
-The expected top fraction after saturation is still 0.00255%. A signed
-real complement, for example from a negative PDF, is counted as well.
+In folded Drell–Yan + jet, $F$ accounts for 11,429 of 30,000 events.
+All 1,518 negative radiative records come from $W$. Its own negative
+fraction is 8.23%. Including $F$ lowers the radiative fraction to 5.08%.
+The other 37 negative events have no resolved emission.
 
-#fine[#link(data+"first_classes.csv")[Counts by class]  ·  #link(data+"first_signs.csv")[Proposal and saturation estimates]  ·  #link(data+"first_summary.csv")[Integrals, timings and seeds]]
+#panel[*Why the generation cut matters.* Close to the 30 GeV threshold,
+a projected Born jet can pass while the two-parton state fails. The
+corresponding real weight vanishes. The subtraction on the projected
+Born can still be large. Folding averages radiation at fixed Born
+kinematics and cannot make a negative conditional mean positive.
+These results use the same jet selection for every method.]
+
+#fine[#link(data+"first_benchmarks.csv")[Disjoint counts and fractions]   ·   #link(data+"first_diagnostics.csv")[Hard terms and transfer]   ·   #link(data+"first_proposals.csv")[Proposal weights]   ·   #link(<integrals>)[Absolute integrals]]
 
 #pagebreak()
-#chapter("07", "Absolute signed predictions", [Recoil after the shower],
+#chapter("07", "Unweighting", [Check the absolute integral],
+[The pre-unweighting estimate uses every final weight. The event estimate uses only the signs in the generated sample.]) <integrals>
+
+For signed integral $I$ and absolute integral $J$, the negative fraction
+is $f_-=(J-I)/(2 J)$. For Δr, $J$ integrates $abs(w_0)+sum abs(w)+sum abs(F)$.
+In particular $abs(H^*)$ never enters as a separate event. “Trials” uses
+all recorded generation proposals, including rejections, divided by the
+local bound. The errors are conditional on the grids and channel integrals.
+
+#let sg = tabledata("signs")
+#let srow(r) = {
+  let title = groups.find(p=>p.first()==r.process).last()
+  let name = ("MC@NLO","Δ","Δ folded","Δr","Δr folded").at(("MC@NLO","Delta","Delta_fold","DeltaR","DeltaR_fold").position(m=>m==r.method))
+  let trial = sg.find(a=>a.export==r.tag)
+  let all = if trial==none or trial.negfrac_step2_fixed=="" {[—]} else {
+    let v = 100*float(trial.negfrac_step2_fixed)
+    let err = 100*float(trial.dnegfrac_step2_fixed)
+    if v > 0 and v < .0001 {
+      [(#fixed(v*1e6,2) ± #fixed(err*1e6,2))×10⁻⁶]
+    } else {
+      let d = if v < .01 {5} else if v < 1 {4} else {3}
+      [#fixed(v,d) ± #fixed(err,d)]
+    }
+  }
+  let pb = if r.process=="higgs" {5} else {2}
+  (if r.method=="MC@NLO" {text(weight:"bold",title)} else {[]},name,
+   fixed(float(r.I_pb),pb),fixed(float(r.J_pb),pb),
+   fixed(float(r.step1_rate_pct),if float(r.step1_rate_pct) < .001 {6} else if float(r.step1_rate_pct) < .01 {5} else {3}),
+   all,fixed(float(r.all_rate_pct),3),fixed(float(r.corrected_rate_pct),3))
+}
+#{
+ set text(size:8.65pt)
+ show table.cell: set text(size:8.65pt)
+ table(columns: (1.35fr,1.01fr,.95fr,.95fr,.94fr,1.69fr,.84fr,.84fr), align: (left,left,right,right,right,right,right,right),
+   inset:(x:2.2pt,y:3.25pt),
+   [Process], [Method], [$I$ (pb)], [$J$ (pb)], [Step 1 %], [Trials %], [Raw %], [Adj. %],
+   ..front.map(srow).flatten())
+}
+#fine[Step 1 uses integrals before display rounding. For a proposal of weight $f$ and bound $U$, MINT
+accepts with probability $min(1, abs(f)/U)$. “Adj.” reweights each hit by $max(1,abs(f)/U)$ to diagnose
+clipping at fixed channel allocation. “Raw” counts the actual events on page one.]
+
+#panel(warn:true)[*The jet cut matters.* In folded Δr, 202 of 30,000 hits exceeded their bound.
+Clipping removes an estimated 0.64% of the absolute weight. The corrected fraction is
+$5.44 plus.minus 0.14$% against 5.18% raw. Rare large weights near the 30 GeV cut
+make the sampling errors uncertain. Use the integrals to estimate the gain.]
+
+#headingline[Keeping the same loop treatment]
+All rows sum virtual helicities and put the finite loop in the ordinary
+Born weight. With a separate loop residual and sampled helicities, an
+independent Drell–Yan control had 7,249 negatives for MC\@NLO and 5,388
+for Δ in 100,000 events each. Only 4 and 6 events, respectively, came
+from the separate stream. The small differences from the first page do
+not isolate a significant loop effect.
+
+#fine[#link(data+"first_benchmarks.csv")[Integrals and counts]   ·   #link(data+"first_signs.csv")[Proposal estimates]   ·   #link(tests+"signs.py")[Sign and bound analysis]]
+
+#pagebreak()
+#chapter("08", "Absolute signed predictions", [Recoil after the shower],
 [Each bin is a signed cross section in pb. The two Δr runs differ in the technical floor. Neither prediction is rescaled to the Δ integral.]) <recoil>
 
 #image("first_recoil.svg", width: 100%)
@@ -411,7 +591,7 @@ radiation both matter.]
 #fine[#link(data+"first_bins.csv")[Signed bin contents]  ·  #link(data+"first_shifts.csv")[Changes and bound corrections]  ·  #link(data+"first_comparisons.csv")[Covariance tests]  ·  #link(data+"first_resolved.csv")[Integrated tails]]
 
 #pagebreak()
-#chapter("08", "Perturbative tests", [Testing the order of the change],
+#chapter("09", "Perturbative tests", [Testing the order of the change],
 [The order of the transfer is a statement about the weight before unweighting. The accuracy of a measured distribution is a separate question.]) <accuracy>
 
 #headingline[Expand at a fixed resolved point]
@@ -436,12 +616,19 @@ smooth measurements. This argument requires consistent real and Born
 selections. It need not hold uniformly at a generation-cut boundary.
 
 #headingline[A direct check against the real matrix element]
-For Drell–Yan above 30 GeV pair recoil, fix $alpha_s=0.118 lambda$ and
-hold PDF grids fixed. The rate divided by $lambda$ is $243.5 plus.minus
-3.5$ pb at $lambda=1/4$ and $244.8 plus.minus 4.2$ pb at $1/8$ before
-showering. Independent integration of the real matrix element gives
-$238.70 plus.minus 0.13$ pb at unit coupling multiplier. Two points
-test the expected scale, with limited power to distinguish exponents.
+For Drell–Yan with $alpha_s=0.118 lambda$ and fixed PDF grids,
+fit the absolute cross section above a recoil cut divided by $lambda$.
+The four independent folded samples use $lambda=1/4,1/8,1/16,1/32$.
+The fitted intercept is compared to the tree-level real cross section
+at $lambda=1$. Each entry is in pb.
+
+#table(columns:(.9fr,1.22fr,1.16fr,1.14fr,1.12fr), align:(left,right,right,right,right),
+ [Cut], [Real only], [LHE linear], [LHE quadratic], [Shower linear],
+ [30 GeV], [238.72 ± 0.05], [241.9 ± 4.4], [235.7 ± 8.5], [243.7 ± 4.4],
+ [50 GeV], [106.51 ± 0.02], [107.1 ± 2.9], [103.0 ± 5.7], [107.1 ± 2.9])
+#fine[The two fits use the same samples. Showering uses the same events as the
+LHE test. The quoted statistical errors therefore share fluctuations.
+#link(tests+"real_control/RESULTS.md")[Tree-level setup]   ·   #link(data+"first_weak_limits.csv")[All cuts and fits]   ·   #link(tests+"weak_limit.py")[Fit code]]
 
 #panel(warn:true)[*Logarithmic accuracy remains conditional.* A common
 Sudakov exponentiates the chosen rate. The rate must also have the
@@ -451,7 +638,57 @@ handoff require scrutiny. A fixed-cut expansion alone cannot establish
 leading-logarithmic accuracy.]
 
 #pagebreak()
-#chapter("09", "Reproduction", [Run the local construction],
+#chapter("10", "Local test", [Does the subtraction actually cancel?],
+[These checks use the intermediate weights inside the generator. They can distinguish local cancellation from an improvement in the final sign count.]) <points>
+
+#headingline[Record both terms at the same point]
+A mark is one candidate sector and flavour at a proposed radiation point.
+For four channels we saved the Born deposit, real and MC terms, scales,
+list probabilities, both independent debits and every final weight. Switching
+the recorder on left the generated events and both MINT audits byte-identical.
+The folded test uses the kernel of #link(<law>)[section 03] and a fixed hard
+difference. In each list, the first-order coefficients satisfy
+$ g_p U_(l p i) & = Z_X E_(l p i) (R_i^s - m_i) + O(a^(b+2)), \
+  g_p P_(l p i) A_l & = Z_X m_i + O(a^(b+2)) . $
+Here $E_(l p i) = 1 + O(a)$ is the realized survival against other sites.
+In the first-order coefficient $d=1$. The negative term in $U$ cancels
+on the same mark before a sign is assigned.
+
+#table(columns:(1.19fr,1.25fr,1.15fr,1fr,.81fr,.93fr),
+  align:(left,right,right,right,right,right),
+  [Born channel], [Resolved], [$U_1 != 0$], [$U_1 < 0$], [$w_1 < 0$], [$Y/X$],
+  [$u overline(u) -> e^+ e^-$], [139,543], [128,265], [45,200], [0], [0.999],
+  [$g g -> H$], [923,693], [869,465], [616,329], [0], [1.005],
+  [$g g -> t overline(t)$], [828,494], [746,121], [341,811], [0], [0.986],
+  [$g u -> u e^+ e^-$], [1,428,817], [1,226,763], [482,283], [0], [1.021])
+#fine[The subscript 1 denotes the coefficient of $a^(b+1)$. The last column compares
+integrals of the leading shared real density on Poisson sites and ordinary folds
+in separate integration tests. The largest difference is 1.10 standard errors.]
+
+#panel[
+  *1,485,623 negative hard coefficients, zero negative combined coefficients.*
+  Among 3,320,547 resolved marks, 2,970,614 had a nonzero hard coefficient.
+  The local cancellation held to $5.5 times 10^(-16)$ in the explicit
+  subtraction test. The full weight replay differed by at most $1.2 times 10^(-16)$
+  in the audit normalization.
+]
+
+#headingline[What the check can establish]
+Scaling the coupling at fixed coordinates and recomputing both lists gives
+$w/lambda-w_1=O(lambda)$ after the Born power is divided out. Removing the
+next coefficient as well leaves an $O(lambda^3)$ residual in $w$. This tests
+the implemented arithmetic. A missing region common to both integrations
+would escape it. The independent real-emission calculation addresses that risk.
+
+The test counts candidate marks without cross-section weights. The small jet
+test uses a private integration grid. Its sign rate has no role in the
+#link(<start>)[benchmark table]. At physical coupling, 99.4% of its negative $W$
+mass sits on rows with $A_l<0$. There is no general positivity theorem.
+
+#fine[#link(tests+"pointwise/README.md")[Audit and normalization]   ·   #link(tests+"pointwise/pointwise.py")[Independent replay]   ·   #link(tests+"pointwise/test_pointwise.py")[Numerical checks]]
+
+#pagebreak()
+#chapter("11", "Reproduction", [Run the local construction],
 [The following choices define the quoted benchmark. Regenerate the integration grids after changing the first-emission law.]) <reproduce>
 
 #headingline[Run card]
@@ -476,11 +713,17 @@ interaction. The top pair is stable.
 #headingline[Integration and event generation]
 Use #raw("FKSExplicitSum"), #raw("MCVirtualInS") and
 #raw("MCSubtractionAtFixedFlow"). Set #raw("MCExplicitKLSum") off.
-Integrate ISR and FSR together with a single S copy and scalar event
-generation. The examples fold $(xi,y,phi)$ by $(2,2,1)$ and use a factor
-of two for the generation envelope on both sides. Sample the
-absolute integral after combining the first emission. The mode-3 grid
-marker rejects a different set of first-emission parameters at generation.
+Integrate ISR and FSR together with a single S copy, scalar event
+generation and #raw("MCSumVirtualHelicities") enabled. The five samples per process
+use a factor of two for the generation envelope. Each change to the
+first-emission settings or folds requires new integration grids.
+
+In #link(tests+"generate.py")[the validation driver], select
+#raw("--mode 0 --standard") for MC\@NLO, #raw("--mode 0") for Δ or
+#raw("--mode 3") for Δr. Set #raw("--folds 1") for $(1,1,1)$ and
+#raw("--folds 2") for $(2,2,1)$. For the jet benchmark also require
+a $k_T$ jet with radius 0.7 and $p_T$ above 30 GeV. The complete
+generation settings and input event hashes accompany the tables.
 
 #headingline[Trace a result back to the calculation]
 #grid(columns: (1fr,1fr), gutter: 6pt,
