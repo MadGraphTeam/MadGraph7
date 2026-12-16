@@ -88,9 +88,15 @@ c deltar_qfactor scales the resolution before the lower cut is applied.
       common /c_deltar_qfactor/ deltar_qfactor
       integer                deltar_trials
       common /c_deltar_trials/ deltar_trials
-c Multiply both transfers by min(1, kT / S start), before the kT floor.
+c Multiply both transfers by a profile of x=min(1,kT / S start).
       logical                 deltar_damping
       common /c_deltar_damping/ deltar_damping
+c 0 linear x, 1 symmetric 2x/(1+x). Use the raw kT before the floor.
+      integer                 deltar_profile
+      common /c_deltar_profile/ deltar_profile
+c Require the mark to clear the shower's forced-branching bound.
+      logical                 deltar_guard
+      common /c_deltar_guard/ deltar_guard
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

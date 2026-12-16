@@ -5,24 +5,24 @@
       use iso_c_binding
       use iso_fortran_env, only: int64
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-      use deltar_pairing, only: redistribute,resolution
+      use deltar_pairing, only: redistribute,resolution,damping_factor,guard_trial
       implicit none
       private
       public deltar_check,deltar_apply,deltar_report
       integer(int64) :: ntested=0,npaired=0,nmarked=0,ncapped=0
-      integer(int64) :: nempty=0,ntrial=0,nretry=0
+      integer(int64) :: nempty=0,ntrial=0,nretry=0,nguarded=0,nexcluded=0
       interface
          integer(c_int) function mg7_deltar_available() bind(C)
             import c_int
          end function
-         integer(c_int) function mg7_deltar_first(n,ids,col,p,
-     $        beams,start,nt,seeds,pt) bind(C)
+         integer(c_int) function mg7_deltar_first_v2(n,ids,col,p,
+     $        beams,start,nt,seeds,pt,forced_pt_max) bind(C)
             import c_int,c_double
             integer(c_int),value :: n,nt
             real(c_double),value :: start
             integer(c_int),intent(in) :: ids(*),col(2,*),seeds(*)
             real(c_double),intent(in) :: p(4,*),beams(2)
-            real(c_double),intent(out) :: pt(*)
+            real(c_double),intent(out) :: pt(*),forced_pt_max
          end function
       end interface
       contains
@@ -35,6 +35,8 @@
       common /event_normalisation/event_norm
       if (deltar_mode.eq.0) return
       if (deltar_mode.lt.1.or.deltar_mode.gt.2.or.
+     $    deltar_profile.lt.0.or.deltar_profile.gt.1.or.
+     $    (.not.deltar_damping.and.deltar_profile.ne.0).or.
      $    deltar_trials.lt.1.or.deltar_qfactor.le.0d0.or.
      $    .not.ieee_is_finite(deltar_qfactor).or.
      $    .not.all([deltar_strength,deltar_cap].ge.0d0.and.
@@ -55,6 +57,10 @@
      $     deltar_mode,deltar_strength,deltar_cap,deltar_trials
       write(*,*) 'MG7_DELTAR damping, qfactor:',
      $     deltar_damping,deltar_qfactor
+      write(*,*) 'MG7_DELTAR profile, threshold guard:',
+     $     deltar_profile,deltar_guard
+      if (.not.deltar_guard)
+     $     write(*,*) 'WARNING: forced branches may mark DeltaR trials'
       end subroutine
 
       subroutine deltar_apply(born,xbjrk,valid)
@@ -80,7 +86,7 @@
       integer,allocatable :: owner(:),row(:)
       double precision,allocatable :: h(:),q(:),damping(:)
       double precision :: p(0:3,nb),boost,plus(nb),minus(nb),pt(deltar_trials),
-     $     start,r,cap,u,overlap,moved,ceiling,s,qh,kt
+     $     start,r,cap,u,overlap,moved,ceiling,s,qh,kt,forced_pt_max,row_cap
       double precision,external :: ran2
 
 ! There is a single S group with one row per Born flavour.
@@ -180,7 +186,8 @@
                q(n)=qh
 ! Use the raw resolution, not the floored threshold. Both the transfer
 ! and the optional ceiling must vanish in the unresolved limit.
-               if (deltar_damping) damping(n)=min(1d0,kt/start)
+               if (deltar_damping)
+     $            damping(n)=damping_factor(kt,start,deltar_profile)
             enddo
          enddo
          if (n.eq.0) cycle
@@ -188,8 +195,8 @@
          do k=1,deltar_trials
             seeds(k)=1+int(ran2()*899999998d0)
          enddo
-         rc=mg7_deltar_first(nb,ids,col,p,ebeam,start,
-     $        deltar_trials,seeds,pt)
+         rc=mg7_deltar_first_v2(nb,ids,col,p,ebeam,start,
+     $        deltar_trials,seeds,pt,forced_pt_max)
          if (rc.eq.2) then
             nretry=nretry+1
             cycle
@@ -197,10 +204,16 @@
          if (rc.ne.0) error stop 'DeltaR: shower failure'
          ntrial=ntrial+deltar_trials
          nempty=nempty+count(pt.eq.0d0)
+         row_cap=cap
+         if (deltar_guard) then
+            if (forced_pt_max.gt.0d0) nguarded=nguarded+1
+            nexcluded=nexcluded+count(pt.gt.0d0.and.pt.le.forced_pt_max)
+            call guard_trial(pt,forced_pt_max,row_cap)
+         endif
          if (maxval(pt).gt.minval(q(:n))) nmarked=nmarked+1
          u=0d0
          if (cap.gt.0d0) u=ran2()
-         call redistribute(s,h(:n),q(:n),pt,r,cap,u,ceiling,
+         call redistribute(s,h(:n),q(:n),pt,r,row_cap,u,ceiling,
      $        overlap,moved,damping(:n))
          if (ceiling.gt.0d0) then
             deltar_ceiling(js)=ceiling
@@ -232,5 +245,7 @@
       write(*,'(a,7(1x,i0))')
      $ 'MG7_DELTAR rows pairs marked capped trials empty retries',
      $ ntested,npaired,nmarked,ncapped,ntrial,nempty,nretry
+      write(*,'(a,2(1x,i0))')
+     $ 'MG7_DELTAR guarded rows excluded trials',nguarded,nexcluded
       end subroutine
       end module deltar_mint

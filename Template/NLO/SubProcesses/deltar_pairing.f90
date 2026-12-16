@@ -6,8 +6,38 @@ module deltar_pairing
   use iso_fortran_env, only: dp => real64
   implicit none
   private
-  public :: redistribute, resolution
+  public :: redistribute, resolution, damping_factor, guard_trial
 contains
+
+  ! Both profiles vanish linearly in each unresolved limit. The symmetric
+  ! one uses the mean of the two scales instead of the larger scale.
+  function damping_factor(kt,start,profile) result(factor)
+    real(dp), intent(in) :: kt,start
+    integer, intent(in) :: profile
+    real(dp) :: factor
+    factor = min(1._dp,kt/start)
+    select case (profile)
+    case (0)
+    case (1)
+       factor = 2*factor/(1+factor)
+    case default
+       error stop 'DeltaR: unknown damping profile'
+    end select
+  end function
+
+  ! A forced threshold splitting can survive the weak-coupling limit.
+  ! Count sub-threshold trials as unmarked, keeping the original number of
+  ! draws and allocation. Changing the S start can also alter a forced step.
+  subroutine guard_trial(pt,forced_pt_max,cap)
+    real(dp), intent(inout) :: pt(:),cap
+    real(dp), intent(in) :: forced_pt_max
+    if (.not.ieee_is_finite(forced_pt_max).or.forced_pt_max<0) &
+       error stop 'DeltaR: invalid forced-branching bound'
+    if (forced_pt_max>0) then
+       where (pt>=0.and.pt<=forced_pt_max) pt=0
+       cap=0
+    end if
+  end subroutine
 
   ! Relative transverse momentum of the extra parton in the real CM.
   ! For a final-state sister also bound by the Durham relative kT.

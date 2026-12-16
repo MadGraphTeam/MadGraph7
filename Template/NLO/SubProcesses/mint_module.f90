@@ -286,7 +286,12 @@ module mint_module
        &,initialize_even_random_numbers,get_ran &
        &,increase_gen_counters_middle,check_upper_bound &
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
-       &,print_gen_counters
+       &,print_gen_counters,deltar_grid_marker,check_deltar_grid_marker &
+       &,print_deltar_marker
+  ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
+  ! (exact, integer-only for the split-grid combiner), then trials,
+  ! damping, guard and profile.
+  integer, parameter, private :: deltar_marker_len=10
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2470,6 +2475,8 @@ contains
 ! Write the MINT integration grids to file
     implicit none
     integer :: i,j,k,kchan
+    integer :: deltar_marker(deltar_marker_len)
+    logical :: deltar_active
     open (unit=12,file='mint_grids',status='unknown')
     do kchan=1,nchans
        do j=0,nintervals
@@ -2511,6 +2518,8 @@ contains
        if (MCGroupHistoryRows) write(12,'(a)') 'IDE 13'
        if (MCSumHistoryFlows) write(12,'(a)') 'IDE 12'
        if (MCHistoryScaleFolds>1) write(12,'(a,i0)') 'IDE 11 ',MCHistoryScaleFolds
+       call deltar_grid_marker(deltar_active,deltar_marker)
+       if (deltar_active) write(12,'(a,*(1x,i0))') 'IDE 16',deltar_marker
     endif
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2527,6 +2536,9 @@ contains
     character(len=3) :: dummy
     character(len=4096) :: marker
     logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
+    logical :: saved_deltar
+    integer :: saved_deltar_marker(deltar_marker_len)
+    character(len=1) :: extra_field
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
@@ -2535,6 +2547,8 @@ contains
     saved_group_rows=.false.
     saved_flow_sum=.false.
     saved_scale_folds=1
+    saved_deltar=.false.
+    saved_deltar_marker=0
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2549,6 +2563,18 @@ contains
        if (marker.eq.'IDE 13') saved_group_rows=.true.
        if (marker.eq.'IDE 12') saved_flow_sum=.true.
        if (marker(1:7).eq.'IDE 11 ') read(marker(8:),*) saved_scale_folds
+       if (marker(1:7).eq.'IDE 16 ') then
+          if (saved_deltar) error stop 'mint_grids has more than one DeltaR (IDE 16) row'
+          ! Reject list-directed null fields and early termination, as
+          ! well as a future grid format with additional settings.
+          if (verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed DeltaR (IDE 16) row in mint_grids, rerun integration'
+          read(marker(8:),*,iostat=ios) saved_deltar_marker
+          if (ios.ne.0) error stop 'Malformed DeltaR (IDE 16) row in mint_grids, rerun integration'
+          read(marker(8:),*,iostat=ios) saved_deltar_marker, extra_field
+          if (ios>=0) error stop 'Malformed DeltaR (IDE 16) row in mint_grids, rerun integration'
+          saved_deltar=.true.
+       endif
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
@@ -2561,6 +2587,8 @@ contains
          error stop 'MCSumHistoryFlows differs from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order.and.saved_scale_folds/=MCHistoryScaleFolds) &
          error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
+    if (imode==2.and..not.fixed_order) &
+         call check_deltar_grid_marker(saved_deltar,saved_deltar_marker)
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2606,6 +2634,7 @@ contains
     if (saved_group_rows) read(12,*) dummy,idum
     if (saved_flow_sum) read(12,*) dummy,idum
     if (saved_scale_folds>1) read(12,*) dummy,idum,idum
+    if (saved_deltar) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans
@@ -2630,6 +2659,82 @@ contains
        stop 0
     endif
   end subroutine read_grids_from_file
+
+  subroutine deltar_grid_marker(active,values)
+! Current DeltaR generation settings. run.inc is fixed form, so its
+! commons are declared here; tests/validation/deltar/test_deltar_grid.py
+! checks that they still match run.inc.
+    use iso_fortran_env, only: int32
+    implicit none
+    logical, intent(out) :: active
+    integer, intent(out) :: values(deltar_marker_len)
+    integer :: deltar_mode,deltar_trials,deltar_profile
+    double precision :: deltar_strength,deltar_cap,deltar_qfactor
+    logical :: deltar_damping,deltar_guard
+    integer(int32) :: words(2)
+    common /c_deltar_mode/ deltar_mode
+    common /c_deltar_strength/ deltar_strength
+    common /c_deltar_cap/ deltar_cap
+    common /c_deltar_qfactor/ deltar_qfactor
+    common /c_deltar_trials/ deltar_trials
+    common /c_deltar_damping/ deltar_damping
+    common /c_deltar_guard/ deltar_guard
+    common /c_deltar_profile/ deltar_profile
+    ! Only mode 2 changes the generated weights, and only when it transfers.
+    active=deltar_mode==2.and.(deltar_strength>0d0.or.deltar_cap>0d0)
+    ! For nonnegative inputs abs canonicalizes the two signed zeros.
+    values(1:2)=transfer(abs(deltar_strength),words)
+    values(3:4)=transfer(abs(deltar_cap),words)
+    values(5:6)=transfer(deltar_qfactor,words)
+    values(7)=deltar_trials
+    values(8)=merge(1,0,deltar_damping)
+    values(9)=merge(1,0,deltar_guard)
+    values(10)=deltar_profile
+  end subroutine deltar_grid_marker
+
+  subroutine check_deltar_grid_marker(saved,saved_values)
+! Generation (imode=2) must use the DeltaR transfer the grids were
+! integrated with. Marker-free grids remain valid without a transfer.
+    implicit none
+    logical, intent(in) :: saved
+    integer, intent(in) :: saved_values(deltar_marker_len)
+    integer :: values(deltar_marker_len)
+    logical :: active
+    call deltar_grid_marker(active,values)
+    if (active.and..not.saved) then
+       write(*,*) 'ERROR: deltar_mode=2 with a nonzero deltar_strength or deltar_cap,'
+       write(*,*) 'but mint_grids has no DeltaR (IDE 16) marker: the grids were'
+       write(*,*) 'integrated without this transfer or by an older version.'
+       error stop 'DeltaR transfer missing from mint_grids, rerun integration'
+    endif
+    if (saved.and..not.active) then
+       write(*,*) 'ERROR: mint_grids were integrated with a DeltaR transfer, but the'
+       write(*,*) 'current settings have none (deltar_mode 0 or 1, or zero'
+       write(*,*) 'deltar_strength and deltar_cap).'
+       call print_deltar_marker('mint_grids',saved_values)
+       error stop 'DeltaR transfer differs from mint_grids, rerun integration'
+    endif
+    if (saved.and.any(values/=saved_values)) then
+       write(*,*) 'ERROR: DeltaR settings differ from those used for mint_grids.'
+       call print_deltar_marker('mint_grids',saved_values)
+       call print_deltar_marker('current   ',values)
+       error stop 'DeltaR settings differ from mint_grids, rerun integration'
+    endif
+  end subroutine check_deltar_grid_marker
+
+  subroutine print_deltar_marker(label,values)
+    use iso_fortran_env, only: int32
+    implicit none
+    character(len=*), intent(in) :: label
+    integer, intent(in) :: values(deltar_marker_len)
+    double precision :: x
+    write(*,'(1x,a,a)',advance='no') label,':'
+    write(*,'(a,es24.16)',advance='no') ' strength=',transfer(int(values(1:2),int32),x)
+    write(*,'(a,es24.16)',advance='no') ' cap=',transfer(int(values(3:4),int32),x)
+    write(*,'(a,es24.16)') ' qfactor=',transfer(int(values(5:6),int32),x)
+    write(*,'(1x,a,i0,a,l1,a,l1,a,i0)') '  trials=',values(7),' damping=',values(8)==1, &
+         ' guard=',values(9)==1,' profile=',values(10)
+  end subroutine print_deltar_marker
 
   subroutine double_grid(kdim,kchan)
     implicit none

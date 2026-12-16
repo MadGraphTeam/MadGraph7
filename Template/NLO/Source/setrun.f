@@ -37,8 +37,17 @@ c
 c jet-rate distance. To be set to 1 for FxFx
       double precision D
       common/to_dj/D
+c A run_card.inc written before the DeltaR options were added can omit
+c any of them. In particular a missing guard must not opt out of it.
+      deltar_mode=0
+      deltar_strength=1d0
+      deltar_cap=0d0
+      deltar_qfactor=1d0
+      deltar_trials=1
+      deltar_damping=.true.
+      deltar_guard=.true.
+      deltar_profile=0
 c Include all the parameters set in the run_card.dat
-
       include 'run_card.inc'
 c Set UPC parameter
       if(abs(lpp(1)).eq.2.and.abs(lpp(2)).eq.2) then

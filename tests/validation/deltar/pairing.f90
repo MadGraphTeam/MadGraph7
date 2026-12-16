@@ -9,6 +9,27 @@ program test_deltar_pairing
   real(dp) :: u(11), profile(4)
   integer :: count1, count2
 
+  ! The shower can have a non-radiative, mandatory evolution step.
+  ! Preserve both the competition above the bound and the trial count.
+  pt=[4,7,9]
+  choice=1
+  call guard_trial(pt,0._dp,choice)
+  call check(all(pt==[4,7,9]).and.choice==1)
+  call guard_trial(pt,7._dp,choice)
+  call check(all(pt==[0,0,9]).and.choice==0)
+  s=5
+  h=[-3,1,0,2]
+  q=3
+  call redistribute(s,h,q,pt,1._dp,choice,0._dp,ceiling,overlap,moved)
+  call check(s==4.and.h(1)==-2.and.moved==1.and.ceiling==0)
+
+  do i=0,1000
+     before=damping_factor(real(i,dp),500._dp,0)
+     after=damping_factor(real(i,dp),500._dp,1)
+     call check(before==min(1._dp,real(i,dp)/500))
+     call check(after>=before.and.after<=min(1._dp,2*before))
+  enddo
+
   ! Same-sign, empty, complete cancellation, and no earlier emission.
   q=[3,5,7,9]
   pt=[10,10,0]

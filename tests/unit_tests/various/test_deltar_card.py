@@ -33,7 +33,9 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_cap': ('double precision', 0.0),
             'deltar_qfactor': ('double precision', 1.0),
             'deltar_trials': ('integer', 1),
-            'deltar_damping': ('logical', True)}
+            'deltar_damping': ('logical', True),
+            'deltar_profile': ('integer', 0),
+            'deltar_guard': ('logical', True)}
 
 
 def enabled_card(mode=2):
@@ -76,6 +78,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card['deltar_cap'] = 0.25
         card['deltar_trials'] = 3
         card['deltar_damping'] = False
+        card['deltar_guard'] = False
         include = io.StringIO()
         card.write_include_file(None, output_file=include)
         lines = dict(l.split('=', 1) for l in include.getvalue().split('\n')
@@ -84,6 +87,8 @@ class TestDeltarRunCard(unittest.TestCase):
         self.assertEqual(lines['deltar_mode'], '2')
         self.assertEqual(lines['deltar_trials'], '3')
         self.assertEqual(lines['deltar_damping'].lower(), '.false.')
+        self.assertEqual(lines['deltar_guard'].lower(), '.false.')
+        self.assertEqual(lines['deltar_profile'], '0')
         self.assertEqual(float(lines['deltar_strength'].lower()
                                .replace('d', 'e')), 0.5)
         self.assertEqual(float(lines['deltar_cap'].lower()
@@ -121,7 +126,7 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertTrue(any('= %s' % name in l for l in lines), name)
         start = [i for i, l in enumerate(open(RUN_CARD))
                  if '= deltar_mode' in l][0]
-        block = list(open(RUN_CARD))[start:start + 12]
+        block = list(open(RUN_CARD))[start:start + 18]
         for line in block:
             self.assertNotIn('mcatnlo_delta', line)
             self.assertNotIn('MCatNLO_DELTA', line)
@@ -131,7 +136,8 @@ class TestDeltarRunCard(unittest.TestCase):
         card['deltar_strength'] = 0.5
         card['deltar_cap'] = 0.5
         card['deltar_trials'] = 4
-        card['deltar_damping'] = False
+        card['deltar_guard'] = False
+        card['deltar_profile'] = 1
         output = io.StringIO()
         card.write(output)
         text = output.getvalue()
@@ -154,6 +160,11 @@ class TestDeltarRunCard(unittest.TestCase):
 
     def test_ranges(self):
         card = enabled_card()
+        card['deltar_damping'] = False
+        card['deltar_profile'] = 1
+        with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_damping'):
+            card.check_validity()
+        card = enabled_card()
         card.check_validity()
         for name, bad in (('deltar_strength', -0.1),
                           ('deltar_strength', 1.1),
@@ -161,6 +172,7 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_qfactor', 0.0), ('deltar_qfactor', -0.1),
                           ('deltar_qfactor', float('inf')), ('deltar_qfactor', float('nan')),
                           ('deltar_trials', 0), ('deltar_trials', -2),
+                          ('deltar_profile', 2), ('deltar_profile', -1),
                           ('deltar_mode', 3), ('deltar_mode', -1)):
             for mode in (0, 1, 2):
                 with self.subTest(name=name, bad=bad, mode=mode):

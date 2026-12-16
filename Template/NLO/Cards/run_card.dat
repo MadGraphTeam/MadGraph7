@@ -120,7 +120,11 @@ $ion_pdf
                     ! lower cut (default 1, vary by a factor of two)
  %(deltar_trials)s = deltar_trials ! live Pythia8 trials per paired S row (>0)
  %(deltar_damping)s = deltar_damping ! suppress both changes in the unresolved
-                    ! limit by min(1, real resolution / S shower start)
+                    ! limit. Use False only for diagnostic comparisons.
+ %(deltar_profile)s = deltar_profile ! with damping, 0 uses x=min(1,kT/Q)
+                    ! and 1 uses 2*x/(1+x), with Q the S shower start
+ %(deltar_guard)s = deltar_guard ! exclude potentially forced emissions and
+                    ! keep their S starts. False reproduces the old diagnostic.
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

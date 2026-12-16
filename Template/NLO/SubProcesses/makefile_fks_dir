@@ -192,7 +192,8 @@ gensym: $(SYM)
 	strip gensym
 
 ifneq ($(strip $(DELTAR_PYTHIA8)),)
-deltar_shower.o: deltar_shower.cc $(DELTAR_PYTHIA8)/include/Pythia8Plugins/DeltaRShower.h
+deltar_shower.o: deltar_shower.cc $(DELTAR_PYTHIA8)/include/Pythia8Plugins/DeltaRShower.h \
+                 $(DELTAR_PYTHIA8)/include/Pythia8/SimpleSpaceShower.h
 	$(CXX) $(CXXFLAGS) -std=c++17 -I$(DELTAR_PYTHIA8)/include -c $< -o $@
 endif
 

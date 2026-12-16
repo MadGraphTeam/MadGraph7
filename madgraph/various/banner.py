@@ -6460,8 +6460,12 @@ class RunCardNLO(RunCard):
                        comment='MC@NLO-Delta-r: positive number of independent '
                                'live Pythia8 trials per paired S row')
         self.add_param('deltar_damping', True,
-                       comment='Suppress both Delta-r changes by min(1, kT / Q) '
-                               'using the real resolution and the S starting scale')
+                       comment='Suppress both Delta-r changes in unresolved limits')
+        self.add_param('deltar_profile', 0, allowed=[0, 1],
+                       comment='Damping for x=min(1,kT/Q). 0 uses x, 1 uses 2x/(1+x)')
+        self.add_param('deltar_guard', True,
+                       comment='Require a mark above the forced-branching scale '
+                               'and avoid start changes for affected incoming states')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6819,8 +6823,15 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_qfactor' must be finite and positive")
         if self['deltar_trials'] < 1:
             raise InvalidRunCard("'deltar_trials' must be a positive integer")
+        if self['deltar_profile'] not in (0, 1):
+            raise InvalidRunCard("'deltar_profile' must be 0 or 1")
         if self['deltar_mode'] == 0:
             return
+        if not self['deltar_damping'] and self['deltar_profile'] != 0:
+            raise InvalidRunCard("Set deltar_damping to True to select a damping profile")
+        if not self['deltar_guard']:
+            logger.warning('Delta-r forced-branching protection disabled. '
+                           'Use only to reproduce earlier diagnostic samples.')
 
         def refuse(reason):
             raise InvalidRunCard('MC@NLO-Delta-r (deltar_mode = %s) %s. '
