@@ -9990,6 +9990,11 @@ class RunCardMG7(RunCard):
                 frame = [1] if ninitial == 1 else [1, 2]
             self['beam']['me_frame'] = frame
 
+        # the denominators need up to half the loop matrix elements for the same
+        # error (M3 of dev/plans/loop_induced_mg7_umami.md)
+        if proc_characteristic and proc_characteristic['loop_induced']:
+            self['phasespace']['sde_strategy'] = 'denominators'
+
         # the histograms are a list of observables of *this* final state, so
         # they can only be written once the process is known
         self.set_default_histograms(proc_characteristic, proc_def)

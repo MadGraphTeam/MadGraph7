@@ -42,6 +42,31 @@ def check_loop_induced_output(amplitudes, cmd_options):
                          "([LIxtree=...]): use 'output madevent'.")
 
 
+def has_t_channel_contact(diagram):
+    """Whether the t-channel of the diagram goes through a vertex with more than
+    three lines, for which madspace has no phase-space mapping."""
+    vertices = [[leg.get('number') for leg in vertex.get('legs')]
+                for vertex in diagram.get('vertices')]
+    # the external legs behind each line; the last leg of a vertex is the line it
+    # creates, named after one of the others, except in the closing vertex
+    behind = {}
+    contents = []
+    for numbers in vertices[:-1]:
+        lines = [behind.get(number, {number}) for number in numbers[:-1]]
+        contents.append(lines)
+        behind[numbers[-1]] = set().union(*lines)
+    contents.append([behind.get(number, {number}) for number in vertices[-1]])
+    external = set().union(*contents[-1])
+    for lines in contents:
+        # the line towards the closing vertex has all the other legs behind it
+        lines = lines + [external - set().union(*lines)]
+        lines = [line for line in lines if line]
+        beams = [line for line in lines if line & {1, 2}]
+        if len(lines) > 3 and len(beams) == 2 and any(len(line) > 1 for line in beams):
+            return True
+    return False
+
+
 def configuration_tag(tag_class):
     """The tag made the same for all loop diagrams of one configuration: it
     ignores the QCD order of the vertices, which a loop shrunk to a point does
@@ -131,6 +156,10 @@ class LoopInducedMetadataMG7(export_mg7.SubprocessMetadataMG7):
             if self.sym_indices[index] != 0 and all(
                     len(vertex.get('legs')) > 2 for vertex in diagram.get('vertices')):
                 configurations[signatures[index]].append(index)
+        # (the other channels cover the phase space of those left out)
+        configurations = {
+            signature: members for signature, members in configurations.items()
+            if not has_t_channel_contact(self.diagrams[members[0]])}
         if not configurations:
             raise MadGraph5Error('no loop diagram of %s gives a channel' % self.name)
 

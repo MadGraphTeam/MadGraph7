@@ -411,6 +411,8 @@ class TestLoopInducedOutput(unittest.TestCase):
                      'bin/generate_events',
                      'SubProcesses/P0_gg_hh/diagrams.json.gz']:
             self.assertTrue(os.path.exists(pjoin(out_dir, path)), path)
+        run_card = banner_mod.RunCardMG7(pjoin(out_dir, 'Cards/run_card.toml'))
+        self.assertEqual(run_card['phasespace.sde_strategy'], 'denominators')
         self.assertFalse(os.path.exists(pjoin(out_dir, 'src')))
         self.assert_madloop_worker(out_dir, subprocess)
 
@@ -463,6 +465,28 @@ class TestLoopInducedOutput(unittest.TestCase):
             ([], [(0, perms[0])]),
             ([25, 25], list(zip([6, 9, 12], perms))),
             ([25], list(zip([7, 10, 13], perms)))])
+
+    def test_t_channel_contact(self):
+        """Only contact vertices inside the t-channel have no mapping."""
+        def diagram(*vertices):
+            return {'vertices': [
+                {'legs': [{'number': number} for number in numbers]}
+                for numbers in vertices]}
+        for expected, vertices in [
+                # t-channel, three-point vertices only
+                (False, [[1, 4, 1], [2, 5, 2], [1, 2, 3]]),
+                # contact vertex at one end of the t-channel, either beam
+                (True, [[1, 4, 1], [1, 2, 3, 5]]),
+                (True, [[2, 4, 2], [1, 2, 3, 5]]),
+                # the same one, not closing the diagram
+                (True, [[1, 4, 1], [1, 3, 5, 1], [1, 2, 6]]),
+                # both beams at the contact vertex, and one in a decay
+                (False, [[4, 5, 4], [1, 2, 3, 4]]),
+                (False, [[1, 2, 1], [1, 3, 4, 5]]),
+                (False, [[3, 4, 5, 3], [1, 2, 3]])]:
+            self.assertEqual(
+                export_mg7_loop.has_t_channel_contact(diagram(*vertices)),
+                expected, vertices)
 
     def test_output_mg7_channels_ignore_madevent_limits(self):
         """An earlier 'output madevent' limits the loops taken as channels

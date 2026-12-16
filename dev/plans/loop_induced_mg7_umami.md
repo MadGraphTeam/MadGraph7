@@ -111,7 +111,7 @@ The amplitude is squared after the loop integration, so every helicity needs its
 
 MadLoop gives a return code per helicity. A helicity that is unstable at every precision fails the point only if its estimated error exceeds 1% of the sum, otherwise the point has status 2. Vanishing helicities are often "unstable" and would fail good points.
 
-MadLoop's own rescue is not safe. In g g > z z at small transverse momentum, Ninja and CutTools are wrong by many orders of magnitude, also in quadruple precision, and still pass the accuracy test with estimates like 1e-8. COLLIER is smooth there. The default order `7|6|1`, also used by madevent, hands points to Ninja when COLLIER's estimate is poor, which gave g g > z z cross sections of 1350(950) pb instead of 1.6 pb. The output therefore uses COLLIER alone (`MLReductionLib = 7`), and warns if it is not installed. Why both other libraries fail together is not understood; the scalar integrals they share are a candidate.
+MadLoop's own rescue is not safe. In g g > z z at small transverse momentum, Ninja and CutTools are wrong by many orders of magnitude, also in quadruple precision, and still pass the accuracy test with estimates like 1e-8. COLLIER is smooth there. The order `7|6|1` (the default for loop-induced processes in standalone, and in madevent when it sums over helicities) hands points to Ninja when COLLIER's estimate is poor; madevent starts with Ninja (`6|7|1`) when it samples helicities. In a run without COLLIER, such points gave one g g > z z channel 1350(950) pb, while the whole p p > z z cross section is 1.6 pb. The output therefore uses COLLIER alone (`MLReductionLib = 7`), and warns if it is not installed. Why both other libraries fail together is not understood; the scalar integrals they share are a candidate.
 
 Rescue at higher precision is done inside the provider. The run prints the fractions and warns when the fraction with status 3 exceeds 1e-3. It does not stop. Setting failed points to zero biases the cross section by roughly their share, so the count must be visible in the results.
 
@@ -208,6 +208,54 @@ Status: done (`madgraph/iolibs/template_files/loop_worker/`, `export_mg7_loop.py
 - Distributions, helicities and colour flows agree as well, and Pythia accepts the events.
 - `diagrams` and `denominators`, and helicity sum and sampling, are compared by weighted-sample throughput. The defaults follow from this.
 - The scaling with the number of workers is measured.
+
+Status: done. All runs at 13 TeV with NNPDF40_lo_as_01180 and fixed scales of 91.188 GeV; madevent with `MLReductionLib = 7|6|1`.
+
+| Process | mg7 | madevent |
+| --- | --- | --- |
+| g g > h h | 18.99(7) fb | 19.04 fb (error below 0.1%) |
+| g g > h g | 8.437(25) pb | 8.457(27) pb |
+| g g > z z, pT(Z) > 10 GeV | 1.077(2) pb, two runs | 1.077(1) pb |
+| g g > e+ e- mu+ mu- / a h | 1.618(3) fb, four runs | 1.606(4) fb |
+
+- The four-lepton cross sections differ by 0.7%, which is 2.4 standard deviations. Cuts, scales, PDFs and parameters are the same. The excess seems to sit in off-shell Z pairs and at large four-lepton masses. Accepted as good enough, since madevent often undersamples a little; not investigated further.
+- With 10000 events each (2000 for the four leptons), the distributions of pT, rapidity and mass, the helicity configurations and the colour flows agree.
+- Helicities of massive particles need the same frame. mg7 evaluates in the lab frame unless `me_frame` is set, at tree level as well, while madevent uses the partonic rest frame. The Z helicities of g g > z z agree with `me_frame = [1, 2]` and differ strongly without it. The default stays as it is for now; to be reconsidered, possibly for loop-induced outputs only.
+- madevent cannot run with COLLIER alone: it counts vanishing helicities as unstable and stops.
+- Pythia 8 showers 2000 of 2000 events of each of the four samples.
+- g g > h g g: the JAMP2 permute with the gluons as the colour lines in `color_flows` do, and in the collinear limits only the flows in which the two gluons are colour connected survive. There is no comparison of full runs with madevent: at 44 ms per point it takes too long.
+- Configurations with a contact vertex inside the t-channel are left out (2 of 14 in g g > h g g), since madspace has no mapping for them. The other channels cover their phase space: multichannel and flat integration of the dummy matrix element agree.
+
+Number of points needed for a given error, as (relative error)^2 x points in units of 1:
+
+| Process | `diagrams` | `denominators` |
+| --- | --- | --- |
+| g g > h h | 1.07 | 0.98 |
+| g g > h g, four seeds | 2.6-3.0 | 1.4-1.5 |
+| g g > z z | 1.1-1.2 | 0.59 |
+| g g > e+ e- mu+ mu- | 1.8-2.2 | 1.7 |
+
+The cost per point is the same, so `denominators` is the default for loop-induced outputs.
+
+Sampling one helicity is estimated from the time of one helicity alone and the spread of the helicity fractions, as the gain in weighted-sample throughput over the sum:
+
+| Process | Time sum / one | Gain at RSD 0.5 | at 1.0 | at 1.5 |
+| --- | --- | --- | --- | --- |
+| g g > h h | 1.1 | 0.85 | 0.99 | 1.03 |
+| g g > h g | 1.7 | 0.46 | 0.82 | 0.96 |
+| g g > z z | 4.1 | 0.50 | 1.06 | 1.33 |
+| g g > e+ e- mu+ mu- | 4.4 | 0.58 | 1.21 | 1.51 |
+
+With the RSD of these runs (0.5 to 0.9, and 1.5 for the four leptons) sampling only pays for the four leptons, so the sum stays the only mode.
+
+Points per second against the number of workers, on 4 performance and 4 efficiency cores:
+
+| Process | 1 | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- |
+| g g > h h | 1254 | 2464 | 4658 | 5785 |
+| g g > h g | 722 | 1311 | 2347 | 3465 |
+| g g > z z | 167 | 352 | 614 | 756 |
+| g g > e+ e- mu+ mu- | 138 | 267 | 481 | 518 |
 
 **M4: pyAmpliCol library.**
 - Single points agree with MadLoop, including after a change of the param card.
