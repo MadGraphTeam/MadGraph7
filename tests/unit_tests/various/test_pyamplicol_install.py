@@ -382,9 +382,33 @@ class TestInstalledPyamplicol(unittest.TestCase):
 
     def test_system_install_counts_as_installed(self):
         self.system_package()
-        self.assertTrue(self.bootstrap.pyamplicol_is_installed())
+        with mock.patch.object(self.bootstrap, '_pyamplicol_source_hash',
+                               return_value='abc123'):
+            self.assertTrue(self.bootstrap.pyamplicol_is_installed())
         self.assertEqual(self.bootstrap.installed_pyamplicol(),
                          {'version': '7.0.0', 'source_hash': 'abc123'})
+
+    def test_other_system_install_is_replaced_by_a_local_one(self):
+        """A system-wide pyamplicol of other sources does not suppress the
+        installation, and the one installed is then found in the same session."""
+        self.system_package()
+        local = self.bootstrap.PYAMPLICOL_INSTALL_DIR
+        sys.path.insert(0, str(local))  # removed with the patched sys.path
+        self.assertEqual(self.bootstrap.installed_pyamplicol()['source_hash'], 'abc123')
+
+        def install(*args):
+            (local / 'pyamplicol').mkdir(parents=True)
+            (local / 'pyamplicol' / '__init__.py').write_text('')
+            (local / 'pyamplicol' / '_source_hash.py').write_text(
+                'SOURCE_HASH = "def456"\n')
+        with mock.patch.object(self.bootstrap, '_pyamplicol_source_hash',
+                               return_value='def456'), \
+                mock.patch.object(self.bootstrap, '_run_installer',
+                                  side_effect=install) as installer:
+            self.bootstrap.ensure_pyamplicol(interactive=False)
+            installer.assert_called_once()
+            self.assertEqual(
+                self.bootstrap.check_pyamplicol_source_hash()['source_hash'], 'def456')
 
     def test_source_directory_is_not_an_install(self):
         with mock.patch.object(sys, 'path', [str(MG_ROOT)]):

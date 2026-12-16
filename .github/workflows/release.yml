@@ -423,6 +423,13 @@ jobs:
           test "$status" -eq 0
           test -d pyamplicol/install/pyamplicol
 
+          # The [amplicol] output refuses a wheel whose source hash is not that
+          # of the tarball's pyamplicol/ (v0.9.9-rc).
+          PYTHONPATH="$PWD" python3 -c '
+          from madgraph.mg7 import bootstrap
+          bootstrap.ensure_pyamplicol(interactive=False)
+          print(bootstrap.check_pyamplicol_source_hash())'
+
       # sigstore/gh-action-sigstore-python runs `python -m venv`; AlmaLinux has
       # only python3 (GitHub's Ubuntu images have both). A `python` link in
       # this job's temp dir, nothing installed on the machine.

@@ -6,6 +6,7 @@ import hashlib
 import json
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1070,6 +1071,29 @@ def test_release_build_info_is_minimal_and_retained_from_sdist(
 
     backend._stage_release_build_info(archive_overlay, "0.1.0")
     assert archive_marker.read_bytes() == retained
+
+
+def test_source_hash_is_retained_from_sdist(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    overlay = tmp_path / "checkout-overlay"
+    backend._stage_source_hash(overlay)
+    marker = overlay / "src/pyamplicol/_source_hash.py"
+    retained = marker.read_bytes()
+    assert re.fullmatch(rb'SOURCE_HASH = "[0-9a-f]{64}"\n', retained)
+
+    # Maturin rewrote Cargo.toml in the sdist: the checkout's hash is kept.
+    archive = tmp_path / "source-archive"
+    archive.mkdir()
+    (archive / "PKG-INFO").write_text("Name: pyamplicol\n", encoding="utf-8")
+    monkeypatch.setattr(backend, "ROOT", archive)
+    backend._stage_source_hash(overlay)
+    assert marker.read_bytes() == retained
+
+    marker.unlink()
+    with pytest.raises(RuntimeError, match="no retained source hash"):
+        backend._stage_source_hash(overlay)
 
 
 def test_release_build_info_rejects_an_expanded_archive_marker(
