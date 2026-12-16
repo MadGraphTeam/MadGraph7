@@ -958,7 +958,7 @@ class AskRun(cmd.ControlSwitch):
             value = 'ON'
         if value in ['density']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 return [] #if reweight_card.dat has information for density matrices, we keep it
             else:
@@ -968,7 +968,7 @@ class AskRun(cmd.ControlSwitch):
                 return []
         elif value in ['ON']:
             content_rwgt_card = open(pjoin(self.me_dir, "Cards", "reweight_card.dat"), "r")
-            if 'change particle_in_density_matrix' in content_rwgt_card.read():
+            if common_run.is_density_reweight_card(content_rwgt_card.read()):
                 content_rwgt_card.close()
                 import shutil
                 shutil.copyfile(pjoin(self.me_dir, "Cards", "reweight_card_default.dat"), pjoin(self.me_dir, "Cards", "reweight_card.dat"))
@@ -992,7 +992,7 @@ class AskRun(cmd.ControlSwitch):
             return None
         with open(path) as fsock:
             content = fsock.read()
-        if 'change particle_in_density_matrix' in content:
+        if common_run.is_density_reweight_card(content):
             return 'density'
         if getattr(self, 'reweight_env', None) is not None:
             # a backend picked in the question outranks the card's line
