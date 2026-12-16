@@ -402,7 +402,8 @@ changed (``set`` takes them as any other).
 
 ``sde_strategy`` (``"diagrams"``)
     How the multichannel weights are computed. ``diagrams`` uses the squared single
-    diagrams, ``denominators`` the product of the propagator denominators.
+    diagrams, ``denominators`` the product of the propagator denominators. The default is
+    ``denominators`` for :doc:`loop-induced processes <loop_induced>`.
 
 ``t_channel`` (``"propagator"``)
     Parametrization of the t-channel part of the multichannel phase space. ``propagator``

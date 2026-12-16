@@ -244,7 +244,26 @@ namespace
       const std::string executable = _directory + "/loop_worker";
       char* arguments[] = {
         const_cast<char*>( executable.c_str() ), const_cast<char*>( _directory.c_str() ), const_cast<char*>( card.path.c_str() ), nullptr };
-      const int error = posix_spawn( &_pid, executable.c_str(), &actions, &attributes, arguments, environ );
+      // a gridpack has the shared libraries of the worker (madgraph/mg7/loop_gridpack.py)
+      std::vector<char*> environment;
+      for( char** entry = environ; *entry; ++entry ) environment.push_back( *entry );
+      const std::string libraries = _directory + "/../../runtime_lib";
+#ifdef __APPLE__
+      const std::string name = "DYLD_LIBRARY_PATH";
+#else
+      const std::string name = "LD_LIBRARY_PATH";
+#endif
+      std::string setting = name + "=" + libraries;
+      if( access( libraries.c_str(), R_OK ) == 0 )
+      {
+        if( const char* previous = std::getenv( name.c_str() ); previous && *previous ) setting += std::string( ":" ) + previous;
+        environment.erase( std::remove_if( environment.begin(), environment.end(), [&name]( const char* entry )
+                                           { return std::string( entry ).rfind( name + "=", 0 ) == 0; } ),
+                           environment.end() );
+        environment.push_back( setting.data() );
+      }
+      environment.push_back( nullptr );
+      const int error = posix_spawn( &_pid, executable.c_str(), &actions, &attributes, arguments, environment.data() );
       posix_spawn_file_actions_destroy( &actions );
       posix_spawnattr_destroy( &attributes );
       remote.close();

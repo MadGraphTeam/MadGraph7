@@ -42,6 +42,7 @@ from madgraph.mg7.observables import CutItem, HistItem, build_observable, clean_
 from madgraph.mg7.options import lhapdf_paths
 from madgraph.mg7.postprocess import _find_event_file
 from madgraph.mg7.model_widths import _proc_characteristic
+from madgraph.mg7.loop_gridpack import copy_loop_induced
 from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
@@ -2080,8 +2081,11 @@ class MadgraphProcess:
                 raise RuntimeError(
                     "the matrix elements of loop-induced processes run on a CPU only, "
                     f"not on the device '{device}'")
-        if self.run_card["gridpack"]["save_gridpack"]:
-            raise RuntimeError("loop-induced processes cannot be stored in a gridpack yet")
+        if (self.run_card["gridpack"]["save_gridpack"]
+                and self.run_card["gridpack"]["include_source"]):
+            raise RuntimeError(
+                "a gridpack of a loop-induced process has the compiled libraries only: "
+                "it needs include_source = false in [gridpack]")
         # an output has one loop provider
         (provider,) = {meta["backend"] for meta in metas}
         self.loop_provider = LOOP_PROVIDER_NAMES[provider]
@@ -3200,6 +3204,8 @@ class MadgraphProcess:
             # loaded before the matrix elements, as in the run
             "custom_functions": self.gridpack_custom_paths(self.custom_function_paths),
             "me_parameters": me_parameters(self.run_card),
+            # reported by gridpack_setup.report_loop_statistics
+            "loop_libraries": self.loop_libraries,
             "source_hash": ms.SOURCE_HASH,
             # where the MLM shower of the non-jet particles starts (set in init_beam)
             "mlm_shower_start": {
@@ -3339,6 +3345,9 @@ class MadgraphProcess:
                 os.path.join(artifact_dir, "reweight", "flavor_switch_*.json")
             ):
                 shutil.copy(switch, os.path.join(gridpack_path, artifact_dir, "reweight"))
+
+        copy_loop_induced(
+            [meta for meta in subprocess_data if is_loop_induced(meta)], gridpack_path)
 
         cards_path = os.path.join(gridpack_path, "Cards")
         os.mkdir(cards_path)

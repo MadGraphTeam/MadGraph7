@@ -28,6 +28,7 @@ The previous major version, MadGraph5_aMC@NLO, remains available from the
    first_steps
    run_card
    madevent_to_mg7
+   loop_induced
    gridpacks
    cluster
    custom_functions

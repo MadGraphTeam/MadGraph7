@@ -4,6 +4,7 @@ LHE completer and systematics of the gridpack. Paths are resolved relative to
 the gridpack directory, so nothing depends on the current directory."""
 
 import collections
+import ctypes
 import json
 import os
 import subprocess
@@ -159,6 +160,18 @@ def load_context_data(contexts, backends, madspace_data: dict, precision: str) -
                 (helicity_choice[0] if helicity_choice else None) or [],
                 index=me_offset + me_index,
             )
+
+
+def report_loop_statistics(madspace_data: dict) -> None:
+    """Warn about the points of loop-induced matrix elements that were unstable."""
+    counts = [0] * 4
+    for path in madspace_data.get("loop_libraries", []):
+        found = (ctypes.c_longlong * len(counts))()
+        ctypes.CDLL(_gridpack_relative(path)).loop_statistics(found)
+        counts = [a + b for a, b in zip(counts, found)]
+    if counts[3]:
+        print("WARNING: %d unstable points of the loop matrix elements (%.2g of all) "
+              "have weight 0" % (counts[3], counts[3] / sum(counts)))
 
 
 def _refuse_repeated_keys(pairs):

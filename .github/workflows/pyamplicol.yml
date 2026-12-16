@@ -90,11 +90,12 @@ jobs:
           # matched, and pipefail then turned the match into "false".
           # The paths: pyamplicol itself, its workflows and actions, umami.h
           # (symlinked into pyamplicol), the MadGraph bootstrap that installs
-          # it, and VERSION (pyamplicol's version is <MadGraph VERSION>.<N>).
+          # it, what `output mg7 --loop_provider=pyamplicol` writes, and VERSION
+          # (pyamplicol's version is <MadGraph VERSION>.<N>).
           if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             changed=true
           elif files=$(git diff --name-only "$base" HEAD) && grep -qE \
-              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol|restore-pyamplicol-pip-cache)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
+              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol|restore-pyamplicol-pip-cache)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|madgraph/iolibs/(export_mg7_loop\.py$|amplicol_generation\.py$|template_files/loop_pyamplicol/)|VERSION$)' \
               <<< "$files"; then
             changed=true
           else
@@ -284,6 +285,12 @@ jobs:
           assert digest == profile.source_digests[0], (digest, profile.source_digests)
           print(f"models/loop_sm is pyAmpliCol's shipped loop_sm (digest {digest})")
           EOF
+      - name: Loop-induced matrix elements of MG7 (output mg7 --loop_provider=pyamplicol)
+        # without the gridpack test, which needs madspace
+        env:
+          PYTHONPATH: ${{ github.workspace }}/pyamplicol/install
+        run: |
+          ./tests/test_manager.py test_pyamplicol_loop_matches_madloop test_pyamplicol_loop_reads_the_param_card test_pyamplicol_loop_rejects_bad_points -pA -t0 -l INFO
       - name: Warn before the library key expires
         run: |
           expiry=$(grep -o 'SU-[0-9]*-pyamplicol-[0-9.]*' pyamplicol/src/pyamplicol/__init__.py \

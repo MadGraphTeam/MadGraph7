@@ -15,7 +15,8 @@
 """The loop-induced matrix elements of `output mg7`, from MadLoop
 (template_files/loop_worker) and pyAmpliCol (template_files/loop_pyamplicol).
 
-The libraries of g g > h h are built and called directly, without madspace.
+The libraries of g g > h h are built and called directly, without madspace,
+except for the gridpack tests.
 
 Run locally with::
 
@@ -25,6 +26,8 @@ Run locally with::
 from __future__ import absolute_import
 
 import ctypes
+import glob
+import json
 import math
 import os
 import re
@@ -37,6 +40,9 @@ import unittest
 
 import madgraph.interface.master_interface as MGCmd
 import madgraph.mg7.bootstrap as bootstrap
+from madgraph.various.banner import RunCardMG7
+from tests.acceptance_tests.test_mg7_reproducibility import (
+    _mg7_datadir_or_skip, _run)
 
 pjoin = os.path.join
 
@@ -58,7 +64,50 @@ def hh_point(energy, cos_theta, mass=125.):
             [half, kt, 0, kz], [half, -kt, 0, -kz]]
 
 
-class MG7LoopWorkerTest(unittest.TestCase):
+class LoopGridpackCheck(object):
+    """For the tests of both providers, with the process in self.out_dir."""
+
+    def check_gridpack(self):
+        """A gridpack moved away from its process directory gives the cross
+        section of g g > h h at 13 TeV with fixed scales."""
+        datadir = _mg7_datadir_or_skip(self)
+        env = dict(os.environ, LHAPDF_DATA_PATH=datadir)
+        toml = pjoin(self.out_dir, 'Cards', 'run_card.toml')
+        card = RunCardMG7(toml)
+        for key, value in {
+                'run.seed': 7, 'run.cpu_thread_pool_size': 2,
+                'beam.pdf': 'NNPDF23_lo_as_0130_qed',
+                'scale.fixed_ren_scale': True, 'scale.fixed_fact_scale': True,
+                'madnis.enable': False, 'systematics.enable': False,
+                'vegas.max_batch_size': 1000,
+                'gridpack.save_gridpack': True, 'gridpack.run_mode': 'regular',
+                'generation.events': 500}.items():
+            card.set(key, value, user=True)
+        card.write(toml)
+        _run([sys.executable, pjoin(self.out_dir, 'bin', 'generate_events'), '-f'],
+             self.out_dir, pjoin(self.tmp_dir, 'run.log'), env, 'run')
+        run_dir, = glob.glob(pjoin(self.out_dir, 'Events', '*'))
+        gridpack = pjoin(self.tmp_dir, 'moved')
+        shutil.move(pjoin(run_dir, 'gridpack'), gridpack)
+        # nothing of the process directory is needed
+        hidden = self.out_dir + '_hidden'
+        os.rename(self.out_dir, hidden)
+        self.addCleanup(os.rename, hidden, self.out_dir)
+        _run([sys.executable, pjoin(gridpack, 'bin', 'generate_events'),
+              '--seed', '5', '--events', '500'],
+             self.tmp_dir, pjoin(self.tmp_dir, 'gridpack.log'), env, 'gridpack')
+        results = []
+        for info in (pjoin(hidden, 'Events', os.path.basename(run_dir), 'info.json'),
+                     glob.glob(pjoin(gridpack, 'Events', '*', 'info.json'))[0]):
+            with open(info) as stream:
+                results.append(json.load(stream)['process'])
+        first, second = results
+        self.assertGreaterEqual(second['count_unweighted'], 500)
+        self.assertLess(abs(first['mean'] - second['mean']),
+                        5 * math.hypot(first['error'], second['error']))
+
+
+class MG7LoopWorkerTest(LoopGridpackCheck, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -66,7 +115,7 @@ class MG7LoopWorkerTest(unittest.TestCase):
             raise unittest.SkipTest('needs gfortran')
         cls.tmp_dir = tempfile.mkdtemp(prefix='acc_mg7_loop_')
         cls.addClassCleanup(shutil.rmtree, cls.tmp_dir, ignore_errors=True)
-        out_dir = pjoin(cls.tmp_dir, 'PROC')
+        out_dir = cls.out_dir = pjoin(cls.tmp_dir, 'PROC')
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         for line in ('set automatic_html_opening False --no_save',
@@ -128,6 +177,9 @@ class MG7LoopWorkerTest(unittest.TestCase):
             os.kill(pid, signal.SIGKILL)
         self.assertEqual(self.evaluate(first, points), expected)
 
+    def test_madloop_worker_gridpack(self):
+        self.check_gridpack()
+
     def test_madloop_worker_rejects_bad_points(self):
         bad = [[float('nan')] * 4] * NEXTERNAL
         rows = self.evaluate(self.new_instance(), [bad, hh_point(500., 0.3)])
@@ -135,7 +187,7 @@ class MG7LoopWorkerTest(unittest.TestCase):
         self.assertLess(rows[1][0], 2)
 
 
-class MG7LoopPyAmplicolTest(unittest.TestCase):
+class MG7LoopPyAmplicolTest(LoopGridpackCheck, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
@@ -150,7 +202,7 @@ class MG7LoopPyAmplicolTest(unittest.TestCase):
             raise unittest.SkipTest(str(error))
         cls.tmp_dir = tempfile.mkdtemp(prefix='acc_mg7_loop_')
         cls.addClassCleanup(shutil.rmtree, cls.tmp_dir, ignore_errors=True)
-        out_dir = pjoin(cls.tmp_dir, 'PROC')
+        out_dir = cls.out_dir = pjoin(cls.tmp_dir, 'PROC')
         interface = MGCmd.MasterCmd()
         interface.no_notification()
         for line in ('set automatic_html_opening False --no_save',
@@ -203,6 +255,9 @@ class MG7LoopPyAmplicolTest(unittest.TestCase):
         point = hh_point(500., 0.3)
         ratio = self.evaluate([point], card=card)[0] / self.evaluate([point])[0]
         self.assertGreater(abs(ratio - 1), 0.05)
+
+    def test_pyamplicol_loop_gridpack(self):
+        self.check_gridpack()
 
     def test_pyamplicol_loop_rejects_bad_points(self):
         good = hh_point(500., 0.3)

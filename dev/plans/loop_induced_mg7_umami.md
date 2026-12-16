@@ -200,7 +200,7 @@ Status: done (`madgraph/iolibs/template_files/loop_worker/`, `export_mg7_loop.py
 - The footprint is 4 to 5 MB per worker.
 - A point costs 0.8 ms for g g > h h, 1.4 ms for g g > h g and 5.3 ms for g g > z z.
 - Cross sections of the two channel-weight strategies agree: g g > h h, g g > h g (also with flat phase space), p p > h j. No comparison with madevent yet (M3).
-- Refused for now: gridpacks, GPU devices, and a matrix element that merges several flavours in MadLoop.
+- Refused for now: gridpacks (added in M5), GPU devices, and a matrix element that merges several flavours in MadLoop.
 - A virtual with several flavours per matrix element would need the flavour index in the input row.
 
 **M3: full runs with MadLoop.**
@@ -308,6 +308,15 @@ Speed in points per second (MadLoop: one worker, with COLLIER):
 Each library is 70 MB, because the runtime is linked into it.
 
 **M5: production features.** Gridpacks, multi-particle processes such as `p p > h j [noborn=QCD]` with quark channels, documentation and CI tests.
+
+Status: done (`madgraph/mg7/loop_gridpack.py`, `docs/source/loop_induced.rst`), the CI steps and everything on Linux (`ldd`, `LD_LIBRARY_PATH`) not run yet.
+
+- A gridpack has the provider directories at the same relative paths, with the files read at run time only. For MadLoop it also has the shared libraries of the worker (reduction libraries, gfortran) in `MadLoop/runtime_lib`, which the UMAMI library puts on the library path of the worker. `include_source` is refused.
+- Gridpacks moved away from their process directory: g g > h g (MadLoop) gives 8.427(15) pb, M3 8.437(25) pb; g g > h h (pyAmpliCol) 19.00(3) fb, M3 18.99(7) fb. Sizes 42 MB and 102 MB, mostly madspace and the pyAmpliCol runtime.
+- p p > h j with four flavors: 11.59(3) pb, madevent 11.55(2) pb, cluster mode (`local_parallel`, 2 jobs) 11.55(3) pb. Distributions, helicities and colour flows of 20000 events agree.
+- pyAmpliCol refuses p p > h j because of g g > h g. Of the quark channels alone, only u u~ > h g was run (M4).
+- The default gridpack optimisation takes about 1.5M points for g g > h g (9 minutes with 4 threads). `vegas.max_batch_size = 1000` needs 60k points. The cluster default `fix_max_weight = true` generates 100k events per channel. Both defaults are kept.
+- CI: `test_madloop_worker_*` in `acceptancetest_mg7.yml`, the pyAmpliCol tests except the gridpack one in `pyamplicol.yml`, which has no madspace.
 
 M4 depends only on M1, so it can run in parallel with M2 and M3.
 
