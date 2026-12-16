@@ -123,13 +123,19 @@ jobs:
               --extra-index-url https://download.pytorch.org/whl/cpu
               torch
             # the GPU runs of these tests are in gpu_runner_ci.yml (job madspace_tests)
-            CIBW_TEST_ENVIRONMENT: MADSPACE_TEST_DEVICE=cpu
+            # OMP_NUM_THREADS=1: one torch thread per xdist worker, which are
+            # already one per core.
+            CIBW_TEST_ENVIRONMENT: MADSPACE_TEST_DEVICE=cpu OMP_NUM_THREADS=1
             # runs the unit tests once per SIMD mode supported by the runner,
-            # spread over the runner's cores (-n auto): the suite is safe to run
-            # in parallel (same results), and once per Python and SIMD mode it
-            # was ~1 h of each release build.
+            # spread over the runner's cores (-n auto): once per Python and SIMD
+            # mode they were ~1 h of each release build. --dist loadfile keeps
+            # each test file in one worker, in order: several modules draw from
+            # one module-level seeded generator, so the default scheduling gave
+            # tests different random points than a serial run (test_processes'
+            # ttgg-36 then hit a point where the top's mass came out as 0).
             CIBW_TEST_COMMAND: >
-              python {project}/madspace/tests/run_simd_modes.py {project}/madspace/tests -n auto
+              python {project}/madspace/tests/run_simd_modes.py {project}/madspace/tests
+              -n auto --dist loadfile
 
       - uses: actions/upload-artifact@v4
         with:
@@ -213,13 +219,19 @@ jobs:
               --extra-index-url https://download.pytorch.org/whl/cpu
               torch
             # the GPU runs of these tests are in gpu_runner_ci.yml (job madspace_tests)
-            CIBW_TEST_ENVIRONMENT: MADSPACE_TEST_DEVICE=cpu
+            # OMP_NUM_THREADS=1: one torch thread per xdist worker, which are
+            # already one per core.
+            CIBW_TEST_ENVIRONMENT: MADSPACE_TEST_DEVICE=cpu OMP_NUM_THREADS=1
             # runs the unit tests once per SIMD mode supported by the runner,
-            # spread over the runner's cores (-n auto): the suite is safe to run
-            # in parallel (same results), and once per Python and SIMD mode it
-            # was ~1 h of each release build.
+            # spread over the runner's cores (-n auto): once per Python and SIMD
+            # mode they were ~1 h of each release build. --dist loadfile keeps
+            # each test file in one worker, in order: several modules draw from
+            # one module-level seeded generator, so the default scheduling gave
+            # tests different random points than a serial run (test_processes'
+            # ttgg-36 then hit a point where the top's mass came out as 0).
             CIBW_TEST_COMMAND: >
-              python {project}/madspace/tests/run_simd_modes.py {project}/madspace/tests -n auto
+              python {project}/madspace/tests/run_simd_modes.py {project}/madspace/tests
+              -n auto --dist loadfile
 
       - uses: actions/upload-artifact@v4
         with:
