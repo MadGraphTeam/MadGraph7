@@ -21,6 +21,7 @@ module FKSParams
   integer :: VirtTrickSurrogate=2
   logical :: MCVirtualInS=.false.
   logical :: MCSumVirtualHelicities=.false.
+  double precision :: MCVirtualEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
@@ -36,6 +37,7 @@ module FKSParams
 contains
 
   subroutine FKSParamReader(filename, printParam, force)
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     ! Reads the file 'filename' and sets the parameters found in that file.
     implicit none
     logical, save :: HasReadOnce=.False.,paramPrinted=.false.
@@ -112,6 +114,10 @@ contains
                 write(*,*) 'Pythia8MMaxGamma must be between 0.001 and 5000 GeV.'
                 stop 1
              endif
+          else if (buff .eq. '#MCVirtualEnvelopeFactor') then
+             read(68,*,end=999) MCVirtualEnvelopeFactor
+             if (.not.ieee_is_finite(MCVirtualEnvelopeFactor).or.MCVirtualEnvelopeFactor<1d0) &
+                  error stop 'MCVirtualEnvelopeFactor must be finite and at least one'
           else if (buff .eq. '#MCVirtualInS') then
              read(68,*,end=999) MCVirtualInS
           else if (buff .eq. '#MCSumVirtualHelicities') then
@@ -269,6 +275,7 @@ contains
        write(*,*) ' > FKSFinalRecoil            = ',FKSFinalRecoil
        write(*,*) ' > FKSISRMapping             = ',FKSISRMapping
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
+       write(*,*) ' > MCVirtualEnvelopeFactor   = ',MCVirtualEnvelopeFactor
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
@@ -305,6 +312,7 @@ contains
     FKSFinalRecoil=0
     FKSISRMapping=0
     Pythia8MMaxGamma=10d0
+    MCVirtualEnvelopeFactor=1d0
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.

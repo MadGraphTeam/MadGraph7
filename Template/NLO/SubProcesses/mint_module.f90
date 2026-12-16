@@ -3360,7 +3360,9 @@ contains
     integer, dimension(ndimmax) :: kfold
     call get_channel
     call get_random_x(x,vol,kfold)
-    upper_bound=ymax_virt(ichan)
+    ! A constant within this generation stream. Leave the channel
+    ! mixture, fitted grid, integrated rates and all event weights alone.
+    upper_bound=ymax_virt(ichan)*MCVirtualEnvelopeFactor
   end subroutine get_random_cell_flat
 
   subroutine get_weighted_cell(x,vol)

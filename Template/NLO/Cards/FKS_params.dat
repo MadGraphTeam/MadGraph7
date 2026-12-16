@@ -187,6 +187,14 @@
 .false.
 ! Default :: .false.
 !
+! Extra safety factor for generation of separate virtual events.
+! A constant >= 1 trades efficiency for fewer upper-bound violations.
+! This leaves the grid, event mixture and nominal cross sections fixed.
+! It has no effect if MCVirtualInS removes the residual stream.
+#MCVirtualEnvelopeFactor
+1.0d0
+! Default :: 1.0d0
+!
 ! Keep step 0 and its fitted surrogate unaltered. In steps 1 and 2
 ! sum the loop helicities instead of sampling one, before taking the
 ! absolute value. With MCVirtualInS off this only changes the virtual
