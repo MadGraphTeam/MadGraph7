@@ -5126,7 +5126,7 @@ RESTART = %(mint_mode)s
 
         Event files written before these were recorded get a reconstruction
         from the current cards, with a warning."""
-        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner)
+        contract = mcatnlo_shower.MatchingContract.from_banner(self.banner, evt_file)
         if contract is None:
             contract = mcatnlo_shower.legacy_contract(self.banner, self.me_dir, evt_file)
             logger.warning(

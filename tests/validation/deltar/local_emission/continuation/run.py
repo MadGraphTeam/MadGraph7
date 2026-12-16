@@ -219,6 +219,7 @@ def main():
                     help='Pythia seed (default: derived from the input sha256, so runs on '
                          'different files are independent and reruns reproducible)')
     ap.add_argument('--event-seeds', action='store_true', help='per-event seeds (paired replays)')
+    ap.add_argument('--mass-replay', type=Path, help='selected.csv from mass_replay.py')
     ap.add_argument('--nevents', type=int)
     ap.add_argument('--h-global-recoil', choices=['auto', 'on', 'off'], default='auto',
                     help='auto: off for deltar_mode 3 files, on (production) otherwise')
@@ -260,7 +261,7 @@ def main():
         plain = a.lhe.resolve()
 
     # 2. LHE audit.
-    meta, rows = lhe_audit.audit(plain, limit=a.nevents)
+    meta, rows = lhe_audit.audit(plain, limit=a.nevents, mass_replay=a.mass_replay)
     with open(str(out) + '.lhe_audit.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, lhe_audit.COLUMNS, extrasaction='ignore')
         w.writeheader()

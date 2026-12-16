@@ -41,6 +41,7 @@ short-distance cross section. User documentation is in
 | `qed_matching` | QED splittings are matched (`splitting_types` contains QED) |
 | `pythia8_mmaxgamma` | `#Pythia8MMaxGamma` of `FKS_params.dat` |
 | `fxfx_pythia8_finite_terms` | FxFx Sudakov finite terms (forced for PYTHIA8) |
+| `deltar_mode` | Optional value 3 identifies S0, W and F. The production shower continues W and F with local recoil. It infers the Born multiplicity from the real records if S0 is absent. |
 | `born_coloured_partons` | coloured final-state particles of the Born production system (`TimeShower:nPartonsInBorn`); -1 if mixed |
 | `nlo_resonance_decays` | resonances written in the events whose decay is part of the NLO calculation (coloured daughters, or charged ones with QED matching) |
 | `npnlo_attribute` | the events carry the `npNLO` attribute |

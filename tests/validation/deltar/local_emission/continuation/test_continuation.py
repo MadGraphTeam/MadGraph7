@@ -173,6 +173,32 @@ def test_native_directed_scales_have_no_common_ceiling(tmp_path):
     assert not rows[0]['flags']
 
 
+def test_replay_two_sides_of_mass_adjustment(tmp_path):
+    path = tmp_path / 'moved.lhe'
+    path.write_text(header(1.) + event(real_event(25.1), 1, 25., 2) + '</LesHouchesEvents>\n')
+    _, rows = lhe_audit.audit(path)
+    assert rows[0]['flags'] == 'resol'
+    rec = list(lhe_audit.events(path))[1][1]
+    key = lhe_audit.event_digest(rec)
+    obs = tmp_path / 'selected.csv'
+    line = ('ievt,digest,kind,isorh,i,j,ceiling,selected,regenerated,shifted,momentum_error\n'
+            f'0,{key},1,2,5,1,25.,25.,25.,25.1,0.\n')
+    obs.write_text(line)
+    meta, rows = lhe_audit.audit(path, mass_replay=obs)
+    assert not rows[0]['flags'] and rows[0]['mass_shift'] == pytest.approx(.004)
+    assert lhe_audit.summarise(meta, rows)['classes']['W']['n_post_mass_discrepancies'] == 1
+    for field, flag in [(6, 'replay'), (7, 'replay'), (8, 'replay'), (9, 'resol'), (10, 'replay')]:
+        data = line.splitlines()[1].split(',')
+        data[field] = '9'
+        obs.write_text(line.splitlines()[0] + '\n' + ','.join(data) + '\n')
+        assert flag in lhe_audit.audit(path, mass_replay=obs)[1][0]['flags']
+    for bad in [line.splitlines()[0], line.replace(key, 'x'), line.replace(',25.1,', ',nan,'),
+                line + line.splitlines()[1] + '\n']:
+        obs.write_text(bad)
+        with pytest.raises(ValueError):
+            lhe_audit.audit(path, mass_replay=obs)
+
+
 def write_sample(path, q0, extra=()):
     floor_b = math.sqrt(2.) * MASS[5]
     ev = [event(s0_event(q0), 0, q0, 1),

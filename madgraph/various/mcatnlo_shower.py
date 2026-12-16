@@ -150,6 +150,7 @@ class EventScan(object):
         self.coloured_decays = set()   # resonances with coloured daughters
         self.charged_decays = set()    # resonances with charged daughters
         self.has_npnlo = None          # all events carry npNLO?
+        self.labels = set()            # (DR3 kind or None, S/H tag, coloured)
 
     def born_multiplicity(self):
         """Unique Born coloured multiplicity, or -1 if mixed or unknown."""
@@ -157,9 +158,35 @@ class EventScan(object):
             return list(self.born_coloured)[0]
         return -1
 
+    def continuation_born_multiplicity(self):
+        """(n, problems) for deltar_mode = 3 events.
+
+        S0 events (DR3 kind 0) must be S events with the Born coloured
+        multiplicity n, W and F events (kinds 1 and 2) H events with n + 1
+        (pure QCD). n therefore also follows from the H events when no S0
+        event was scanned, as for small deltar_qcut. n is -1 if the labels
+        are inconsistent or absent."""
+        tags = {1: 'S', 2: 'H'}
+        born, problems = set(), []
+        for kind, isorh, coloured in sorted(self.labels, key=str):
+            if kind == 0 and isorh == 1:
+                born.add(coloured)
+            elif kind in (1, 2) and isorh == 2:
+                born.add(coloured - 1)
+            else:
+                problems.append('DR3 kind %s on an event tagged %s' % (
+                    'missing' if kind is None else kind, tags.get(isorh, '?')))
+        if len(born) > 1:
+            problems.append('coloured multiplicities of S0 and of W/F minus one '
+                            'differ: %s' % sorted(born))
+        if not self.labels:
+            problems.append('no events scanned')
+        return (born.pop() if len(born) == 1 and not problems else -1), problems
+
     def update(self, other):
         self.nevents += other.nevents
         self.nevents_S += other.nevents_S
+        self.labels |= other.labels
         self.born_coloured |= other.born_coloured
         self.real_coloured |= other.real_coloured
         self.coloured_decays |= other.coloured_decays
@@ -238,13 +265,19 @@ def _scan_event(scan, tag, lines):
                               int(data[4]), int(data[5])))
     except (ValueError, IndexError):
         return
-    isorh = 0
+    isorh, kind = 0, None
     for line in lines[1 + nup:]:
         if line.lstrip().startswith('#aMCatNLO'):
+            data = line.split()
             try:
-                isorh = int(line.split()[1])
+                isorh = int(data[1])
             except (ValueError, IndexError):
                 isorh = 0
+            if 'DR3' in data:   # deltar_mode = 3: 'DR3 <kind> <ceiling>'
+                try:
+                    kind = int(data[data.index('DR3') + 1])
+                except (ValueError, IndexError):
+                    kind = -1
             break
     scan.nevents += 1
     has_npnlo = bool(_npnlo_re.search(tag))
@@ -265,6 +298,7 @@ def _scan_event(scan, tag, lines):
                 scan.coloured_decays.add(abs(pdg))
             if sm_charge(daughter[0]) != 0.:
                 scan.charged_decays.add(abs(pdg))
+    scan.labels.add((kind, isorh, coloured))
     if isorh == 1:
         scan.nevents_S += 1
         scan.born_coloured.add(coloured)
@@ -284,6 +318,7 @@ class MatchingContract(dict):
         ('contract_version', int, CONTRACT_VERSION),
         ('parton_shower', str, ''),
         ('mcatnlo_delta', bool, False),
+        ('deltar_mode', int, 0),
         ('ickkw', int, 0),
         ('ptj', float, 0.),
         ('max_n_matched_jets', int, -1),
@@ -300,6 +335,12 @@ class MatchingContract(dict):
         ('fks_params_md5', str, ''),
         ('legacy', bool, False),
     ]
+    # Written only when they differ from their default, so that contracts
+    # that do not need them are unchanged. deltar_mode is 3 when the events
+    # carry the S0/W/F continuation labels of deltar_mode = 3 (the shower
+    # continues them); modes 0, 1 and 2 are showered as MC@NLO-Delta and
+    # are recorded as 0.
+    optional = ('deltar_mode',)
 
     def __init__(self, **values):
         dict.__init__(self)
@@ -334,8 +375,10 @@ class MatchingContract(dict):
     def to_text(self):
         lines = ['# Choices made in the MC@NLO short-distance generation.',
                  '# The parton shower must reproduce them; see README.shower.']
-        for name, kind, _ in self.fields:
+        for name, kind, default in self.fields:
             value = self[name]
+            if name in self.optional and value == default:
+                continue
             if kind is bool:
                 value = 'T' if value else 'F'
             elif kind is list:
@@ -361,12 +404,33 @@ class MatchingContract(dict):
         return contract
 
     @classmethod
-    def from_banner(cls, banner):
-        """Contract stored in a banner, or None for older event files."""
+    def from_banner(cls, banner, event_file=None):
+        """Contract stored in a banner, or None for older event files.
+
+        For deltar_mode = 3 files written before the Born multiplicity was
+        derived from the W and F events, it is derived from event_file if
+        given; otherwise the shower refuses them."""
         text = dict.get(banner, CONTRACT_TAG.lower()) if banner else None
         if not text:
             return None
-        return cls.from_text(text)
+        contract = cls.from_text(text)
+        if not re.search(r'^\s*deltar_mode\s*=', text, re.M | re.I):
+            # Contracts written before deltar_mode was recorded: the run
+            # card of the same header tells whether the events carry the
+            # continuation labels of deltar_mode = 3.
+            match = re.search(r'^\s*(\d+)\s*=\s*deltar_mode\b',
+                              dict.get(banner, 'mgruncard', '') or '', re.M)
+            if match and int(match.group(1)) == 3:
+                contract['deltar_mode'] = 3
+        if contract['deltar_mode'] == 3 and \
+                contract['born_coloured_partons'] < 0 and event_file:
+            born, problems = scan_events(event_file).continuation_born_multiplicity()
+            contract['born_coloured_partons'] = born
+            logger.info('deltar_mode = 3: Born coloured multiplicity %d derived '
+                        'from %s%s' % (born, os.path.basename(event_file),
+                                       ' (%s)' % '; '.join(problems)
+                                       if problems else ''))
+        return contract
 
     # ------------------------------------------------------------------
     def nlo_decays_with_mec_risk(self):
@@ -377,6 +441,8 @@ class MatchingContract(dict):
         text = '%s' % self['parton_shower']
         if self['mcatnlo_delta']:
             text += ', MC@NLO-Delta'
+        if self['deltar_mode'] == 3:
+            text += ', S0/W/F continuation (deltar_mode = 3)'
         if self['ickkw'] == 3:
             text += ', FxFx'
         if self['qed_matching']:
@@ -415,10 +481,20 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
         finite = False
     if ickkw == 3 and shower == 'PYTHIA8':
         finite = True   # forced in the Fortran code for FxFx with Pythia8
+    continuation = int(value('deltar_mode', 0) or 0) == 3
+    born = scan.born_multiplicity() if scan.nevents_S else -1
+    if continuation:
+        born, problems = scan.continuation_born_multiplicity()
+        if problems:
+            logger.warning('deltar_mode = 3: the Born coloured multiplicity '
+                           'cannot be determined from the S0/W/F labels of '
+                           'the events (%s). The shower will refuse them.'
+                           % '; '.join(problems))
 
     contract = MatchingContract(
         parton_shower=shower,
         mcatnlo_delta=bool(value('mcatnlo_delta', False)),
+        deltar_mode=3 if continuation else 0,
         ickkw=ickkw,
         ptj=value('ptj', 0.),
         max_n_matched_jets=(proc_characteristics['max_n_matched_jets']
@@ -430,7 +506,7 @@ def contract_from_generation(me_dir, run_card, proc_characteristics,
         qed_matching=qed,
         pythia8_mmaxgamma=mmax,
         fxfx_pythia8_finite_terms=finite,
-        born_coloured_partons=scan.born_multiplicity() if scan.nevents_S else -1,
+        born_coloured_partons=born,
         nlo_resonance_decays=sorted(decays),
         npnlo_attribute=bool(scan.has_npnlo),
         scanned_events=scan.nevents,
@@ -807,6 +883,49 @@ def _same_value(a, b):
         return False
 
 
+def deltar_continuation(contract, n_born):
+    """True if the events carry the S0/W/F labels of deltar_mode = 3.
+
+    One Pythia8 instance then reproduces the continuation: S0 events with
+    the recoil of S events, W and F events with local recoil. Pythia8 tells
+    them apart through the coloured multiplicity (n_born for S0, n_born + 1
+    for W and F), so the events are refused if n_born is unknown or outside
+    the scope of deltar_mode = 3, instead of being showered inconsistently."""
+    mode = contract['deltar_mode']
+    if mode in (0, 1, 2):
+        return False
+    if mode != 3:
+        raise ShowerInterfaceError(
+            'The events were generated with deltar_mode = %s, which this '
+            'version does not know how to shower.' % mode)
+    problems = []
+    if contract['parton_shower'] != 'PYTHIA8':
+        problems.append('they were generated for parton_shower = %s, not '
+                        'PYTHIA8' % (contract['parton_shower'] or '?'))
+    if not contract['mcatnlo_delta']:
+        problems.append('mcatnlo_delta is off')
+    if contract['ickkw'] != 0 or contract['npnlo_attribute']:
+        problems.append('they are merged (ickkw = %d%s)' % (
+            contract['ickkw'], ', npNLO attributes' if contract['npnlo_attribute']
+            else ''))
+    if contract['qed_matching']:
+        problems.append('they include QED matching')
+    if n_born < 0:
+        problems.append('their Born coloured multiplicity is not known '
+                        '(born_coloured_partons = %d in the <%s> block), so '
+                        'S0 cannot be told from W and F events. Files written '
+                        'before it was derived from the W and F events need '
+                        'it set there by hand: the number of coloured '
+                        'production partons of the H events minus one'
+                        % (contract['born_coloured_partons'], CONTRACT_TAG))
+    if problems:
+        raise ShowerInterfaceError(
+            'The events were generated with deltar_mode = 3 (S0/W/F '
+            'continuation), but %s. They cannot be showered consistently.'
+            % '; '.join(problems))
+    return True
+
+
 def pythia8_settings(contract, card, run, installation):
     """Settings for showering MC@NLO events with Pythia8.
 
@@ -866,16 +985,35 @@ def pythia8_settings(contract, card, run, installation):
         s.lock('matching', '%s:pTmaxMatch' % shower, 1,
                'start the shower at SCALUP', reason=why)
         s.lock('matching', '%s:pTmaxFudge' % shower, 1.0, reason=why)
-    s.lock('matching', 'TimeShower:globalRecoil', True, reason=why)
+    n_born = contract['born_coloured_partons']
+    if contract['ickkw'] == 3 or contract['npnlo_attribute']:
+        n_born = -1    # set event by event from the npNLO attribute
+    continuation = deltar_continuation(contract, n_born)
+    why_continuation = ('deltar_mode = 3: S0 events keep the recoil of S '
+                        'events, W and F events continue with local recoil')
+    if continuation and n_born == 0:
+        # Pythia8 tells H from S events only for a coloured Born. For a
+        # colour-singlet Born, S0 events have no hard coloured parton, so
+        # global recoil never applies to them: switching it off changes
+        # W and F events only.
+        s.lock('matching', 'TimeShower:globalRecoil', False,
+               'colour-singlet Born: local recoil for W and F events',
+               reason=why_continuation)
+    else:
+        s.lock('matching', 'TimeShower:globalRecoil', True, reason=why)
     s.lock('matching', 'TimeShower:nMaxGlobalRecoil', 1, reason=why)
     s.lock('matching', 'TimeShower:globalRecoilMode', 2,
            'global recoil only for the first FSR emission of S events', reason=why)
     s.lock('matching', 'TimeShower:nMaxGlobalBranch', 1, reason=why)
-    n_born = contract['born_coloured_partons']
-    if contract['ickkw'] == 3 or contract['npnlo_attribute']:
-        n_born = -1    # set event by event from the npNLO attribute
-    s.lock('matching', 'TimeShower:nPartonsInBorn', n_born,
-           'coloured Born partons, to tell S from H events', reason=why)
+    if continuation and n_born > 0:
+        # W and F events have n_born + 1 coloured partons: Pythia8 gives
+        # them local recoil.
+        s.lock('matching', 'TimeShower:nPartonsInBorn', n_born,
+               'coloured Born partons: global recoil for S0 events only',
+               reason=why_continuation)
+    else:
+        s.lock('matching', 'TimeShower:nPartonsInBorn', n_born,
+               'coloured Born partons, to tell S from H events', reason=why)
     s.lock('matching', 'TimeShower:limitPTmaxGlobal', True, reason=why)
     s.lock('matching', 'TimeShower:dampenBeamRecoil', False, reason=why)
     s.lock('matching', 'TimeShower:weightGluonToQuark', 1, reason=why)

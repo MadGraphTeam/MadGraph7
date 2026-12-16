@@ -25,7 +25,9 @@ Checks per event (nothing is ever written to the input):
             events (e.g. an incoming top) and reads the next one
   resol     W/F: the ceiling equals max(q0, q) for MG7's resolution q of
             one candidate splitting (ISR kT of a final parton; FSR
-            min(Ei,Ej) sqrt(2(1-cos)) in the partonic rest frame)
+            min(Ei,Ej) sqrt(2(1-cos)) in the partonic rest frame).
+            --mass-replay checks the original scale and the post-adjustment
+            LHE kinematics separately, using mass_replay.py on the export.
   heavy     incoming c/b legs: regime of Pythia's start scale t of that leg
             (frozen: t^2 < 1.1 m^2, no ISR at all on that leg; floor:
             t = sqrt(2) m within 1e-6, the MG7 shower_floor, forced
@@ -41,6 +43,7 @@ Nothing depends on the numerical value of q0: it is read from the header
 import argparse
 import csv
 import gzip
+from hashlib import blake2b
 import json
 import math
 import re
@@ -288,7 +291,39 @@ def resolution_candidates(e):
     return out
 
 
-def audit(path, q0=None, nborn=None, limit=None):
+def event_digest(e):
+    """Same 12-byte particle digest as signs.read_lhe, independent of the run header."""
+    key = blake2b(digest_size=12)
+    for p in e['parts']:
+        fields = [str(p['id']), str(p['st'])] + [f'{x:.9e}' for x in p['p']]
+        key.update(' '.join(fields).encode())
+    return key.hexdigest()
+
+
+def emission_replay(path, events, limit):
+    """Require the exact order, particles and class of the replayed physics points."""
+    with Path(path).open() as f:
+        rows = []
+        for idx, rec in enumerate(csv.DictReader(f)):
+            if limit is not None and idx == limit:
+                break
+            if idx >= len(events) or int(rec['ievt']) != idx:
+                raise ValueError(f'unexpected replay event {idx}')
+            e = events[idx]
+            if (rec['digest'] != event_digest(e) or int(rec['kind']) != e['dr3']
+                    or float(rec['isorh']) != e['isorh'] or e['dr3'] not in (0, 1, 2)):
+                raise ValueError(f'wrong replay input at event {idx}')
+            data = {k: float(rec[k]) for k in ('i', 'j', 'ceiling', 'selected', 'regenerated',
+                                               'shifted', 'momentum_error')}
+            if not all(math.isfinite(x) for x in data.values()):
+                raise ValueError(f'non-finite replay values at event {idx}')
+            rows.append(data)
+    if len(rows) != len(events):
+        raise ValueError(f'incomplete replay: {len(rows)} / {len(events)}')
+    return rows
+
+
+def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
     gen = events(path)
     head, _ = next(gen)
     run, contract, mc = parse_header(head)
@@ -297,6 +332,7 @@ def audit(path, q0=None, nborn=None, limit=None):
         if limit is not None and n >= limit:
             break
         rows.append(e)
+    replay = emission_replay(mass_replay, rows, limit) if mass_replay is not None else None
     if q0 is None and run.get('deltar_qcut'):
         q0 = fdouble(run['deltar_qcut'])
     q0_src = 'header deltar_qcut' if q0 is not None else None
@@ -441,6 +477,24 @@ def audit(path, q0=None, nborn=None, limit=None):
                 d = abs(max(q0, qq) / q - 1.)
                 if best is None or d < best[0]:
                     best = (d, kind, i, j, qq)
+            # The DR3 scale is defined BEFORE putting the external partons
+            # on their shower masses. The optional exact MINT replay measures
+            # both sides of that operation without changing any event record.
+            if replay is not None:
+                rec = replay[idx]
+                mode = 'isr' if rec['j'] <= 2 else 'fsr'
+                raw = rec['selected']
+                after = rec['shifted']
+                if (min(raw, after) <= 0 or abs(rec['ceiling']/q - 1.) > 1e-11
+                        or abs(max(q0, raw)/q - 1.) > 1e-11
+                        or abs(rec['regenerated'] - raw) > 1e-10*max(raw, 1.)
+                        or not 0. <= rec['momentum_error'] <= 1e-10):
+                    flags.append('replay')
+                r['raw_resol_q'] = raw
+                r['mass_shift'] = after/max(raw, 1e-100) - 1.
+                r['without_replay_rel'] = best[0] if best else None
+                best = min(((abs(qq/max(after, 1e-100) - 1.), kind, i, j, qq)
+                            for kind, i, j, qq in cand if kind == mode), default=None)
             if best:
                 r['resol_rel'] = best[0]
                 r['resol_kind'] = best[1]
@@ -458,6 +512,7 @@ def audit(path, q0=None, nborn=None, limit=None):
         out.append(r)
     meta = dict(path=str(path), n_events=len(rows), q0=q0, q0_source=q0_src,
                 n_born=nborn, n_born_source=nb_src, masses_c_b=mass,
+                mass_replay=str(mass_replay) if replay is not None else None,
                 deltar_mode=run.get('deltar_mode'), mcatnlo_delta=run.get('mcatnlo_delta'),
                 parton_shower=run.get('parton_shower'), ickkw=run.get('ickkw'),
                 born_spreading=run.get('born_spreading'),
@@ -492,6 +547,8 @@ def summarise(meta, rows):
                  scalup_rel_maxabs=max((abs(r.get('scalup_rel', 0.)) for r in rr), default=0.),
                  scales_max_rel_max=max((r.get('scales_max_rel', -1.) for r in rr), default=None),
                  n_with_tight_directed=sum(1 for r in rr if r.get('n_tight', 0) > 0),
+                 mass_shift=quantiles([r['mass_shift'] for r in rr if 'mass_shift' in r]),
+                 n_post_mass_discrepancies=sum((r.get('without_replay_rel') or 0.) > 1e-4 for r in rr),
                  resol_kinds=dict(Counter(r.get('resol_kind', '-') for r in rr)),
                  s0_rules=dict(Counter('%s:%s' % ('heavy' if r.get('s0_floor') else 'light',
                                                   r['s0_rule'])
@@ -509,7 +566,7 @@ COLUMNS = ['ievt', 'cls', 'isorh', 'dr3', 'weight', 'q', 'scalup', 'scalup_rel',
            'scales_max_rel', 'scales_min_rel', 'n_tight', 'proc_scale', 'ncol', 'heavy',
            'heavy_a', 'heavy_b', 's0_floor', 's0_rule',
            'resol_kind', 'resol_q', 'resol_rel', 'isr_ptevol_over_q', 'p_imbalance',
-           'colour', 'flags']
+           'raw_resol_q', 'mass_shift', 'without_replay_rel', 'colour', 'flags']
 
 
 def main():
@@ -519,10 +576,11 @@ def main():
     ap.add_argument('--out', type=Path, required=True, help='output prefix')
     ap.add_argument('--q0', type=float, help='override q0 (default: header or S0 events)')
     ap.add_argument('--n-born', type=int, help='override the Born coloured multiplicity')
+    ap.add_argument('--mass-replay', type=Path, help='selected.csv from mass_replay.py')
     ap.add_argument('--limit', type=int)
     ap.add_argument('--strict', action='store_true', help='exit 1 if any event is flagged')
     a = ap.parse_args()
-    meta, rows = audit(a.lhe, a.q0, a.n_born, a.limit)
+    meta, rows = audit(a.lhe, a.q0, a.n_born, a.limit, a.mass_replay)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     with open(str(a.out) + '.lhe_audit.csv', 'w', newline='') as f:
         w = csv.DictWriter(f, COLUMNS, extrasaction='ignore')

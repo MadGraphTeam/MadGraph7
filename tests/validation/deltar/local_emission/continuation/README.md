@@ -182,3 +182,27 @@ The report tables give, per class:
 - `--h-global-recoil off` uses a second random stream for H events. Paired
   comparisons of H events between the on and off settings need
   `--event-seeds`.
+
+### Resolve a scale mismatch after putting partons on their shower masses
+
+The first-emission ceiling is computed on the partonic phase space before
+`add_write_info`. Giving other partons their shower masses can change the
+energy or transverse momentum of the emitting pair. To check this exactly
+with a finished export containing both MINT audits, run from the workspace
+after sourcing the environment.
+
+```sh
+C=MadGraph7/tests/validation/deltar/local_emission/continuation
+X=local_radiation/runs/jet_anchor
+T=local_radiation/mass/jet_check
+nice -n 18 python3 -I "$C/mass_replay.py" "$X" "$T" --jobs 2
+nice -n 18 python3 -I "$C/lhe_audit.py" "$X"/Events/*/events.lhe.gz --mass-replay "$T/selected.csv"
+```
+
+Use a fresh directory for T. The replay instrument records the scale at
+selection, after regenerating the point, and after the mass adjustment. It
+works in a private copy, compares the event records and both generation
+audits with the originals, then joins the records by particle digest. The
+LHE audit checks both the original ceiling and the shifted kinematics.
+The optional `run.py --mass-replay` takes the same CSV. A failed replay or
+an unexplained discrepancy means the ceiling check is unresolved.

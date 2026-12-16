@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Recover the partonic scale on either side of the LHE mass adjustment.
+
+Run only on a finished mode-3 export. Rebuild and replay in a fresh copy.
+Check each assigned event and both unweighting audits against the originals.
+Join jobs to the merged file by particle digest, not by channel order.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import csv
+import filecmp
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent.parent)]
+import lhe_audit
+from analyse_histories import records
+from signs import read_lhe
+
+EDITS = (
+    ("      use mint_module\n      use process_module\n",
+     """      use mint_module
+      use process_module
+      use deltar_first, only: resolution
+      use weight_lines, only: first_scale,icontr_picked,momenta
+"""),
+    ("      type(fks_phase_space_point) phase_space\n",
+     """      type(fks_phase_space_point) phase_space
+      integer ii,jj,orig_i,orig_j
+      common/fks_indices/ii,jj
+      integer,save :: mr_unit=0
+      double precision qm,qbefore,qafter,pdiff
+"""),
+    ("      call add_write_info(p_born,p,ybst_til_tolab,iconfig,Hevents,\n",
+     """      if (.not.allocated(first_scale)) error stop 'mass audit: expected mode 3'
+      orig_i=ii
+      orig_j=jj
+      qm=0d0
+      qbefore=0d0
+      qafter=0d0
+      pdiff=0d0
+      if (Hevents) then
+         qm=resolution(momenta(:,:,icontr_picked),ii,jj)
+         qbefore=resolution(p,ii,jj)
+         pdiff=maxval(abs(p-momenta(:,1:nexternal,icontr_picked)))/max(1d0,maxval(abs(p)))
+      endif
+      call add_write_info(p_born,p,ybst_til_tolab,iconfig,Hevents,
+"""),
+    ("c Write-out the events\n",
+     """      if (Hevents) qafter=resolution(p,orig_i,orig_j)
+      if (mr_unit.eq.0) open(newunit=mr_unit,file='scale_after.dat',status='replace')
+      write(mr_unit,*) merge(2,1,Hevents),orig_i,orig_j,first_scale(icontr_picked),qm,qbefore,qafter,pdiff
+c Write-out the events
+"""),
+)
+
+
+def instrument(source):
+    text = source.read_text()
+    for before, after in EDITS:
+        if text.count(before) != 1:
+            raise ValueError(f'missing or repeated anchor {before!r}')
+        text = text.replace(before, after)
+    source.write_text(text)
+
+
+def replay(export, dest, jobs, selected=None):
+    original = export/'SubProcesses'
+    info = [line.split() for line in (original/'nevents_unweighted').read_text().splitlines()]
+    channels = {Path(path).parent: int(n) for path, n, *_ in info if int(n)}
+    if selected:
+        channels = {p: channels[p] for p in selected}
+    if not channels or any(p.is_absolute() or '..' in p.parts for p in channels):
+        raise ValueError('missing channels or unexpected layout')
+    if export in dest.parents or dest.exists():
+        raise ValueError('use a fresh output directory outside the original export')
+    private = dest/'copy'/'SubProcesses'
+    shutil.copytree(export, private.parent, symlinks=True)
+    src = private/'write_event.f'
+    if src.resolve().parent != private:
+        raise ValueError('expected a local write_event.f')
+    instrument(src)
+    env = dict(os.environ, OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MG7_MINT_AUDIT='1')
+    env.pop('MG7_MC_DECISIONS', None)
+
+    def build(proc):
+        folder = private/proc
+        if (folder/'write_event.f').resolve() != src or not folder.resolve().is_relative_to(private):
+            raise ValueError('process outside private tree')
+        (folder/'write_event.o').unlink(missing_ok=True)
+        with (folder/'mass_build.log').open('w') as log:
+            subprocess.run(['make', 'madevent_mintMC'], cwd=folder, env=env,
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+
+    def generate(path):
+        folder = private/path
+        if not folder.resolve().is_relative_to(private):
+            raise ValueError('channel outside private tree')
+        for f in ('events.lhe', 'mint_audit.dat', 'first_audit.dat', 'scale_after.dat'):
+            (folder/f).unlink(missing_ok=True)
+        request = (folder/'input_app.txt').read_text()
+        if request.splitlines()[7].split()[0] != '2':
+            raise ValueError('expected a step-2 request')
+        with (folder/'mass_run.log').open('w') as log:
+            subprocess.run(['../madevent_mintMC'], cwd=folder, env=env, input=request,
+                           stdout=log, stderr=subprocess.STDOUT, check=True, text=True)
+        new = list(records(folder/'events.lhe'))
+        old = list(records(original/path/'events.lhe'))
+        if len(new) != channels[path] or new != old:
+            raise ValueError(f'{path} replay changed event records')
+        for f in ('mint_audit.dat', 'first_audit.dat'):
+            if not filecmp.cmp(folder/f, original/path/f, shallow=False):
+                raise ValueError(f'{path} {f} changed')
+        data = np.loadtxt(folder/'scale_after.dat', ndmin=2)
+        events = read_lhe(folder/'events.lhe')
+        if (data.shape != (len(new), 8) or not np.isfinite(data).all()
+                or not np.array_equal(data[:, 0], events.isorh)):
+            raise ValueError(f'{path} invalid observer data')
+        print(path, len(new), 'matched', flush=True)
+        return list(zip(events.keys, data))
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(build, sorted({p.parent for p in channels})))
+        joined = {}
+        for result in pool.map(generate, channels):
+            for key, row in result:
+                if key in joined and not np.array_equal(joined[key], row):
+                    raise ValueError('ambiguous particle digest')
+                joined[key] = row
+    path, = (export/'Events').glob('*/events.lhe.gz')
+    merged = read_lhe(path)
+    indices = [i for i, key in enumerate(merged.keys) if key in joined]
+    if len(indices) != sum(channels.values()) or (not selected and len(indices) != len(merged.keys)):
+        raise ValueError('event join failed')
+    with (dest/'selected.csv').open('w') as f:
+        out = csv.writer(f)
+        out.writerow(('ievt', 'digest', 'kind', 'isorh', 'i', 'j', 'ceiling', 'selected',
+                      'regenerated', 'shifted', 'momentum_error'))
+        for i in indices:
+            key = merged.keys[i]
+            out.writerow((i, key.hex(), merged.kind[i], *joined[key]))
+    print('jobs', len(channels), 'events', len(indices),
+          hashlib.sha256(b''.join(merged.keys[i] for i in indices)).hexdigest(), flush=True)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('export', type=Path)
+    parser.add_argument('dest', type=Path)
+    parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--channel', type=Path, action='append', help='restrict a smoke test to this directory')
+    arg = parser.parse_args()
+    replay(arg.export.resolve(), arg.dest.resolve(), arg.jobs, arg.channel)

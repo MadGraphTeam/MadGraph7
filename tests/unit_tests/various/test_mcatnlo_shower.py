@@ -14,14 +14,16 @@ import madgraph.various.mcatnlo_shower as mcatnlo_shower
 pjoin = os.path.join
 
 
-def lhe_event(isorh, particles, attributes=''):
-    """particles: list of (pdg, status, mother1, col1, col2)."""
+def lhe_event(isorh, particles, attributes='', dr3=None):
+    """particles: list of (pdg, status, mother1, col1, col2); dr3: the
+    deltar_mode = 3 class (0 S0, 1 W, 2 F)."""
     lines = ['<event%s>' % attributes,
              ' %d 1 +1.0e+00 1.0e+02 7.8e-03 1.1e-01' % len(particles)]
     for pdg, status, mother, col1, col2 in particles:
         lines.append(' %d %d %d %d %d %d 0 0 0 0 0 0 9' %
                      (pdg, status, mother, mother if mother else 0, col1, col2))
-    lines.append('#aMCatNLO %d 5 4 4 4 0.1E+03 0.1E+03 9 0 0 1.0 1.0 1.0 1.0 1.0' % isorh)
+    lines.append('#aMCatNLO %d 5 4 4 4 0.1E+03 0.1E+03 9 0 0 1.0 1.0 1.0 1.0 1.0' % isorh
+                 + ('' if dr3 is None else ' DR3 %d   1.0E+01' % dr3))
     lines.append('</event>')
     return '\n'.join(lines) + '\n'
 
@@ -188,6 +190,131 @@ class TestMatchingContract(unittest.TestCase):
         self.assertEqual(contract['born_coloured_partons'], 0)
         self.assertTrue(contract['fks_params_md5'])
         self.assertEqual(contract['max_n_matched_jets'], 2)
+        self.assertEqual(contract['deltar_mode'], 0)
+
+
+# deltar_mode = 3 events: u u~ > e+ e- (colour-singlet Born) and u u~ > t t~.
+DY_S0 = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 501), (11, 1, 1, 0, 0),
+         (-11, 1, 1, 0, 0)]
+DY_REAL = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 502), (11, 1, 1, 0, 0),
+           (-11, 1, 1, 0, 0), (21, 1, 1, 501, 502)]
+TT_S0 = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 502), (6, 1, 1, 501, 0),
+         (-6, 1, 1, 0, 502)]
+TT_REAL = [(2, -1, 0, 501, 0), (-2, -1, 0, 0, 503), (6, 1, 1, 501, 0),
+           (-6, 1, 1, 0, 502), (21, 1, 1, 502, 503)]
+
+
+class TestContinuationContract(unittest.TestCase):
+    """The deltar_mode = 3 indicator and Born multiplicity of the contract."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='mg5_contract_')
+        self.addCleanup(self.directory.cleanup)
+        self.root = self.directory.name
+
+    def write(self, name, events, run_card=''):
+        path = pjoin(self.root, name)
+        header = HEADER.replace('</MGRunCard>', run_card + '</MGRunCard>')
+        with open(path, 'w') as stream:
+            stream.write(header + ''.join(events) + '</LesHouchesEvents>\n')
+        return path
+
+    def scan(self, *events):
+        return mcatnlo_shower.scan_events(self.write('events.lhe', list(events)))
+
+    def test_indicator_is_optional_and_round_trips(self):
+        plain = mcatnlo_shower.MatchingContract(parton_shower='PYTHIA8')
+        # Contracts of modes 0, 1 and 2 are unchanged.
+        self.assertNotIn('deltar_mode', plain.to_text())
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(
+            plain.to_text())['deltar_mode'], 0)
+        contract = mcatnlo_shower.MatchingContract(
+            parton_shower='PYTHIA8', mcatnlo_delta=True, deltar_mode=3)
+        self.assertIn('deltar_mode = 3\n', contract.to_text())
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_text(
+            contract.to_text()), contract)
+        self.assertIn('deltar_mode = 3', contract.summary())
+
+    def test_contracts_without_indicator_read_the_run_card(self):
+        def banner(contract_text, mode):
+            path = self.write('h%s.lhe' % mode, [],
+                              '  %s = deltar_mode ! comment\n' % mode)
+            mcatnlo_shower.add_contract_to_banner_file(
+                path, mcatnlo_shower.MatchingContract(parton_shower='PYTHIA8'))
+            with open(path) as stream:
+                text = stream.read()
+            with open(path, 'w') as stream:
+                stream.write(text.replace('contract_version = 1\n',
+                                          'contract_version = 1\n' + contract_text))
+            return mcatnlo_shower.MatchingContract.from_banner(banner_mod.Banner(path))
+        self.assertEqual(banner('', 3)['deltar_mode'], 3)
+        for mode in (0, 1, 2):
+            self.assertEqual(banner('', mode)['deltar_mode'], 0)
+        # A recorded value takes precedence over the run card.
+        self.assertEqual(banner('deltar_mode = 0\n', 3)['deltar_mode'], 0)
+
+    def test_old_continuation_contract_without_born_multiplicity(self):
+        # Written before the multiplicity was derived from W and F events.
+        path = self.write('old.lhe', [lhe_event(2, TT_REAL, dr3=1)] * 2,
+                          '  3 = deltar_mode\n')
+        mcatnlo_shower.add_contract_to_banner_file(
+            path, mcatnlo_shower.MatchingContract(
+                parton_shower='PYTHIA8', mcatnlo_delta=True))
+        banner = banner_mod.Banner(path)
+        contract = mcatnlo_shower.MatchingContract.from_banner(banner)
+        self.assertEqual(contract['deltar_mode'], 3)
+        self.assertEqual(contract['born_coloured_partons'], -1)
+        self.assertEqual(mcatnlo_shower.MatchingContract.from_banner(
+            banner, path)['born_coloured_partons'], 2)
+
+    def test_born_multiplicity_from_continuation_labels(self):
+        # Only W and F events (no S0 scanned, as for small deltar_qcut).
+        scan = self.scan(lhe_event(2, DY_REAL, dr3=1), lhe_event(2, DY_REAL, dr3=2))
+        self.assertEqual(scan.born_multiplicity(), -1)
+        self.assertEqual(scan.continuation_born_multiplicity(), (0, []))
+        scan = self.scan(lhe_event(2, TT_REAL, dr3=2))
+        self.assertEqual(scan.continuation_born_multiplicity(), (2, []))
+        scan = self.scan(lhe_event(1, TT_S0, dr3=0), lhe_event(2, TT_REAL, dr3=1))
+        self.assertEqual(scan.continuation_born_multiplicity(), (2, []))
+
+    def test_inconsistent_continuation_labels(self):
+        for events, problem in [
+                ([lhe_event(2, DY_REAL, dr3=0)], 'kind 0 on an event tagged H'),
+                ([lhe_event(1, DY_S0, dr3=1)], 'kind 1 on an event tagged S'),
+                ([lhe_event(2, DY_REAL)], 'kind missing'),
+                ([lhe_event(1, DY_S0, dr3=0), lhe_event(2, TT_REAL, dr3=1)],
+                 'differ: [0, 2]'),
+                ([lhe_event(2, DY_REAL, dr3=1), lhe_event(2, TT_REAL, dr3=2)],
+                 'differ'),
+                ([], 'no events')]:
+            with self.subTest(problem=problem):
+                born, problems = self.scan(*events).continuation_born_multiplicity()
+                self.assertEqual(born, -1)
+                self.assertTrue(any(problem in p for p in problems), problems)
+
+    def test_contract_from_generation(self):
+        run_card = {'parton_shower': 'PYTHIA8', 'mcatnlo_delta': True,
+                    'deltar_mode': 3}
+        path = self.write('events.lhe', [lhe_event(2, TT_REAL, dr3=1)] * 3)
+        fks = pjoin(self.root, 'FKS_params.dat')
+        contract = mcatnlo_shower.contract_from_generation(
+            self.root, run_card, None, [path], fks_params=fks)
+        self.assertEqual(contract['deltar_mode'], 3)
+        self.assertEqual(contract['born_coloured_partons'], 2)
+        # Modes 0, 1 and 2 keep the S-event rule and record no indicator.
+        for mode in (0, 1, 2):
+            run_card['deltar_mode'] = mode
+            contract = mcatnlo_shower.contract_from_generation(
+                self.root, run_card, None, [path], fks_params=fks)
+            self.assertEqual(contract['deltar_mode'], 0)
+            self.assertEqual(contract['born_coloured_partons'], -1)
+        # Inconsistent labels: unknown multiplicity, refused by the shower.
+        run_card['deltar_mode'] = 3
+        path = self.write('bad.lhe', [lhe_event(2, TT_REAL, dr3=0)])
+        with self.assertLogs('madgraph.mcatnlo_shower', 'WARNING'):
+            contract = mcatnlo_shower.contract_from_generation(
+                self.root, run_card, None, [path], fks_params=fks)
+        self.assertEqual(contract['born_coloured_partons'], -1)
 
 
 class FakePythia8(object):
@@ -430,6 +557,61 @@ class TestPythia8Settings(unittest.TestCase):
         self.assertEqual(self.locked(s)['TimeShower:QEDshowerByL'], 'on')
         self.assertTrue(any(n.startswith('WARNING: qed_shower = F is ignored')
                             for n in s.notes))
+
+    def continuation(self, n_born, **values):
+        values.setdefault('mcatnlo_delta', True)
+        return mcatnlo_shower.MatchingContract(
+            parton_shower='PYTHIA8', born_coloured_partons=n_born, **values)
+
+    def test_continuation_recoil(self):
+        for n_born in (0, 1, 2):
+            with self.subTest(n_born=n_born):
+                delta = self.settings(self.continuation(n_born))
+                mode3 = self.settings(self.continuation(n_born, deltar_mode=3))
+                # Modes 1 and 2 are showered as MC@NLO-Delta (mode 0).
+                for mode in (1, 2):
+                    self.assertEqual(self.settings(self.continuation(
+                        n_born, deltar_mode=mode)).render(), delta.render())
+                expected = self.locked(delta)
+                self.assertEqual(expected['TimeShower:globalRecoil'], 'on')
+                if n_born == 0:
+                    # S0 events have no hard coloured parton: only W and F
+                    # events are affected.
+                    expected['TimeShower:globalRecoil'] = 'off'
+                # Otherwise Pythia8 gives W and F events (n_born + 1
+                # coloured partons) local recoil: same values as mode 0.
+                self.assertEqual(self.locked(mode3), expected)
+                self.assertEqual(self.locked(mode3)['TimeShower:nPartonsInBorn'],
+                                 str(n_born))
+                self.assertIn('deltar_mode = 3',
+                              mode3.get('TimeShower:globalRecoil').reason
+                              if n_born == 0 else
+                              mode3.get('TimeShower:nPartonsInBorn').reason)
+        # The recoil cannot be changed without the unsafe opt-in.
+        with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                    'allow_unsafe_shower_options'):
+            self.settings(self.continuation(0, deltar_mode=3),
+                          pythia8_options="{'TimeShower:globalRecoil': 'on'}")
+
+    def test_continuation_refuses_inconsistent_contracts(self):
+        for values, message in [
+                (dict(born_coloured_partons=-1), 'Born coloured multiplicity'),
+                (dict(mcatnlo_delta=False), 'mcatnlo_delta is off'),
+                (dict(ickkw=3, ptj=20.), 'merged'),
+                (dict(npnlo_attribute=True), 'npNLO'),
+                (dict(qed_matching=True), 'QED'),
+                (dict(parton_shower='HERWIG7'), 'not PYTHIA8')]:
+            with self.subTest(values=values):
+                contract = self.continuation(0, deltar_mode=3)
+                for key, value in values.items():
+                    contract[key] = value
+                with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                            message):
+                    self.settings(contract, qcut=30.)
+        # A mode this version does not know.
+        with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
+                                    'deltar_mode = 4'):
+            self.settings(self.continuation(0, deltar_mode=4))
 
     def test_unknown_settings(self):
         with self.assertRaisesRegex(mcatnlo_shower.ShowerInterfaceError,
