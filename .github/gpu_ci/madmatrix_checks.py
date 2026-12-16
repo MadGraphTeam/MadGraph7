@@ -38,6 +38,11 @@ of check_sa.exe, so only the check it belongs to.
    comparison as the helicity sum and with one signed helicity per event (--rnd-hel,
    negative |M|^2 and helicities of both signs included), on the events above the
    rounding residue of the interferences that vanish (colour, flavour).
+   split_kernels_gpu_vs_cpu: SM ``p p > z j j --gpu_split=1 --gpu_split_size=3``, the
+   subprocesses that fold crossings, each evaluated on the GPU by several kernels
+   (SigmaKinChunk_<k>.cc, see madmatrix/gpu_kernel_split.py; a subprocess above 2500
+   amplitudes by default) which go on from each other's colour flows: the same
+   comparison as above, flavour guards and crossed external legs included.
    Only with --only (not in the GPU CI, to fit its time limit; the CPU acceptance test
    test_gpu_backend_host_emulation runs the axial one on host-emulated HIP):
    mssm_crossed_gpu_vs_cpu: MSSM ``p p > go go j``, the subprocesses that fold crossings
@@ -84,7 +89,7 @@ CPU_BACKEND = 'scalar'
 # the checks run by default (the GPU CI); OPTIONAL_CHECKS only with --only
 CHECKS = ('mssm_gpu_vs_cpu', 'zero_me', 'zero_me_good_hel',
           'crossed_massive_gpu_vs_cpu', 'signed_crossed_gpu_vs_cpu',
-          'nonblocking_stream', 'helicity_index')
+          'split_kernels_gpu_vs_cpu', 'nonblocking_stream', 'helicity_index')
 OPTIONAL_CHECKS = ('mssm_crossed_gpu_vs_cpu', 'axial_crossed_gpu_vs_cpu')
 
 results = {}
@@ -544,6 +549,24 @@ def check_axial_crossed_gpu_vs_cpu(backend, repo, nevt=1024):
     proc_dirs = output(repo, name, 'sm', 'p p > z j', (CPU_BACKEND, backend),
                        select=lambda proc_dir: ncross(proc_dir) > 1, options='--axial_gauge=True')
     crossed_gpu_vs_cpu('axial_crossed_gpu_vs_cpu', backend, name, proc_dirs, 1000, 31, nevt)
+
+
+def check_split_kernels_gpu_vs_cpu(backend, repo, nevt=1024):
+    section('p p > z j j, each subprocess split over several GPU kernels: %s against %s'
+            % (backend, CPU_BACKEND))
+    name = 'split_zjj'
+    # a few amplitudes per kernel, so that every subprocess is split, with wavefunctions
+    # that several kernels make, flavour guards and crossed external legs
+    proc_dirs = output(repo, name, 'sm', 'p p > z j j', (CPU_BACKEND, backend),
+                       select=lambda proc_dir: ncross(proc_dir) > 1,
+                       options='--gpu_split=1 --gpu_split_size=3')
+    unsplit = [os.path.basename(proc_dir) for proc_dir in proc_dirs
+               if not glob.glob(os.path.join(proc_dir, 'SigmaKinChunk_1.cc'))]
+    if unsplit:
+        check('split_kernels_gpu_vs_cpu', False, 'not split over several kernels: %s'
+              % ', '.join(unsplit))
+        return
+    crossed_gpu_vs_cpu('split_kernels_gpu_vs_cpu', backend, name, proc_dirs, 1000, 43, nevt)
 
 
 def check_signed_crossed_gpu_vs_cpu(backend, repo, nevt=1024):

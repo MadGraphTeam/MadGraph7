@@ -5,6 +5,14 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MadMatrix GPU backend: a subprocess of more than 2500 amplitudes is evaluated by several
+       kernels instead of one (new output options --gpu_split=<n>, 0 to turn it off, and
+       --gpu_split_size=<m> amplitudes per kernel, default 500), each in its own translation
+       unit: the device compilers did not finish one kernel of that size (g g > g g g g g,
+       7245 amplitudes: cicc still running after two hours), so p p > 5j could not be built
+       for CUDA or HIP. Its 15 kernels now build in 7.5 min (make -j8, H200, 2.2 GB at most)
+       and run at 1.6e4 ME/s. Such a subprocess has its color flows written one amplitude at
+       a time (as --jamp_optim=False), on the CPU too (1.5% slower there, built 4x faster).
    OM: MadtRex reweighting of events.npy: a weight name with a "." (launch --rwgt_name=muR0.5_muF1)
        failed with a FileNotFoundError when the weights were merged into events.npy (the
        weight file was written with a "_" for the "."). Names that differed only by such a

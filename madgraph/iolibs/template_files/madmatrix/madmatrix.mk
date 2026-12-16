@@ -873,6 +873,15 @@ ifeq ($(DENSITY)$(GPUCC),1)
   objects_lib += $(BUILDDIR)/Density.o
 endif
 
+# --gpu_split: a subprocess whose diagrams are evaluated by several GPU kernels has
+# one translation unit per kernel, SigmaKinChunk_<k>.cc (see backend/gpu/SigmaKin.cc),
+# so that they build in parallel. GPU only: a CPU build compiles EvaluateDiagrams.inc.
+ifneq ($(GPUCC),)
+chunk_objects = $(patsubst %%.cc,$(BUILDDIR)/%%.o,$(wildcard SigmaKinChunk_*.cc))
+objects_lib += $(chunk_objects)
+$(chunk_objects): ../../backend/$(BACKENDDIR)/SigmaKin.cc $(wildcard EvaluateDiagramsChunk_*.inc)
+endif
+
 # --hel_recycling: the chunks of a big recycled block, in translation units of
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
