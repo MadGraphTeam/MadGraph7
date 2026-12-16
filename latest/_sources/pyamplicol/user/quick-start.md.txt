@@ -111,7 +111,7 @@ you trust ([Process artifacts and portability](artifacts-and-portability.md)).
 ## 4. Evaluate one subprocess
 
 The shipped file `data/pp_zjj_momenta.json` holds one phase-space point of
-`d d~ > g z g` at $$\sqrt{s} = 1$$ TeV: one `[E, px, py, pz]` in GeV per
+`d d~ > g z g` at $\sqrt{s} = 1$ TeV: one `[E, px, py, pz]` in GeV per
 particle, incoming particles first. Name the process in that order:
 
 ```sh

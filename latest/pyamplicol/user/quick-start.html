@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 current has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" checked="" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Quick start: tree level</a></li>
@@ -899,7 +900,7 @@ you trust (<a class="reference internal" href="artifacts-and-portability.html"><
 <section id="evaluate-one-subprocess">
 <h2>4. Evaluate one subprocess<a class="headerlink" href="#evaluate-one-subprocess" title="Link to this heading">¶</a></h2>
 <p>The shipped file <code class="docutils literal notranslate"><span class="pre">data/pp_zjj_momenta.json</span></code> holds one phase-space point of
-<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">z</span> <span class="pre">g</span></code> at $<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span>$ TeV: one <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> in GeV per
+<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">z</span> <span class="pre">g</span></code> at <span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span> TeV: one <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> in GeV per
 particle, incoming particles first. Name the process in that order:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/zjj<span class="w"> </span>--process<span class="w"> </span><span class="s1">&#39;d d~ &gt; g z g&#39;</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--momenta<span class="w"> </span>data/pp_zjj_momenta.json

@@ -8,7 +8,6 @@ redirect_from:
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Release notes
-{: .no_toc }
 
 This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
@@ -36,9 +35,6 @@ When you skip versions, read the sections of every version in between. Since
 version of pyAmpliCol that wrote it: regenerate your artifacts after every
 upgrade.
 
-1. TOC
-{:toc}
-
 ## After 1.0.4
 
 The `main` branch differs from 1.0.4 in seven points and is not published:
@@ -48,8 +44,8 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   no longer states `accuracy = "lc"`; the line is there, commented out. A
   one-loop card made from the template is full color, the one-loop default; a
   tree card made from it is leading color, as before.
-- **The $$g g G^+ G^-$$ coupling of loop_sm.** The shipped `loop_sm` has the
-  seven $$R_2$$ couplings `R2_GGGpGm_*` divided by 4: MG5_aMC 3.7.0's file
+- **The $g g G^+ G^-$ coupling of loop_sm.** The shipped `loop_sm` has the
+  seven $R_2$ couplings `R2_GGGpGm_*` divided by 4: MG5_aMC 3.7.0's file
   makes them four times too large
   ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
   No value changes on loop_sm's default route: its QCD corrections are
@@ -60,21 +56,21 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
 - **Two charm-down Goldstone parameters of loop_qcd_qed_sm and
   loop_qcd_qed_sm_Gmu.** In the shipped models the axial charm-down
   Goldstone parameters `AxialGpUx2D1` and `AxialGmDx1U2` take the CKM element
-  $$V_{cd}$$ (`CKM21`), as their vector partners do; UFOmodeldb's files have
-  $$V_{ud}$$ (`CKM11`)
+  $V_{cd}$ (`CKM21`), as their vector partners do; UFOmodeldb's files have
+  $V_{ud}$ (`CKM11`)
   ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
-  They enter only the $$R_2$$ counterterms of the $$c\,d\,G^\pm$$ and
-  $$g g G^- G^+$$ vertices, with the factor $$y_c + y_d$$. No value changes
+  They enter only the $R_2$ counterterms of the $c\,d\,G^\pm$ and
+  $g g G^- G^+$ vertices, with the factor $y_c + y_d$. No value changes
   on any shipped restriction card: all of them have massless charm and down
   quarks. Values change with a massive charm or down quark, as on the
   unrestricted model (`restriction = "none"`). The copies of UFOmodeldb and
   of the MG5_aMC model database keep the shipped declaration, with their
-  uncorrected couplings. The tree-level $$c\,d\,G^\pm$$ couplings were
+  uncorrected couplings. The tree-level $c\,d\,G^\pm$ couplings were
   always right.
 - **The quark-Goldstone counterterms of loop_sm.** The shipped `loop_sm`
-  adds the missing QCD counterterms ($$R_2$$ and UV) of the
-  $$\bar c\, d\, G^+$$ and $$\bar t\, d\, G^+$$ vertices, as
-  $$\bar c\, s\, G^+$$ and $$\bar t\, s\, G^+$$ have them
+  adds the missing QCD counterterms ($R_2$ and UV) of the
+  $\bar c\, d\, G^+$ and $\bar t\, d\, G^+$ vertices, as
+  $\bar c\, s\, G^+$ and $\bar t\, s\, G^+$ have them
   ([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
   No value changes on loop_sm's default route, whose QCD corrections are
   compiled in unitary gauge. In Feynman gauge on the `ckm` restriction,
@@ -83,16 +79,16 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   large.
 - **The quark-Goldstone counterterms of loop_qcd_qed_sm and
   loop_qcd_qed_sm_Gmu.** The shipped models add the missing QCD UV
-  counterterms of the $$\bar c\, d\, G^+$$, $$\bar t\, d\, G^+$$ and
-  $$\bar c\, c\, H$$ vertices, put that of $$\bar b\, u\, G^-$$ on the
+  counterterms of the $\bar c\, d\, G^+$, $\bar t\, d\, G^+$ and
+  $\bar c\, c\, H$ vertices, put that of $\bar b\, u\, G^-$ on the
   chirality of its tree coupling, and give the electroweak counterterms of
-  $$\bar t\, d\, G^+$$ and $$\bar t\, s\, G^+$$ the top-mass counterterm
+  $\bar t\, d\, G^+$ and $\bar t\, s\, G^+$ the top-mass counterterm
   that their partners have
   ([One-loop QCD+QED](electroweak-and-madloop.md)). The Goldstone
   counterterms change values only in electroweak and joint requests, and of
   the restriction cards only on `ckm`; the model without a restriction card
   (`restriction = "none"`), with its non-diagonal CKM matrix, changes too.
-  The $$\bar c\, c\, H$$ counterterm needs a massive charm, which only the
+  The $\bar c\, c\, H$ counterterm needs a massive charm, which only the
   model without a restriction card has; there it also changes QCD requests
   (`["QCD"]`) wherever the charm Yukawa enters (the finite part of
   `c c~ > h` by about 20 %). On `ckm`, for
@@ -117,7 +113,7 @@ The `main` branch differs from 1.0.4 in seven points and is not published:
   Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. The
   models'
   electroweak counterterms are written with the pole masses, and their
-  Feynman-gauge Goldstone couplings need $$y_f = \sqrt{2}\, m_f / v$$, so
+  Feynman-gauge Goldstone couplings need $y_f = \sqrt{2}\, m_f / v$, so
   with the published values the Born of an electroweak request was gauge
   dependent and its UV poles did not cancel
   ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)).
@@ -128,12 +124,12 @@ Two limits of the shipped electroweak models are now documented
 ([One-loop QCD+QED](electroweak-and-madloop.md#limits-and-refusals)). They
 renormalise the CKM matrix as the identity, so with a non-diagonal CKM
 matrix (the `ckm` restriction, or no restriction card) the electroweak
-corrections of processes whose Born carries $$V_{ub}$$, $$V_{cb}$$,
-$$V_{td}$$ or $$V_{ts}$$ keep an uncancelled UV pole of a few $$10^{-3}$$ of
+corrections of processes whose Born carries $V_{ub}$, $V_{cb}$,
+$V_{td}$ or $V_{ts}$ keep an uncancelled UV pole of a few $10^{-3}$ of
 the Born and an unreliable finite part, as in MadLoop. Processes on
-$$V_{ud}$$, $$V_{us}$$, $$V_{cs}$$, $$V_{cd}$$ or $$V_{tb}$$ keep a residual
-growing with the top Yukawa coupling squared, at most about $$10^{-6}$$ of the Born in
-the cases measured, and $$2 \times 10^{-5}$$ in the order-$$\alpha_s$$
+$V_{ud}$, $V_{us}$, $V_{cs}$, $V_{cd}$ or $V_{tb}$ keep a residual
+growing with the top Yukawa coupling squared, at most about $10^{-6}$ of the Born in
+the cases measured, and $2 \times 10^{-5}$ in the order-$\alpha_s$
 sector of a joint request (`["QCD", "QED"]`); QCD corrections alone
 (`["QCD"]`) are not affected. And without a restriction card, whose
 defaults give the u, d, s and c quarks masses, the models lack the mass
@@ -150,6 +146,7 @@ dependencies and format versions are those of 1.0.3
 
 ### Upgrading to 1.0.4
 
+:::{important}
 Generate every artifact again. A 1.0.4 installation refuses a process
 artifact written by 1.0.3, and 1.0.3 one written by 1.0.4, with a message that
 says so; regenerated, it gives the same values to the last bit (one
@@ -158,7 +155,7 @@ Prepared models (`.pyamplicol-model`) of 1.0.3, those shipped for
 `built-in-sm` and `built-in-sm-heft` included, keep working with the same
 values; cached compiled models and one-loop preparations are rebuilt when
 needed.
-{: .important }
+:::
 
 ### Behavior that changes
 
@@ -210,9 +207,10 @@ which was not published: coming from 1.0.1, read the
 
 ### Upgrading to 1.0.3
 
+:::{important}
 Regenerate every artifact and prepare every model again. Nothing written by an
 earlier build is converted.
-{: .important }
+:::
 
 - **Regenerate.** Artifacts, prepared models (`.pyamplicol-model`) and saved
   compiled models of earlier builds are refused with a message that says so
@@ -237,7 +235,7 @@ Each of these values was returned without a message before 1.0.3.
 
 | What you computed | Before 1.0.3 | From 1.0.3 |
 |---|---|---|
-| a tree with a three-gluon vertex and a colored particle with a width, every execution mode | up to $$3 \times 10^{-5}$$ off spin-summed (`t t~ > u u~ g z`), up to $$6 \times 10^{-3}$$ per helicity, depending on the order of the legs; a non-transverse spin vector on a gluon up to a third off | equal to MadGraph |
+| a tree with a three-gluon vertex and a colored particle with a width, every execution mode | up to $3 \times 10^{-5}$ off spin-summed (`t t~ > u u~ g z`), up to $6 \times 10^{-3}$ per helicity, depending on the order of the legs; a non-transverse spin vector on a gluon up to a third off | equal to MadGraph |
 | `evaluate` on a color-correlated artifact generated at LC or NLC | the full-color value (the correlated values were right) | the value at the artifact's accuracy |
 | a run with `process.reference_color_order` | other values in the compiled mode, and in the recurrence mode at LC | the same values: the field only relabels |
 | a massive fermion in the initial state | trees above binary64 up to 12 % off (`b~ t > w+ h`); one loop in double-double and arbitrary precision up to 99 % off (`g b > t w-`); binary64 near the beam axis | correct |
@@ -245,11 +243,11 @@ Each of these values was returned without a message before 1.0.3.
 | generated points (validation, probes) of a one-loop artifact whose `fixed_parameters` change an external mass | off the mass shells the amplitude binds, reported as `success` | on those shells; a point of your own off them is marked `uncertified` in the checked mode |
 | one-loop values on NinjaRS, checked reduction | some lanes lost most of their digits while reporting success (122 of 10,000 `g g > g g g` points below 5 digits) | such lanes reduced again in higher precision: about a quarter more time on `g g > g g g`, nearly twice on `g g > g g g g` (one core); the unchecked reduction is unchanged |
 | built-in SM, a Higgs propagator on a top-quark line | some diagrams dropped, depending on the order of the recursion (`t t~ > t t~` at `{ QCD = 0, QED = 2 }`: 0.633 instead of 1.563) | equal to the UFO `sm` and MadGraph |
-| built-in SM + HEFT, a color singlet between a pure-gluon part of a tree and a quark line (`g g > t t~` with `HIG >= 1`) | projected in color by the compiled and eager modes (the squared Higgs term $$\tfrac{14}{9}$$ of MadGraph's), dropped by the others | served at LC, NLC and full color, equal to MadGraph |
+| built-in SM + HEFT, a color singlet between a pure-gluon part of a tree and a quark line (`g g > t t~` with `HIG >= 1`) | projected in color by the compiled and eager modes (the squared Higgs term $\tfrac{14}{9}$ of MadGraph's), dropped by the others | served at LC, NLC and full color, equal to MadGraph |
 | built-in SM + HEFT, a Higgs joined by the effective vertex to another quark line (`d d~ > t t~ g`) | dropped by the compiled and eager modes | served by the recurrence, on-the-fly and compiled modes |
 | built-in SM + HEFT, NLC of three gluons alone in the compiled mode (`z z > g g g`) | up to 12.5 % low | correct |
-| built-in SM + HEFT, default coupling orders | `t t~ > h g` kept one route ($$8.4 \times 10^{-4}$$ instead of 3.05 at a test point) | each order's UFO `expansion_order`, as in MadGraph (`HIG` has hierarchy 2): both routes kept |
-| one-loop values on TIRust (updated reduction libraries) | | move by at most $$3.5 \times 10^{-11}$$ relative over the regression suite; a scalar box with a soft massless line between two on-shell massive lines at a vanishing channel, which returned NaN or an unrelated value, is fixed |
+| built-in SM + HEFT, default coupling orders | `t t~ > h g` kept one route ($8.4 \times 10^{-4}$ instead of 3.05 at a test point) | each order's UFO `expansion_order`, as in MadGraph (`HIG` has hierarchy 2): both routes kept |
+| one-loop values on TIRust (updated reduction libraries) | | move by at most $3.5 \times 10^{-11}$ relative over the regression suite; a scalar box with a soft massless line between two on-shell massive lines at a vanishing channel, which returned NaN or an unrelated value, is fixed |
 
 ### Requests newly refused
 
@@ -287,7 +285,7 @@ published release that has them):
 
 - **Loop-induced processes**, without a tree-level amplitude within their
   coupling-order limits (`g g > h`, `g g > z z`, `h > g g`): the square
-  $$\lvert \mathcal{M}^{(1)} \rvert^2$$ at full color (LC and NLC are
+  $\lvert \mathcal{M}^{(1)} \rvert^2$ at full color (LC and NLC are
   refused), with resolved and correlated values, in Python and in the C, C++,
   Fortran, Rust and UMAMI interfaces. `process.loop_induced` routes them in a
   multiparticle request ([One-loop matrix elements](one-loop.md)).
@@ -321,7 +319,7 @@ published release that has them):
   never a pass.
 - **The complex-mass scheme** (`[loop.model.scheme] mass_scheme =
   "complex-mass"`), with typed refusals outside its domain, and a notice
-  where a `[QCD]` request is not the complete order-$$\alpha_s$$ correction.
+  where a `[QCD]` request is not the complete order-$\alpha_s$ correction.
 - **Threads.** The one-loop runtime runs both reductions, the tree programs
   and most of the assembly of the result in parallel: a 16-point call on 8
   cores is about 2 to 5.5 times faster than on one. `evaluation.threads`
@@ -399,12 +397,12 @@ published release that has them):
   TIRust each extra thread holds about 120 MB on `g g > g g g g`, less on
   smaller processes.
 - `check` on a request with electroweak loop corrections and an unstable
-  external particle of zero width (a top quark above $$m_W + m_b$$) fails its
+  external particle of zero width (a top quark above $m_W + m_b$) fails its
   finite Ward cells although the values are right. Check it on a spectrum
   where the particle is stable.
 - With Python Symbolica 3.0.3 from PyPI, results of the Python interface can
   depend on what else was generated in the same Python process, at about
-  $$10^{-30}$$ relative, amplified at nearly degenerate $$2 \to 2$$
+  $10^{-30}$ relative, amplified at nearly degenerate $2 \to 2$
   kinematics. Generate each artifact in a fresh process where that matters.
 - Generation in the compiled mode keeps about 24 memory mappings per artifact
   in the process.
@@ -458,12 +456,12 @@ compiled models and prepared models (`.pyamplicol-model`).
   `Runtime.load` and the C, C++, Fortran and Rust interfaces
   ([One-loop QCD with loop_sm](loop-sm-and-madloop.md),
   [One-loop QCD+QED (electroweak)](electroweak-and-madloop.md)).
-- Processes with one initial particle ($$1 \to n$$ decays, `t > b w+`) at tree
+- Processes with one initial particle ($1 \to n$ decays, `t > b w+`) at tree
   level on UFO models and on the built-in SM (`z > e+ e-`), and at one loop on
   the loop models. Decay chains are refused.
 - Fixed internal limits were lifted: the loop rank is the reduction
   backend's; the degree of the color FFT, grouping factors, flavor mappings,
-  charges (exact rationals) and the powers of $$N_c$$ at full color are
+  charges (exact rationals) and the powers of $N_c$ at full color are
   unbounded; the native C++ compilation has no default timeout. The remaining
   tuning bounds are settings: `color.adjoint_dense_max_gluons`,
   `color.fused_selector_max_sectors`,
@@ -473,15 +471,15 @@ compiled models and prepared models (`.pyamplicol-model`).
 
 - The built-in Standard Model equals the UFO `sm` (restriction `no_masses`)
   at tree level. Processes without colored legs (`e+ e- > a a`,
-  `e+ e- > mu+ mu-`) were too small by $$1/(8\pi\alpha)^2 \approx 27.8$$;
+  `e+ e- > mu+ mu-`) were too small by $1/(8\pi\alpha)^2 \approx 27.8$;
   massive vector bosons and Higgs bosons in the initial state are averaged
   over their own spin states; the recurrence mode counted every
-  $$WW\gamma$$ and $$WWZ$$ vertex twice; the lepton and neutrino currents, the
-  electroweak exchange between quark lines and the $$HHVV$$ and four-Higgs
+  $WW\gamma$ and $WWZ$ vertex twice; the lepton and neutrino currents, the
+  electroweak exchange between quark lines and the $HHVV$ and four-Higgs
   contacts were incomplete ([Models](models.md)).
 - Four-quark HEFT trees on `built-in-sm-heft` and on UFO HEFT models were too
-  large, because the $$Hgg$$ vertex did not subtract the $$\mathrm{U}(1)$$ part
-  of its internal gluons: by $$\tfrac{9}{8}$$ for `q q~ > H q' q'~` and its
+  large, because the $Hgg$ vertex did not subtract the $\mathrm{U}(1)$ part
+  of its internal gluons: by $\tfrac{9}{8}$ for `q q~ > H q' q'~` and its
   crossings, by other factors with identical quark flavors or more gluons
   (1.36 for `u u~ > H d d~ g`).
 

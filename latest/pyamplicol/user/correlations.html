@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -773,7 +774,7 @@
 between the amplitude and its conjugate, or in which the polarization of an
 external vector boson is replaced by a vector you choose. Subtraction schemes
 and resummation need them in the soft and collinear limits: the dipole
-$<span class="math notranslate nohighlight">\(\langle \mathcal{M} \vert \mathbf{T}_i \cdot \mathbf{T}_j \vert \mathcal{M} \rangle\)</span>$
+<span class="math notranslate nohighlight">\(\langle \mathcal{M} \vert \mathbf{T}_i \cdot \mathbf{T}_j \vert \mathcal{M} \rangle\)</span>
 multiplies the eikonal factor of a soft gluon, and a spin correlation
 multiplies the azimuthal part of a collinear gluon splitting.</p>
 <p>pyAmpliCol evaluates them for tree-level matrix elements, for virtual
@@ -799,13 +800,13 @@ the color expansions) are on
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Tree level</p></td>
-<td><p>LC, NLC, full; strict LC and NLC, also split by power of $<span class="math notranslate nohighlight">\(N_c\)</span>$</p></td>
+<td><p>LC, NLC, full; strict LC and NLC, also split by power of <span class="math notranslate nohighlight">\(N_c\)</span></p></td>
 <td><p>a <code class="docutils literal notranslate"><span class="pre">CorrelatedValue</span></code> per point</p></td>
 <td><p>arbitrary precision (16 digits by default) or double-double</p></td>
 <td><p>binary64; Rust also double-double and arbitrary precision</p></td>
 </tr>
 <tr class="row-odd"><td><p>Virtual correction</p></td>
-<td><p>full; LC and NLC for QCD corrections on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> and other models with a symbolic $<span class="math notranslate nohighlight">\(N_c\)</span>$</p></td>
+<td><p>full; LC and NLC for QCD corrections on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> and other models with a symbolic <span class="math notranslate nohighlight">\(N_c\)</span></p></td>
 <td><p>a <code class="docutils literal notranslate"><span class="pre">VirtualEvaluation</span></code></p></td>
 <td><p>binary64, double-double, arbitrary precision</p></td>
 <td><p>the same correlations through the one-loop native interface</p></td>
@@ -825,7 +826,7 @@ the same value as the correlation <code class="docutils literal notranslate"><sp
 <section id="declare-generate-evaluate">
 <h2>Declare, generate, evaluate<a class="headerlink" href="#declare-generate-evaluate" title="Link to this heading">¶</a></h2>
 <p>Declare the correlations in a <code class="docutils literal notranslate"><span class="pre">CorrelatorConfig</span></code> and pass it to <code class="docutils literal notranslate"><span class="pre">generate</span></code>.
-This prepares the dipole $<span class="math notranslate nohighlight">\(\mathbf{T}_1 \cdot \mathbf{T}_3\)</span>$ under the name
+This prepares the dipole <span class="math notranslate nohighlight">\(\mathbf{T}_1 \cdot \mathbf{T}_3\)</span> under the name
 <code class="docutils literal notranslate"><span class="pre">&quot;T13&quot;</span></code>, and allows spin vectors on leg 3 alone and on legs 3 and 4 together:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="p">(</span>
     <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ColorCorrelator</span><span class="p">,</span> <span class="n">CorrelatorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span>
@@ -856,8 +857,8 @@ correlation with different color insertions on the two sides can be complex:
 keep its imaginary part until you form the physical combination.</p>
 <p>A declaration file in JSON, here saved as <code class="docutils literal notranslate"><span class="pre">correlations.json</span></code>, holds the same
 content, for the command line and for <code class="docutils literal notranslate"><span class="pre">CorrelatorConfig.from_json_dict</span></code>. A dipole
-$<span class="math notranslate nohighlight">\(\mathbf{T}_i \cdot \mathbf{T}_j\)</span><span class="math notranslate nohighlight">\( is one step on each side: leg \)</span><span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( emits a
-gluon on the left (`&quot;bra&quot;`), leg \)</span><span class="math notranslate nohighlight">\(j\)</span>$ on the right (<code class="docutils literal notranslate"><span class="pre">&quot;ket&quot;</span></code>), and both emit
+<span class="math notranslate nohighlight">\(\mathbf{T}_i \cdot \mathbf{T}_j\)</span> is one step on each side: leg <span class="math notranslate nohighlight">\(i\)</span> emits a
+gluon on the left (<code class="docutils literal notranslate"><span class="pre">&quot;bra&quot;</span></code>), leg <span class="math notranslate nohighlight">\(j\)</span> on the right (<code class="docutils literal notranslate"><span class="pre">&quot;ket&quot;</span></code>), and both emit
 the same new gluon, labeled <code class="docutils literal notranslate"><span class="pre">-1</span></code> (new partons get negative labels):</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
 <span class="w">  </span><span class="nt">&quot;color_correlations&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
@@ -926,7 +927,7 @@ request file may be numbers, strings, or <code class="docutils literal notransla
 </section>
 <section id="spin-vectors">
 <h2>Spin vectors<a class="headerlink" href="#spin-vectors" title="Link to this heading">¶</a></h2>
-<p>A spin vector $<span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( on leg \)</span><span class="math notranslate nohighlight">\(i\)</span>$ replaces the polarization vector of that leg:
+<p>A spin vector <span class="math notranslate nohighlight">\(v\)</span> on leg <span class="math notranslate nohighlight">\(i\)</span> replaces the polarization vector of that leg:
 as given in the amplitude, and complex conjugated in the conjugate amplitude,
 for incoming and outgoing legs alike. The result is</p>
 <div class="math-wrapper docutils container">
@@ -936,19 +937,19 @@ for incoming and outgoing legs alike. The result is</p>
 \bigl\lvert v_\mu \, \mathcal{M}^{\mu}_{h} \bigr\rvert^2 ,
 \]</div>
 </div>
-<p>where $<span class="math notranslate nohighlight">\(h \setminus h_i\)</span><span class="math notranslate nohighlight">\( runs over the helicities of all other legs, the
-colors are summed, \)</span><span class="math notranslate nohighlight">\(\mathcal{N}\)</span><span class="math notranslate nohighlight">\( holds the ordinary averages and symmetry
-factors, and nothing is averaged over \)</span><span class="math notranslate nohighlight">\(v\)</span>$.</p>
+<p>where <span class="math notranslate nohighlight">\(h \setminus h_i\)</span> runs over the helicities of all other legs, the
+colors are summed, <span class="math notranslate nohighlight">\(\mathcal{N}\)</span> holds the ordinary averages and symmetry
+factors, and nothing is averaged over <span class="math notranslate nohighlight">\(v\)</span>.</p>
 <ul class="simple">
 <li><p>Legs are numbered from 1, incoming legs first, in the order of the process
-as you loaded it. Components are $<span class="math notranslate nohighlight">\((v^0, v^x, v^y, v^z)\)</span><span class="math notranslate nohighlight">\(, contravariant,
-with the metric \)</span><span class="math notranslate nohighlight">\((+,-,-,-)\)</span>$; they may be real or complex.</p></li>
+as you loaded it. Components are <span class="math notranslate nohighlight">\((v^0, v^x, v^y, v^z)\)</span>, contravariant,
+with the metric <span class="math notranslate nohighlight">\((+,-,-,-)\)</span>; they may be real or complex.</p></li>
 <li><p>The set of legs you give must be one of the declared classes, exactly: with
 <code class="docutils literal notranslate"><span class="pre">((3,),</span> <span class="pre">(3,</span> <span class="pre">4))</span></code> you may set leg 3, or legs 3 and 4, but not leg 4 alone.
 Only vector bosons qualify.</p></li>
 <li><p>At tree level and for virtual corrections the vector is used as given: it
-is not normalized and not projected. Scaling it by $<span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( scales the result
-by \)</span><span class="math notranslate nohighlight">\(\lvert z \rvert^2\)</span><span class="math notranslate nohighlight">\(. Choose \)</span><span class="math notranslate nohighlight">\(v \cdot p_i = 0\)</span>$ for a physical
+is not normalized and not projected. Scaling it by <span class="math notranslate nohighlight">\(z\)</span> scales the result
+by <span class="math notranslate nohighlight">\(\lvert z \rvert^2\)</span>. Choose <span class="math notranslate nohighlight">\(v \cdot p_i = 0\)</span> for a physical
 polarization.</p></li>
 <li><p>Vectors on several legs act together on one amplitude; the result is not a
 product of one-leg results.</p></li>
@@ -974,13 +975,15 @@ checks the Ward identity; the result vanishes up to rounding:</p>
 <span class="c1"># 1.014614913752136E-89</span>
 </pre></div>
 </div>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
 <p>For a loop-induced process the vector is expanded on the physical
 polarizations of its leg. Its part along the momentum of a massless leg is
-removed, so $<span class="math notranslate nohighlight">\(v = p_i\)</span><span class="math notranslate nohighlight">\( gives zero there by construction and does not test the
-Ward identity. A part with \)</span><span class="math notranslate nohighlight">\(v \cdot p_i \neq 0\)</span>$ is not used either; when
+removed, so <span class="math notranslate nohighlight">\(v = p_i\)</span> gives zero there by construction and does not test the
+Ward identity. A part with <span class="math notranslate nohighlight">\(v \cdot p_i \neq 0\)</span> is not used either; when
 you request stability checks, its size appears in the estimate as the check
-<code class="docutils literal notranslate"><span class="pre">spin-transverse</span></code>.
-{: .note }</p>
+<code class="docutils literal notranslate"><span class="pre">spin-transverse</span></code>.</p>
+</div>
 </section>
 <section id="higher-order-color-connections">
 <h2>Higher-order color connections<a class="headerlink" href="#higher-order-color-connections" title="Link to this heading">¶</a></h2>
@@ -1015,7 +1018,7 @@ N3LO; there is no limit on the number of steps. The new partons are color
 labels only: do not add momenta for them.</p>
 <p>To prepare every connection up to an order instead of choosing,
 <code class="docutils literal notranslate"><span class="pre">CorrelatorConfig.all_color(through_order=k)</span></code> registers all compatible pairs
-of connections with $<span class="math notranslate nohighlight">\(1, \dots, k\)</span>$ steps, plus <code class="docutils literal notranslate"><span class="pre">&quot;born&quot;</span></code>. Read the catalog
+of connections with <span class="math notranslate nohighlight">\(1, \dots, k\)</span> steps, plus <code class="docutils literal notranslate"><span class="pre">&quot;born&quot;</span></code>. Read the catalog
 from the runtime:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues the example above</span>
 <span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
@@ -1042,7 +1045,7 @@ fast with the order and the number of colored legs: four colored legs give
 <p>The same declarations serve a one-loop request. For a virtual correction
 each requested correlation returns the correlated Born and the correlated
 virtual correction, both per squared coupling order, the latter as Laurent
-coefficients in $<span class="math notranslate nohighlight">\(\epsilon\)</span>$:</p>
+coefficients in <span class="math notranslate nohighlight">\(\epsilon\)</span>:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">math</span> <span class="kn">import</span> <span class="n">sqrt</span>
 <span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="p">(</span>
     <span class="n">ColorCorrelator</span><span class="p">,</span> <span class="n">CorrelatedRequest</span><span class="p">,</span> <span class="n">CorrelatorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span>
@@ -1143,9 +1146,9 @@ tree, the amplitudes are always computed in full color; LC and NLC truncate
 the inserted color matrix, so an LC dipole is the leading term of the full
 dipole, and color conservation holds up to the neglected order. With
 <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> or <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> the whole squared amplitude is expanded in
-$<span class="math notranslate nohighlight">\(1/N_c\)</span><span class="math notranslate nohighlight">\( and color conservation holds exactly at every order;
-`evaluate_correlated_graded` then returns each correlation split by power of
-\)</span><span class="math notranslate nohighlight">\(N_c\)</span>$. The expansions, at tree level and at one loop, are defined in
+<span class="math notranslate nohighlight">\(1/N_c\)</span> and color conservation holds exactly at every order;
+<code class="docutils literal notranslate"><span class="pre">evaluate_correlated_graded</span></code> then returns each correlation split by power of
+<span class="math notranslate nohighlight">\(N_c\)</span>. The expansions, at tree level and at one loop, are defined in
 <a class="reference internal" href="../reference/correlation-conventions.html#color-accuracy"><span class="std std-ref">Correlation and color conventions</span></a>.</p>
 </section>
 <section id="limits">
@@ -1166,11 +1169,11 @@ inclusive artifact instead.</p></li>
 order; aliases and permuted expressions serve the ordinary evaluation only.</p></li>
 <li><p>Correlated calls take no color-flow selection; one-loop correlated calls
 take no helicity selection either.</p></li>
-<li><p>The split by power of $<span class="math notranslate nohighlight">\(N_c\)</span>$ (<code class="docutils literal notranslate"><span class="pre">evaluate_correlated_graded</span></code>) exists for
+<li><p>The split by power of <span class="math notranslate nohighlight">\(N_c\)</span> (<code class="docutils literal notranslate"><span class="pre">evaluate_correlated_graded</span></code>) exists for
 trees only.</p></li>
 <li><p>Spin vectors are rank one: the same vector on both sides. Independent
 vectors for the amplitude and its conjugate, and spin-density tensors, are
-not available. Spins are four-dimensional; no $<span class="math notranslate nohighlight">\(d\)</span>$-dimensional
+not available. Spins are four-dimensional; no <span class="math notranslate nohighlight">\(d\)</span>-dimensional
 polarization sums are supplied.</p></li>
 </ul>
 </section>

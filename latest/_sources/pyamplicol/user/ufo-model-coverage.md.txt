@@ -6,13 +6,9 @@ description: "What a UFO or JSON model may contain for pyAmpliCol: each feature 
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # UFO model coverage
-{: .no_toc }
 
 This page lists what a UFO model, or a model serialized as JSON, may contain
 for pyAmpliCol, and what happens to every feature it does not accept.
-
-1. TOC
-{:toc}
 
 How to choose, restrict and compile a model is on [Models](models.md).
 Refusals of one-loop requests, with their keys and remedies, are on
@@ -26,9 +22,10 @@ pyamplicol model inspect loop_sm
 The rows `supported` (`yes` or `no`) and `issues` (the diagnostic codes
 below, or `none`) of its table say whether the model can generate.
 
+:::{warning}
 A UFO directory is imported as Python code with your privileges. Load only
 models you trust, and prefer the JSON form for automated pipelines.
-{: .warning }
+:::
 
 Each feature below carries one status:
 
@@ -46,14 +43,14 @@ Each feature below carries one status:
 | --- | --- | --- |
 | Input | UFO directories, serialized JSON, compiled models, prepared models | anything else |
 | Fields | scalars, Dirac fermions, vectors, massless spin 2; massive spin 2 (experimental) | Majorana fermions, spin 3/2 and higher; ghosts and Goldstone bosons only as internal lines |
-| Color | one $$\mathrm{SU}(3)$$ with $$N_c = 3$$: singlets, triplets, antitriplets, octets; colored external legs are triplet fermions or octet vectors | sextets, other groups, $$d^{abc}$$, $$\epsilon_{ijk}$$ and sextet tensors |
+| Color | one $\mathrm{SU}(3)$ with $N_c = 3$: singlets, triplets, antitriplets, octets; colored external legs are triplet fermions or octet vectors | sextets, other groups, $d^{abc}$, $\epsilon_{ijk}$ and sextet tensors |
 | Lorentz | `Identity`, `Gamma`, `Gamma5`, `ProjM`, `ProjP`, `Sigma`, `Metric`, `P`, `Epsilon`; `PSlash` in propagators | `C`, `IdentityL`, form factors, functions outside the registry |
-| Three-point vertices | any spins, with color $$1$$, $$\delta$$, $$t^a$$ or $$f^{abc}$$ | $$d^{abc}$$; one- and two-point terms are ignored |
-| Four-point vertices | color-singlet contacts; the $$ff$$ gauge contact; HEFT $$Hggg$$; one $$t^a$$ with a color-singlet leg | other colored contacts (four-fermion operators, $$\delta$$ couplings, $$d^{abc}$$) |
-| Five points and more | color-singlet contacts of any valence; HEFT $$Hgggg$$ | every other colored contact |
+| Three-point vertices | any spins, with color $1$, $\delta$, $t^a$ or $f^{abc}$ | $d^{abc}$; one- and two-point terms are ignored |
+| Four-point vertices | color-singlet contacts; the $ff$ gauge contact; HEFT $Hggg$; one $t^a$ with a color-singlet leg | other colored contacts (four-fermion operators, $\delta$ couplings, $d^{abc}$) |
+| Five points and more | color-singlet contacts of any valence; HEFT $Hgggg$ | every other colored contact |
 | Propagators | standard scalar, Dirac, vector and spin-2 propagators with fixed widths; custom UFO propagators that lower exactly | complex masses at tree level; gauges other than Feynman (massless) and unitary (massive) |
-| Parameters | external and internal, real or complex; the function registry; restriction cards; parameter cards at run time | custom function bodies; $$\epsilon$$-expanded values (the finite part is kept); counterterm vertices at tree level |
-| Processes | $$2 \to n$$ and $$1 \to n$$ at tree level, LC, NLC and full color; one-loop and loop-induced requests on loop models | a tree-level request has no loop-induced channels |
+| Parameters | external and internal, real or complex; the function registry; restriction cards; parameter cards at run time | custom function bodies; $\epsilon$-expanded values (the finite part is kept); counterterm vertices at tree level |
+| Processes | $2 \to n$ and $1 \to n$ at tree level, LC, NLC and full color; one-loop and loop-induced requests on loop models | a tree-level request has no loop-induced channels |
 
 ## Preflight diagnostic codes
 
@@ -63,8 +60,8 @@ unsupported one. An error code makes the model unsupported: `model compile`,
 
 | Code | Severity | Trigger |
 | --- | --- | --- |
-| `unsupported-spin` | error | a particle spin code other than $$-1$$, $$1$$, $$2$$, $$3$$, $$5$$ |
-| `unsupported-color-representation` | error | a particle color code other than $$1$$, $$3$$, $$-3$$, $$8$$ |
+| `unsupported-spin` | error | a particle spin code other than $-1$, $1$, $2$, $3$, $5$ |
+| `unsupported-color-representation` | error | a particle color code other than $1$, $3$, $-3$, $8$ |
 | `majorana-fermion` | error | a spin-1/2 particle whose name equals its antiname |
 | `form-factors` | error | the model declares a form factor |
 | `function-arity` | error | a declared function with a registry name but another number of arguments |
@@ -102,19 +99,19 @@ them.
 
 | Feature | Status | Condition and consequence |
 | --- | --- | --- |
-| Spin codes | supported | $$-1$$ (ghost), $$1$$ (scalar), $$2$$ (Dirac fermion), $$3$$ (vector), $$5$$ (spin 2); any other is `unsupported-spin`. |
+| Spin codes | supported | $-1$ (ghost), $1$ (scalar), $2$ (Dirac fermion), $3$ (vector), $5$ (spin 2); any other is `unsupported-spin`. |
 | Spin 3/2 and higher | rejected | `unsupported-spin`. |
-| Scalars | supported | propagator $$\tfrac{i}{p^2 - m^2 + i m \Gamma}$$. |
+| Scalars | supported | propagator $\tfrac{i}{p^2 - m^2 + i m \Gamma}$. |
 | Dirac fermions | supported | particle and antiparticle must be distinct; standard massive or massless Dirac propagator. |
 | Massless fermions | conditional | Treated as two-component Weyl spinors when the mass is literally `ZERO`, or an internal parameter equal to zero, and the propagator is the loader's default. An external mass parameter that only defaults to zero keeps four-component currents. |
-| Massive–massless fermion lines | conditional | A line that a vertex with a single chiral projector takes from a massive to a massless fermion (every SM $$W$$ vertex, $$Z \to \nu\bar\nu$$, a chiral Yukawa coupling) is served at tree level and at one loop. A vertex with both chiral projections between a massive and a massless fermion is refused at tree level when it reaches a massless external fermion (`dirac-weyl-closure`). |
+| Massive–massless fermion lines | conditional | A line that a vertex with a single chiral projector takes from a massive to a massless fermion (every SM $W$ vertex, $Z \to \nu\bar\nu$, a chiral Yukawa coupling) is served at tree level and at one loop. A vertex with both chiral projections between a massive and a massless fermion is refused at tree level when it reaches a massless external fermion (`dirac-weyl-closure`). |
 | Majorana fermions | rejected | `majorana-fermion` when the name equals the antiname; fermion-number-violating flow is not implemented. |
-| Vectors | supported | Massless vectors take helicities $$\pm 1$$ and Feynman gauge; massive ones $$-1, 0, +1$$ and unitary gauge, decided from the restricted mass at compile time. |
-| Massless spin 2 | supported | helicities $$\pm 2$$, de Donder propagator. A model without its own spin-2 propagator must define the parameter `dim` that the loader's default uses. |
+| Vectors | supported | Massless vectors take helicities $\pm 1$ and Feynman gauge; massive ones $-1, 0, +1$ and unitary gauge, decided from the restricted mass at compile time. |
+| Massless spin 2 | supported | helicities $\pm 2$, de Donder propagator. A model without its own spin-2 propagator must define the parameter `dim` that the loader's default uses. |
 | Massive spin 2 | experimental | `experimental-massive-spin-2`. The Fierz–Pauli propagator and five helicities are implemented, but only the propagator is tested. The model must declare its own propagator. |
 | Ghosts | ignored | A particle with a nonzero ghost number loads but is never external, enters no current and has no propagator. |
-| Spin $$-1$$ without ghost number | rejected | Its propagator is undefined; preparing the model fails when it is needed. |
-| Color codes | supported | $$1$$, $$3$$, $$-3$$, $$8$$, always $$\mathrm{SU}(3)$$ with $$N_c = 3$$; anything else is `unsupported-color-representation`. |
+| Spin $-1$ without ghost number | rejected | Its propagator is undefined; preparing the model fails when it is needed. |
+| Color codes | supported | $1$, $3$, $-3$, $8$, always $\mathrm{SU}(3)$ with $N_c = 3$; anything else is `unsupported-color-representation`. |
 | Colored external states | conditional | A colored external leg must be a triplet or antitriplet fermion or an octet vector. A process that names a colored scalar, an octet fermion or a colored tensor is refused (`ValueError`). |
 | Particles a process may name | supported | positive spin, zero ghost number, not a Goldstone boson, propagating, not an auxiliary. Names match exactly, then without case when the match is unique. |
 | Particle identity | supported | The antiname must exist and be reciprocal; names and PDG codes are unique; a pair of distinct particles has opposite PDG codes; self-conjugate particles are neutral. |
@@ -136,13 +133,13 @@ them.
 | External values | conditional | Every external parameter needs a value in the model or in the selected restriction card. |
 | Expression syntax | conditional | Standard UFO spellings only: `cmath.sqrt`, `cmath.pi` or `pi`, `cmath.sin`, `cmath.cos`, `cmath.asin`, `cmath.acos`, `complex(x, y)`, `complexconjugate`, `cond`, `Theta`, `reglog`, bare `exp`, `log`, `tan`, `atan`, and `**`. Other `cmath.` calls (`cmath.log`, `cmath.exp`, `cmath.tan`) fail to load. |
 | Scientific notation | rejected | Inside an expression, `1.5e-3*x` fails in the loader and `15e-4*x` is a `ModelError` asking for rationals. Write `0.0015*x` or a fraction. |
-| Rational exponents | supported | `x**0.5` is evaluated exactly as $$x^{1/2}$$. |
+| Rational exponents | supported | `x**0.5` is evaluated exactly as $x^{1/2}$. |
 | Parameter dependencies | supported | Internal parameters may refer to each other in any order; cycles are rejected. |
 | Function registry | conditional | The functions listed below the table; anything else is `unknown-functions`. |
 | Functions that pass preflight only | conditional | `log10` and `pow` pass preflight, but a parameter using them fails in the loader. `re`, `im`, `reglogp` and `reglogm` have no tree-level evaluator: a tree parameter using them fails when evaluated (one-loop counterterms evaluate them). |
 | Declared functions | conditional | A declared `Function` must have a registry name and arity (`function-arity` otherwise); its body is ignored in favor of the built-in meaning. |
 | Constants | conditional | `pi` stays exact until evaluation; `complex(0, 1)` is the exact imaginary unit; a bare `I` symbol is not supported. |
-| $$\epsilon$$-expanded values | ignored | At tree level, dictionary-valued parameters and couplings keep only their $$\epsilon^0$$ entry, with one warning from the loader. |
+| $\epsilon$-expanded values | ignored | At tree level, dictionary-valued parameters and couplings keep only their $\epsilon^0$ entry, with one warning from the loader. |
 | Counterterms and decays | ignored | At tree level, counterterm parameters are ordinary parameters, counterterm vertices are dropped, the decays block is never read. |
 | Couplings | supported | Any expression in the parameters, any number of coupling-order names. |
 | Coupling matrix of a vertex | supported | One row per color structure, one column per Lorentz structure; `None` entries are skipped; each cell is its own term. |
@@ -167,21 +164,21 @@ The function registry:
 | Feature | Status | Condition and consequence |
 | --- | --- | --- |
 | Tensor names | supported | `Identity(i, j)`, `Gamma(mu, i, j)`, `Gamma5(i, j)`, `ProjM(i, j)`, `ProjP(i, j)`, `Sigma(mu, nu, i, j)`, `Metric(mu, nu)`, `P(mu, k)` with the UFO conventions; `PSlash(i, j)` only in its two-argument propagator form. |
-| Levi-Civita tensor | conditional | `Epsilon(mu, nu, rho, sigma)` becomes the four-index tensor with ALOHA's convention, $$\epsilon^{0123} = -1$$, in every model. Validated against MadLoop on the axial R2 vertices of `loop_sm`; on other tree vertices (a pseudoscalar coupling to two gluons) it is experimental. |
+| Levi-Civita tensor | conditional | `Epsilon(mu, nu, rho, sigma)` becomes the four-index tensor with ALOHA's convention, $\epsilon^{0123} = -1$, in every model. Validated against MadLoop on the axial R2 vertices of `loop_sm`; on other tree vertices (a pseudoscalar coupling to two gluons) it is experimental. |
 | Other tensor names | rejected | `EpsilonBar`, `C`, `IdentityL`, three-argument `PSlash`, and an accepted name with the wrong number of arguments fail compilation: `ValueError: ... contains unsupported UFO tensors`. |
 | Form factors | rejected | `form-factors`. |
-| `Sigma` | experimental | Expanded as $$\tfrac{i}{2}(\gamma^\mu\gamma^\nu - \gamma^\nu\gamma^\mu)$$; vertices using it are not validated against a reference. |
+| `Sigma` | experimental | Expanded as $\tfrac{i}{2}(\gamma^\mu\gamma^\nu - \gamma^\nu\gamma^\mu)$; vertices using it are not validated against a reference. |
 | Chiral structures | supported | `ProjM`, `ProjP` and `Gamma5`, validated with the packaged Standard Model. |
 | Index conventions | conditional | One-based leg indices, the `1000*component + leg` notation of spin-2 fields and negative dummy indices are accepted; inconsistent indices are a `ValueError`. |
 | Several structures per vertex | supported | Any number of color and Lorentz structures, through the coupling matrix. |
-| Three-point vertices | supported | Any combination of scalars, Dirac fermions, vectors and spin-2 fields, with or without momenta, with color $$1$$, $$\delta$$, $$t^a$$ or $$f^{abc}$$. |
+| Three-point vertices | supported | Any combination of scalars, Dirac fermions, vectors and spin-2 fields, with or without momenta, with color $1$, $\delta$, $t^a$ or $f^{abc}$. |
 | One- and two-point terms | ignored | Tadpole and two-point mixing vertices are dropped without a warning. |
 | Four-point color-singlet contacts | supported | With or without momenta. |
 | Four-point gauge contacts | conditional | Accepted when written as a number times `f(a, b, x) * f(x, c, d)` with one shared adjoint index and no momenta; otherwise `unsupported-contact-color-lowering`. |
-| One generator with a singlet leg | supported | A four-point contact whose color is one `T(a, i, j)` (times a number) and whose fourth leg is a color singlet; validated against MadLoop as the $$q\bar q g X_0$$ R2 counterterm of HC_NLO_X0. |
-| Other colored four-point contacts | rejected | Colored four-fermion operators, $$\delta$$ couplings to singlets, $$d^{abc}$$, and single-$$f$$ shapes outside the HEFT family: `unsupported-contact-color-lowering`. |
+| One generator with a singlet leg | supported | A four-point contact whose color is one `T(a, i, j)` (times a number) and whose fourth leg is a color singlet; validated against MadLoop as the $q\bar q g X_0$ R2 counterterm of HC_NLO_X0. |
+| Other colored four-point contacts | rejected | Colored four-fermion operators, $\delta$ couplings to singlets, $d^{abc}$, and single-$f$ shapes outside the HEFT family: `unsupported-contact-color-lowering`. |
 | Higher-point color-singlet contacts | supported | Any valence, with or without momenta. |
-| Scalar HEFT contacts | conditional | Four-point $$(\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})$$ with color exactly `f(i, j, k)`, and five-point $$(\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})$$ with color exactly `f(...) * f(...)` sharing one index, without a number in the color string. Counterterm vertices may also pair the four adjoint legs as `Identity(a, b) * Identity(c, d)` (a rational factor allowed). |
+| Scalar HEFT contacts | conditional | Four-point $(\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})$ with color exactly `f(i, j, k)`, and five-point $(\mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{8}, \mathbf{1})$ with color exactly `f(...) * f(...)` sharing one index, without a number in the color string. Counterterm vertices may also pair the four adjoint legs as `Identity(a, b) * Identity(c, d)` (a rational factor allowed). |
 | Other colored contacts with five legs or more | rejected | `unsupported-contact-color-lowering`. |
 | Color-singlet four-fermion contacts | experimental | Not refused at tree level but not validated: treat them as unsupported. A one-loop request that reaches one is refused (`multi-fermion-contact`). |
 | Counterterm and loop vertices | ignored | At tree level; a tree-level request uses tree vertices only; one-loop requests read the counterterm vertices, their `type` and `loop_particles` ([One-loop requests](#one-loop-requests)). |
@@ -192,14 +189,14 @@ The function registry:
 
 | Feature | Status | Condition and consequence |
 | --- | --- | --- |
-| Color group | conditional | One $$\mathrm{SU}(3)$$ with $$N_c = 3$$; a second group, or $$\mathrm{SU}(N)$$ with $$N \neq 3$$, is rejected. |
+| Color group | conditional | One $\mathrm{SU}(3)$ with $N_c = 3$; a second group, or $\mathrm{SU}(N)$ with $N \neq 3$, is rejected. |
 | `1` | conditional | Accepted on a vertex whose legs are all color neutral; rejected on a vertex with colored legs. |
 | `Identity(i, j)` | conditional | Both indices point at colored legs of dual (or equal adjoint) representations. |
 | `T(a, i, j)` | supported | Index order: adjoint, fundamental, antifundamental. |
 | `f(a, b, c)` | supported | Three adjoint legs or dummies; a product of two `f` is the four-point gauge structure. |
 | `d(a, b, c)` | rejected | Recognized, then refused at compilation. |
 | `Epsilon`, `EpsilonBar`, `K6`, `K6Bar`, `T6` | rejected | Pass the preflight name check, then fail compilation: `ValueError: color expression contains unsupported UFO tensors`. |
-| Three-point color | conditional | Every three-point color structure must be proportional to $$1$$, $$\delta$$, $$t^a$$ or $$f^{abc}$$, with legs of matching representations; any constant factor. |
+| Three-point color | conditional | Every three-point color structure must be proportional to $1$, $\delta$, $t^a$ or $f^{abc}$, with legs of matching representations; any constant factor. |
 | Color accuracies | supported | LC, NLC and full color, and for trees strict LC and strict NLC, for every accepted model ([Color](color.md)). |
 | NLC and full-color weights | supported | Exact for any number of quark lines and gluons. |
 | Color-charge balance | conditional | After crossing, fundamental and antifundamental legs must balance; otherwise the process has no color plan. |
@@ -208,14 +205,14 @@ The function registry:
 | `all-flow-union` layout | conditional | LC only, with complete coverage. |
 | FFT contraction | conditional | By default (`contraction = "auto"`) NLC and full color try the FFT in recurrence and on-the-fly modes and fall back to direct contraction where a plan does not admit it; forcing the FFT keeps the refusal. Details on [Color](color.md). |
 | Shared-trace optimization | conditional | Applied only to pure gauge-boson processes whose Yang–Mills structure the model provably has; results are exact either way. |
-| Correlations | conditional | Representations $$\mathbf{1}$$, $$\mathbf{3}$$, $$\bar{\mathbf{3}}$$, $$\mathbf{8}$$, in compiled generation over the complete color plan, at LC, NLC, full or strict color; spin vectors on vector legs only ([Spin and color correlations](correlations.md)). |
+| Correlations | conditional | Representations $\mathbf{1}$, $\mathbf{3}$, $\bar{\mathbf{3}}$, $\mathbf{8}$, in compiled generation over the complete color plan, at LC, NLC, full or strict color; spin vectors on vector legs only ([Spin and color correlations](correlations.md)). |
 
 ## Propagators and gauge
 
 | Feature | Status | Condition and consequence |
 | --- | --- | --- |
 | Default or custom | supported | A UFO propagator counts as custom only if it differs from the loader's default for that particle. |
-| Massless vectors | supported | Feynman gauge, $$-i g^{\mu\nu}/p^2$$. |
+| Massless vectors | supported | Feynman gauge, $-i g^{\mu\nu}/p^2$. |
 | Massive vectors | supported | Unitary gauge with a fixed-width denominator; matched Goldstone bosons are absorbed. |
 | Massive vectors in Feynman gauge | conditional | At tree level no such propagator is built in; a custom massive-vector propagator in the UFO is used as written. One-loop requests take 't Hooft–Feynman gauge from the model ([One-loop requests](#one-loop-requests)). |
 | Massless spin 2 | supported | de Donder propagator with the dimension parameter `dim` (default 4). |
@@ -253,7 +250,7 @@ correlations, numerical current reuse and decays work as with every model:
 ## One-loop requests
 
 A one-loop request reads what a tree-level request ignores: the counterterm
-vertices with their `type` and `loop_particles`, the $$R_2$$ vertices, the loop
+vertices with their `type` and `loop_particles`, the $R_2$ vertices, the loop
 content of each coupling order, and the counterterm parameters. The model
 needs a loop declaration, which the shipped loop models carry
 ([One-loop matrix elements](one-loop.md)). Every refusal below is listed with

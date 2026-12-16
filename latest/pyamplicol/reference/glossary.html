@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,159 +770,164 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="glossary">
 <h1>Glossary<a class="headerlink" href="#glossary" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>The terms the guides use, in alphabetical order, each with the page that
 explains it.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="a-to-c">
 <h2>A to C<a class="headerlink" href="#a-to-c" title="Link to this heading">¶</a></h2>
-<p><strong>alias</strong>
-: A second name for a stored process with its particles reordered within each side (<code class="docutils literal notranslate"><span class="pre">ProcessAlias</span></code>). <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a></p>
-<p><strong>arbitrary precision</strong>
-: Evaluation with a chosen number of decimal digits (<code class="docutils literal notranslate"><span class="pre">arithmetic=&quot;arbitrary&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">precision=</span></code>). <a class="reference internal" href="../user/one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a></p>
-<p><strong>artifact</strong>
-: The directory <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code> writes and every interface loads: one model, one or more processes, ready to evaluate. <a class="reference internal" href="../user/artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a></p>
-<p><strong>best-effort value</strong>
-: The value of a one-loop point that no configured method accepted, from an evaluation without the backends’ checks, returned with its refusal and an uncertainty under the status <code class="docutils literal notranslate"><span class="pre">&quot;best-effort&quot;</span></code>. <a class="reference internal" href="../user/one-loop-stability.html#best-effort-values-of-refused-points"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>binary64</strong>
-: IEEE-754 double precision, the default arithmetic. <a class="reference internal" href="../user/runtime-and-selectors.html#precision"><span class="std std-ref">Evaluating matrix elements</span></a></p>
-<p><strong>Born-interfered</strong>
-: A one-loop process with a tree-level amplitude, whose result is the virtual correction; the contrast is a loop-induced process. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>built-in models</strong>
-: The Standard Model and the scalar HEFT model written into pyAmpliCol (<code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>, <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>), shipped with prepared kernels. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
-<p><strong>Catani’s operator</strong>
-: The universal prediction of the infrared poles of a one-loop QCD (and QED) amplitude; <code class="docutils literal notranslate"><span class="pre">check</span></code> compares the computed poles with it. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>color accuracy</strong>
-: Which part of the color sum an artifact computes (<code class="docutils literal notranslate"><span class="pre">lc</span></code>, <code class="docutils literal notranslate"><span class="pre">nlc</span></code>, <code class="docutils literal notranslate"><span class="pre">full</span></code>, <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code>, <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code>), fixed at generation. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
-<p><strong>color connection</strong>
-: An ordered list of <code class="docutils literal notranslate"><span class="pre">EmitGluon</span></code> and <code class="docutils literal notranslate"><span class="pre">SplitGluon</span></code> steps applied to an amplitude in a color correlation. <a class="reference internal" href="correlation-conventions.html#color-connections"><span class="std std-ref">Correlation and color conventions</span></a></p>
-<p><strong>color flow</strong>
-: One color ordering of a leading-color result, named by its word (<code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code>); the flows sum to the LC total. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
-<p><strong>color sector</strong>
-: A numbered part of an artifact’s leading-color plan, which generation can select (<code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code>) or cap (<code class="docutils literal notranslate"><span class="pre">max_color_sectors</span></code>); a color flow is selected at evaluation instead. <a class="reference internal" href="../user/configuration.html#processes-and-multiparticles"><span class="std std-ref">Run card</span></a></p>
-<p><strong>compiled model</strong>
-: The normalized, machine-independent form of a model (<code class="docutils literal notranslate"><span class="pre">.pyAmplicol-model.json</span></code>), written by <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span></code>. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
-<p><strong>complete coverage</strong>
-: An artifact that keeps every helicity and color flow of its process, so that any of them can be selected at evaluation; <code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows it as <code class="docutils literal notranslate"><span class="pre">complete</span></code>. <a class="reference internal" href="../user/quick-start.html"><span class="std std-doc">Quick start: tree level</span></a></p>
-<p><strong>complex-mass scheme</strong>
-: Unstable particles propagate with complex masses $<span class="math notranslate nohighlight">\(\sqrt{m^2 - i m \Gamma}\)</span>$ and the couplings become complex; needed for resonances at one loop. <a class="reference internal" href="../user/one-loop.html#complex-mass-scheme"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>correlation</strong>
-: A matrix element with color charges inserted between the amplitude and its conjugate (color correlation) or with a polarization replaced by a chosen vector (spin correlation). <a class="reference internal" href="../user/correlations.html"><span class="std std-doc">Spin and color correlations</span></a></p>
-<p><strong>counterterm (UV, $<span class="math notranslate nohighlight">\(R_2\)</span>$)</strong>
-: The ultraviolet and rational counterterm vertices a one-loop UFO model provides. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>coupling-order policy</strong>
-: <code class="docutils literal notranslate"><span class="pre">minimal</span></code> (the lowest orders, by the model’s hierarchy) or <code class="docutils literal notranslate"><span class="pre">explicit</span></code> (every order within the limits). <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a></p>
+<dl class="simple myst">
+<dt><strong>alias</strong></dt><dd><p>A second name for a stored process with its particles reordered within each side (<code class="docutils literal notranslate"><span class="pre">ProcessAlias</span></code>). <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a></p>
+</dd>
+<dt><strong>arbitrary precision</strong></dt><dd><p>Evaluation with a chosen number of decimal digits (<code class="docutils literal notranslate"><span class="pre">arithmetic=&quot;arbitrary&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">precision=</span></code>). <a class="reference internal" href="../user/one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a></p>
+</dd>
+<dt><strong>artifact</strong></dt><dd><p>The directory <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code> writes and every interface loads: one model, one or more processes, ready to evaluate. <a class="reference internal" href="../user/artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a></p>
+</dd>
+<dt><strong>best-effort value</strong></dt><dd><p>The value of a one-loop point that no configured method accepted, from an evaluation without the backends’ checks, returned with its refusal and an uncertainty under the status <code class="docutils literal notranslate"><span class="pre">&quot;best-effort&quot;</span></code>. <a class="reference internal" href="../user/one-loop-stability.html#best-effort-values-of-refused-points"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>binary64</strong></dt><dd><p>IEEE-754 double precision, the default arithmetic. <a class="reference internal" href="../user/runtime-and-selectors.html#precision"><span class="std std-ref">Evaluating matrix elements</span></a></p>
+</dd>
+<dt><strong>Born-interfered</strong></dt><dd><p>A one-loop process with a tree-level amplitude, whose result is the virtual correction; the contrast is a loop-induced process. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>built-in models</strong></dt><dd><p>The Standard Model and the scalar HEFT model written into pyAmpliCol (<code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code>, <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code>), shipped with prepared kernels. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
+</dd>
+<dt><strong>Catani’s operator</strong></dt><dd><p>The universal prediction of the infrared poles of a one-loop QCD (and QED) amplitude; <code class="docutils literal notranslate"><span class="pre">check</span></code> compares the computed poles with it. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>color accuracy</strong></dt><dd><p>Which part of the color sum an artifact computes (<code class="docutils literal notranslate"><span class="pre">lc</span></code>, <code class="docutils literal notranslate"><span class="pre">nlc</span></code>, <code class="docutils literal notranslate"><span class="pre">full</span></code>, <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code>, <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code>), fixed at generation. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
+</dd>
+<dt><strong>color connection</strong></dt><dd><p>An ordered list of <code class="docutils literal notranslate"><span class="pre">EmitGluon</span></code> and <code class="docutils literal notranslate"><span class="pre">SplitGluon</span></code> steps applied to an amplitude in a color correlation. <a class="reference internal" href="correlation-conventions.html#color-connections"><span class="std std-ref">Correlation and color conventions</span></a></p>
+</dd>
+<dt><strong>color flow</strong></dt><dd><p>One color ordering of a leading-color result, named by its word (<code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code>); the flows sum to the LC total. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
+</dd>
+<dt><strong>color sector</strong></dt><dd><p>A numbered part of an artifact’s leading-color plan, which generation can select (<code class="docutils literal notranslate"><span class="pre">selected_color_sector_ids</span></code>) or cap (<code class="docutils literal notranslate"><span class="pre">max_color_sectors</span></code>); a color flow is selected at evaluation instead. <a class="reference internal" href="../user/configuration.html#processes-and-multiparticles"><span class="std std-ref">Run card</span></a></p>
+</dd>
+<dt><strong>compiled model</strong></dt><dd><p>The normalized, machine-independent form of a model (<code class="docutils literal notranslate"><span class="pre">.pyAmplicol-model.json</span></code>), written by <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">compile</span></code>. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
+</dd>
+<dt><strong>complete coverage</strong></dt><dd><p>An artifact that keeps every helicity and color flow of its process, so that any of them can be selected at evaluation; <code class="docutils literal notranslate"><span class="pre">inspect</span></code> shows it as <code class="docutils literal notranslate"><span class="pre">complete</span></code>. <a class="reference internal" href="../user/quick-start.html"><span class="std std-doc">Quick start: tree level</span></a></p>
+</dd>
+<dt><strong>complex-mass scheme</strong></dt><dd><p>Unstable particles propagate with complex masses <span class="math notranslate nohighlight">\(\sqrt{m^2 - i m \Gamma}\)</span> and the couplings become complex; needed for resonances at one loop. <a class="reference internal" href="../user/one-loop.html#complex-mass-scheme"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>correlation</strong></dt><dd><p>A matrix element with color charges inserted between the amplitude and its conjugate (color correlation) or with a polarization replaced by a chosen vector (spin correlation). <a class="reference internal" href="../user/correlations.html"><span class="std std-doc">Spin and color correlations</span></a></p>
+</dd>
+<dt><strong>counterterm (UV, <span class="math notranslate nohighlight">\(R_2\)</span>)</strong></dt><dd><p>The ultraviolet and rational counterterm vertices a one-loop UFO model provides. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>coupling-order policy</strong></dt><dd><p><code class="docutils literal notranslate"><span class="pre">minimal</span></code> (the lowest orders, by the model’s hierarchy) or <code class="docutils literal notranslate"><span class="pre">explicit</span></code> (every order within the limits). <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a></p>
+</dd>
+</dl>
 </section>
 <section id="d-to-k">
 <h2>D to K<a class="headerlink" href="#d-to-k" title="Link to this heading">¶</a></h2>
-<p><strong>DDM basis</strong>
-: The Del Duca–Dixon–Maltoni basis of $<span class="math notranslate nohighlight">\((n-2)!\)</span>$ gluon orderings that the FFT contraction uses for Yang–Mills trees. <a class="reference internal" href="../user/color.html#fft-contraction"><span class="std std-ref">Color</span></a></p>
-<p><strong>double-double</strong>
-: Arithmetic with two binary64 numbers per value, about 32 digits. <a class="reference internal" href="../user/one-loop-stability.html#make-a-value-more-accurate"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>effective configuration</strong>
-: The settings a command really uses, after defaults, run card, options, <code class="docutils literal notranslate"><span class="pre">--set</span></code> overrides and adjustments (<code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">config</span> <span class="pre">resolve</span></code>). <a class="reference internal" href="../user/configuration.html"><span class="std std-doc">Run card</span></a></p>
-<p><strong>evaluator backend</strong>
-: How the expressions of an artifact become machine code: JIT, C++ or assembly. <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
-<p><strong>execution mode</strong>
-: How an artifact organizes its work: recurrence, compiled, on-the-fly or eager (deprecated). <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
-<p><strong>FFT contraction</strong>
-: The exact color sum computed by a Fourier transform over permutations instead of the color matrix. <a class="reference internal" href="../user/color.html#fft-contraction"><span class="std std-ref">Color</span></a></p>
-<p><strong>fixed parameter</strong>
-: A model parameter made a constant of a one-loop artifact at generation (<code class="docutils literal notranslate"><span class="pre">[loop.preparation]</span> <span class="pre">fixed_parameters</span></code>). <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>flavor-blind generation</strong>
-: Generating one representative per class of subprocesses related by a flavor relabeling, and recording the others as members. <a class="reference internal" href="../user/process-grouping.html#flavor-blind-generation"><span class="std std-ref">Process grouping</span></a></p>
-<p><strong>graded output</strong>
-: A value split by power of $<span class="math notranslate nohighlight">\(N_c\)</span>$ (<code class="docutils literal notranslate"><span class="pre">evaluate_graded</span></code>): strict accuracies, or full color with <code class="docutils literal notranslate"><span class="pre">color.graded</span> <span class="pre">=</span> <span class="pre">true</span></code>. <a class="reference internal" href="../user/color.html#graded-output"><span class="std std-ref">Color</span></a></p>
-<p><strong>helicity ID</strong>
-: The name of one helicity configuration, one helicity per particle (<code class="docutils literal notranslate"><span class="pre">h:-1,+1,...</span></code>), or the runtime’s short form (<code class="docutils literal notranslate"><span class="pre">h5</span></code>). <a class="reference internal" href="../user/runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a></p>
-<p><strong>kinematics improvement</strong>
-: Moving an input point onto exact momentum conservation and exact mass shells before it is evaluated above binary64. <a class="reference internal" href="../user/one-loop-stability.html#kinematics-improvement"><span class="std std-ref">Numerical stability</span></a></p>
+<dl class="simple myst">
+<dt><strong>DDM basis</strong></dt><dd><p>The Del Duca–Dixon–Maltoni basis of <span class="math notranslate nohighlight">\((n-2)!\)</span> gluon orderings that the FFT contraction uses for Yang–Mills trees. <a class="reference internal" href="../user/color.html#fft-contraction"><span class="std std-ref">Color</span></a></p>
+</dd>
+<dt><strong>double-double</strong></dt><dd><p>Arithmetic with two binary64 numbers per value, about 32 digits. <a class="reference internal" href="../user/one-loop-stability.html#make-a-value-more-accurate"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>effective configuration</strong></dt><dd><p>The settings a command really uses, after defaults, run card, options, <code class="docutils literal notranslate"><span class="pre">--set</span></code> overrides and adjustments (<code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">config</span> <span class="pre">resolve</span></code>). <a class="reference internal" href="../user/configuration.html"><span class="std std-doc">Run card</span></a></p>
+</dd>
+<dt><strong>evaluator backend</strong></dt><dd><p>How the expressions of an artifact become machine code: JIT, C++ or assembly. <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
+</dd>
+<dt><strong>execution mode</strong></dt><dd><p>How an artifact organizes its work: recurrence, compiled, on-the-fly or eager (deprecated). <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
+</dd>
+<dt><strong>FFT contraction</strong></dt><dd><p>The exact color sum computed by a Fourier transform over permutations instead of the color matrix. <a class="reference internal" href="../user/color.html#fft-contraction"><span class="std std-ref">Color</span></a></p>
+</dd>
+<dt><strong>fixed parameter</strong></dt><dd><p>A model parameter made a constant of a one-loop artifact at generation (<code class="docutils literal notranslate"><span class="pre">[loop.preparation]</span> <span class="pre">fixed_parameters</span></code>). <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>flavor-blind generation</strong></dt><dd><p>Generating one representative per class of subprocesses related by a flavor relabeling, and recording the others as members. <a class="reference internal" href="../user/process-grouping.html#flavor-blind-generation"><span class="std std-ref">Process grouping</span></a></p>
+</dd>
+<dt><strong>graded output</strong></dt><dd><p>A value split by power of <span class="math notranslate nohighlight">\(N_c\)</span> (<code class="docutils literal notranslate"><span class="pre">evaluate_graded</span></code>): strict accuracies, or full color with <code class="docutils literal notranslate"><span class="pre">color.graded</span> <span class="pre">=</span> <span class="pre">true</span></code>. <a class="reference internal" href="../user/color.html#graded-output"><span class="std std-ref">Color</span></a></p>
+</dd>
+<dt><strong>helicity ID</strong></dt><dd><p>The name of one helicity configuration, one helicity per particle (<code class="docutils literal notranslate"><span class="pre">h:-1,+1,...</span></code>), or the runtime’s short form (<code class="docutils literal notranslate"><span class="pre">h5</span></code>). <a class="reference internal" href="../user/runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a></p>
+</dd>
+<dt><strong>kinematics improvement</strong></dt><dd><p>Moving an input point onto exact momentum conservation and exact mass shells before it is evaluated above binary64. <a class="reference internal" href="../user/one-loop-stability.html#kinematics-improvement"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+</dl>
 </section>
 <section id="l-to-o">
 <h2>L to O<a class="headerlink" href="#l-to-o" title="Link to this heading">¶</a></h2>
-<p><strong>lane</strong>
-: One loop family and one Laurent coefficient of one point, the unit the reduction accepts or refuses. <a class="reference internal" href="../user/one-loop-stability.html#lane-rescue"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>lane rescue</strong>
-: The reduction of a refused lane again in double-double, then at 500 digits. <a class="reference internal" href="../user/one-loop-stability.html#lane-rescue"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>Laurent coefficients</strong>
-: The finite part, the single pole and the double pole of a one-loop value in the dimensional regulator $<span class="math notranslate nohighlight">\(\epsilon\)</span>$. <a class="reference internal" href="../user/one-loop.html#what-a-result-contains"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>LC flow layout</strong>
-: How a leading-color artifact stores its recursion: fast for one flow summed over helicities (<code class="docutils literal notranslate"><span class="pre">topology-replay</span></code>) or for all flows at one helicity (<code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code>). <a class="reference internal" href="../user/color.html#leading-color-flow-layouts"><span class="std std-ref">Color</span></a></p>
-<p><strong>leading color (LC)</strong>
-: The color accuracy that keeps the terms of order $<span class="math notranslate nohighlight">\(N_c^P\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(N_c^P\)</span><span class="math notranslate nohighlight">\( the highest power of the color matrix; at tree level the amplitudes keep their values at \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
-<p><strong>loop-induced process</strong>
-: A process without a tree-level amplitude; its leading matrix element is $<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$ (<code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code>). <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>multiparticle</strong>
-: A named list of particles (<code class="docutils literal notranslate"><span class="pre">p</span></code>, <code class="docutils literal notranslate"><span class="pre">j</span></code>, <code class="docutils literal notranslate"><span class="pre">all</span></code>), as MadGraph’s <code class="docutils literal notranslate"><span class="pre">define</span></code>. <a class="reference internal" href="../user/processes.html#multiparticles"><span class="std std-ref">Processes</span></a></p>
-<p><strong>next-to-leading color (NLC)</strong>
-: The color accuracy that keeps the powers of $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( down to \)</span><span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>$; with quark lines, the exact coefficient of every color-matrix entry that reaches that order. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
-<p><strong>on-the-fly (OTF)</strong>
-: An execution mode that stores a compact description and builds the evaluation of a selection at its first use (the warm-up). <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
+<dl class="simple myst">
+<dt><strong>lane</strong></dt><dd><p>One loop family and one Laurent coefficient of one point, the unit the reduction accepts or refuses. <a class="reference internal" href="../user/one-loop-stability.html#lane-rescue"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>lane rescue</strong></dt><dd><p>The reduction of a refused lane again in double-double, then at 500 digits. <a class="reference internal" href="../user/one-loop-stability.html#lane-rescue"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>Laurent coefficients</strong></dt><dd><p>The finite part, the single pole and the double pole of a one-loop value in the dimensional regulator <span class="math notranslate nohighlight">\(\epsilon\)</span>. <a class="reference internal" href="../user/one-loop.html#what-a-result-contains"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>LC flow layout</strong></dt><dd><p>How a leading-color artifact stores its recursion: fast for one flow summed over helicities (<code class="docutils literal notranslate"><span class="pre">topology-replay</span></code>) or for all flows at one helicity (<code class="docutils literal notranslate"><span class="pre">all-flow-union</span></code>). <a class="reference internal" href="../user/color.html#leading-color-flow-layouts"><span class="std std-ref">Color</span></a></p>
+</dd>
+<dt><strong>leading color (LC)</strong></dt><dd><p>The color accuracy that keeps the terms of order <span class="math notranslate nohighlight">\(N_c^P\)</span>, <span class="math notranslate nohighlight">\(N_c^P\)</span> the highest power of the color matrix; at tree level the amplitudes keep their values at <span class="math notranslate nohighlight">\(N_c = 3\)</span>. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
+</dd>
+<dt><strong>loop-induced process</strong></dt><dd><p>A process without a tree-level amplitude; its leading matrix element is <span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span> (<code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code>). <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>multiparticle</strong></dt><dd><p>A named list of particles (<code class="docutils literal notranslate"><span class="pre">p</span></code>, <code class="docutils literal notranslate"><span class="pre">j</span></code>, <code class="docutils literal notranslate"><span class="pre">all</span></code>), as MadGraph’s <code class="docutils literal notranslate"><span class="pre">define</span></code>. <a class="reference internal" href="../user/processes.html#multiparticles"><span class="std std-ref">Processes</span></a></p>
+</dd>
+<dt><strong>next-to-leading color (NLC)</strong></dt><dd><p>The color accuracy that keeps the powers of <span class="math notranslate nohighlight">\(N_c\)</span> down to <span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>; with quark lines, the exact coefficient of every color-matrix entry that reaches that order. <a class="reference internal" href="../user/color.html"><span class="std std-doc">Color</span></a></p>
+</dd>
+<dt><strong>on-the-fly (OTF)</strong></dt><dd><p>An execution mode that stores a compact description and builds the evaluation of a selection at its first use (the warm-up). <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
+</dd>
+</dl>
 </section>
 <section id="p-to-r">
 <h2>P to R<a class="headerlink" href="#p-to-r" title="Link to this heading">¶</a></h2>
-<p><strong>particle veto</strong>
-: Removing a particle from the Born, the loops and the counterterms of a one-loop request (MadGraph’s <code class="docutils literal notranslate"><span class="pre">/</span> <span class="pre">x</span></code>). <a class="reference internal" href="../user/one-loop.html#particle-vetoes-at-one-loop"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>pole selection</strong>
-: The poles a one-loop call returns (<code class="docutils literal notranslate"><span class="pre">poles=</span></code>): those of the renormalized virtual (<code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>), none (<code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code>), the UV poles of the bare loops (<code class="docutils literal notranslate"><span class="pre">&quot;uv&quot;</span></code>) or the IR poles of the renormalized virtual (<code class="docutils literal notranslate"><span class="pre">&quot;ir&quot;</span></code>). <a class="reference internal" href="../user/one-loop.html#ultraviolet-and-infrared-poles"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>prepared model</strong>
-: A compiled model with compiled kernels for one evaluator backend (<code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code>), needed by the recurrence, on-the-fly and eager modes for a JSON or UFO model. <a class="reference internal" href="../user/models.html#prepared-models"><span class="std std-ref">Models</span></a></p>
-<p><strong>process group, member</strong>
-: Subprocesses whose matrix elements are equal up to a factor and a reordering of particles; one representative is generated, the members are evaluated through it. <a class="reference internal" href="../user/process-grouping.html"><span class="std std-doc">Process grouping</span></a></p>
-<p><strong>real on-shell scheme</strong>
-: The default one-loop mass scheme: real masses, no widths in the tree-level currents, counterterms renormalizing the real masses. <a class="reference internal" href="../user/one-loop.html#widths-and-the-mass-scheme"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>reduction backend</strong>
-: The library that reduces one-loop numerators to master integrals: NinjaRS or TIRust; <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> chooses per process. <a class="reference internal" href="../user/one-loop-stability.html#reduction-backend"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>refusal (key)</strong>
-: A typed error for a request pyAmpliCol does not serve correctly, named by a short key (<code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>) and given with a remedy. <a class="reference internal" href="refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a></p>
-<p><strong>representative</strong>
-: The generated subprocess of a process group, which serves its members. (A stored process also serves every channel that differs from it only by the order of the incoming or of the outgoing particles: <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a>.) <a class="reference internal" href="../user/process-grouping.html"><span class="std std-doc">Process grouping</span></a></p>
-<p><strong>rescue policy</strong>
-: A ladder of precision levels that evaluates again the points whose accuracy estimate misses a target (Python only, <code class="docutils literal notranslate"><span class="pre">VirtualRescuePolicy</span></code>). <a class="reference internal" href="../user/one-loop-stability.html#rescue-policy"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>resolved evaluation</strong>
-: The values per helicity and color flow (or color component), whose sum is the total. <a class="reference internal" href="../user/runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a></p>
-<p><strong>restricted mode</strong>
-: Symbolica without a valid license: one process, one thread. pyAmpliCol’s own package key avoids it for pyAmpliCol’s calls. <a class="reference internal" href="../user/symbolica-and-licensing.html"><span class="std std-doc">Symbolica and licensing</span></a></p>
-<p><strong>restriction card</strong>
-: MadGraph’s <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> (or <code class="docutils literal notranslate"><span class="pre">.json</span></code>), which fixes parameter values of a UFO model; couplings that vanish at those values are removed. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
-<p><strong>run card</strong>
-: The TOML file with the settings of a command; <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">CARD.toml</span></code> runs it. A card with only an <code class="docutils literal notranslate"><span class="pre">[evaluation]</span></code> table is a runtime-options file. <a class="reference internal" href="../user/configuration.html"><span class="std std-doc">Run card</span></a></p>
-<p><strong>runtime-options file</strong>
-: A run card with only an <code class="docutils literal notranslate"><span class="pre">[evaluation]</span></code> table, read by <code class="docutils literal notranslate"><span class="pre">Runtime.load(options=...)</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate</span> <span class="pre">--card</span></code> and the native interfaces. <a class="reference internal" href="../user/configuration.html#runtime-options"><span class="std std-ref">Run card</span></a></p>
-<p><strong>Rusticol</strong>
-: The native runtime of pyAmpliCol, written in Rust, which every interface uses to evaluate an artifact. <a class="reference internal" href="../user/architecture-overview.html"><span class="std std-doc">How pyAmpliCol works</span></a></p>
+<dl class="simple myst">
+<dt><strong>particle veto</strong></dt><dd><p>Removing a particle from the Born, the loops and the counterterms of a one-loop request (MadGraph’s <code class="docutils literal notranslate"><span class="pre">/</span> <span class="pre">x</span></code>). <a class="reference internal" href="../user/one-loop.html#particle-vetoes-at-one-loop"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>pole selection</strong></dt><dd><p>The poles a one-loop call returns (<code class="docutils literal notranslate"><span class="pre">poles=</span></code>): those of the renormalized virtual (<code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>), none (<code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code>), the UV poles of the bare loops (<code class="docutils literal notranslate"><span class="pre">&quot;uv&quot;</span></code>) or the IR poles of the renormalized virtual (<code class="docutils literal notranslate"><span class="pre">&quot;ir&quot;</span></code>). <a class="reference internal" href="../user/one-loop.html#ultraviolet-and-infrared-poles"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>prepared model</strong></dt><dd><p>A compiled model with compiled kernels for one evaluator backend (<code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code>), needed by the recurrence, on-the-fly and eager modes for a JSON or UFO model. <a class="reference internal" href="../user/models.html#prepared-models"><span class="std std-ref">Models</span></a></p>
+</dd>
+<dt><strong>process group, member</strong></dt><dd><p>Subprocesses whose matrix elements are equal up to a factor and a reordering of particles; one representative is generated, the members are evaluated through it. <a class="reference internal" href="../user/process-grouping.html"><span class="std std-doc">Process grouping</span></a></p>
+</dd>
+<dt><strong>real on-shell scheme</strong></dt><dd><p>The default one-loop mass scheme: real masses, no widths in the tree-level currents, counterterms renormalizing the real masses. <a class="reference internal" href="../user/one-loop.html#widths-and-the-mass-scheme"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>reduction backend</strong></dt><dd><p>The library that reduces one-loop numerators to master integrals: NinjaRS or TIRust; <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> chooses per process. <a class="reference internal" href="../user/one-loop-stability.html#reduction-backend"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>refusal (key)</strong></dt><dd><p>A typed error for a request pyAmpliCol does not serve correctly, named by a short key (<code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>) and given with a remedy. <a class="reference internal" href="refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a></p>
+</dd>
+<dt><strong>representative</strong></dt><dd><p>The generated subprocess of a process group, which serves its members. (A stored process also serves every channel that differs from it only by the order of the incoming or of the outgoing particles: <a class="reference internal" href="../user/processes.html"><span class="std std-doc">Processes</span></a>.) <a class="reference internal" href="../user/process-grouping.html"><span class="std std-doc">Process grouping</span></a></p>
+</dd>
+<dt><strong>rescue policy</strong></dt><dd><p>A ladder of precision levels that evaluates again the points whose accuracy estimate misses a target (Python only, <code class="docutils literal notranslate"><span class="pre">VirtualRescuePolicy</span></code>). <a class="reference internal" href="../user/one-loop-stability.html#rescue-policy"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>resolved evaluation</strong></dt><dd><p>The values per helicity and color flow (or color component), whose sum is the total. <a class="reference internal" href="../user/runtime-and-selectors.html"><span class="std std-doc">Evaluating matrix elements</span></a></p>
+</dd>
+<dt><strong>restricted mode</strong></dt><dd><p>Symbolica without a valid license: one process, one thread. pyAmpliCol’s own package key avoids it for pyAmpliCol’s calls. <a class="reference internal" href="../user/symbolica-and-licensing.html"><span class="std std-doc">Symbolica and licensing</span></a></p>
+</dd>
+<dt><strong>restriction card</strong></dt><dd><p>MadGraph’s <code class="docutils literal notranslate"><span class="pre">restrict_&lt;name&gt;.dat</span></code> (or <code class="docutils literal notranslate"><span class="pre">.json</span></code>), which fixes parameter values of a UFO model; couplings that vanish at those values are removed. <a class="reference internal" href="../user/models.html"><span class="std std-doc">Models</span></a></p>
+</dd>
+<dt><strong>run card</strong></dt><dd><p>The TOML file with the settings of a command; <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">CARD.toml</span></code> runs it. A card with only an <code class="docutils literal notranslate"><span class="pre">[evaluation]</span></code> table is a runtime-options file. <a class="reference internal" href="../user/configuration.html"><span class="std std-doc">Run card</span></a></p>
+</dd>
+<dt><strong>runtime-options file</strong></dt><dd><p>A run card with only an <code class="docutils literal notranslate"><span class="pre">[evaluation]</span></code> table, read by <code class="docutils literal notranslate"><span class="pre">Runtime.load(options=...)</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate</span> <span class="pre">--card</span></code> and the native interfaces. <a class="reference internal" href="../user/configuration.html#runtime-options"><span class="std std-ref">Run card</span></a></p>
+</dd>
+<dt><strong>Rusticol</strong></dt><dd><p>The native runtime of pyAmpliCol, written in Rust, which every interface uses to evaluate an artifact. <a class="reference internal" href="../user/architecture-overview.html"><span class="std std-doc">How pyAmpliCol works</span></a></p>
+</dd>
+</dl>
 </section>
 <section id="s-to-z">
 <h2>S to Z<a class="headerlink" href="#s-to-z" title="Link to this heading">¶</a></h2>
-<p><strong>specialization guard</strong>
-: A model parameter that an artifact holds at its generation value, because generation dropped a term there; changing it is refused. <a class="reference internal" href="../user/runtime-and-selectors.html#parameter-changes-an-artifact-refuses"><span class="std std-ref">Evaluating matrix elements</span></a></p>
-<p><strong>squared coupling order (sector)</strong>
-: The powers of each coupling in a term of the squared amplitude, e.g. $<span class="math notranslate nohighlight">\(\alpha_s^3 \alpha^2\)</span>$ (<code class="docutils literal notranslate"><span class="pre">QCD^6</span> <span class="pre">QED^4</span></code> in the output); one-loop results are returned per sector, never summed. <a class="reference internal" href="../user/processes.html#squared-order-sector-selection"><span class="std std-ref">Processes</span></a></p>
-<p><strong>stability checks</strong>
-: Further evaluations of a point in a rotated frame, with the reduction reversed or rescaled; their deviation is the accuracy estimate. <a class="reference internal" href="../user/one-loop-stability.html#ask-for-an-accuracy-estimate"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>stable ID</strong>
-: The fixed name of a stored process (<code class="docutils literal notranslate"><span class="pre">p_p_to_z_j_j_3</span></code>), in its stored particle order; helicities and color flows have IDs of their own (<code class="docutils literal notranslate"><span class="pre">h:...</span></code>, <code class="docutils literal notranslate"><span class="pre">flow:...</span></code>). <a class="reference internal" href="../user/processes.html#process-ids"><span class="std std-ref">Processes</span></a></p>
-<p><strong>strict LC, strict NLC</strong>
-: The leading degree, or three leading degrees, of the formal $<span class="math notranslate nohighlight">\(1/N_c\)</span>$ expansion of the whole squared amplitude (tree level). <a class="reference internal" href="correlation-conventions.html#strict-lc-and-nlc"><span class="std std-ref">Correlation and color conventions</span></a></p>
-<p><strong>SymJIT</strong>
-: The just-in-time compiler that turns the kernels of a JIT artifact into machine code when the artifact is loaded. <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
-<p><strong>tagged photon</strong>
-: An external photon that couples with $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$ (MadGraph’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code>). <a class="reference internal" href="../user/one-loop.html#external-photons-alpha-0-per-leg"><span class="std std-ref">One-loop matrix elements</span></a></p>
-<p><strong>target (artifact)</strong>
-: The platforms an artifact’s native code runs on; <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> loads on any supported 64-bit little-endian host. <a class="reference internal" href="../user/artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a></p>
-<p><strong>UMAMI</strong>
-: The shared-library interface of matrix elements that MadSpace loads; every tree-level artifact carries a provider. <a class="reference internal" href="../user/umami-api.html"><span class="std std-doc">UMAMI and MadSpace</span></a></p>
-<p><strong>uncertified</strong>
-: A one-loop value returned with the status <code class="docutils literal notranslate"><span class="pre">&quot;success&quot;</span></code> whose accuracy is not established, for example a point off its mass shells. <a class="reference internal" href="../user/one-loop-stability.html#ask-for-an-accuracy-estimate"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>unchecked timing mode</strong>
-: One-loop evaluation without the backends’ acceptance checks, for timing only (<code class="docutils literal notranslate"><span class="pre">reduction_unchecked=True</span></code>). <a class="reference internal" href="../user/one-loop-stability.html#unchecked-timing-mode"><span class="std std-ref">Numerical stability</span></a></p>
-<p><strong>virtual correction</strong>
-: The one-loop amplitude interfered with the tree-level one, $<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>$, renormalized. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
-<p><strong>warm-up</strong>
-: The first evaluation, or an explicit one-point call, that builds what an on-the-fly artifact needs to evaluate a selection. <a class="reference internal" href="../user/generation-modes-and-evaluators.html#explicit-otf-warm-up"><span class="std std-ref">Execution modes and backends</span></a></p>
+<dl class="simple myst">
+<dt><strong>specialization guard</strong></dt><dd><p>A model parameter that an artifact holds at its generation value, because generation dropped a term there; changing it is refused. <a class="reference internal" href="../user/runtime-and-selectors.html#parameter-changes-an-artifact-refuses"><span class="std std-ref">Evaluating matrix elements</span></a></p>
+</dd>
+<dt><strong>squared coupling order (sector)</strong></dt><dd><p>The powers of each coupling in a term of the squared amplitude, e.g. <span class="math notranslate nohighlight">\(\alpha_s^3 \alpha^2\)</span> (<code class="docutils literal notranslate"><span class="pre">QCD^6</span> <span class="pre">QED^4</span></code> in the output); one-loop results are returned per sector, never summed. <a class="reference internal" href="../user/processes.html#squared-order-sector-selection"><span class="std std-ref">Processes</span></a></p>
+</dd>
+<dt><strong>stability checks</strong></dt><dd><p>Further evaluations of a point in a rotated frame, with the reduction reversed or rescaled; their deviation is the accuracy estimate. <a class="reference internal" href="../user/one-loop-stability.html#ask-for-an-accuracy-estimate"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>stable ID</strong></dt><dd><p>The fixed name of a stored process (<code class="docutils literal notranslate"><span class="pre">p_p_to_z_j_j_3</span></code>), in its stored particle order; helicities and color flows have IDs of their own (<code class="docutils literal notranslate"><span class="pre">h:...</span></code>, <code class="docutils literal notranslate"><span class="pre">flow:...</span></code>). <a class="reference internal" href="../user/processes.html#process-ids"><span class="std std-ref">Processes</span></a></p>
+</dd>
+<dt><strong>strict LC, strict NLC</strong></dt><dd><p>The leading degree, or three leading degrees, of the formal <span class="math notranslate nohighlight">\(1/N_c\)</span> expansion of the whole squared amplitude (tree level). <a class="reference internal" href="correlation-conventions.html#strict-lc-and-nlc"><span class="std std-ref">Correlation and color conventions</span></a></p>
+</dd>
+<dt><strong>SymJIT</strong></dt><dd><p>The just-in-time compiler that turns the kernels of a JIT artifact into machine code when the artifact is loaded. <a class="reference internal" href="../user/generation-modes-and-evaluators.html"><span class="std std-doc">Execution modes and backends</span></a></p>
+</dd>
+<dt><strong>tagged photon</strong></dt><dd><p>An external photon that couples with <span class="math notranslate nohighlight">\(\alpha(0)\)</span> (MadGraph’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code>). <a class="reference internal" href="../user/one-loop.html#external-photons-alpha-0-per-leg"><span class="std std-ref">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>target (artifact)</strong></dt><dd><p>The platforms an artifact’s native code runs on; <code class="docutils literal notranslate"><span class="pre">portable-64le</span></code> loads on any supported 64-bit little-endian host. <a class="reference internal" href="../user/artifacts-and-portability.html"><span class="std std-doc">Process artifacts and portability</span></a></p>
+</dd>
+<dt><strong>UMAMI</strong></dt><dd><p>The shared-library interface of matrix elements that MadSpace loads; every tree-level artifact carries a provider. <a class="reference internal" href="../user/umami-api.html"><span class="std std-doc">UMAMI and MadSpace</span></a></p>
+</dd>
+<dt><strong>uncertified</strong></dt><dd><p>A one-loop value returned with the status <code class="docutils literal notranslate"><span class="pre">&quot;success&quot;</span></code> whose accuracy is not established, for example a point off its mass shells. <a class="reference internal" href="../user/one-loop-stability.html#ask-for-an-accuracy-estimate"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>unchecked timing mode</strong></dt><dd><p>One-loop evaluation without the backends’ acceptance checks, for timing only (<code class="docutils literal notranslate"><span class="pre">reduction_unchecked=True</span></code>). <a class="reference internal" href="../user/one-loop-stability.html#unchecked-timing-mode"><span class="std std-ref">Numerical stability</span></a></p>
+</dd>
+<dt><strong>virtual correction</strong></dt><dd><p>The one-loop amplitude interfered with the tree-level one, <span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>, renormalized. <a class="reference internal" href="../user/one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a></p>
+</dd>
+<dt><strong>warm-up</strong></dt><dd><p>The first evaluation, or an explicit one-point call, that builds what an on-the-fly artifact needs to evaluate a selection. <a class="reference internal" href="../user/generation-modes-and-evaluators.html#explicit-otf-warm-up"><span class="std std-ref">Execution modes and backends</span></a></p>
+</dd>
+</dl>
 </section>
 </section>
 

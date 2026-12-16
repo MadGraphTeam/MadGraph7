@@ -8,9 +8,9 @@ description: "What a one-loop request is and what it returns: virtual correction
 # One-loop matrix elements
 
 pyAmpliCol computes two kinds of one-loop matrix elements: the virtual
-correction $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$$
+correction $2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$
 of a process with a tree-level amplitude, and the square
-$$\lvert \mathcal{M}^{(1)} \rvert^2$$ of a loop-induced process, which has none.
+$\lvert \mathcal{M}^{(1)} \rvert^2$ of a loop-induced process, which has none.
 This page says how to request them, what a result contains and which
 conventions it follows, and how to check a request. A first one-loop process
 is on [Quick start: one loop](one-loop-quick-start.md). How accurate a value
@@ -24,7 +24,7 @@ Write the correction in brackets after the process, as in MadGraph, or set
 `process.loop_coupling_orders` in the run card: `g g > t t~ [QCD]` gives the
 virtual correction with its Born, `u u~ > e+ e- [QCD QED]` the joint QCD and
 electroweak correction, and `g g > h h [noborn=QCD]` the
-$$\lvert \mathcal{M}^{(1)} \rvert^2$$ of a loop-induced process
+$\lvert \mathcal{M}^{(1)} \rvert^2$ of a loop-induced process
 ([MadLoop process syntax](#madloop-process-syntax)).
 
 The restriction `no_widths` below sets every width to zero, which the default
@@ -86,7 +86,7 @@ below and prints the translation
 | `[real=QCD]`, `[LOonly=QCD]`, decay chains, `$`, `$$`, `@N` | refused (`madloop-syntax`) |
 
 MadLoop's default selection drops, for a process with Born amplitudes of
-several orders, the squared order of highest power in $$\alpha$$ unless the
+several orders, the squared order of highest power in $\alpha$ unless the
 squared orders are given; pyAmpliCol returns every squared order within the
 request's limits, so compare sector by sector. [Processes](processes.md) gives
 the full syntax and the coupling-order rules.
@@ -94,9 +94,9 @@ the full syntax and the coupling-order rules.
 ## What the model must provide
 
 A one-loop request needs a UFO model with one-loop counterterms: ultraviolet
-(UV) and rational ($$R_2$$) counterterms for the requested corrections. It
+(UV) and rational ($R_2$) counterterms for the requested corrections. It
 also needs a scheme declaration, which says what the counterterms assume
-(regularization scheme, $$\gamma_5$$, renormalization, mass scheme).
+(regularization scheme, $\gamma_5$, renormalization, mass scheme).
 pyAmpliCol ships three such models with their declarations: `loop_sm` for QCD,
 `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` for QCD and electroweak
 corrections. A copy of one of them from MadGraph, and every restriction of it,
@@ -125,8 +125,8 @@ between generations ([Models](models.md)).
 
 A one-loop runtime returns a `VirtualEvaluation`, indexed by phase-space point
 and then by squared coupling order (a sector). Each value is the Laurent
-expansion in the dimensional regulator $$\epsilon$$, with
-$$d = 4 - 2\epsilon$$:
+expansion in the dimensional regulator $\epsilon$, with
+$d = 4 - 2\epsilon$:
 
 $$
 2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle
@@ -136,10 +136,10 @@ $$
 $$
 
 returned as `LaurentCoefficients(finite, single_pole, double_pole)`, that is
-$$c_0$$, $$c_{-1}$$ and $$c_{-2}$$. The conventions are those of MadLoop:
+$c_0$, $c_{-1}$ and $c_{-2}$. The conventions are those of MadLoop:
 
-- the virtual is renormalized, with the model's UV and $$R_2$$ counterterms;
-- the factor $$C_\epsilon$$ stands outside the coefficients, as above, and the
+- the virtual is renormalized, with the model's UV and $R_2$ counterterms;
+- the factor $C_\epsilon$ stands outside the coefficients, as above, and the
   coefficients include every coupling of the model;
 - the scheme is the model's declaration: for the shipped models
   't Hooft-Veltman, four-dimensional external states and real on-shell masses;
@@ -184,17 +184,17 @@ pyamplicol evaluate artifacts/gg_ttx --momenta points.json --mu-r2 1000000
 ```
 
 It prints the same as tables; `--json` adds the coefficients' powers of
-$$\epsilon$$ and the normalization. Neither sums the sectors or divides by the
+$\epsilon$ and the normalization. Neither sums the sectors or divides by the
 Born. `--arithmetic`, `--threads` and every other option are on
 [Command-line options](../reference/command-line.md#one-loop-artifacts).
 
 ## The renormalization scale
 
-Every evaluation needs the squared renormalization scale $$\mu_R^2$$:
+Every evaluation needs the squared renormalization scale $\mu_R^2$:
 `mu_r2=` in Python (one value, or one per point), `--mu-r2` or `--mu-r2-file`
 on the command line, `evaluation.mu_r2` or `evaluation.mu_r2_file` in a run
 card. Values are exact decimal text or numbers. When `evaluate` draws its own
-phase-space points, $$\mu_R^2 = s$$ at each point.
+phase-space points, $\mu_R^2 = s$ at each point.
 
 The model's scale parameter (the external parameter at code 1 of the block
 `LOOP`) is set only this way; naming it as a model parameter is refused. For
@@ -264,7 +264,7 @@ pyamplicol check artifacts/gg_ttx_card
 | `ward` | the value with the polarization of every external gluon and photon replaced by its momentum, which must vanish |
 | `goldstone` | the amplitudes of a massive vector boson and of its Goldstone boson, in 't Hooft-Feynman gauge (loop-induced processes) |
 
-Each row passes when its residue is below the tolerance (default $$10^{-5}$$,
+Each row passes when its residue is below the tolerance (default $10^{-5}$,
 `--tolerance`) relative to the physical size of the compared quantities.
 Precision rises from binary64 to double-double and arbitrary precision for a
 row that does not pass. The exit code is 0 when every process passed, 1 on a
@@ -281,7 +281,7 @@ print(report.processes[0].status, report.exit_code)
 
 In the real on-shell scheme, an external particle that can decay at its own
 mass (a top quark with electroweak corrections) violates the Ward identity in
-the finite part by about $$\Gamma/m$$, where $$\Gamma$$ is its physical width,
+the finite part by about $\Gamma/m$, where $\Gamma$ is its physical width,
 although the values are right. `check`
 fails that row with a hint: check again on a stable spectrum, for example with
 `MW` and `MZ` above the top mass in `fixed_parameters`.
@@ -317,7 +317,7 @@ as MadLoop's `[virt=QCD]`. Where the Born of a sector joins its quark lines in
 more than one way (`u d > u d h` at `QCD=0`, with a Z or a W between the
 lines; `u s > d c g`, with the gluon on either line), loops with electroweak
 particles contribute to the same squared order, so `[QCD]` is not the
-complete order-$$\alpha_s$$ correction of that sector. The dry run,
+complete order-$\alpha_s$ correction of that sector. The dry run,
 generation, `check` and `inspect` print a notice for such a request.
 
 The complete correction: for the Standard Model, the joint `["QCD", "QED"]` correction of
@@ -351,8 +351,8 @@ output = "artifacts/vbf"
 
 One-loop requests are full color by default, the accuracy of MadLoop. Leading
 and next-to-leading color (`color.accuracy = "lc"` or `"nlc"`) project the
-virtual on the leading powers of $$N_c$$ and need a declaration of the
-$$N_c$$ dependence of every counterterm; pyAmpliCol ships one for `loop_sm`. A
+virtual on the leading powers of $N_c$ and need a declaration of the
+$N_c$ dependence of every counterterm; pyAmpliCol ships one for `loop_sm`. A
 request that reaches a counterterm no declaration covers is refused
 (`colour-declaration-coverage`).
 
@@ -453,7 +453,7 @@ mass_scheme = "complex-mass"
 ```
 
 Every particle with a nonzero width then propagates with its complex mass
-$$\sqrt{m^2 - i m \Gamma}$$, which the couplings and counterterms read too.
+$\sqrt{m^2 - i m \Gamma}$, which the couplings and counterterms read too.
 Masses and widths stay real inputs; a width that is zero on the card stays
 zero. The scheme refuses an external particle with a width
 (`cms-external-width`: use `external_widths = "zero"`), a width-carrying
@@ -464,13 +464,13 @@ listed on [Refusals and errors](../reference/refusals-and-errors.md#widths-and-t
 The zero-width limit of the complex-mass scheme is not the real on-shell
 scheme: it keeps the absorptive parts of the renormalization constants. A
 width may be set to zero at run time; in double-double precision a width must
-be zero or at least $$10^{-150}$$ of its mass.
+be zero or at least $10^{-150}$ of its mass.
 
 ## External photons: alpha(0) per leg
 
 With electroweak corrections, an on-shell external photon either couples with
-$$\alpha(0)$$ (a tagged photon, MadGraph's `!a!`: an isolated photon) or keeps
-the coupling of the loops, $$\alpha_{G_\mu}$$ on a $$G_\mu$$ model (an untagged
+$\alpha(0)$ (a tagged photon, MadGraph's `!a!`: an isolated photon) or keeps
+the coupling of the loops, $\alpha_{G_\mu}$ on a $G_\mu$ model (an untagged
 photon: from a PDF or in a jet). `[loop] external_photons` chooses per leg:
 
 | Value | Tagged photons |
@@ -480,10 +480,10 @@ photon: from a PDF or in a jet). `[loop] external_photons` chooses per leg:
 | `"none"` | none; MadLoop standalone's raw values |
 | `[1, 3]` | exactly these legs |
 
-For $$n$$ tagged photons the Born and the virtual are multiplied by
-$$(\alpha(0)/\alpha_{G_\mu})^n$$, and the virtual gains the conversion term of
-MadGraph's convention, $$-2 n\, \delta_{G_\mu,\alpha(0)}$$ times the Born. A
-tagged photon needs a $$G_\mu$$ model with an adjustable $$1/\alpha(0)$$:
+For $n$ tagged photons the Born and the virtual are multiplied by
+$(\alpha(0)/\alpha_{G_\mu})^n$, and the virtual gains the conversion term of
+MadGraph's convention, $-2 n\, \delta_{G_\mu,\alpha(0)}$ times the Born. A
+tagged photon needs a $G_\mu$ model with an adjustable $1/\alpha(0)$:
 `loop_qcd_qed_sm_Gmu` with `restriction = "a0"`. Otherwise the request is
 refused (`external-photon-scheme`); `external_photons = "none"` runs on every
 model. Only requests with the electromagnetic correction convert photons;
@@ -550,9 +550,12 @@ Every refusal key with its remedy is on
 - [Python](python-api.md): the one-loop calls in context.
 - [Profiling](profiling-and-benchmarking.md): timing a one-loop artifact.
 
+## In this section
+
+
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 one-loop-stability
 loop-sm-and-madloop

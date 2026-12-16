@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -1007,8 +1008,31 @@ native build-input digest matches. Cargo builds into a private target directory
 (<code class="docutils literal notranslate"><span class="pre">--target-dir</span></code>; by default <code class="docutils literal notranslate"><span class="pre">cargo-loop-native-&lt;profile&gt;</span></code> next to a set
 <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code>, never the shared one itself), so concurrent dev builds of
 other checkouts neither block the build nor replace its <code class="docutils literal notranslate"><span class="pre">release/</span></code> outputs.</p>
+</section>
+<section id="in-this-section">
+<h2>In this section<a class="headerlink" href="#in-this-section" title="Link to this heading">¶</a></h2>
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 <div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="API_CONTRACT.html">Public API Contract</a></li>
+<li class="toctree-l1"><a class="reference internal" href="CONFIG_CONTRACT.html">Configuration Contract</a></li>
+<li class="toctree-l1"><a class="reference internal" href="ARCHITECTURE_DECISIONS.html">Architecture Decisions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="PACKAGING_CONTRACT.html">Packaging And Release Contract</a></li>
+<li class="toctree-l1"><a class="reference internal" href="PHYSICS_EXTRACTION_CONTRACT.html">Physics Extraction Contract</a></li>
+<li class="toctree-l1"><a class="reference internal" href="MODEL_ASSET_PROVENANCE.html">Model Asset Provenance</a></li>
+<li class="toctree-l1"><a class="reference internal" href="model-assets/README.html">Packaged Model Assets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="ON_THE_FLY_MODE_ARCHITECTURE.html">On-the-fly Mode Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="one-loop-internals.html">One-loop engine internals</a></li>
+<li class="toctree-l1"><a class="reference internal" href="loop_v2/REQUIREMENTS_ADDENDUM.html">Loop engine v2 — binding user requirements addendum (2026-10-20)</a></li>
+<li class="toctree-l1"><a class="reference internal" href="LOOP_MODEL_IR.html">Exact loop-model preparation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="LOOP_SOURCE_COLOR_DATA.html">Source colour data in model bundles</a></li>
+<li class="toctree-l1"><a class="reference internal" href="LOOP_RECTANGULAR_FFT.html">Rectangular Born–loop colour contraction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="loop-flavor-symmetry.html">Loop flavour-symmetry proof</a></li>
+<li class="toctree-l1"><a class="reference internal" href="LOOP_PHYSICAL_KINEMATICS.html">Physical invariant bindings</a></li>
+<li class="toctree-l1"><a class="reference internal" href="LOOP_RESOLVED_EXECUTION.html">Helicity-resolved virtual evaluation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="locked-core-development-install.html">Development install with an existing Community wheel</a></li>
+<li class="toctree-l1"><a class="reference internal" href="recurrence-export-tests.html">Recurrence export: tests and golden vectors</a></li>
+</ul>
 </div>
 </section>
 </section>
@@ -1079,6 +1103,7 @@ other checkouts neither block the build nor replace its <code class="docutils li
 <li><a class="reference internal" href="#continuous-integration">Continuous integration</a></li>
 <li><a class="reference internal" href="#one-loop-test-suite">One-loop test suite</a></li>
 <li><a class="reference internal" href="#optimized-loop-native-builds">Optimized loop native builds</a></li>
+<li><a class="reference internal" href="#in-this-section">In this section</a></li>
 </ul>
 </li>
 </ul>

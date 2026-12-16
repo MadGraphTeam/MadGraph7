@@ -5,7 +5,6 @@ description: "What you see when pyAmpliCol fails or surprises you, why it happen
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Troubleshooting
-{: .no_toc }
 
 This page starts from what you see: an error at installation, an artifact
 that does not load, an unexpected output, a slow run, a value you do not
@@ -14,9 +13,6 @@ links to the page that explains the subject. If you already have a refusal
 key (such as `coloured-width`) or an exception name, look it up in
 [Refusals and errors](../reference/refusals-and-errors.md); the diagnostic
 codes of UFO models are in [UFO model coverage](ufo-model-coverage.md).
-
-1. TOC
-{:toc}
 
 ## First checks
 
@@ -316,8 +312,8 @@ the color sum is already contracted, and only helicities can be selected.
 
 A value computed through Symbolica from Python (precision other than 16, or a
 tree-level correlation) can depend on what else the same Python process
-generated before, normally at a relative level of about $$10^{-30}$$. Near
-degenerate $$2 \to 2$$ kinematics (near forward, or at a threshold) amplify
+generated before, normally at a relative level of about $10^{-30}$. Near
+degenerate $2 \to 2$ kinematics (near forward, or at a threshold) amplify
 this. Where it matters, generate each artifact in a fresh process, for
 example one `pyamplicol generate` per artifact. One-loop evaluations of a
 stored artifact, and binary64 evaluations through the native interfaces, do
@@ -329,7 +325,7 @@ not depend on the history of the process.
 
 Without stability checks an evaluation makes no statement about its
 accuracy. Binary64 loses digits in strongly forward or backward scattering
-(below about $$\lvert t \rvert / s = 10^{-5}$$ in the center-of-mass frame)
+(below about $\lvert t \rvert / s = 10^{-5}$ in the center-of-mass frame)
 and in frames boosted far from it (a Lorentz factor of 200 or more). Ask for
 the stability checks (`[evaluation.stability_checks]`, or
 `--stability-rotations 1 --stability-reduction-direction
@@ -342,7 +338,7 @@ evaluate a flagged point with `arithmetic = "double-double"`
 This is information, not an error. A `[QCD]` request has MadLoop's
 `[virt=QCD]` content: loops of the QCD species only. Where the Born joins
 its quark lines in more than one way, that is not the complete correction of
-order $$\alpha_s$$, and the notice says which request is
+order $\alpha_s$, and the notice says which request is
 ([One-loop matrix elements](one-loop.md)).
 
 ### A one-loop request is refused with a key

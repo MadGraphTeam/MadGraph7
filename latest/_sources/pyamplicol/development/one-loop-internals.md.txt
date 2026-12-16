@@ -6,7 +6,6 @@ description: "Maintainer record of the one-loop safeguards: how each works, what
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # One-loop engine internals
-{: .no_toc }
 
 This page records how the safeguards of one-loop evaluation work, what each
 one records, and the measurements behind the rules on
@@ -15,9 +14,6 @@ maintainers, ordered like the evaluation of a point. The measured numbers
 come from the runs named with them; the per-process benchmark records are in
 [`performance_reports/loop/data/`](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/loop/README.md)
 of the upstream repository.
-
-1. TOC
-{:toc}
 
 ## Vocabulary
 
@@ -42,7 +38,7 @@ what the previous one left.
 1. **Reduction-level checks.** The backend tests each lane and refuses the
    lanes it cannot reduce reliably: TIRust's acceptance checks, NinjaRS's
    stability thresholds, and its conditioning bounds (the box
-   $$\mu$$-expansion bound in binary64, the box-Gram bound in double-double
+   $\mu$-expansion bound in binary64, the box-Gram bound in double-double
    and arbitrary precision). The refusal text names the cause. On by
    default; `reduction_unchecked=True` drops the thresholds and acceptance
    checks, the conditioning bounds stay. In the checked reduction NinjaRS
@@ -96,15 +92,15 @@ per-point NinjaRS fallback point keeps the NinjaRS set
 (`loops.v2.reduction.default_checks` / `backend_checks`). Why: one rotation
 alone under-states the error of accepted TIRust points. The true error lay
 above the one-rotation estimate on 144 of 200 flat `g g > g g g` points, up to
-$$1.1 \times 10^{4}$$ times, and on 24 of 50 `g g > g g g g` points; with the
+$1.1 \times 10^{4}$ times, and on 24 of 50 `g g > g g g g` points; with the
 reduction check, on none of them. The SDK has no per-backend default set:
 for TIRust-served evaluations a caller sets the recommended checks.
 
 The recommended checks are `VirtualStabilityChecks(1, True, rescaled=True)`,
 importable as `pyamplicol.loops.v2.stability.RECOMMENDED_CHECKS`.
 
-**Rotation about the beam axis.** A rotation `"z:..."` (beams along $$z$$)
-leaves both incoming momenta and every energy and $$p_z$$ bitwise unchanged;
+**Rotation about the beam axis.** A rotation `"z:..."` (beams along $z$)
+leaves both incoming momenta and every energy and $p_z$ bitwise unchanged;
 it under-reported a binary64 double pole 23-fold on
 `u u~ > u u~ e+ e-`. **Master-integral rounding.** Only the rescaled check
 recomputes the master integrals: without it the estimate of
@@ -168,7 +164,7 @@ of the target (next section). A value that fails this check fails its point.
 
 ### Target accuracy and its calibration
 
-`reduction_target` (default $$10^{-5}$$) is the relative accuracy of each
+`reduction_target` (default $10^{-5}$) is the relative accuracy of each
 point's result, every squared-order sector against its own size (the rescue's
 `"relative"` metric). On TIRust it sets the acceptance of the method choice
 and of the verified last resort: a value is kept when its two frames agree
@@ -184,11 +180,11 @@ hundred points of five processes.
   same value at another (the acceptance only admits).
 - The target governs only the values the method choice and the last resort
   admit. Rows that pass the gates carry binary64's own reduction error,
-  measured up to about $$10^{-7}$$ relative on the calibration sets, so a
+  measured up to about $10^{-7}$ relative on the calibration sets, so a
   tighter target can be missed by construction.
 - In double-double and arbitrary precision TIRust's method choice is off, so
   the target acts on TIRust through nothing else; it is there the per-point
-  fallback's guard threshold, never below $$10^{-5}$$.
+  fallback's guard threshold, never below $10^{-5}$.
 - On NinjaRS's fast engine, in the checked reduction, it sets the lane target
   of the cancellation rescue, `reduction_target / 64`.
 - A value that is not a finite positive number is refused (`ValueError`;
@@ -213,7 +209,7 @@ fallback serves runs a rotation re-test: the evaluated point (the given
 inputs improved in the call's arithmetic) rotated exactly by the recommended
 checks' rotation and evaluated again, in the call's own arithmetic, never a
 higher one. The point fails typed when that check's relative estimate
-exceeds the limit $$\max(\text{target}, 10^{-5})$$, the target being the
+exceeds the limit $\max(\text{target}, 10^{-5})$, the target being the
 call's `reduction_target` or a rescue level's own. The reason names the
 fallback, TIRust's failure, the arithmetic, the estimate and the limit, e.g.
 
@@ -252,9 +248,9 @@ call's own checks give.
   rejection was found on the regular double-double points measured.
 - The estimate is sampled, not a proven bound. Strongly suppressed helicity
   rows near exactly forward kinematics can be served beyond their own
-  $$10^{-5}$$: at `g g > z z`, $$\theta = 10^{-4}$$ in a rotated frame,
-  double-double rows $$5 \times 10^{-11}$$ of the largest were served
-  $$10^{-2}$$ off at a guard estimate of $$10^{-5}$$.
+  $10^{-5}$: at `g g > z z`, $\theta = 10^{-4}$ in a rotated frame,
+  double-double rows $5 \times 10^{-11}$ of the largest were served
+  $10^{-2}$ off at a guard estimate of $10^{-5}$.
 
 In the SDKs the fallback is recorded in `diagnostics_json`: `"reduction"`
 holds `requested`, `effective`, `reason`, `"fallback"` and
@@ -263,26 +259,26 @@ evaluated again to `{"effective", "reason", "guard_estimate"}` (`effective`
 null: the point failed on NinjaRS too, or its guard rejected it). The SDK's
 guard estimates are the Python API's, bitwise or a few units in the last
 place apart (the SDK forms the color-metric norms of the inclusive
-$$\lvert\mathcal{M}\rvert^2$$ in binary64).
+$\lvert\mathcal{M}\rvert^2$ in binary64).
 
 ## Near-planar NinjaRS hazard
 
-At near-planar $$2 \to 3$$ points (the event plane contains the beam: the
+At near-planar $2 \to 3$ points (the event plane contains the beam: the
 pentagon Gram determinant nearly vanishes) of pentagon families whose rank
 equals their propagator count (all-vector quark loops), NinjaRS's reduction
 can produce finite, badly wrong values in every arithmetic. Its box
-$$\mu$$-expansion's conditioning bound refuses such lanes typed (`Unstable`
+$\mu$-expansion's conditioning bound refuses such lanes typed (`Unstable`
 in the fast engine; `CutFailed { SingularParameter }` in the generic engine),
 so under `"auto"` the fallback fails them typed (in double-double the
-measured `g g > z z z` points at tilts $$0$$, $$10^{-14}$$ and $$10^{-13}$$ out
+measured `g g > z z z` points at tilts $0$, $10^{-14}$ and $10^{-13}$ out
 of the plane). The guard stays as defence in depth.
 
 Measured without the bound (truth: TIRust at 78 digits): `g g > z z z`
-tilted by $$\varepsilon$$ out of its plane was served wrong in binary64 from
-$$\varepsilon \approx 5 \times 10^{-7}$$ ($$2 \times 10^{-2}$$ off at $$10^{-7}$$)
-down to at least $$10^{-12}$$; in double-double at $$\varepsilon = 0$$ (up to
-$$1.3 \times 10^{7}$$ off), $$3.3 \times 10^{-6}$$ off at $$10^{-14}$$ and
-within $$2.1 \times 10^{-10}$$ from $$10^{-13}$$ up.
+tilted by $\varepsilon$ out of its plane was served wrong in binary64 from
+$\varepsilon \approx 5 \times 10^{-7}$ ($2 \times 10^{-2}$ off at $10^{-7}$)
+down to at least $10^{-12}$; in double-double at $\varepsilon = 0$ (up to
+$1.3 \times 10^{7}$ off), $3.3 \times 10^{-6}$ off at $10^{-14}$ and
+within $2.1 \times 10^{-10}$ from $10^{-13}$ up.
 
 - Measured affected: loop-induced `g g > z z z`, `z z g`, `z g g`, `a a g`,
   `a g g` and `W+ W- g`.
@@ -298,7 +294,7 @@ within $$2.1 \times 10^{-10}$$ from $$10^{-13}$$ up.
   estimate).
 
 The binary64 engine refuses a flagged lane when the first-order rounding
-estimate of its boxes' $$\mu$$-expansion terms exceeds $$2^{-17}$$ of the
+estimate of its boxes' $\mu$-expansion terms exceeds $2^{-17}$ of the
 lane's value; the generic engine refuses every lane whose predicted loss of
 digits exceeds the carrier's precision minus 14 bits. Failure texts name the
 test, what was found and what was allowed, for example
@@ -322,7 +318,7 @@ uncertainty of its value. Per Laurent coefficient, pyAmpliCol sums that
 uncertainty and the size of each value over all NinjaRS lanes of a point,
 and fails the point (status `failed`, reason "NinjaRS tracked precision: the
 point's lanes keep ... tracked bits ...") when the largest summed
-uncertainty exceeds $$2^{-r}$$ of the largest summed size. $$r$$ is NinjaRS's
+uncertainty exceeds $2^{-r}$ of the largest summed size. $r$ is NinjaRS's
 own rule for its master integrals at the working precision: 53 bits up to
 212 working bits, a quarter of them above, at most half (53 at 40 digits, 64
 at 57, 66 at 60, 83 at 80). Summed over the point, families that vanish
@@ -337,21 +333,21 @@ identically vanishing poles of a loop-induced amplitude do not fail it.
   double-double point is held to the analogous rule at that point: per
   Laurent coefficient, the tracked uncertainty of its arbitrary-precision
   value, summed over the point's lanes rescued there, must stay below the
-  point carrier's unit roundoff ($$2^{-53}$$, $$2^{-106}$$) of the point's
+  point carrier's unit roundoff ($2^{-53}$, $2^{-106}$) of the point's
   summed lane sizes; otherwise those lanes count as refused at that last
   carrier and the point fails ("NinjaRS tracked precision: the N lanes
   rescued in arbitrary ... keep ... tracked bits ...").
 - A rescue stack evaluates a failed point at its next level.
 
 What it catches: NinjaRS's cut tests miss nearly degenerate box Gram
-determinants (a $$2 \to 3$$ point with a spatially collinear final state,
+determinants (a $2 \to 3$ point with a spatially collinear final state,
 NinjaRS issue 15). Measured (truth: NinjaRS at 150 digits) on 200 points of
-HC05 `g g > x0 g g` at $$\sqrt{s} = 1$$ TeV, two such points were served as
-`success`, $$3.4 \times 10^{18}$$ and $$9.4 \times 10^{13}$$ off at 57 digits
-($$4.7 \times 10^{34}$$ and $$6.7 \times 10^{30}$$ at 40, $$8.2 \times 10^{-5}$$
-and $$4.4 \times 10^{-11}$$ at 80). The test fails exactly these two at 40, 57,
+HC05 `g g > x0 g g` at $\sqrt{s} = 1$ TeV, two such points were served as
+`success`, $3.4 \times 10^{18}$ and $9.4 \times 10^{13}$ off at 57 digits
+($4.7 \times 10^{34}$ and $6.7 \times 10^{30}$ at 40, $8.2 \times 10^{-5}$
+and $4.4 \times 10^{-11}$ at 80). The test fails exactly these two at 40, 57,
 60 and 80 digits (at 80 the second was right), and no other point; every
-other value is unchanged bitwise, the worst within $$1.2 \times 10^{-10}$$
+other value is unchanged bitwise, the worst within $1.2 \times 10^{-10}$
 (40 digits). On `g g > g g g`, `g g > h h`, `g g > z z`, `u u~ > d d~` and
 `g g > z z g` at 40 and 57 digits it fails no point. The default rescue stack
 takes the two points from its 57-digit to its 500-digit level (a stack with
@@ -379,43 +375,43 @@ on-shell and momentum-conservation defect by about the inverse box Gram
 determinant. Neither the reduction-direction check nor a rotation re-test
 sees it (a rotation keeps the defect). Measured at near-forward `g g > h h`
 points given as binary64 texts (gluon legs off shell by up to
-$$5.2 \times 10^{-13}\ \mathrm{GeV}^2$$, Higgs legs by up to
-$$2.0 \times 10^{-10}\ \mathrm{GeV}^2$$): the $$+-$$ helicity rows of
-`evaluate_resolved` ($$10^{-13}$$ to $$10^{-21}$$ of the $$++$$ rows) moved
-$$1.1 \times 10^{-4}$$ to $$9.3 \times 10^{11}$$ from those of the exact point
+$5.2 \times 10^{-13}\ \mathrm{GeV}^2$, Higgs legs by up to
+$2.0 \times 10^{-10}\ \mathrm{GeV}^2$): the $+-$ helicity rows of
+`evaluate_resolved` ($10^{-13}$ to $10^{-21}$ of the $++$ rows) moved
+$1.1 \times 10^{-4}$ to $9.3 \times 10^{11}$ from those of the exact point
 nearby on NinjaRS, while the summed value stayed within
-$$1.2 \times 10^{-9}$$. The kinematics improvement removes that defect. On
+$1.2 \times 10^{-9}$. The kinematics improvement removes that defect. On
 exactly on-shell, momentum-conserving points double-double's own rounding
-remains: there `"auto"` served the $$+-$$ rows of one point
-$$1.8 \times 10^{-5}$$ and $$2.0 \times 10^{-5}$$ off with the guard's estimate
-$$9.3 \times 10^{-6}$$, inside its limit. This is the guard's known
+remains: there `"auto"` served the $+-$ rows of one point
+$1.8 \times 10^{-5}$ and $2.0 \times 10^{-5}$ off with the guard's estimate
+$9.3 \times 10^{-6}$, inside its limit. This is the guard's known
 limitation: strongly suppressed helicity rows near exactly forward
-kinematics can be served beyond their own $$10^{-5}$$; the summed
+kinematics can be served beyond their own $10^{-5}$; the summed
 observables are not affected at that level.
 
-**Near-forward accuracy, measured.** At a nearly degenerate $$2 \to 2$$
+**Near-forward accuracy, measured.** At a nearly degenerate $2 \to 2$
 (sub-)box (a small transverse momentum or a pair near its threshold) a
 binary64 call without stability checks can be far off with no estimate
 (NinjaRS's binary64 engine and oneloop's binary64 box integral): `g g > z z`
-at $$\sqrt{s} = 500$$ GeV and $$\theta = 10^{-4}$$ is off by a factor
-$$10^{18}$$. The recommended checks flag such values and the rescue evaluates
+at $\sqrt{s} = 500$ GeV and $\theta = 10^{-4}$ is off by a factor
+$10^{18}$. The recommended checks flag such values and the rescue evaluates
 them in double-double or arbitrary precision on the improved point (within
-$$10^{-5}$$ on the points measured). An estimate is not a bound: at
-$$W^+W^-$$ production at 1 TeV with $$p_T = 4.9$$ GeV the binary64 estimate
-$$9.2 \times 10^{-6}$$ accepts a value $$4.8 \times 10^{-5}$$ off. Resolved
+$10^{-5}$ on the points measured). An estimate is not a bound: at
+$W^+W^-$ production at 1 TeV with $p_T = 4.9$ GeV the binary64 estimate
+$9.2 \times 10^{-6}$ accepts a value $4.8 \times 10^{-5}$ off. Resolved
 outputs far below the point's largest need about
-$$\log_{10}(\text{largest}/\text{output})$$ plus the conditioning plus the
+$\log_{10}(\text{largest}/\text{output})$ plus the conditioning plus the
 target's digits of working precision: TIRust at 20 to 32 digits can serve
 them badly off, which the recommended checks flag.
 
 **Forward, backward and boosted binary64, measured** (one point each,
 against 60 digits): `g g > a g` (default reduction) is off by
-$$2 \times 10^{-6}$$ relative at $$\lvert t\rvert/s = 10^{-5}$$,
-$$5 \times 10^{-4}$$ at $$10^{-6}$$ and $$2 \times 10^{-2}$$ at $$10^{-7}$$; at
-$$\lvert t\rvert/s = 0.3$$ it is off by $$4 \times 10^{-6}$$ at a boost
-$$\gamma = 200$$ and $$3 \times 10^{-4}$$ at 1000. At each point the stability
+$2 \times 10^{-6}$ relative at $\lvert t\rvert/s = 10^{-5}$,
+$5 \times 10^{-4}$ at $10^{-6}$ and $2 \times 10^{-2}$ at $10^{-7}$; at
+$\lvert t\rvert/s = 0.3$ it is off by $4 \times 10^{-6}$ at a boost
+$\gamma = 200$ and $3 \times 10^{-4}$ at 1000. At each point the stability
 estimate is larger than the error (much larger in the boosted frames);
-double-double is right to $$10^{-15}$$ at every point quoted.
+double-double is right to $10^{-15}$ at every point quoted.
 
 ## Unchecked reductions
 
@@ -447,7 +443,7 @@ and no stability system).
   direct-engine coefficient", a non-finite numerator, NinjaRS's
   `NonFinite`), a master failure (`MasterFailure`, `MasterFailed`), TIRust's
   `InvalidInput`, and a NinjaRS lane refused as `Unstable` (a cut whose two
-  momenta span a Euclidean plane, a near-planar box $$\mu$$-expansion). A
+  momenta span a Euclidean plane, a near-planar box $\mu$-expansion). A
   family outside TIRust's capability stays a call-level `ReductionUnavailable`.
 - **`"auto"`** keeps its rule, each backend in its unchecked form. Its
   per-point fallback acts only on the residual failures, and in
@@ -474,12 +470,12 @@ finite part through the Python API (`Runtime.load(artifact,
 reduction_unchecked=True)`, `evaluate(points, mu_r2=..., poles="none",
 on_failure="return", reduction="tirust" | "ninjars")`) on each row's first
 stream points against TIRust at 256 bits with supplied invariants: the
-largest relative error over the points, then the points above $$10^{-5}$$ and
-the points that fail. TIRust's errors above $$10^{-5}$$ all come from rows its
+largest relative error over the points, then the points above $10^{-5}$ and
+the points that fail. TIRust's errors above $10^{-5}$ all come from rows its
 last resort serves. NinjaRS's zero thresholds return finite values off by up
-to $$10^{64}$$ where its checks refuse the point (`g g > h h h`: a box whose
+to $10^{64}$ where its checks refuse the point (`g g > h h h`: a box whose
 three momenta are linearly dependent, which only its noise tests catch), and
-keep its few points off by up to $$3 \times 10^{-3}$$ that the checked mode
+keep its few points off by up to $3 \times 10^{-3}$ that the checked mode
 serves as well (a triangle cut with a small Gram determinant). Its
 conditioning bound refuses the near-planar `g g > z z z` points in both modes.
 
@@ -549,26 +545,26 @@ reference executor, which refuses it.
 ## Estimates, absolute errors and the finiteness ratio
 
 With stability checks every estimate carries, besides the relative
-estimates, the absolute estimate $$E$$ per sector and Laurent coefficient
-(`absolute`), the scale $$S$$ it is measured against (`magnitude`, the size of
+estimates, the absolute estimate $E$ per sector and Laurent coefficient
+(`absolute`), the scale $S$ it is measured against (`magnitude`, the size of
 the contributions before they cancel) and their largest ratio (`scale`). A
-value with $$\lvert c\rvert \le E$$ is zero within the estimate. In arbitrary
+value with $\lvert c\rvert \le E$ is zero within the estimate. In arbitrary
 precision the ratios are formed from exponent-safe sizes, so they stay right
 beyond binary64's exponent range (at 500 digits, say); `absolute` and
 `magnitude` are binary64 floats and read 0.0 below it. For a loop-induced
-result the pole estimates are $$E/S$$ as well.
+result the pole estimates are $E/S$ as well.
 
 Each lane's `finiteness` is the amplitude-level finiteness ratio of a
-loop-induced point: the largest $$\lVert a_{-k}\rVert_G / S_k(h)$$ over its
+loop-induced point: the largest $\lVert a_{-k}\rVert_G / S_k(h)$ over its
 loop orders, helicity rows and poles, of the order of the carrier's unit
 roundoff for a finite amplitude. It exists exactly when the call computes the
 poles and requests stability checks (a bare `VirtualStabilityChecks()`
 enables none), and is `None` otherwise, also for `poles="none"`. Its scale
-$$S_k(h)$$ is the row's term floor, the amplitude's size before the
+$S_k(h)$ is the row's term floor, the amplitude's size before the
 reduction's own cancellations, which needs every family's tensor moments at
 the point (one unit-numerator reduction per family monomial and point with
 NinjaRS: 1.3 times a plain evaluation on `g g > z z`, 2 times on `g g > h`).
-The checks form it anyway, as the floor of $$E$$; a call without checks pays
+The checks form it anyway, as the floor of $E$; a call without checks pays
 nothing for it. Without the ratio the computed poles still vanish against the
 finite part, a necessary-only cross-check.
 
@@ -578,34 +574,34 @@ where binary64 failed or was refused, in double-double. A failed probe
 refuses the process unless `generation.allow_failed_probes`, which is
 recorded; without the option the record reads `{"status": "off"}`. An exact
 color zero (every color coefficient of the loop amplitude vanishes at
-$$N_c = 3$$, as for `h > g a`, $$\mathrm{Tr}\, T^a = 0$$) evaluates to an exact
+$N_c = 3$, as for `h > g a`, $\mathrm{Tr}\, T^a = 0$) evaluates to an exact
 0 and its lanes say so.
 
 ### The floor weight of loop-induced estimates
 
-The floor weight $$w$$ (`stability_checks.floor_weight`,
+The floor weight $w$ (`stability_checks.floor_weight`,
 `--stability-floor-weight`, `VirtualStabilityChecks(..., floor_weight=)`,
 `VirtualRescueLevel(..., floor_weight=)`, SDK
 `rusticol_virtual_set_stability_floor_weight`) weighs the first-order term of
-a loop-induced estimate's rounding floor, $$w \cdot 2^{14} u\,(N S' + S N')$$,
-with $$N$$ the size of the computed amplitude and $$S$$ the size of what
-cancelled in it, per side of $$\lvert\mathcal{M}\rvert^2$$. The floor stands for
+a loop-induced estimate's rounding floor, $w \cdot 2^{14} u\,(N S' + S N')$,
+with $N$ the size of the computed amplitude and $S$ the size of what
+cancelled in it, per side of $\lvert\mathcal{M}\rvert^2$. The floor stands for
 the roundings no stability check samples.
 
-- With $$w = 1$$ it has its calibrated coverage: on 95,857 binary64 reference
+- With $w = 1$ it has its calibrated coverage: on 95,857 binary64 reference
   points of both backends, every point the earlier floor covered stays within
-  ten times $$E$$ and fewer than 1 in $$10^4$$ exceed $$E$$.
+  ten times $E$ and fewer than 1 in $10^4$ exceed $E$.
 - Unset, the default depends on the highest-point loop the process reduces,
-  in whole floor units ($$w \cdot 2^{14}$$): $$2^{14}$$ units ($$w = 1$$) up to
-  pentagons, $$2^8$$ ($$w = 2^{-6}$$) for hexagons, 4 ($$w = 2^{-12}$$) for
+  in whole floor units ($w \cdot 2^{14}$): $2^{14}$ units ($w = 1$) up to
+  pentagons, $2^8$ ($w = 2^{-6}$) for hexagons, 4 ($w = 2^{-12}$) for
   heptagons and above, not extrapolated beyond. Box and pentagon processes
   have misses below the calibrated count; the hexagon value rests on 2,662
   reference points, the heptagon value on projections of stored estimates
   (693 points), where the full floor overestimates the error by about four
   digits and 4 units leave a typical one-digit overestimate
   (`g g > z z g g g`).
-- $$w = 0$$ leaves twice the checks plus the second-order term
-  $$(16u)^2 S S'$$, which keeps an exact zero "zero within its estimate". A
+- $w = 0$ leaves twice the checks plus the second-order term
+  $(16u)^2 S S'$, which keeps an exact zero "zero within its estimate". A
   weight that is set applies to every process.
 - Precedence per call: a rescue level's own weight, else the call's checks',
   else the runtime options', else the process's default. A layer that names
@@ -616,7 +612,7 @@ the roundings no stability check samples.
   setting (the last call wins; NaN restores the default), which
   `rusticol_virtual_set_stability_checks` keeps.
 - The weight changes no value and no other estimate (the fallback guard
-  keeps deciding with $$16u\,S$$); every estimate reports its weight
+  keeps deciding with $16u\,S$); every estimate reports its weight
   (`VirtualStabilityEstimate.floor_weight`).
 
 ## Lane rescue: carriers, engines and memory
@@ -641,8 +637,8 @@ carriers too, so a row its gates refuse is not sent straight to the costly
   why the rescue cannot live inside the reduction library alone: from its
   binary64 inputs lifted exactly, the shifts and invariants stay
   inconsistent at binary64's rounding, which the reduction of such a lane
-  amplifies (measured on NinjaRS: $$9 \times 10^{-3}$$ relative at worst on
-  `g g > g g g`, $$9 \times 10^{-10}$$ from the rebuilt inputs); only
+  amplifies (measured on NinjaRS: $9 \times 10^{-3}$ relative at worst on
+  `g g > g g g`, $9 \times 10^{-10}$ from the rebuilt inputs); only
   pyAmpliCol holds the point's exact momenta.
 - **Result.** The lane's result, rounded to binary64, takes its place in the
   point's binary64 sum; every other lane, and every point without a refused
@@ -654,8 +650,8 @@ carriers too, so a row its gates refuse is not sent straight to the costly
   rescued lane is served in both frames. With a reduction-direction check in
   the call's checks (also the default set on TIRust's points), a lane accepted
   directly but refused in the re-test frame is rescued, so the point's value
-  can differ, at the rescued lane's rounding ($$3 \times 10^{-15}$$ relative on
-  one $$2 \to 6$$ gluon point; no case on 282 flat `g g > g g g` points), from
+  can differ, at the rescued lane's rounding ($3 \times 10^{-15}$ relative on
+  one $2 \to 6$ gluon point; no case on 282 flat `g g > g g g` points), from
   the same point evaluated with checks without a reduction check.
 - **Accuracy.** The reduction is linear in the coefficients, and the tensor
   integrals they multiply are smooth where a Gram determinant is small: the
@@ -682,8 +678,8 @@ carriers too, so a row its gates refuse is not sent straight to the costly
   0.22 s for a direct call with the rotation and the rescaled check); a
   best-effort point with rescued lanes is re-run too.
 - **Accepted lanes are never rescued**, however inaccurate. On flat
-  $$2 \to 6$$ gluon points (NinjaRS, binary64, one rotation) 23 of 32 points
-  are accepted, and 10 of those have an estimate above $$10^{-5}$$, 3 of them
+  $2 \to 6$ gluon points (NinjaRS, binary64, one rotation) 23 of 32 points
+  are accepted, and 10 of those have an estimate above $10^{-5}$, 3 of them
   above 1.
 
 **Record.** `lane.lane_rescue` (a `VirtualLaneRescue`, `None` without one)
@@ -724,7 +720,7 @@ reduction serves, an error estimate: the unit roundoff times the moduli of the
 terms it summed (each coefficient times its master integral, and the
 rational terms), over the lane's finite part. A lane whose estimate exceeds
 its target (a nearly degenerate cut, for example a two-mass triangle with
-$$P^2$$ close to $$Q^2$$ in `g g > g g g`, cancels its bubble coefficients by
+$P^2$ close to $Q^2$ in `g g > g g g`, cancels its bubble coefficients by
 many orders) is reduced again, within NinjaRS, in double-double: every cut
 level and master at the point improved in double-double (pyAmpliCol's
 kinematics improvement, the same point the lane rescue and a double-double
@@ -755,9 +751,9 @@ ones.
 **The lane target.** It is the call's `reduction_target` divided by a safety
 factor of 64 (`reduction_policy::RESCUE_SAFETY`). A point's error is at most
 its largest lane error times the cross-lane condition number
-$$\sum\lvert\ell\rvert / \lvert\sum \ell\rvert$$ (measured 1.5 to 12 on
+$\sum\lvert\ell\rvert / \lvert\sum \ell\rvert$ (measured 1.5 to 12 on
 `g g > g g g`, growing with the number of lanes), and NinjaRS's estimate bounds
-a lane's error, so a lane target of $$\text{target}/64$$ keeps the point within
+a lane's error, so a lane target of $\text{target}/64$ keeps the point within
 the target where the lanes cancel by less than 64 (a margin of about 5 over
 five gluons for higher multiplicities). Measured (checked binary64 against
 double-double references on `g g > g g g`, `g g > g g g g`, `g g > t t~ g` and
@@ -784,8 +780,8 @@ coefficients' rounding. The SDKs' per-point diagnostics do not record which
 lanes NinjaRS rescued; the Python API, the CLI and `profile`'s records do.
 
 **The generic engine's ladder.** NinjaRS's generic engine (the binary64
-lanes routed to it, squared masses or invariants between 0 and $$10^{-9}$$ in
-the model's units or an invariant within $$10^{-9}$$ of a real squared mass,
+lanes routed to it, squared masses or invariants between 0 and $10^{-9}$ in
+the model's units or an invariant within $10^{-9}$ of a real squared mass,
 and every double-double and arbitrary-precision evaluation) has the same
 rescue in the checked mode: the same lane target, a lane whose measured loss
 misses it reduced again in a higher precision chosen from the loss
@@ -797,7 +793,7 @@ bits even at the worst `g g > g g g` points measured, so the ladder rarely
 acts there; a smaller target makes it act. The unchecked mode runs neither.
 
 **Limits.** Lane results of subnormal magnitude (below about
-$$2.2 \times 10^{-308}$$) from the fast engine are outside the rescue's
+$2.2 \times 10^{-308}$) from the fast engine are outside the rescue's
 accuracy coverage; the generic engine's ladder never serves a subnormal value
 as a success. The improved kinematics (pyAmpliCol's and a caller's
 higher-accuracy input) feed the fast engine's rescue only: the generic
@@ -894,7 +890,7 @@ points only, whatever checks the call asked for:
 
 Why: one rotation alone under-states the error of an unchecked TIRust value
 of a Born-interfered process. Measured with one default rotation (explicit
-TIRust, binary64, flat points seed 1 at $$\sqrt{s} = 1000$$, truth
+TIRust, binary64, flat points seed 1 at $\sqrt{s} = 1000$, truth
 double-double): the one-rotation estimate covered the true error of 220 of
 722 `u u~ > t t~ g g` best-effort points and 39 of 65 `u u~ > d d~ e+ e-`
 ones; with the recommended checks included, 722 of 722 and 65 of 65 (the C
@@ -955,7 +951,7 @@ switched. `result.rescue[i].attempts` shows the backend of every level a
 point reached; `result.rescue[i].reduction` is the returning level's.
 
 **Default stacks.** `VirtualRescuePolicy()`: binary64, double-double, 57
-digits, 500 digits, each with target $$10^{-5}$$ on the relative estimate, one
+digits, 500 digits, each with target $10^{-5}$ on the relative estimate, one
 rotation `"euler:0.1,0.2,0.3"` and the rescaled reduction check, every level
 `"auto"`. For a loop-induced call requesting `"auto"` it is the loop-induced
 default stack: TIRust in binary64, then NinjaRS in binary64, then the
@@ -966,22 +962,22 @@ A stack you build keeps each level's named backend.
 
 **Rotations.** `rotations` takes a count of default rotations, exact
 `Rotation` records or rotation text, including gammaloop's Euler rotation
-`"euler:<alpha>,<beta>,<gamma>"` $$= R_z(\gamma)\,R_y(\beta)\,R_x(\alpha)$$ in
+`"euler:<alpha>,<beta>,<gamma>"` $= R_z(\gamma)\,R_y(\beta)\,R_x(\alpha)$ in
 radians, rounded once to an exact rotation.
 
 **The stall rule.** Accepted points are never evaluated again. A point whose
 estimate grew, against the next lower precision (the same backend's estimate
 there, else the larger where two backends ran), at least by the square root
 of the two levels' unit-roundoff ratio is not escalated: that is the
-signature of a numerical zero (its value is rounding of size $$u^2$$ while
-its error falls like $$u$$, so its relative estimate grows like $$1/u$$). It
+signature of a numerical zero (its value is rounding of size $u^2$ while
+its error falls like $u$, so its relative estimate grows like $1/u$). It
 keeps that level's value with the target not met, detail `not escalated`.
-This stops an integrated zero (`g g > z`, Landau-Yang: $$4.7 \times 10^{15}$$
-in binary64, $$8.4 \times 10^{33}$$ in double-double, a growth of
-$$1.8 \times 10^{18}$$ against the $$4.7 \times 10^{7}$$ needed) at double-double.
-A real point escalates: its estimate falls with $$u$$, or at a ruined point
+This stops an integrated zero (`g g > z`, Landau-Yang: $4.7 \times 10^{15}$
+in binary64, $8.4 \times 10^{33}$ in double-double, a growth of
+$1.8 \times 10^{18}$ against the $4.7 \times 10^{7}$ needed) at double-double.
+A real point escalates: its estimate falls with $u$, or at a ruined point
 stays flat and noisy above 1 (HC05 point 29: 13.96 at 50 digits, 48.8 at 57,
-a growth of 3.5 against the $$3.2 \times 10^{3}$$ needed); a failed attempt
+a growth of 3.5 against the $3.2 \times 10^{3}$ needed); a failed attempt
 never stops a point.
 
 **Statuses and records.** Each lane of the result is the evaluation of the
@@ -1036,7 +1032,7 @@ that accepts it and the last level keeps its result. gammaloop's
 `escalate_if_exact_zero`, `loop_momenta_norm_escalation_factor` and
 `escalate_for_large_weight_threshold` have no counterpart (a loop-induced
 zero is accepted by the `"scale"` metric). The default ladder differs from
-gammaloop's defaults (f64, f128, 1000-bit arb, target $$10^{-5}$$, the same
+gammaloop's defaults (f64, f128, 1000-bit arb, target $10^{-5}$, the same
 rotation) in three ways:
 
 - the rescaled reduction check is added, because a rotation keeps every
@@ -1060,51 +1056,51 @@ carrier's arithmetic, MadLoop's `ImprovePSPoint`. Binary64 evaluations are
 improved only with `kinematics_improvement_binary64 = true`.
 
 - **`"z-shift"`** (default; MadLoop's `ImprovePSPoint = 2`, the "original"
-  method of `improve_ps.inc`): every final state keeps $$E, p_x, p_y$$ and
-  takes $$p_z$$ on its shell, and the two massless initial states, which must
-  lie along the $$z$$ axis, take the closed-form $$E/p_z$$ shifts that restore
-  conservation. Where it refuses (beams off the $$z$$ axis, massive or one
+  method of `improve_ps.inc`): every final state keeps $E, p_x, p_y$ and
+  takes $p_z$ on its shell, and the two massless initial states, which must
+  lie along the $z$ axis, take the closed-form $E/p_z$ shifts that restore
+  conservation. Where it refuses (beams off the $z$ axis, massive or one
   initial state, a negative energy) MadLoop's own fallback runs
   `"rescaling"`. Where the point MadLoop's chain produces misses exactness or
   both variants refuse, the chain finishes with `"projection"`, continuing
   from MadLoop's point; only if the projection refuses too is the point
   evaluated as given (typed), or, after a produced point, used with the
   `kinematics-inexact` record. So the default is exact in every frame: on
-  points whose beams are along $$z$$ it is MadLoop's z-shift bit for bit,
+  points whose beams are along $z$ it is MadLoop's z-shift bit for bit,
   elsewhere the projection of MadLoop's point. A final state of small
-  $$\lvert p_z\rvert$$ moves by about $$\sqrt{2E\,\delta E}$$ rather than by the
-  input's defect (up to about $$10^{-8}$$ relative on values; MadLoop behaves
+  $\lvert p_z\rvert$ moves by about $\sqrt{2E\,\delta E}$ rather than by the
+  input's defect (up to about $10^{-8}$ relative on values; MadLoop behaves
   so), and one whose given energy lies below its transverse mass keeps a
   shell defect of the input's order after the z-shift, which the finish
   removes.
 - **`"rescaling"`** (MadLoop's `ImprovePSPoint = 1`; fallback `"z-shift"`,
   finish `"projection"`): the last particle balances the 3-momentum, every
-  3-momentum is scaled (particle 1 by $$x^2$$, the others by $$x$$, $$x$$ from
+  3-momentum is scaled (particle 1 by $x^2$, the others by $x$, $x$ from
   Newton on the energy balance) and every energy is put on its shell. As
-  MadLoop codes it, it leaves the 3-momentum residual $$(x^2 - x)\,\vec p_1$$,
+  MadLoop codes it, it leaves the 3-momentum residual $(x^2 - x)\,\vec p_1$,
   of the input's order: on shell but not exactly conserving. In a frame whose
-  beams are not along $$z$$ the default's MadLoop step produces this point, and
+  beams are not along $z$ the default's MadLoop step produces this point, and
   near forward, backward or a threshold NinjaRS amplifies its residual by
   about the inverse box Gram determinant, where no rotation or rescaling
-  check can see it: `g g > z z` at $$\theta = 10^{-4}$$, rotated and boosted,
+  check can see it: `g g > z z` at $\theta = 10^{-4}$, rotated and boosted,
   was returned 5.3 off at double-double, met at estimate
-  $$1.6 \times 10^{-7}$$, without the finish. The finish removes it.
+  $1.6 \times 10^{-7}$, without the finish. The finish removes it.
 - **`"projection"`**: the frame-independent minimal-norm projection of the
   external momenta onto the shells and the four conservation equations
-  (Gauss-Newton $$x \leftarrow x - J^{T}(J J^{T})^{-1} c(x)$$, Euclidean on the
+  (Gauss-Newton $x \leftarrow x - J^{T}(J J^{T})^{-1} c(x)$, Euclidean on the
   components), iterated until the residual is at the carrier's rounding or
   stops decreasing (two to three steps from a binary64 input). Selected, it
   runs alone from the given point; it is also the finish of both MadLoop
   selections.
 - **`"off"`**: no improvement in any carrier. Switched off above binary64, a
   near-forward binary64 point can be served far off without any flag
-  (`g g > z z` at $$\theta = 10^{-4}$$, double-double, `"auto"`: a relative
+  (`g g > z z` at $\theta = 10^{-4}$, double-double, `"auto"`: a relative
   error of 5.25, flagged by no check or guard; correct with the default),
   because the rotation checks and the fallback guard act on the same inexact
   point.
 
 The shells are the masses the evaluation binds for the external states (a
-leg without a bound mass keeps its own $$p^2$$). The improvement runs once per
+leg without a bound mass keeps its own $p^2$). The improvement runs once per
 point and carrier from the caller's exact inputs, in the caller's leg order,
 never on an already improved point: every rescue level and the per-point
 fallback start from the original inputs in their own carrier, and the
@@ -1112,12 +1108,12 @@ stability checks rotate the improved point. An exactly physical input is
 evaluated unchanged.
 
 **MadLoop's bounds.** MadLoop's input sanity test runs first for the two
-MadLoop variants (`IS_PHYSICAL`: a conservation defect above $$10^{-6}$$ of the
-summed energies, or a shell defect $$\sqrt{\lvert p^2 - m^2\rvert}$$ above
-$$10^{-2}$$ of a leg's $$\lvert E\rvert + \lvert p_x\rvert + \lvert p_y\rvert + \lvert p_z\rvert$$;
+MadLoop variants (`IS_PHYSICAL`: a conservation defect above $10^{-6}$ of the
+summed energies, or a shell defect $\sqrt{\lvert p^2 - m^2\rvert}$ above
+$10^{-2}$ of a leg's $\lvert E\rvert + \lvert p_x\rvert + \lvert p_y\rvert + \lvert p_z\rvert$;
 the defect's magnitude is tested, where MadLoop's own test is signed): an
 input failing it is evaluated as given with the typed warning (code 1), with
-no finish. Every variant refuses a move above $$10^{-2}$$ of the summed
+no finish. Every variant refuses a move above $10^{-2}$ of the summed
 components (`IS_CLOSE`, code 999). These bounds concern the input, not the
 carrier. They are overridable at the improvement's own entry, not by an
 evaluation setting: `pyamplicol.kinematics.improve(points, n_initial,
@@ -1153,12 +1149,12 @@ binary64 switch toward the binary64 masses of the native runtime's external
 wavefunctions, the same code as the C ABI's.
 
 **How far it moves a point.** On 3000 profiling points each of `g g > g g`,
-`g g > g g g` and `g g > t t~ g`, in units of $$\sqrt{\hat s}$$ times binary64's
+`g g > g g g` and `g g > t t~ g`, in units of $\sqrt{\hat s}$ times binary64's
 unit roundoff, the double-double point lies a median 0.4 to 2 such units from
-the input, 99 % within 150, at most $$5.3 \times 10^{3}$$ (a final-state leg
-nearly transverse to the beams, whose $$p_z$$ the default re-solves from its
+the input, 99 % within 150, at most $5.3 \times 10^{3}$ (a final-state leg
+nearly transverse to the beams, whose $p_z$ the default re-solves from its
 shell); the projection stays within 1.5 units (invariants within 4.7 units of
-$$\hat s$$). Either is at most $$6 \times 10^{-13}$$ relative.
+$\hat s$). Either is at most $6 \times 10^{-13}$ relative.
 
 ### Higher-accuracy input kinematics
 
@@ -1186,7 +1182,7 @@ last digits.
 ### The shell-consistency screen
 
 A one-loop amplitude binds every invariant that one external leg fixes to
-that leg's bound squared mass, never to the $$p^2$$ of the given momenta: at a
+that leg's bound squared mass, never to the $p^2$ of the given momenta: at a
 point off those shells the value is no amplitude of consistent kinematics,
 and a stable reduction does not certify it. In the checked mode every
 virtual evaluation (summed, correlated, resolved and selected outputs, every
@@ -1201,8 +1197,8 @@ $$
 \end{aligned}
 $$
 
-with $$t$$ the call's `reduction_target` and $$u$$ the unit roundoff of the
-carrier each leg's components were supplied in ($$2^{-53}$$ for a Python float;
+with $t$ the call's `reduction_target` and $u$ the unit roundoff of the
+carrier each leg's components were supplied in ($2^{-53}$ for a Python float;
 0 for an exact spelling: an integer, a decimal text or `Decimal`), or the
 evaluating carrier's when coarser. A leg beyond it marks the point: its
 original value is served, its lane carries the reason in `uncertified` ("off
@@ -1220,18 +1216,18 @@ The native SDKs do not run the screen.
 ## Momenta, masses and units in the loop integrals
 
 **External invariants.** Every arithmetic takes each external leg's invariant
-$$p^2$$ in the loop integrals to be the leg's squared mass at the evaluation's
-model parameters, exactly, rather than the $$p^2$$ of the supplied momenta;
+$p^2$ in the loop integrals to be the leg's squared mass at the evaluation's
+model parameters, exactly, rather than the $p^2$ of the supplied momenta;
 everything else (trees, wavefunctions, loop-momentum shifts, invariants of
 several legs) uses the momenta as given. Momenta rounded to binary64 sit off
-their shells by about $$10^{-16}$$ relative, so a point copied from a binary64
+their shells by about $10^{-16}$ relative, so a point copied from a binary64
 evaluation gives the same finite part and poles in double-double and
 arbitrary precision, to the accuracy of the binary64 value; double-double and
 arbitrary precision agree with each other to double-double accuracy. A point
-off its shells by a relative $$\delta$$ moves the result at order $$\delta$$.
+off its shells by a relative $\delta$ moves the result at order $\delta$.
 
 **Light masses in binary64.** The fast binary64 reduction compares squared
-masses and invariants with an absolute constant, $$10^{-9}$$ in the model's
+masses and invariants with an absolute constant, $10^{-9}$ in the model's
 units. A `double` evaluation never applies these: a loop whose squared masses
 or invariants at a point fall in that window (a keV-scale internal mass in
 GeV, the electron mass in TeV) is reduced by the exact generic binary64
@@ -1245,26 +1241,26 @@ can lose several digits, and one beside a massive leg can fail with a
 non-finite master integral. Such a loop is as accurate as binary64's master
 integrals at its arguments, and the rotation and reduction-direction checks
 reuse those masters, so they do not see that error (`u u~ > t t~` with a
-$$10^{-6}$$ GeV top: $$2.5 \times 10^{-6}$$ off with estimates of
-$$4 \times 10^{-15}$$); only the rescaled check, which recomputes the masters,
+$10^{-6}$ GeV top: $2.5 \times 10^{-6}$ off with estimates of
+$4 \times 10^{-15}$); only the rescaled check, which recomputes the masters,
 does.
 
 **Units and the beam axis in binary64.** The fast engine has no absolute
 constant tied to the beam axis or to the units: its light-like spinors are
-formed from the larger light-cone component, with no window around the $$z$$
+formed from the larger light-cone component, with no window around the $z$
 axis (NinjaRS issue 10). With every momentum and dimensionful parameter
-scaled from GeV by factors from $$10^{-6}$$ to $$3 \times 10^{7}$$
-(`g g > t t~`, `u u~ > d d~ g`, beams along $$z$$ or rotated off it), a
+scaled from GeV by factors from $10^{-6}$ to $3 \times 10^{7}$
+(`g g > t t~`, `u u~ > d d~ g`, beams along $z$ or rotated off it), a
 binary64 virtual keeps its value and its estimate, and a final-state leg
-between $$10^{-8}$$ and $$10^{-3}$$ rad from the $$z$$ axis loses no accuracy
+between $10^{-8}$ and $10^{-3}$ rad from the $z$ axis loses no accuracy
 (the rotation and reduction-direction checks agree to about
-$$2 \times 10^{-14}$$). Light internal masses are the exception above.
+$2 \times 10^{-14}$). Light internal masses are the exception above.
 
 ## Rank beyond N+2 (TIR-only artifacts)
 
 Open, untested for correctness. NinjaRS reduces loop numerators of rank at
-most $$N+2$$ over $$N$$ propagators; TIRust has no such limit (its own
-capability query decides). A family beyond $$N+2$$, which effective operators
+most $N+2$ over $N$ propagators; TIRust has no such limit (its own
+capability query decides). A family beyond $N+2$, which effective operators
 produce (in Feynman gauge each insertion of a dimension-five or -six operator
 with both loop legs raises the rank by at most one, so it takes three such
 insertions, e.g. `g g > x0 x0 x0` in HC_NLO_X0), is generated when TIRust
@@ -1275,11 +1271,11 @@ explicit `"ninjars"` (also as the cross-backend check or a rescue level's
 backend) is refused typed (`ReductionUnavailable`), as is a generation
 default `loop.reduction = "ninjars"`; a native extension without TIRust
 refuses the artifact. Such results carry no correctness claim: the rational
-terms (R2) and counterterms of rank $$> N+2$$ numerators would need
+terms (R2) and counterterms of rank $> N+2$ numerators would need
 dimension-eight operators that no model provides, so the values are neither
 validated against a reference nor gauge invariant in general. The feature
 only runs (`tools/loop_v2_eft_execution.py`: the two backends agree on the
-families NinjaRS reduces). Artifacts whose families stay within $$N+2$$ are
+families NinjaRS reduces). Artifacts whose families stay within $N+2$ are
 unaffected.
 
 ## What a loop artifact stores

@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -885,7 +886,7 @@ leave a gap in the numbering, so the others keep their IDs.</p>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">process.max_quark_lines</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">--max-quark-lines</span> <span class="pre">N</span></code></p></td>
-<td><p>drops a concrete process with more than $<span class="math notranslate nohighlight">\(N\)</span>$ external quark lines (every model, tree level and one loop)</p></td>
+<td><p>drops a concrete process with more than <span class="math notranslate nohighlight">\(N\)</span> external quark lines (every model, tree level and one loop)</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">process.flavor_scheme</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">--flavor-scheme</span> <span class="pre">N</span></code></p></td>
@@ -1048,26 +1049,28 @@ or in the run card:</p>
 </div>
 <p>A sector is served when its power of every named order passes; an order not
 named has no limit, and a missing order has power 0. Powers count the
-fundamental couplings $<span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(e\)</span>$, as MG5_aMC does. pyAmpliCol computes
+fundamental couplings <span class="math notranslate nohighlight">\(g_s\)</span> and <span class="math notranslate nohighlight">\(e\)</span>, as MG5_aMC does. pyAmpliCol computes
 the virtual correction only, so the constraints read the sectors of the
 virtual, as MadLoop’s <code class="docutils literal notranslate"><span class="pre">[virt=...]</span></code> does:</p>
 <ul class="simple">
-<li><p>a Born-interfered sector, $<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>$,
+<li><p>a Born-interfered sector, <span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>,
 has the order of the Born amplitude plus that of the loop amplitude;</p></li>
-<li><p>a loop-induced sector, $<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$, has the order of
+<li><p>a loop-induced sector, <span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>, has the order of
 the two loop amplitudes.</p></li>
 </ul>
 <p>For <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">QCD^2&lt;=4</span> <span class="pre">QED^2&lt;=6</span> <span class="pre">[QCD</span> <span class="pre">QED]</span></code> the four sectors
-$<span class="math notranslate nohighlight">\(\mathrm{QCD}^6\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\mathrm{QCD}^4\mathrm{QED}^2\)</span><span class="math notranslate nohighlight">\(,
-\)</span><span class="math notranslate nohighlight">\(\mathrm{QCD}^2\mathrm{QED}^4\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\mathrm{QED}^6\)</span>$ become the last three:
+<span class="math notranslate nohighlight">\(\mathrm{QCD}^6\)</span>, <span class="math notranslate nohighlight">\(\mathrm{QCD}^4\mathrm{QED}^2\)</span>,
+<span class="math notranslate nohighlight">\(\mathrm{QCD}^2\mathrm{QED}^4\)</span> and <span class="math notranslate nohighlight">\(\mathrm{QED}^6\)</span> become the last three:
 the QCD correction to the QCD Born squared is dropped. Only the served
 sectors are generated, reported and summed, in Python, on the command line
 and in the native interfaces. A served sector equals the same sector of the
 unrestricted request. A selection that keeps no sector of a process is
 refused with <code class="docutils literal notranslate"><span class="pre">squared-order-selection</span></code>.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
 <p>MG5_aMC’s full NLO mode applies squared-order constraints to the Born orders;
-pyAmpliCol follows MadLoop’s reading above.
-{: .note }</p>
+pyAmpliCol follows MadLoop’s reading above.</p>
+</div>
 </section>
 </section>
 <section id="tree-level-support-and-omitted-candidates">
@@ -1105,7 +1108,7 @@ asks for <code class="docutils literal notranslate"><span class="pre">--full-phy
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">external_permutation</span></code> maps the stored process onto the order you asked for:
-stored leg $<span class="math notranslate nohighlight">\(r\)</span><span class="math notranslate nohighlight">\( takes the momentum of your leg \)</span><span class="math notranslate nohighlight">\(\pi(r)\)</span>$, counted from 0.</p>
+stored leg <span class="math notranslate nohighlight">\(r\)</span> takes the momentum of your leg <span class="math notranslate nohighlight">\(\pi(r)\)</span>, counted from 0.</p>
 <section id="how-a-selector-is-resolved">
 <h3>How a selector is resolved<a class="headerlink" href="#how-a-selector-is-resolved" title="Link to this heading">¶</a></h3>
 <p>A selector is matched in this order, and the first match wins:</p>

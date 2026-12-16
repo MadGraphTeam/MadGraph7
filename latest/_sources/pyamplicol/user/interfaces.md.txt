@@ -20,7 +20,7 @@ in [Run card](configuration.md).
 
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 command-line-interface
 python-api

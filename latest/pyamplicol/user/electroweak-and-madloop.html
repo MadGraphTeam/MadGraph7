@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -774,8 +775,8 @@ counterterms (<a class="reference external" href="https://arxiv.org/abs/1804.100
 <a class="reference external" href="https://github.com/mg5amcnlo/UFOmodeldb">UFOmodeldb</a> publishes them, with all
 their restriction cards and a patch that fixes four defects:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code>, in the $<span class="math notranslate nohighlight">\(\alpha(m_Z)\)</span>$ input scheme;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>, in the $<span class="math notranslate nohighlight">\(G_\mu\)</span>$ input scheme.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code>, in the <span class="math notranslate nohighlight">\(\alpha(m_Z)\)</span> input scheme;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>, in the <span class="math notranslate nohighlight">\(G_\mu\)</span> input scheme.</p></li>
 </ul>
 <p>Electroweak (<code class="docutils literal notranslate"><span class="pre">QED</span></code>) and joint (<code class="docutils literal notranslate"><span class="pre">QCD</span></code>, <code class="docutils literal notranslate"><span class="pre">QED</span></code>) corrections run on them with no
 <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> table. This page gives the recipe, what the models bring, the
@@ -787,22 +788,22 @@ more corrections of the shipped copies:</p>
 <ul class="simple">
 <li><p><strong>Charm-down Goldstone parameters.</strong> The two axial charm-down Goldstone
 parameters (<code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code>, <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code>) take the CKM element
-$<span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\(, not \)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\(. They enter only the \)</span><span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms of the
-\)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(g g G^- G^+\)</span>$ vertices; the tree-level couplings
+<span class="math notranslate nohighlight">\(V_{cd}\)</span>, not <span class="math notranslate nohighlight">\(V_{ud}\)</span>. They enter only the <span class="math notranslate nohighlight">\(R_2\)</span> counterterms of the
+<span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span> and <span class="math notranslate nohighlight">\(g g G^- G^+\)</span> vertices; the tree-level couplings
 were always right. No value changes on any of the models’ restriction
 cards, which all have massless charm and down quarks.</p></li>
 <li><p><strong>Quark-Goldstone counterterms.</strong> Some counterterms of the vertices of a
 quark pair and a charged Goldstone were missing or wrong, so that a process
 and its CP conjugate differed. The QCD counterterms of
-$<span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\( were missing, that of
-\)</span><span class="math notranslate nohighlight">\(\bar b\, u\, G^-\)</span><span class="math notranslate nohighlight">\( sat on the wrong chirality, and the electroweak
-counterterms of \)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span><span class="math notranslate nohighlight">\( lacked the
+<span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> and <span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span> were missing, that of
+<span class="math notranslate nohighlight">\(\bar b\, u\, G^-\)</span> sat on the wrong chirality, and the electroweak
+counterterms of <span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> and <span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span> lacked the
 top-mass counterterm. The QCD counterterm of the Higgs vertex
-\)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span><span class="math notranslate nohighlight">\( was missing too. The Goldstone vertices need a
-non-diagonal CKM matrix, so of the restriction cards only `ckm` is
+<span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span> was missing too. The Goldstone vertices need a
+non-diagonal CKM matrix, so of the restriction cards only <code class="docutils literal notranslate"><span class="pre">ckm</span></code> is
 affected, as is the model without a restriction card
-(`restriction = &quot;none&quot;`), and only in electroweak and joint requests
-(`[&quot;QED&quot;]`, `[&quot;QCD&quot;, &quot;QED&quot;]`). The \)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span>$ counterterm needs a
+(<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>), and only in electroweak and joint requests
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QED&quot;]</span></code>, <code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>). The <span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span> counterterm needs a
 massive charm, which only the model without a restriction card has; there
 it also changes QCD requests (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) wherever the charm Yukawa enters
 (the finite part of <code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">c~</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> by about 20 %). On <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, with
@@ -815,7 +816,7 @@ conjugates, and pyAmpliCol serves each of these processes in every order
 of its legs.</p></li>
 <li><p><strong>Yukawa masses on the cards.</strong> The <code class="docutils literal notranslate"><span class="pre">ckm</span></code> cards of both models and the
 <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> card of <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> set the top and bottom Yukawa masses
-to the pole masses ($<span class="math notranslate nohighlight">\(m_t\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(m_b\)</span>$), as every other card does
+to the pole masses (<span class="math notranslate nohighlight">\(m_t\)</span>, <span class="math notranslate nohighlight">\(m_b\)</span>), as every other card does
 (<a class="reference internal" href="#limits-and-refusals">Yukawa masses</a>); the published cards have a top
 Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. Values
 change on these three cards wherever a top or bottom Yukawa coupling
@@ -862,19 +863,19 @@ gigabytes of memory.</p>
 <section id="what-the-models-bring">
 <h2>What the models bring<a class="headerlink" href="#what-the-models-bring" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><strong>Scheme declaration.</strong> QCD and QED corrections, complete UV and $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\(
-counterterms, 't Hooft-Veltman, on-shell electroweak renormalization in the
-model's input scheme, real on-shell masses. It applies to the shipped
-copies, to UFOmodeldb's copies, to the copies of MadGraph's model database
+<li><p><strong>Scheme declaration.</strong> QCD and QED corrections, complete UV and <span class="math notranslate nohighlight">\(R_2\)</span>
+counterterms, ‘t Hooft-Veltman, on-shell electroweak renormalization in the
+model’s input scheme, real on-shell masses. It applies to the shipped
+copies, to UFOmodeldb’s copies, to the copies of MadGraph’s model database
 once MadGraph has imported them, and to every restriction of them; those
-copies reproduce MadLoop. The \)</span><span class="math notranslate nohighlight">\(G_\mu\)</span><span class="math notranslate nohighlight">\( model as the database serves it is
+copies reproduce MadLoop. The <span class="math notranslate nohighlight">\(G_\mu\)</span> model as the database serves it is
 Python 2 code, which MadGraph converts when it imports it and pyAmpliCol
-refuses as it is (`ufo-python2`): use the shipped model or MadGraph's
-imported copy. An unpatched \)</span><span class="math notranslate nohighlight">\(G_\mu\)</span><span class="math notranslate nohighlight">\( copy keeps the defects the patch fixes
-(with a massive b, or on the `ckm` restriction). Every copy other than the
-shipped one keeps \)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\( in the two axial charm-down Goldstone
-parameters (the \)</span><span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms of the \)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span><span class="math notranslate nohighlight">\( and
-\)</span><span class="math notranslate nohighlight">\(g g G^- G^+\)</span>$ vertices), which matters only with a massive charm or down
+refuses as it is (<code class="docutils literal notranslate"><span class="pre">ufo-python2</span></code>): use the shipped model or MadGraph’s
+imported copy. An unpatched <span class="math notranslate nohighlight">\(G_\mu\)</span> copy keeps the defects the patch fixes
+(with a massive b, or on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction). Every copy other than the
+shipped one keeps <span class="math notranslate nohighlight">\(V_{ud}\)</span> in the two axial charm-down Goldstone
+parameters (the <span class="math notranslate nohighlight">\(R_2\)</span> counterterms of the <span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span> and
+<span class="math notranslate nohighlight">\(g g G^- G^+\)</span> vertices), which matters only with a massive charm or down
 quark, and keeps the quark-Goldstone counterterm defects above, which
 matter on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction. There pyAmpliCol refuses the requests
 that would read a missing counterterm through its partner
@@ -886,7 +887,7 @@ ghosts.</p></li>
 <li><p><strong>Color.</strong> Full color, as in MadLoop: every request on these models, QCD,
 QED or joint, is full color only (<code class="docutils literal notranslate"><span class="pre">lc-electroweak-corrections</span></code>).</p></li>
 <li><p><strong>A repaired particle.</strong> The models’ object library drops the Goldstone flag
-of $<span class="math notranslate nohighlight">\(G^-\)</span>$; model preparation restores it and records the repair.</p></li>
+of <span class="math notranslate nohighlight">\(G^-\)</span>; model preparation restores it and records the repair.</p></li>
 <li><p><strong>Tree level.</strong> The same models serve tree-level requests, so the Born and
 the real emission come from one UFO.</p></li>
 </ul>
@@ -902,7 +903,7 @@ models’ <code class="docutils literal notranslate"><span class="pre">no_widths
 (and the top Yukawa coupling on <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code>).</p>
 <p><strong>Unstable external particles.</strong> Masses are real and on-shell. With every
 width zero, an external particle that can decay at its own mass (a top quark
-above $<span class="math notranslate nohighlight">\(m_W + m_b\)</span>$) is treated as stable, and the absorptive part of its
+above <span class="math notranslate nohighlight">\(m_W + m_b\)</span>) is treated as stable, and the absorptive part of its
 self-energy is left unrenormalized, as in MadLoop, Recola and OpenLoops in
 this scheme. The Born-virtual interference does not depend on it. Complex
 outputs do: the imaginary parts of directed color correlations and of
@@ -931,13 +932,13 @@ fix the mass to zero in <code class="docutils literal notranslate"><span class="
 <td><p><code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">WZ</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">WW</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;,</span> <span class="pre">WH</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>the parameters of a MadLoop run</p></td>
-<td><p>the defaults are the model’s <code class="docutils literal notranslate"><span class="pre">restrict_default.dat</span></code> (on <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>: $<span class="math notranslate nohighlight">\(m_t = 173.3\)</span>$ GeV, also in the Yukawa coupling). Set every parameter your <code class="docutils literal notranslate"><span class="pre">param_card.dat</span></code> sets differently at run time, <code class="docutils literal notranslate"><span class="pre">model_parameters={&quot;MT&quot;:</span> <span class="pre">173,</span> <span class="pre">&quot;ymt&quot;:</span> <span class="pre">173}</span></code> or <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>; put it in <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span></code> only to make it a constant of the artifact</p></td>
+<td><p>the defaults are the model’s <code class="docutils literal notranslate"><span class="pre">restrict_default.dat</span></code> (on <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>: <span class="math notranslate nohighlight">\(m_t = 173.3\)</span> GeV, also in the Yukawa coupling). Set every parameter your <code class="docutils literal notranslate"><span class="pre">param_card.dat</span></code> sets differently at run time, <code class="docutils literal notranslate"><span class="pre">model_parameters={&quot;MT&quot;:</span> <span class="pre">173,</span> <span class="pre">&quot;ymt&quot;:</span> <span class="pre">173}</span></code> or <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>; put it in <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span></code> only to make it a constant of the artifact</p></td>
 </tr>
-<tr class="row-even"><td><p>tagged external photons ($<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> with <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code> (MadGraph: <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">model</span> <span class="pre">loop_qcd_qed_sm_Gmu-a0</span></code>); <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> has no $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$ input and refuses them (<code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code>), as MadGraph does; untagged photons run on both</p></td>
+<tr class="row-even"><td><p>tagged external photons (<span class="math notranslate nohighlight">\(\alpha(0)\)</span>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> with <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code> (MadGraph: <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">model</span> <span class="pre">loop_qcd_qed_sm_Gmu-a0</span></code>); <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> has no <span class="math notranslate nohighlight">\(\alpha(0)\)</span> input and refuses them (<code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code>), as MadGraph does; untagged photons run on both</p></td>
 </tr>
 <tr class="row-odd"><td><p>massive b quark</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;with_b_mass&quot;</span></code>; <code class="docutils literal notranslate"><span class="pre">with_b_mass_no_widths</span></code> (<code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code>) and <code class="docutils literal notranslate"><span class="pre">with_b_mass_no_width</span></code> (<code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>) set the widths too. All of them also set $<span class="math notranslate nohighlight">\(m_t = 174.3\)</span><span class="math notranslate nohighlight">\( GeV and \)</span><span class="math notranslate nohighlight">\(m_H = 120\)</span>$ GeV. The complex-mass scheme is limited with a massive b (<a class="reference internal" href="#limits-and-refusals">Limits and refusals</a>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;with_b_mass&quot;</span></code>; <code class="docutils literal notranslate"><span class="pre">with_b_mass_no_widths</span></code> (<code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code>) and <code class="docutils literal notranslate"><span class="pre">with_b_mass_no_width</span></code> (<code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>) set the widths too. All of them also set <span class="math notranslate nohighlight">\(m_t = 174.3\)</span> GeV and <span class="math notranslate nohighlight">\(m_H = 120\)</span> GeV. The complex-mass scheme is limited with a massive b (<a class="reference internal" href="#limits-and-refusals">Limits and refusals</a>)</p></td>
 </tr>
 <tr class="row-even"><td><p>non-diagonal CKM</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;ckm&quot;</span></code>; for electroweak corrections, see <a class="reference internal" href="#limits-and-refusals">Limits and refusals</a></p></td>
@@ -985,7 +986,7 @@ amplitude within the coupling-order limits. A member without one
 (<code class="docutils literal notranslate"><span class="pre">process.loop_induced</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code>) it is skipped, with a record (key
 <code class="docutils literal notranslate"><span class="pre">loop-induced</span></code>) in the dry run and in the artifact. The stored members then
 sum to MadLoop’s Born-virtual interference. <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span> <span class="pre">=</span> <span class="pre">&quot;include&quot;</span></code>
-also serves the loop-induced members, as $<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$
+also serves the loop-induced members, as <span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>
 next to the others, each its own contribution, never summed. <code class="docutils literal notranslate"><span class="pre">p</span></code> and <code class="docutils literal notranslate"><span class="pre">j</span></code> are
 the model’s massless quarks and the gluon; add the photon with
 <code class="docutils literal notranslate"><span class="pre">process.multiparticles</span></code>.</p>
@@ -993,7 +994,7 @@ the model’s massless quarks and the gluon; add the photon with
 <section id="limits-and-refusals">
 <h2>Limits and refusals<a class="headerlink" href="#limits-and-refusals" title="Link to this heading">¶</a></h2>
 <p><strong>Tau mass.</strong> The electroweak counterterms of both models omit the tau mass.
-With a massive tau (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction has $<span class="math notranslate nohighlight">\(m_\tau = 1.777\)</span>$ GeV) the
+With a massive tau (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction has <span class="math notranslate nohighlight">\(m_\tau = 1.777\)</span> GeV) the
 single pole of, for example, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">e+</span> <span class="pre">ve</span></code> keeps a residual</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
@@ -1004,7 +1005,7 @@ single pole of, for example, <code class="docutils literal notranslate"><span cl
 <p>as in MadLoop. Fix <code class="docutils literal notranslate"><span class="pre">MTA</span></code> and <code class="docutils literal notranslate"><span class="pre">ymtau</span></code> to zero to remove it.</p>
 <p><strong>Yukawa masses.</strong> The electroweak counterterms of both models are written
 with the pole masses, and in ‘t Hooft-Feynman gauge the Goldstone couplings
-need the Yukawa coupling $<span class="math notranslate nohighlight">\(y_f = \sqrt{2}\, m_f / v\)</span>$. An electroweak
+need the Yukawa coupling <span class="math notranslate nohighlight">\(y_f = \sqrt{2}\, m_f / v\)</span>. An electroweak
 correction therefore needs each Yukawa mass equal to its pole mass: every
 shipped restriction card sets them equal. When you change a mass at run
 time, change its Yukawa mass with it (<code class="docutils literal notranslate"><span class="pre">MT</span></code> with <code class="docutils literal notranslate"><span class="pre">ymt</span></code>, <code class="docutils literal notranslate"><span class="pre">MB</span></code> with <code class="docutils literal notranslate"><span class="pre">ymb</span></code>).
@@ -1014,21 +1015,21 @@ poles do not cancel, as in MadLoop.</p>
 matrix as the identity: they have no CKM counterterm and no counterterms
 that change quark flavour. With a non-diagonal CKM matrix, that is on the
 <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction and without a restriction card (<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>),
-an electroweak correction of a process whose Born carries $<span class="math notranslate nohighlight">\(V_{ub}\)</span><span class="math notranslate nohighlight">\(,
-\)</span><span class="math notranslate nohighlight">\(V_{cb}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{td}\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(V_{ts}\)</span><span class="math notranslate nohighlight">\( is therefore not reliable. Its UV single
-pole does not cancel, and is off by a few \)</span><span class="math notranslate nohighlight">\(10^{-3}\)</span><span class="math notranslate nohighlight">\( of the Born (measured
-on `ckm`: `u~ b &gt; w- h`: \)</span><span class="math notranslate nohighlight">\(-3.4 \times 10^{-3}\)</span><span class="math notranslate nohighlight">\(; `d b~ &gt; t t~`:
-\)</span><span class="math notranslate nohighlight">\(+2.9 \times 10^{-3}\)</span><span class="math notranslate nohighlight">\(), and its finite part is unreliable as well. MadLoop
+an electroweak correction of a process whose Born carries <span class="math notranslate nohighlight">\(V_{ub}\)</span>,
+<span class="math notranslate nohighlight">\(V_{cb}\)</span>, <span class="math notranslate nohighlight">\(V_{td}\)</span> or <span class="math notranslate nohighlight">\(V_{ts}\)</span> is therefore not reliable. Its UV single
+pole does not cancel, and is off by a few <span class="math notranslate nohighlight">\(10^{-3}\)</span> of the Born (measured
+on <code class="docutils literal notranslate"><span class="pre">ckm</span></code>: <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">b</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>: <span class="math notranslate nohighlight">\(-3.4 \times 10^{-3}\)</span>; <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">b~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>:
+<span class="math notranslate nohighlight">\(+2.9 \times 10^{-3}\)</span>), and its finite part is unreliable as well. MadLoop
 gives the same values, and its own pole check fails the same way. A process
-whose Born carries only \)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{us}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cs}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\( or
-\)</span><span class="math notranslate nohighlight">\(V_{tb}\)</span><span class="math notranslate nohighlight">\( keeps a smaller residual from the same missing counterterms,
+whose Born carries only <span class="math notranslate nohighlight">\(V_{ud}\)</span>, <span class="math notranslate nohighlight">\(V_{us}\)</span>, <span class="math notranslate nohighlight">\(V_{cs}\)</span>, <span class="math notranslate nohighlight">\(V_{cd}\)</span> or
+<span class="math notranslate nohighlight">\(V_{tb}\)</span> keeps a smaller residual from the same missing counterterms,
 which grows with the top Yukawa coupling squared (the top mass squared
-while `ymt` = `MT`): below \)</span><span class="math notranslate nohighlight">\(3 \times 10^{-8}\)</span><span class="math notranslate nohighlight">\( of the
-Born for `u~ d &gt; w- h`, `u~ s &gt; w- h` and `ve e+ &gt; t b~`, but
-\)</span><span class="math notranslate nohighlight">\(1.2 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( for `s d~ &gt; u u~` (on `ckm`). In a joint request
-(`[&quot;QCD&quot;, &quot;QED&quot;]`) the electroweak loops also enter the order-\)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span><span class="math notranslate nohighlight">\(
-sector of these processes, which is then affected too (`s d~ &gt; u u~`:
-\)</span><span class="math notranslate nohighlight">\(2.3 \times 10^{-5}\)</span>$ of the Born). QCD corrections alone (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) are
+while <code class="docutils literal notranslate"><span class="pre">ymt</span></code> = <code class="docutils literal notranslate"><span class="pre">MT</span></code>): below <span class="math notranslate nohighlight">\(3 \times 10^{-8}\)</span> of the
+Born for <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">u~</span> <span class="pre">s</span> <span class="pre">&gt;</span> <span class="pre">w-</span> <span class="pre">h</span></code> and <code class="docutils literal notranslate"><span class="pre">ve</span> <span class="pre">e+</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">b~</span></code>, but
+<span class="math notranslate nohighlight">\(1.2 \times 10^{-6}\)</span> for <code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code> (on <code class="docutils literal notranslate"><span class="pre">ckm</span></code>). In a joint request
+(<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>) the electroweak loops also enter the order-<span class="math notranslate nohighlight">\(\alpha_s\)</span>
+sector of these processes, which is then affected too (<code class="docutils literal notranslate"><span class="pre">s</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code>:
+<span class="math notranslate nohighlight">\(2.3 \times 10^{-5}\)</span> of the Born). QCD corrections alone (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) are
 not affected. Every restriction card other than <code class="docutils literal notranslate"><span class="pre">ckm</span></code> has a diagonal CKM
 matrix.</p>
 <p><strong>Light-quark masses.</strong> Without a restriction card (<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>),
@@ -1065,7 +1066,7 @@ them.</p>
 split by loop particle, so a veto of a loop particle of a requested correction
 (the Z, W and Higgs bosons, to keep photon loops only) is refused
 (<code class="docutils literal notranslate"><span class="pre">veto-unlabelled-counterterms</span></code>). Full electroweak corrections are served.</p>
-<p>A <code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code> request alone is not the complete order-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ correction
+<p>A <code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code> request alone is not the complete order-<span class="math notranslate nohighlight">\(\alpha_s\)</span> correction
 where the Born joins its quark lines in more than one way
 (<a class="reference internal" href="one-loop.html#what-a-qcd-request-contains"><span class="std std-ref">What a [QCD] request contains</span></a>).</p>
 <p>The keys you meet most on these models:</p>
@@ -1083,7 +1084,7 @@ where the Born joins its quark lines in more than one way
 <td><p>fix it to zero in <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span></code>, or the complex-mass scheme</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code></p></td>
-<td><p>tagged photons on a model without the $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$ convention</p></td>
+<td><p>tagged photons on a model without the <span class="math notranslate nohighlight">\(\alpha(0)\)</span> convention</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> with <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">external_photons</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">lc-electroweak-corrections</span></code></p></td>

@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -769,7 +770,6 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="run-card">
 <h1>Run card<a class="headerlink" href="#run-card" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>A run card is a TOML file that holds the settings of one pyAmpliCol command;
 this page lists every field, table by table, with its type, its default, its
 meaning and the command-line option that sets it.</p>
@@ -817,10 +817,6 @@ meaning and the command-line option that sets it.</p>
 </tbody>
 </table>
 </div>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="minimal-generation-card">
 <h2>Minimal generation card<a class="headerlink" href="#minimal-generation-card" title="Link to this heading">¶</a></h2>
 <div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="n">schema_version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
@@ -1013,9 +1009,11 @@ model, restrictions and caches are explained in <a class="reference internal" hr
 </tbody>
 </table>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>A UFO model executes Python code when it is loaded: use only models you
-trust.
-{: .warning }</p>
+trust.</p>
+</div>
 </section>
 <section id="processes-and-multiparticles">
 <h2>Processes and multiparticles<a class="headerlink" href="#processes-and-multiparticles" title="Link to this heading">¶</a></h2>
@@ -1169,7 +1167,7 @@ are defined in
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">graded</span></code><br>boolean</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
-<td><p>Report tree-level values split by power of $<span class="math notranslate nohighlight">\(N_c\)</span>$, every degree. The strict accuracies imply it. Tree-level requests in compiled mode only. Command line: <code class="docutils literal notranslate"><span class="pre">--color-graded</span></code>.</p></td>
+<td><p>Report tree-level values split by power of <span class="math notranslate nohighlight">\(N_c\)</span>, every degree. The strict accuracies imply it. Tree-level requests in compiled mode only. Command line: <code class="docutils literal notranslate"><span class="pre">--color-graded</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">adjoint_dense_max_gluons</span></code><br>integer</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">12</span></code></p></td>
@@ -1505,7 +1503,7 @@ a one-loop request computes is explained in
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">r2_strategy</span></code><br>string</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code></p></td>
-<td><p>The source of the rational terms: <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;model&quot;</span></code> (the model’s UV and $<span class="math notranslate nohighlight">\(R_2\)</span>$ rules) or <code class="docutils literal notranslate"><span class="pre">&quot;direct&quot;</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> selects a complete strategy that the artifact holds. Command line: <code class="docutils literal notranslate"><span class="pre">--r2-strategy</span></code> (<code class="docutils literal notranslate"><span class="pre">generate</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>).</p></td>
+<td><p>The source of the rational terms: <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;model&quot;</span></code> (the model’s UV and <span class="math notranslate nohighlight">\(R_2\)</span> rules) or <code class="docutils literal notranslate"><span class="pre">&quot;direct&quot;</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> selects a complete strategy that the artifact holds. Command line: <code class="docutils literal notranslate"><span class="pre">--r2-strategy</span></code> (<code class="docutils literal notranslate"><span class="pre">generate</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>).</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">reduction</span></code><br>string</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code></p></td>
@@ -1517,19 +1515,19 @@ a one-loop request computes is explained in
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">alpha_s_parameter</span></code><br>string</p></td>
 <td><p>none</p></td>
-<td><p>The model parameter that is $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ in the prediction of the QCD infrared poles. Unset: the unique SLHA <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">3</span></code> parameter, else no prediction.</p></td>
+<td><p>The model parameter that is <span class="math notranslate nohighlight">\(\alpha_s\)</span> in the prediction of the QCD infrared poles. Unset: the unique SLHA <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">3</span></code> parameter, else no prediction.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">external_photons</span></code><br>string or list of integers</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">&quot;final&quot;</span></code></p></td>
-<td><p>With QED corrections, the external photons that couple with $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$: <code class="docutils literal notranslate"><span class="pre">&quot;final&quot;</span></code> (final-state photons), <code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code>, or one-based legs such as <code class="docutils literal notranslate"><span class="pre">[1,</span> <span class="pre">3]</span></code>.</p></td>
+<td><p>With QED corrections, the external photons that couple with <span class="math notranslate nohighlight">\(\alpha(0)\)</span>: <code class="docutils literal notranslate"><span class="pre">&quot;final&quot;</span></code> (final-state photons), <code class="docutils literal notranslate"><span class="pre">&quot;all&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;none&quot;</span></code>, or one-based legs such as <code class="docutils literal notranslate"><span class="pre">[1,</span> <span class="pre">3]</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">alpha0_conversion_parameter</span></code><br>string</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">&quot;eCoup_DGmua0_UV_EW&quot;</span></code></p></td>
-<td><p>The model’s conversion counterterm of photons that couple with $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$.</p></td>
+<td><p>The model’s conversion counterterm of photons that couple with <span class="math notranslate nohighlight">\(\alpha(0)\)</span>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">alpha0_inverse_parameter</span></code><br>string</p></td>
 <td><p>none</p></td>
-<td><p>The model’s adjustable $<span class="math notranslate nohighlight">\(1/\alpha(0)\)</span>$. Unset: the unique adjustable SLHA <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">1</span></code> parameter.</p></td>
+<td><p>The model’s adjustable <span class="math notranslate nohighlight">\(1/\alpha(0)\)</span>. Unset: the unique adjustable SLHA <code class="docutils literal notranslate"><span class="pre">SMINPUTS</span> <span class="pre">1</span></code> parameter.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1564,7 +1562,7 @@ model’s own declaration:</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">model_r2_complete</span></code><br>boolean</p></td>
 <td><p>none</p></td>
-<td><p>Declare the model’s $<span class="math notranslate nohighlight">\(R_2\)</span>$ rules complete.</p></td>
+<td><p>Declare the model’s <span class="math notranslate nohighlight">\(R_2\)</span> rules complete.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scheme.mass_scheme</span></code><br>string</p></td>
 <td><p>none (<code class="docutils literal notranslate"><span class="pre">&quot;real-on-shell&quot;</span></code>)</p></td>
@@ -1580,7 +1578,7 @@ model’s own declaration:</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">scheme.gamma5</span></code><br>string</p></td>
 <td><p>none</p></td>
-<td><p>Label of the $<span class="math notranslate nohighlight">\(\gamma_5\)</span>$ prescription.</p></td>
+<td><p>Label of the <span class="math notranslate nohighlight">\(\gamma_5\)</span> prescription.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scheme.renormalization</span></code><br>string</p></td>
 <td><p>none</p></td>
@@ -1597,7 +1595,7 @@ model’s own declaration:</p>
 </tbody>
 </table>
 </div>
-<p>The model’s UV and $<span class="math notranslate nohighlight">\(R_2\)</span>$ counterterms are taken as declared; pyAmpliCol does
+<p>The model’s UV and <span class="math notranslate nohighlight">\(R_2\)</span> counterterms are taken as declared; pyAmpliCol does
 not check them against the loops.</p>
 </section>
 <section id="loop-preparation">
@@ -1679,11 +1677,11 @@ model parameters are explained in
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mu_r2</span></code><br>string</p></td>
 <td><p>none</p></td>
-<td><p>One loop: $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$ for every point, as exact text; quote it in TOML. Command line: <code class="docutils literal notranslate"><span class="pre">--mu-r2</span></code>.</p></td>
+<td><p>One loop: <span class="math notranslate nohighlight">\(\mu_R^2\)</span> for every point, as exact text; quote it in TOML. Command line: <code class="docutils literal notranslate"><span class="pre">--mu-r2</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">mu_r2_file</span></code><br>path</p></td>
 <td><p>none</p></td>
-<td><p>One loop: a JSON list with one $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$ per point, numbers or text. Not with <code class="docutils literal notranslate"><span class="pre">mu_r2</span></code>. Command line: <code class="docutils literal notranslate"><span class="pre">--mu-r2-file</span></code>.</p></td>
+<td><p>One loop: a JSON list with one <span class="math notranslate nohighlight">\(\mu_R^2\)</span> per point, numbers or text. Not with <code class="docutils literal notranslate"><span class="pre">mu_r2</span></code>. Command line: <code class="docutils literal notranslate"><span class="pre">--mu-r2-file</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">resolved</span></code><br>boolean</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
@@ -1724,7 +1722,7 @@ higher precision to the caller.</p>
 draw when no momenta are given; <code class="docutils literal notranslate"><span class="pre">check</span></code> takes its cuts from here. They are
 flat (RAMBO on diet) points
 at the external masses the loaded runtime binds; a decay is drawn at rest. A
-one-loop evaluation of such points takes $<span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>$ per point unless
+one-loop evaluation of such points takes <span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span> per point unless
 you set the scale.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
@@ -1741,19 +1739,19 @@ you set the scale.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seed</span></code><br>integer</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">1</span></code></p></td>
-<td><p>Point $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( is drawn from the seed plus \)</span><span class="math notranslate nohighlight">\(i\)</span>$. Command line: <code class="docutils literal notranslate"><span class="pre">--seed</span></code> (<code class="docutils literal notranslate"><span class="pre">profile</span></code>).</p></td>
+<td><p>Point <span class="math notranslate nohighlight">\(i\)</span> is drawn from the seed plus <span class="math notranslate nohighlight">\(i\)</span>. Command line: <code class="docutils literal notranslate"><span class="pre">--seed</span></code> (<code class="docutils literal notranslate"><span class="pre">profile</span></code>).</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sqrt_s</span></code><br>number</p></td>
 <td><p>none</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\sqrt{s}\)</span>$ of a scattering, in the model’s mass unit. Unset: for massless beams the larger of 1000 and the final-state threshold plus 100; for massive beams twice the larger threshold. Command line: <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code> (<code class="docutils literal notranslate"><span class="pre">profile</span></code>).</p></td>
+<td><p><span class="math notranslate nohighlight">\(\sqrt{s}\)</span> of a scattering, in the model’s mass unit. Unset: for massless beams the larger of 1000 and the final-state threshold plus 100; for massive beams twice the larger threshold. Command line: <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code> (<code class="docutils literal notranslate"><span class="pre">profile</span></code>).</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pt_min</span></code><br>number</p></td>
 <td><p>none</p></td>
-<td><p>Least $<span class="math notranslate nohighlight">\(p_T\)</span>$ of every massless parton, photon and charged lepton of the final state, by rejection; 0 or unset: no cut. Command line: <code class="docutils literal notranslate"><span class="pre">--pt-min</span></code>.</p></td>
+<td><p>Least <span class="math notranslate nohighlight">\(p_T\)</span> of every massless parton, photon and charged lepton of the final state, by rejection; 0 or unset: no cut. Command line: <code class="docutils literal notranslate"><span class="pre">--pt-min</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">delta_r_min</span></code><br>number</p></td>
 <td><p>none</p></td>
-<td><p>Least $<span class="math notranslate nohighlight">\(\Delta R\)</span>$ between every pair of those legs; 0 or unset: no cut. Command line: <code class="docutils literal notranslate"><span class="pre">--delta-r-min</span></code>.</p></td>
+<td><p>Least <span class="math notranslate nohighlight">\(\Delta R\)</span> between every pair of those legs; 0 or unset: no cut. Command line: <code class="docutils literal notranslate"><span class="pre">--delta-r-min</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cut_attempts</span></code><br>integer</p></td>
 <td><p>none (100000)</p></td>
@@ -1850,9 +1848,11 @@ in <a class="reference internal" href="one-loop-stability.html"><span class="std
 </tbody>
 </table>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p><code class="docutils literal notranslate"><span class="pre">reduction_unchecked</span> <span class="pre">=</span> <span class="pre">true</span></code> is a timing mode: a served value can be far off
-and nothing says so. Never use it for physics results.
-{: .warning }</p>
+and nothing says so. Never use it for physics results.</p>
+</div>
 <section id="stability-checks">
 <h3>Stability checks<a class="headerlink" href="#stability-checks" title="Link to this heading">¶</a></h3>
 <p>Table <code class="docutils literal notranslate"><span class="pre">[evaluation.stability_checks]</span></code>: the checks that give each point an
@@ -1886,7 +1886,7 @@ reduction-direction check, as in the example above.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">floor_weight</span></code><br>number or none</p></td>
 <td><p>by the largest loop</p></td>
-<td><p>Loop-induced estimates: the weight $<span class="math notranslate nohighlight">\(w\)</span><span class="math notranslate nohighlight">\( of the rounding floor. Unset: 1 up to pentagons, \)</span><span class="math notranslate nohighlight">\(2^{-6}\)</span><span class="math notranslate nohighlight">\( for hexagons, \)</span><span class="math notranslate nohighlight">\(2^{-12}\)</span>$ beyond. Command line: <code class="docutils literal notranslate"><span class="pre">--stability-floor-weight</span></code>.</p></td>
+<td><p>Loop-induced estimates: the weight <span class="math notranslate nohighlight">\(w\)</span> of the rounding floor. Unset: 1 up to pentagons, <span class="math notranslate nohighlight">\(2^{-6}\)</span> for hexagons, <span class="math notranslate nohighlight">\(2^{-12}\)</span> beyond. Command line: <code class="docutils literal notranslate"><span class="pre">--stability-floor-weight</span></code>.</p></td>
 </tr>
 </tbody>
 </table>
@@ -2005,7 +2005,7 @@ and, when it was lowered, the requested one as <code class="docutils literal not
 and negative counts are refused.</p></li>
 <li><p>Values do not depend on the count: they are bitwise the same on one thread
 and on every core.</p></li>
-<li><p>Very small calls, such as one point of a $<span class="math notranslate nohighlight">\(2 \to 2\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(2 \to 3\)</span>$ process, gain
+<li><p>Very small calls, such as one point of a <span class="math notranslate nohighlight">\(2 \to 2\)</span> or <span class="math notranslate nohighlight">\(2 \to 3\)</span> process, gain
 nothing and can be up to about a third slower on several threads: use
 <code class="docutils literal notranslate"><span class="pre">threads</span> <span class="pre">=</span> <span class="pre">1</span></code> for them.</p></li>
 <li><p>Every thread holds working memory of its own: size <code class="docutils literal notranslate"><span class="pre">threads</span></code> to the memory
@@ -2124,7 +2124,7 @@ explained in <a class="reference internal" href="profiling-and-benchmarking.html
 <p>A one-loop profile also reads <code class="docutils literal notranslate"><span class="pre">evaluation.reduction</span></code> (profile one backend
 only), <code class="docutils literal notranslate"><span class="pre">evaluation.lane_rescue</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluation.reduction_unchecked</span></code>,
 <code class="docutils literal notranslate"><span class="pre">evaluation.reduction_target</span></code>, the kinematics improvement and
-<code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code> (default: $<span class="math notranslate nohighlight">\(s\)</span>$ per point). It refuses
+<code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code> (default: <span class="math notranslate nohighlight">\(s\)</span> per point). It refuses
 <code class="docutils literal notranslate"><span class="pre">evaluation.model_parameters</span></code>: it evaluates at the artifact’s parameters.</p>
 </section>
 <section id="check-card">
@@ -2169,7 +2169,7 @@ Ward identities of a one-loop request regenerated in memory
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tolerance</span></code><br>number</p></td>
 <td><p>none</p></td>
-<td><p>The factor $<span class="math notranslate nohighlight">\(K\)</span><span class="math notranslate nohighlight">\( of the rule that a row passes when its residue \)</span><span class="math notranslate nohighlight">\(R \lt K P\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(P\)</span>$ its physical reference. Unset: <code class="docutils literal notranslate"><span class="pre">evaluation.reduction_target</span></code> (<code class="docutils literal notranslate"><span class="pre">1e-5</span></code>). The generation-time probes use it too. Command line: <code class="docutils literal notranslate"><span class="pre">--tolerance</span></code>.</p></td>
+<td><p>The factor <span class="math notranslate nohighlight">\(K\)</span> of the rule that a row passes when its residue <span class="math notranslate nohighlight">\(R \lt K P\)</span>, with <span class="math notranslate nohighlight">\(P\)</span> its physical reference. Unset: <code class="docutils literal notranslate"><span class="pre">evaluation.reduction_target</span></code> (<code class="docutils literal notranslate"><span class="pre">1e-5</span></code>). The generation-time probes use it too. Command line: <code class="docutils literal notranslate"><span class="pre">--tolerance</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">model</span></code><br>string</p></td>
 <td><p>none</p></td>
@@ -2177,7 +2177,7 @@ Ward identities of a one-loop request regenerated in memory
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sqrt_s</span></code><br>number</p></td>
 <td><p>none</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\sqrt{s}\)</span>$ of a scattering’s points, above the final-state threshold. Unset: the convention of <code class="docutils literal notranslate"><span class="pre">evaluation.phase_space.sqrt_s</span></code>. Command line: <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code> (<code class="docutils literal notranslate"><span class="pre">check</span></code>).</p></td>
+<td><p><span class="math notranslate nohighlight">\(\sqrt{s}\)</span> of a scattering’s points, above the final-state threshold. Unset: the convention of <code class="docutils literal notranslate"><span class="pre">evaluation.phase_space.sqrt_s</span></code>. Command line: <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code> (<code class="docutils literal notranslate"><span class="pre">check</span></code>).</p></td>
 </tr>
 </tbody>
 </table>

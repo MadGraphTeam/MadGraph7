@@ -52,25 +52,25 @@ An evaluation without stability checks makes no statement about the accuracy
 of its value: its status is `"success"` also where binary64 has lost digits.
 That happens in extreme kinematics:
 
-- forward or backward scattering, below about $$\lvert t \rvert / s = 10^{-5}$$
-  in the center-of-mass frame: `g g > a g` is off by $$2 \times 10^{-6}$$
-  at $$\lvert t \rvert / s = 10^{-5}$$ and by $$2 \times 10^{-2}$$ at
-  $$10^{-7}$$;
-- frames boosted by $$\gamma \gtrsim 200$$ relative to the center of mass;
+- forward or backward scattering, below about $\lvert t \rvert / s = 10^{-5}$
+  in the center-of-mass frame: `g g > a g` is off by $2 \times 10^{-6}$
+  at $\lvert t \rvert / s = 10^{-5}$ and by $2 \times 10^{-2}$ at
+  $10^{-7}$;
+- frames boosted by $\gamma \gtrsim 200$ relative to the center of mass;
 - nearly degenerate configurations: a pair near its threshold, a nearly
-  planar $$2 \to 3$$ point, many external gluons;
-- light internal masses (squared masses or invariants below $$10^{-9}$$ in the
+  planar $2 \to 3$ point, many external gluons;
+- light internal masses (squared masses or invariants below $10^{-9}$ in the
   model's units): keep the rescaled check, and use double-double where
   binary64 fails;
-- strongly suppressed helicity rows of `evaluate_resolved` ($$10^{-13}$$ to
-  $$10^{-21}$$ of the largest row): evaluate them with 60 digits or more.
+- strongly suppressed helicity rows of `evaluate_resolved` ($10^{-13}$ to
+  $10^{-21}$ of the largest row): evaluate them with 60 digits or more.
 
 What to do: ask for the stability checks, evaluate events in their
 center-of-mass frame, and evaluate a flagged point again in double-double or
 arbitrary precision, by hand or with a rescue policy. The checks flag such
 points; at the points measured, the estimate was larger than the error. With
 an explicit `reduction="ninjars"`, which has no per-point fallback, always ask
-for the checks on nearly planar $$2 \to 3$$ points.
+for the checks on nearly planar $2 \to 3$ points.
 
 ## Ask for an accuracy estimate
 
@@ -129,11 +129,11 @@ The command line prints the same numbers in a table "Stability estimates".
 | `relative` | the largest relative estimate over the squared-order sectors, each against its largest Laurent coefficient: the number to compare with a target |
 | `finite`, `single_pole`, `double_pole` | the relative estimate of each Laurent coefficient |
 | `checks`, `not_run` | each check that ran with its own estimate; checks that could not run, with the reason |
-| `absolute`, `magnitude`, `scale` | per sector the absolute estimate $$E$$ and the scale $$S$$ of what cancelled; their largest ratio |
+| `absolute`, `magnitude`, `scale` | per sector the absolute estimate $E$ and the scale $S$ of what cancelled; their largest ratio |
 
-A coefficient with $$\lvert c \rvert \le E$$ is zero within the estimate;
+A coefficient with $\lvert c \rvert \le E$ is zero within the estimate;
 zeros of loop-induced processes (Landau-Yang, Furry) are reported this way.
-For a loop-induced process the pole estimates are $$E/S$$, because the poles
+For a loop-induced process the pole estimates are $E/S$, because the poles
 vanish, and the estimate includes a rounding floor for what no check samples
 (`floor_weight`, [Run card](configuration.md#stability-checks)).
 
@@ -142,7 +142,7 @@ Rules for choosing checks:
 - Each rotation costs about one more evaluation; the rescaled check adds a
   fifth to a third. The recommended set costs about 2.4 times a plain
   binary64 evaluation.
-- Avoid a rotation about the beam axis (`"z:..."` for beams along $$z$$): it
+- Avoid a rotation about the beam axis (`"z:..."` for beams along $z$): it
   leaves both incoming momenta unchanged and under-reports the error.
 - Only the rescaled check sees the rounding of the master integrals
   themselves. Keep it for loops with light internal masses, where one
@@ -210,7 +210,7 @@ process types and every arithmetic. Choose one with `reduction=` on
 backends aim for when they accept or reduce again a part of a point, every
 squared-order sector against its own size. It is a calibrated acceptance, not
 a certificate. Binary64 values keep a reduction error of up to about
-$$10^{-7}$$, so a tighter target can be missed in binary64; a target far below
+$10^{-7}$, so a tighter target can be missed in binary64; a target far below
 what any arithmetic reaches makes refused parts climb every precision and
 costs time. A value that is not a finite positive number is refused.
 
@@ -221,7 +221,7 @@ points that miss their target again in a higher precision, from their
 original inputs. Pass `stability=VirtualRescuePolicy()` to `evaluate`, or to
 `Runtime.load` for every call that names no arithmetic, precision or checks
 of its own. It exists in Python only. Here the second point is nearly
-forward ($$\theta = 10^{-7}$$):
+forward ($\theta = 10^{-7}$):
 
 ```python
 # continues "Ask for an accuracy estimate"
@@ -242,7 +242,7 @@ print(rescued.rescue[1].arithmetic, f"{rescued.stability[1].relative:.0e}")
 # double-double 7e-16
 ```
 
-The default policy has four levels, each with the target $$10^{-5}$$ on the
+The default policy has four levels, each with the target $10^{-5}$ on the
 relative estimate, one fixed rotation and the rescaled reduction check:
 binary64, double-double, 57 digits, 500 digits. For a loop-induced process
 under `"auto"` a NinjaRS binary64 level follows the TIRust one. A call that
@@ -286,7 +286,7 @@ custom = VirtualRescuePolicy((
 | `arithmetic`, `precision` | (required); 500 digits for `"arbitrary"` | the arithmetic of the level |
 | `rotations` | one fixed rotation | a number of default rotations, or rotations as text, e.g. `"euler:0.1,0.2,0.3"` |
 | `reduction_check` | `"rescaled"` | `"none"`, `"reversed"` or `"rescaled"` |
-| `target`, `metric` | `1e-5`, `"relative"` | the target on the estimate: `"relative"` per sector, `"finite"` on the finite part, or `"scale"` ($$E \le \text{target} \times S$$, for values that may vanish) |
+| `target`, `metric` | `1e-5`, `"relative"` | the target on the estimate: `"relative"` per sector, `"finite"` on the finite part, or `"scale"` ($E \le \text{target} \times S$, for values that may vanish) |
 | `reduction` | `"auto"` | the backend of the level; a named one has no per-point fallback |
 
 Two levels at one precision must name different backends (as MadLoop's
@@ -343,7 +343,7 @@ kinematics_improvement_binary64 = false  # true: also improve binary64 evaluatio
 
 | Variant | What it does |
 |---|---|
-| `"z-shift"` | MadLoop's default (`ImprovePSPoint = 2`, beams along $$z$$), finished by the projection where the point is still inexact |
+| `"z-shift"` | MadLoop's default (`ImprovePSPoint = 2`, beams along $z$), finished by the projection where the point is still inexact |
 | `"rescaling"` | MadLoop's `ImprovePSPoint = 1`, finished by the projection |
 | `"projection"` | the minimal-norm projection onto the shells and conservation; exact in every frame |
 | `"off"` | no improvement |
@@ -352,17 +352,18 @@ The Python keywords (on `Runtime.load` and every evaluation) and the
 command-line options have the same names. Binary64 evaluations are unchanged
 unless you set the binary64 switch; an exact point is evaluated unchanged.
 
+:::{warning}
 Do not switch the improvement off above binary64: a nearly forward point
 given in binary64 can then be served far off with no check flagging it.
-{: .warning }
+:::
 
 For each point, `diagnostics[i].kinematics` records the improvement applied
 and the relative mass-shell defect of each leg (`mass_shell`). A point
 whose legs miss their masses by more than the target allows is still
 evaluated, but its accuracy is not established. An input too far from a
-physical point (a conservation defect above $$10^{-6}$$ of the summed
-energies, a shell defect above $$10^{-2}$$, or an improvement that would move
-it by more than $$10^{-2}$$) is evaluated as given, with the warning
+physical point (a conservation defect above $10^{-6}$ of the summed
+energies, a shell defect above $10^{-2}$, or an improvement that would move
+it by more than $10^{-2}$) is evaluated as given, with the warning
 `kinematics-not-improved`. To use other bounds, improve the point yourself
 with `pyamplicol.kinematics.improve(..., tolerances=...)` and evaluate it with
 `kinematics_improvement="off"`.
@@ -405,10 +406,11 @@ providers do. Each backend then serves almost every point it can give a
 finite value for. The lane rescue, the per-point fallback, your stability
 checks and a rescue policy keep working on the unchecked values.
 
+:::{warning}
 Use it to time the fastest path, never for physics without checks: unchecked
-values have been measured off by up to $$10^{-2}$$ on TIRust and by many
+values have been measured off by up to $10^{-2}$ on TIRust and by many
 orders of magnitude on NinjaRS.
-{: .warning }
+:::
 
 `pyamplicol profile` times this mode by default, with the lane rescue on;
 `--checked` times the checked mode ([Profiling](profiling-and-benchmarking.md)).
@@ -434,8 +436,8 @@ pyamplicol profile artifacts/stability_ttx --stability \
 ...
 ```
 
-The true digits of a value $$v$$ against the reference $$r$$ are
-$$-\log_{10}\bigl(\lvert v - r \rvert / \lvert r \rvert\bigr)$$ on the finite
+The true digits of a value $v$ against the reference $r$ are
+$-\log_{10}\bigl(\lvert v - r \rvert / \lvert r \rvert\bigr)$ on the finite
 part, at most 15.95. The table gives them at the worst 1 per mil, 1 %, 10 %,
 50 % and 100 % of the points, with the distance of the estimated digits; a
 second table counts the points the default checks flag and those they miss.
@@ -451,7 +453,7 @@ keeps every point ([Command-line options](../reference/command-line.md)).
   line, the run card and the C, C++, Fortran and Rust interfaces return the
   estimate and leave a re-evaluation in higher precision to the caller. It
   does not apply to resolved or correlated calls.
-- An artifact whose loop numerators exceed rank $$N+2$$ over $$N$$
+- An artifact whose loop numerators exceed rank $N+2$ over $N$
   propagators (three or more insertions of effective operators) is
   reduced by TIRust alone, and its values carry no correctness claim.
 - Every estimate is sampled, not proven. In double-double and arbitrary

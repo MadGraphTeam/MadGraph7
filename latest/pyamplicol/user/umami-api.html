@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -886,7 +887,7 @@ absolute path of the artifact directory:</p>
 one handle per thread. The library refuses an artifact other than the one its
 tables were generated from, or one written by another pyAmpliCol build. Metadata (<code class="docutils literal notranslate"><span class="pre">umami_get_meta</span></code>) is available before
 initialization, since it is compiled into the library.</p>
-<p>Momenta are $<span class="math notranslate nohighlight">\((E, p_x, p_y, p_z)\)</span>$ in GeV, in UMAMI’s column-major layout:</p>
+<p>Momenta are <span class="math notranslate nohighlight">\((E, p_x, p_y, p_z)\)</span> in GeV, in UMAMI’s column-major layout:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>momenta[event + stride * (particle + particle_count * component)]
 </pre></div>
 </div>
@@ -929,7 +930,7 @@ The generated driver evaluates one event like this:</p>
 <td><p>the strong coupling per event, only where the model declares it (<a class="reference internal" href="#parameters">Parameters</a>)</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_RANDOM_HELICITY</span></code></p></td>
-<td><p>a number in $<span class="math notranslate nohighlight">\([0, 1)\)</span>$ that picks the returned helicity index with probability proportional to its contribution</p></td>
+<td><p>a number in <span class="math notranslate nohighlight">\([0, 1)\)</span> that picks the returned helicity index with probability proportional to its contribution</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_HELICITY_INDEX</span></code></p></td>
 <td><p>evaluate only this helicity, an index into the metadata <code class="docutils literal notranslate"><span class="pre">helicities</span></code></p></td>
@@ -967,7 +968,7 @@ libraries refuse the input with <code class="docutils literal notranslate"><span
 saved couplings; a suitable UFO model provides a running coupling. On the
 built-in models, change the fixed coupling with
 <code class="docutils literal notranslate"><span class="pre">umami_set_parameter(&quot;normalization.alpha_s_me_check&quot;,</span> <span class="pre">...)</span></code>, their name for
-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$, which rescales each coupling order and refuses a value outside
+<span class="math notranslate nohighlight">\(\alpha_s\)</span>, which rescales each coupling order and refuses a value outside
 its range (<a class="reference internal" href="models.html#limits"><span class="std std-ref">Models</span></a>).</p>
 <p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_MASSES</span></code> holds the saved default masses of the external particles,
 the same for every handle. If you change a mass parameter, change your

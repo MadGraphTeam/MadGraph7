@@ -80,9 +80,10 @@ Other models come from `ModelSource.from_path`, with a restriction card as in
 MadGraph; `compile()` returns a compiled model that several generations can
 share ([Models](models.md)).
 
+:::{warning}
 UFO models execute Python code when they are loaded. Load only models you
 trust.
-{: .warning }
+:::
 
 ## Evaluate a tree-level process
 
@@ -120,7 +121,7 @@ parameters at load time. Other calls on a tree-level runtime:
 | `evaluate_resolved(points)` | the value per helicity and per color component (per color flow at leading color); `.total()` sums them |
 | `evaluate(points, helicities=[...], color_flows=[...])` | the sum over the selected helicities and color flows only |
 | `evaluate_orders(points)` | the value split by squared coupling order |
-| `evaluate_graded(points)` | the value split by power of $$N_c$$ (strict or graded artifacts) |
+| `evaluate_graded(points)` | the value split by power of $N_c$ (strict or graded artifacts) |
 | `evaluate(points, precision=32)` | the value with 32 digits, where the artifact keeps its exact evaluators |
 | `set_model_parameters({...})` | changes model parameters and everything that depends on them |
 
@@ -170,19 +171,19 @@ print(born, virtual.finite, virtual.single_pole, virtual.double_pole)
 # 2.1999075333190716 0.7171999700928999 -0.5676332035131346 -0.24788932005716266
 ```
 
-`mu_r2` is the squared renormalization scale $$\mu_R^2$$ in GeV², one value
+`mu_r2` is the squared renormalization scale $\mu_R^2$ in GeV², one value
 or one per point. The result is a `VirtualEvaluation`:
 
 | Attribute | Content |
 |---|---|
-| `values[i][k]` | the virtual correction of point `i` and squared coupling order `k`, as `LaurentCoefficients(finite, single_pole, double_pole)`: the coefficients of $$\epsilon^0$$, $$\epsilon^{-1}$$, $$\epsilon^{-2}$$ |
+| `values[i][k]` | the virtual correction of point `i` and squared coupling order `k`, as `LaurentCoefficients(finite, single_pole, double_pole)`: the coefficients of $\epsilon^0$, $\epsilon^{-1}$, $\epsilon^{-2}$ |
 | `sectors[k]` | the squared coupling order of index `k` of `values` |
 | `born_values[i][k]`, `born_orders[k]` | the Born of point `i` and its squared coupling orders (empty for a loop-induced process) |
 | `statuses[i]` | `"success"`, `"rescued"`, `"best-effort"` or `"failed"` |
 | `stability[i]` | the accuracy estimate of point `i`, when checks were requested |
 | `contribution` | `"virtual"` or `"loop-induced"` |
 
-A loop-induced process returns $$\lvert \mathcal{M}^{(1)} \rvert^2$$ in the
+A loop-induced process returns $\lvert \mathcal{M}^{(1)} \rvert^2$ in the
 same type:
 
 ```python
@@ -219,7 +220,7 @@ print(f"{checked.stability[0].relative:.0e}")
 ```
 
 `stability=` with a `VirtualRescuePolicy` also acts on the estimate: a point
-that misses the target (relative $$10^{-5}$$ by default) is evaluated again in
+that misses the target (relative $10^{-5}$ by default) is evaluated again in
 double-double, then in arbitrary precision, until it meets the target or the
 last level is reached.
 
@@ -242,9 +243,10 @@ returns the point as `"failed"`, and `"raise"` raises an `EvaluationError`.
 All controls, their defaults and their costs are on
 [Numerical stability](one-loop-stability.md).
 
+:::{warning}
 Stability checks and a rescue policy cost one or more extra evaluations per
 point. Turn them off when you time a process.
-{: .warning }
+:::
 
 ### Runtime options
 

@@ -67,11 +67,11 @@ pyamplicol evaluate artifacts/gg_ttx
 ```
 
 Without a momenta file, `evaluate` draws two flat phase-space points at
-$$\sqrt{s} = 1$$ TeV and sets the squared renormalization scale $$\mu_R^2$$ to
-$$s$$. For each point you get the Born and the virtual correction, each per
-squared coupling order: `QCD^6` is the power of $$g_s$$, so the virtual is of
-order $$\alpha_s^3$$. The virtual is a Laurent series in the dimensional regulator
-$$\epsilon$$, with $$d = 4 - 2\epsilon$$: the columns are its finite part, its
+$\sqrt{s} = 1$ TeV and sets the squared renormalization scale $\mu_R^2$ to
+$s$. For each point you get the Born and the virtual correction, each per
+squared coupling order: `QCD^6` is the power of $g_s$, so the virtual is of
+order $\alpha_s^3$. The virtual is a Laurent series in the dimensional regulator
+$\epsilon$, with $d = 4 - 2\epsilon$: the columns are its finite part, its
 single pole and its double pole.
 
 The last table says that the value is a `success` but that its accuracy is
@@ -119,7 +119,7 @@ memory and tests it at three phase-space points: the poles against the
 prediction of Catani's operator, and the Ward identity of every external gluon
 (its polarization replaced by its momentum; `leg 1, c = 1` is leg 1 in one
 color structure). `R / scale` is the residue relative to the size of what is
-compared, and passes below $$10^{-5}$$; `carrier` is the arithmetic used. The exit code is 0 when every check passes. Run it once on a new
+compared, and passes below $10^{-5}$; `carrier` is the arithmetic used. The exit code is 0 when every check passes. Run it once on a new
 model, process or setting before you rely on the values;
 [One-loop matrix elements](one-loop.md#check-a-one-loop-request) describes
 the checks and the other exit codes.
@@ -145,7 +145,7 @@ print(virtual.finite, virtual.single_pole, virtual.double_pole)
 ```
 
 Momenta are `[E, px, py, pz]` in GeV, one list per particle, incoming
-particles first. `mu_r2` is $$\mu_R^2$$, one value for every point or one per
+particles first. `mu_r2` is $\mu_R^2$, one value for every point or one per
 point. The result is indexed by point and then by squared coupling order;
 here there is one order, `QCD^6`. The recommended checks are one object:
 
@@ -184,9 +184,9 @@ pyamplicol evaluate artifacts/gg_hh --stability-rotations 1 \
 ```
 
 The value is the squared one-loop amplitude
-$$\lvert \mathcal{M}^{(1)} \rvert^2$$, summed over helicities and colors and
+$\lvert \mathcal{M}^{(1)} \rvert^2$, summed over helicities and colors and
 averaged as usual. It is finite: its computed poles vanish up to rounding (the
-single pole of point 0 is $$6 \times 10^{-21}$$).
+single pole of point 0 is $6 \times 10^{-21}$).
 Loop-induced processes are evaluated in full color. From Python the result has
 the same type as before, with `contribution` set to `"loop-induced"` and no
 Born values:
@@ -208,9 +208,10 @@ scheme and stable external particles. You name the action and the process on
 the command line; `--output` names the artifact, which `generate` writes and
 `check` and `evaluate` read.
 
+:::{warning}
 This generation takes a few minutes and several gigabytes of memory: the
 electroweak model is large.
-{: .warning }
+:::
 
 In the copy of the examples:
 

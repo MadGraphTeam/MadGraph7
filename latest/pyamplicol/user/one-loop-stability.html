@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -863,25 +864,25 @@ precision to the caller.</p>
 of its value: its status is <code class="docutils literal notranslate"><span class="pre">&quot;success&quot;</span></code> also where binary64 has lost digits.
 That happens in extreme kinematics:</p>
 <ul class="simple">
-<li><p>forward or backward scattering, below about $<span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span><span class="math notranslate nohighlight">\(
-in the center-of-mass frame: `g g &gt; a g` is off by \)</span><span class="math notranslate nohighlight">\(2 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\(
-at \)</span><span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span><span class="math notranslate nohighlight">\( and by \)</span><span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span><span class="math notranslate nohighlight">\( at
-\)</span><span class="math notranslate nohighlight">\(10^{-7}\)</span>$;</p></li>
-<li><p>frames boosted by $<span class="math notranslate nohighlight">\(\gamma \gtrsim 200\)</span>$ relative to the center of mass;</p></li>
+<li><p>forward or backward scattering, below about <span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span>
+in the center-of-mass frame: <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">g</span></code> is off by <span class="math notranslate nohighlight">\(2 \times 10^{-6}\)</span>
+at <span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span> and by <span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span> at
+<span class="math notranslate nohighlight">\(10^{-7}\)</span>;</p></li>
+<li><p>frames boosted by <span class="math notranslate nohighlight">\(\gamma \gtrsim 200\)</span> relative to the center of mass;</p></li>
 <li><p>nearly degenerate configurations: a pair near its threshold, a nearly
-planar $<span class="math notranslate nohighlight">\(2 \to 3\)</span>$ point, many external gluons;</p></li>
-<li><p>light internal masses (squared masses or invariants below $<span class="math notranslate nohighlight">\(10^{-9}\)</span>$ in the
+planar <span class="math notranslate nohighlight">\(2 \to 3\)</span> point, many external gluons;</p></li>
+<li><p>light internal masses (squared masses or invariants below <span class="math notranslate nohighlight">\(10^{-9}\)</span> in the
 model’s units): keep the rescaled check, and use double-double where
 binary64 fails;</p></li>
-<li><p>strongly suppressed helicity rows of <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> ($<span class="math notranslate nohighlight">\(10^{-13}\)</span><span class="math notranslate nohighlight">\( to
-\)</span><span class="math notranslate nohighlight">\(10^{-21}\)</span>$ of the largest row): evaluate them with 60 digits or more.</p></li>
+<li><p>strongly suppressed helicity rows of <code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> (<span class="math notranslate nohighlight">\(10^{-13}\)</span> to
+<span class="math notranslate nohighlight">\(10^{-21}\)</span> of the largest row): evaluate them with 60 digits or more.</p></li>
 </ul>
 <p>What to do: ask for the stability checks, evaluate events in their
 center-of-mass frame, and evaluate a flagged point again in double-double or
 arbitrary precision, by hand or with a rescue policy. The checks flag such
 points; at the points measured, the estimate was larger than the error. With
 an explicit <code class="docutils literal notranslate"><span class="pre">reduction=&quot;ninjars&quot;</span></code>, which has no per-point fallback, always ask
-for the checks on nearly planar $<span class="math notranslate nohighlight">\(2 \to 3\)</span>$ points.</p>
+for the checks on nearly planar <span class="math notranslate nohighlight">\(2 \to 3\)</span> points.</p>
 </section>
 <section id="ask-for-an-accuracy-estimate">
 <h2>Ask for an accuracy estimate<a class="headerlink" href="#ask-for-an-accuracy-estimate" title="Link to this heading">¶</a></h2>
@@ -946,14 +947,14 @@ read:</p>
 <td><p>each check that ran with its own estimate; checks that could not run, with the reason</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">absolute</span></code>, <code class="docutils literal notranslate"><span class="pre">magnitude</span></code>, <code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
-<td><p>per sector the absolute estimate $<span class="math notranslate nohighlight">\(E\)</span><span class="math notranslate nohighlight">\( and the scale \)</span><span class="math notranslate nohighlight">\(S\)</span>$ of what cancelled; their largest ratio</p></td>
+<td><p>per sector the absolute estimate <span class="math notranslate nohighlight">\(E\)</span> and the scale <span class="math notranslate nohighlight">\(S\)</span> of what cancelled; their largest ratio</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>A coefficient with $<span class="math notranslate nohighlight">\(\lvert c \rvert \le E\)</span><span class="math notranslate nohighlight">\( is zero within the estimate;
+<p>A coefficient with <span class="math notranslate nohighlight">\(\lvert c \rvert \le E\)</span> is zero within the estimate;
 zeros of loop-induced processes (Landau-Yang, Furry) are reported this way.
-For a loop-induced process the pole estimates are \)</span><span class="math notranslate nohighlight">\(E/S\)</span>$, because the poles
+For a loop-induced process the pole estimates are <span class="math notranslate nohighlight">\(E/S\)</span>, because the poles
 vanish, and the estimate includes a rounding floor for what no check samples
 (<code class="docutils literal notranslate"><span class="pre">floor_weight</span></code>, <a class="reference internal" href="configuration.html#stability-checks"><span class="std std-ref">Run card</span></a>).</p>
 <p>Rules for choosing checks:</p>
@@ -961,7 +962,7 @@ vanish, and the estimate includes a rounding floor for what no check samples
 <li><p>Each rotation costs about one more evaluation; the rescaled check adds a
 fifth to a third. The recommended set costs about 2.4 times a plain
 binary64 evaluation.</p></li>
-<li><p>Avoid a rotation about the beam axis (<code class="docutils literal notranslate"><span class="pre">&quot;z:...&quot;</span></code> for beams along $<span class="math notranslate nohighlight">\(z\)</span>$): it
+<li><p>Avoid a rotation about the beam axis (<code class="docutils literal notranslate"><span class="pre">&quot;z:...&quot;</span></code> for beams along <span class="math notranslate nohighlight">\(z\)</span>): it
 leaves both incoming momenta unchanged and under-reports the error.</p></li>
 <li><p>Only the rescaled check sees the rounding of the master integrals
 themselves. Keep it for loops with light internal masses, where one
@@ -1026,7 +1027,7 @@ is evaluated (<code class="docutils literal notranslate"><span class="pre">Reduc
 backends aim for when they accept or reduce again a part of a point, every
 squared-order sector against its own size. It is a calibrated acceptance, not
 a certificate. Binary64 values keep a reduction error of up to about
-$<span class="math notranslate nohighlight">\(10^{-7}\)</span>$, so a tighter target can be missed in binary64; a target far below
+<span class="math notranslate nohighlight">\(10^{-7}\)</span>, so a tighter target can be missed in binary64; a target far below
 what any arithmetic reaches makes refused parts climb every precision and
 costs time. A value that is not a finite positive number is refused.</p>
 </section>
@@ -1037,7 +1038,7 @@ points that miss their target again in a higher precision, from their
 original inputs. Pass <code class="docutils literal notranslate"><span class="pre">stability=VirtualRescuePolicy()</span></code> to <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>, or to
 <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> for every call that names no arithmetic, precision or checks
 of its own. It exists in Python only. Here the second point is nearly
-forward ($<span class="math notranslate nohighlight">\(\theta = 10^{-7}\)</span>$):</p>
+forward (<span class="math notranslate nohighlight">\(\theta = 10^{-7}\)</span>):</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Ask for an accuracy estimate&quot;</span>
 <span class="kn">from</span> <span class="nn">math</span> <span class="kn">import</span> <span class="n">cos</span><span class="p">,</span> <span class="n">sin</span>
 <span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">VirtualRescuePolicy</span>
@@ -1056,7 +1057,7 @@ forward ($<span class="math notranslate nohighlight">\(\theta = 10^{-7}\)</span>
 <span class="c1"># double-double 7e-16</span>
 </pre></div>
 </div>
-<p>The default policy has four levels, each with the target $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$ on the
+<p>The default policy has four levels, each with the target <span class="math notranslate nohighlight">\(10^{-5}\)</span> on the
 relative estimate, one fixed rotation and the rescaled reduction check:
 binary64, double-double, 57 digits, 500 digits. For a loop-induced process
 under <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> a NinjaRS binary64 level follows the TIRust one. A call that
@@ -1114,7 +1115,7 @@ precision:</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">target</span></code>, <code class="docutils literal notranslate"><span class="pre">metric</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">1e-5</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;relative&quot;</span></code></p></td>
-<td><p>the target on the estimate: <code class="docutils literal notranslate"><span class="pre">&quot;relative&quot;</span></code> per sector, <code class="docutils literal notranslate"><span class="pre">&quot;finite&quot;</span></code> on the finite part, or <code class="docutils literal notranslate"><span class="pre">&quot;scale&quot;</span></code> ($<span class="math notranslate nohighlight">\(E \le \text{target} \times S\)</span>$, for values that may vanish)</p></td>
+<td><p>the target on the estimate: <code class="docutils literal notranslate"><span class="pre">&quot;relative&quot;</span></code> per sector, <code class="docutils literal notranslate"><span class="pre">&quot;finite&quot;</span></code> on the finite part, or <code class="docutils literal notranslate"><span class="pre">&quot;scale&quot;</span></code> (<span class="math notranslate nohighlight">\(E \le \text{target} \times S\)</span>, for values that may vanish)</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">reduction</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code></p></td>
@@ -1181,7 +1182,7 @@ as MadLoop’s <code class="docutils literal notranslate"><span class="pre">Impr
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">&quot;z-shift&quot;</span></code></p></td>
-<td><p>MadLoop’s default (<code class="docutils literal notranslate"><span class="pre">ImprovePSPoint</span> <span class="pre">=</span> <span class="pre">2</span></code>, beams along $<span class="math notranslate nohighlight">\(z\)</span>$), finished by the projection where the point is still inexact</p></td>
+<td><p>MadLoop’s default (<code class="docutils literal notranslate"><span class="pre">ImprovePSPoint</span> <span class="pre">=</span> <span class="pre">2</span></code>, beams along <span class="math notranslate nohighlight">\(z\)</span>), finished by the projection where the point is still inexact</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">&quot;rescaling&quot;</span></code></p></td>
 <td><p>MadLoop’s <code class="docutils literal notranslate"><span class="pre">ImprovePSPoint</span> <span class="pre">=</span> <span class="pre">1</span></code>, finished by the projection</p></td>
@@ -1198,16 +1199,18 @@ as MadLoop’s <code class="docutils literal notranslate"><span class="pre">Impr
 <p>The Python keywords (on <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> and every evaluation) and the
 command-line options have the same names. Binary64 evaluations are unchanged
 unless you set the binary64 switch; an exact point is evaluated unchanged.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>Do not switch the improvement off above binary64: a nearly forward point
-given in binary64 can then be served far off with no check flagging it.
-{: .warning }</p>
+given in binary64 can then be served far off with no check flagging it.</p>
+</div>
 <p>For each point, <code class="docutils literal notranslate"><span class="pre">diagnostics[i].kinematics</span></code> records the improvement applied
 and the relative mass-shell defect of each leg (<code class="docutils literal notranslate"><span class="pre">mass_shell</span></code>). A point
 whose legs miss their masses by more than the target allows is still
 evaluated, but its accuracy is not established. An input too far from a
-physical point (a conservation defect above $<span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( of the summed
-energies, a shell defect above \)</span><span class="math notranslate nohighlight">\(10^{-2}\)</span><span class="math notranslate nohighlight">\(, or an improvement that would move
-it by more than \)</span><span class="math notranslate nohighlight">\(10^{-2}\)</span>$) is evaluated as given, with the warning
+physical point (a conservation defect above <span class="math notranslate nohighlight">\(10^{-6}\)</span> of the summed
+energies, a shell defect above <span class="math notranslate nohighlight">\(10^{-2}\)</span>, or an improvement that would move
+it by more than <span class="math notranslate nohighlight">\(10^{-2}\)</span>) is evaluated as given, with the warning
 <code class="docutils literal notranslate"><span class="pre">kinematics-not-improved</span></code>. To use other bounds, improve the point yourself
 with <code class="docutils literal notranslate"><span class="pre">pyamplicol.kinematics.improve(...,</span> <span class="pre">tolerances=...)</span></code> and evaluate it with
 <code class="docutils literal notranslate"><span class="pre">kinematics_improvement=&quot;off&quot;</span></code>.</p>
@@ -1260,10 +1263,12 @@ and refusal checks, as the most optimistic settings of other one-loop
 providers do. Each backend then serves almost every point it can give a
 finite value for. The lane rescue, the per-point fallback, your stability
 checks and a rescue policy keep working on the unchecked values.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>Use it to time the fastest path, never for physics without checks: unchecked
-values have been measured off by up to $<span class="math notranslate nohighlight">\(10^{-2}\)</span>$ on TIRust and by many
-orders of magnitude on NinjaRS.
-{: .warning }</p>
+values have been measured off by up to <span class="math notranslate nohighlight">\(10^{-2}\)</span> on TIRust and by many
+orders of magnitude on NinjaRS.</p>
+</div>
 <p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">profile</span></code> times this mode by default, with the lane rescue on;
 <code class="docutils literal notranslate"><span class="pre">--checked</span></code> times the checked mode (<a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>).</p>
 </section>
@@ -1285,8 +1290,8 @@ double-double reference:</p>
 ...
 </pre></div>
 </div>
-<p>The true digits of a value $<span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( against the reference \)</span><span class="math notranslate nohighlight">\(r\)</span><span class="math notranslate nohighlight">\( are
-\)</span><span class="math notranslate nohighlight">\(-\log_{10}\bigl(\lvert v - r \rvert / \lvert r \rvert\bigr)\)</span>$ on the finite
+<p>The true digits of a value <span class="math notranslate nohighlight">\(v\)</span> against the reference <span class="math notranslate nohighlight">\(r\)</span> are
+<span class="math notranslate nohighlight">\(-\log_{10}\bigl(\lvert v - r \rvert / \lvert r \rvert\bigr)\)</span> on the finite
 part, at most 15.95. The table gives them at the worst 1 per mil, 1 %, 10 %,
 50 % and 100 % of the points, with the distance of the estimated digits; a
 second table counts the points the default checks flag and those they miss.
@@ -1303,7 +1308,7 @@ keeps every point (<a class="reference internal" href="../reference/command-line
 line, the run card and the C, C++, Fortran and Rust interfaces return the
 estimate and leave a re-evaluation in higher precision to the caller. It
 does not apply to resolved or correlated calls.</p></li>
-<li><p>An artifact whose loop numerators exceed rank $<span class="math notranslate nohighlight">\(N+2\)</span><span class="math notranslate nohighlight">\( over \)</span><span class="math notranslate nohighlight">\(N\)</span>$
+<li><p>An artifact whose loop numerators exceed rank <span class="math notranslate nohighlight">\(N+2\)</span> over <span class="math notranslate nohighlight">\(N\)</span>
 propagators (three or more insertions of effective operators) is
 reduced by TIRust alone, and its values carry no correctness claim.</p></li>
 <li><p>Every estimate is sampled, not proven. In double-double and arbitrary

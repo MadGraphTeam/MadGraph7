@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -790,11 +791,11 @@ color faster, and the flow layout of an LC artifact.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">lc</span></code> (default for trees)</p></td>
-<td><p>the highest power $<span class="math notranslate nohighlight">\(N_c^P\)</span><span class="math notranslate nohighlight">\( of the color matrix; amplitudes at \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$</p></td>
+<td><p>the highest power <span class="math notranslate nohighlight">\(N_c^P\)</span> of the color matrix; amplitudes at <span class="math notranslate nohighlight">\(N_c = 3\)</span></p></td>
 <td><p>event generation with color flows, the fastest evaluation</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">nlc</span></code></p></td>
-<td><p>the powers down to $<span class="math notranslate nohighlight">\(N_c^{P-2}\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(N_c^P\)</span>$ the highest</p></td>
+<td><p>the powers down to <span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>, with <span class="math notranslate nohighlight">\(N_c^P\)</span> the highest</p></td>
 <td><p>a cheaper approximation to full color</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">full</span></code> (default for one loop)</p></td>
@@ -802,7 +803,7 @@ color faster, and the flow layout of an LC artifact.</p>
 <td><p>physics results and comparisons with other programs</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code></p></td>
-<td><p>the leading term of the formal expansion in $<span class="math notranslate nohighlight">\(1/N_c\)</span>$</p></td>
+<td><p>the leading term of the formal expansion in <span class="math notranslate nohighlight">\(1/N_c\)</span></p></td>
 <td><p>studies of the color expansion, at tree level</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code></p></td>
@@ -814,11 +815,11 @@ color faster, and the flow layout of an LC artifact.</p>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> keep color in the familiar way of LC event generators: they
 truncate the color matrix and leave the amplitudes as they are. <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code>
-and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> expand the whole squared amplitude in $<span class="math notranslate nohighlight">\(1/N_c\)</span>$ instead; see
+and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> expand the whole squared amplitude in <span class="math notranslate nohighlight">\(1/N_c\)</span> instead; see
 <a class="reference internal" href="#strict-expansion">Strict expansion</a>.</p>
 <p>The difference shows on <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">d</span></code>, whose color factor is
-$<span class="math notranslate nohighlight">\(\tfrac{1}{4}(N_c^2 - 1)\)</span><span class="math notranslate nohighlight">\( at full color, \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{4}(N_c^2 + 1)\)</span><span class="math notranslate nohighlight">\( at LC
-and \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{4}N_c^2\)</span>$ at strict LC, that is 2, 2.5 and 2.25:</p>
+<span class="math notranslate nohighlight">\(\tfrac{1}{4}(N_c^2 - 1)\)</span> at full color, <span class="math notranslate nohighlight">\(\tfrac{1}{4}(N_c^2 + 1)\)</span> at LC
+and <span class="math notranslate nohighlight">\(\tfrac{1}{4}N_c^2\)</span> at strict LC, that is 2, 2.5 and 2.25:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
 
 <span class="n">point</span> <span class="o">=</span> <span class="p">[[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">500</span><span class="p">],</span> <span class="p">[</span><span class="mi">500</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="o">-</span><span class="mi">500</span><span class="p">],</span>
@@ -834,16 +835,18 @@ and \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{4}N_c^2\)</s
 <span class="c1"># strict-lc 198.9904901937524</span>
 </pre></div>
 </div>
-<p>The ratios to full color are $<span class="math notranslate nohighlight">\(\tfrac{5}{4}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span>$, the ratios
+<p>The ratios to full color are <span class="math notranslate nohighlight">\(\tfrac{5}{4}\)</span> and <span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span>, the ratios
 of the color factors. On the command line the accuracy is one option:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>generate<span class="w"> </span><span class="s2">&quot;u d &gt; u d&quot;</span><span class="w"> </span>artifacts/ud_full_cli<span class="w"> </span>--model<span class="w"> </span>built-in-sm<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--color-accuracy<span class="w"> </span>full
 </pre></div>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>A tree-level request is generated at LC unless you ask otherwise. Compare
 with MadGraph standalone output or an analytic formula at <code class="docutils literal notranslate"><span class="pre">full</span></code>: at LC,
-<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> in the HEFT model is $<span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span>$ of its full-color value.
-{: .warning }</p>
+<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> in the HEFT model is <span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span> of its full-color value.</p>
+</div>
 </section>
 <section id="what-each-accuracy-returns">
 <h2>What each accuracy returns<a class="headerlink" href="#what-each-accuracy-returns" title="Link to this heading">¶</a></h2>
@@ -865,13 +868,13 @@ depends on the accuracy:</p>
 <td><p>one contracted component</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">full</span></code> with <code class="docutils literal notranslate"><span class="pre">color.graded</span> <span class="pre">=</span> <span class="pre">true</span></code></p></td>
-<td><p>one per power of $<span class="math notranslate nohighlight">\(N_c\)</span>$</p></td>
+<td><p>one per power of <span class="math notranslate nohighlight">\(N_c\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code></p></td>
 <td><p>one: the leading power</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code></p></td>
-<td><p>one per power of $<span class="math notranslate nohighlight">\(N_c\)</span>$ (three)</p></td>
+<td><p>one per power of <span class="math notranslate nohighlight">\(N_c\)</span> (three)</p></td>
 </tr>
 </tbody>
 </table>
@@ -882,13 +885,13 @@ only. Selection is explained on
 </section>
 <section id="leading-and-next-to-leading-color">
 <h2>Leading and next-to-leading color<a class="headerlink" href="#leading-and-next-to-leading-color" title="Link to this heading">¶</a></h2>
-<p>At <code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> the color matrix is built with a symbolic $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( and
-truncated, while the amplitudes keep their values at \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\(, including
-the \)</span><span class="math notranslate nohighlight">\(-1/N_c\)</span><span class="math notranslate nohighlight">\( of every \)</span><span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\( piece of the Fierz identity that
-joins quark lines. With \)</span><span class="math notranslate nohighlight">\(N_c^P\)</span><span class="math notranslate nohighlight">\( the highest power of the whole color matrix,
-LC keeps the terms of order \)</span><span class="math notranslate nohighlight">\(N_c^P\)</span><span class="math notranslate nohighlight">\( and NLC those down to \)</span><span class="math notranslate nohighlight">\(N_c^{P-2}\)</span><span class="math notranslate nohighlight">\(; for
+<p>At <code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> the color matrix is built with a symbolic <span class="math notranslate nohighlight">\(N_c\)</span> and
+truncated, while the amplitudes keep their values at <span class="math notranslate nohighlight">\(N_c = 3\)</span>, including
+the <span class="math notranslate nohighlight">\(-1/N_c\)</span> of every <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span> piece of the Fierz identity that
+joins quark lines. With <span class="math notranslate nohighlight">\(N_c^P\)</span> the highest power of the whole color matrix,
+LC keeps the terms of order <span class="math notranslate nohighlight">\(N_c^P\)</span> and NLC those down to <span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>; for
 a process with quark lines NLC keeps the exact coefficient of every entry
-whose highest power is at least \)</span><span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>$.</p>
+whose highest power is at least <span class="math notranslate nohighlight">\(N_c^{P-2}\)</span>.</p>
 <p>This is an approximation of the color matrix, not an expansion of the
 result: the LC value of <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">d</span></code> is above the full one, and color
 conservation and the Casimir relations hold only up to the powers left out.
@@ -901,13 +904,13 @@ the total. A flow is named by its color word, for example <code class="docutils 
 <section id="strict-expansion">
 <h2>Strict expansion<a class="headerlink" href="#strict-expansion" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> expand the color-summed squared amplitude in
-$<span class="math notranslate nohighlight">\(1/N_c\)</span><span class="math notranslate nohighlight">\( before \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\( is inserted. Each \)</span><span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\( piece of an
-amplitude counts as one power of \)</span><span class="math notranslate nohighlight">\(1/N_c\)</span><span class="math notranslate nohighlight">\(, so a term of the color sum has a
-definite degree \)</span><span class="math notranslate nohighlight">\(d\)</span><span class="math notranslate nohighlight">\( in \)</span><span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\(. With \)</span><span class="math notranslate nohighlight">\(P\)</span>$ the highest degree the color sum
+<span class="math notranslate nohighlight">\(1/N_c\)</span> before <span class="math notranslate nohighlight">\(N_c = 3\)</span> is inserted. Each <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span> piece of an
+amplitude counts as one power of <span class="math notranslate nohighlight">\(1/N_c\)</span>, so a term of the color sum has a
+definite degree <span class="math notranslate nohighlight">\(d\)</span> in <span class="math notranslate nohighlight">\(N_c\)</span>. With <span class="math notranslate nohighlight">\(P\)</span> the highest degree the color sum
 can reach,</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> keeps $<span class="math notranslate nohighlight">\(d = P\)</span>$;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> keeps $<span class="math notranslate nohighlight">\(d = P\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(P - 1\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(P - 2\)</span>$.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> keeps <span class="math notranslate nohighlight">\(d = P\)</span>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> keeps <span class="math notranslate nohighlight">\(d = P\)</span>, <span class="math notranslate nohighlight">\(P - 1\)</span> and <span class="math notranslate nohighlight">\(P - 2\)</span>.</p></li>
 </ul>
 <p>Color conservation and the Casimir relations hold degree by degree, so they
 hold exactly in each strict result. Strict artifacts are tree-level only and
@@ -919,16 +922,16 @@ For <code class="docutils literal notranslate"><span class="pre">u</span> <span 
 N_c^3 X - N_c (X + 1) + \frac{1}{N_c} , \qquad X = \frac{t^2 + u^2}{s^2} ,
 \]</div>
 </div>
-<p>up to a common factor: strict LC keeps $<span class="math notranslate nohighlight">\(N_c^3 X\)</span><span class="math notranslate nohighlight">\(, strict NLC
-\)</span><span class="math notranslate nohighlight">\((N_c^3 - N_c) X - N_c\)</span>$. The conventions page gives the
+<p>up to a common factor: strict LC keeps <span class="math notranslate nohighlight">\(N_c^3 X\)</span>, strict NLC
+<span class="math notranslate nohighlight">\((N_c^3 - N_c) X - N_c\)</span>. The conventions page gives the
 <a class="reference internal" href="../reference/correlation-conventions.html#strict-lc-and-nlc"><span class="std std-ref">definition and more examples</span></a>.</p>
 </section>
 <section id="graded-output">
 <h2>Graded output<a class="headerlink" href="#graded-output" title="Link to this heading">¶</a></h2>
-<p>A strict artifact reports its value split by degree in $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\(, and a
-full-color artifact does so too when generated with `color.graded = true`
-(`--color-graded`). `evaluate_graded` returns, per point, the term of each
-degree evaluated at \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$; the terms sum to the total. One evaluation
+<p>A strict artifact reports its value split by degree in <span class="math notranslate nohighlight">\(N_c\)</span>, and a
+full-color artifact does so too when generated with <code class="docutils literal notranslate"><span class="pre">color.graded</span> <span class="pre">=</span> <span class="pre">true</span></code>
+(<code class="docutils literal notranslate"><span class="pre">--color-graded</span></code>). <code class="docutils literal notranslate"><span class="pre">evaluate_graded</span></code> returns, per point, the term of each
+degree evaluated at <span class="math notranslate nohighlight">\(N_c = 3\)</span>; the terms sum to the total. One evaluation
 then gives, for example, full color minus LC:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
 
@@ -962,8 +965,8 @@ FFT contraction, and every execution mode other than <code class="docutils liter
 <h2>Color at one loop<a class="headerlink" href="#color-at-one-loop" title="Link to this heading">¶</a></h2>
 <p>A one-loop request is generated at full color unless you ask otherwise.
 <code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> are served for QCD corrections on a model that declares its
-formal $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\(, such as the shipped `loop_sm`. There they already expand in
-\)</span><span class="math notranslate nohighlight">\(1/N_c\)</span>$ as <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> do at tree level, each squared
+formal <span class="math notranslate nohighlight">\(N_c\)</span>, such as the shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>. There they already expand in
+<span class="math notranslate nohighlight">\(1/N_c\)</span> as <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> do at tree level, each squared
 coupling order at its own leading power, which is why the strict accuracies
 and graded output are refused for one-loop requests
 (<a class="reference internal" href="../reference/correlation-conventions.html#one-loop"><span class="std std-ref">Correlation and color conventions</span></a>).
@@ -1021,7 +1024,7 @@ admits:</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>gluons only (Yang–Mills trees)</p></td>
-<td><p>Del Duca–Dixon–Maltoni (DDM) basis: $<span class="math notranslate nohighlight">\((n-2)!\)</span><span class="math notranslate nohighlight">\( orderings of \)</span><span class="math notranslate nohighlight">\(n\)</span><span class="math notranslate nohighlight">\( gluons instead of \)</span><span class="math notranslate nohighlight">\((n-1)!\)</span>$</p></td>
+<td><p>Del Duca–Dixon–Maltoni (DDM) basis: <span class="math notranslate nohighlight">\((n-2)!\)</span> orderings of <span class="math notranslate nohighlight">\(n\)</span> gluons instead of <span class="math notranslate nohighlight">\((n-1)!\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p>gluons and one Higgs boson in HEFT, with <code class="docutils literal notranslate"><span class="pre">HIG</span> <span class="pre">=</span> <span class="pre">1</span></code></p></td>
 <td><p>DDM basis of the gluons</p></td>

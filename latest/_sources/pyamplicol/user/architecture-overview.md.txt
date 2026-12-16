@@ -104,8 +104,8 @@ separate choice; one-loop generation uses JIT.
 The color treatment shapes what an artifact returns. At leading color (LC)
 it exposes the physical color flows; at next-to-leading color (NLC) and full
 color it returns one contracted value per helicity; a strict or graded
-artifact returns one value per helicity and power of $$N_c$$ (from the
-formal $$1/N_c$$ expansion). The summed
+artifact returns one value per helicity and power of $N_c$ (from the
+formal $1/N_c$ expansion). The summed
 total and the resolved values per helicity and color are two views of the
 same computation: the sum of the resolved values reproduces the total.
 
@@ -176,7 +176,7 @@ runtime turns into native code when it loads the artifact, without
 Symbolica. C++ and assembly evaluators need no Symbolica either. Evaluating
 a finished artifact in binary64 therefore needs neither Symbolica nor a
 license, apart from three cases at one loop (squared masses or invariants
-below $$10^{-9}$$, a reduction the lane rescue evaluates again, an x86-64 CPU
+below $10^{-9}$, a reduction the lane rescue evaluates again, an x86-64 CPU
 without AVX and FMA3); higher precision in Python and
 tree-level correlations in Python use the evaluators' saved Symbolica
 state. pyAmpliCol registers its own Symbolica key when it is imported, so

@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,15 +770,10 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="recurrence-export-format">
 <h1>Recurrence export format<a class="headerlink" href="#recurrence-export-format" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page specifies the JSON file in which pyAmpliCol exports the
 leading-color (LC) recurrence programs of an artifact, so that you can
 evaluate the matrix element in your own code, for example on a GPU, and get
 the same binary64 bits as pyAmpliCol.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="export-a-process">
 <h2>Export a process<a class="headerlink" href="#export-a-process" title="Link to this heading">¶</a></h2>
 <p>The export reads a leading-color artifact (the generated process directory)
@@ -1004,13 +1000,13 @@ crossing, group factor and helicity outputs. A representative is included
 even when <code class="docutils literal notranslate"><span class="pre">--process</span></code> selects only a member. The Python call returns full
 programs.</p>
 <p><strong>Crossing.</strong> Each element of <code class="docutils literal notranslate"><span class="pre">crossing</span></code> is
-<code class="docutils literal notranslate"><span class="pre">{program_leg,</span> <span class="pre">caller_leg,</span> <span class="pre">sign}</span></code>: the momentum of program leg $<span class="math notranslate nohighlight">\(\ell\)</span><span class="math notranslate nohighlight">\( is
-`sign` times the momentum of caller leg `caller_leg`. Apply it before the
+<code class="docutils literal notranslate"><span class="pre">{program_leg,</span> <span class="pre">caller_leg,</span> <span class="pre">sign}</span></code>: the momentum of program leg <span class="math notranslate nohighlight">\(\ell\)</span> is
+<code class="docutils literal notranslate"><span class="pre">sign</span></code> times the momentum of caller leg <code class="docutils literal notranslate"><span class="pre">caller_leg</span></code>. Apply it before the
 momentum forms. Momenta follow the usual convention: GeV,
-`[E, px, py, pz]` per leg, metric \)</span><span class="math notranslate nohighlight">\((+,-,-,-)\)</span>$.</p>
+<code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> per leg, metric <span class="math notranslate nohighlight">\((+,-,-,-)\)</span>.</p>
 <p><strong>Momentum forms.</strong> A form is an ordered list of terms <code class="docutils literal notranslate"><span class="pre">{leg,</span> <span class="pre">coefficient}</span></code>
 referring to program legs. The forms treat every leg as outgoing: an incoming
-leg enters with coefficient $<span class="math notranslate nohighlight">\(-1\)</span>$, so the source of an incoming leg reads a
+leg enters with coefficient <span class="math notranslate nohighlight">\(-1\)</span>, so the source of an incoming leg reads a
 momentum of negative energy. The forms already include the leg permutation
 of the selected color flow.</p>
 <p><strong>Currents.</strong> The arena holds <code class="docutils literal notranslate"><span class="pre">current_component_count</span></code> complex components
@@ -1046,7 +1042,7 @@ arena also holds scratch components at its end, which appear in no entry of
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stage</span></code></p></td>
 <td><p>integer</p></td>
-<td><p>its dependency stage: 0 for a source, $<span class="math notranslate nohighlight">\(k - 1\)</span><span class="math notranslate nohighlight">\( for a current built from \)</span><span class="math notranslate nohighlight">\(k\)</span>$ external legs</p></td>
+<td><p>its dependency stage: 0 for a source, <span class="math notranslate nohighlight">\(k - 1\)</span> for a current built from <span class="math notranslate nohighlight">\(k\)</span> external legs</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_use</span></code>, <code class="docutils literal notranslate"><span class="pre">last_use</span></code></p></td>
 <td><p>integers</p></td>
@@ -1128,8 +1124,8 @@ and their adapter in the
 </section>
 <section id="instructions">
 <h3>Instructions<a class="headerlink" href="#instructions" title="Link to this heading">¶</a></h3>
-<p>Every instruction is an object with a <code class="docutils literal notranslate"><span class="pre">kind</span></code>. In the table, $<span class="math notranslate nohighlight">\(c_k\)</span><span class="math notranslate nohighlight">\( is
-component \)</span><span class="math notranslate nohighlight">\(k\)</span><span class="math notranslate nohighlight">\( of the current arena, \)</span><span class="math notranslate nohighlight">\(a_m\)</span><span class="math notranslate nohighlight">\( amplitude \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f\)</span>$ the
+<p>Every instruction is an object with a <code class="docutils literal notranslate"><span class="pre">kind</span></code>. In the table, <span class="math notranslate nohighlight">\(c_k\)</span> is
+component <span class="math notranslate nohighlight">\(k\)</span> of the current arena, <span class="math notranslate nohighlight">\(a_m\)</span> amplitude <span class="math notranslate nohighlight">\(m\)</span>, <span class="math notranslate nohighlight">\(f\)</span> the
 instruction’s <code class="docutils literal notranslate"><span class="pre">factor</span></code>, and products are the complex products of
 <a class="reference internal" href="#arithmetic-order">Arithmetic order</a>. <code class="docutils literal notranslate"><span class="pre">mode</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;set&quot;</span></code> (overwrite) or
 <code class="docutils literal notranslate"><span class="pre">&quot;add&quot;</span></code> (accumulate).</p>
@@ -1144,31 +1140,31 @@ instruction’s <code class="docutils literal notranslate"><span class="pre">fac
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clear</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code></p></td>
-<td><p>write $<span class="math notranslate nohighlight">\(+0\)</span>$ to the components of the range</p></td>
+<td><p>write <span class="math notranslate nohighlight">\(+0\)</span> to the components of the range</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clear_amplitude</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">amplitude</span></code></p></td>
-<td><p>write $<span class="math notranslate nohighlight">\(+0\)</span>$ to the amplitude</p></td>
+<td><p>write <span class="math notranslate nohighlight">\(+0\)</span> to the amplitude</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
-<td><p>evaluate the indexed source of the run and write $<span class="math notranslate nohighlight">\(f \cdot \psi_k\)</span>$ to its components</p></td>
+<td><p>evaluate the indexed source of the run and write <span class="math notranslate nohighlight">\(f \cdot \psi_k\)</span> to its components</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code>, <code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code>, <code class="docutils literal notranslate"><span class="pre">left_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">right_momentum</span></code>, <code class="docutils literal notranslate"><span class="pre">coupling</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
-<td><p>evaluate the named vertex on the two parent currents and momentum forms, multiply by $<span class="math notranslate nohighlight">\(g \cdot f\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(g\)</span>$ the <code class="docutils literal notranslate"><span class="pre">coupling</span></code>, set or add</p></td>
+<td><p>evaluate the named vertex on the two parent currents and momentum forms, multiply by <span class="math notranslate nohighlight">\(g \cdot f\)</span> with <span class="math notranslate nohighlight">\(g\)</span> the <code class="docutils literal notranslate"><span class="pre">coupling</span></code>, set or add</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">propagator</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">propagator</span></code>, <code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">momentum_form</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
-<td><p>apply the named propagator in place, with $<span class="math notranslate nohighlight">\(f\)</span>$</p></td>
+<td><p>apply the named propagator in place, with <span class="math notranslate nohighlight">\(f\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot c_k\)</span>$ in place</p></td>
+<td><p><span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot c_k\)</span> in place</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">copy</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">source</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
-<td><p>write $<span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(s\)</span><span class="math notranslate nohighlight">\( the `source`, to the destination range; a zero factor writes \)</span><span class="math notranslate nohighlight">\(+0\)</span>$</p></td>
+<td><p>write <span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span>, with <span class="math notranslate nohighlight">\(s\)</span> the <code class="docutils literal notranslate"><span class="pre">source</span></code>, to the destination range; a zero factor writes <span class="math notranslate nohighlight">\(+0\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scatter</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">current</span></code>, <code class="docutils literal notranslate"><span class="pre">source</span></code>, <code class="docutils literal notranslate"><span class="pre">component_count</span></code>, <code class="docutils literal notranslate"><span class="pre">mode</span></code>, <code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
@@ -1190,7 +1186,7 @@ operand is absent. The named vertices and propagators are versioned
 Rusticol formulas, listed in the
 <a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs">intrinsic executor</a>.
 A vertex computes its base result from the parents first and multiplies it by
-$<span class="math notranslate nohighlight">\(g \cdot f\)</span>$ afterwards. Fanout is explicit: a vertex or kernel writes its
+<span class="math notranslate nohighlight">\(g \cdot f\)</span> afterwards. Fanout is explicit: a vertex or kernel writes its
 result into scratch components, and <code class="docutils literal notranslate"><span class="pre">scatter</span></code> instructions then distribute
 it.</p>
 </section>
@@ -1265,11 +1261,11 @@ uses the binding. Its <code class="docutils literal notranslate"><span class="pr
 </div>
 <p>To execute a <code class="docutils literal notranslate"><span class="pre">kernel</span></code> instruction, read all inputs before writing any output
 (outputs may alias inputs), evaluate the application, and for each complex
-output $<span class="math notranslate nohighlight">\(o\)</span><span class="math notranslate nohighlight">\( write \)</span><span class="math notranslate nohighlight">\(o\)</span><span class="math notranslate nohighlight">\( (when `direct` is true) or \)</span><span class="math notranslate nohighlight">\(o \cdot f\)</span><span class="math notranslate nohighlight">\( (otherwise),
-set or added according to `mode`. The `amplitude` field of the instruction
-says whether `destination` is an amplitude or a current component. Rusticol
-sets `direct` only on finalization rows (those in the place of a propagator)
-whose factor is exactly \)</span><span class="math notranslate nohighlight">\((1, +0)\)</span>$ and whose outputs overlap neither the
+output <span class="math notranslate nohighlight">\(o\)</span> write <span class="math notranslate nohighlight">\(o\)</span> (when <code class="docutils literal notranslate"><span class="pre">direct</span></code> is true) or <span class="math notranslate nohighlight">\(o \cdot f\)</span> (otherwise),
+set or added according to <code class="docutils literal notranslate"><span class="pre">mode</span></code>. The <code class="docutils literal notranslate"><span class="pre">amplitude</span></code> field of the instruction
+says whether <code class="docutils literal notranslate"><span class="pre">destination</span></code> is an amplitude or a current component. Rusticol
+sets <code class="docutils literal notranslate"><span class="pre">direct</span></code> only on finalization rows (those in the place of a propagator)
+whose factor is exactly <span class="math notranslate nohighlight">\((1, +0)\)</span> and whose outputs overlap neither the
 inputs nor each other; such rows use <code class="docutils literal notranslate"><span class="pre">&quot;set&quot;</span></code>.</p>
 </section>
 <section id="reduction">
@@ -1298,7 +1294,7 @@ inputs nor each other; such rows use <code class="docutils literal notranslate">
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code></p></td>
 <td><p>boolean</p></td>
-<td><p>multiply by <code class="docutils literal notranslate"><span class="pre">amplitude_scale</span></code> first, even when it is $<span class="math notranslate nohighlight">\((1, 0)\)</span>$</p></td>
+<td><p>multiply by <code class="docutils literal notranslate"><span class="pre">amplitude_scale</span></code> first, even when it is <span class="math notranslate nohighlight">\((1, 0)\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">weight</span></code></p></td>
 <td><p>binary64</p></td>
@@ -1323,12 +1319,12 @@ and export again.</p>
 <p>Where the coupling constants sit depends on the model:</p>
 <ul class="simple">
 <li><p><strong>Built-in models</strong>: the vertex couplings are normalized constants without
-$<span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(e\)</span><span class="math notranslate nohighlight">\(. The coupling constants are in every reduction `weight`,
-which is proportional to \)</span><span class="math notranslate nohighlight">\(\alpha_s^{p}\,\alpha^{q}\)</span>$ through the parameters
+<span class="math notranslate nohighlight">\(g_s\)</span> or <span class="math notranslate nohighlight">\(e\)</span>. The coupling constants are in every reduction <code class="docutils literal notranslate"><span class="pre">weight</span></code>,
+which is proportional to <span class="math notranslate nohighlight">\(\alpha_s^{p}\,\alpha^{q}\)</span> through the parameters
 <code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> and <code class="docutils literal notranslate"><span class="pre">normalization.alpha_ew</span></code>; the body
 does not depend on them.</p></li>
 <li><p><strong>UFO models</strong>: the vertex couplings and the <code class="docutils literal notranslate"><span class="pre">literal</span></code> inputs of kernels
-are the model’s resolved couplings, $<span class="math notranslate nohighlight">\(g_s\)</span>$ included, and the weights hold
+are the model’s resolved couplings, <span class="math notranslate nohighlight">\(g_s\)</span> included, and the weights hold
 no coupling constant.</p></li>
 </ul>
 <p><code class="docutils literal notranslate"><span class="pre">alpha_s</span></code> identifies the strong coupling, when the runtime knows it:</p>
@@ -1343,7 +1339,7 @@ no coupling constant.</p></li>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">parameter</span></code></p></td>
 <td><p>string</p></td>
-<td><p>the parameter’s name: the model’s declaration of $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$, its SLHA input <code class="docutils literal notranslate"><span class="pre">SMINPUTS[3]</span></code>, the name given by the provider, or <code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for a built-in model</p></td>
+<td><p>the parameter’s name: the model’s declaration of <span class="math notranslate nohighlight">\(\alpha_s\)</span>, its SLHA input <code class="docutils literal notranslate"><span class="pre">SMINPUTS[3]</span></code>, the name given by the provider, or <code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for a built-in model</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">value</span></code></p></td>
 <td><p>complex</p></td>
@@ -1351,29 +1347,29 @@ no coupling constant.</p></li>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">squared_amplitude_power</span></code></p></td>
 <td><p>integer or null</p></td>
-<td><p>the power $<span class="math notranslate nohighlight">\(p\)</span><span class="math notranslate nohighlight">\( of \)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$ of the squared amplitude, for a process of one QCD order; null when the orders are mixed</p></td>
+<td><p>the power <span class="math notranslate nohighlight">\(p\)</span> of <span class="math notranslate nohighlight">\(\alpha_s\)</span> of the squared amplitude, for a process of one QCD order; null when the orders are mixed</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>When $<span class="math notranslate nohighlight">\(\alpha_s\)</span><span class="math notranslate nohighlight">\( enters only through \)</span><span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\(, a tree-level result of one QCD
-order is proportional to \)</span><span class="math notranslate nohighlight">\(\alpha_s^{p}\)</span><span class="math notranslate nohighlight">\(, and `squared_amplitude_power` lets
-you rescale it to another value of \)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$. Any other parameter change
+<p>When <span class="math notranslate nohighlight">\(\alpha_s\)</span> enters only through <span class="math notranslate nohighlight">\(g_s\)</span>, a tree-level result of one QCD
+order is proportional to <span class="math notranslate nohighlight">\(\alpha_s^{p}\)</span>, and <code class="docutils literal notranslate"><span class="pre">squared_amplitude_power</span></code> lets
+you rescale it to another value of <span class="math notranslate nohighlight">\(\alpha_s\)</span>. Any other parameter change
 needs a new export.</p>
 </section>
 <section id="evaluating-a-program">
 <h2>Evaluating a program<a class="headerlink" href="#evaluating-a-program" title="Link to this heading">¶</a></h2>
-<p>For one program and one phase-space point $<span class="math notranslate nohighlight">\(p_j\)</span><span class="math notranslate nohighlight">\( (caller leg \)</span><span class="math notranslate nohighlight">\(j\)</span>$), an
+<p>For one program and one phase-space point <span class="math notranslate nohighlight">\(p_j\)</span> (caller leg <span class="math notranslate nohighlight">\(j\)</span>), an
 evaluator performs these steps.</p>
 <ol class="arabic">
 <li><p>Check <code class="docutils literal notranslate"><span class="pre">schema_version</span></code> and <code class="docutils literal notranslate"><span class="pre">execution_semantics</span></code>. For an entry with
 <code class="docutils literal notranslate"><span class="pre">program_reference</span></code>, take the referenced program and replace its
 <code class="docutils literal notranslate"><span class="pre">crossing</span></code>, <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> and <code class="docutils literal notranslate"><span class="pre">helicity_outputs</span></code> by the entry’s own.</p></li>
 <li><p>Cross the momenta. With a crossing element
-$<span class="math notranslate nohighlight">\((\ell \to j, s)\)</span><span class="math notranslate nohighlight">\(, the momentum of program leg \)</span><span class="math notranslate nohighlight">\(\ell\)</span><span class="math notranslate nohighlight">\( is
-\)</span><span class="math notranslate nohighlight">\(q_\ell = s\, p_j\)</span><span class="math notranslate nohighlight">\(; without crossing, \)</span><span class="math notranslate nohighlight">\(q_\ell = p_\ell\)</span>$.</p></li>
-<li><p>Evaluate each momentum form $<span class="math notranslate nohighlight">\(F\)</span><span class="math notranslate nohighlight">\( with terms
-\)</span><span class="math notranslate nohighlight">\((\ell_1, c_1), (\ell_2, c_2), \dots\)</span>$ component by component, from
+<span class="math notranslate nohighlight">\((\ell \to j, s)\)</span>, the momentum of program leg <span class="math notranslate nohighlight">\(\ell\)</span> is
+<span class="math notranslate nohighlight">\(q_\ell = s\, p_j\)</span>; without crossing, <span class="math notranslate nohighlight">\(q_\ell = p_\ell\)</span>.</p></li>
+<li><p>Evaluate each momentum form <span class="math notranslate nohighlight">\(F\)</span> with terms
+<span class="math notranslate nohighlight">\((\ell_1, c_1), (\ell_2, c_2), \dots\)</span> component by component, from
 positive zero, in term order:</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
@@ -1382,26 +1378,26 @@ positive zero, in term order:</p>
    \]</div>
 </div>
 </li>
-<li><p>Allocate the arena ($<span class="math notranslate nohighlight">\(c_0, \dots\)</span><span class="math notranslate nohighlight">\(, `current_component_count` complex
-values) and the amplitudes (\)</span><span class="math notranslate nohighlight">\(a_0, \dots\)</span><span class="math notranslate nohighlight">\(, `amplitude_count` values), and
-set every helicity output \)</span><span class="math notranslate nohighlight">\(R_h\)</span><span class="math notranslate nohighlight">\( to \)</span><span class="math notranslate nohighlight">\(+0\)</span>$.</p></li>
+<li><p>Allocate the arena (<span class="math notranslate nohighlight">\(c_0, \dots\)</span>, <code class="docutils literal notranslate"><span class="pre">current_component_count</span></code> complex
+values) and the amplitudes (<span class="math notranslate nohighlight">\(a_0, \dots\)</span>, <code class="docutils literal notranslate"><span class="pre">amplitude_count</span></code> values), and
+set every helicity output <span class="math notranslate nohighlight">\(R_h\)</span> to <span class="math notranslate nohighlight">\(+0\)</span>.</p></li>
 <li><p>For each run, in order: execute every instruction of <code class="docutils literal notranslate"><span class="pre">body</span></code>, top to
 bottom, with the run’s <code class="docutils literal notranslate"><span class="pre">sources</span></code>; then, for each term of the run’s
-<code class="docutils literal notranslate"><span class="pre">reduction</span></code>, in order, take $<span class="math notranslate nohighlight">\(a = a_m\)</span><span class="math notranslate nohighlight">\(, multiply it by the
-`amplitude_scale` \)</span><span class="math notranslate nohighlight">\(\sigma\)</span>$ when <code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code> is true, and add</p>
+<code class="docutils literal notranslate"><span class="pre">reduction</span></code>, in order, take <span class="math notranslate nohighlight">\(a = a_m\)</span>, multiply it by the
+<code class="docutils literal notranslate"><span class="pre">amplitude_scale</span></code> <span class="math notranslate nohighlight">\(\sigma\)</span> when <code class="docutils literal notranslate"><span class="pre">apply_amplitude_scale</span></code> is true, and add</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
    R_h \leftarrow R_h + \mathrm{fma}\bigl(\mathrm{Re}\,a,\ \mathrm{Re}\,a,\ (\mathrm{Im}\,a)^2\bigr)\, w ,
    \]</div>
 </div>
-<p>with $<span class="math notranslate nohighlight">\(w\)</span><span class="math notranslate nohighlight">\( the `weight` and \)</span><span class="math notranslate nohighlight">\(\mathrm{fma}(x, y, z) = xy + z\)</span>$ rounded
+<p>with <span class="math notranslate nohighlight">\(w\)</span> the <code class="docutils literal notranslate"><span class="pre">weight</span></code> and <span class="math notranslate nohighlight">\(\mathrm{fma}(x, y, z) = xy + z\)</span> rounded
 once.</p>
 </li>
-<li><p>After all runs, if the <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> $<span class="math notranslate nohighlight">\(n/d\)</span><span class="math notranslate nohighlight">\( has \)</span><span class="math notranslate nohighlight">\(n \neq d\)</span><span class="math notranslate nohighlight">\(, set
-\)</span><span class="math notranslate nohighlight">\(R_h \leftarrow (R_h\, n)/d\)</span><span class="math notranslate nohighlight">\(, converting \)</span><span class="math notranslate nohighlight">\(n\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(d\)</span>$ to binary64
+<li><p>After all runs, if the <code class="docutils literal notranslate"><span class="pre">group_factor</span></code> <span class="math notranslate nohighlight">\(n/d\)</span> has <span class="math notranslate nohighlight">\(n \neq d\)</span>, set
+<span class="math notranslate nohighlight">\(R_h \leftarrow (R_h\, n)/d\)</span>, converting <span class="math notranslate nohighlight">\(n\)</span> and <span class="math notranslate nohighlight">\(d\)</span> to binary64
 first; never multiply by a precomputed ratio.</p></li>
-<li><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$ is the leading-color value of this color flow and helicity
+<li><p><span class="math notranslate nohighlight">\(R_h\)</span> is the leading-color value of this color flow and helicity
 configuration. The LC matrix element of the process is the sum over its
 color flows (its programs) and helicity outputs:</p>
 <div class="math-wrapper docutils container">
@@ -1440,32 +1436,32 @@ x \cdot y = \bigl(x_r y_r - x_i y_i ,\ x_r y_i + x_i y_r\bigr) .
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">source</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot \psi_k\)</span><span class="math notranslate nohighlight">\(; with an embedding, \)</span><span class="math notranslate nohighlight">\(c_{k} \leftarrow \phi \cdot \psi_{k'}\)</span><span class="math notranslate nohighlight">\( with the entry's factor \)</span><span class="math notranslate nohighlight">\(\phi\)</span><span class="math notranslate nohighlight">\(, or \)</span><span class="math notranslate nohighlight">\(+0\)</span>$ when <code class="docutils literal notranslate"><span class="pre">source_component</span></code> is null</p></td>
+<td><p><span class="math notranslate nohighlight">\(c_k \leftarrow f \cdot \psi_k\)</span>; with an embedding, <span class="math notranslate nohighlight">\(c_{k} \leftarrow \phi \cdot \psi_{k'}\)</span> with the entry’s factor <span class="math notranslate nohighlight">\(\phi\)</span>, or <span class="math notranslate nohighlight">\(+0\)</span> when <code class="docutils literal notranslate"><span class="pre">source_component</span></code> is null</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">vertex</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\sigma = g \cdot f\)</span><span class="math notranslate nohighlight">\( first, then each output \)</span><span class="math notranslate nohighlight">\(V_k \cdot \sigma\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(\sigma = g \cdot f\)</span> first, then each output <span class="math notranslate nohighlight">\(V_k \cdot \sigma\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(f \cdot c_k\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(f \cdot c_k\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">copy</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span><span class="math notranslate nohighlight">\(; when both parts of \)</span><span class="math notranslate nohighlight">\(f\)</span><span class="math notranslate nohighlight">\( are zero, \)</span><span class="math notranslate nohighlight">\(+0\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(c_{s+k} \cdot f\)</span>; when both parts of <span class="math notranslate nohighlight">\(f\)</span> are zero, <span class="math notranslate nohighlight">\(+0\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">closure</span></code></p></td>
-<td><p>for each component $<span class="math notranslate nohighlight">\(k\)</span><span class="math notranslate nohighlight">\( in order: \)</span><span class="math notranslate nohighlight">\(a_m \leftarrow a_m + (l_k \cdot r_k) \cdot (\kappa_k \cdot f)\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(\kappa_k\)</span><span class="math notranslate nohighlight">\( the \)</span><span class="math notranslate nohighlight">\(k\)</span>$-th of <code class="docutils literal notranslate"><span class="pre">component_factors</span></code>; one addition to the amplitude per component</p></td>
+<td><p>for each component <span class="math notranslate nohighlight">\(k\)</span> in order: <span class="math notranslate nohighlight">\(a_m \leftarrow a_m + (l_k \cdot r_k) \cdot (\kappa_k \cdot f)\)</span>, with <span class="math notranslate nohighlight">\(\kappa_k\)</span> the <span class="math notranslate nohighlight">\(k\)</span>-th of <code class="docutils literal notranslate"><span class="pre">component_factors</span></code>; one addition to the amplitude per component</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">kernel</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(o \cdot f\)</span><span class="math notranslate nohighlight">\(, or \)</span><span class="math notranslate nohighlight">\(o\)</span>$ unchanged when <code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
+<td><p><span class="math notranslate nohighlight">\(o \cdot f\)</span>, or <span class="math notranslate nohighlight">\(o\)</span> unchanged when <code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p>reduction</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(a \cdot \sigma\)</span><span class="math notranslate nohighlight">\(, then the fused multiply-add of step 5, then the product by \)</span><span class="math notranslate nohighlight">\(w\)</span>$, then the addition</p></td>
+<td><p><span class="math notranslate nohighlight">\(a \cdot \sigma\)</span>, then the fused multiply-add of step 5, then the product by <span class="math notranslate nohighlight">\(w\)</span>, then the addition</p></td>
 </tr>
 </tbody>
 </table>
 </div>
 <p>A <code class="docutils literal notranslate"><span class="pre">scatter</span></code> keeps the runtime’s shortcuts, which differ from the ordinary
-product for signed zeros. With $<span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( the scratch value and
-\)</span><span class="math notranslate nohighlight">\(f = (f_r, f_i)\)</span>$:</p>
+product for signed zeros. With <span class="math notranslate nohighlight">\(v\)</span> the scratch value and
+<span class="math notranslate nohighlight">\(f = (f_r, f_i)\)</span>:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1474,20 +1470,20 @@ product for signed zeros. With $<span class="math notranslate nohighlight">\(v\)
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = 1\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(v\)</span>$</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(f_i = 0\)</span>, <span class="math notranslate nohighlight">\(f_r = 1\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(v\)</span></p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = -1\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-v_r, -v_i)\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(f_i = 0\)</span>, <span class="math notranslate nohighlight">\(f_r = -1\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\((-v_r, -v_i)\)</span></p></td>
 </tr>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(f_i = 0\)</span><span class="math notranslate nohighlight">\(, other \)</span><span class="math notranslate nohighlight">\(f_r\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\((v_r f_r,\ v_i f_r)\)</span>$</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(f_i = 0\)</span>, other <span class="math notranslate nohighlight">\(f_r\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\((v_r f_r,\ v_i f_r)\)</span></p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(f_i \neq 0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(f_r = 0\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-v_i f_i,\ v_r f_i)\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(f_i \neq 0\)</span>, <span class="math notranslate nohighlight">\(f_r = 0\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\((-v_i f_i,\ v_r f_i)\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p>otherwise</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(v \cdot f\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(v \cdot f\)</span></p></td>
 </tr>
 </tbody>
 </table>
@@ -1530,9 +1526,9 @@ formulas:</p>
 </tbody>
 </table>
 </div>
-<p>The vertex couplings are $<span class="math notranslate nohighlight">\(1/\sqrt{2}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(i/\sqrt{2}\)</span><span class="math notranslate nohighlight">\(, and every
-reduction weight is \)</span><span class="math notranslate nohighlight">\(\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093\)</span><span class="math notranslate nohighlight">\(
-at \)</span><span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span>$. At the point</p>
+<p>The vertex couplings are <span class="math notranslate nohighlight">\(1/\sqrt{2}\)</span> and <span class="math notranslate nohighlight">\(i/\sqrt{2}\)</span>, and every
+reduction weight is <span class="math notranslate nohighlight">\(\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093\)</span>
+at <span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span>. At the point</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>u   [500,    0,    0,  500]
 u~  [500,    0,    0, -500]
 g   [500,  300,  240,  320]
@@ -1544,25 +1540,25 @@ g   [500, -300, -240, -320]
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Color flow</p></th>
-<th class="head"><p>Helicities $<span class="math notranslate nohighlight">\((h_u, h_{\bar u}, h_g, h_g)\)</span>$</p></th>
-<th class="head"><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$</p></th>
+<th class="head"><p>Helicities <span class="math notranslate nohighlight">\((h_u, h_{\bar u}, h_g, h_g)\)</span></p></th>
+<th class="head"><p><span class="math notranslate nohighlight">\(R_h\)</span></p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,3,4,1</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-,+,-,+)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,+,-)\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\((-,+,-,+)\)</span> and <span class="math notranslate nohighlight">\((+,-,+,-)\)</span></p></td>
 <td><p>0.12170302356048836 each</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,3,4,1</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-,+,+,-)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,-,+)\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\((-,+,+,-)\)</span> and <span class="math notranslate nohighlight">\((+,-,-,+)\)</span></p></td>
 <td><p>0.00586433367543103 each</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-,+,-,+)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,+,-)\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\((-,+,-,+)\)</span> and <span class="math notranslate nohighlight">\((+,-,+,-)\)</span></p></td>
 <td><p>2.525713365496061 each</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flow:2,4,3,1</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\((-,+,+,-)\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\((+,-,-,+)\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\((-,+,+,-)\)</span> and <span class="math notranslate nohighlight">\((+,-,-,+)\)</span></p></td>
 <td><p>0.1217030235604884 each</p></td>
 </tr>
 <tr class="row-even"><td><p>sum over flows and helicities</p></td>
@@ -1572,7 +1568,7 @@ g   [500, -300, -240, -320]
 </tbody>
 </table>
 </div>
-<p>The other twelve outputs of each flow are 0 or below $<span class="math notranslate nohighlight">\(10^{-31}\)</span>$. The sum
+<p>The other twelve outputs of each flow are 0 or below <span class="math notranslate nohighlight">\(10^{-31}\)</span>. The sum
 is the value the runtime returns:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">Runtime</span>
 
@@ -1618,7 +1614,7 @@ Each selected program or member entry then carries:</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">values</span></code></p></td>
 <td><p>array of arrays</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(R_h\)</span>$ for each point and helicity output, <code class="docutils literal notranslate"><span class="pre">[point][helicity]</span></code></p></td>
+<td><p><span class="math notranslate nohighlight">\(R_h\)</span> for each point and helicity output, <code class="docutils literal notranslate"><span class="pre">[point][helicity]</span></code></p></td>
 </tr>
 </tbody>
 </table>
@@ -1641,8 +1637,8 @@ embedded source), <code class="docutils literal notranslate"><span class="pre">s
 <code class="docutils literal notranslate"><span class="pre">closure</span></code>, the kernel projections and output adapter, momentum forms with and
 without crossing, reductions and group factors. Each binary64 value is its
 IEEE-754 bit pattern in 16 hexadecimal digits. Kernel cases use identity
-kernels (<code class="docutils literal notranslate"><span class="pre">identity-N</span></code> copies $<span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( complex inputs to \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( outputs,
-`identity-N-to-M` copies the first \)</span><span class="math notranslate nohighlight">\(M\)</span>$), so they pin the projections and
+kernels (<code class="docutils literal notranslate"><span class="pre">identity-N</span></code> copies <span class="math notranslate nohighlight">\(N\)</span> complex inputs to <span class="math notranslate nohighlight">\(N\)</span> outputs,
+<code class="docutils literal notranslate"><span class="pre">identity-N-to-M</span></code> copies the first <span class="math notranslate nohighlight">\(M\)</span>), so they pin the projections and
 the adapter, not a saved application.</p>
 <p>Replay every case through your implementation and compare the bits. The
 vectors are samples with full mantissas that cover every branch: they make an

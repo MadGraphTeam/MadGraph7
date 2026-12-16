@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -819,7 +820,7 @@ permutations, aliases and process groups are matched is explained on
 <h2>Momenta<a class="headerlink" href="#momenta" title="Link to this heading">¶</a></h2>
 <p>Momenta come as a batch: one entry per phase-space point, one
 <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> per particle, in GeV, incoming particles first, in the
-order of the loaded process. The metric is $<span class="math notranslate nohighlight">\((+,-,-,-)\)</span>$. Components may be
+order of the loaded process. The metric is <span class="math notranslate nohighlight">\((+,-,-,-)\)</span>. Components may be
 numbers or <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> values; <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> keeps digits beyond binary64 when you
 evaluate in higher <a class="reference internal" href="#precision">precision</a>.</p>
 <p>The command line reads the same layout from a JSON file, here saved as
@@ -853,8 +854,8 @@ real part is the value. At LC it is the LC approximation
   \left[ \frac{32}{27} \frac{t^2 + u^2}{t u} - \frac{8}{3} \frac{t^2 + u^2}{s^2} \right] ,
 \]</div>
 </div>
-<p>with $<span class="math notranslate nohighlight">\(g_s^2 = 4 \pi \alpha_s\)</span><span class="math notranslate nohighlight">\( (\)</span><span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span><span class="math notranslate nohighlight">\( in the built-in Standard
-Model) and the factor \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</span>$ for the two gluons:</p>
+<p>with <span class="math notranslate nohighlight">\(g_s^2 = 4 \pi \alpha_s\)</span> (<span class="math notranslate nohighlight">\(\alpha_s = 0.118\)</span> in the built-in Standard
+Model) and the factor <span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</span> for the two gluons:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span> <span class="nn">math</span> <span class="kn">import</span> <span class="n">pi</span>
 <span class="kn">from</span> <span class="nn">pyamplicol</span> <span class="kn">import</span> <span class="n">ColorConfig</span><span class="p">,</span> <span class="n">ModelSource</span><span class="p">,</span> <span class="n">RunConfig</span><span class="p">,</span> <span class="n">Runtime</span><span class="p">,</span> <span class="n">generate</span>
 
@@ -892,7 +893,7 @@ them back:</p>
 </pre></div>
 </div>
 <p>The color components are the LC color flows at LC, one contracted component
-at NLC and full color, and one component per power of $<span class="math notranslate nohighlight">\(N_c\)</span>$ for strict and
+at NLC and full color, and one component per power of <span class="math notranslate nohighlight">\(N_c\)</span> for strict and
 graded artifacts (<a class="reference internal" href="color.html#what-each-accuracy-returns"><span class="std std-ref">Color</span></a>). On the
 command line, <code class="docutils literal notranslate"><span class="pre">--resolved</span></code> prints the same table. A one-loop artifact returns
 its own resolved type, described on <a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>.</p>
@@ -1021,7 +1022,7 @@ where generation fixed them. <code class="docutils literal notranslate"><span cl
 with their defaults and whether they can change. UFO and JSON models keep
 their UFO names (<code class="docutils literal notranslate"><span class="pre">aS</span></code>, <code class="docutils literal notranslate"><span class="pre">MT</span></code>, <code class="docutils literal notranslate"><span class="pre">MZ</span></code>, …); the built-in models name them by
 role, such as <code class="docutils literal notranslate"><span class="pre">particle.6.mass</span></code> for the top-quark mass and
-<code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ (default 0.118):</p>
+<code class="docutils literal notranslate"><span class="pre">normalization.alpha_s_me_check</span></code> for <span class="math notranslate nohighlight">\(\alpha_s\)</span> (default 0.118):</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># continues &quot;Total and resolved evaluation&quot;</span>
 <span class="n">lc</span> <span class="o">=</span> <span class="n">Runtime</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">&quot;artifacts/uu_gg_lc&quot;</span><span class="p">,</span>
                   <span class="n">model_parameters</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;normalization.alpha_s_me_check&quot;</span><span class="p">:</span> <span class="mf">0.13</span><span class="p">})</span>
@@ -1084,7 +1085,7 @@ precision and returns <code class="docutils literal notranslate"><span class="pr
 </pre></div>
 </div>
 <ul class="simple">
-<li><p>Model parameters, couplings and constants such as $<span class="math notranslate nohighlight">\(\pi\)</span>$ are evaluated
+<li><p>Model parameters, couplings and constants such as <span class="math notranslate nohighlight">\(\pi\)</span> are evaluated
 again in that precision, and so are the color weights.</p></li>
 <li><p>Inputs given as binary64 numbers gain no information from a higher
 precision; give <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> momenta to keep more digits.</p></li>
@@ -1106,7 +1107,7 @@ double-double or arbitrary precision
 <p>A one-loop or loop-induced artifact loads with the same <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> and
 takes the same momenta, process names, parameters and, at LC, the same
 selectors. Its <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> also needs the squared renormalization scale
-$<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$ (<code class="docutils literal notranslate"><span class="pre">mu_r2=</span></code>) and returns Laurent coefficients per squared coupling
+<span class="math notranslate nohighlight">\(\mu_R^2\)</span> (<code class="docutils literal notranslate"><span class="pre">mu_r2=</span></code>) and returns Laurent coefficients per squared coupling
 order. <a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a> explains these results and
 <a class="reference internal" href="one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a> their accuracy.</p>
 </section>

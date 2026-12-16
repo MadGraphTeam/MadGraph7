@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -770,9 +771,9 @@
 <section class="tex2jax_ignore mathjax_ignore" id="one-loop-matrix-elements">
 <h1>One-loop matrix elements<a class="headerlink" href="#one-loop-matrix-elements" title="Link to this heading">¶</a></h1>
 <p>pyAmpliCol computes two kinds of one-loop matrix elements: the virtual
-correction $<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span><span class="math notranslate nohighlight">\(
+correction <span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>
 of a process with a tree-level amplitude, and the square
-\)</span><span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$ of a loop-induced process, which has none.
+<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span> of a loop-induced process, which has none.
 This page says how to request them, what a result contains and which
 conventions it follows, and how to check a request. A first one-loop process
 is on <a class="reference internal" href="one-loop-quick-start.html"><span class="std std-doc">Quick start: one loop</span></a>. How accurate a value
@@ -785,7 +786,7 @@ value carries no statement about its accuracy.</p>
 <code class="docutils literal notranslate"><span class="pre">process.loop_coupling_orders</span></code> in the run card: <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">[QCD]</span></code> gives the
 virtual correction with its Born, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">[QCD</span> <span class="pre">QED]</span></code> the joint QCD and
 electroweak correction, and <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span> <span class="pre">[noborn=QCD]</span></code> the
-$<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$ of a loop-induced process
+<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span> of a loop-induced process
 (<a class="reference internal" href="#madloop-process-syntax">MadLoop process syntax</a>).</p>
 <p>The restriction <code class="docutils literal notranslate"><span class="pre">no_widths</span></code> below sets every width to zero, which the default
 mass scheme needs for a top quark in the Born
@@ -867,7 +868,7 @@ below and prints the translation
 </table>
 </div>
 <p>MadLoop’s default selection drops, for a process with Born amplitudes of
-several orders, the squared order of highest power in $<span class="math notranslate nohighlight">\(\alpha\)</span>$ unless the
+several orders, the squared order of highest power in <span class="math notranslate nohighlight">\(\alpha\)</span> unless the
 squared orders are given; pyAmpliCol returns every squared order within the
 request’s limits, so compare sector by sector. <a class="reference internal" href="processes.html"><span class="std std-doc">Processes</span></a> gives
 the full syntax and the coupling-order rules.</p>
@@ -876,9 +877,9 @@ the full syntax and the coupling-order rules.</p>
 <section id="what-the-model-must-provide">
 <h2>What the model must provide<a class="headerlink" href="#what-the-model-must-provide" title="Link to this heading">¶</a></h2>
 <p>A one-loop request needs a UFO model with one-loop counterterms: ultraviolet
-(UV) and rational ($<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\() counterterms for the requested corrections. It
+(UV) and rational (<span class="math notranslate nohighlight">\(R_2\)</span>) counterterms for the requested corrections. It
 also needs a scheme declaration, which says what the counterterms assume
-(regularization scheme, \)</span><span class="math notranslate nohighlight">\(\gamma_5\)</span>$, renormalization, mass scheme).
+(regularization scheme, <span class="math notranslate nohighlight">\(\gamma_5\)</span>, renormalization, mass scheme).
 pyAmpliCol ships three such models with their declarations: <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> for QCD,
 <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> for QCD and electroweak
 corrections. A copy of one of them from MadGraph, and every restriction of it,
@@ -903,8 +904,8 @@ between generations (<a class="reference internal" href="models.html"><span clas
 <h2>What a result contains<a class="headerlink" href="#what-a-result-contains" title="Link to this heading">¶</a></h2>
 <p>A one-loop runtime returns a <code class="docutils literal notranslate"><span class="pre">VirtualEvaluation</span></code>, indexed by phase-space point
 and then by squared coupling order (a sector). Each value is the Laurent
-expansion in the dimensional regulator $<span class="math notranslate nohighlight">\(\epsilon\)</span><span class="math notranslate nohighlight">\(, with
-\)</span><span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span>$:</p>
+expansion in the dimensional regulator <span class="math notranslate nohighlight">\(\epsilon\)</span>, with
+<span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span>:</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
@@ -915,10 +916,10 @@ expansion in the dimensional regulator $<span class="math notranslate nohighligh
 \]</div>
 </div>
 <p>returned as <code class="docutils literal notranslate"><span class="pre">LaurentCoefficients(finite,</span> <span class="pre">single_pole,</span> <span class="pre">double_pole)</span></code>, that is
-$<span class="math notranslate nohighlight">\(c_0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(c_{-1}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(c_{-2}\)</span>$. The conventions are those of MadLoop:</p>
+<span class="math notranslate nohighlight">\(c_0\)</span>, <span class="math notranslate nohighlight">\(c_{-1}\)</span> and <span class="math notranslate nohighlight">\(c_{-2}\)</span>. The conventions are those of MadLoop:</p>
 <ul class="simple">
-<li><p>the virtual is renormalized, with the model’s UV and $<span class="math notranslate nohighlight">\(R_2\)</span>$ counterterms;</p></li>
-<li><p>the factor $<span class="math notranslate nohighlight">\(C_\epsilon\)</span>$ stands outside the coefficients, as above, and the
+<li><p>the virtual is renormalized, with the model’s UV and <span class="math notranslate nohighlight">\(R_2\)</span> counterterms;</p></li>
+<li><p>the factor <span class="math notranslate nohighlight">\(C_\epsilon\)</span> stands outside the coefficients, as above, and the
 coefficients include every coupling of the model;</p></li>
 <li><p>the scheme is the model’s declaration: for the shipped models
 ‘t Hooft-Veltman, four-dimensional external states and real on-shell masses;</p></li>
@@ -958,17 +959,17 @@ vanish; the computed ones are rounding.</p>
 </pre></div>
 </div>
 <p>It prints the same as tables; <code class="docutils literal notranslate"><span class="pre">--json</span></code> adds the coefficients’ powers of
-$<span class="math notranslate nohighlight">\(\epsilon\)</span>$ and the normalization. Neither sums the sectors or divides by the
+<span class="math notranslate nohighlight">\(\epsilon\)</span> and the normalization. Neither sums the sectors or divides by the
 Born. <code class="docutils literal notranslate"><span class="pre">--arithmetic</span></code>, <code class="docutils literal notranslate"><span class="pre">--threads</span></code> and every other option are on
 <a class="reference internal" href="../reference/command-line.html#one-loop-artifacts"><span class="std std-ref">Command-line options</span></a>.</p>
 </section>
 <section id="the-renormalization-scale">
 <h2>The renormalization scale<a class="headerlink" href="#the-renormalization-scale" title="Link to this heading">¶</a></h2>
-<p>Every evaluation needs the squared renormalization scale $<span class="math notranslate nohighlight">\(\mu_R^2\)</span><span class="math notranslate nohighlight">\(:
-`mu_r2=` in Python (one value, or one per point), `--mu-r2` or `--mu-r2-file`
-on the command line, `evaluation.mu_r2` or `evaluation.mu_r2_file` in a run
-card. Values are exact decimal text or numbers. When `evaluate` draws its own
-phase-space points, \)</span><span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>$ at each point.</p>
+<p>Every evaluation needs the squared renormalization scale <span class="math notranslate nohighlight">\(\mu_R^2\)</span>:
+<code class="docutils literal notranslate"><span class="pre">mu_r2=</span></code> in Python (one value, or one per point), <code class="docutils literal notranslate"><span class="pre">--mu-r2</span></code> or <code class="docutils literal notranslate"><span class="pre">--mu-r2-file</span></code>
+on the command line, <code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code> or <code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2_file</span></code> in a run
+card. Values are exact decimal text or numbers. When <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> draws its own
+phase-space points, <span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span> at each point.</p>
 <p>The model’s scale parameter (the external parameter at code 1 of the block
 <code class="docutils literal notranslate"><span class="pre">LOOP</span></code>) is set only this way; naming it as a model parameter is refused. For
 the usual NLO models only the counterterms depend on the scale, and a batch of
@@ -1060,7 +1061,7 @@ pyamplicol<span class="w"> </span>check<span class="w"> </span>artifacts/gg_ttx_
 </tbody>
 </table>
 </div>
-<p>Each row passes when its residue is below the tolerance (default $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$,
+<p>Each row passes when its residue is below the tolerance (default <span class="math notranslate nohighlight">\(10^{-5}\)</span>,
 <code class="docutils literal notranslate"><span class="pre">--tolerance</span></code>) relative to the physical size of the compared quantities.
 Precision rises from binary64 to double-double and arbitrary precision for a
 row that does not pass. The exit code is 0 when every process passed, 1 on a
@@ -1075,7 +1076,7 @@ A check costs about one generation of the request.</p>
 </div>
 <p>In the real on-shell scheme, an external particle that can decay at its own
 mass (a top quark with electroweak corrections) violates the Ward identity in
-the finite part by about $<span class="math notranslate nohighlight">\(\Gamma/m\)</span><span class="math notranslate nohighlight">\(, where \)</span><span class="math notranslate nohighlight">\(\Gamma\)</span>$ is its physical width,
+the finite part by about <span class="math notranslate nohighlight">\(\Gamma/m\)</span>, where <span class="math notranslate nohighlight">\(\Gamma\)</span> is its physical width,
 although the values are right. <code class="docutils literal notranslate"><span class="pre">check</span></code>
 fails that row with a hint: check again on a stable spectrum, for example with
 <code class="docutils literal notranslate"><span class="pre">MW</span></code> and <code class="docutils literal notranslate"><span class="pre">MZ</span></code> above the top mass in <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span></code>.</p>
@@ -1110,7 +1111,7 @@ as MadLoop’s <code class="docutils literal notranslate"><span class="pre">[vir
 more than one way (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">d</span> <span class="pre">h</span></code> at <code class="docutils literal notranslate"><span class="pre">QCD=0</span></code>, with a Z or a W between the
 lines; <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">s</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">c</span> <span class="pre">g</span></code>, with the gluon on either line), loops with electroweak
 particles contribute to the same squared order, so <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> is not the
-complete order-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ correction of that sector. The dry run,
+complete order-<span class="math notranslate nohighlight">\(\alpha_s\)</span> correction of that sector. The dry run,
 generation, <code class="docutils literal notranslate"><span class="pre">check</span></code> and <code class="docutils literal notranslate"><span class="pre">inspect</span></code> print a notice for such a request.</p>
 <p>The complete correction: for the Standard Model, the joint <code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code> correction of
 <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> at full color, with the squared order selected. For the
@@ -1142,8 +1143,8 @@ generation, <code class="docutils literal notranslate"><span class="pre">check</
 <h2>Color at one loop<a class="headerlink" href="#color-at-one-loop" title="Link to this heading">¶</a></h2>
 <p>One-loop requests are full color by default, the accuracy of MadLoop. Leading
 and next-to-leading color (<code class="docutils literal notranslate"><span class="pre">color.accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;nlc&quot;</span></code>) project the
-virtual on the leading powers of $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( and need a declaration of the
-\)</span><span class="math notranslate nohighlight">\(N_c\)</span>$ dependence of every counterterm; pyAmpliCol ships one for <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>. A
+virtual on the leading powers of <span class="math notranslate nohighlight">\(N_c\)</span> and need a declaration of the
+<span class="math notranslate nohighlight">\(N_c\)</span> dependence of every counterterm; pyAmpliCol ships one for <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>. A
 request that reaches a counterterm no declaration covers is refused
 (<code class="docutils literal notranslate"><span class="pre">colour-declaration-coverage</span></code>).</p>
 <p>The color accuracy is set as at tree level (<code class="docutils literal notranslate"><span class="pre">--color-accuracy</span> <span class="pre">lc</span></code>,
@@ -1236,7 +1237,7 @@ shells.</p>
 </pre></div>
 </div>
 <p>Every particle with a nonzero width then propagates with its complex mass
-$<span class="math notranslate nohighlight">\(\sqrt{m^2 - i m \Gamma}\)</span>$, which the couplings and counterterms read too.
+<span class="math notranslate nohighlight">\(\sqrt{m^2 - i m \Gamma}\)</span>, which the couplings and counterterms read too.
 Masses and widths stay real inputs; a width that is zero on the card stays
 zero. The scheme refuses an external particle with a width
 (<code class="docutils literal notranslate"><span class="pre">cms-external-width</span></code>: use <code class="docutils literal notranslate"><span class="pre">external_widths</span> <span class="pre">=</span> <span class="pre">&quot;zero&quot;</span></code>), a width-carrying
@@ -1246,14 +1247,14 @@ listed on <a class="reference internal" href="../reference/refusals-and-errors.h
 <p>The zero-width limit of the complex-mass scheme is not the real on-shell
 scheme: it keeps the absorptive parts of the renormalization constants. A
 width may be set to zero at run time; in double-double precision a width must
-be zero or at least $<span class="math notranslate nohighlight">\(10^{-150}\)</span>$ of its mass.</p>
+be zero or at least <span class="math notranslate nohighlight">\(10^{-150}\)</span> of its mass.</p>
 </section>
 </section>
 <section id="external-photons-alpha-0-per-leg">
 <h2>External photons: alpha(0) per leg<a class="headerlink" href="#external-photons-alpha-0-per-leg" title="Link to this heading">¶</a></h2>
 <p>With electroweak corrections, an on-shell external photon either couples with
-$<span class="math notranslate nohighlight">\(\alpha(0)\)</span><span class="math notranslate nohighlight">\( (a tagged photon, MadGraph's `!a!`: an isolated photon) or keeps
-the coupling of the loops, \)</span><span class="math notranslate nohighlight">\(\alpha_{G_\mu}\)</span><span class="math notranslate nohighlight">\( on a \)</span><span class="math notranslate nohighlight">\(G_\mu\)</span>$ model (an untagged
+<span class="math notranslate nohighlight">\(\alpha(0)\)</span> (a tagged photon, MadGraph’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code>: an isolated photon) or keeps
+the coupling of the loops, <span class="math notranslate nohighlight">\(\alpha_{G_\mu}\)</span> on a <span class="math notranslate nohighlight">\(G_\mu\)</span> model (an untagged
 photon: from a PDF or in a jet). <code class="docutils literal notranslate"><span class="pre">[loop]</span> <span class="pre">external_photons</span></code> chooses per leg:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
@@ -1278,10 +1279,10 @@ photon: from a PDF or in a jet). <code class="docutils literal notranslate"><spa
 </tbody>
 </table>
 </div>
-<p>For $<span class="math notranslate nohighlight">\(n\)</span><span class="math notranslate nohighlight">\( tagged photons the Born and the virtual are multiplied by
-\)</span><span class="math notranslate nohighlight">\((\alpha(0)/\alpha_{G_\mu})^n\)</span><span class="math notranslate nohighlight">\(, and the virtual gains the conversion term of
-MadGraph's convention, \)</span><span class="math notranslate nohighlight">\(-2 n\, \delta_{G_\mu,\alpha(0)}\)</span><span class="math notranslate nohighlight">\( times the Born. A
-tagged photon needs a \)</span><span class="math notranslate nohighlight">\(G_\mu\)</span><span class="math notranslate nohighlight">\( model with an adjustable \)</span><span class="math notranslate nohighlight">\(1/\alpha(0)\)</span>$:
+<p>For <span class="math notranslate nohighlight">\(n\)</span> tagged photons the Born and the virtual are multiplied by
+<span class="math notranslate nohighlight">\((\alpha(0)/\alpha_{G_\mu})^n\)</span>, and the virtual gains the conversion term of
+MadGraph’s convention, <span class="math notranslate nohighlight">\(-2 n\, \delta_{G_\mu,\alpha(0)}\)</span> times the Born. A
+tagged photon needs a <span class="math notranslate nohighlight">\(G_\mu\)</span> model with an adjustable <span class="math notranslate nohighlight">\(1/\alpha(0)\)</span>:
 <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> with <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code>. Otherwise the request is
 refused (<code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code>); <code class="docutils literal notranslate"><span class="pre">external_photons</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code> runs on every
 model. Only requests with the electromagnetic correction convert photons;
@@ -1349,8 +1350,16 @@ field.</p></li>
 <li><p><a class="reference internal" href="python-api.html"><span class="std std-doc">Python</span></a>: the one-loop calls in context.</p></li>
 <li><p><a class="reference internal" href="profiling-and-benchmarking.html"><span class="std std-doc">Profiling</span></a>: timing a one-loop artifact.</p></li>
 </ul>
+</section>
+<section id="in-this-section">
+<h2>In this section<a class="headerlink" href="#in-this-section" title="Link to this heading">¶</a></h2>
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 <div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="one-loop-stability.html">Numerical stability of one-loop values</a></li>
+<li class="toctree-l1"><a class="reference internal" href="loop-sm-and-madloop.html">One-loop QCD with loop_sm</a></li>
+<li class="toctree-l1"><a class="reference internal" href="electroweak-and-madloop.html">One-loop QCD+QED (electroweak)</a></li>
+</ul>
 </div>
 </section>
 </section>
@@ -1436,6 +1445,7 @@ field.</p></li>
 </li>
 <li><a class="reference internal" href="#limits">Limits</a></li>
 <li><a class="reference internal" href="#see-also">See also</a></li>
+<li><a class="reference internal" href="#in-this-section">In this section</a></li>
 </ul>
 </li>
 </ul>

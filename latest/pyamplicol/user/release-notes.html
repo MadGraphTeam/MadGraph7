@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -769,7 +770,6 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="release-notes">
 <h1>Release notes<a class="headerlink" href="#release-notes" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
 of the documentation that names versions.</p>
@@ -816,10 +816,6 @@ branch, which differs from 1.0.4 as listed under <a class="reference internal" h
 1.0.2 an artifact (the generated process directory) is read only by the
 version of pyAmpliCol that wrote it: regenerate your artifacts after every
 upgrade.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="after-1-0-4">
 <h2>After 1.0.4<a class="headerlink" href="#after-1-0-4" title="Link to this heading">¶</a></h2>
 <p>The <code class="docutils literal notranslate"><span class="pre">main</span></code> branch differs from 1.0.4 in seven points and is not published:
@@ -829,8 +825,8 @@ upgrade.</p>
 no longer states <code class="docutils literal notranslate"><span class="pre">accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code>; the line is there, commented out. A
 one-loop card made from the template is full color, the one-loop default; a
 tree card made from it is leading color, as before.</p></li>
-<li><p>**The $<span class="math notranslate nohighlight">\(g g G^+ G^-\)</span><span class="math notranslate nohighlight">\( coupling of loop_sm.** The shipped `loop_sm` has the
-seven \)</span><span class="math notranslate nohighlight">\(R_2\)</span>$ couplings <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm_*</span></code> divided by 4: MG5_aMC 3.7.0’s file
+<li><p><strong>The <span class="math notranslate nohighlight">\(g g G^+ G^-\)</span> coupling of loop_sm.</strong> The shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> has the
+seven <span class="math notranslate nohighlight">\(R_2\)</span> couplings <code class="docutils literal notranslate"><span class="pre">R2_GGGpGm_*</span></code> divided by 4: MG5_aMC 3.7.0’s file
 makes them four times too large
 (<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
 No value changes on loop_sm’s default route: its QCD corrections are
@@ -841,21 +837,21 @@ declaration, with its uncorrected coupling.</p></li>
 <li><p><strong>Two charm-down Goldstone parameters of loop_qcd_qed_sm and
 loop_qcd_qed_sm_Gmu.</strong> In the shipped models the axial charm-down
 Goldstone parameters <code class="docutils literal notranslate"><span class="pre">AxialGpUx2D1</span></code> and <code class="docutils literal notranslate"><span class="pre">AxialGmDx1U2</span></code> take the CKM element
-$<span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\( (`CKM21`), as their vector partners do; UFOmodeldb's files have
-\)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\( (`CKM11`)
-([Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md#shipped-one-loop-models)).
-They enter only the \)</span><span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms of the \)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span><span class="math notranslate nohighlight">\( and
-\)</span><span class="math notranslate nohighlight">\(g g G^- G^+\)</span><span class="math notranslate nohighlight">\( vertices, with the factor \)</span><span class="math notranslate nohighlight">\(y_c + y_d\)</span><span class="math notranslate nohighlight">\(. No value changes
+<span class="math notranslate nohighlight">\(V_{cd}\)</span> (<code class="docutils literal notranslate"><span class="pre">CKM21</span></code>), as their vector partners do; UFOmodeldb’s files have
+<span class="math notranslate nohighlight">\(V_{ud}\)</span> (<code class="docutils literal notranslate"><span class="pre">CKM11</span></code>)
+(<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
+They enter only the <span class="math notranslate nohighlight">\(R_2\)</span> counterterms of the <span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span> and
+<span class="math notranslate nohighlight">\(g g G^- G^+\)</span> vertices, with the factor <span class="math notranslate nohighlight">\(y_c + y_d\)</span>. No value changes
 on any shipped restriction card: all of them have massless charm and down
 quarks. Values change with a massive charm or down quark, as on the
-unrestricted model (`restriction = &quot;none&quot;`). The copies of UFOmodeldb and
+unrestricted model (<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>). The copies of UFOmodeldb and
 of the MG5_aMC model database keep the shipped declaration, with their
-uncorrected couplings. The tree-level \)</span><span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span>$ couplings were
+uncorrected couplings. The tree-level <span class="math notranslate nohighlight">\(c\,d\,G^\pm\)</span> couplings were
 always right.</p></li>
 <li><p><strong>The quark-Goldstone counterterms of loop_sm.</strong> The shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>
-adds the missing QCD counterterms ($<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( and UV) of the
-\)</span><span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( vertices, as
-\)</span><span class="math notranslate nohighlight">\(\bar c\, s\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span>$ have them
+adds the missing QCD counterterms (<span class="math notranslate nohighlight">\(R_2\)</span> and UV) of the
+<span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span> and <span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> vertices, as
+<span class="math notranslate nohighlight">\(\bar c\, s\, G^+\)</span> and <span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span> have them
 (<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
 No value changes on loop_sm’s default route, whose QCD corrections are
 compiled in unitary gauge. In Feynman gauge on the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction,
@@ -864,16 +860,16 @@ unitary-gauge value; without the correction its single pole was 21 % too
 large.</p></li>
 <li><p><strong>The quark-Goldstone counterterms of loop_qcd_qed_sm and
 loop_qcd_qed_sm_Gmu.</strong> The shipped models add the missing QCD UV
-counterterms of the $<span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and
-\)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span><span class="math notranslate nohighlight">\( vertices, put that of \)</span><span class="math notranslate nohighlight">\(\bar b\, u\, G^-\)</span><span class="math notranslate nohighlight">\( on the
+counterterms of the <span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span>, <span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> and
+<span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span> vertices, put that of <span class="math notranslate nohighlight">\(\bar b\, u\, G^-\)</span> on the
 chirality of its tree coupling, and give the electroweak counterterms of
-\)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span><span class="math notranslate nohighlight">\( the top-mass counterterm
+<span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> and <span class="math notranslate nohighlight">\(\bar t\, s\, G^+\)</span> the top-mass counterterm
 that their partners have
-([One-loop QCD+QED](electroweak-and-madloop.md)). The Goldstone
+(<a class="reference internal" href="electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED</span></a>). The Goldstone
 counterterms change values only in electroweak and joint requests, and of
-the restriction cards only on `ckm`; the model without a restriction card
-(`restriction = &quot;none&quot;`), with its non-diagonal CKM matrix, changes too.
-The \)</span><span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span>$ counterterm needs a massive charm, which only the
+the restriction cards only on <code class="docutils literal notranslate"><span class="pre">ckm</span></code>; the model without a restriction card
+(<code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>), with its non-diagonal CKM matrix, changes too.
+The <span class="math notranslate nohighlight">\(\bar c\, c\, H\)</span> counterterm needs a massive charm, which only the
 model without a restriction card has; there it also changes QCD requests
 (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) wherever the charm Yukawa enters (the finite part of
 <code class="docutils literal notranslate"><span class="pre">c</span> <span class="pre">c~</span> <span class="pre">&gt;</span> <span class="pre">h</span></code> by about 20 %). On <code class="docutils literal notranslate"><span class="pre">ckm</span></code>, for
@@ -898,7 +894,7 @@ pole masses, as every other card does; the published cards have a top
 Yukawa mass of 164.5 GeV or a bottom Yukawa mass of 4.2 GeV there. The
 models’
 electroweak counterterms are written with the pole masses, and their
-Feynman-gauge Goldstone couplings need $<span class="math notranslate nohighlight">\(y_f = \sqrt{2}\, m_f / v\)</span>$, so
+Feynman-gauge Goldstone couplings need <span class="math notranslate nohighlight">\(y_f = \sqrt{2}\, m_f / v\)</span>, so
 with the published values the Born of an electroweak request was gauge
 dependent and its UV poles did not cancel
 (<a class="reference internal" href="electroweak-and-madloop.html#limits-and-refusals"><span class="std std-ref">One-loop QCD+QED</span></a>).
@@ -909,12 +905,12 @@ coupling enters.</p></li>
 (<a class="reference internal" href="electroweak-and-madloop.html#limits-and-refusals"><span class="std std-ref">One-loop QCD+QED</span></a>). They
 renormalise the CKM matrix as the identity, so with a non-diagonal CKM
 matrix (the <code class="docutils literal notranslate"><span class="pre">ckm</span></code> restriction, or no restriction card) the electroweak
-corrections of processes whose Born carries $<span class="math notranslate nohighlight">\(V_{ub}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cb}\)</span><span class="math notranslate nohighlight">\(,
-\)</span><span class="math notranslate nohighlight">\(V_{td}\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(V_{ts}\)</span><span class="math notranslate nohighlight">\( keep an uncancelled UV pole of a few \)</span><span class="math notranslate nohighlight">\(10^{-3}\)</span><span class="math notranslate nohighlight">\( of
+corrections of processes whose Born carries <span class="math notranslate nohighlight">\(V_{ub}\)</span>, <span class="math notranslate nohighlight">\(V_{cb}\)</span>,
+<span class="math notranslate nohighlight">\(V_{td}\)</span> or <span class="math notranslate nohighlight">\(V_{ts}\)</span> keep an uncancelled UV pole of a few <span class="math notranslate nohighlight">\(10^{-3}\)</span> of
 the Born and an unreliable finite part, as in MadLoop. Processes on
-\)</span><span class="math notranslate nohighlight">\(V_{ud}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{us}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cs}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(V_{cd}\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(V_{tb}\)</span><span class="math notranslate nohighlight">\( keep a residual
-growing with the top Yukawa coupling squared, at most about \)</span><span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( of the Born in
-the cases measured, and \)</span><span class="math notranslate nohighlight">\(2 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( in the order-\)</span><span class="math notranslate nohighlight">\(\alpha_s\)</span>$
+<span class="math notranslate nohighlight">\(V_{ud}\)</span>, <span class="math notranslate nohighlight">\(V_{us}\)</span>, <span class="math notranslate nohighlight">\(V_{cs}\)</span>, <span class="math notranslate nohighlight">\(V_{cd}\)</span> or <span class="math notranslate nohighlight">\(V_{tb}\)</span> keep a residual
+growing with the top Yukawa coupling squared, at most about <span class="math notranslate nohighlight">\(10^{-6}\)</span> of the Born in
+the cases measured, and <span class="math notranslate nohighlight">\(2 \times 10^{-5}\)</span> in the order-<span class="math notranslate nohighlight">\(\alpha_s\)</span>
 sector of a joint request (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;,</span> <span class="pre">&quot;QED&quot;]</span></code>); QCD corrections alone
 (<code class="docutils literal notranslate"><span class="pre">[&quot;QCD&quot;]</span></code>) are not affected. And without a restriction card, whose
 defaults give the u, d, s and c quarks masses, the models lack the mass
@@ -930,6 +926,8 @@ dependencies and format versions are those of 1.0.3
 (<a class="reference internal" href="#platforms-dependencies-and-validation">Platforms, dependencies and validation</a>).</p>
 <section id="upgrading-to-1-0-4">
 <h3>Upgrading to 1.0.4<a class="headerlink" href="#upgrading-to-1-0-4" title="Link to this heading">¶</a></h3>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
 <p>Generate every artifact again. A 1.0.4 installation refuses a process
 artifact written by 1.0.3, and 1.0.3 one written by 1.0.4, with a message that
 says so; regenerated, it gives the same values to the last bit (one
@@ -937,8 +935,8 @@ exception below).
 Prepared models (<code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code>) of 1.0.3, those shipped for
 <code class="docutils literal notranslate"><span class="pre">built-in-sm</span></code> and <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> included, keep working with the same
 values; cached compiled models and one-loop preparations are rebuilt when
-needed.
-{: .important }</p>
+needed.</p>
+</div>
 </section>
 <section id="behavior-that-changes">
 <h3>Behavior that changes<a class="headerlink" href="#behavior-that-changes" title="Link to this heading">¶</a></h3>
@@ -993,9 +991,11 @@ which was not published: coming from 1.0.1, read the
 <a class="reference internal" href="#id2">1.0.2 section</a> too, which introduces one-loop matrix elements.</p>
 <section id="upgrading-to-1-0-3">
 <h3>Upgrading to 1.0.3<a class="headerlink" href="#upgrading-to-1-0-3" title="Link to this heading">¶</a></h3>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
 <p>Regenerate every artifact and prepare every model again. Nothing written by an
-earlier build is converted.
-{: .important }</p>
+earlier build is converted.</p>
+</div>
 <ul class="simple">
 <li><p><strong>Regenerate.</strong> Artifacts, prepared models (<code class="docutils literal notranslate"><span class="pre">.pyamplicol-model</span></code>) and saved
 compiled models of earlier builds are refused with a message that says so
@@ -1028,7 +1028,7 @@ one profiled row with the same version.</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>a tree with a three-gluon vertex and a colored particle with a width, every execution mode</p></td>
-<td><p>up to $<span class="math notranslate nohighlight">\(3 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( off spin-summed (`t t~ &gt; u u~ g z`), up to \)</span><span class="math notranslate nohighlight">\(6 \times 10^{-3}\)</span>$ per helicity, depending on the order of the legs; a non-transverse spin vector on a gluon up to a third off</p></td>
+<td><p>up to <span class="math notranslate nohighlight">\(3 \times 10^{-5}\)</span> off spin-summed (<code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span> <span class="pre">g</span> <span class="pre">z</span></code>), up to <span class="math notranslate nohighlight">\(6 \times 10^{-3}\)</span> per helicity, depending on the order of the legs; a non-transverse spin vector on a gluon up to a third off</p></td>
 <td><p>equal to MadGraph</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">evaluate</span></code> on a color-correlated artifact generated at LC or NLC</p></td>
@@ -1060,7 +1060,7 @@ one profiled row with the same version.</p></li>
 <td><p>equal to the UFO <code class="docutils literal notranslate"><span class="pre">sm</span></code> and MadGraph</p></td>
 </tr>
 <tr class="row-even"><td><p>built-in SM + HEFT, a color singlet between a pure-gluon part of a tree and a quark line (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> with <code class="docutils literal notranslate"><span class="pre">HIG</span> <span class="pre">&gt;=</span> <span class="pre">1</span></code>)</p></td>
-<td><p>projected in color by the compiled and eager modes (the squared Higgs term $<span class="math notranslate nohighlight">\(\tfrac{14}{9}\)</span>$ of MadGraph’s), dropped by the others</p></td>
+<td><p>projected in color by the compiled and eager modes (the squared Higgs term <span class="math notranslate nohighlight">\(\tfrac{14}{9}\)</span> of MadGraph’s), dropped by the others</p></td>
 <td><p>served at LC, NLC and full color, equal to MadGraph</p></td>
 </tr>
 <tr class="row-odd"><td><p>built-in SM + HEFT, a Higgs joined by the effective vertex to another quark line (<code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span></code>)</p></td>
@@ -1072,12 +1072,12 @@ one profiled row with the same version.</p></li>
 <td><p>correct</p></td>
 </tr>
 <tr class="row-odd"><td><p>built-in SM + HEFT, default coupling orders</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">g</span></code> kept one route ($<span class="math notranslate nohighlight">\(8.4 \times 10^{-4}\)</span>$ instead of 3.05 at a test point)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">t~</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">g</span></code> kept one route (<span class="math notranslate nohighlight">\(8.4 \times 10^{-4}\)</span> instead of 3.05 at a test point)</p></td>
 <td><p>each order’s UFO <code class="docutils literal notranslate"><span class="pre">expansion_order</span></code>, as in MadGraph (<code class="docutils literal notranslate"><span class="pre">HIG</span></code> has hierarchy 2): both routes kept</p></td>
 </tr>
 <tr class="row-even"><td><p>one-loop values on TIRust (updated reduction libraries)</p></td>
 <td><p></p></td>
-<td><p>move by at most $<span class="math notranslate nohighlight">\(3.5 \times 10^{-11}\)</span>$ relative over the regression suite; a scalar box with a soft massless line between two on-shell massive lines at a vanishing channel, which returned NaN or an unrelated value, is fixed</p></td>
+<td><p>move by at most <span class="math notranslate nohighlight">\(3.5 \times 10^{-11}\)</span> relative over the regression suite; a scalar box with a soft massless line between two on-shell massive lines at a vanishing channel, which returned NaN or an unrelated value, is fixed</p></td>
 </tr>
 </tbody>
 </table>
@@ -1139,7 +1139,7 @@ published release that has them):</p>
 <ul class="simple">
 <li><p><strong>Loop-induced processes</strong>, without a tree-level amplitude within their
 coupling-order limits (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code>): the square
-$<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>$ at full color (LC and NLC are
+<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span> at full color (LC and NLC are
 refused), with resolved and correlated values, in Python and in the C, C++,
 Fortran, Rust and UMAMI interfaces. <code class="docutils literal notranslate"><span class="pre">process.loop_induced</span></code> routes them in a
 multiparticle request (<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>).</p></li>
@@ -1172,7 +1172,7 @@ run card or artifact. A row passes when its residue is below
 reference; a row that cannot be decided is inconclusive (exit code 4),
 never a pass.</p></li>
 <li><p><strong>The complex-mass scheme</strong> (<code class="docutils literal notranslate"><span class="pre">[loop.model.scheme]</span> <span class="pre">mass_scheme</span> <span class="pre">=</span> <span class="pre">&quot;complex-mass&quot;</span></code>), with typed refusals outside its domain, and a notice
-where a <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request is not the complete order-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ correction.</p></li>
+where a <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request is not the complete order-<span class="math notranslate nohighlight">\(\alpha_s\)</span> correction.</p></li>
 <li><p><strong>Threads.</strong> The one-loop runtime runs both reductions, the tree programs
 and most of the assembly of the result in parallel: a 16-point call on 8
 cores is about 2 to 5.5 times faster than on one. <code class="docutils literal notranslate"><span class="pre">evaluation.threads</span></code>
@@ -1252,12 +1252,12 @@ tree programs with exact evaluators, or calls of a few milliseconds. With
 TIRust each extra thread holds about 120 MB on <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, less on
 smaller processes.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">check</span></code> on a request with electroweak loop corrections and an unstable
-external particle of zero width (a top quark above $<span class="math notranslate nohighlight">\(m_W + m_b\)</span>$) fails its
+external particle of zero width (a top quark above <span class="math notranslate nohighlight">\(m_W + m_b\)</span>) fails its
 finite Ward cells although the values are right. Check it on a spectrum
 where the particle is stable.</p></li>
 <li><p>With Python Symbolica 3.0.3 from PyPI, results of the Python interface can
 depend on what else was generated in the same Python process, at about
-$<span class="math notranslate nohighlight">\(10^{-30}\)</span><span class="math notranslate nohighlight">\( relative, amplified at nearly degenerate \)</span><span class="math notranslate nohighlight">\(2 \to 2\)</span>$
+<span class="math notranslate nohighlight">\(10^{-30}\)</span> relative, amplified at nearly degenerate <span class="math notranslate nohighlight">\(2 \to 2\)</span>
 kinematics. Generate each artifact in a fresh process where that matters.</p></li>
 <li><p>Generation in the compiled mode keeps about 24 memory mappings per artifact
 in the process.</p></li>
@@ -1330,12 +1330,12 @@ coupling order, in binary64, double-double or arbitrary precision, through
 <code class="docutils literal notranslate"><span class="pre">Runtime.load</span></code> and the C, C++, Fortran and Rust interfaces
 (<a class="reference internal" href="loop-sm-and-madloop.html"><span class="std std-doc">One-loop QCD with loop_sm</span></a>,
 <a class="reference internal" href="electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a>).</p></li>
-<li><p>Processes with one initial particle ($<span class="math notranslate nohighlight">\(1 \to n\)</span>$ decays, <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span></code>) at tree
+<li><p>Processes with one initial particle (<span class="math notranslate nohighlight">\(1 \to n\)</span> decays, <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span></code>) at tree
 level on UFO models and on the built-in SM (<code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">&gt;</span> <span class="pre">e+</span> <span class="pre">e-</span></code>), and at one loop on
 the loop models. Decay chains are refused.</p></li>
 <li><p>Fixed internal limits were lifted: the loop rank is the reduction
 backend’s; the degree of the color FFT, grouping factors, flavor mappings,
-charges (exact rationals) and the powers of $<span class="math notranslate nohighlight">\(N_c\)</span>$ at full color are
+charges (exact rationals) and the powers of <span class="math notranslate nohighlight">\(N_c\)</span> at full color are
 unbounded; the native C++ compilation has no default timeout. The remaining
 tuning bounds are settings: <code class="docutils literal notranslate"><span class="pre">color.adjoint_dense_max_gluons</span></code>,
 <code class="docutils literal notranslate"><span class="pre">color.fused_selector_max_sectors</span></code>,
@@ -1345,15 +1345,15 @@ tuning bounds are settings: <code class="docutils literal notranslate"><span cla
 <ul class="simple">
 <li><p>The built-in Standard Model equals the UFO <code class="docutils literal notranslate"><span class="pre">sm</span></code> (restriction <code class="docutils literal notranslate"><span class="pre">no_masses</span></code>)
 at tree level. Processes without colored legs (<code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">a</span></code>,
-<code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">mu+</span> <span class="pre">mu-</span></code>) were too small by $<span class="math notranslate nohighlight">\(1/(8\pi\alpha)^2 \approx 27.8\)</span><span class="math notranslate nohighlight">\(;
+<code class="docutils literal notranslate"><span class="pre">e+</span> <span class="pre">e-</span> <span class="pre">&gt;</span> <span class="pre">mu+</span> <span class="pre">mu-</span></code>) were too small by <span class="math notranslate nohighlight">\(1/(8\pi\alpha)^2 \approx 27.8\)</span>;
 massive vector bosons and Higgs bosons in the initial state are averaged
 over their own spin states; the recurrence mode counted every
-\)</span><span class="math notranslate nohighlight">\(WW\gamma\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(WWZ\)</span><span class="math notranslate nohighlight">\( vertex twice; the lepton and neutrino currents, the
-electroweak exchange between quark lines and the \)</span><span class="math notranslate nohighlight">\(HHVV\)</span>$ and four-Higgs
+<span class="math notranslate nohighlight">\(WW\gamma\)</span> and <span class="math notranslate nohighlight">\(WWZ\)</span> vertex twice; the lepton and neutrino currents, the
+electroweak exchange between quark lines and the <span class="math notranslate nohighlight">\(HHVV\)</span> and four-Higgs
 contacts were incomplete (<a class="reference internal" href="models.html"><span class="std std-doc">Models</span></a>).</p></li>
 <li><p>Four-quark HEFT trees on <code class="docutils literal notranslate"><span class="pre">built-in-sm-heft</span></code> and on UFO HEFT models were too
-large, because the $<span class="math notranslate nohighlight">\(Hgg\)</span><span class="math notranslate nohighlight">\( vertex did not subtract the \)</span><span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\( part
-of its internal gluons: by \)</span><span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span>$ for <code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">q~</span> <span class="pre">&gt;</span> <span class="pre">H</span> <span class="pre">q'</span> <span class="pre">q'~</span></code> and its
+large, because the <span class="math notranslate nohighlight">\(Hgg\)</span> vertex did not subtract the <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span> part
+of its internal gluons: by <span class="math notranslate nohighlight">\(\tfrac{9}{8}\)</span> for <code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">q~</span> <span class="pre">&gt;</span> <span class="pre">H</span> <span class="pre">q'</span> <span class="pre">q'~</span></code> and its
 crossings, by other factors with identical quark flavors or more gluons
 (1.36 for <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">H</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g</span></code>).</p></li>
 </ul>

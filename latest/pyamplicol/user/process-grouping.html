@@ -13,6 +13,7 @@
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -821,22 +822,22 @@ permuted momenta, times a factor:</p>
 </div>
 <ul class="simple">
 <li><p>Legs are counted from 0 in the order of the process expression, incoming
-legs first. $<span class="math notranslate nohighlight">\(\pi(r)\)</span><span class="math notranslate nohighlight">\(, the field `permutation`, is the member leg that
-plays the role of representative leg \)</span><span class="math notranslate nohighlight">\(r\)</span>$; this is also the convention of
+legs first. <span class="math notranslate nohighlight">\(\pi(r)\)</span>, the field <code class="docutils literal notranslate"><span class="pre">permutation</span></code>, is the member leg that
+plays the role of representative leg <span class="math notranslate nohighlight">\(r\)</span>; this is also the convention of
 <code class="docutils literal notranslate"><span class="pre">ProcessAlias</span></code> and of the UMAMI export.</p></li>
 <li><p>A permutation never moves a leg across <code class="docutils literal notranslate"><span class="pre">&gt;</span></code>; it may exchange the two
 incoming legs, as between <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">g</span></code> and <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">u</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">g</span></code>.</p></li>
-<li><p>$<span class="math notranslate nohighlight">\(c\)</span><span class="math notranslate nohighlight">\(, the field `factor`, is a rational number. Flavor-blind generation
-records 1. A member that is not generated needs \)</span><span class="math notranslate nohighlight">\(c &gt; 0\)</span>$.</p></li>
+<li><p><span class="math notranslate nohighlight">\(c\)</span>, the field <code class="docutils literal notranslate"><span class="pre">factor</span></code>, is a rational number. Flavor-blind generation
+records 1. A member that is not generated needs <span class="math notranslate nohighlight">\(c &gt; 0\)</span>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">conjugated</span></code> marks a relation that includes
 <a class="reference internal" href="#charge-conjugation">charge conjugation</a>.</p></li>
-<li><p>Helicities follow the legs: the member’s helicity on leg $<span class="math notranslate nohighlight">\(\pi(r)\)</span><span class="math notranslate nohighlight">\( is the
-representative's helicity on leg \)</span><span class="math notranslate nohighlight">\(r\)</span>$.</p></li>
+<li><p>Helicities follow the legs: the member’s helicity on leg <span class="math notranslate nohighlight">\(\pi(r)\)</span> is the
+representative’s helicity on leg <span class="math notranslate nohighlight">\(r\)</span>.</p></li>
 </ul>
 <p>For example, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">u</span> <span class="pre">d~</span> <span class="pre">u~</span></code> is related to <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">u</span> <span class="pre">d~</span> <span class="pre">u~</span></code> by
-$<span class="math notranslate nohighlight">\(\pi = (0, 1, 3, 2, 5, 4)\)</span><span class="math notranslate nohighlight">\(: representative leg 2, the outgoing `d`, takes
-the momentum of member leg 3, the outgoing `u`. The relabeling is
-\)</span><span class="math notranslate nohighlight">\(u \leftrightarrow d\)</span>$ on every leg.</p>
+<span class="math notranslate nohighlight">\(\pi = (0, 1, 3, 2, 5, 4)\)</span>: representative leg 2, the outgoing <code class="docutils literal notranslate"><span class="pre">d</span></code>, takes
+the momentum of member leg 3, the outgoing <code class="docutils literal notranslate"><span class="pre">u</span></code>. The relabeling is
+<span class="math notranslate nohighlight">\(u \leftrightarrow d\)</span> on every leg.</p>
 </section>
 <section id="which-subprocesses-are-related">
 <h2>Which subprocesses are related<a class="headerlink" href="#which-subprocesses-are-related" title="Link to this heading">¶</a></h2>
@@ -853,7 +854,7 @@ apart. pyAmpliCol compares them through their <strong>particle type</strong>:</p
 </thead>
 <tbody>
 <tr class="row-even"><td><p>spin</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(2S+1\)</span>$: 1 for scalars, 2 for fermions, 3 for vectors</p></td>
+<td><p><span class="math notranslate nohighlight">\(2S+1\)</span>: 1 for scalars, 2 for fermions, 3 for vectors</p></td>
 </tr>
 <tr class="row-odd"><td><p>color</p></td>
 <td><p>dimension of the SU(3) representation: 1, 3 or 8</p></td>
@@ -881,12 +882,12 @@ own types; the massless charged leptons and the neutrinos share one.</p>
 <section id="flavor-profiles">
 <h3>Flavor profiles<a class="headerlink" href="#flavor-profiles" title="Link to this heading">¶</a></h3>
 <p>Equal types are not enough: a flavor must be renamed the same way on every
-leg where it appears. Each flavor $<span class="math notranslate nohighlight">\(f\)</span><span class="math notranslate nohighlight">\( of a subprocess has a **profile**, the
+leg where it appears. Each flavor <span class="math notranslate nohighlight">\(f\)</span> of a subprocess has a <strong>profile</strong>, the
 numbers of initial particles, initial antiparticles, final particles and final
 antiparticles of that flavor. Two subprocesses are related by a flavor
 relabeling exactly when they have the same number of incoming legs and the
-same collection of (type, profile) pairs. So `d d~ &gt; u u~` and `d d~ &gt; d d~`,
-which have equal types, are never related: the second has a \)</span><span class="math notranslate nohighlight">\(t\)</span>$-channel
+same collection of (type, profile) pairs. So <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span></code> and <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span></code>,
+which have equal types, are never related: the second has a <span class="math notranslate nohighlight">\(t\)</span>-channel
 diagram the first lacks, and their profiles differ. The leg permutation is
 read off by pairing legs of equal type and profile.</p>
 </section>
@@ -963,11 +964,13 @@ member’s legs, as a separate artifact of that expression would name them, and
 the selectors take them; for a conjugated member each flow word is reversed.
 The native interfaces report the relation in their runtime metadata
 (<code class="docutils literal notranslate"><span class="pre">process_group_member_of</span></code>, <code class="docutils literal notranslate"><span class="pre">process_group_factor</span></code>, <code class="docutils literal notranslate"><span class="pre">charge_conjugated</span></code>).</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>A member uses its representative’s model parameters, and its relation was
 fixed at generation. Changing a parameter that tells their flavors apart (a
 mass, a width, a Yukawa coupling) invalidates it: generate the process
-explicitly when it must follow its own parameter values.
-{: .warning }</p>
+explicitly when it must follow its own parameter values.</p>
+</div>
 </section>
 <section id="warnings">
 <h3>Warnings<a class="headerlink" href="#warnings" title="Link to this heading">¶</a></h3>
@@ -1024,7 +1027,7 @@ massless-lepton models.</p></li>
 <p>To test an assumption, generate the subprocesses without <code class="docutils literal notranslate"><span class="pre">--flavor-blind</span></code> and
 run the <a class="reference internal" href="#numerical-analysis">numerical analysis</a>: it merges exactly the
 relations that hold. For <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">a</span></code> and <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">a</span></code> it finds the factor 16,
-the ratio $<span class="math notranslate nohighlight">\((Q_u/Q_d)^4\)</span>$ of the quark charges, where <code class="docutils literal notranslate"><span class="pre">--flavor-blind</span></code> would
+the ratio <span class="math notranslate nohighlight">\((Q_u/Q_d)^4\)</span> of the quark charges, where <code class="docutils literal notranslate"><span class="pre">--flavor-blind</span></code> would
 have assumed 1.</p>
 </section>
 <section id="one-loop-artifacts">
@@ -1042,7 +1045,7 @@ widths and charges unchanged, such as <code class="docutils literal notranslate"
 value is bitwise the representative’s at the permuted momenta, correlations
 included. A permuted process is folded only when the declared correlations are
 closed under its permutation (with the initial legs swapped,
-$<span class="math notranslate nohighlight">\(\mathbf{T}_1 \cdot \mathbf{T}_3\)</span><span class="math notranslate nohighlight">\( needs \)</span><span class="math notranslate nohighlight">\(\mathbf{T}_2 \cdot \mathbf{T}_3\)</span>$
+<span class="math notranslate nohighlight">\(\mathbf{T}_1 \cdot \mathbf{T}_3\)</span> needs <span class="math notranslate nohighlight">\(\mathbf{T}_2 \cdot \mathbf{T}_3\)</span>
 too; correlation legs are counted from 1); otherwise
 it is generated on its own. Every other process is generated on its own as
 well: a substitution the proof refuses (<code class="docutils literal notranslate"><span class="pre">u</span></code> for <code class="docutils literal notranslate"><span class="pre">s</span></code>, whose charges differ),
@@ -1069,7 +1072,7 @@ are not compared: loading one evaluates its representative.</p>
 group and have the same particle types and color accuracy, under the leg
 mappings their flavor profiles allow. Both subprocesses are evaluated in
 binary64 at three on-shell phase-space points, with every external model
-parameter other than masses and widths varied by a factor in $<span class="math notranslate nohighlight">\([0.9, 1.1]\)</span>$.
+parameter other than masses and widths varied by a factor in <span class="math notranslate nohighlight">\([0.9, 1.1]\)</span>.
 Every resolved component (per helicity and per color flow or color component) is compared
 through the mapping:</p>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -1081,16 +1084,16 @@ through the mapping:</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>a component counts as zero</p></td>
-<td><p>below $<span class="math notranslate nohighlight">\(10^{-12}\)</span>$ times the largest component at that point, on both sides</p></td>
+<td><p>below <span class="math notranslate nohighlight">\(10^{-12}\)</span> times the largest component at that point, on both sides</p></td>
 </tr>
 <tr class="row-odd"><td><p>two non-zero components agree</p></td>
-<td><p>relative $<span class="math notranslate nohighlight">\(10^{-9}\)</span>$</p></td>
+<td><p>relative <span class="math notranslate nohighlight">\(10^{-9}\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p>one common ratio at the three points</p></td>
-<td><p>relative $<span class="math notranslate nohighlight">\(10^{-9}\)</span><span class="math notranslate nohighlight">\(, imaginary part at most \)</span><span class="math notranslate nohighlight">\(10^{-9}\)</span>$ of its modulus</p></td>
+<td><p>relative <span class="math notranslate nohighlight">\(10^{-9}\)</span>, imaginary part at most <span class="math notranslate nohighlight">\(10^{-9}\)</span> of its modulus</p></td>
 </tr>
 <tr class="row-odd"><td><p>recorded factor</p></td>
-<td><p>the simplest rational number within relative $<span class="math notranslate nohighlight">\(10^{-9}\)</span>$</p></td>
+<td><p>the simplest rational number within relative <span class="math notranslate nohighlight">\(10^{-9}\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--only-unit-multiplier</span></code></p></td>
 <td><p>only factor 1 is accepted</p></td>
@@ -1236,7 +1239,7 @@ of relation:</p>
 </div>
 <p>The second exchanges the incoming legs and conjugates: representative leg 0,
 the incoming <code class="docutils literal notranslate"><span class="pre">d</span></code>, takes the momentum of member leg 1, the incoming <code class="docutils literal notranslate"><span class="pre">u~</span></code>, which
-conjugation and $<span class="math notranslate nohighlight">\(u \leftrightarrow d\)</span>$ turn into a <code class="docutils literal notranslate"><span class="pre">d</span></code>. Generating all 486
+conjugation and <span class="math notranslate nohighlight">\(u \leftrightarrow d\)</span> turn into a <code class="docutils literal notranslate"><span class="pre">d</span></code>. Generating all 486
 subprocesses without <code class="docutils literal notranslate"><span class="pre">--flavor-blind</span></code> and analyzing them numerically finds the
 same 23 groups with factor 1, but takes much longer.</p>
 </section>
@@ -1301,10 +1304,10 @@ subprocesses above, generated with <code class="docutils literal notranslate"><s
 <td><p>signed PDG codes in leg order, number of incoming legs</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">factor</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(c\)</span>$ as a reduced fraction</p></td>
+<td><p><span class="math notranslate nohighlight">\(c\)</span> as a reduced fraction</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">permutation</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\pi\)</span><span class="math notranslate nohighlight">\(: representative leg \)</span><span class="math notranslate nohighlight">\(r\)</span><span class="math notranslate nohighlight">\( takes the momentum of member leg \)</span><span class="math notranslate nohighlight">\(\pi(r)\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(\pi\)</span>: representative leg <span class="math notranslate nohighlight">\(r\)</span> takes the momentum of member leg <span class="math notranslate nohighlight">\(\pi(r)\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">conjugated</span></code></p></td>
 <td><p>the relation includes charge conjugation</p></td>

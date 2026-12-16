@@ -6,7 +6,6 @@ description: "Every field of a pyAmpliCol run card, table by table: its type, it
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Run card
-{: .no_toc }
 
 A run card is a TOML file that holds the settings of one pyAmpliCol command;
 this page lists every field, table by table, with its type, its default, its
@@ -25,9 +24,6 @@ meaning and the command-line option that sets it.
 | `[benchmark]` | [Profiling card](#profiling-card) |
 | `[check]` | [Check card](#check-card) |
 | `[output]`, `[symbolica]` | [Output and progress](#output-and-progress) |
-
-1. TOC
-{:toc}
 
 ## Minimal generation card
 
@@ -173,9 +169,10 @@ model, restrictions and caches are explained in [Models](models.md).
 | `cache_dir`<br>path | none | The model cache. Unset: `$PYAMPLICOL_CACHE_DIR/models`, else the `models` directory of the per-user cache. Command line: `--model-cache-dir`. |
 | `loop_preparation_cache`<br>boolean | `true` | Reuse the prepared models of one-loop requests, kept in the `loop-preparations` directory of the model cache. Off also when `cache` is off or `PYAMPLICOL_LOOP_PREPARATION_CACHE` is false. Command line: `--loop-preparation-cache`, `--no-loop-preparation-cache`. |
 
+:::{warning}
 A UFO model executes Python code when it is loaded: use only models you
 trust.
-{: .warning }
+:::
 
 ## Processes and multiparticles
 
@@ -232,7 +229,7 @@ are defined in
 | `contraction`<br>string | `"auto"` | How NLC and full color are contracted: `"auto"` (FFT contraction where a plan supports it, direct otherwise), `"direct"`, or `"symmetric-group-fft"` (FFT contraction, refused where it is not served). Command line: `--color-contraction`; `--fft` forces FFT. |
 | `fft_basis`<br>string | `"adjoint"` | The basis of FFT contraction: `"adjoint"` (an exact basis chosen per process) or `"trace"`. Ignored by direct contraction. Command line: `--fft adjoint`, `--fft trace`. |
 | `lc_flow_layout`<br>string | `"topology-replay"` | The layout of a leading-color artifact: `"topology-replay"` (suited to one flow with a helicity sum) or `"all-flow-union"` (all flows, one helicity). Command line: `--lc-flow-layout`. |
-| `graded`<br>boolean | `false` | Report tree-level values split by power of $$N_c$$, every degree. The strict accuracies imply it. Tree-level requests in compiled mode only. Command line: `--color-graded`. |
+| `graded`<br>boolean | `false` | Report tree-level values split by power of $N_c$, every degree. The strict accuracies imply it. Tree-level requests in compiled mode only. Command line: `--color-graded`. |
 | `adjoint_dense_max_gluons`<br>integer | `12` | Tuning: the automatic tree basis prefers the DDM basis up to this many adjoint labels and the trace basis above. |
 | `fused_selector_max_sectors`<br>integer or none | `128` | Tuning: an auxiliary all-color lane for helicity selection at run time is built up to this many color sectors; none: always. |
 
@@ -361,13 +358,13 @@ a one-loop request computes is explained in
 
 | Field | Default | Meaning |
 |---|---|---|
-| `r2_strategy`<br>string | `"auto"` | The source of the rational terms: `"auto"`, `"model"` (the model's UV and $$R_2$$ rules) or `"direct"`. `"auto"` selects a complete strategy that the artifact holds. Command line: `--r2-strategy` (`generate`, `evaluate`). |
+| `r2_strategy`<br>string | `"auto"` | The source of the rational terms: `"auto"`, `"model"` (the model's UV and $R_2$ rules) or `"direct"`. `"auto"` selects a complete strategy that the artifact holds. Command line: `--r2-strategy` (`generate`, `evaluate`). |
 | `reduction`<br>string | `"auto"` | The reduction backend recorded as the artifact's default: `"auto"` (TIRust for loop-induced, NinjaRS for Born-interfered processes), `"ninjars"` or `"tirust"`. The artifact does not depend on it; `evaluation.reduction` overrides it. Command line: `--loop-reduction` (`generate`). |
 | `external_widths`<br>string | `"model"` | `"zero"` fixes the width of every external particle of the request to 0, unless `[loop.preparation]` fixes it; `"model"` keeps the model's widths. |
-| `alpha_s_parameter`<br>string | none | The model parameter that is $$\alpha_s$$ in the prediction of the QCD infrared poles. Unset: the unique SLHA `SMINPUTS 3` parameter, else no prediction. |
-| `external_photons`<br>string or list of integers | `"final"` | With QED corrections, the external photons that couple with $$\alpha(0)$$: `"final"` (final-state photons), `"all"`, `"none"`, or one-based legs such as `[1, 3]`. |
-| `alpha0_conversion_parameter`<br>string | `"eCoup_DGmua0_UV_EW"` | The model's conversion counterterm of photons that couple with $$\alpha(0)$$. |
-| `alpha0_inverse_parameter`<br>string | none | The model's adjustable $$1/\alpha(0)$$. Unset: the unique adjustable SLHA `SMINPUTS 1` parameter. |
+| `alpha_s_parameter`<br>string | none | The model parameter that is $\alpha_s$ in the prediction of the QCD infrared poles. Unset: the unique SLHA `SMINPUTS 3` parameter, else no prediction. |
+| `external_photons`<br>string or list of integers | `"final"` | With QED corrections, the external photons that couple with $\alpha(0)$: `"final"` (final-state photons), `"all"`, `"none"`, or one-based legs such as `[1, 3]`. |
+| `alpha0_conversion_parameter`<br>string | `"eCoup_DGmua0_UV_EW"` | The model's conversion counterterm of photons that couple with $\alpha(0)$. |
+| `alpha0_inverse_parameter`<br>string | none | The model's adjustable $1/\alpha(0)$. Unset: the unique adjustable SLHA `SMINPUTS 1` parameter. |
 
 ### Loop model declaration
 
@@ -386,16 +383,16 @@ mass_scheme = "complex-mass"
 |---|---|---|
 | `loop_coupling_orders`<br>list of strings | none | The corrections the declaration covers. |
 | `uv_complete`<br>boolean | none | Declare the UV counterterms complete. |
-| `model_r2_complete`<br>boolean | none | Declare the model's $$R_2$$ rules complete. |
+| `model_r2_complete`<br>boolean | none | Declare the model's $R_2$ rules complete. |
 | `scheme.mass_scheme`<br>string | none (`"real-on-shell"`) | `"real-on-shell"` or `"complex-mass"`. |
 | `scheme.dimensional_regularization`<br>string | none | Label of the regularization scheme, such as `"HV"`. |
 | `scheme.external_states`<br>string | none | Label of the external-state convention. |
-| `scheme.gamma5`<br>string | none | Label of the $$\gamma_5$$ prescription. |
+| `scheme.gamma5`<br>string | none | Label of the $\gamma_5$ prescription. |
 | `scheme.renormalization`<br>string | none | Label of the renormalization scheme. |
 | `scheme.finite_restoration`<br>string | none | Label of the finite-restoration convention. |
 | `scheme.model_convention`<br>string | none | Free-form label of the model's convention. |
 
-The model's UV and $$R_2$$ counterterms are taken as declared; pyAmpliCol does
+The model's UV and $R_2$ counterterms are taken as declared; pyAmpliCol does
 not check them against the loops.
 
 ### Loop preparation
@@ -440,8 +437,8 @@ resolved = true
 | `process`<br>string | none | The process of an artifact with several: its name or alias, its expression, or the expression with the particles of each side in another order. Command line: `--process`. |
 | `momenta`<br>path | none | A JSON file of phase-space points, `[point][leg][E, px, py, pz]`, incoming legs first. Unset: flat points are drawn (`[evaluation.phase_space]`). Command line: `--momenta`. |
 | `model_parameters`<br>path | none | A flat JSON object of model parameters, each a number or a `[real, imaginary]` pair. One-loop artifacts take real values, also as decimal text. Command line: `--model-parameters`. |
-| `mu_r2`<br>string | none | One loop: $$\mu_R^2$$ for every point, as exact text; quote it in TOML. Command line: `--mu-r2`. |
-| `mu_r2_file`<br>path | none | One loop: a JSON list with one $$\mu_R^2$$ per point, numbers or text. Not with `mu_r2`. Command line: `--mu-r2-file`. |
+| `mu_r2`<br>string | none | One loop: $\mu_R^2$ for every point, as exact text; quote it in TOML. Command line: `--mu-r2`. |
+| `mu_r2_file`<br>path | none | One loop: a JSON list with one $\mu_R^2$ per point, numbers or text. Not with `mu_r2`. Command line: `--mu-r2-file`. |
 | `resolved`<br>boolean | `false` | Return the value per helicity and color component. Command line: `--resolved`, `--no-resolved`. |
 | `orders`<br>boolean | `false` | Also return the value split by squared coupling order. Not with `resolved` or `correlated_requests`. Command line: `--orders`, `--no-orders`. |
 | `correlated_requests`<br>path | none | A JSON file of named color and spin correlation requests ([Spin and color correlations](correlations.md#several-correlations-and-points-at-once)). Not with `resolved` or `color_flow_ids`. Command line: `--correlated-requests`. |
@@ -466,16 +463,16 @@ Table `[evaluation.phase_space]`: the points that `evaluate` and `profile`
 draw when no momenta are given; `check` takes its cuts from here. They are
 flat (RAMBO on diet) points
 at the external masses the loaded runtime binds; a decay is drawn at rest. A
-one-loop evaluation of such points takes $$\mu_R^2 = s$$ per point unless
+one-loop evaluation of such points takes $\mu_R^2 = s$ per point unless
 you set the scale.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `points`<br>integer | `2` | Number of points. |
-| `seed`<br>integer | `1` | Point $$i$$ is drawn from the seed plus $$i$$. Command line: `--seed` (`profile`). |
-| `sqrt_s`<br>number | none | $$\sqrt{s}$$ of a scattering, in the model's mass unit. Unset: for massless beams the larger of 1000 and the final-state threshold plus 100; for massive beams twice the larger threshold. Command line: `--sqrt-s` (`profile`). |
-| `pt_min`<br>number | none | Least $$p_T$$ of every massless parton, photon and charged lepton of the final state, by rejection; 0 or unset: no cut. Command line: `--pt-min`. |
-| `delta_r_min`<br>number | none | Least $$\Delta R$$ between every pair of those legs; 0 or unset: no cut. Command line: `--delta-r-min`. |
+| `seed`<br>integer | `1` | Point $i$ is drawn from the seed plus $i$. Command line: `--seed` (`profile`). |
+| `sqrt_s`<br>number | none | $\sqrt{s}$ of a scattering, in the model's mass unit. Unset: for massless beams the larger of 1000 and the final-state threshold plus 100; for massive beams twice the larger threshold. Command line: `--sqrt-s` (`profile`). |
+| `pt_min`<br>number | none | Least $p_T$ of every massless parton, photon and charged lepton of the final state, by rejection; 0 or unset: no cut. Command line: `--pt-min`. |
+| `delta_r_min`<br>number | none | Least $\Delta R$ between every pair of those legs; 0 or unset: no cut. Command line: `--delta-r-min`. |
 | `cut_attempts`<br>integer | none (100000) | Attempts per point before the cuts are refused as too tight. |
 
 ## Runtime options
@@ -527,9 +524,10 @@ in [Numerical stability](one-loop-stability.md).
 | `kinematics_improvement`<br>string | `"z-shift"` | Move each input point onto exact momentum conservation and exact mass shells in every arithmetic above binary64: `"z-shift"`, `"rescaling"`, `"projection"` or `"off"` ([Kinematics improvement](one-loop-stability.md#kinematics-improvement)). Trees and loops. Command line: `--kinematics-improvement`. |
 | `kinematics_improvement_binary64`<br>boolean | `false` | Also improve the points of binary64 evaluations. Command line: `--kinematics-improvement-binary64`, `--no-kinematics-improvement-binary64`. |
 
+:::{warning}
 `reduction_unchecked = true` is a timing mode: a served value can be far off
 and nothing says so. Never use it for physics results.
-{: .warning }
+:::
 
 ### Stability checks
 
@@ -544,7 +542,7 @@ reduction-direction check, as in the example above.
 | `rotation_count`<br>integer | `0` | Number of rotation checks about default generic axes, instead of a list. Command line: `--stability-rotations`. |
 | `reduction_direction`<br>boolean | `false` | Reduce every loop numerator again in a reversed frame. Command line: `--stability-reduction-direction`, `--no-stability-reduction-direction`. |
 | `rescaled`<br>boolean | `false` | Run that check at rescaled inputs, which evaluates the master integrals again. Needs `reduction_direction`. Command line: `--stability-rescaled`, `--no-stability-rescaled`. |
-| `floor_weight`<br>number or none | by the largest loop | Loop-induced estimates: the weight $$w$$ of the rounding floor. Unset: 1 up to pentagons, $$2^{-6}$$ for hexagons, $$2^{-12}$$ beyond. Command line: `--stability-floor-weight`. |
+| `floor_weight`<br>number or none | by the largest loop | Loop-induced estimates: the weight $w$ of the rounding floor. Unset: 1 up to pentagons, $2^{-6}$ for hexagons, $2^{-12}$ beyond. Command line: `--stability-floor-weight`. |
 
 ### Runtime-options files
 
@@ -609,7 +607,7 @@ runtime, its load included.
   and negative counts are refused.
 - Values do not depend on the count: they are bitwise the same on one thread
   and on every core.
-- Very small calls, such as one point of a $$2 \to 2$$ or $$2 \to 3$$ process, gain
+- Very small calls, such as one point of a $2 \to 2$ or $2 \to 3$ process, gain
   nothing and can be up to about a third slower on several threads: use
   `threads = 1` for them.
 - Every thread holds working memory of its own: size `threads` to the memory
@@ -665,7 +663,7 @@ target_runtime = 1.0
 A one-loop profile also reads `evaluation.reduction` (profile one backend
 only), `evaluation.lane_rescue`, `evaluation.reduction_unchecked`,
 `evaluation.reduction_target`, the kinematics improvement and
-`evaluation.mu_r2` (default: $$s$$ per point). It refuses
+`evaluation.mu_r2` (default: $s$ per point). It refuses
 `evaluation.model_parameters`: it evaluates at the artifact's parameters.
 
 ## Check card
@@ -692,9 +690,9 @@ Without `evaluation.artifact` the card's own request is checked.
 | `seed`<br>integer | none | Seed of the first point. Unset: `generation.validation.seed`. Command line: `--seed` (`check`). |
 | `precision`<br>string | `"auto"` | `"auto"`: binary64 first, double-double for a row binary64 does not pass, arbitrary precision for a Born-interfered row double-double does not pass. Or one arithmetic alone: `"double"`, `"double-double"`. Command line: `--precision` (`check`). |
 | `arbitrary_digits`<br>integer | none (64) | Digits of the arbitrary-precision step of `"auto"`. Command line: `--arbitrary-digits`. |
-| `tolerance`<br>number | none | The factor $$K$$ of the rule that a row passes when its residue $$R \lt K P$$, with $$P$$ its physical reference. Unset: `evaluation.reduction_target` (`1e-5`). The generation-time probes use it too. Command line: `--tolerance`. |
+| `tolerance`<br>number | none | The factor $K$ of the rule that a row passes when its residue $R \lt K P$, with $P$ its physical reference. Unset: `evaluation.reduction_target` (`1e-5`). The generation-time probes use it too. Command line: `--tolerance`. |
 | `model`<br>string | none | The model to regenerate the request from. Unset: `model.source`, or for an artifact the source it records, which must match the stored model. Command line: `--model` (`check`). |
-| `sqrt_s`<br>number | none | $$\sqrt{s}$$ of a scattering's points, above the final-state threshold. Unset: the convention of `evaluation.phase_space.sqrt_s`. Command line: `--sqrt-s` (`check`). |
+| `sqrt_s`<br>number | none | $\sqrt{s}$ of a scattering's points, above the final-state threshold. Unset: the convention of `evaluation.phase_space.sqrt_s`. Command line: `--sqrt-s` (`check`). |
 
 `check` also reads `evaluation.reduction_target`, the kinematics improvement
 and the cuts `pt_min` and `delta_r_min`.

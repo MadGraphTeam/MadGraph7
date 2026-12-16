@@ -15,7 +15,7 @@ process in MadGraph and nothing about pyAmpliCol.
 
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 installation
 quick-start
