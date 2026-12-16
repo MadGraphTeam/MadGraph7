@@ -1,0 +1,5 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+top,startdown,200000,9921,0,0,0,8045,45,182,1159,1,232,118,20,119
+top,repinspect,200000,15186,0,0,0,13640,29,431,1016,1,19,26,2,22
+top,startup,200000,18513,0,0,0,17312,20,490,633,1,8,41,1,7
+top,repdirect,200000,11512,0,0,0,10162,29,365,880,1,21,32,5,17

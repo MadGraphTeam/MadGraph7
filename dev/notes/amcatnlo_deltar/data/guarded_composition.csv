@@ -1,0 +1,17 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+dy,guarded,50000,649,0,0,0,367,0,0,0,0,282,0,0,0
+higgs,guarded,50000,60,0,0,0,39,0,0,0,0,0,3,2,16
+top,guarded,50000,3360,227,0,0,2800,7,90,219,0,4,9,1,3
+jet,guarded,10000,1261,155,398,0,196,69,13,60,1,34,217,98,20
+dy,symmetric,50000,645,3,0,0,363,0,0,0,0,279,0,0,0
+higgs,symmetric,50000,37,0,0,0,25,0,0,0,0,1,0,1,10
+top,symmetric,50000,3281,272,0,0,2674,15,98,214,0,0,4,0,4
+jet,symmetric,10000,1175,151,354,0,170,60,9,54,0,42,202,122,11
+dy,guardinspect,50000,697,1,0,0,424,0,0,0,0,272,0,0,0
+higgs,guardinspect,50000,66,0,0,0,45,0,0,0,0,2,2,0,17
+top,guardinspect,50000,4015,240,0,0,3384,7,101,274,0,3,4,0,2
+jet,guardinspect,10000,1369,173,404,0,256,80,21,73,0,34,198,105,25
+dy,symminspect,50000,697,1,0,0,424,0,0,0,0,272,0,0,0
+higgs,symminspect,50000,66,0,0,0,45,0,0,0,0,2,2,0,17
+top,symminspect,50000,4015,240,0,0,3384,7,101,274,0,3,4,0,2
+jet,symminspect,10000,1369,173,404,0,256,80,21,73,0,34,198,105,25

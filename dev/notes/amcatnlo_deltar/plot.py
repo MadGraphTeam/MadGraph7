@@ -173,11 +173,12 @@ def coupling():
 def strategies():
     rows = {(v['process'], v['run']): v
             for v in read('samples.csv') + read('strategies.csv')}
-    fig, axes = plt.subplots(1, 3, figsize=(8, 2.5))
-    fig.subplots_adjust(left=.115, right=.98, wspace=.58, top=.77, bottom=.14)
+    fig, axes = plt.subplots(1, 3, figsize=(8, 2.86))
+    fig.subplots_adjust(left=.115, right=.98, wspace=.63, top=.79, bottom=.125)
     for ax, proc, title in zip(axes, ('dy', 'higgs', 'top'), ('Drell–Yan', 'Higgs', 'Top pair')):
-        extra = [('spr0', 'Spread'), ('combosafe', 'Spread +\nKL + Δr')] if proc != 'top' else [
-            ('fold0', 'Fold'), ('safe', 'Δr')]
+        extra = [('spr0', 'Spread'), ('combosafeinspect', 'Spread + KL'),
+                 ('combosafe', '+ Δr')] if proc != 'top' else [
+            ('fold0', 'Fold'), ('safe', 'Δr'), ('fold', 'Fold + raw Δr')]
         tests = [('reference', 'Δ')] + extra + [
             ('kfoldinspect' if proc == 'top' else 'kfold0', 'KL + fold'),
             ('kfoldsafe', '+ Δr'), ('kfold', '+ raw Δr')]
@@ -188,10 +189,10 @@ def strategies():
             ax.barh(j, h, height=.62, left=s, color=GREEN)
             ax.text(s+h+.023*100*float(rows[proc,'reference']['fraction']), j, f'{s+h:.2f}',
                     fontsize=8.1, color=INK, ha='left', va='center', weight='bold')
-        ax.set(yticks=range(len(tests)), yticklabels=[name for _, name in tests], ylim=(5.6,-.6),
+        ax.set(yticks=range(len(tests)), yticklabels=[name for _, name in tests], ylim=(len(tests)-.4,-.6),
                xlim=(0, 126*float(rows[proc,'reference']['fraction'])))
         ax.set_title(title, pad=5)
-        ax.axhline(2.5, c=MID, lw=.7)
+        ax.axhline(len(tests)-3.5, c=MID, lw=.7)
         ax.grid(axis='x')
         ax.tick_params(axis='y', length=0, labelsize=7.7)
         ax.spines['left'].set_visible(False)
@@ -307,6 +308,530 @@ def repeats():
     save(fig,'repeats')
 
 
+
+PANEL = {'dy': 'Drell–Yan', 'higgs': 'Higgs', 'top': 'Top pair', 'jet': 'DY + jet'}
+
+
+def headline():
+    """Keep the prediction, its independently generated check and the reference separate."""
+    data = read('guarded_fractions.csv')
+    cols = [proc for proc in PANEL if any(d['process'] == proc for d in data)]
+    fig, axes = plt.subplots(1, len(cols), figsize=(8, 2.58), sharey=True)
+    fig.subplots_adjust(left=.14, right=.983, wspace=.23, top=.71, bottom=.14)
+    for ax, proc in zip(axes, cols):
+        rows = [r for r in data if r['process'] == proc]
+        rows.sort(key=lambda r: r['profile'])
+        pred = [100*float(rows[0]['before'])] + [100*float(r['after']) for r in rows]
+        for j, value in enumerate(pred):
+            ax.barh(j, value, color=[BLUE, GREEN, '#63b19c'][j], height=.46)
+            ax.text(.035*pred[0], j, f'{value:.3f}', color='white' if j != 2 else INK,
+                    ha='left', va='center', weight='bold', fontsize=8.6)
+        for j, r in enumerate(rows, 1):
+            ax.errorbar(float(r['direct'])*100, j+.29, xerr=100*float(r['direct_error']),
+                        color=RUST, lw=1.3, fmt='o', ms=3.4, capsize=2.4)
+        ax.set_title(PANEL[proc], fontsize=10)
+        ax.set_ylim(2.62, -.43)
+        ax.set_xlim(0, 1.12*max(pred[0], max(100*(float(r['direct'])+float(r['direct_error'])) for r in rows)))
+        ax.grid(axis='x')
+        ax.set_yticks([0,1,2], ['Δ control', 'Δr linear', 'Δr symmetric'])
+        ax.tick_params(axis='y', length=0)
+        ax.spines['left'].set_visible(False)
+        ax.xaxis.set_major_locator(mpl.ticker.MaxNLocator(3, steps=[1,2,2.5,4,5,10]))
+    fig.legend(handles=[Patch(facecolor=BLUE, label='Measured Δ'),
+                        Patch(facecolor=GREEN, label='Paired prediction'),
+                        Line2D([], [], color=RUST, marker='o', ms=4, label='Independent Δr')],
+               loc='upper left', ncol=3, bbox_to_anchor=(.004, 1.025),
+               columnspacing=1.4, handlelength=1)
+    fig.text(.98, .934, 'Negative LHE events (%)', color=BLUE, ha='right')
+    save(fig, 'guarded_signs')
+
+
+def origins():
+    """Binomial score intervals are descriptive on the sampled H events."""
+    data = read('guarded_sign_kinematics.csv')
+    fig, axes = plt.subplots(1, 3, figsize=(8, 2.83))
+    fig.subplots_adjust(left=.07, right=.984, wspace=.28, top=.76, bottom=.26)
+    for ax, proc in zip(axes, ('dy', 'higgs', 'top')):
+        ax.set_title(PANEL[proc])
+        ax.grid(axis='y')
+        for ch, shift, color, marker in [('gluon', -.095, GREEN, 'o'), ('quark', .095, RUST, 's')]:
+            take = [x for x in data if x['process']==proc and x['run']=='symmetric' and x['channel']==ch]
+            n = np.asarray([int(x['H']) for x in take])
+            m = np.asarray([int(x['negH']) for x in take])
+            x = np.flatnonzero(n)
+            n, m = n[x], m[x]
+            p = m/n
+            center = (m+.5)/(n+1.)
+            width = np.sqrt(m*(1-p)+.25)/(n+1.)
+            err = np.maximum(0, np.stack((p-center+width, center+width-p)))
+            ax.errorbar(x+shift, 100*p, yerr=100*err, fmt=marker, ms=3.3, color=color,
+                        label=ch, capsize=1.7, lw=1.1)
+        ax.set_xticks(range(8), ['0','.025','.05','.075','.10','.15','.20','.30'], rotation=46)
+        ax.set_xlim(-.6, 7.55)
+        ax.set_ylim(-.02*ax.get_ylim()[1], min(105, ax.get_ylim()[1]*1.05))
+    fig.text(.014,.934,'Negative fraction within each H bin (%)',color=BLUE)
+    fig.legend(handles=[Line2D([], [], color=c, marker=m, lw=0, label=t, ms=4)
+                        for c,m,t in [(GREEN,'o','Extra gluon'), (RUST,'s','Extra quark or antiquark')]],
+               loc='upper right', ncol=2, bbox_to_anchor=(1,1.021), handlelength=.6)
+    fig.text(.5,.024,'Lower edge of extra-parton $p_T$ / recoiling-system mass', color=INK, ha='center')
+    save(fig, 'sign_kinematics')
+
+
+def weak_limit():
+    data = read('conditional_coupling.csv')
+    case = read('threshold_case.csv')
+    fig, (ax, bx) = plt.subplots(1,2,figsize=(8, 2.65))
+    fig.subplots_adjust(left=.075, right=.98, bottom=.24, top=.78, wspace=.29)
+    ax.set_title('One incoming b pair')
+    ax.set_ylabel('Marked trials (%)')
+    ax.plot(range(7), [100*float(v['marked'])/int(v['n']) for v in case],
+            's--', c=RUST, ms=4, label='Unguarded')
+    ax.plot(range(7), [100*(int(v['above_isr'])+int(v['above_fsr']))/int(v['n']) for v in case],
+            'o-', c=GREEN, ms=4, label='Guarded')
+    ax.set_ylim(-3,109)
+    ax.legend(fontsize=8,loc='lower left',borderaxespad=.12)
+    bx.set_title('Power of the guarded response')
+    bx.axhline(2, color=MID, ls='--', lw=.9)
+    for proc,shift,c,m in [('dy',-.10,BLUE,'s'), ('higgs',0,RUST,'^'), ('top',.10,GREEN,'o')]:
+        rows = [row for row in data if row['process']==proc and row['guard']=='1' and row['power']]
+        bx.errorbar(np.arange(1,7)+shift,[float(x['power']) for x in rows],
+                    yerr=[float(x['power_error']) for x in rows],color=c, fmt=m+'-',
+                    label=PANEL[proc], ms=3.5, lw=1.1, capsize=2)
+    bx.set_ylabel('log₂[C(2λ) / C(λ)]')
+    bx.set_xlim(.6,6.42)
+    bx.legend(loc='lower right', fontsize=8, borderaxespad=.05)
+    for axis, start in [(ax,0), (bx,1)]:
+        axis.grid(axis='y')
+        axis.set_xticks(np.arange(start,7), (['1']+[f'1/{2**i}' for i in range(1,7)])[start:])
+        axis.set_xlabel('Fixed coupling fraction λ')
+    save(fig, 'weak_limit')
+
+
+def radiation():
+    rows = read('profile_bins.csv')
+    fig, axes = plt.subplots(1, 2, figsize=(8, 2.97))
+    fig.subplots_adjust(left=.071, right=.99, wspace=.18, top=.75, bottom=.25)
+    for ax, name, title in zip(axes, ['tt_pt','j1_pt'], ['Top-pair recoil', 'Leading jet']):
+        ax.set_title(title)
+        ax.axhline(0, color=MID, lw=.9)
+        ax.grid(axis='y')
+        for key, col, shift, label, mark in [
+                ('lower', BLUE, -.20, 'μ × 0.9', 'v'), ('higher', MID, .20, 'μ × 1.1','^'),
+                ('linear', GREEN, -.065, 'Δr linear', 'o'), ('symmetric', RUST, .065, 'Δr symmetric', 's')]:
+            r = [v for v in rows if v['process']=='top' and v['observable']==name and v['profile']==key]
+            xx = np.arange(len(r))
+            yy = np.array([float(v['percent']) for v in r])
+            ee = np.array([float(v['error_percent']) for v in r])
+            ax.errorbar(xx+shift, yy, yerr=ee, color=col, fmt=mark, lw=1, ms=3.6,
+                        capsize=1.55, label=label)
+        ax.set_xticks(xx, ['∅' if v['low']=='-1' else v['low'] for v in r], rotation=30)
+        ax.set_xlim(-.6,len(r)-.4)
+        ax.set_xlabel('Lower edge (GeV)')
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=4, loc='upper right',
+               bbox_to_anchor=(1,1.02), columnspacing=1.15, handlelength=.85)
+    fig.text(.01,.94,'Paired change relative to Δ (%)',color=BLUE)
+    save(fig, 'guarded_radiation')
+
+
+
+def guarded_closure():
+    rows = read('guarded_bins.csv')
+    fig, axes = plt.subplots(2, 3, figsize=(8, 3.28), sharex='col', height_ratios=[2.05,1])
+    fig.subplots_adjust(left=.091, right=.99, top=.797, bottom=.205, hspace=.08, wspace=.245)
+    for j,(proc, var) in enumerate([('dy','ll_pt'),('higgs','h_pt'),('top','tt_pt')]):
+        ax,bx = axes[:,j]
+        data = [r for r in rows if r['process']==proc and r['observable']==var and r['profile']=='1']
+        x = np.arange(len(data))
+        pred,e1,direct,e2 = np.array([[float(r[name]) for name in
+                                ['predicted_pb','error_pb','direct_pb','direct_error_pb']] for r in data]).T
+        ax.set_title(PANEL[proc])
+        ax.errorbar(x-.06, pred, e1, color=GREEN, lw=1, fmt='o-', ms=3, capsize=1.5, label='Paired prediction')
+        ax.errorbar(x+.06, direct, e2, color=RUST, lw=1, fmt='s', ms=3.3, capsize=1.4, mfc='white',
+                    label='Independently unweighted')
+        ax.set_ylim(0,1.1*max(np.max(pred+e1),np.max(direct+e2)))
+        ax.grid(axis='y')
+        bx.axhspan(-1,1,color=LIGHT)
+        bx.axhline(0,color=MID,lw=.7)
+        bx.plot(x,(direct-pred)/np.hypot(e1,e2),'o',c=BLUE,ms=3.2)
+        bx.set(ylim=(-3.35,3.35),yticks=[-2,0,2], xticks=x[::2],xticklabels=[r['low'] for r in data[::2]])
+        bx.set_xlim(-.63,len(x)-.4)
+    fig.legend(*axes[0,0].get_legend_handles_labels(),loc='upper right',bbox_to_anchor=(1,1.023),
+               ncol=2, columnspacing=1.45, handlelength=1.2)
+    fig.text(.013,.942, 'Recoil after the output shower',color=BLUE)
+    fig.text(.5,.026,'Lower edge of recoil bin (GeV)',ha='center')
+    axes[0,0].set_ylabel('pb per bin')
+    axes[1,0].set_ylabel('Pull')
+    save(fig,'guarded_closure')
+
+
+
+def composition():
+    """Each selected negative event belongs to exactly one stream."""
+    data = read('guarded_origins.csv')
+    by_proc = {r['process']: r for r in data if r['run'] == 'symmetric'}
+    names = [p for p in PANEL if p in by_proc]
+    parts = np.array([[int(by_proc[p][col]) for col in ('negH', 'negOrdinaryS', 'negV')]
+                      for p in names])
+    totals = parts.sum(axis=1)
+    assert np.array_equal(totals, [int(by_proc[p]['neg']) for p in names])
+    pct = 100 * parts / totals[:, None]
+    fig, ax = plt.subplots(figsize=(8, .35 * len(names) + .72))
+    fig.subplots_adjust(left=.115, right=.86, top=.75, bottom=.042)
+    base, y = np.zeros(len(names)), np.arange(len(names))
+    for amount, title, col in zip(pct.T, ['Hard H', 'Ordinary S', 'Virtual residual'],
+                                   [BLUE, GREEN, RUST]):
+        ax.barh(y, amount, .72, left=base, label=title, color=col)
+        for i, x in enumerate(amount):
+            if x >= 7:
+                ax.text(base[i] + .5*x, i, f'{x:.1f}%', color='white', fontsize=8.4,
+                        va='center', ha='center', weight='bold')
+        base += amount
+    for i, (p, n) in enumerate(zip(names, totals)):
+        rate = 100*n/int(by_proc[p]['n'])
+        ax.text(101.6, i, f'{rate:.3f}%', ha='left', va='center', color=INK, weight='bold')
+    ax.set(xlim=(0, 100), ylim=(len(names)-.5, -.5), yticks=y,
+           yticklabels=[PANEL[p] for p in names], xticks=[])
+    ax.tick_params(axis='y', length=0, labelcolor=INK)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    fig.legend(loc='upper left', ncol=3, bbox_to_anchor=(.01, 1.035),
+               columnspacing=1.45, handlelength=1.2)
+    fig.text(.955, .895, 'Of all events', ha='right', color=BLUE, size=8.5)
+    save(fig, 'composition')
+
+
+def selected_signs():
+    """Fractions grouped by the hard event's origin in exclusive output-jet bins."""
+    y = {(r['process'], r['region']): r for r in read('selected_signs.csv')
+         if r['run'] == 'symmetric' and r['prediction'] == '0'}
+    fig, axes = plt.subplots(1, 4, figsize=(8.0, 2.49))
+    fig.subplots_adjust(left=.054, right=.997, top=.756, bottom=.215, wspace=.32)
+    for ax, proc in zip(axes, PANEL):
+        names = [('no_jet', '0j'), ('10_30', '10–30'), ('30_50', '30–50'), ('50_inf', '≥50')]
+        if proc == 'jet':
+            names = names[1:]
+        rows = [y[proc, k] for k, _ in names]
+        col = lambda name: np.array([float(r[name]) for r in rows])
+        x = np.arange(len(names))
+        base = np.zeros(len(names))
+        for values, label, color in zip(
+                [col('negH') - col('cutH'), col('cutH'), col('negOrdinaryS'), col('negV')],
+                ['H with real', 'H without real after jet cut', 'Ordinary S', 'Virtual residual'],
+                [BLUE, '#9B647A', GREEN, RUST]):
+            height = 100*values/col('selected')
+            ax.bar(x, height, .67, bottom=base, label=label, color=color)
+            base += height
+        assert np.allclose(base, 100*col('fraction'))
+        ax.errorbar(x, base, yerr=100*col('error'), fmt='none', capsize=2, lw=.9,
+                    ecolor=INK, capthick=.9)
+        ax.set_title(PANEL[proc], pad=6)
+        ax.grid(axis='y')
+        ax.set_xticks(x, [k for _, k in names], rotation=24, ha='right', fontsize=8)
+        ax.set_ylim(0, 1.095*max(base + 100*col('error')))
+        ax.tick_params(axis='y', pad=2)
+        ax.yaxis.set_major_locator(mpl.ticker.MaxNLocator(4))
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=4, loc='upper center',
+               bbox_to_anchor=(.5, 1.016), columnspacing=1.4, handlelength=1.2)
+    fig.text(.53, .005, 'Leading jet transverse momentum after showering [GeV]', ha='center', color=BLUE)
+    save(fig, 'selected_signs')
+
+
+def starting_scales():
+    """Hard matching start versus paired Δr response at each scale."""
+    rows = [r for r in read('start_bins.csv') if r['observable'] == 'tt_pt']
+    fig, axes = plt.subplots(1, 2, figsize=(8., 2.78))
+    fig.subplots_adjust(left=.071, right=.984, bottom=.236, top=.72, wspace=.242)
+    colors = (RUST, GREEN, BLUE)
+    names = ('Half start', 'Central start', 'Double start')
+    runs = ('startdown', 'repinspect', 'startup')
+    for ax, key, title in zip(axes, ('scale', 'paired'),
+                              ('Δ relative to central Δ (%)', 'Δr relative to its own Δ (%)')):
+        for j, run in enumerate(runs):
+            if key == 'scale' and j == 1:
+                continue
+            data = [r for r in rows if r['run'] == run]
+            v = [float(r[key+'_percent']) for r in data]
+            err = [float(r[key+'_error']) for r in data]
+            x = np.arange(len(v))
+            ax.errorbar(x + .135*(j-1), v, yerr=err, fmt='os^'[j]+'-', capsize=1.7,
+                        ms=4.2, lw=1, color=colors[j], label=names[j])
+        ax.set_title(title, pad=7)
+        ax.axhline(0, lw=.85, color=MID)
+        ax.grid(axis='y')
+        ax.set_xticks(x, [r['edge'] for r in data], fontsize=7.8)
+        ax.set_xlabel('Pair recoil, lower bin edge (GeV)', fontsize=8.5)
+        ax.margins(x=.05, y=.13)
+    fig.legend(*axes[1].get_legend_handles_labels(), loc='upper center', ncol=3,
+               handlelength=1.7, fontsize=8.8)
+    save(fig, 'starting_scales')
+
+
+def joint_coupling():
+    """Regenerated samples. Adjacent points have independent grids and events."""
+    rows = read('joint_response.csv')
+    specs = (('pt30', 'Recoil below 30 GeV', GREEN),
+             ('jet30', 'No jet above 30 GeV', GREEN),
+             ('moved', 'Absolute rate removed', RUST))
+    fig, axes = plt.subplots(1, 3, figsize=(8.0, 2.12))
+    fig.subplots_adjust(left=.093, right=.988, bottom=.28, top=.825, wspace=.35)
+    for i, (ax, (obs, title, colour)) in enumerate(zip(axes, specs)):
+        d = sorted((r for r in rows if r['observable'] == obs), key=lambda r: float(r['lam']))
+        levels = [int(r['level']) for r in d]
+        assert levels == list(range(6, -1, -1))
+        y = np.array([float(r['delta_over_lam2']) for r in d])
+        err = np.array([float(r['error_over_lam2']) for r in d])
+        ax.set_xlim(-6.35, .35)
+        ax.axvspan(-6.35, -3.52, color='#e9f5f2', zorder=-1)
+        ax.grid(axis='y')
+        ax.set_title(title, fontsize=9.6, pad=7)
+        ax.axhline(0, color=MID, lw=.7)
+        ax.errorbar(-np.array(levels), y, yerr=err, fmt='o-', color=colour, ms=4.1, lw=1.35, capsize=2)
+        ax.set_xticks([-6, -4, -2, 0], ['1/64', '1/16', '1/4', '1'])
+        ax.set_xlabel('Coupling factor λ', fontsize=8.4)
+        if i < 2:
+            ax.set_ylim(-.051, .004)
+            ax.set_yticks([-.04, -.02, 0])
+        else:
+            ax.set_ylim(-.01, .369)
+        if i == 0:
+            ax.set_ylabel('Rate change / λ²')
+    save(fig, 'joint_coupling')
+
+
+def weak_response():
+    """One coupling varied at a time, grouped by the same hard event."""
+    rows = read('weak_bins.csv')
+    fits = read('weak_fits.csv')
+    choices = (('total', 'abs', 'Absolute rate'),
+               ('tt_pt', '150', 'Pair recoil ≥ 150 GeV'),
+               ('j1_pt', '-1', 'No jet above 10 GeV'))
+    fig, axes = plt.subplots(1, 3, figsize=(8.0, 2.39))
+    fig.subplots_adjust(left=.098, right=.983, bottom=.28, top=.81, wspace=.39)
+    for ax, (obs, b, title) in zip(axes, choices):
+        def selected(data):
+            return [r for r in data if r['output'] == 'replicas'
+                    and r['estimator'] == 'multiseed' and r['observable'] == obs and r['bin'] == b]
+        d = sorted((r for r in selected(rows) if float(r['lam']) > 0),
+                   key=lambda r: float(r['lam']))
+        fit, = selected(fits)
+        x = np.log2([float(r['lam']) for r in d])
+        y = [float(r['delta_pb'])/float(r['lam']) for r in d]
+        se = [float(r['error_pb'])/float(r['lam']) for r in d]
+        ax.grid(axis='y')
+        ax.set_title(title, fontsize=9.6, pad=7)
+        ax.axhline(float(fit['A_pb']), ls=(0, (4, 3)), lw=1.2, color=RUST)
+        ax.errorbar(x, y, yerr=se, fmt='o-', color=GREEN, ms=4.2, lw=1.35, capsize=2)
+        ax.set_xticks([-8, -6, -4, -2, 0], ['1/256', '1/64', '1/16', '1/4', '1'])
+        ax.set_xlabel('Trial coupling factor λ', fontsize=8.4)
+        ax.margins(x=.088, y=.12)
+    axes[0].set_ylabel('Change / λ  (pb)', fontsize=8.7)
+    save(fig, 'weak_response')
+
+
+def jet_boundary():
+    """Jet failures and changes in the accepted signed rate after showering."""
+    rows = {(r['run'], int(r['output_ptmin'])): r for r in read('boundary_replicas.csv')
+            if r['scale'] == 'nominal'}
+    fig, (a, b) = plt.subplots(1, 2, figsize=(8, 2.67))
+    fig.subplots_adjust(left=.071, right=.985, bottom=.245, top=.795, wspace=.245)
+    for axis in (a, b):
+        axis.grid(axis='y')
+        axis.set_xlabel('Leading jet threshold after showering (GeV)', fontsize=8.5)
+    a.set_title('Negative H events from the cut', pad=9)
+    b.set_title('Change in signed rate (%)', pad=9)
+    cuts = (0, 10, 20, 30, 40, 50)
+    x = np.arange(len(cuts))
+    for i, (name, title, color) in enumerate((('symminspect', 'Δ', BLUE), ('symmetric', 'Δr', GREEN))):
+        y = [float(rows[name, c]['cut_H_neg_mean']) for c in cuts]
+        a.bar(x+(i-.5)*.37, y, width=.355, color=color, label=title)
+    a.set_xticks(x, ['All', *cuts[1:]])
+    a.set(xlim=(-.55, 5.55), ylim=(0, 438))
+    counts = [float(rows[r, 30]['cut_H_neg_mean']) for r in ('symminspect', 'symmetric')]
+    a.text(3.1, 61, f'{counts[0]:.1f}  /  {counts[1]:.1f}', color=INK, ha='center', fontsize=8.2)
+    a.legend(loc='upper right', ncol=2, handlelength=1.2, columnspacing=1.2, fontsize=8.5)
+    cuts = (30, 40, 50, 80, 100)
+    x = np.arange(len(cuts))
+    b.axhline(0, c=MID, lw=.9)
+    settings = (('cut10', '10 GeV', BLUE), ('cut20', '20 GeV', RUST), ('radius4', 'R = 0.4', GREEN))
+    for j, (name, title, color) in enumerate(settings):
+        if (name, 30) not in rows:
+            continue
+        y, err = [], []
+        for c in cuts:
+            base, varied = rows['symminspect', c], rows[name, c]
+            ref, val = float(base['signed_pb']), float(varied['signed_pb'])
+            y.append(100*(val/ref-1))
+            err.append(100*np.hypot(float(varied['error_pb']), val*float(base['error_pb'])/ref)/ref)
+        b.errorbar(x+(j-1)*.19, y, yerr=err, fmt='os^'[j],
+                   ms=4.2, capsize=2, lw=1.2, color=color, label=title)
+    b.set_xticks(x, [str(x) for x in cuts])
+    b.set_xlim(-.48, 4.48)
+    b.margins(y=.12)
+    b.set_ylim(bottom=b.get_ylim()[0]-.23*np.ptp(b.get_ylim()))
+    b.legend(loc='lower center', ncol=3, handlelength=1.05, columnspacing=.9, fontsize=8.5)
+    save(fig, 'jet_boundary')
+
+
+def soft_pattern():
+    """Fixed Born, fixed |eta|. Integrate each density before taking ratios."""
+    rows = read('soft_directions.csv')
+
+    def rings(proc):
+        r = [x for x in rows if x['proc'] == proc]
+        assert all(float(x['omega']) == .001 and float(x['sqrts']) == 500
+                   and float(x['costt']) == .5 for x in r)
+        etas = sorted({abs(float(x['eta'])) for x in r})
+        totals = []
+        for eta in etas:
+            value = np.zeros(3)
+            for sign in (-1, 1):
+                ring = sorted((x for x in r if float(x['eta']) == eta*sign),
+                              key=lambda x: float(x['phig']))
+                assert len(ring) == 5
+                phi, *y = np.array([[float(x[k]) for k in ['phig', 'Eexact', 'ELCF', 'M']]
+                                    for x in ring]).T
+                y = np.array(y)
+                value += (y[:, 1:]+y[:, :-1]) @ (.5*np.diff(phi))
+            totals.append(value[:2]/value[-1])
+        return etas, *np.array(totals).T
+
+    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(8, 2.78))
+    fig.subplots_adjust(left=.075, right=.98, top=.705, bottom=.22, wspace=.12)
+    null_eta, null_ratio, _ = rings('uu_ee')
+    for ax, proc, title in zip(axes, ('gg_tt', 'uu_tt'),
+                               (r'$gg\to t\bar{t}$', r'$u\bar{u}\to t\bar{t}$')):
+        x, exact, approx = rings(proc)
+        ax.set_title(title, pad=5)
+        ax.set(xlim=(-.05, 3.05), ylim=(.18, 1.105), yticks=[.2, .4, .6, .8, 1.],
+               xticks=[0, .5, 1, 1.5, 2, 2.5, 3])
+        ax.grid(axis='y')
+        ax.plot(x, exact, 'o-', lw=1.6, color=GREEN, ms=4, label='Exact soft current')
+        ax.plot(x, approx, 's--', lw=1.1, color=RUST, mfc='white', ms=3.4,
+                label='Colour-connected dipoles')
+        ax.plot(null_eta, null_ratio, '-', lw=1, color=BLUE, label='Drell–Yan control')
+    axes[0].set_ylabel('Ratio to MG7 kernel')
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='upper left',
+               bbox_to_anchor=(.025, 1.018), ncol=3, columnspacing=1.3, handlelength=1.6)
+    fig.text(.5, .009, r'Gluon rapidity in the partonic frame, $|\eta|$', ha='center')
+    save(fig, 'soft_pattern')
+
+
+def angular_profile():
+    """Show both the hard profile and its single added power on fixed maps."""
+    fig, (left, right) = plt.subplots(1, 2, figsize=(8, 2.06))
+    fig.subplots_adjust(left=.06, right=.98, wspace=.25, bottom=.24, top=.81)
+    x = np.geomspace(.002, 1., 301)
+    alpha = .118/(1 + .118*23/(6*np.pi)*np.log(500./91.1876))
+    sudakov = -np.expm1(-alpha*6/np.pi*np.log(x)**2)
+    for c, color, style in [(.025, RUST, '--'), (.05, GREEN, '-'), (.10, BLUE, ':')]:
+        left.plot(x, x*x/(x*x+c*c)*sudakov, style, color=color, lw=1.65,
+                  label=f'c = {c:g}')
+    left.set(xscale='log', xlim=(.002, 1.), ylim=(0, .78))
+    left.set_xticks([.002, .01, .05, .2, 1.], ['.002', '.01', '.05', '.2', '1'])
+    left.set_yticks([0, .2, .4, .6])
+    left.set_xlabel(r'$k_T/M_B$')
+    left.set_title('Fraction of the clipped correction')
+    left.legend(loc='upper right', fontsize=7.7, labelspacing=.25, borderaxespad=.1)
+    rows = {r['variant']: r for r in read('angular_summary.csv')}
+    keys = ['gate_c0.05'] + [f'weak_{i}' for i in range(1, 8)]
+    lam = 2.**-np.arange(len(keys))
+    scale = 100/lam
+    val = np.array([float(rows[k]['dH']) for k in keys])*scale
+    err = np.array([float(rows[k]['dH_err']) for k in keys])*scale
+    right.errorbar(range(len(keys)), val, yerr=err, color=GREEN, capsize=2.5,
+                   fmt='o-', ms=3.5, lw=1.35)
+    right.set(ylim=(2.75, 5.5), xlabel=r'Multiplier $\lambda$ in the exponent')
+    right.set_xticks([0, 2, 4, 6, 7], ['1', '1/4', '1/16', '1/64', '1/128'])
+    right.set_title(r'Signed H change / $\lambda$   (% of native $|\sigma|$)')
+    for ax in (left, right):
+        ax.grid(axis='y')
+    save(fig, 'angular_profile')
+
+
+def angular_trade():
+    rows = read('pilot_paired_bins.csv')
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.52), sharey=True)
+    fig.subplots_adjust(left=.085, right=.99, bottom=.22, top=.78, wspace=.12)
+    for ax, var, title in zip(axes, ['tt_pt', 'j1_pt'],
+                              [r'Pair recoil $p_T$  (GeV)', r'Leading jet $p_T$  (GeV)']):
+        for k, (c, transfer, marker, color, label) in enumerate([
+                (0., 1, 'o', BLUE, 'Δr only'), (.025, 0, 's', GREEN, 'Angular only'),
+                (.025, 1, 'D', RUST, 'Angular + Δr')]):
+            part = [r for r in rows if r['observable'] == var
+                    and float(r['c']) == c and int(r['transfer']) == transfer]
+            low, y, err = np.array([[float(r[x]) for r in part]
+                                    for x in ('edge', 'percent', 'percent_error')])
+            x = np.arange(len(y))
+            ax.errorbar(x+.22*(k-1), y, yerr=err, color=color, label=label,
+                        fmt=marker, ms=3.1, lw=1.1, capsize=1.3)
+        ax.axhline(0., c=MID, lw=.9)
+        ax.set_xticks(x, ['0j' if v < 0 else str(int(v)) for v in low])
+        ax.set(xlim=(-.6, x[-1]+.6), ylim=(-4.4, 2.85), xlabel=title+'   ·   bin start')
+        ax.grid(axis='y')
+    axes[0].set_ylabel('Signed change  (%)')
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=3, loc='upper center',
+               title='Stable top pairs    /    c = 0.025', borderaxespad=0., fontsize=8.6)
+    save(fig, 'angular_trade')
+
+
+def angular_order():
+    data = read('angular_weak_response.csv')
+    fits = read('angular_weak_fits.csv')
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.32))
+    fig.subplots_adjust(left=.09, right=.985, bottom=.24, top=.83, wspace=.25)
+    for ax, var, title in zip(axes, ['H', 'pt30'], ['Signed H rate', 'Recoil above 30 GeV']):
+        ax.axvspan(3.95, 8.35, color='#EAF3F0')
+        for model, marker, color, label in [('first', 's', RUST, 'Without radiator'),
+                                             ('c05', 'o', GREEN, 'Full factor')]:
+            rows = [r for r in data if r['model'] == model and r['observable'] == var]
+            x, y, e = np.array([[float(r[k]) for r in rows] for k in ('level', 'change', 'error')])
+            ax.errorbar(x, y, yerr=e, color=color, fmt=marker, ms=3.3,
+                        capsize=1.5, lw=1., label=label)
+            par, = [r for r in fits if r['model'] == model and r['observable'] == var
+                    and r['start'] == '4' and r['end'] == '8']
+            z = np.linspace(4., 8., 60)
+            u = 2.**-z
+            ax.plot(z, u**float(par['power'])*(float(par['A'])+float(par['B'])*u),
+                    lw=1.3, color=color)
+        ax.set_xticks(x, ['1' if not i else '1/'+str(2**int(i)) for i in x],
+                      rotation=27, ha='right')
+        ax.set_yscale('log')
+        ax.set(title=title, xlim=(-.35, 8.35), ylim=(6.e-7, .18))
+        ax.grid(axis='y', which='major')
+        ax.set_xlabel(r'Coupling multiplier $\lambda$', labelpad=0)
+    axes[0].set_ylabel('Change / signed total')
+    axes[0].legend(loc='lower left', fontsize=8, handlelength=1., borderpad=.2)
+    save(fig, 'angular_order')
+
+
+def restart_spectra():
+    raw = read('recoil_bins.csv')
+    fit = read('restart_bins.csv')
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.55), sharey=True)
+    fig.subplots_adjust(left=.08, right=.99, bottom=.22, top=.79, wspace=.12)
+    for ax, var, title in zip(axes, ['tt_pt', 'j1_pt'],
+                              [r'Pair recoil $p_T$  (GeV)', r'Leading jet $p_T$  (GeV)']):
+        for k, (data, quantity, color, marker, label) in enumerate([
+                (raw, 'hard', BLUE, 's', 'No shower change'),
+                (raw, 'continue', RUST, 'D', 'Veto and continue'),
+                (fit, 'fitted', GREEN, 'o', 'One calibrated retry')]):
+            rows = [r for r in data if r['observable'] == var
+                    and float(r['c']) == .05 and r['transfer'] == '1']
+            low, y, err = np.array([[float(r[x]) for r in rows]
+                                    for x in ('edge', quantity+'_pct', quantity+'_err')])
+            x = np.arange(len(y))
+            ax.errorbar(x+.225*(k-1), y, yerr=err, color=color, label=label,
+                        fmt=marker, ms=3.2, lw=1., capsize=1.4)
+        ax.axhline(0., c=MID, lw=.9)
+        ax.set_xticks(x, ['0j' if v < 0 else str(int(v)) for v in low])
+        ax.set(xlim=(-.6, x[-1]+.6), xlabel=title+'   ·   bin start')
+        ax.grid(axis='y')
+    axes[0].set_ylabel('Signed change  (%)')
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=3, loc='upper center',
+               columnspacing=1.6, handlelength=1.2, fontsize=9)
+    save(fig, 'restart_spectra')
+
+
 if __name__ == '__main__':
     for row in read('bins.csv'):
         key = row['process'], row['observable'], row['run']
@@ -319,3 +844,19 @@ if __name__ == '__main__':
     profiles()
     folded_profiles()
     repeats()
+    headline()
+    origins()
+    weak_limit()
+    weak_response()
+    joint_coupling()
+    starting_scales()
+    radiation()
+    guarded_closure()
+    composition()
+    selected_signs()
+    jet_boundary()
+    soft_pattern()
+    angular_profile()
+    angular_trade()
+    angular_order()
+    restart_spectra()

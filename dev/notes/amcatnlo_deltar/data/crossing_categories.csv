@@ -1,0 +1,13 @@
+category,n,quantity,value,criterion,status,note
+multiplier_vs_reference_S,47550,max |F - F_ref|,2.65e-14,< 1e-10,pass,F<1 in 44390; every history b in H
+map_reference_S,47550,max dev Born/dir/M_B/kT/flow,1.54e-13,< 1e-9 and same species,pass,Born 1.3e-13 dir 1.5e-13 flow 8.9e-14
+multiplier_vs_reference_H,191847,max |F - F_ref|,5.72e-14,< 1e-10,pass,F<1 in 178669; every history b in H
+map_reference_H,191847,max dev Born/dir/M_B/kT/flow,8.38e-13,< 1e-9 and same species,pass,Born 8.4e-13 dir 2.0e-13 flow 1.7e-13
+pairs_S_vs_ownerH,47535,max |F_S - F_H|,1.78e-13,< 1e-10,pass,"inputs max dev 8.4e-13; idup, ICOLUP identical"
+quark_emission,82583,max |F - 1|,0.0e+00,= 0,pass,
+only_S_line,15,explained by flow-dependent partner cap,15,= 15,pass,"|raw line| share 8.0e-05, share of sum|w|(1-F) 1.3e-03"
+only_H_line,14,explained by flow-dependent partner cap,14,= 14,pass,"|raw line| share 5.7e-07, share of sum|w|(1-F) 2.0e-05"
+same_flow_support,61851,S/H support disagreements,0,= 0,pass,start-scale draw differs in 61851; max rel cap diff 3.9e-12
+cap_determinism,,"max rel spread of cap per (point, sector, partner)",3.9e-12,< 1e-9,pass,"cap = min(shower max, mdip/2, mdip_g/2) for FSR; no random input"
+start_scale_rule,,"max rel |start - min(drawn, mdip/2)| (FSR)",8.2e-14,< 1e-9,pass,"drawn start scale enters P(no emission), not support"
+same_flow_kernel,40855,"max |K_S/K_H - 1|, K = line/(f_MC P)",5.6e-09,< 1e-7,pass,2 above 1e-10; P(no emission) differs in 38689 (own start-scale draw)

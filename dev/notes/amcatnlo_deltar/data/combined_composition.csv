@@ -1,0 +1,5 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+dy,distributedrun,50000,353,0,0,0,344,0,0,0,0,6,3,0,0
+higgs,distributedrun,50000,39,0,0,0,39,0,0,0,0,0,0,0,0
+top,distributedrun,50000,2914,0,0,0,2599,7,105,202,0,1,0,0,0
+jet,distributedrun,10000,1060,0,425,0,219,47,16,55,1,4,208,62,23

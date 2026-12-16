@@ -1,0 +1,3 @@
+process,run,group,n,neg,any_failed_jet,neg_failed_jet,neg_mixed,neg_pivotal,neg_no_real,mean_no_opposite,mean_moved
+jet,distributedrun,H,4438,762,425,425,0,,425,,
+jet,distributedrun,S,5562,298,2090,277,277,181,,,

@@ -1,0 +1,5 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+top,angle05,200000,10071,0,0,0,8246,28,223,1490,2,22,31,3,26
+top,angle025,200000,7621,0,0,0,5656,30,123,1706,1,28,38,4,35
+top,joint05,200000,8002,0,0,0,6462,22,169,1249,2,19,39,4,36
+top,joint025,200000,6268,0,0,0,4524,31,103,1513,2,17,39,3,36

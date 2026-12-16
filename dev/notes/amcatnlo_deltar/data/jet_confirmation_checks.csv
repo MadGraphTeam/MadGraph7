@@ -1,0 +1,4 @@
+process,control,observable,chi2,rank,max_pull
+jet,repinspect,ll_pt,3.961242045939264,10,1.0869989195574365
+jet,repinspect,j1_pt,2.6966297855162846,8,0.865142574681908
+jet,repinspect,j2_pt,3.0036553499700136,7,0.8824618512991288

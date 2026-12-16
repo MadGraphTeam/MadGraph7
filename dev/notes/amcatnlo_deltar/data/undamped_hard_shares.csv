@@ -1,0 +1,4 @@
+process,run,measure,n,unallocated,unmarked_only,both,damping_only,moved
+dy,kfold,after,228,0.11610884317346937,0.8838911568265306,0.0,0.0,
+higgs,kfold,after,14,7.93016446160826e-18,1.0,0.0,0.0,
+top,kfold,after,1496,0.06254787069205918,0.9374521293079408,0.0,0.0,

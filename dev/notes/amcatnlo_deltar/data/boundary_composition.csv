@@ -1,0 +1,5 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+jet,symminspect,10000,1369,173,404,0,256,80,21,73,0,34,198,105,25
+jet,cut10,10000,1593,157,250,0,244,82,21,69,0,116,468,152,34
+jet,cut20,10000,1335,174,328,0,196,74,20,49,0,62,280,132,20
+jet,radius4,10000,1547,183,490,0,244,53,18,62,0,53,289,133,22

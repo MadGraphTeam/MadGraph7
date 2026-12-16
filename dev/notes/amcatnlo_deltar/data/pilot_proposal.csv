@@ -1,0 +1,2 @@
+n,seed,hash,I,dI,J,dJ,attempts,over_novi,max_ratio,mean_excess,failed,flagged,native_owner,views_before_transfer,native_c_sentinel,proposal_bound,missing_native_mass_rows,control_pull
+400000,5888,117da7d271c61095,676.994333,0.90572,799.011434,1.0581,2408681,26,1.7971610954691988,2.0061444898122334e-05,0,0,1,5,0,1.0,0,-0.196867400269927

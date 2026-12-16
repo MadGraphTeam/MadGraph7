@@ -1,0 +1,4 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both
+dy,kfold,50000,465,2,0,0,228,0,0,0,0,235,0,0,0
+higgs,kfold,50000,29,0,0,0,14,0,0,0,0,0,3,0,12
+top,kfold,50000,1773,263,0,0,1342,3,42,109,0,2,6,1,5
