@@ -462,6 +462,8 @@ changed (``set`` takes them as any other).
     cheaper, but more points are needed. This can pay off for slow matrix elements with many
     helicities, such as :doc:`loop-induced <loop_induced>` ones. Subprocesses of the
     ``[amplicol]`` backend, with a ``[surrogate]`` or with MadtRex reweighting keep the sum.
+    The colour flows of the events then follow the sampled helicity instead of the helicity
+    sum, which changes their fractions slightly (up to 6% for :math:`g g \to t \bar t g g`).
 
 ``color_ordered_mass_invariant_power`` (``0.5``)
     Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
@@ -903,6 +905,12 @@ function. The activations are ``relu``, ``leaky_relu``, ``elu``, ``gelu``, ``sig
 
 ``discrete_hidden_dim`` (``"auto"``), ``discrete_layers`` (``3``), ``discrete_activation`` (``"leaky_relu"``)
     Size and activation of the discrete network.
+
+``helicity_prior_floor`` (``0.05``), ``helicity_logit_bound`` (``0.0``)
+    With ``helicity_mode = "sample"``, a network corrects the helicity probabilities of the
+    survey. The floor is the fraction of the helicities drawn without the correction, so that
+    rare ones are not lost. The bound :math:`c` limits the logits :math:`x` of the network to
+    :math:`c \tanh(x / c)`, ``0`` for no limit.
 
 ``cwnet_hidden_dim`` (``"auto"``), ``cwnet_layers`` (``3``), ``cwnet_activation`` (``"leaky_relu"``)
     Size and activation of the channel weight network.

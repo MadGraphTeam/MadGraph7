@@ -882,6 +882,12 @@ NamedVector<Value> Integrand::build_channel_part(
                     weights_before_cuts.push_back(discrete_result["det"]);
                 }
                 adaptive_probs.push_back(discrete_result["det"]);
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    // the flavour network sees the helicity
+                    flow_conditions.push_back(fb.one_hot(
+                        helicity, static_cast<me_int_t>(helicity_option_count())
+                    ));
+                }
             }
         },
         _discrete_helicity
@@ -2400,11 +2406,17 @@ NamedVector<Value> IntegrandProbability::build_function_impl(
                         discrete_condition.push_back(fb.cat(flow_conditions));
                     }
                 }
-                auto discrete_result = discrete_helicity.build_inverse(
-                    fb, {args.at(arg_index)}, discrete_condition
-                );
+                auto helicity = args.at(arg_index);
                 ++arg_index;
+                auto discrete_result =
+                    discrete_helicity.build_inverse(fb, {helicity}, discrete_condition);
                 probs.push_back(discrete_result["det"]);
+                if constexpr (std::is_same_v<TDiscrete, DiscreteFlow>) {
+                    flow_conditions.push_back(fb.one_hot(
+                        helicity,
+                        static_cast<me_int_t>(discrete_helicity.option_counts().at(0))
+                    ));
+                }
             }
         },
         _discrete_helicity

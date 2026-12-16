@@ -209,7 +209,11 @@ public:
      *                                          of each event, an index into the
      *                                          helicities of the matrix
      *                                          elements, which then need the
-     *                                          input `helicity_in`.
+     *                                          input `helicity_in`. A
+     *                                          @ref DiscreteFlow is conditioned
+     *                                          on the latent and the permutation,
+     *                                          and a network for the flavours also
+     *                                          on the helicity (one-hot).
      */
     Integrand(
         const PhaseSpaceMapping& mapping,

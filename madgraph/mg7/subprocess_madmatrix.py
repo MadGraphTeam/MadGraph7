@@ -1470,6 +1470,25 @@ class MadgraphSubprocess:
                 discrete_sym.initialize_globals(self.process.contexts[0], seed)
                 cond_dim += perm_count
 
+            discrete_helicity = channel.discrete_helicity
+            if discrete_helicity is not None:
+                helicity_count, = discrete_helicity.option_counts()
+                # the survey's probabilities stay as a fixed prior
+                discrete_helicity = ms.DiscreteFlow(
+                    option_counts=[helicity_count],
+                    prefix=f"{prefix}.discrete_flow_helicity",
+                    condition_dim=cond_dim,
+                    subnet_hidden_dim=self.madnis_settings["discrete_hidden_dim"],
+                    subnet_layers=madnis_args["discrete_layers"],
+                    subnet_activation=self.activation(madnis_args["discrete_activation"]),
+                    subnet_precision=self.nn_precision(),
+                    prior_name=discrete_helicity.prob_names()[0],
+                    prior_floor=madnis_args["helicity_prior_floor"],
+                    logit_bound=madnis_args["helicity_logit_bound"],
+                )
+                discrete_helicity.initialize_globals(self.process.contexts[0], seed)
+                cond_dim += helicity_count
+
             discrete_flavor = channel.discrete_flavor
             if (discrete_flavor is not None and madnis_args["flavor_levels"]
                     and not self.process.leptonic):
@@ -1506,8 +1525,7 @@ class MadgraphSubprocess:
                 adaptive_mapping = flow,
                 discrete_sym = discrete_sym,
                 discrete_flavor = discrete_flavor,
-                # keeps the probabilities of the survey
-                discrete_helicity = channel.discrete_helicity,
+                discrete_helicity = discrete_helicity,
                 channel_weight_indices = channel.channel_weight_indices,
                 name = channel.name,
                 active_flavors = channel.active_flavors,

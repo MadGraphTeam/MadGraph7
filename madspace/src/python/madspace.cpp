@@ -2221,7 +2221,10 @@ PYBIND11_MODULE(_madspace_py, m) {
                 std::size_t,
                 std::size_t,
                 MLP::Activation,
-                DataType>(),
+                DataType,
+                const std::string&,
+                double,
+                double>(),
             py::arg("option_counts"),
             py::arg("prefix") = "",
             py::arg("dims_with_prior") = std::vector<std::size_t>{},
@@ -2230,6 +2233,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("subnet_layers") = 3,
             py::arg("subnet_activation") = MLP::leaky_relu,
             py::arg("subnet_precision") = DataType::dt_float64,
+            py::arg("prior_name") = "",
+            py::arg("prior_floor") = 0.,
+            py::arg("logit_bound") = 0.,
             pydoc::doc("DiscreteFlow::DiscreteFlow")
         )
         .def(

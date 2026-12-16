@@ -344,3 +344,77 @@ def test_helicity_training_density(drop_cuts_and_rescale, tmp_path):
     if drop_cuts_and_rescale:
         density = density * count / len(weight)
     np.testing.assert_allclose(prob, density, rtol=1e-10)
+
+
+def test_helicity_flow_with_prior(tmp_path):
+    """The helicity network starts from its prior, never chooses a helicity
+    without one, and keeps the share of the floor."""
+    torch = pytest.importorskip("torch")
+    context, alphas_file = make_context(str(tmp_path), 1)
+    sampler = ms.DiscreteSampler([4], "helicity")
+    sampler.initialize_globals(context)
+    prior = np.array([0.2, 0.0, 0.5, 0.3])
+    name = sampler.prob_names()[0]
+    context.get_global(name).torch()[0] = torch.from_numpy(prior)
+    flow = ms.Flow(input_dim=5, condition_dim=0, prefix="flow")
+    flow.initialize_globals(context, 1)
+    cwnet = ms.ChannelWeightNetwork(channel_count=1, particle_count=5, prefix="cwnet")
+    cwnet.initialize_globals(context, 1)
+    helicity_flow = ms.DiscreteFlow(
+        [4], "helicity_flow", condition_dim=5, prior_name=name, prior_floor=0.1
+    )
+    helicity_flow.initialize_globals(context, 1)
+    integrand = helicity_integrand(
+        alphas_file,
+        context,
+        helicity_flow,
+        adaptive_map=flow,
+        chan_weight_net=cwnet,
+        madnis_training=True,
+        drop_cuts_and_rescale=False,
+    )
+    function = integrand.function()
+    prob_function = ms.IntegrandProbability(integrand).function()
+    count = 5000
+
+    def density(latent, index, helicity):
+        (result,) = ms.FunctionRuntime(prob_function, context).call(
+            [latent, index, helicity.astype(np.int32)]
+        )
+        return np.from_dlpack(result)
+
+    for trained in (False, True):
+        if trained:
+            rng = np.random.default_rng(3)
+            for parameter, _ in helicity_flow.forward_function().globals:
+                if parameter != name:
+                    values = context.get_global(parameter).torch()
+                    values += torch.from_numpy(0.3 * rng.normal(size=values.shape))
+        outputs = ms.FunctionRuntime(function, context).call(
+            [np.array([count], dtype=np.int64)]
+        )
+        outputs = [np.from_dlpack(output) for output in outputs]
+        latent, prob, index, helicity = (outputs[i] for i in (2, 3, 7, 8))
+        assert set(helicity) == {0, 2, 3}
+        np.testing.assert_allclose(prob, density(latent, index, helicity), rtol=1e-10)
+        shares = np.array(
+            [density(latent, index, np.full(count, hel)) for hel in range(4)]
+        )
+        shares /= shares.sum(axis=0)
+        if trained:
+            assert shares[0].std() > 0.01
+            assert (shares >= 0.1 * prior[:, None] * (1 - 1e-12)).all()
+        else:
+            np.testing.assert_allclose(shares, np.tile(prior, (count, 1)).T, atol=1e-12)
+
+
+def test_flow_prior_arguments():
+    for arguments in (
+        {"prior_floor": 0.1},
+        {"condition_dim": 2, "logit_bound": 1.0},
+        {"prior_name": "prior"},
+        {"prior_name": "prior", "condition_dim": 2, "dims_with_prior": [0]},
+        {"prior_name": "prior", "condition_dim": 2, "prior_floor": 1.0},
+    ):
+        with pytest.raises(ValueError, match="DiscreteFlow"):
+            ms.DiscreteFlow([4], "flow", **arguments)

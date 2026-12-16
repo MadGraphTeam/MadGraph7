@@ -8183,6 +8183,12 @@ class RunCardMG7(RunCard):
         self.add_toml_param('madnis', 'flavor_logit_bound', 2.5,
             comment="with flavor_levels, bound c of the learned logits, c tanh(x / c); "
                     "0: unbounded")
+        self.add_toml_param('madnis', 'helicity_prior_floor', 0.05,
+            comment="with helicity_mode sample, the fraction of the helicities drawn "
+                    "with the probabilities of the survey")
+        self.add_toml_param('madnis', 'helicity_logit_bound', 0.0,
+            comment="with helicity_mode sample, bound c of the learned logits, c tanh(x / c); "
+                    "0: unbounded")
         self.add_toml_param('madnis', 'cwnet_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the channel weight network")
         self.add_toml_param('madnis', 'cwnet_layers', 3,

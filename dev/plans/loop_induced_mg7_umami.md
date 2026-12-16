@@ -341,7 +341,22 @@ Added after M5: `phasespace.helicity_mode = "sample"`, default `"sum"`.
 
 Cross sections, distributions and helicities of sum and sample agree. For tree-level matrix elements of madmatrix sampling is slower, CPU time of the generation for 20000 events: p p > e+ e- j 2.0 s (sum) and 5.2 s, g g > t t~ g g 35 s and 48 s, leptonic W W Z 11 s and 21 s.
 
-With MadNIS the probabilities are those of the survey, not learned: p p > e+ e- j has an unweighting efficiency after cuts of 5% instead of 25%. Next step: a `DiscreteFlow` with the survey probabilities as prior. Open: other criteria than the mean, such as a high quantile of the weights, once the interplay with the MadNIS prior is clear.
+With MadNIS a `DiscreteFlow` learns p(h | latent, permutation) as a correction to the survey probabilities, which stay as a fixed prior, so that vanishing helicities stay at zero. A fraction `madnis.helicity_prior_floor` (5%) of the helicities is drawn from the prior alone against starvation, and `madnis.helicity_logit_bound` can bound the correction (off: it made no difference). The flavour network also gets the helicity (one-hot).
+
+pyAmpliCol, 10000 events, 1000 training batches, 4 threads, one seed, wall time of the training and CPU time of the generation:
+
+| Process | Helicities | Training | Generation | Unweighting efficiency after cuts |
+| --- | --- | --- | --- | --- |
+| g g > z z | sum | 379 s | 29 s | 67% |
+| g g > z z | sample | 96 s | 17 s | 29% |
+| four leptons | sum | 258 s | 47 s | 30% |
+| four leptons | sample | 99 s | 40 s | 12% |
+
+Tree level, unweighting efficiency after cuts with MadNIS: p p > e+ e- j 25% (sum), 5% (survey probabilities), 10-12% (learned); g g > t t~ g g 8% (sum), 0.7% (learned). The sum stays better there.
+
+Colour flows: with the sum the flow is drawn from the leading-colour weights summed over the helicities, with sampling from those of the sampled helicity. The two differ where |M_h|^2 is not proportional to its leading-colour weights. For g g > t t~ g g the flow fractions change by up to 6%, as evaluated directly with the matrix element; the difference seen between the event samples agrees with that. Processes with one flow are not affected.
+
+Open: other criteria than the mean, such as a high quantile of the weights, once the interplay with the MadNIS prior is clear.
 
 ## Risks
 
