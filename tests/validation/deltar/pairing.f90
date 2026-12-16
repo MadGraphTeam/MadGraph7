@@ -27,9 +27,12 @@ program test_deltar_pairing
   pt=0
   call redistribute(s,h,q,pt,1._dp,1._dp,0.5_dp,ceiling,overlap,moved)
   call check(ceiling==3.and.s==2.and.h(1)==-3)
-  ! A trial exactly at the bound is not above it.
+  ! A trial exactly at the bound is not above it. The ceiling alone
+  ! must preserve both weights and apply to the full unmarked share.
   pt=3
   call redistribute(s,h,q,pt,0._dp,1._dp,0.5_dp,ceiling,overlap,moved)
+  call check(moved==0.and.ceiling==3.and.s==2.and.h(1)==-3)
+  call redistribute(s,h,q,pt,0._dp,0._dp,0.5_dp,ceiling,overlap,moved)
   call check(moved==0.and.ceiling==0.and.s==2.and.h(1)==-3)
   call redistribute(s,h,q,pt,1._dp,0._dp,0.5_dp,ceiling,overlap,moved)
   call check(moved==0.and.ceiling==0.and.s==2.and.h(1)==-3)
@@ -49,6 +52,20 @@ program test_deltar_pairing
      if (ceiling==5) count2=count2+1
   end do
   call check(count1==20.and.count2==40)
+
+  ! For the same allocation the unmarked pieces stay 1 and 2 when
+  ! the transfer is off. Their conditional denominator is now 8.
+  count1=0
+  count2=0
+  do i=1,80
+     h=[-3,-3,2,4]
+     s=8
+     call redistribute(s,h,q,pt,0._dp,1._dp,(i-0.5_dp)/80,ceiling,overlap,moved)
+     call check(moved==0.and.s==8.and.all(h==[-3,-3,2,4]))
+     if (ceiling==3) count1=count1+1
+     if (ceiling==5) count2=count2+1
+  end do
+  call check(count1==10.and.count2==20)
 
   ! Check signed and absolute sums for either sign of S, multiple
   ! flavours of H and stochastic trials. No owner may change sign.

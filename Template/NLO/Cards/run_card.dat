@@ -112,10 +112,10 @@ $ion_pdf
                     ! 2 controlled H/S transfer. Needs Pythia8, no merging,
                     ! two protons, pure [QCD], nominal weight only (no
                     ! scale/PDF reweighting, systematics or bias)
- %(deltar_strength)s = deltar_strength ! fraction in [0,1] of the opposite-sign
-                    ! H/S overlap moved between the paired H and S
- %(deltar_cap)s = deltar_cap ! fraction in [0,1] of the surviving S partner
-                    ! whose shower starting scales are capped (0: none)
+ %(deltar_strength)s = deltar_strength ! fraction in [0,1] of the marked H/S
+                    ! overlap cancelled before unweighting (0 disables)
+ %(deltar_cap)s = deltar_cap ! independent fraction in [0,1] of the unmarked
+                    ! S share with capped shower starting scales (0 disables)
  %(deltar_qfactor)s = deltar_qfactor ! resolution multiplier before the
                     ! lower cut (default 1, vary by a factor of two)
  %(deltar_trials)s = deltar_trials ! live Pythia8 trials per paired S row (>0)

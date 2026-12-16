@@ -6448,11 +6448,11 @@ class RunCardNLO(RunCard):
                                '2 controlled H/S transfer')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
-                               'opposite-sign H/S overlap transferred')
+                               'marked opposite-sign H/S overlap transferred')
         self.add_param('deltar_cap', 0.0,
-                       comment='MC@NLO-Delta-r: fraction in [0,1] of the '
-                               'surviving no-emission partner whose S starting '
-                               'scales are capped (0: no cap)')
+                       comment='MC@NLO-Delta-r: independent fraction in [0,1] '
+                               'of the unmarked S share with capped shower '
+                               'starting scales (0: no cap)')
         self.add_param('deltar_qfactor', 1.0,
                        comment='Positive multiplier of the real-emission '
                                'resolution before applying the shower cut')

@@ -49,15 +49,18 @@ contains
     sgn = sign(1._dp,s)
     total = sum(abs(h), mask=sgn*h<0)
     overlap = min(total,abs(s))
-    if (overlap==0 .or. strength==0) return
+    if (overlap==0 .or. (strength==0 .and. cap==0)) return
     capped = 0
     do i=1,size(h)
        if (sgn*h(i)>=0) cycle
-       allocated_h = abs(h(i))*(overlap/total)*strength
+       allocated_h = abs(h(i))*(overlap/total)
        p = real(count(pt>q(i)),dp)/size(pt)
-       amount = allocated_h*p
+       amount = allocated_h*strength*p
        h(i) = h(i)+sgn*amount
        moved = moved+amount
+       ! The two controls act on complementary subsets. For arbitrary
+       ! strengths, strength*p + cap*(1-p) <= 1, so the capped weight
+       ! always fits inside the residual even with the transfer off.
        capped(i) = cap*allocated_h*(1-p)
     end do
     ! The capped and ordinary pieces always have the same sign. Drawing

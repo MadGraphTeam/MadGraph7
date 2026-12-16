@@ -138,7 +138,7 @@ def process(work, proc, bins, counts, checks):
     else:
         tags = ['reference', 'full', 'ceiling', 'closure', 'replay']
         if proc == 'dy':
-            tags.extend(('half', 'softer', 'hard'))
+            tags.extend(('half', 'softer', 'hard', 'caponly'))
     samples, uncertainties = {}, {}
     for tag in tags:
         data, row = sample(work, proc, tag, list(observables))
@@ -169,12 +169,16 @@ def process(work, proc, bins, counts, checks):
         if 'closure' in samples:
             rel = uncertainties['closure']
             base, alt = vectors['closure'], vectors['replay']
+            # The diagnostic cap was drawn conditionally on the surviving
+            # weight at r=1. Replaying it with k on the *difference* gives
+            # the same absolute capped contribution at any r, including 0.
             terms = {'pred_full': k*base, 'pred_half': (.5+.5*k)*base,
+                     'pred_caponly': base + k*(alt-base),
                      'pred_ceiling': k*alt, 'delta_transfer': (k-1)*base,
                      'delta_ceiling': k*(alt-base), 'delta_both': k*alt-base}
             for tag, values in terms.items():
                 result[tag] = moments(values, rel)
-            for label in ('full', 'half', 'ceiling', 'reference'):
+            for label in ('full', 'half', 'ceiling', 'caponly', 'reference'):
                 if label not in vectors:
                     continue
                 pred = 'closure' if label == 'reference' else 'pred_' + label

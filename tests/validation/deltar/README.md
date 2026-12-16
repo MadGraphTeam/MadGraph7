@@ -39,10 +39,15 @@ KL sum and nominal weights. Rerun the integration when changing a setting.
 | Run-card key | Default | Effect |
 |---|---:|---|
 | `deltar_mode` | 0 | 0 leaves stock matching untouched. 1 samples Δ and writes diagnostic coefficients. 2 changes the unweighting measure. |
-| `deltar_strength` | 1 | Fraction r in [0,1]. Zero disables both changes. |
+| `deltar_strength` | 1 | Fraction r in [0,1] of the marked overlap to cancel. Zero disables the transfer alone. |
 | `deltar_cap` | 0 | Fraction η in [0,1] of the unmarked allocation to shower at the lower start. Zero disables this change alone. |
 | `deltar_qfactor` | 1 | Positive multiplier ρ of the resolution before applying the 3 GeV floor. Affects both terms. |
 | `deltar_trials` | 1 | Number of independent marks averaged **after** allocating the overlap, shared among all hard partners of a row. |
+
+Both controls can be varied independently. The transfer uses r times the
+marked share, the ceiling uses η times the complementary share. Their sum
+cannot exceed the original allocation. Set both to zero to recover Δ, or
+set `deltar_mode = 0` to bypass the interface entirely.
 
 The auxiliary forward trial has its own fixed, documented settings. It
 uses the sampled Born, colour flow and scalar S start before LHE mass
@@ -87,7 +92,8 @@ mode 0. The nominal runs predate the addition of the explicit multiplier
 hashes depend on installation paths, card provenance and versions.
 
 Modes in the CSV files are `reference` (Δ), `full` (r=1, η=0),
-`ceiling` (r=η=1), `half` (r=0.5), `softer` (ρ=0.5) and `hard` (ρ=2).
+`ceiling` (r=η=1), `caponly` (r=0, η=1), `half` (r=0.5), `softer` (ρ=0.5)
+and `hard` (ρ=2).
 The folded runs are `foldref` and `foldnew`. The run `inspect` produces
 `closure` and `replay` with common event seeds. Mode 1 appends
 `DR1 keep cap` to the event comment. Missing tags mean (1,0), including
@@ -95,8 +101,12 @@ the separate virtual stream. The actual weights and scales are unchanged.
 `replay.py` lowers only positive SCALUP and directed dipole bounds above
 a sampled positive cap. `analyse.py` verifies all unchanged measurements
 and multiplies the original weight by `keep` during analysis. This includes
-histories whose controlled weight is exactly zero. A half-strength
-prediction is obtained by replacing `keep` by `(1+keep)/2`.
+histories whose controlled weight is exactly zero. With the diagnostic
+sample generated at r=η=1, the prediction for any (r, η) and fixed trial
+settings is `A + r*(keep-1)*A + η*keep*(A_cap-A)`, multiplied by the
+original signed weight. Here A and A_cap are measurements on the original
+and replayed showers. The ceiling term retains its factor of `keep` even
+at r=0 because the diagnostic draw used the residual S weight at r=1.
 
 - `samples.csv` contains counts before any shower rejection, MINT signed
   and absolute estimates I and J, overshoots, live trial counts, hashes

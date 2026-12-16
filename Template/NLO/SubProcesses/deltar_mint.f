@@ -85,7 +85,8 @@
       if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
       if (allocated(deltar_keep)) deallocate(deltar_keep)
       if (deltar_mode.eq.1.and.imode.ne.2) return
-      if (deltar_mode.eq.2.and.deltar_strength.eq.0d0) return
+      if (deltar_mode.eq.2.and.deltar_strength.eq.0d0.and.
+     $    deltar_cap.eq.0d0) return
       if (icontr.eq.0.or.born_flow_picked.le.0.or..not.valid) return
       if (any(xbjrk.le.0d0).or.any(xbjrk.ge.1d0)) return
       is=0
@@ -98,6 +99,13 @@
 ! Move the usual conditional fold/sector draw ahead of unweighting.
 ! Store its owner with the sampled point, including its dipole limits.
       if (.not.any(itype(:icontr).eq.2)) return
+! Keep explicit identity coefficients in a zero-strength diagnostic
+! file without consuming any random draws for scales or trials.
+      if (deltar_mode.eq.1) then
+         allocate(deltar_keep(maxval(niproc(:icontr)),icontr))
+         deltar_keep=1d0
+         if (deltar_strength.eq.0d0.and.deltar_cap.eq.0d0) return
+      endif
       call pick_S_scale_owner(product(ifold(:ndim)),src,fold,.true.)
       if (src.eq.0) return
       deltar_scale_owner=[src,fold]
@@ -118,13 +126,9 @@
       p(3,1:2)=p(0,1:2)*[1d0,-1d0]
       r=deltar_strength
       cap=deltar_cap
-      if (cap.gt.0d0.and.r.gt.0d0) then
+      if (cap.gt.0d0) then
          allocate(deltar_ceiling(niproc(is)))
          deltar_ceiling=0d0
-      endif
-      if (deltar_mode.eq.1.and.imode.eq.2) then
-         allocate(deltar_keep(maxval(niproc(:icontr)),icontr))
-         deltar_keep=1d0
       endif
       if (memory_enabled) call budget_weight_lines(nexternal,max_contr,
      $     max_wgt,max_iproc,born_spread_fold_capacity,.false.)

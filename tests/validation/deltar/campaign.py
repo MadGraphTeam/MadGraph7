@@ -36,7 +36,8 @@ def settings(proc):
     if proc == 'dy':
         cases += [('half', 2204, 2, 0.5, 0, 13554),
                   ('softer', 2205, 2, 1, 0, 13555),
-                  ('hard', 2206, 2, 1, 0, 13556)]
+                  ('hard', 2206, 2, 1, 0, 13556),
+                  ('caponly', 2207, 2, 0, 1, 13557)]
     return cases
 
 
