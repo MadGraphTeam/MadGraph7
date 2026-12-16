@@ -1,0 +1,184 @@
+# Shower continuation of deltar_mode 3 LHE files
+
+Validation only. These scripts shower a standard, unmodified MG7 `events.lhe.gz`
+at parton level with the locked MG7 Pythia 8.318 configuration of
+`tests/validation/deltar/shower.cc`. They audit the continuation
+contract of every event and write signed per-class accounting for absolute
+comparisons with a reference (`deltar_mode 0`) run showered the same way.
+
+| file | role |
+|---|---|
+| `run.py` | one file: LHE audit, shower, per-class report (`.report.md`/`.json`) |
+| `run_all.sh` | many runs: `WORK/runs/TAG/Events/*/events.lhe.gz` to `WORK/observables/TAG.*` (layout of `../spectra.py`) |
+| `lhe_audit.py` | read-only audit of an LHE file by event class |
+| `compare.py` | quick signed binned comparison of `run.py` outputs (binning of `analyse_sources.observables`) |
+| `collect.py` | one markdown table of many `run.py` reports, by run and class |
+| `rescale_q0.py` | test aid: copy of a mode 3 file with a larger technical scale q0 |
+| `test_continuation.py` | tests (pure Python, plus driver tests when `$PYTHIA8` and an input exist) |
+
+## Commands
+
+From the workspace root (inputs are only read; outputs go under `--out`/`-o`):
+
+```sh
+source env.sh
+C=MadGraph7/tests/validation/deltar/local_emission/continuation
+# one file (mode 3 or the mode 0 reference: the configuration is chosen per file)
+nice -n 18 python3 -I $C/run.py local_radiation/runs/dy/Events/first/events.lhe.gz \
+    --out OUT/dy_mode3 --build-dir OUT/build
+# complete runs, 2 jobs, into WORK/observables/TAG.* for spectra.py
+$C/run_all.sh local_radiation dy_ref dy_local higgs_ref higgs_first top_ref top_first
+# one table of all runs
+python3 -I $C/collect.py local_radiation/observables
+# quick binned comparison, reference first (--paired for two showers of one file)
+python3 -I $C/compare.py dy OUT/cmp OUT/dy_ref OUT/dy_local
+# tests
+python3 -m pytest -q $C
+```
+
+`run.py` exits 0 when every check passes and 4 otherwise. The seed defaults
+to a value derived from the input's sha256, so runs on different files are
+independent and a rerun reproduces itself. `--event-seeds` gives per-event
+seeds for paired replays of the same file.
+
+## Driver options (shower.cc, all opt-in)
+
+With none of these options, `shower.cc` runs its original loop, and its
+output is byte-identical to the driver before these additions (tested).
+
+- `--ceiling audit` installs a non-vetoing `UserHooks` that records the start
+  scales and every ISR and FSR emission of the hard system against the event
+  ceiling q. q is the `DR3` value, else SCALUP > 0, else Pythia's process
+  scale. It writes `<out>.ceiling.csv` (one row per event) and
+  `optin_class`/`optin_message` lines in the summary. The shower is unchanged
+  (byte-identical rows, tested).
+- `--ceiling clamp` also lowers, before the shower, every start scale above
+  q·(1+1e-7): the process scale, the scales of the coloured hard partons and
+  the `scalup_i_j` attributes. On MG7 files this changes nothing, because they
+  are consistent to their 8 stored digits. It guards against inconsistent
+  inputs.
+- `--h-global-recoil off` showers H-tagged events (W and F in mode 3) in a
+  second Pythia instance. It has identical settings except
+  `TimeShower:globalRecoil = off`, and its seed is offset by 450000000.
+  S-tagged events (S0, S) keep the production instance and its stream.
+  Rows stay in file order. `globalRecoil` is read only at initialisation,
+  so no hook could switch it per event.
+- `--ceiling veto` (systematic study, not the production shower) is clamp
+  plus a veto of every FSR emission of the hard system whose MG7-like
+  resolution exceeds q. The evolution continues below a vetoed emission
+  (veto algorithm), so the continuation is ordered in MG7's variable as
+  well. Near the collinear limit of the emitting dipole (massless),
+  resolution/pT_evol ≈ 1/max(z, 1-z), between 1 and 2. So the start at q
+  misses essentially nothing resolved below q, and the veto removes what is
+  resolved above it (1-2% of W events on the test samples).
+- `--ceiling-factor F` multiplies q by F. Tests only: F = 0.5 is the negative
+  control (audit reports violations, clamp removes them).
+
+`run.py` uses `clamp` and `--h-global-recoil off` for files with a `DR3`
+field (mode 3). Otherwise it uses `audit` with the production recoil.
+
+Do not combine these options with a driver patched by
+`soft_response/veto/build_veto.py`: that hook and its per-event reset live in
+the default loop. The alpha_s patches of `joint_scan/generate.py` do carry
+over to the second instance.
+
+## Event classes and ceilings
+
+`DR3 kind q` at the end of the `#aMCatNLO` line:
+
+- **S0** (kind 0, S tag): q = q0 = `deltar_qcut`. With incoming c/b, current
+  MG7 uses `max(q0, sqrt(2) m_Q)`, the Pythia forced-branch threshold
+  (`shower_floor` in `deltar_local.f`).
+- **W** (kind 1, H tag): H plus the first S emission, q = `max(q0, MG7 resolution)`.
+- **F** (kind 2, H tag): hard complement, q as for W.
+
+Mode 0 files have S and H; the audit uses SCALUP or the directed scales.
+Nothing depends on the value of q0: it is read from the header, and every
+check is relative to each event's own q.
+
+## Checks
+
+`lhe_audit.py` flags these per event:
+
+- `tag`: the DR3 kind is inconsistent with the S/H tag.
+- `mult`: the coloured multiplicity is wrong.
+- `scalup`: SCALUP differs from the DR3 value.
+- `q0`: a ceiling is below q0, or a light S0 ceiling differs from q0.
+- `scales`: a `scalup_i_j` is above q.
+- `proc_scale`: Pythia's process scale is above q.
+- `scales_nonpositive`, `noscales`.
+- `colour`: tag pairing, octets and triplets.
+- `momentum`: momentum is not conserved.
+- `beam`: incoming partons other than g/u/d/s/c/b, or x > 1, including after
+  Pythia's in/out matching.
+- `resol`: the W/F ceiling is not `max(q0, q)` for any MG7 resolution
+  candidate. ISR: kT of a final parton. FSR: `min(Ei,Ej) sqrt(2(1-cos))` in
+  the partonic rest frame. c and b count as light, as in MG7.
+
+The audit also records:
+
+- **Incoming c/b leg regime** at Pythia's start scale t, with
+  m = max(1.2 | 4.0, MC mass):
+  - frozen: t^2 < 1.1 m^2, no ISR on that leg;
+  - floor: t = sqrt(2) m;
+  - compressed: t^2 < 2 m^2, forced g→QQbar;
+  - regular.
+- **S0 ceiling rule**: `q0`, `floor` or `other`.
+- **Tighter directed scales**.
+- **Pythia ISR evolution pT of the LHE emission over q**.
+
+`run.py` adds these PASS/FAIL checks per class:
+
+- no emission above q (the first and every later one, ISR and FSR;
+  tolerance 1e-7);
+- no start scale above q (mode 3);
+- failed+lost ≤ `--max-fail-fraction`;
+- frozen legs never radiate;
+- the c/b leg regimes agree between the LHE audit and the shower;
+- for legs at or below sqrt(2) m, the first ISR on the leg is the forced
+  g→QQbar;
+- no global-recoil FSR for W/F/H with `--h-global-recoil off`.
+
+It also checks globally:
+
+- the input is unchanged and the driver exited 0;
+- the LHE audit is clean and q0 is known;
+- there is one row per event;
+- the per-class sums reproduce σ;
+- there are no sign mismatches and no bad observables.
+
+The report tables give, per class:
+
+- signed accounting: σ, σ_abs and negative fractions;
+- emissions, empty showers, first FSR with global recoil, forced c/b, retries
+  and Pythia messages;
+- quantiles of t_max/q, ISR kinematic pT/q and the MG7-like resolution of
+  each FSR emission over q.
+
+## Outputs
+
+- `<out>.csv`: shower.cc rows, unchanged format.
+- `<out>.ceiling.csv`, with columns:
+  - `ievt,status,cls,inst`;
+  - `q,q_src,scalup,scale_in,scale_out,n_clamp,excess,n_nonpos`;
+  - `heavy1,heavy2` (10|id| + 1 regular, 2 compressed, 3 frozen; beam sides
+    +z, −z);
+  - `tries,n_msg,n_isr,n_fsr,n_other`;
+  - `t1,kind1,global1,tmax,tmax_over_q,n_viol`;
+  - `n_forced,n_global,n_conv`;
+  - `isr_ptkin_over_q,isr_a,isr_b,forced1_a,forced1_b,fsr_kt_over_q`.
+- `status`: 0 showered, 1 failed, 2 consumed by Pythia without a shower
+  (process-level skip). Messages of one `next()` call are attributed to the
+  event showered in it.
+- `<out>.summary.txt`: the driver summary plus `optin_*` lines.
+- `<out>.lhe_audit.csv/.json`, `<out>.report.md/.json`, `<out>.log`.
+
+## Known limitations
+
+- The FSR resolution diagnostic recomputes an MG7-like resolution after
+  each emission (minimum over beam kT and Durham distances to the final
+  coloured partons). It is not Pythia's evolution variable. Values above 1
+  measure the ordering-variable mismatch; they are not ceiling violations.
+- `--h-global-recoil off` uses a second random stream for H events. Paired
+  comparisons of H events between the on and off settings need
+  `--event-seeds`.

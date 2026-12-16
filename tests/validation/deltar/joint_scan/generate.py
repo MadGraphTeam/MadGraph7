@@ -88,6 +88,11 @@ def build(work):
     src = change(src, 'pythia.readString(s.key + " = " + s.value)',
                  '''pythia.readString(s.key +
         (s.key.find(":alphaSvalue") != std::string::npos ? " force = " : " = ") + s.value)''')
+    # Local first-emission tests use a second, post-branching instance.
+    # PYTHIA's usual lower limit on alphaSvalue applies there as well.
+    src = change(src, 'pythiaH->readString(s.key + " = " + s.value)',
+                 '''pythiaH->readString(s.key +
+        (s.key.find(":alphaSvalue") != std::string::npos ? " force = " : " = ") + s.value)''')
     (work/'fixed.cc').write_text(src)
     subprocess.run(['g++', '-std=c++17', '-O2', '-Wall', '-I'+str(fj), '-I'+str(py/'include'),
                     work/'fixed.cc', fj/'fjcore.cc', '-L'+str(py/'lib'),

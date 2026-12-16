@@ -86,6 +86,8 @@ struct LheEvent {
   int nColProd = 0;       // coloured production-level final-state partons
   int npnlo = -1;         // npNLO attribute, -1 if absent
   bool hasScales = false; // <scales ...> present
+  int dr3 = -1;           // deltar_mode 3 class: 0 S0, 1 W, 2 F (-1 absent)
+  double dr3Scale = NaN;  // deltar_mode 3 continuation ceiling ("DR3 k q")
 };
 
 struct LheFile {
@@ -253,6 +255,13 @@ static bool scanLhe(const std::string& path, LheFile& f) {
         if (t.compare(0, 9, "#aMCatNLO") == 0) {
           std::istringstream ts(t.substr(9));
           ts >> ev.isorh;
+          size_t d3 = t.find(" DR3 ");
+          if (d3 != std::string::npos) {
+            std::istringstream ds(t.substr(d3 + 5));
+            std::string q3;
+            if (ds >> ev.dr3 >> q3) ev.dr3Scale = fortranDouble(q3);
+            else { ev.dr3 = -1; ev.dr3Scale = NaN; }
+          }
         } else if (t.compare(0, 7, "<scales") == 0) {
           ev.hasScales = true;
         }
@@ -274,14 +283,233 @@ public:
   CountingLHEF(Info* info, const char* file, bool setScales, long limit)
     : LHAupLHEF(info, file, nullptr, true, setScales), limit_(limit) {}
   bool setEvent(int process = 0) override {
-    if (nRead_ >= limit_) return false;
-    if (!LHAupLHEF::setEvent(process)) return false;
-    ++nRead_;
-    return true;
+    for (;;) {
+      if (nRead_ >= limit_) return false;
+      if (!LHAupLHEF::setEvent(process)) return false;
+      ++nRead_;
+      // Opt-in (--h-global-recoil off): pass only the selected file
+      // indices to this Pythia instance; the others are skipped.
+      if (!keep_ || (*keep_)[nRead_ - 1]) return true;
+    }
   }
   long nRead() const { return nRead_; }
+  void keepOnly(const std::vector<char>* keep) { keep_ = keep; }
 private:
   long limit_, nRead_ = 0;
+  const std::vector<char>* keep_ = nullptr;
+};
+
+//==========================================================================
+// Opt-in continuation ceiling (--ceiling audit|clamp). The ceiling q of an
+// event is the deltar_mode 3 value "DR3 <class> <q>" of the #aMCatNLO line,
+// else SCALUP > 0, else the process scale Pythia derived from the event.
+// clamp lowers, before showering, every start scale above q: the process
+// scale, the scales of the coloured hard-system partons and the scalup_*
+// dipole scales that the FSR reads again at prepare(). With the locked
+// pTmaxMatch = 1, pTmaxFudge = 1 and limitPTmaxGlobal = on every ISR and FSR
+// evolution of the hard system then starts at or below q. Nothing is
+// vetoed, except with veto (--ceiling veto, implies clamp): an FSR emission
+// of the hard system whose MG7-like resolution (fsrKtMax below) exceeds q is
+// vetoed and the evolution continues, so the continuation is also ordered
+// in MG7's variable. Every accepted ISR/FSR emission of the hard system is recorded
+// (evolution pT from Info::pTnow) for the last parton-level try and
+// compared with q. Non-positive scales are left alone (they switch a
+// radiator off in Pythia). The LHE stores scales with 8 significant digits:
+// excesses up to CEIL_TOL are rounding, kept as they are and tolerated.
+
+static const double CEIL_TOL = 1e-7;
+
+struct CeilingEvent {
+  long index = -1;
+  double q = NaN, scaleIn = NaN, scaleOut = NaN, excess = 0.;
+  int src = 0, nClamp = 0, nNonPositive = 0;
+  int heavy[2] = {0, 0};  // 10*|id| + 1 regular, 2 compressed, 3 frozen
+  int nIsr = 0, nFsr = 0, nOther = 0, nViol = 0, nForced = 0, nGlobal = 0;
+  int nConv = 0, kind1 = 0, global1 = -1;
+  int nIsrSide[2] = {0, 0}, forced1Side[2] = {-1, -1};
+  double t1 = NaN, tmax = 0., isrKinMax = 0.;
+  // Diagnostic: MG7's resolution of each FSR-emitted parton, the minimum
+  // over its sectors of the beam kT and min(Ei,Ej) sqrt(2(1-cos)) to every
+  // other final coloured parton, in the rest frame of the current incoming
+  // partons (deltar_first.f90). Maximum over the FSR emissions.
+  double fsrKtMax = 0.;
+  int nVeto = 0;   // FSR emissions vetoed (--ceiling veto)
+};
+
+class CeilingHooks : public UserHooks {
+public:
+  CeilingHooks(bool clamp, bool veto, double factor,
+    const std::vector<LheEvent>& ev, const CountingLHEF* reader)
+    : clamp_(clamp), veto_(veto), factor_(factor), ev_(ev), reader_(reader) {}
+  const CeilingEvent& record() const { return rec_; }
+
+  bool canVetoProcessLevel() override { return true; }
+  bool doVetoProcessLevel(Event& process) override {
+    rec_ = CeilingEvent();
+    lastTry_ = -1;
+    long k = reader_->nRead() - 1;
+    rec_.index = k;
+    const LheEvent* e = (k >= 0 && k < long(ev_.size())) ? &ev_[k] : nullptr;
+    double q = process.scale();
+    rec_.src = 3;
+    if (e && e->dr3 >= 0 && e->dr3Scale > 0.) { q = e->dr3Scale; rec_.src = 1; }
+    else if (e && e->scalup > 0.) { q = e->scalup; rec_.src = 2; }
+    q *= factor_;
+    rec_.q = q;
+    rec_.scaleIn = process.scale();
+    auto lower = [&](double s) -> bool {
+      if (s <= 0.) { ++rec_.nNonPositive; return false; }
+      if (!(s > q)) return false;
+      rec_.excess = std::max(rec_.excess, s / q - 1.);
+      if (s <= q * (1. + CEIL_TOL)) return false;
+      if (clamp_) ++rec_.nClamp;
+      return clamp_;
+    };
+    if (lower(process.scale())) process.scale(q);
+    for (int i = 1; i < process.size(); ++i) {
+      int m1 = process[i].mother1();
+      bool in = (m1 == 1 || m1 == 2) && process[i].status() < 0;
+      bool out = (m1 == 3 || m1 == 4) && i > 4;
+      if ((in || out) && process[i].colType() != 0
+          && lower(process[i].scale())) process[i].scale(q);
+    }
+    if (infoPtr->scales)
+      for (auto& kv : infoPtr->scales->attributes)
+        if (kv.first.compare(0, 7, "scalup_") == 0 && lower(kv.second))
+          kv.second = q;
+    rec_.scaleOut = process.scale();
+    // Incoming c/b legs: start scale against Pythia's thresholds
+    // (SimpleSpaceShower: no evolution below 1.1 m^2, forced g -> QQbar
+    // below 2 m^2, m = max(1.2, m_c), max(4.0, m_b)).
+    for (int side = 0; side < 2 && 3 + side < process.size(); ++side) {
+      int ida = process[3 + side].idAbs();
+      if (ida != 4 && ida != 5) continue;
+      double m = (ida == 4) ? std::max(1.2, particleDataPtr->m0(4))
+                            : std::max(4.0, particleDataPtr->m0(5));
+      double t = std::min(process.scale(), process[3 + side].scale());
+      rec_.heavy[side] = 10 * ida + ((t * t < 1.1 * m * m) ? 3
+        : (t * t < 2. * m * m) ? 2 : 1);
+    }
+    return false;
+  }
+
+  bool canVetoISREmission() override { return true; }
+  bool doVetoISREmission(int sizeOld, const Event& event, int iSys) override {
+    sync();
+    if (iSys != 0) { ++rec_.nOther; return false; }
+    double t = infoPtr->pTnow();
+    int iMot = 0, iSis = 0;
+    for (int i = sizeOld; i < event.size(); ++i) {
+      if (event[i].status() == -41) iMot = i;
+      else if (event[i].status() == 43) iSis = i;
+    }
+    if (iSis > 0) rec_.isrKinMax = std::max(rec_.isrKinMax, event[iSis].pT());
+    int side = (iMot > 0 && event[iMot].pz() < 0.) ? 1 : 0;
+    bool forced = false;
+    if (iMot > 0 && event[iMot].id() == 21) {
+      int iDau = event[iMot].daughter2();
+      int idD = (iDau > 0) ? event[iDau].idAbs() : 0;
+      if (idD >= 1 && idD <= 5) ++rec_.nConv;
+      if (idD == 4 || idD == 5) {
+        double m = (idD == 4) ? std::max(1.2, particleDataPtr->m0(4))
+                              : std::max(4.0, particleDataPtr->m0(5));
+        if (t * t <= 2. * m * m * (1. + 1e-9)) { ++rec_.nForced; forced = true; }
+      }
+    }
+    if (rec_.nIsrSide[side]++ == 0) rec_.forced1Side[side] = forced ? 1 : 0;
+    accept(1, t, -1);
+    return false;
+  }
+
+  bool canVetoFSREmission() override { return true; }
+  bool doVetoFSREmission(int sizeOld, const Event& event, int iSys,
+    bool inResonance) override {
+    sync();
+    if (inResonance || iSys != 0) { ++rec_.nOther; return false; }
+    int iRad = 0, iEmt = 0, i52 = 0, n52 = 0;
+    for (int i = sizeOld; i < event.size(); ++i) {
+      if (event[i].status() == 51) { if (iRad == 0) iRad = i; else iEmt = i; }
+      if (event[i].status() == 52) { ++n52; i52 = i; }
+    }
+    int inA = partonSystemsPtr->getInA(0), inB = partonSystemsPtr->getInB(0);
+    double res = -1.;
+    if (iEmt > 0 && inA > 0 && inB > 0) {
+      Vec4 frame = event[inA].p() + event[inB].p();
+      Vec4 pk = event[iEmt].p();
+      pk.bstback(frame);
+      res = pk.pT();
+      for (int j = 1; j < event.size(); ++j) {
+        if (j == iEmt || !event[j].isFinal() || event[j].colType() == 0)
+          continue;
+        Vec4 pj = event[j].p();
+        pj.bstback(frame);
+        double ang = 1. - (pk.px() * pj.px() + pk.py() * pj.py()
+          + pk.pz() * pj.pz()) / (pk.e() * pj.e());
+        res = std::min(res, std::min(pk.e(), pj.e())
+          * std::sqrt(std::max(0., 2. * ang)));
+      }
+    }
+    if (veto_ && res > rec_.q * (1. + CEIL_TOL)) { ++rec_.nVeto; return true; }
+    if (res >= 0.) rec_.fsrKtMax = std::max(rec_.fsrKtMax, res);
+    // Local recoil copies one colour partner; global recoil copies all
+    // other hard final-state particles.
+    bool global = n52 >= 2;
+    if (n52 == 1 && iRad > 0) {
+      const Particle& a = event[event[iRad].mother1()];
+      const Particle& b = event[event[i52].mother1()];
+      global = !((a.col() > 0 && a.col() == b.acol())
+                 || (a.acol() > 0 && a.acol() == b.col()));
+    }
+    if (global) ++rec_.nGlobal;
+    accept(2, infoPtr->pTnow(), global ? 1 : 0);
+    return false;
+  }
+
+private:
+  // A new parton-level try (Info counter 14) restarts the emission record.
+  void sync() {
+    long now = infoPtr->getCounter(14);
+    if (now == lastTry_) return;
+    lastTry_ = now;
+    rec_.nIsr = rec_.nFsr = rec_.nOther = rec_.nViol = rec_.nForced = 0;
+    rec_.nGlobal = rec_.nConv = rec_.kind1 = rec_.nVeto = 0;
+    rec_.global1 = -1;
+    rec_.nIsrSide[0] = rec_.nIsrSide[1] = 0;
+    rec_.forced1Side[0] = rec_.forced1Side[1] = -1;
+    rec_.t1 = NaN;
+    rec_.tmax = rec_.isrKinMax = rec_.fsrKtMax = 0.;
+  }
+  void accept(int kind, double t, int global) {
+    if (kind == 1) ++rec_.nIsr; else ++rec_.nFsr;
+    if (rec_.kind1 == 0) { rec_.kind1 = kind; rec_.t1 = t; }
+    if (kind == 2 && rec_.global1 < 0) rec_.global1 = global;
+    rec_.tmax = std::max(rec_.tmax, t);
+    if (t > rec_.q * (1. + CEIL_TOL)) ++rec_.nViol;
+  }
+  bool clamp_, veto_;
+  double factor_;
+  const std::vector<LheEvent>& ev_;
+  const CountingLHEF* reader_;
+  CeilingEvent rec_;
+  long lastTry_ = -1;
+};
+
+static std::string eventClass(const LheEvent& e) {
+  if (e.dr3 == 0) return "S0";
+  if (e.dr3 == 1) return "W";
+  if (e.dr3 == 2) return "F";
+  return e.isorh == 1 ? "S" : e.isorh == 2 ? "H" : "?";
+}
+
+// Per-class counters of the opt-in loop.
+struct ClassCount {
+  long n = 0, ok = 0, failed = 0, lost = 0, retried = 0, tries = 0;
+  long empty = 0, viol = 0, violEmissions = 0, clamped = 0, rounding = 0;
+  long nIsr = 0, nFsr = 0, forced = 0, global = 0, firstFsr = 0;
+  long globalFirst = 0, conv = 0, frozen = 0, compressed = 0, nonPositive = 0;
+  long frozenIsr = 0, compressedIsr = 0, compressedForced1 = 0, vetoed = 0;
+  double sumW = 0., tmaxRatio = 0., excess = 0., isrKt = 0., fsrKt = 0.;
+  std::map<std::string, long> messages;
 };
 
 //==========================================================================
@@ -469,7 +697,18 @@ static void usage(const char* exe) {
   "                     locked setting needs --allow-unsafe\n"
   "  --allow-unsafe     allow --set to override locked settings\n"
   "  --allow-shower-mismatch  run on events generated for another shower\n"
-  "  --print N          list the first N showered events (default 0)\n";
+  "  --print N          list the first N showered events (default 0)\n"
+  "Opt-in continuation options (default off; see local_emission/continuation):\n"
+  "  --ceiling M        off|audit|clamp|veto. audit records every ISR/FSR\n"
+  "                     emission of the hard system against the event ceiling\n"
+  "                     (DR3 value, else SCALUP, else the process scale);\n"
+  "                     clamp also lowers all start scales above it; veto\n"
+  "                     also vetoes FSR emissions whose MG7-like resolution\n"
+  "                     exceeds it. Writes <out>.ceiling.csv and per-class\n"
+  "                     summary lines\n"
+  "  --ceiling-factor F multiply each ceiling by F (tests only, default 1)\n"
+  "  --h-global-recoil on|off  off showers H-tagged events (W, F) in a second\n"
+  "                     instance with TimeShower:globalRecoil = off\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -480,6 +719,9 @@ int main(int argc, char* argv[]) {
   bool eventSeeds = false;
   int nBornCli = -999, nPrint = 0;
   bool allowUnsafe = false, allowMismatch = false;
+  std::string ceilingMode = "off";
+  double ceilingFactor = 1.;
+  bool hGlobalRecoil = true;
   AnalysisConfig acfg;
   std::vector<std::string> extra;
   for (int i = 1; i < argc; ++i) {
@@ -506,6 +748,13 @@ int main(int argc, char* argv[]) {
     else if (a == "--allow-unsafe") allowUnsafe = true;
     else if (a == "--allow-shower-mismatch") allowMismatch = true;
     else if (a == "--print") nPrint = std::atoi(next().c_str());
+    else if (a == "--ceiling") ceilingMode = lower(next());
+    else if (a == "--ceiling-factor") ceilingFactor = std::atof(next().c_str());
+    else if (a == "--h-global-recoil") {
+      std::string v = next();
+      if (!asBool(v, hGlobalRecoil)) { std::cerr << "Error: bad "
+        "--h-global-recoil\n"; return 1; }
+    }
     else if (a == "-h" || a == "--help") { usage(argv[0]); return 0; }
     else { std::cerr << "Unknown argument " << a << "\n"; usage(argv[0]);
       return 1; }
@@ -515,6 +764,12 @@ int main(int argc, char* argv[]) {
     std::cerr << "Error: --seed must be in 1..900000000\n"; return 1; }
   if (mode != "auto" && mode != "nominal" && mode != "delta"
       && mode != "deltar") { std::cerr << "Error: bad --mode\n"; return 1; }
+  if (ceilingMode != "off" && ceilingMode != "audit" && ceilingMode != "clamp"
+      && ceilingMode != "veto")
+    { std::cerr << "Error: bad --ceiling\n"; return 1; }
+  if (!(ceilingFactor > 0.)) { std::cerr << "Error: bad --ceiling-factor\n";
+    return 1; }
+  const bool optIn = ceilingMode != "off" || !hGlobalRecoil;
 
   // ---- pre-scan ---------------------------------------------------------
   LheFile lhe;
@@ -760,6 +1015,22 @@ int main(int argc, char* argv[]) {
   auto reader = std::make_shared<CountingLHEF>(const_cast<Info*>(&pythia.info), lhePath.c_str(),
     deltaScales, nShower);
   pythia.setLHAupPtr(reader);
+  // Opt-in: S/H split and ceiling hooks. Nothing here runs by default.
+  std::vector<char> keepS, keepH;
+  std::shared_ptr<CeilingHooks> hooks, hooksH;
+  if (!hGlobalRecoil) {
+    keepS.assign(nShower, 0);
+    keepH.assign(nShower, 0);
+    for (long i = 0; i < nShower; ++i)
+      (lhe.events[i].isorh == 2 ? keepH : keepS)[i] = 1;
+    reader->keepOnly(&keepS);
+  }
+  if (ceilingMode != "off") {
+    hooks = std::make_shared<CeilingHooks>(ceilingMode != "audit",
+      ceilingMode == "veto",
+      ceilingFactor, lhe.events, reader.get());
+    pythia.setUserHooksPtr(hooks);
+  }
   if (!pythia.init()) { std::cerr << "Error: Pythia init failed\n"; return 1; }
 
   // Verify the locked settings after init.
@@ -780,6 +1051,63 @@ int main(int argc, char* argv[]) {
     std::cerr << verify.str() << "Error: " << nMismatch
               << " locked settings differ after init.\n";
     return 3;
+  }
+
+  // Opt-in (--h-global-recoil off): H-tagged events are showered by a
+  // second instance with identical settings except globalRecoil = off
+  // (and an offset seed). globalRecoil is read at init only.
+  std::unique_ptr<Pythia> pythiaH;
+  std::shared_ptr<CountingLHEF> readerH;
+  std::ostringstream verifyH;
+  const long seedH = 1 + (seed - 1 + 450000000L) % 900000000L;
+  if (!hGlobalRecoil) {
+    pythiaH.reset(new Pythia("", false));
+    std::vector<Setting> lockedH;
+    for (Setting s : locked) {
+      if (s.key == "TimeShower:globalRecoil") {
+        s.value = "off"; s.origin = "H events, --h-global-recoil off"; }
+      if (s.key == "Random:seed") {
+        s.value = std::to_string(seedH); s.origin = "H events, offset seed"; }
+      lockedH.push_back(s);
+    }
+    bool okH = true;
+    for (const auto& s : lockedH)
+      if (!pythiaH->readString(s.key + " = " + s.value)) okH = false;
+    for (const auto& e : extra)
+      if (!pythiaH->readString(e)) okH = false;
+    if (!okH) { std::cerr << "Error: H instance rejected a setting\n";
+      return 1; }
+    readerH = std::make_shared<CountingLHEF>(
+      const_cast<Info*>(&pythiaH->info), lhePath.c_str(), deltaScales,
+      nShower);
+    readerH->keepOnly(&keepH);
+    pythiaH->setLHAupPtr(readerH);
+    if (ceilingMode != "off") {
+      hooksH = std::make_shared<CeilingHooks>(ceilingMode != "audit",
+        ceilingMode == "veto",
+        ceilingFactor, lhe.events, readerH.get());
+      pythiaH->setUserHooksPtr(hooksH);
+    }
+    if (!pythiaH->init()) { std::cerr << "Error: H instance init failed\n";
+      return 1; }
+    int nMismatchH = 0;
+    for (const auto& s : lockedH) {
+      std::string actual;
+      bool good = checkSetting(*pythiaH, s.key, s.value, actual) || !s.verify;
+      bool over = std::find(overrides.begin(), overrides.end(), s.key)
+        != overrides.end();
+      if (!good && !over) ++nMismatchH;
+      if (!good || s.origin.compare(0, 8, "H events") == 0)
+        verifyH << "  " << std::left << std::setw(46)
+                << (s.key + " = " + s.value)
+                << (good ? " ok " : (over ? " OVERRIDDEN " : " MISMATCH "))
+                << "(" << actual << ")  ! " << s.origin << "\n";
+    }
+    if (nMismatchH > 0) {
+      std::cerr << verifyH.str() << "Error: " << nMismatchH
+                << " locked settings of the H instance differ after init.\n";
+      return 3;
+    }
   }
 
   // ---- event loop --------------------------------------------------------
@@ -830,6 +1158,173 @@ int main(int argc, char* argv[]) {
   // Status codes: 0 ok; 1 Pythia failed on this event; 2 skipped by Pythia
   // inside a later next() call; 4 ok but Pythia weight sign differs from
   // the LHE weight; 8 ok but non-finite observable or momentum imbalance.
+
+  // ---- opt-in event loop (--ceiling, --h-global-recoil off) -------------
+  // Same rows, status codes and sums as the default loop below, which it
+  // replaces. With two instances each reader skips the other class; rows
+  // are still written in file order.
+  std::map<std::string, ClassCount> perClass;
+  std::ofstream ceilCsv;
+  if (optIn) {
+    if (ceilingMode != "off") {
+      ceilCsv.open((out + ".ceiling.csv").c_str());
+      if (!ceilCsv) { std::cerr << "Error: cannot write " << out
+        << ".ceiling.csv\n"; return 1; }
+      ceilCsv << "ievt,status,cls,inst,q,q_src,scalup,scale_in,scale_out,"
+        "n_clamp,excess,n_nonpos,heavy1,heavy2,tries,n_msg,n_isr,n_fsr,"
+        "n_other,t1,kind1,global1,tmax,tmax_over_q,n_viol,n_forced,n_global,"
+        "n_conv,isr_ptkin_over_q,isr_a,isr_b,forced1_a,forced1_b,"
+        "fsr_kt_over_q,n_veto\n";
+    }
+    struct Pending { int st = 0; double wpy = 0.; bool has = false; Obs o;
+      std::string crow; };
+    std::map<long, Pending> pend;
+    std::vector<char> handled(nShower, 0);
+    long flushed = 0;
+    auto flush = [&](bool all) {
+      while (!pend.empty() && (all || pend.begin()->first == flushed)) {
+        auto it = pend.begin();
+        writeRow(it->first, it->second.st, it->second.wpy,
+                 it->second.has ? &it->second.o : nullptr);
+        if (ceilCsv.is_open()) ceilCsv << it->second.crow;
+        flushed = it->first + 1;
+        pend.erase(it);
+      }
+    };
+    auto messages = [](const Pythia& p) {
+      std::map<std::string, int> m;
+      for (auto it = p.logger.begin(); it != p.logger.end(); ++it)
+        m[it->first] = it->second;
+      return m;
+    };
+    const char* src[] = {"none", "dr3", "scalup", "process"};
+    for (long i = 0; i < nShower && status == 0; ++i) {
+      if (handled[i]) continue;
+      bool useH = pythiaH && lhe.events[i].isorh == 2;
+      Pythia& py = useH ? *pythiaH : pythia;
+      CountingLHEF& rd = useH ? *readerH : *reader;
+      const CeilingHooks* hk = useH ? hooksH.get() : hooks.get();
+      const std::vector<char>& keep = useH ? keepH : keepS;
+      long pos0 = rd.nRead();
+      if (eventSeeds)
+        py.rndm.init(1 + (seed - 1 + 104729LL * i) % 900000000);
+      std::map<std::string, int> msg0 = messages(py);
+      bool good = py.next();
+      long pos1 = rd.nRead();
+      long tries = py.info.getCounter(14);
+      std::vector<long> got;
+      for (long k = pos0; k < pos1; ++k)
+        if (keep.empty() || keep[k]) got.push_back(k);
+      if (got.empty()) got.push_back(i);
+      long nMsg = 0;
+      std::map<std::string, int> msg1 = messages(py);
+      std::map<std::string, long> dMsg;
+      for (const auto& kv : msg1) {
+        long d = kv.second - (msg0.count(kv.first) ? msg0[kv.first] : 0);
+        if (d != 0) { dMsg[kv.first] = d; nMsg += d; }
+      }
+      for (size_t g = 0; g < got.size(); ++g) {
+        long k = got[g];
+        if (k >= nShower || handled[k]) continue;
+        handled[k] = 1;
+        const LheEvent& e = lhe.events[k];
+        std::string cls = eventClass(e);
+        ClassCount& cc = perClass[cls];
+        ++cc.n; cc.sumW += e.weight;
+        bool last = (g + 1 == got.size());
+        bool showered = good && last;
+        Pending r;
+        sumW += e.weight; sumW2 += e.weight * e.weight;
+        if (!showered) {
+          r.st = good ? 2 : 1;
+          if (good) { ++nLost; ++cc.lost; } else { ++nFailed; ++cc.failed; }
+        } else {
+          r.wpy = py.info.weight();
+          r.o = analyse(py.event, acfg, eBeam);
+          r.has = true;
+          if ((r.wpy > 0.) != (e.weight > 0.)) { r.st |= 4; ++nSignMismatch; }
+          double vals[] = {r.o.xM, r.o.xPt, r.o.sumPtCheck};
+          bool finite = true;
+          for (double v : vals) if (!std::isnan(v) && !std::isfinite(v))
+            finite = false;
+          if (!finite || r.o.sumPtCheck > 1e-3 * std::max(1., e.scalup)) {
+            r.st |= 8; ++nNonFinite; }
+          ++nOk; ++cc.ok;
+          sumWok += e.weight; sumW2ok += e.weight * e.weight;
+          if (e.weight < 0.) ++nNegOk;
+          if (e.isorh == 1) { ++nSok; sumWS += e.weight; }
+          if (e.isorh == 2) { ++nHok; sumWH += e.weight; }
+        }
+        if (last) {
+          cc.tries += tries;
+          if (tries > 1) ++cc.retried;
+          for (const auto& kv : dMsg) cc.messages[kv.first] += kv.second;
+        }
+        if (hk) {
+          const CeilingEvent& c = hk->record();
+          std::ostringstream os;
+          os << k << "," << r.st << "," << cls << "," << (useH ? "H" : "S");
+          if (c.index == k && last) {
+            os << "," << fmt(c.q) << "," << src[c.src] << "," << fmt(e.scalup)
+               << "," << fmt(c.scaleIn) << "," << fmt(c.scaleOut) << ","
+               << c.nClamp << "," << fmt(c.excess) << "," << c.nNonPositive
+               << "," << c.heavy[0] << "," << c.heavy[1] << "," << tries
+               << "," << nMsg << "," << c.nIsr << "," << c.nFsr << ","
+               << c.nOther << "," << fmt(c.t1) << "," << c.kind1 << ","
+               << c.global1 << "," << fmt(c.tmax) << "," << fmt(c.tmax / c.q)
+               << "," << c.nViol << "," << c.nForced << "," << c.nGlobal << ","
+               << c.nConv << "," << fmt(c.isrKinMax / c.q) << ","
+               << c.nIsrSide[0] << "," << c.nIsrSide[1] << ","
+               << c.forced1Side[0] << "," << c.forced1Side[1] << ","
+               << fmt(c.fsrKtMax / c.q) << "," << c.nVeto << "\n";
+            if (showered) {
+              if (c.nIsr + c.nFsr == 0) ++cc.empty;
+              if (c.nViol > 0) ++cc.viol;
+              cc.violEmissions += c.nViol;
+              if (c.excess > CEIL_TOL) ++cc.clamped;
+              else if (c.excess > 0.) ++cc.rounding;
+              cc.nIsr += c.nIsr; cc.nFsr += c.nFsr; cc.forced += c.nForced;
+              cc.global += c.nGlobal; cc.conv += c.nConv; cc.vetoed += c.nVeto;
+              if (c.global1 >= 0) ++cc.firstFsr;
+              if (c.global1 == 1) ++cc.globalFirst;
+              for (int sd = 0; sd < 2; ++sd) {
+                if (c.heavy[sd] % 10 == 3) {
+                  ++cc.frozen; cc.frozenIsr += c.nIsrSide[sd]; }
+                if (c.heavy[sd] % 10 == 2) {
+                  ++cc.compressed;
+                  if (c.nIsrSide[sd] > 0) ++cc.compressedIsr;
+                  if (c.forced1Side[sd] == 1) ++cc.compressedForced1;
+                }
+              }
+              cc.isrKt = std::max(cc.isrKt, c.isrKinMax / c.q);
+              cc.fsrKt = std::max(cc.fsrKt, c.fsrKtMax / c.q);
+              if (c.nNonPositive > 0) ++cc.nonPositive;
+              cc.tmaxRatio = std::max(cc.tmaxRatio, c.tmax / c.q);
+              cc.excess = std::max(cc.excess, c.excess);
+            }
+          } else {
+            os << ",nan,none," << fmt(e.scalup)
+               << ",nan,nan,0,nan,0,0,0,0,0,0,0,0,nan,0,-1,nan,nan,0,0,0,0,nan,"
+               "0,0,-1,-1,nan,0\n";
+          }
+          r.crow = os.str();
+        }
+        pend[k] = r;
+      }
+      if (!handled[i]) {
+        std::cerr << "Error: event " << i << " was not read by its instance\n";
+        status = 2;
+      }
+      done = std::max(done, got.back() + 1);
+      flush(false);
+      if (!good && nFailed > maxErrors) {
+        std::cerr << "Error: too many failed events (" << nFailed << ")\n";
+        status = 2;
+      }
+    }
+    flush(true);
+    goto optin_loop_done;
+  }
   while (reader->nRead() < nShower) {
     long before = reader->nRead();
     // Keep trials for subsequent events aligned after a changed start
@@ -872,9 +1367,12 @@ int main(int argc, char* argv[]) {
     if (e.isorh == 1) { ++nSok; sumWS += e.weight; }
     if (e.isorh == 2) { ++nHok; sumWH += e.weight; }
   }
+optin_loop_done:
   long nRead = std::max(done, reader->nRead());
   csv.close();
+  if (ceilCsv.is_open()) ceilCsv.close();
   pythia.stat();
+  if (pythiaH) pythiaH->stat();
 
   // ---- summary -----------------------------------------------------------
   std::string norm = lower(rval("event_norm"));
@@ -934,6 +1432,49 @@ int main(int argc, char* argv[]) {
   for (const auto& e : extra) sum << "  " << e << "\n";
   sum << "locked_settings (" << locked.size() << ", verified after init):\n"
       << verify.str();
+  long nViolTotal = 0, nAboveTotal = 0;
+  if (optIn) {
+    sum << "optin_ceiling = " << ceilingMode << "\n"
+        << "optin_ceiling_factor = " << ceilingFactor << "\n"
+        << "optin_h_global_recoil = " << (hGlobalRecoil ? "on" : "off") << "\n";
+    if (pythiaH)
+      sum << "optin_h_instance_seed = " << seedH << "\n"
+          << "optin_h_instance_settings (changed or mismatched, verified "
+             "after init):\n" << verifyH.str();
+    for (const auto& kv : perClass) {
+      const ClassCount& c = kv.second;
+      nViolTotal += c.viol;
+      nAboveTotal += c.clamped;
+      sum << "optin_class " << kv.first << " n=" << c.n << " ok=" << c.ok
+          << " failed=" << c.failed << " lost=" << c.lost << " sum_w="
+          << c.sumW << " retried=" << c.retried << " tries=" << c.tries;
+      if (ceilingMode != "off")
+        sum << " empty=" << c.empty << " violating_events=" << c.viol
+            << " violating_emissions=" << c.violEmissions
+            << " max_tmax_over_q=" << c.tmaxRatio
+            << " start_above_q_events=" << c.clamped
+            << " start_rounding_events=" << c.rounding
+            << " max_start_excess=" << c.excess
+            << " nonpositive_scale_events=" << c.nonPositive
+            << " isr=" << c.nIsr << " fsr=" << c.nFsr
+            << " forced_heavy=" << c.forced << " conversions=" << c.conv
+            << " global_recoil_fsr=" << c.global
+            << " first_fsr=" << c.firstFsr
+            << " first_fsr_global=" << c.globalFirst
+            << " heavy_legs_frozen=" << c.frozen
+            << " frozen_leg_isr=" << c.frozenIsr
+            << " heavy_legs_compressed=" << c.compressed
+            << " compressed_with_isr=" << c.compressedIsr
+            << " compressed_first_forced=" << c.compressedForced1
+            << " max_isr_ptkin_over_q=" << c.isrKt
+            << " max_fsr_mgkt_over_q=" << c.fsrKt
+            << " fsr_vetoed=" << c.vetoed;
+      sum << "\n";
+      for (const auto& m : c.messages)
+        sum << "optin_message " << kv.first << " " << m.second << " "
+            << m.first << "\n";
+    }
+  }
   sum.close();
 
   for (const auto& n : notes) std::cerr << n << "\n";
@@ -941,5 +1482,10 @@ int main(int argc, char* argv[]) {
             << " ok=" << nOk << " failed=" << nFailed << " skipped=" << nLost
             << " sigma=" << sigma << " +- " << sigmaErr << " pb"
             << " csv=" << out << ".csv" << std::endl;
+  if (optIn)
+    std::cout << "DELTAR_CEILING_SUMMARY ceiling=" << ceilingMode
+              << " h_global_recoil=" << (hGlobalRecoil ? "on" : "off")
+              << " violating_events=" << nViolTotal
+              << " start_above_q_events=" << nAboveTotal << std::endl;
   return status;
 }
