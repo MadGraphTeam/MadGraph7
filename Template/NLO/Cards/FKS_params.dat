@@ -271,6 +271,30 @@
 .false.
 ! Default :: .false.
 !
+! With MCExplicitKLSum, combine additional H rows if the native
+! luminosity lists have a different order but specify the same event.
+! Restricted to nominal unmerged pp PYTHIA8 Delta. Steps 1 and 2 only.
+! Regenerate grids after changing this option.
+#MCGroupHistoryRows
+.false.
+! Default :: .false.
+!
+! Sum over the unobserved colour flow in each inner H history. Keep
+! the sampled outer flow for S, H event colours and starting scales.
+! Requires MCExplicitKLSum and MCSubtractionAtFixedFlow in the same
+! setup as MCGroupHistoryRows. Regenerate grids after a change.
+#MCSumHistoryFlows
+.false.
+! Default :: .false.
+!
+! Stratify the internal starting scale of each KL history in steps
+! 1 and 2. A positive integer K averages K equal-probability slices
+! of the damping law. Keep the outer event's scales unchanged.
+! Same scope as MCGroupHistoryRows. Regenerate grids after a change.
+#MCHistoryScaleFolds
+1
+! Default :: 1
+!
 ! Choose how Born colour flows enter the MC@NLO subtraction in both
 ! H and S events. With .true., evaluate at a sampled Born flow and apply
 ! its sampling weight (the current prescription). With .false., explicitly

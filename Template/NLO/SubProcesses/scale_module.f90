@@ -127,17 +127,22 @@ contains
     stop 1
   end subroutine native_S_scales
     
-  subroutine compute_shower_scale_nbody(p,flow_picked,emitter_mass)
+  subroutine compute_shower_scale_nbody(p,flow_picked,emitter_mass,scale_uniform)
     implicit none
     integer :: i,j,flow_picked,iflow_min,iflow_max,iflow
     double precision,dimension(0:3,next_n) :: p
     double precision, intent(in) :: emitter_mass
+    double precision, optional, intent(in) :: scale_uniform
     double precision :: ref_scale,scalemin,scalemax,rrnd
     logical :: connected(next_n,next_n)
     double precision, external :: ran2
     shower_scale_nbody=-1d0
     shower_scale_nbody_min=-1d0
     shower_scale_nbody_max=-1d0
+    if (present(scale_uniform)) then
+       if (.not.scalar_S_scales().or.ickkw_mod/=0) error stop 'History scale folds need an unmerged scalar start'
+       if (.not.(scale_uniform>=0d0.and.scale_uniform<=1d0)) error stop 'Invalid history scale draw'
+    endif
     call refresh_qed_dipoles(p,.true.)
     call get_global_ref_scale(next_n,p)
     if (ickkw_mod.eq.3) then
@@ -163,7 +168,11 @@ contains
        call get_scaleminmax(global_ref_scale,scalemin,scalemax,emitter_mass)
        scalemin=max(scalemin,scaleMCcut)
        scalemax=max(scalemax,scalemin+scaleMCdelta)
-       rrnd=damping_inv(ran2(),1d0)
+       if (present(scale_uniform)) then
+          rrnd=damping_inv(scale_uniform,1d0)
+       else
+          rrnd=damping_inv(ran2(),1d0)
+       endif
        shower_scale_hard=scalemin+rrnd*(scalemax-scalemin)
        call native_S_scales(p,connected)
        ! These are the bounds of the HARD-scale damping distribution.

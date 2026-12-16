@@ -17,14 +17,15 @@ c**************************************************************************
       use mc_shower_state, only: shower_heap_bound
       use mc_born_support, only: born_model_dimensions
       use mc_born_types, only: born_set_cache_lanes
-      use mc_native_context, only: real_cache_size
+      use mc_native_context, only: real_cache_size,history_flavours
       use mc_native_generation, only: write_requested_event,
      $     finish_native_generation
       use FKSParams
       use process_module
       use scale_module
       use weight_lines, only: rejected_born_flow_points,
-     $     rejected_mc_kinematics_points,rejected_nonfinite_points
+     $     rejected_mc_kinematics_points,rejected_nonfinite_points,
+     $     history_matches,history_opposite,inspect_history_rows
       implicit none
 C
 C     CONSTANTS
@@ -33,6 +34,9 @@ C
       include 'genps.inc'
       include 'nFKSconfigs.inc'
       integer ncall_virt,ncall_novi
+      logical history_options
+      integer row_audit
+      character(8) audit_setting
       character*4 abrv
       common /to_abrv/ abrv
 C
@@ -161,7 +165,14 @@ c
       call get_user_params(ncalls0,itmax,
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
-      if (MCVirtualInS.or.MCSumVirtualHelicities) then
+      history_options=MCGroupHistoryRows.or.MCSumHistoryFlows.or.MCHistoryScaleFolds.gt.1
+      if (history_options.and..not.MCExplicitKLSum)
+     $     error stop 'History options require MCExplicitKLSum'
+      if (history_options.and.separate_flavour_configs)
+     $     error stop 'History options require combined flavour configurations'
+      if (MCSumHistoryFlows.and..not.MCSubtractionAtFixedFlow)
+     $     error stop 'MCSumHistoryFlows requires sampled outer flows'
+      if (MCVirtualInS.or.MCSumVirtualHelicities.or.history_options) then
          if (abrv.ne.'all'.or..not.mcatnlo_delta.or.ickkw.ne.0.or.
      $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
      $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
@@ -172,7 +183,7 @@ c
      $       SelectedCouplingOrders(1,0).ne.0.or.
      $       VetoedContributionTypes(0).ne.0.or.
      $       SelectedContributionTypes(0).ne.0)
-     $       error stop 'Virtual options require unmerged pp PYTHIA8 Delta, all terms and nominal weights'
+     $       error stop 'Virtual and history options require unmerged pp PYTHIA8 Delta, all terms and nominal weights'
       endif
 c Keep the fitted function and integration grid from step 0 unchanged.
 c BinothLHA reads this threshold when it initializes each loop flavour.
@@ -245,8 +256,8 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
-      if ((MCVirtualInS.or.MCSumVirtualHelicities).and.qed_matching)
-     $     error stop 'Virtual options require QCD matching'
+      if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options).and.qed_matching)
+     $     error stop 'Virtual and history options require QCD matching'
       call deltar_check()
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,product(ifold(1:ndim)))
@@ -357,6 +368,13 @@ c fill the information for the write_header_init common block
 
          write (*,*) 'imode is ',imode
          vn=-1
+         call open_mint_audit(native_mc_capacity)
+         row_audit=-1
+         call get_environment_variable('MG7_MINT_AUDIT',audit_setting)
+         if (audit_setting.eq.'1'.and.deltar_mode.eq.1.and.
+     $       MCExplicitKLSum.and..not.MCGroupHistoryRows) then
+            open(newunit=row_audit,file='row_audit.dat',status='replace',action='write')
+         endif
          call gen(sigintF,0,vn,x)
          do j=1,ncalls0
             call decision_context(0_int64,j,stage_setup)
@@ -381,6 +399,10 @@ c Randomly pick the contribution that will be written in the event file
                call decision_context(current_draw,0,stage_output)
                call select_native_event(event_weight,x,weight)
                call finalize_event(x,weight,lunlhe,putonshell,p_label)
+! Use the already written scalar event to estimate a separate change in
+! absolute measure. Its row weights are dead by this point.
+               if (row_audit.ne.-1)
+     $              call inspect_history_rows(nexternal,history_flavours,row_audit)
                call trace_mc_draw('WRITE')
             else
                call write_requested_event(abrv,vn,native_mc_capacity,
@@ -388,6 +410,7 @@ c Randomly pick the contribution that will be written in the event file
             endif
          enddo
          if (native_mc_capacity.gt.1) call finish_native_generation()
+         if (row_audit.ne.-1) close(row_audit)
          call deallocate_weight_lines
          vn=-1
          call gen(sigintF,3,vn,x) ! print counters generation efficiencies
@@ -452,6 +475,8 @@ c Randomly pick the contribution that will be written in the event file
       tTot=job_finished-job_started
       call timing_report(tTot)
       if (deltar_mode.ne.0) call deltar_report()
+      if (MCGroupHistoryRows.and.imode.ge.1) write(*,'(a,2(1x,i0))')
+     $     'MG7_HIST matches opposite',history_matches,history_opposite
       call report_native_draws()
       call report_context_memory()
 
@@ -472,6 +497,7 @@ c Randomly pick the contribution that will be written in the event file
 
       subroutine select_native_event(event_weight,x,weight)
       use mint_module, only: ndim,ndimmax,max_fold
+      use FKSParams, only: MCGroupHistoryRows
       implicit none
       double precision event_weight,x(ndimmax),weight,inv_bias
       double precision x_save(ndimmax,max_fold)
@@ -486,7 +512,9 @@ c Randomly pick the contribution that will be written in the event file
          call include_inverse_bias_wgt(inv_bias)
          weight=event_weight*inv_bias
       endif
-      call fill_rwgt_lines
+! A combined leader may contain another group's mapped row. The
+! nominal-only guard above forbids reweighting these merged records.
+      if (.not.MCGroupHistoryRows) call fill_rwgt_lines
       x(:ndim)=x_save(:ndim,ifold_picked)
       end
 
@@ -792,7 +820,8 @@ c     Older native event jobs continue directly with the integer pair.
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use mc_native_context, only: history_flavours
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCGroupHistoryRows
       use weight_lines
       use mint_module
       use mc_counterterms, only: fksfather,gfactsf,gfactcl,
@@ -1358,6 +1387,8 @@ c Include the weight from the bias_function
          if(nonfinite_contribution)goto 900
 c Sum the contributions that can be summed before taking the ABS value
          call sum_identical_contributions
+         if (MCGroupHistoryRows.and.imode.ge.1)
+     $        call combine_history_rows(nexternal,history_flavours)
 ! Use the original grid training. In step 1 and generation only,
 ! the residual virtual is separate and the same nonvirtual weights
 ! determine both the absolute integral and the selected event.
@@ -1440,7 +1471,8 @@ c and virtual-only runs never reach the real-emission sector loop.
       use mc_native_points, only: native_history_cursor,native_flow_cursor
       use mc_point_state, only: native_real_emission,real_waiting
       use fks_phase_space_data,only: p_born,xi_i_fks_ev,y_ij_fks_ev,xinorm_ev,p1_cnt,ybst_til_tolab
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCSumHistoryFlows,
+     $     MCHistoryScaleFolds
 ! At a fixed real point form Hhat_a = S_a sum_b P_b (S_b R - M_b).
 ! The ordinary S records have already been made and are not changed.
 ! Each M_b includes its native G replacement, luminosities and Born map.
@@ -1458,7 +1490,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       use weight_lines, only: icontr,H_event,wgt,event_nFKS,momenta,
      $     momenta_m,y_bst,need_match,mc_H_only,
      $     rejected_mc_kinematics_points
-      use mint_module, only: iconfig
+      use mint_module, only: iconfig,imode
       use process_module, only: ndelH
       use fks_phase_space_helpers, only: apply_momentum_permutation,
      $     boost_n1_to_lab
@@ -1495,6 +1527,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       double precision fks_Sij
       external fks_Sij,passcuts,passcuts_native_born
       double precision born_weight
+      double precision, external :: ran2
       external mc_outer_channel_weight
       integer nFKSprocess,i_fks,j_fks
       common/c_nFKSprocess/nFKSprocess
@@ -1520,6 +1553,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       if(h%waiting)goto 430
       if (p(0,1).le.0d0 .or. jacPS.le.0d0) return
       if (MC_HIST_COUNT.eq.0) return
+      h%scale_count=merge(MCHistoryScaleFolds,1,imode.ge.1)
       call set_cms_stuff(-100)
       h%owner=nFKSprocess
       if (.not.MC_HIST_COMPLETE(h%owner)) then
@@ -1614,6 +1648,7 @@ c and virtual-only runs never reach the real-emission sector loop.
          call native_recoil_groups(h%nrecoil,h%recoil_configs,
      $        h%group_of)
          h%recoil=1
+         h%scale_slice=0
  420     if(h%recoil.gt.h%nrecoil)goto 450
             iconfig=h%recoil_configs(h%recoil)
             call select_native_recoil(iconfig)
@@ -1640,6 +1675,7 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! the G replacement, however, must be retained. The inner orbit factor
 ! cancels too, since the labelled histories are explicitly enumerated.
             h%factor=h%sector_weight*h%outer_measure/native_measure
+            if (h%scale_count.gt.1) h%factor=h%factor/h%scale_count
             MCcntcalled=0
             call prepare_mc_kinematics(h%pn_cms,i_fks,j_fks,
      $           xi_i_fks_ev,y_ij_fks_ev,pmass(j_fks),.false.)
@@ -1666,7 +1702,8 @@ c and virtual-only runs never reach the real-emission sector loop.
                weights_valid=.false.
                goto 900
             endif
-            if (MCSubtractionAtFixedFlow)
+            if (MCSubtractionAtFixedFlow.and.
+     $          .not.(MCSumHistoryFlows.and.imode.ge.1))
      $           call include_born_flow_weight(flow_factor_native,
      $           flow_factor_native)
             call init_process_module_n1body_wrapper(born_flow_picked)
@@ -1680,6 +1717,15 @@ c and virtual-only runs never reach the real-emission sector loop.
      $                    MC_HIST_PERM(i,h%ihist),MC_HIST_PERM(j,h%ihist))
                   enddo
                enddo
+            else if (h%scale_count.gt.1) then
+! Integrate only the inner damping variate. For one shared uniform U,
+! the K arguments (slice + U)/K cover K equal-probability intervals.
+! The cursor survives deferred real evaluations and batch switches.
+               if (h%scale_slice.eq.0) h%scale_offset=ran2()
+               call compute_shower_scale_nbody(p_born,-fksfather,
+     $              mc_shower_scale_mass(),(h%scale_slice+h%scale_offset)/h%scale_count)
+               call compute_shower_scale_n1body(h%pn,i_fks,j_fks,
+     $              mc_shower_scale_mass())
             else
                call compute_shower_scale_nbody(p_born,-fksfather,
      $              mc_shower_scale_mass())
@@ -1722,6 +1768,9 @@ c and virtual-only runs never reach the real-emission sector loop.
                y_bst(ict)=h%outer_boost
                need_match(:,ict)=h%owner_match
             enddo
+            h%scale_slice=h%scale_slice+1
+            if (h%scale_slice.lt.h%scale_count) goto 420
+            h%scale_slice=0
             h%recoil=h%recoil+1
             goto 420
  450     h%ihist=h%ihist+1
@@ -1930,7 +1979,8 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! flow-dependent G replacement and Delta/real H-S split. The sampled
 ! outer flow remains the event colour and shower-scale owner. Native
 ! inner histories use their own Born colour flows.
-      use FKSParams, only: MCSubtractionAtFixedFlow
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCSumHistoryFlows
+      use mint_module, only: imode
       use fks_phase_space_data, only: p_born,p1_cnt
       use scale_module, only: born_flow_picked,shower_scale_n1body,
      $     emsca_H,compute_shower_scale_n1body
@@ -1946,7 +1996,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       type(native_real_emission),intent(inout) :: emission
       double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne,
      $     born_weight
-      logical passcuts_nbody,passcuts_n1body,weights_valid
+      logical passcuts_nbody,passcuts_n1body,weights_valid,sum_inner
       integer num_leading_cflows
       logical is_leading_cflow(max_bcol)
       common/c_leading_cflows/is_leading_cflow,num_leading_cflows
@@ -1968,9 +2018,10 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/colour_connections/icolup_s,icolup_h
 
       weights_valid=.true.
+      sum_inner=mc_H_only.and.MCSumHistoryFlows.and.imode.ge.1
       if(state%stage.eq.1)goto 310
       if(state%stage.eq.2)goto 330
-      if (MCSubtractionAtFixedFlow.or..not.passcuts_nbody.or.
+      if ((MCSubtractionAtFixedFlow.and..not.sum_inner).or..not.passcuts_nbody.or.
      $     abrv.eq.'real') then
          call prepare_native_NLOPS_weights(p,p_cms,passcuts_nbody,
      $        passcuts_n1body,state%probability,emission)
@@ -2025,9 +2076,11 @@ c and virtual-only runs never reach the real-emission sector loop.
       state%flow=1
  320  if(state%flow.gt.max_bcol)goto 350
          if (.not.state%leading(state%flow)) goto 340
-! Include even zero-p_c flows: their MC Born fraction can differ at
-! the real coupling scale in processes with mixed Born orders.
+! The conditional sum has exactly the support of the sampled history.
+! The legacy all-flow option also includes flows with zero sampling
+! probability at the Born scale but nonzero fraction at the real scale.
          state%flow_fraction=state%flow_weights(state%flow)/state%sumborn
+         if (sum_inner.and.state%flow_fraction.eq.0d0) goto 340
          born_flow_picked=state%flow
          factors=state%factors
          mc_factors=state%mc_factors

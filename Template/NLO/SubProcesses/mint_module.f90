@@ -211,6 +211,7 @@ module mint_module
   double precision, dimension(2), private :: HwU_values
   double precision, dimension(nintervals_virt,ndimmax,0:n_ave_virt,maxchannels), private :: ave_virt,ave_virt_acc,ave_born_acc
   double precision, private :: upper_bound,vol_chan
+  integer, private :: audit_unit=-1
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
   ! leaves the cells of the last lane in icell/ncell/rand, but each lane
@@ -2501,12 +2502,15 @@ contains
        endif
        write (12,*) 'AVE',virtual_fraction(kchan),average_virtual(0,kchan)
     enddo
-    ! The envelope and the event mix must use the same virtual prescription.
-    ! IDE rows are preserved by the split-grid combiner. Type 15 here holds
-    ! the entire finite virtual. Legacy and ordinary grids have no marker.
+    ! Generation must use the same virtual split and H grouping as the
+    ! absolute integral. The split-grid combiner preserves these IDE rows.
+    ! Legacy grids and the ordinary prescription have no markers.
     if (imode.ge.1.and..not.fixed_order) then
        if (MCVirtualInS) write(12,'(a)') 'IDE 15'
        if (MCSumVirtualHelicities) write(12,'(a)') 'IDE 14'
+       if (MCGroupHistoryRows) write(12,'(a)') 'IDE 13'
+       if (MCSumHistoryFlows) write(12,'(a)') 'IDE 12'
+       if (MCHistoryScaleFolds>1) write(12,'(a,i0)') 'IDE 11 ',MCHistoryScaleFolds
     endif
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2516,18 +2520,21 @@ contains
   subroutine read_grids_from_file
 ! Read the MINT integration grids from file
     implicit none
-    integer :: i,j,k,kchan,idum,ios
+    integer :: i,j,k,kchan,idum,ios,saved_scale_folds
     integer,dimension(maxchannels) :: points
     integer(kind=8) :: saved_calls
     double precision :: saved_moment
     character(len=3) :: dummy
     character(len=4096) :: marker
-    logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum
+    logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
     saved_virtual_in_s=.false.
     saved_hel_sum=.false.
+    saved_group_rows=.false.
+    saved_flow_sum=.false.
+    saved_scale_folds=1
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2539,12 +2546,21 @@ contains
        marker=adjustl(marker)
        if (marker.eq.'IDE 15') saved_virtual_in_s=.true.
        if (marker.eq.'IDE 14') saved_hel_sum=.true.
+       if (marker.eq.'IDE 13') saved_group_rows=.true.
+       if (marker.eq.'IDE 12') saved_flow_sum=.true.
+       if (marker(1:7).eq.'IDE 11 ') read(marker(8:),*) saved_scale_folds
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
          error stop 'MCVirtualInS differs from mint_grids, rerun integration'
     if (imode.eq.2.and..not.fixed_order.and.(saved_hel_sum.neqv.MCSumVirtualHelicities)) &
          error stop 'MCSumVirtualHelicities differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_group_rows.neqv.MCGroupHistoryRows)) &
+         error stop 'MCGroupHistoryRows differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_flow_sum.neqv.MCSumHistoryFlows)) &
+         error stop 'MCSumHistoryFlows differs from mint_grids, rerun integration'
+    if (imode==2.and..not.fixed_order.and.saved_scale_folds/=MCHistoryScaleFolds) &
+         error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2587,6 +2603,9 @@ contains
     unc(1,0)=sqrt(unc(1,0))
     if (saved_virtual_in_s) read(12,*) dummy,idum
     if (saved_hel_sum) read(12,*) dummy,idum
+    if (saved_group_rows) read(12,*) dummy,idum
+    if (saved_flow_sum) read(12,*) dummy,idum
+    if (saved_scale_folds>1) read(12,*) dummy,idum,idum
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans
@@ -3048,6 +3067,17 @@ contains
 
 
 
+  ! Scalar validation only. A channel file has one record per accepted
+  ! LHE event, in write order. Batched trials can finish out of order.
+  subroutine open_mint_audit(capacity)
+    integer, intent(in) :: capacity
+    character(8) :: flag
+    call get_environment_variable('MG7_MINT_AUDIT',flag)
+    if (flag/='1') return
+    if (capacity/=1) error stop 'MG7_MINT_AUDIT requires vector_size=1'
+    open(newunit=audit_unit,file='mint_audit.dat',status='replace',action='write')
+  end subroutine
+
   subroutine gen(fun,gen_mode,vn,x)
     use mc_decision_ledger, only: decision_context,current_draw,stage_hit
     implicit none
@@ -3055,10 +3085,12 @@ contains
     logical :: found_point
     double precision, external :: fun
     double precision, dimension(ndimmax) :: x
-    double precision :: vol
+    double precision :: vol,bound
     if (gen_mode.eq.0) then
        call initialise_mint_gen
     elseif(gen_mode.eq.3) then
+       if (audit_unit/=-1) close(audit_unit)
+       audit_unit=-1
        call print_gen_counters
     elseif(gen_mode.eq.1) then
        call increase_gen_counters_before(vn)
@@ -3073,10 +3105,15 @@ contains
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
        call decision_context(current_draw,0,stage_hit)
+       bound=upper_bound
        call check_upper_bound(vn,found_point)
        call trace_mc_draw('COMMIT')
        call trace_mc_draw(merge('ACCEPT','REJECT',found_point))
        if (.not.found_point) goto 10
+       if (audit_unit/=-1) then
+          if (.not.(bound>0d0)) error stop 'Invalid bound in MINT audit'
+          write(audit_unit,'(i0,1x,es26.17e3)') vn,f(1)/bound
+       endif
        call increase_gen_counters_end(vn)
     else
        write (*,*) "Unknown gen_mode in gen (from mint_module)",gen_mode

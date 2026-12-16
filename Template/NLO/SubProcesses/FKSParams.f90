@@ -22,6 +22,9 @@ module FKSParams
   logical :: MCVirtualInS=.false.
   logical :: MCSumVirtualHelicities=.false.
   logical :: MCExplicitKLSum=.false.
+  logical :: MCGroupHistoryRows=.false.
+  logical :: MCSumHistoryFlows=.false.
+  integer :: MCHistoryScaleFolds=1
   logical :: MCSubtractionAtFixedFlow=.true.
   logical :: FKSExplicitSum=.true.
   logical :: FxFxPythia8FiniteTerms=.false.
@@ -115,6 +118,13 @@ contains
              read(68,*,end=999) MCSumVirtualHelicities
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
+          else if (buff .eq. '#MCGroupHistoryRows') then
+             read(68,*,end=999) MCGroupHistoryRows
+          else if (buff .eq. '#MCSumHistoryFlows') then
+             read(68,*,end=999) MCSumHistoryFlows
+          else if (buff .eq. '#MCHistoryScaleFolds') then
+             read(68,*,end=999) MCHistoryScaleFolds
+             if (MCHistoryScaleFolds.lt.1) error stop 'MCHistoryScaleFolds must be positive'
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
              read(68,*,end=999) MCSubtractionAtFixedFlow
           else if (buff .eq. '#FxFxPythia8FiniteTerms') then
@@ -262,6 +272,9 @@ contains
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
+       write(*,*) ' > MCGroupHistoryRows        = ',MCGroupHistoryRows
+       write(*,*) ' > MCSumHistoryFlows         = ',MCSumHistoryFlows
+       write(*,*) ' > MCHistoryScaleFolds       = ',MCHistoryScaleFolds
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
        write(*,*) ' > FxFxPythia8FiniteTerms     = ',FxFxPythia8FiniteTerms
@@ -295,6 +308,9 @@ contains
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
+    MCGroupHistoryRows=.false.
+    MCSumHistoryFlows=.false.
+    MCHistoryScaleFolds=1
     MCSubtractionAtFixedFlow=.true.
     FKSExplicitSum=.true.
     FxFxPythia8FiniteTerms=.false.

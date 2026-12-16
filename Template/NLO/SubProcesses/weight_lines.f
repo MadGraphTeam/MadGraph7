@@ -13,6 +13,7 @@
          integer :: rejected_born_flow_points=0
          integer :: rejected_mc_kinematics_points=0
          integer :: rejected_nonfinite_points=0
+         integer(kind=8) :: history_matches=0,history_opposite=0
          logical, allocatable :: H_event(:)
          integer, allocatable :: itype(:),nFKS(:),fks_flavor_class(:)
      $        ,born_flavor_class(:),QCDpower(:),pdg(:,:)
@@ -378,6 +379,10 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          end function group_member
 
          integer function picked_scale_contr()
+         picked_scale_contr=group_scale_contr(icontr_picked)
+         end function picked_scale_contr
+
+         integer function group_scale_contr(leader)
 ! The contribution whose scales and strong coupling are those of the
 ! event picked for writing. The summed contributions need not share
 ! their scales: take the first one evaluated at the scales of the event
@@ -386,19 +391,89 @@ c packed group lists, scale weights, and any optional legacy snapshots.
 !           n-body kinematics (types 11 and 12, real-emission scales).
 ! H events: the real emission or MC term (types 1 and 13). Outside FxFx
 !           the G-function terms (8-10) use their counterevent scales.
+         integer, intent(in) :: leader
          integer k,ict
-         picked_scale_contr=icontr_picked
-         do k=1,group_size(icontr_picked)
-            ict=group_member(k,icontr_picked)
+         group_scale_contr=leader
+         do k=1,group_size(leader)
+            ict=group_member(k,leader)
             if (H_event(ict)) then
                if (itype(ict).ne.1 .and. itype(ict).ne.13) cycle
             elseif (itype(ict).eq.11 .or. itype(ict).eq.12) then
                cycle
             endif
-            picked_scale_contr=ict
+            group_scale_contr=ict
             return
          enddo
-         end function picked_scale_contr
+         end function group_scale_contr
+
+         subroutine inspect_history_rows(nlegs,flavours,unit)
+! Called after output on a diagnostic copy of the ordinary KL measure.
+! The first number is E[sign|point], the second is the fractional
+! reduction of the absolute weight at that same point.
+         integer, intent(in) :: nlegs,flavours(:,:),unit
+         integer i
+         double precision s,before,after
+         s=0d0
+         before=0d0
+         do i=1,icontr
+            s=s+sum(unwgt(1:niproc(i),i))
+            before=before+sum(abs(unwgt(1:niproc(i),i)))
+         enddo
+         call combine_history_rows(nlegs,flavours)
+         after=0d0
+         do i=1,icontr
+            after=after+sum(abs(unwgt(1:niproc(i),i)))
+         enddo
+         if (.not.(before.gt.0d0.and.after.le.before*(1d0+1d-10)))
+     $        error stop 'Invalid absolute weight in history audit'
+         write(unit,'(2(1x,es26.17e3))') s/before,(before-after)/before
+         end subroutine inspect_history_rows
+
+         subroutine combine_history_rows(nlegs,flavours)
+! Work on the original H group leaders after PDFs, at nominal weight.
+! A row can be absent from a partial history. Never change the member
+! lists or reuse the new sums for reweighting. The same (owner,fold)
+! selects the identical colour tags and the entire matrix of H scales.
+         integer, intent(in) :: nlegs,flavours(:,:)
+         integer i,j,ii,jj,hist,row,leaders(icontr),nleaders,k
+         nleaders=0
+         do i=1,icontr
+            if (.not.H_event(i).or.group_size(i).eq.0) cycle
+            do k=1,nleaders
+               ii=leaders(k)
+               if (ifold_cnt(i).ne.ifold_cnt(ii).or.
+     $             event_owner(i).ne.event_owner(ii)) cycle
+               if (y_bst(i).ne.y_bst(ii).or.
+     $             any(momenta(:,1:nlegs,i).ne.momenta(:,1:nlegs,ii)).or.
+     $             any(need_match(1:nlegs,i).ne.need_match(1:nlegs,ii))) cycle
+               if (g_strong(group_scale_contr(i)).ne.
+     $             g_strong(group_scale_contr(ii))) cycle
+               hist=native_ids(3,ii)
+               do j=1,niproc(i)
+                  if (unwgt(j,i).eq.0d0) cycle
+                  row=event_flavour(i,j,flavours)
+                  jj=row
+                  if (hist.gt.0) then
+                     if (row.gt.size(flavours,1)) cycle
+                     jj=flavours(row,hist)
+                  endif
+                  if (jj.le.0.or.jj.gt.niproc(ii)) cycle
+                  if (unwgt(jj,ii).eq.0d0) cycle
+                  if (any(parton_pdg(1:nlegs,j,i).ne.
+     $                    parton_pdg(1:nlegs,jj,ii))) cycle
+                  history_matches=history_matches+1
+                  if ((unwgt(j,i).lt.0d0).neqv.(unwgt(jj,ii).lt.0d0))
+     $                 history_opposite=history_opposite+1
+                  unwgt(jj,ii)=unwgt(jj,ii)+unwgt(j,i)
+                  unwgt(j,i)=0d0
+               enddo
+            enddo
+            if (any(unwgt(1:niproc(i),i).ne.0d0)) then
+               nleaders=nleaders+1
+               leaders(nleaders)=i
+            endif
+         enddo
+         end subroutine combine_history_rows
 
          subroutine allocate_born_spread_lines(nfolds)
          integer, intent(in) :: nfolds
