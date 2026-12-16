@@ -6459,6 +6459,9 @@ class RunCardNLO(RunCard):
         self.add_param('deltar_trials', 1,
                        comment='MC@NLO-Delta-r: positive number of independent '
                                'live Pythia8 trials per paired S row')
+        self.add_param('deltar_damping', True,
+                       comment='Suppress both Delta-r changes by min(1, kT / Q) '
+                               'using the real resolution and the S starting scale')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event

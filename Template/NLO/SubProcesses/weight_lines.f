@@ -332,6 +332,23 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          if (event_nFKS(ict).gt.0) event_owner=event_nFKS(ict)
          end function event_owner
 
+         integer function event_flavour(ict,iproc,flavours)
+! A native history can permute both legs and luminosity rows. Resolve
+! the outer row once in the same way for H/S pairing and LHE output.
+         integer, intent(in) :: ict,iproc,flavours(:,:)
+         integer hist,j
+         event_flavour=iproc
+         hist=native_ids(3,ict)
+         if (hist.le.0) return
+         do j=1,size(flavours,1)
+            if (flavours(j,hist).eq.iproc) then
+               event_flavour=j
+               return
+            endif
+         enddo
+         error stop 'Missing event flavour map'
+         end function event_flavour
+
          subroutine add_group_member(igroup,ict)
          integer, intent(in) :: igroup,ict
          group_size(igroup)=group_size(igroup)+1

@@ -2501,6 +2501,10 @@ contains
        endif
        write (12,*) 'AVE',virtual_fraction(kchan),average_virtual(0,kchan)
     enddo
+    ! The envelope and the event mix must use the same virtual prescription.
+    ! IDE rows are preserved by the split-grid combiner. Type 15 here holds
+    ! the entire finite virtual. Legacy and ordinary grids have no marker.
+    if (imode.ge.1.and..not.fixed_order.and.MCVirtualInS) write(12,'(a)') 'IDE 15'
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2515,10 +2519,11 @@ contains
     double precision :: saved_moment
     character(len=3) :: dummy
     character(len=4096) :: marker
-    logical :: saved_surrogate
+    logical :: saved_surrogate,saved_virtual_in_s
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
+    saved_virtual_in_s=.false.
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2528,8 +2533,11 @@ contains
           stop 1
        endif
        marker=adjustl(marker)
+       if (marker.eq.'IDE 15') saved_virtual_in_s=.true.
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
+    if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
+         error stop 'MCVirtualInS differs from mint_grids, rerun integration'
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2570,6 +2578,7 @@ contains
        unc(1,0)=unc(1,0)+unc(1,kchan)**2
     enddo
     unc(1,0)=sqrt(unc(1,0))
+    if (saved_virtual_in_s) read(12,*) dummy,idum
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans

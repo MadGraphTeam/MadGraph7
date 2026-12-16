@@ -32,7 +32,8 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_strength': ('double precision', 1.0),
             'deltar_cap': ('double precision', 0.0),
             'deltar_qfactor': ('double precision', 1.0),
-            'deltar_trials': ('integer', 1)}
+            'deltar_trials': ('integer', 1),
+            'deltar_damping': ('logical', True)}
 
 
 def enabled_card(mode=2):
@@ -74,6 +75,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card['deltar_strength'] = 0.5
         card['deltar_cap'] = 0.25
         card['deltar_trials'] = 3
+        card['deltar_damping'] = False
         include = io.StringIO()
         card.write_include_file(None, output_file=include)
         lines = dict(l.split('=', 1) for l in include.getvalue().split('\n')
@@ -81,6 +83,7 @@ class TestDeltarRunCard(unittest.TestCase):
         lines = dict((k.strip(), v.strip()) for k, v in lines.items())
         self.assertEqual(lines['deltar_mode'], '2')
         self.assertEqual(lines['deltar_trials'], '3')
+        self.assertEqual(lines['deltar_damping'].lower(), '.false.')
         self.assertEqual(float(lines['deltar_strength'].lower()
                                .replace('d', 'e')), 0.5)
         self.assertEqual(float(lines['deltar_cap'].lower()
@@ -128,6 +131,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card['deltar_strength'] = 0.5
         card['deltar_cap'] = 0.5
         card['deltar_trials'] = 4
+        card['deltar_damping'] = False
         output = io.StringIO()
         card.write(output)
         text = output.getvalue()

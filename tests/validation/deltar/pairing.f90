@@ -6,7 +6,7 @@ program test_deltar_pairing
   integer :: i,k
   real(dp) :: s, h(4), q(4), pt(3), original(4), p(0:3,4)
   real(dp) :: before,after,rate,moved,overlap,ceiling,strength,choice,expected
-  real(dp) :: u(11)
+  real(dp) :: u(11), profile(4)
   integer :: count1, count2
 
   ! Same-sign, empty, complete cancellation, and no earlier emission.
@@ -67,6 +67,36 @@ program test_deltar_pairing
   end do
   call check(count1==10.and.count2==20)
 
+  ! The raw kT can go to zero at *fixed* q below the threshold.
+  ! The entire allocation must still vanish, even with a saturated mark.
+  pt=10
+  do i=0,8
+     profile=real(i,dp)/8
+     h=[-4,0,0,0]
+     s=4
+     call redistribute(s,h,q,pt,1._dp,1._dp,0._dp,ceiling,overlap,moved,profile)
+     call check(moved==4*profile(1).and.s==4-moved.and.h(1)==-s.and.ceiling==0)
+  end do
+  ! Suppressing one H must never enlarge its partner's share. Check the
+  ! complementary ceiling draw using the same power suppression.
+  profile=[.25_dp,1._dp,0._dp,0._dp]
+  h=[-4,-4,0,0]
+  s=4
+  call redistribute(s,h,q,pt,1._dp,0._dp,0._dp,ceiling,overlap,moved,profile)
+  call check(moved==2.5_dp.and.s==1.5_dp.and.h(1)==-3.5_dp.and.h(2)==-2)
+  pt=0
+  count1=0
+  count2=0
+  do i=1,80
+     h=[-4,-4,0,0]
+     s=4
+     call redistribute(s,h,q,pt,0._dp,1._dp,(i-0.5_dp)/80,ceiling,overlap,moved,profile)
+     call check(s==4.and.moved==0)
+     if (ceiling==3) count1=count1+1
+     if (ceiling==5) count2=count2+1
+  end do
+  call check(count1==10.and.count2==40)
+
   ! Check signed and absolute sums for either sign of S, multiple
   ! flavours of H and stochastic trials. No owner may change sign.
   call random_seed(size=k)
@@ -81,7 +111,8 @@ program test_deltar_pairing
      rate=s+sum(h)
      strength=u(9)
      expected=sign(1._dp,s)
-     call redistribute(s,h,q,pt,strength,u(10),u(11),ceiling,overlap,moved)
+     call random_number(profile)
+     call redistribute(s,h,q,pt,strength,u(10),u(11),ceiling,overlap,moved,profile)
      after=abs(s)+sum(abs(h))
      call check(abs(rate-s-sum(h))<1e-13_dp)
      call check(abs(before-after-2*moved)<1e-13_dp)

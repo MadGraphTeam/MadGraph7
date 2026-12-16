@@ -119,6 +119,8 @@ $ion_pdf
  %(deltar_qfactor)s = deltar_qfactor ! resolution multiplier before the
                     ! lower cut (default 1, vary by a factor of two)
  %(deltar_trials)s = deltar_trials ! live Pythia8 trials per paired S row (>0)
+ %(deltar_damping)s = deltar_damping ! suppress both changes in the unresolved
+                    ! limit by min(1, real resolution / S shower start)
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

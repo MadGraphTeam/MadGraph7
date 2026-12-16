@@ -99,6 +99,7 @@ c timing statistics
       double precision job_started,job_finished,tTot
 c general MadFKS parameters
       include 'born_nhel.inc'
+      include 'has_ewsudakov.inc'
 C-----
 C  BEGIN CODE
 C-----  
@@ -160,6 +161,19 @@ c
       call get_user_params(ncalls0,itmax,
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
+      if (MCVirtualInS) then
+         if (abrv.ne.'all'.or..not.mcatnlo_delta.or.ickkw.ne.0.or.
+     $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
+     $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
+     $       any(nb_neutron.ne.0).or.has_ewsudakov.or.
+     $       event_norm.eq.'bias'.or.flavour_bias(2).ne.1.or.
+     $       do_rwgt_scale.or.do_rwgt_pdf.or.
+     $       QCD_squared_selected.ne.-1.or.QED_squared_selected.ne.-1.or.
+     $       SelectedCouplingOrders(1,0).ne.0.or.
+     $       VetoedContributionTypes(0).ne.0.or.
+     $       SelectedContributionTypes(0).ne.0)
+     $       error stop 'MCVirtualInS needs all orders and terms of unmerged pp PYTHIA8 Delta and nominal weights'
+      endif
       if (deltar_mode.ne.0.and.(do_rwgt_scale.or.do_rwgt_pdf))
      $    error stop 'DeltaR: disable scale and PDF reweighting'
 c Only do the reweighting when actually generating the events
@@ -225,6 +239,8 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
+      if (MCVirtualInS.and.qed_matching)
+     $     error stop 'MCVirtualInS requires QCD matching'
       call deltar_check()
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,product(ifold(1:ndim)))
@@ -307,6 +323,8 @@ c Mass-shell stuff. This is MC-dependent
 c     to restore grids:
 
          call read_grids_from_file
+         if (MCVirtualInS.and.ans(5,1).ne.0d0)
+     $       error stop 'MCVirtualInS: separate virtual grid found, rerun integration'
 
 c determine how many events for the virtual and how many for the no-virt
          ncall_virt=int(ans(5,1)/(ans(1,1)+ans(5,1)) * ncalls0)

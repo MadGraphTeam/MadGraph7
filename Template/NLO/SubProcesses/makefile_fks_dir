@@ -290,7 +290,7 @@ mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o
 mc_event_queues.o: mc_event_records.o mc_decision_ledger.o mint_module.o
 mc_native_generation.o: mc_event_queues.o mc_native_cohort.o
 driver_mintMC.o: mc_native_generation.o deltar_mint.o
-deltar_mint.o: deltar_pairing.o weight_lines.o mint_module.o FKSParams.o process_module.o scale_module.o run.inc
+deltar_mint.o: deltar_pairing.o weight_lines.o mint_module.o FKSParams.o process_module.o scale_module.o mc_native_context.o run.inc
 driver_mintMC.o fks_singular.o: mc_point_state.o
 mc_provider_worker.o: mc_native_context.o mc_batch_trace.o
 native_real_me_chooser.o: mc_decision_ledger.o mc_batch_trace.o

@@ -175,6 +175,18 @@
 2
 ! Default :: 2
 !
+! Combine the full finite virtual with the other S weights before
+! unweighting. In steps 1 and 2 this evaluates the loop at the first
+! supported fold of every Born point and reuses it in the other folds.
+! Step 0 still uses the adaptive virtual approximation. Unlike setting
+! MinVirtualFraction to one, this removes the separate residual stream.
+! The usual loop helicity sampling still applies. Set NHelForMCoverHels
+! to -1 to sum helicities before choosing the S fold and cancelling.
+! For unmerged, nominal pp QCD MC@NLO-Delta events only. Regenerate grids.
+#MCVirtualInS
+.false.
+! Default :: .false.
+!
 ! ==========================================================================
 ! Combination of matrix elements
 ! ==========================================================================

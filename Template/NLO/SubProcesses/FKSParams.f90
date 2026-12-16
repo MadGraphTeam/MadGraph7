@@ -19,6 +19,7 @@ module FKSParams
   ! Native virtual surrogate: 0 = grid/polynomial, 1 = colour dipoles,
   ! 2 = colour dipoles and logarithms of all Born pairs (default).
   integer :: VirtTrickSurrogate=2
+  logical :: MCVirtualInS=.false.
   logical :: MCExplicitKLSum=.false.
   logical :: MCSubtractionAtFixedFlow=.true.
   logical :: FKSExplicitSum=.true.
@@ -107,6 +108,8 @@ contains
                 write(*,*) 'Pythia8MMaxGamma must be between 0.001 and 5000 GeV.'
                 stop 1
              endif
+          else if (buff .eq. '#MCVirtualInS') then
+             read(68,*,end=999) MCVirtualInS
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
@@ -253,6 +256,7 @@ contains
        write(*,*) ' > FKSFinalRecoil            = ',FKSFinalRecoil
        write(*,*) ' > FKSISRMapping             = ',FKSISRMapping
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
+       write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
@@ -284,6 +288,7 @@ contains
     FKSFinalRecoil=0
     FKSISRMapping=0
     Pythia8MMaxGamma=10d0
+    MCVirtualInS=.false.
     MCExplicitKLSum=.false.
     MCSubtractionAtFixedFlow=.true.
     FKSExplicitSum=.true.

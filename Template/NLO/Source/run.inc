@@ -88,6 +88,9 @@ c deltar_qfactor scales the resolution before the lower cut is applied.
       common /c_deltar_qfactor/ deltar_qfactor
       integer                deltar_trials
       common /c_deltar_trials/ deltar_trials
+c Multiply both transfers by min(1, kT / S start), before the kT floor.
+      logical                 deltar_damping
+      common /c_deltar_damping/ deltar_damping
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

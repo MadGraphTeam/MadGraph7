@@ -28,7 +28,7 @@
       contains
       subroutine deltar_check()
       use process_module, only: qed_matching
-      use FKSParams, only: MCExplicitKLSum,MCSubtractionAtFixedFlow
+      use FKSParams, only: MCSubtractionAtFixedFlow
       implicit none
       include 'run.inc'
       character*7 event_norm
@@ -44,8 +44,8 @@
      $    any(lpp.ne.1).or.ickkw.ne.0.or.qed_matching.or.
      $    any(nb_proton.ne.1).or.any(nb_neutron.ne.0))
      $   error stop 'DeltaR needs unmerged pp QCD MC@NLO-Delta with PYTHIA8'
-      if (MCExplicitKLSum.or..not.MCSubtractionAtFixedFlow)
-     $   error stop 'DeltaR requires fixed flow and no explicit KL sum'
+      if (.not.MCSubtractionAtFixedFlow)
+     $   error stop 'DeltaR requires fixed flow'
       if (store_rwgt_info.or.do_rwgt_scale.or.do_rwgt_pdf.or.
      $    event_norm.eq.'bias'.or.flavour_bias(2).ne.1)
      $   error stop 'DeltaR supports nominal equal-magnitude weights only'
@@ -53,11 +53,14 @@
      $   error stop 'DeltaR: rebuild with DELTAR_PYTHIA8 pointing to the shower installation'
       write(*,*) 'MG7_DELTAR mode, strength, cap, trials:',
      $     deltar_mode,deltar_strength,deltar_cap,deltar_trials
+      write(*,*) 'MG7_DELTAR damping, qfactor:',
+     $     deltar_damping,deltar_qfactor
       end subroutine
 
       subroutine deltar_apply(born,xbjrk,valid)
       use mint_module, only: imode,ndim,ifold,envelope_padding
       use scale_module, only: born_flow_picked,emsca_S_hard,scaleMCcut
+      use mc_native_context, only: history_flavours
       use weight_lines
       implicit none
       include 'nexternal.inc'
@@ -71,13 +74,13 @@
      $     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
       integer,parameter :: nb=nexternal-1
-      integer :: i,j,k,is,js,ib,ij,sector,n,lc,rc,src,fold
+      integer :: i,j,k,is,js,ib,ij,sector,n,lc,rc,src,fold,outer_row
       integer :: jpart(7,-nexternal+3:2*nexternal-3),ids(nb),
      $     col(2,nb),seeds(deltar_trials)
       integer,allocatable :: owner(:),row(:)
-      double precision,allocatable :: h(:),q(:)
+      double precision,allocatable :: h(:),q(:),damping(:)
       double precision :: p(0:3,nb),boost,plus(nb),minus(nb),pt(deltar_trials),
-     $     start,r,cap,u,overlap,moved,ceiling,s,qh
+     $     start,r,cap,u,overlap,moved,ceiling,s,qh,kt
       double precision,external :: ran2
 
 ! There is a single S group with one row per Born flavour.
@@ -135,7 +138,8 @@
       n=sum(niproc(1:icontr),mask=H_event(1:icontr)
      $     .and.group_size(1:icontr).gt.0)
       if (n.eq.0) return
-      allocate(h(n),q(n),owner(n),row(n))
+      allocate(h(n),q(n),owner(n),row(n),damping(n))
+      damping=1d0
       do js=1,niproc(is)
          s=unwgt(js,is)
          if (s.eq.0d0) cycle
@@ -150,19 +154,33 @@
          do i=1,icontr
             if (.not.H_event(i).or.group_size(i).eq.0) cycle
             sector=event_owner(i)
+            if (sector.gt.FKS_INTEGRATED) cycle
+            if (HAS_PHYSICAL_FKS_CLASSES.and.
+     $          BORN_FLAVOR_INDEX_D(sector).ne.born_flavor_class(is))
+     $          cycle
             ij=fks_i_d(sector)
-            qh=resolution(momenta(:,:,i),ij,fks_j_d(sector))
-            if (.not.ieee_is_finite(qh).or.qh.le.0d0) cycle
-            qh=max(scaleMCcut,deltar_qfactor*qh)
+            kt=resolution(momenta(:,:,i),ij,fks_j_d(sector))
+            if (.not.ieee_is_finite(kt).or.kt.le.0d0) cycle
+            qh=max(scaleMCcut,deltar_qfactor*kt)
             if (qh.ge.start) cycle
             do j=1,niproc(i)
                if (sign(1d0,s)*unwgt(j,i).ge.0d0) cycle
-               if (any(parton_pdg_uborn(1:nb,j,i).ne.ids)) cycle
+! The H weight already contains the sum over native histories.
+! Project its event owner's luminosity row exactly as for the outer
+! sector's S terms. A native Born can have a different flavour and
+! different momenta and must not determine this association.
+               outer_row=event_flavour(i,j,history_flavours)
+               if (outer_row.gt.iproc_save(sector))
+     $            error stop 'DeltaR: invalid outer flavour index'
+               if (eto(outer_row,sector).ne.js) cycle
                n=n+1
                owner(n)=i
                row(n)=j
                h(n)=unwgt(j,i)
                q(n)=qh
+! Use the raw resolution, not the floored threshold. Both the transfer
+! and the optional ceiling must vanish in the unresolved limit.
+               if (deltar_damping) damping(n)=min(1d0,kt/start)
             enddo
          enddo
          if (n.eq.0) cycle
@@ -183,7 +201,7 @@
          u=0d0
          if (cap.gt.0d0) u=ran2()
          call redistribute(s,h(:n),q(:n),pt,r,cap,u,ceiling,
-     $        overlap,moved)
+     $        overlap,moved,damping(:n))
          if (ceiling.gt.0d0) then
             deltar_ceiling(js)=ceiling
             ncapped=ncapped+1

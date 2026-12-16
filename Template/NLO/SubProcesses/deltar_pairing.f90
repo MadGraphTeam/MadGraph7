@@ -31,15 +31,20 @@ contains
   ! Split the available S magnitude proportionally among opposite signs
   ! BEFORE marking. This bounds the transfer by |H| times an emission
   ! probability, even where the positive S weight is very large.
-  subroutine redistribute(s,h,q,pt,strength,cap,uniform,ceiling,overlap,moved)
+  subroutine redistribute(s,h,q,pt,strength,cap,uniform,ceiling,overlap,moved,damping)
     real(dp), intent(inout) :: s,h(:)
     real(dp), intent(in) :: q(:),pt(:),strength,cap,uniform
+    real(dp), intent(in), optional :: damping(:)
     real(dp), intent(out) :: ceiling,overlap,moved
     real(dp) :: total,remaining,p,amount,allocated_h,cut,sgn
     real(dp) :: capped(size(h))
     integer :: i
 
     if (size(h)/=size(q) .or. size(pt)==0) error stop 'DeltaR: invalid sample dimensions'
+    if (present(damping)) then
+       if (size(damping)/=size(h) .or. .not.all(damping>=0.and.damping<=1)) &
+            error stop 'DeltaR: invalid damping'
+    end if
     if (.not.all(ieee_is_finite(pt)) .or. any(pt<0)) error stop 'DeltaR: invalid trial'
     if (.not.all(ieee_is_finite(q)) .or. any(q<=0)) error stop 'DeltaR: invalid resolution'
     if (.not.all([strength,cap,uniform]>=0 .and. [strength,cap,uniform]<=1)) &
@@ -54,6 +59,9 @@ contains
     do i=1,size(h)
        if (sgn*h(i)>=0) cycle
        allocated_h = abs(h(i))*(overlap/total)
+       ! Never renormalize the remaining shares. A singular partner
+       ! must retain its power suppression even when it is the only one.
+       if (present(damping)) allocated_h = allocated_h*damping(i)
        p = real(count(pt>q(i)),dp)/size(pt)
        amount = allocated_h*strength*p
        h(i) = h(i)+sgn*amount

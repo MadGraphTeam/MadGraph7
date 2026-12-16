@@ -4193,18 +4193,8 @@ c found the contribution that should be written:
       iproc_picked=j
       if (H_event(icontr_picked)) then
          Hevents=.true.
-         i_process_addwrite=iproc_picked
-         if(native_ids(3,icontr_picked).gt.0)then
-            i_process_addwrite=0
-            do i=1,size(history_flavours,1)
-               if(history_flavours(i,native_ids(3,icontr_picked)).eq.
-     $              iproc_picked)then
-                  i_process_addwrite=i
-                  exit
-               endif
-            enddo
-            if(i_process_addwrite.eq.0)stop 'Missing event flavour map'
-         endif
+         i_process_addwrite=event_flavour(icontr_picked,iproc_picked,
+     $        history_flavours)
          iFKS_picked=event_owner(icontr_picked)
          ifold_picked=ifold_cnt(icontr_picked)
          showerscaleH(1:ndelH,1:ndelH)=emsca_H(iFKS_picked,ifold_picked
@@ -7160,6 +7150,7 @@ c     helicity contributions for the Q-terms of collinear limit.
  547  continue
       collect_surrogate=VirtTrickSurrogate.ge.1.and.
      $     first_virtual_evaluation
+     $     .and..not.(MCVirtualInS.and.nlo_ps.and.imode.ge.1)
      $     .and.born_spread_phase.ne.1.and.born_spread_phase.ne.2
       if (first_virtual_evaluation) call vs_clear_links
 c Separate virtual events need only the colour links from this loop.
@@ -7253,6 +7244,28 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
          endif
       enddo
 
+c Place the exact finite loop in the Born-like type-15 record. This
+c replaces the approximation and leaves the type-14 residual at zero,
+c including f(5) and its separate event stream. The first valid fold
+c owns the cache, as in the sampled evaluation below. Leave training
+c and the fixed-order integrator untouched.
+      if (MCVirtualInS.and.nlo_ps.and.imode.ge.1.and.
+     $    (abrv.eq.'all'.or.abrv.eq.'novi')) then
+         if (first_virtual_evaluation) then
+            vs_vcomp=.false.
+            if(timing_sampled)call timing_enter(timing_virtual)
+            call binothlha_frame(p_born,born_wgt,virt_wgt_save)
+            if(timing_sampled)call timing_leave(timing_virtual)
+            amp_split_virt_save=amp_split_finite_ML
+            virtual_over_born=0d0
+            if (born_wgt.ne.0d0)
+     $          virtual_over_born=virt_wgt_save/born_wgt
+            virtual_fold_ready=.true.
+         endif
+         amp_split_avv=amp_split_virt_save
+         goto 551
+      endif
+
 c The scalar fit is valid only for one virtual Born order normalized by
 c the same Born used to build its features. Otherwise retain the native
 c per-order grid/polynomial and clear any current-point fit state.
@@ -7342,6 +7355,7 @@ c even when different amplitude orders cancel in the summed residual.
          enddo
       endif
 
+ 551  continue
 c eq.(MadFKS.C.13)
       if(abrv.ne.'virt')then
          ! this is to update the amp_split array
