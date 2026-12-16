@@ -31,12 +31,12 @@ def combine(means, errors):
 
 
 # Numbers of phase-space points of the iterations in the program below
-# (doubling, as in MINT); they only matter where the grids are fixed.
+# (doubling, as in the automatic setup).
 POINTS = [100., 200., 400., 800., 1600.]
 
 
 def combine_points(means, errors, points):
-    """Oracle for MINT step 1 of (N)LO+PS runs: weights from the number of points."""
+    """Combine estimates with prescribed effective point counts."""
     total = sum(points)
     weights = [n / total for n in points]
     return (sum(w * m for w, m in zip(weights, means)),
@@ -117,9 +117,11 @@ class TestMintUncertainty(unittest.TestCase):
     def test_reported_variance_matches_exhaustive_independent_noise(self):
         # Enumerate every independent +/-sigma outcome for five iterations.
         # The population variance is exact and does not reuse the combiner.
-        mean, population_variance, reported_variance = self.run_case('ensemble')['ENSEMBLE']
-        self.assertAlmostEqual(mean, 3.)
-        self.assertAlmostEqual(population_variance, reported_variance, places=13)
+        for mode in ('ensemble', 'fo_ensemble', 'fo_frozen_noise'):
+            with self.subTest(mode=mode):
+                mean, population_variance, reported_variance = self.run_case(mode)['ENSEMBLE']
+                self.assertAlmostEqual(mean, 3.)
+                self.assertAlmostEqual(population_variance, reported_variance, places=13)
 
     def test_channels_use_total_weights_and_retain_zero_error_history(self):
         result = self.run_case('unequal')
@@ -138,7 +140,7 @@ class TestMintUncertainty(unittest.TestCase):
         self.assertNotAlmostEqual(result['TOTAL'][1]**2,
                                   result['CHANNEL1'][1]**2 + result['CHANNEL2'][1]**2)
 
-    def test_mc_and_automatic_callers_use_same_variance_rule(self):
+    def test_mc_grid_setup_keeps_variance_rule_when_doubling(self):
         for mode in ('mc', 'adaptive'):
             with self.subTest(mode=mode):
                 self.assert_combined(self.run_case(mode), [5., 9., -2., 4., 11.],
@@ -165,22 +167,50 @@ class TestMintUncertainty(unittest.TestCase):
         self.assertEqual(result['RESTART'], [3., 2., 2.])
 
     def test_mint1_resumes_after_rejected_iterations(self):
-        for mode, rejected in (('reject', (4,)), ('reject_fo', (4,)),
+        for mode, rejected in (('reject', (4,)),
                                ('reject_twice', (4, 5)),
                                ('reject_separate', (4, 7))):
             with self.subTest(mode=mode):
                 result = self.run_case(mode)
                 means = [10. * j for j in range(1, 11) if j not in rejected]
                 self.assertEqual(result['INCLUDED'], [len(means)])
-                if mode == 'reject_fo':
-                    self.assert_combined(result, means, [1.] * len(means))
-                else:
-                    # MINT step 1 of an MC@NLO run: fixed grids, equal
-                    # numbers of points, so a plain average.
-                    mean, error, _ = combine_points(means, [1.] * len(means),
-                                                    [1.] * len(means))
-                    self.assertAlmostEqual(result['TOTAL'][0], mean, places=12)
-                    self.assertAlmostEqual(result['TOTAL'][1], error, places=12)
+                mean, error, _ = combine_points(means, [1.] * len(means),
+                                                [1.] * len(means))
+                self.assertAlmostEqual(result['TOTAL'][0], mean, places=12)
+                self.assertAlmostEqual(result['TOTAL'][1], error, places=12)
+
+    def test_frozen_fo_includes_large_fluctuations(self):
+        result = self.run_case('reject_fo')
+        self.assertEqual(result['INCLUDED'], [10])
+        self.assertAlmostEqual(result['TOTAL'][0], (550. - 40. + 1.e6) / 10.)
+        self.assertAlmostEqual(result['TOTAL'][1], math.sqrt(9. + 4.e5**2) / 10.)
+
+    def test_replica_floor_survives_hypercube_rounding(self):
+        # 17 points on 2**3 hypercubes normally rounds down to 16.
+        self.assertEqual(self.run_case('fo_floor')['CALLS'], [16., 24.])
+
+    def test_fo_zero_contribution_keeps_its_point_count(self):
+        counts = [n * math.sqrt(i) for i, n in enumerate(POINTS, 1)]
+        mean, error, _ = combine_points([5., 9., 0., 4., 11.], [1., 4., 0., 3., 1.5], counts)
+        result = self.run_case('fo_zero')
+        self.assertAlmostEqual(result['TOTAL'][0], mean)
+        self.assertAlmostEqual(result['TOTAL'][1], error)
+        self.assertAlmostEqual(result['POINTS'][0], sum(counts))
+
+    def test_fo_iteration_weights_and_histogram_coefficients(self):
+        adaptive = [n * math.sqrt(i) for i, n in enumerate(POINTS, 1)]
+        for mode, counts in [('fo_adapt', adaptive), ('fo_frozen', POINTS)]:
+            with self.subTest(mode=mode):
+                result = self.run_case(mode)
+                mean, error, weights = combine_points([5., 9., -2., 4., 11.],
+                                                      [1., 4., 2., 3., 1.5], counts)
+                self.assertAlmostEqual(result['TOTAL'][0], mean, places=13)
+                self.assertAlmostEqual(result['TOTAL'][1], error, places=13)
+                self.assertAlmostEqual(result['POINTS'][0], sum(counts))
+                self.assertAlmostEqual(result['HWU'][0], weights[-1])
+                self.assertAlmostEqual(result['HWU'][1], sum(weights[:-1]))
+        self.assertAlmostEqual(self.run_case('fo_adapt')['TOTAL'][0],
+                               self.run_case('fo_other')['TOTAL'][0], places=13)
 
     def test_mint_step1_weights_iterations_by_points(self):
         result = self.run_case('mint1')
@@ -209,12 +239,12 @@ class TestMintUncertainty(unittest.TestCase):
         # comes with a larger error. With fixed grids the expectation of the
         # combination must be that of a single iteration.
         self.assertAlmostEqual(self.run_case('skewed_mint1')['SKEWED'][0], 3., places=13)
-        # Grid set-up and fixed order keep the 1/error weights (adapting
-        # grids), which are biased for such an ensemble.
+        self.assertAlmostEqual(self.run_case('skewed_fo')['SKEWED'][0], 3., places=13)
+        # MC grid set-up retains the legacy estimator.
         legacy = sum(combine([SKEWED[k][0] for k in pattern],
                              [SKEWED[k][1] for k in pattern])[0]
                      for pattern in itertools.product((0, 1), repeat=5)) / 32.
-        self.assertAlmostEqual(self.run_case('skewed_fo')['SKEWED'][0], legacy, places=12)
+        self.assertAlmostEqual(self.run_case('skewed_mc')['SKEWED'][0], legacy, places=12)
         self.assertLess(legacy, 2.6)
 
 
@@ -227,7 +257,8 @@ integer :: j,count,pattern
 logical :: done1,done2
 double precision :: means(5),errors(5),first_channel(5),e1,e2,total,total_squared,noise
 call get_command_argument(1,mode)
-fixed_order=.true.
+fixed_order=index(mode,'fo_').eq.1.or.mode.eq.'skewed_fo'
+fo_frozen=index(mode,'fo_frozen').eq.1.or.mode.eq.'reject_fo'
 nlo_ps=.false.
 nchans=2
 imode=0
@@ -238,6 +269,16 @@ if(index(mode,'mint1').eq.1) then
 endif
 if(mode.eq.'mc') fixed_order=.false.
 if(mode.eq.'adaptive') double_events=.true.
+if(mode.eq.'fo_floor') then
+ ndim=3
+ ncalls0=17
+ call initialize_even_random_numbers
+ count=ncalls
+ fo_min_points=17
+ call initialize_even_random_numbers
+ write(*,*) 'CHECK CALLS',count,ncalls
+ stop
+endif
 if(index(mode,'reject').eq.1) then
  fixed_order=mode.eq.'reject_fo'
  nchans=1
@@ -255,7 +296,11 @@ if(index(mode,'reject').eq.1) then
  nhits_in_grids=0
  regridded=.false.
  call setup_basic_mint
- call setup_imode_1
+ if(fo_frozen) then
+  call setup_imode_m1
+ else
+  call setup_imode_1
+ endif
  call setup_common
  do j=1,10
   call start_iteration
@@ -304,7 +349,7 @@ if(index(mode,'skewed').eq.1) then
  write(*,*) 'CHECK SKEWED',total/32d0
  stop
 endif
-if(mode.eq.'ensemble') then
+if(mode.eq.'ensemble'.or.mode.eq.'fo_ensemble'.or.mode.eq.'fo_frozen_noise') then
  nchans=1
  errors=[1d0,4d0,2d0,3d0,1.5d0]
  total=0d0
@@ -320,6 +365,7 @@ if(mode.eq.'ensemble') then
    vtot(1:2,0)=3d0+noise
    vtot(1:2,1)=vtot(1:2,0)
    etot(1:2,0:1)=errors(j)
+   iteration_points=100d0*2**(j-1)
    call combine_iterations
   enddo
   total=total+ans(2,0)
@@ -342,7 +388,10 @@ elseif(mode.eq.'lastzero') then
  means(3)=0d0
 elseif(mode.eq.'lastnegative') then
  means(3)=-7d0
-elseif(mode.eq.'mint1other') then
+elseif(mode.eq.'fo_zero') then
+ means(3)=0d0
+ errors(3)=0d0
+elseif(mode.eq.'mint1other'.or.mode.eq.'fo_other') then
  errors=[3d0,1d0,5d0,0.5d0,2d0]
 endif
 do j=1,count

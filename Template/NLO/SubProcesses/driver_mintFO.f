@@ -799,6 +799,7 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
 
          f(1)=abs(f(2))
          f(5)=abs(f(3))
+         if (fo_frozen) return
          if (sum) then
             call fill_MC_integer(max(nFKS_sector,1),iran_picked,
      $           abs(sig_no_nbody))
@@ -1054,7 +1055,7 @@ c Include PDFs and alpha_S and reweight to include the uncertainties
 c Include the bias weight specified in the bias_weight_function
       call include_bias_wgt
 c Fit the virtual surrogate after the PDF and bias factors are included.
-      call virt_surrogate_fit_point
+      if (.not.fo_frozen) call virt_surrogate_fit_point
 
       if (doreweight) then
          if (do_rwgt_scale) call reweight_scale
@@ -1071,8 +1072,8 @@ c Fit the virtual surrogate after the PDF and bias factors are included.
       endif
 
 c Importance sampling for FKS configurations
-      if (real_channel_type.eq.1) then
-c There is no sampled FKS integer in the hard contribution.
+      if (fo_frozen.or.real_channel_type.eq.1) then
+c Frozen grids need no training. The hard contribution samples no integer.
          continue
       elseif (sum) then
          call get_wgt_nbody(sig)
@@ -1366,6 +1367,8 @@ c
       common/mc_int2/volh,mc_hel,ihel,fillh
       integer random_offset_split
       common /c_random_offset_split/ random_offset_split
+      integer fo_stream
+      common /c_fo_stream/ fo_stream
       logical done
       character*4096 buffer
 c-----
@@ -1376,6 +1379,9 @@ c-----
       done=.false.
       nchans=0
       real_channel_type=0
+      fo_frozen=.false.
+      fo_min_points=0
+      fo_stream=0
       do while (.not. done)
          read(83,'(a)',err=222,end=222) buffer
          if (buffer(1:7).eq.'NPOINTS') then
@@ -1482,6 +1488,13 @@ c MadLoop (see HELFILTER_PER_VIRTUAL_FLAVOR): sum the helicities.
             write(*,*) 'Running Configuration Number(s): '
      $           ,(iconfigs(kchan),kchan=1,nchans)
             write(*,*) 'initial-or-final',(ini_fin_fks(kchan),kchan=1,nchans)
+         elseif(buffer(1:11).eq.'FO_STREAM =') then
+            read(buffer(12:),*) fo_stream
+         elseif(buffer(1:15).eq.'FO_MIN_POINTS =') then
+            read(buffer(16:),*) fo_min_points
+         elseif(buffer(1:11).eq.'FO_FROZEN =') then
+            read(buffer(12:),*) fo_frozen
+            write (*,*) 'Frozen fixed-order sampling:',fo_frozen
          elseif(buffer(1:5).eq.'SPLIT') then
             read(buffer(8:),*) random_offset_split
             write (*,*) 'Splitting channel:',random_offset_split
@@ -1518,6 +1531,9 @@ c MadLoop (see HELFILTER_PER_VIRTUAL_FLAVOR): sum the helicities.
  222     done=.true.
       enddo
       close(83)
+      if (fo_frozen.and.(irestart.ne.-1.or.ncall.le.0)) then
+         error stop 'Frozen production requires grids and NPOINTS'
+      endif
       if (real_channel_type.eq.1) then
          if (ickkw.ne.0.or.abrv.eq.'born'.or.abrv.eq.'bovi'.or.
      $       abrv.eq.'bosk'.or.abrv(1:2).eq.'vi') then

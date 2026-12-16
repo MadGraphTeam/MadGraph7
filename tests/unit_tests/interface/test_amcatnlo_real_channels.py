@@ -323,6 +323,108 @@ class TestRealChannelJobs(unittest.TestCase):
         self.assertTrue(all(job['real_channels_x0'] == 0.1 for job in merged))
         self.assertTrue(all(job['split'] == 0 for job in merged))
 
+    def setup_results(self):
+        self.write_channels(['1.0'], ['1'])
+        jobs = self.command.create_jobs_to_run({'only_generation': False}, ['P0_test'],
+                                               .01, 'all', -1, 'NLO')[0]
+        self.command.cross_sect_dict = dict(xsect=100., xseca=125., errt=10., erra=5.)
+        for job, result, error in zip(jobs, [80., 20.], [8., .5]):
+            job.update(dirname=os.path.join(self.subprocess, 'all_G' + job['channel']),
+                       result=result, resultABS=1.25 * result, error=error,
+                       errorABS=1., niters_done=2, npoints_done=1000, time_spend=1.)
+        return jobs
+
+    def test_refine_once_then_produce_all_groups(self):
+        self.command.options = {'run_mode': 1, 'cluster_size': 100}
+        jobs = self.setup_results()
+        self.assertEqual([j['fo_stream'] for j in jobs], [1, 2])
+        self.assertTrue(all(j['fo_phase'] == 'setup' and j['split'] == 0 for j in jobs))
+        plan = self.command.plan_fixed_order(.01, 0, jobs)
+        # 2000 * (8 / sqrt(.8))**2 = 160000 projected points.
+        # 15% buys five iterations of 4800 points, enough for two replicas.
+        work, collect = self.command.split_jobs_fixed_order(plan, jobs)
+        self.command.assign_fo_streams(work, 2)
+        self.assertEqual(len(work), 2)
+        self.assertEqual([j['fo_stream'] for j in work], [3, 4])
+        self.assertTrue(all(j['fo_phase'] == 'refine' and j['niters'] == 5
+                            and j['npoints'] == 2400 and j['wgt_mult'] == .5
+                            and j['fo_min_points'] == 2000 for j in work))
+        self.assertEqual(collect, [jobs[1]] + work)
+        for j in work:
+            j.update(result=40., resultABS=50., error=1., niters_done=5, npoints_done=2400)
+        with mock.patch.object(self.command, 'combine_split_order_grids') as merge:
+            combined = self.command.combine_split_order_run(collect)
+            merge.assert_called_once_with(work)
+            prod = self.command.plan_fixed_order(.01, 1, combined)
+            fresh, collect = self.command.split_jobs_fixed_order(prod, collect)
+            self.assertEqual(fresh, collect)
+            self.assertEqual({j['channel_type'] for j in fresh}, {0, 1})
+            self.assertTrue(all(j['fo_phase'] == 'production' and j['niters'] == 1
+                                and j['npoints'] >= 1000 for j in fresh))
+            self.command.combine_split_order_run(fresh)
+            merge.assert_called_once()
+
+    def test_splitting_and_streams_are_independent_of_timing_and_order(self):
+        jobs = self.setup_results()
+        def schedule(options):
+            self.command.options = options
+            plan = self.command.plan_fixed_order(.005, 0, jobs)
+            work, _ = self.command.split_jobs_fixed_order(plan, jobs)
+            self.command.assign_fo_streams(work, 2)
+            return [(j['channel'], j['split'], j['fo_stream'], j['niters'],
+                     j['npoints'], j['wgt_mult']) for j in work]
+
+        local = schedule({'run_mode': 2, 'nb_core': 4})
+        self.assertEqual(len(local), 4)
+        jobs.reverse()
+        jobs[0]['time_spend'], jobs[1]['time_spend'] = 1.e9, 0.
+        self.assertEqual(local, schedule({'run_mode': 1, 'cluster_size': 4}))
+        self.assertEqual(len(schedule({'run_mode': 0})), 1)
+        self.command.assign_fo_streams(jobs, 0)
+        self.assertEqual([j['fo_stream'] for j in jobs], [2, 1])
+
+    def test_small_pilot_skips_refinement_and_retries_only_after_production(self):
+        self.command.options = {'run_mode': 2, 'nb_core': 4}
+        jobs = self.setup_results()
+        self.command.cross_sect_dict['errt'] = .01
+        prod = self.command.plan_fixed_order(.1, 0, jobs)
+        self.assertEqual(len(prod), 2)
+        self.assertTrue(all(j['fo_phase'] == 'production' for j in prod))
+        self.assertEqual(self.command.plan_fixed_order(.1, 1, prod), [])
+        self.command.cross_sect_dict['errt'] = 10.
+        retry = self.command.plan_fixed_order(.01, 1, prod)
+        self.assertEqual([j['fo_phase'] for j in retry], ['production', 'production'])
+        prod[1]['error'] = .001
+        retry = self.command.plan_fixed_order(.01, 1, prod)
+        self.assertEqual([j['channel'] for j in retry], [jobs[0]['channel']])
+        self.assertGreaterEqual(retry[0]['npoints'], 4000)
+
+    def test_restart_generates_fresh_points_even_if_precision_was_met(self):
+        self.command.options = {'run_mode': 0}
+        jobs = self.setup_results()
+        self.command.cross_sect_dict['errt'] = .01
+        for job in jobs:
+            job.update(fo_phase='production', fo_min_points=1000)
+        automatic = self.command.update_jobs_to_run(.01, -1, jobs)
+        self.assertEqual([j['fo_phase'] for j in automatic], ['production'] * 2)
+        self.command.run_card['npoints_fo'] = 2500
+        self.command.run_card['niters_fo'] = 3
+        manual = self.command.update_jobs_to_run(-1, -1, jobs)
+        self.assertEqual(len(manual), 2)
+        for job in manual:
+            self.assertEqual(job['fo_phase'], 'manual')
+            self.assertEqual((job['npoints'], job['niters']), (2500, 3))
+            self.assertNotIn('fo_min_points', job)
+        self.assertEqual(self.command.update_jobs_to_run(-1, 3, manual), [])
+
+    def test_fortran_point_counter_can_force_extra_replicas(self):
+        self.command.options = {'run_mode': 0}
+        jobs = self.setup_results()
+        jobs[0].update(npoints=amcatnlo.__maxint__, fo_phase='production')
+        work, _ = self.command.split_jobs_fixed_order(jobs[:1], jobs)
+        self.assertEqual(len(work), 2)
+        self.assertTrue(all(j['npoints'] < amcatnlo.__maxint__ for j in work))
+
     def test_mixed_grid_group_rejected_before_files_are_read(self):
         common = dict(p_dir='P0_test', channel='1', configs='1', real_channels_x0=0.1)
         jobs = [dict(common, channel_type=0), dict(common, channel_type=1)]
@@ -365,7 +467,7 @@ class TestRealChannelJobs(unittest.TestCase):
     def test_tiny_imprecise_job_does_not_require_relative_accuracy(self):
         self.command.cross_sect_dict = dict(xsect=1000., xseca=1000.,
                                             errt=10., erra=10.)
-        tiny = dict(resultABS=1.e-6, errorABS=1.e-6)
+        tiny = dict(resultABS=1.e-6, errorABS=1.e-6, error=1.e-6, fo_phase='production')
         # The total requires more precision, but this 100%-uncertain job's
         # absolute error is negligible in the existing global error budget.
         self.assertEqual(self.command.update_jobs_to_run(.001, 1, [tiny]), [])

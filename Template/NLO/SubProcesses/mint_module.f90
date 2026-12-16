@@ -199,8 +199,12 @@ module mint_module
   ! Keep the legacy harmonic errors used to choose iteration weights apart
   ! from the propagated uncertainty of the weighted estimator itself.
   double precision, dimension(nintegrals), private :: iteration_weight_unc
-  ! MINT step 1 of (N)LO+PS runs instead weights the iterations by their
-  ! number of phase-space points (see combine_iterations).
+  ! Frozen FO production uses the FO integrand (imode=0 after reading
+  ! the grids), without any updates to the sampling distributions.
+  logical, public :: fo_frozen=.false.
+  integer, public :: fo_min_points=0
+  double precision, public :: fo_weight_sum=0d0
+  ! In FO these are effective counts including the per-point factor.
   double precision, dimension(nintegrals), private :: iteration_points, &
        included_points,special_loop_points
   double precision, dimension(nintegrals,3), private :: ans3,unc3,npt3
@@ -252,7 +256,7 @@ module mint_module
 
 ! functions and subroutines:
   public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
-  public :: get_mint_wgt
+  public :: get_mint_wgt,fo_point_weight
   public :: born_spread_configure,born_spread_set_point
   public :: born_spread_observe_sample,born_spread_get_factor
   public :: born_spread_load_table,born_spread_write_table
@@ -1353,17 +1357,19 @@ contains
     call print_results_current_iteration(efrac)
 ! Keep sampling information even from an iteration rejected for a large
 ! fluctuation: these observations identify channels needing more points.
-    call update_channel_sampling
-    call check_fractional_uncertainty(efrac)
+    if (.not.fo_frozen) call update_channel_sampling
+    ! A production or refinement batch must include even a large
+    ! fluctuation. Retain recovery only for the automatic FO pilot and MC.
+    if (.not.fixed_order.or.double_events) call check_fractional_uncertainty(efrac)
     if (reset) return ! iteration was not accurate enough: do not include it
     call bootstrap_virtual_envelopes
     call combine_iterations
-    call combine_final_three_iterations
+    if (.not.fixed_order) call combine_final_three_iterations
     if (fixed_order) then
        call accum(.true.)
        call HwU_accum_iter(.true.,ntotcalls(1),HwU_values)
     endif
-    if (imode.eq.0) then
+    if (imode.eq.0.and..not.fo_frozen) then
        call update_virtual_fraction
        call update_integration_grids
     endif
@@ -1405,10 +1411,13 @@ contains
     integer :: i
 ! Quit if the desired accuracy has been reached
     iterations_done=.false.
+    if (fo_frozen.or.ans(1,0).eq.0d0) return
     if (nit_included.ge.min_it .and. accuracy.gt.0d0) then
        if (unc(1,0)/ans(1,0)*max(1d0,chi2(1,0)/dble(nit_included-1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy'
           iterations_done=.true.
+       elseif (fixed_order.or.ans_l3(1).eq.0d0) then
+          return
        elseif(unc_l3(1)/ans_l3(1)*max(1d0,chi2_l3(1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy in last 3 iterations'
           iterations_done=.true.
@@ -1561,44 +1570,43 @@ contains
   end subroutine update_virtual_fraction
 
   
+  double precision function fo_point_weight()
+! Owen & Zhou, arXiv:1901.02976. Use sqrt(k) for equal-size adaptive
+! iterations, extended to a per-point weight when pilot sizes double.
+! All points in frozen production have equal weight.
+    implicit none
+    fo_point_weight=1d0
+    if (.not.fo_frozen) fo_point_weight=sqrt(dble(nit))
+  end function fo_point_weight
+
   logical function point_weighted_iterations()
-! MINT step 1 of (N)LO+PS runs (imode=1): the integration grids are kept
-! fixed, so all iterations sample the same distribution and differ only
-! by their number of points. Everywhere else (grid set-up, imode=0, and
-! fixed-order runs) the grids adapt between iterations.
-    point_weighted_iterations=imode.eq.1 .and. .not.fixed_order
+    point_weighted_iterations=fixed_order.or.imode.eq.1
   end function point_weighted_iterations
 
   subroutine combine_iterations
-! Combine the current iteration with the accumulated results.
-!
-! While the grids adapt (grid set-up, fixed-order runs), an iteration is
-! weighted by the inverse of its own error, so that early iterations on
-! poor grids, or with outliers the grids will adapt to, count less.
-!
-! With fixed grids (MINT step 1 of (N)LO+PS runs) each iteration is an
-! unbiased estimate of the same integral, with a variance per point that
-! does not change. The iterations are then weighted by their number of
-! phase-space points n_k, which is fixed before they are evaluated:
-!    ans = sum_k n_k v_k / sum_k n_k,
-!    unc = sqrt(sum_k n_k^2 e_k^2) / sum_k n_k.
-! Weights from an iteration's own error would be correlated with its
-! value whenever the weight distribution is skewed (an upward fluctuation
-! from a few large weights comes with a larger error and gets a smaller
-! weight). That biases the result, here the cross section the events are
-! normalised to, and the bias does not decrease with more iterations.
+! The mean and the variance must use the same linear coefficients.
+! In FO and MINT1 these are independent of this iteration's estimated
+! error: using that error suppresses upward fluctuations of skewed
+! weights. Only MC grid preparation retains the legacy recursion.
     implicit none
     integer i,kchan
     double precision :: old_weight,new_weight
-    HwU_values(1)=etot(1,0)
-    HwU_values(2)=iteration_weight_unc(1)
+    if (fixed_order) then
+       iteration_points(:)=iteration_points(1)*fo_point_weight()
+       fo_weight_sum=included_points(1)+iteration_points(1)
+       HwU_values(1)=iteration_points(1)/fo_weight_sum
+       HwU_values(2)=included_points(1)/fo_weight_sum
+    else
+       HwU_values(1)=etot(1,0)
+       HwU_values(2)=iteration_weight_unc(1)
+    endif
     if(nit.eq.1) then ! first iteration
        ans(1:nintegrals,0:nchans)=vtot(1:nintegrals,0:nchans)
        unc(1:nintegrals,0:nchans)=etot(1:nintegrals,0:nchans)
        iteration_weight_unc(1:nintegrals)=etot(1:nintegrals,0)
        do i=1,nintegrals
           included_points(i)=0d0
-          if (i.eq.1 .or. etot(i,0).ne.0d0) included_points(i)=iteration_points(i)
+          if (fixed_order.or.i.eq.1.or.etot(i,0).ne.0d0) included_points(i)=iteration_points(i)
        enddo
        ans_chan(0:nchans)=ans(1,0:nchans)
        write (*,'(a,1x,e10.4)') 'Chi^2 per d.o.f.',0d0
@@ -1606,7 +1614,8 @@ contains
        do i=1,nintegrals
           ! An integral without any contribution in this iteration (e.g.
           ! the virtual where it was not computed) carries no information.
-          if (i.ne.1 .and. etot(i,0).eq.0d0) cycle
+          ! FO also includes zero contributions with their planned weight.
+          if (.not.fixed_order.and.i.ne.1.and.etot(i,0).eq.0d0) cycle
           if (included_points(i).le.0d0) then
              ! first iteration with a contribution to this integral
              ans(i,0:nchans)=vtot(i,0:nchans)
@@ -1627,7 +1636,7 @@ contains
           included_points(i)=included_points(i)+iteration_points(i)
        enddo
        ans_chan(0:nchans)=ans(1,0:nchans)
-       write (*,'(a,1x,e10.4)') 'Chi^2=',(vtot(1,0)-ans(1,0))**2/etot(1,0)**2
+       if (etot(1,0).gt.0d0) write (*,'(a,1x,e10.4)') 'Chi^2=',(vtot(1,0)-ans(1,0))**2/etot(1,0)**2
     else
        do kchan=nchans,0,-1 ! go backwards so that kchan=0 goes last
                             ! (this makes sure central value is correctly updated).
@@ -2036,7 +2045,7 @@ contains
        channel_calls(ichan)=channel_calls(ichan)+1
     endif
     if(imode.eq.0) then
-       call add_point_to_grids(x)
+       if (.not.fo_frozen) call add_point_to_grids(x)
     else
        call add_point_to_bounding_envelope
     endif
@@ -2201,7 +2210,7 @@ contains
        dx=xgrid(icell(kdim),kdim,ichan)-xgrid(icell(kdim)-1,kdim,ichan)
        vol=vol*dx*nintcurr
        x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+rand(kdim)*dx
-       if(imode.eq.0.and..not.born_spread_calibrating) &
+       if(imode.eq.0.and..not.fo_frozen.and..not.born_spread_calibrating) &
             nhits(icell(kdim),kdim,ichan)= &
             nhits(icell(kdim),kdim,ichan)+1
     enddo
@@ -2221,7 +2230,7 @@ contains
     nit=nit+1
     write (*,*) '------- iteration',nit
     call check_evenly_random_numbers
-    if (imode.eq.0) then
+    if (imode.eq.0.and..not.fo_frozen) then
        call reset_accumulated_grids_for_updating
     else
        ! Start MINT1 with a fresh iteration-rejection flag.
@@ -2292,7 +2301,7 @@ contains
           nhits_in_grids(kchan)=sum(nhits(1:nint_used,1,kchan),dim=1) 
        endif
     enddo
-    call write_grids_to_file
+    if (.not.fo_frozen) call write_grids_to_file
     call write_results
   end subroutine finalise_mint
 
@@ -2390,6 +2399,9 @@ contains
     implicit none
     even_rn=.true.
     imode=0
+    regridded(1:nchans)=.false.
+    nhits=0
+    xacc=0d0
     min_it=min_it0
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
@@ -2434,6 +2446,7 @@ contains
     implicit none
     nit=0
     nit_included=0
+    fo_weight_sum=0d0
     ans(1:nintegrals,0:nchans)=0d0
     unc(1:nintegrals,0:nchans)=0d0
     iteration_weight_unc=0d0
@@ -2981,11 +2994,23 @@ contains
 ! Make sure that hypercubes are newly initialized
     firsttime=.true.
 ! Number of elements in which we can split one dimension
-    ng=int((ncalls0/2.)**(1./ndim))
+    ng=max(1,int((ncalls0/2.)**(1./ndim)))
 ! Total number of hypercubes
     k=ng**ndim
+! Single precision can round the count up at a cube boundary, making
+! even two samples per cube overflow the loop counter near its limit.
+    if (ng.gt.1.and.k.gt.ncalls0/2) then
+       ng=ng-1
+       k=ng**ndim
+    endif
 ! Number of PS points in each hypercube (at least 2)
     npg=max(ncalls0/k,2)
+! For automatic FO jobs, rounding down to a whole number of samples per
+! hypercube must still leave the pilot-based minimum on this replica.
+    if (npg*k.lt.fo_min_points) then
+       if (npg.ge.(huge(ncalls)-1)/k) error stop 'Too many FO points per replica'
+       npg=npg+1
+    endif
 ! Number of PS points for this iteration
     ncalls=npg*k
   end subroutine initialize_even_random_numbers

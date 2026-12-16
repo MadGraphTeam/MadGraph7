@@ -299,6 +299,7 @@ c HwU_output) to write intermediate plots to disk.
       double precision nPSinv,niter,dummy(2)
       nPSinv=1d0/dble(nPSpoints)
       niter=1d0
+      dummy=(/1d0,0d0/)
       do label=1,max_plots
          if (.not. booked(label)) cycle
          do i=1,nbin(label)
@@ -315,7 +316,9 @@ c     Set all the bins to zero.
 
 c This adds the histograms of the current iteration ('histy') to the
 c accumulated results ('histy_acc'), with the uncertainty estimate given
-c in 'histy_err'. When error_estimation==2 it adds using a weight
+c in 'histy_err'. The default (3) uses the coefficients supplied by
+c MINT for the current and previous iterations, including empty bins.
+c When error_estimation==2 it adds using a weight
 c corresponding to the statistical uncertainties on the 'central value'
 c weights ('etot' (from 'histy2') and 'histy_err', respectively), if
 c error_estimation==1 it simply averages over the iterations, if
@@ -328,7 +331,7 @@ c weights are non-zero.
       implicit none
       integer label,i,j
       double precision nPSinv,etot,niter,y_squared
-     $     ,values(2),a1,a2
+     $     ,values(2)
       double precision,allocatable :: vtot(:)
       if (.not. allocated(vtot)) allocate(vtot(nwgts))
       if (error_estimation.eq.2) then
@@ -374,9 +377,9 @@ c     Add the results of the current iteration to the accumulated results
             endif
          enddo
       elseif (error_estimation.eq.3) then
+c     MINT supplies the normalized coefficients for the current and
+c     previous estimates. Empty iterations count even in sparse bins.
          do i=1,nbin(label)
-c     Skip bin if no entries
-            if (histi(label,i).eq.0) cycle
 c     Divide weights by the number of PS points. This means that this is
 c     now normalised to the total cross section in that bin
             do j=1,nwgts
@@ -392,28 +395,13 @@ c     still biased) estimator of the standard deviation.
             else
                etot=abs(vtot(1))*10d0 ! multiply by 10 to make it large
             endif
-c     If the error estimation of the accumulated results is still zero
-c     (i.e. no points were added yet, e.g. because it is the first
-c     iteration) simply copy the results of this iteration over the
-c     accumulated results.
-            if (histy_err(label,i).eq.0d0) then
-               do j=1,nwgts
-                  histy_acc(j,label,i)=vtot(j)
-               enddo
-               histy_err(label,i)=etot
-            else
-c     Add the results of the current iteration to the accumulated results
-               do j=1,nwgts
-                  histy_acc(j,label,i)=(histy_acc(j,label,i)
-     &                 /values(2)+vtot(j)/values(1))/(1d0
-     &                 /values(2) + 1d0/values(1))
-               enddo
-               a1=((1d0/values(1))/((1d0/values(1))+1d0/values(2)))**2
-               a2=((1d0/values(2))/((1d0/values(1))+1d0/values(2)))**2
-               histy_err(label,i)=sqrt(a2*histy_err(label,i)**2 +
-     &              a1*etot**2)
-            endif
-         enddo 
+            do j=1,nwgts
+               histy_acc(j,label,i)=values(2)*histy_acc(j,label,i)
+     &                             +values(1)*vtot(j)
+            enddo
+            histy_err(label,i)=sqrt((values(2)*histy_err(label,i))**2
+     &                             +(values(1)*etot)**2)
+         enddo
       elseif(error_estimation.eq.1) then
 c     simply sum the weights in the bins
          do i=1,nbin(label)

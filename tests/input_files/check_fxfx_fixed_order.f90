@@ -3,11 +3,15 @@
 module fks_phase_space_data
   implicit none
   double precision :: p1_cnt(0:3,7,0:2)=1d0,jac_cnt(0:2)=1d0,p_born(0:3,6)=1d0
+  double precision :: p_born_ev(0:3,6)=-1d0,p_born_norad(0:3,6)=-1d0,p_born_coll(0:3,6)=1d0
+  double precision :: p_i_fks_cnt(0:3,0:2),p_i_fks_ev(0:3),xi_i_fks_cnt(0:2)=0d0
+  double precision :: xi_i_fks_ev=.5d0,y_ij_fks_ev=0d0
 end module
 
 module fo_fixture
   implicit none
   integer :: point=1,active_cms=0,nrecords=0
+  integer :: sampler_updates=0,fit_updates=0
   double precision :: mu(2)=0d0,record_mu(2,6)=0d0
   integer :: record_kind(6)=0
   logical :: born_cuts=.true.,real_cuts=.true.,coll_cuts=.true.
@@ -58,9 +62,10 @@ end module
 
 module mint_module
   implicit none
-  integer,parameter :: ndimmax=5,nintegrals=1
+  integer,parameter :: ndimmax=5,nintegrals=6
   integer :: iconfig=1,ichan=1
   logical :: new_point=.true.,pass_cuts_check=.false.
+  logical :: fo_frozen=.false.,vs_vcomp=.false.,vs_ratio_set=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
 end module
 
@@ -79,8 +84,11 @@ program check_fo_scales
   logical :: pineappl,use_evpr
   common/for_pineappl/pineappl
   common/to_use_evpr/use_evpr
-  double precision :: sigint,answer,f(1),xx(ndimmax),expected
+  double precision :: sigint,answer,f(nintegrals),xx(ndimmax),expected
+  character(len=8) :: sampling
   external sigint
+  call get_command_argument(1,sampling)
+  fo_frozen=sampling=='frozen'
   ini_fin_fks=1
   nndim=5
   i_fks=7
@@ -103,7 +111,11 @@ program check_fo_scales
         do merge_mode=0,1
           ickkw=3*merge_mode
           nrecords=0
+          sampler_updates=0
+          fit_updates=0
           answer=sigint(xx,1d0,0,f)
+          if (sampler_updates/=merge(0,1,fo_frozen)) error stop 'unexpected integer grid update'
+          if (fit_updates/=merge(0,1,fo_frozen)) error stop 'unexpected virtual fit update'
           do i=1,nrecords
             expected=99d0
             if (ickkw.eq.3) then
@@ -174,30 +186,38 @@ logical function passcuts(p,rwgt)
   if (active_cms.eq.1) passcuts=coll_cuts
 end function
 
-subroutine compute_born
+subroutine fill_MC_integer
+  use fo_fixture
+  sampler_updates=sampler_updates+1
+end subroutine
+subroutine virt_surrogate_fit_point
+  use fo_fixture
+  fit_updates=fit_updates+1
+end subroutine
+subroutine compute_born_buffered
   use fo_fixture
   call record(1)
 end subroutine
-subroutine compute_nbody_noborn
+subroutine compute_nbody_noborn_buffered
   use fo_fixture
   call record(2)
 end subroutine
-subroutine compute_soft_counter_term(replace)
+subroutine compute_soft_counter_term_buffered(replace)
   use fo_fixture
   double precision :: replace
   call record(3)
 end subroutine
-subroutine compute_soft_collinear_counter_term(replace)
+subroutine compute_soft_collinear_counter_term_buffered(replace)
   use fo_fixture
   double precision :: replace
   call record(4)
 end subroutine
-subroutine compute_collinear_counter_term(replace)
+subroutine compute_collinear_counter_term_buffered(replace)
   use fo_fixture
   double precision :: replace
   call record(5)
 end subroutine
-subroutine compute_real_emission(p,prob)
+subroutine compute_real_emission_buffered(p,prob)
   use fo_fixture
   double precision :: p(0:3,7),prob
   call record(6)
@@ -230,6 +250,7 @@ subroutine get_wgt_no_nbody(sig)
   sig=1d0
 end subroutine
 subroutine fill_mint_function(f)
-  double precision :: f(1)
+  use mint_module, only: nintegrals
+  double precision :: f(nintegrals)
   f=1d0
 end subroutine

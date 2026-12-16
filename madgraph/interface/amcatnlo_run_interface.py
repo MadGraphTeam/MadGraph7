@@ -58,6 +58,8 @@ root_path = os.path.split(root_path)[0]
 sys.path.insert(0, os.path.join(root_path,'bin'))
 
 __maxint__ = 2**31 - 1
+# RANMAR takes a pair of integers in [0,31328] x [0,30081].
+FO_STREAM_COUNT = 31329 * 30082
 
 # useful shortcut
 pjoin = os.path.join
@@ -2358,6 +2360,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                             raise aMCatNLOError('No consistent "req_acc_FO" set. Use a value '+
                                                 'between 0 and 1 or set it equal to -1.')
                         job['mint_mode']=0
+                        job['fo_phase']='setup'
                         job['run_mode']=run_mode
                         job['wgt_frac']=1.0
                         job['wgt_mult']=1.0
@@ -2404,7 +2407,25 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 integration_step=integration_step-1
             else:
                 self.append_the_results(jobs_to_collect,integration_step)
+        if fixed_order and not options['only_generation']:
+            self.assign_fo_streams(jobs_to_run, 0)
         return jobs_to_run,jobs_to_collect,integration_step
+
+    @classmethod
+    def fo_job_key(cls, job):
+        return cls.fixed_order_job_identity(job) + (job['split'],)
+
+    @classmethod
+    def assign_fo_streams(cls, jobs, offset):
+        """Allocate one RANMAR stream per logical job, including unsplit jobs.
+
+        Number in canonical order, independent of submission or completion.
+        The highest assigned ID is retained in the restart checkpoint.
+        """
+        if offset + len(jobs) > FO_STREAM_COUNT:
+            raise aMCatNLOError('Exhausted the fixed-order RANMAR seed space.')
+        for stream, job in enumerate(sorted(jobs, key=cls.fo_job_key), offset+1):
+            job['fo_stream'] = stream
 
     def prepare_directories(self,jobs_to_run,mode,fixed_order=True):
         """Set-up the G* directories for running"""
@@ -2462,6 +2483,10 @@ RUN_MODE = %(run_mode)s
 RESTART = %(mint_mode)s
 """ \
               % job
+            content += 'FO_STREAM = %d\nFO_FROZEN = %s\n' % (
+                job['fo_stream'], 'T' if job.get('fo_phase') == 'production' else 'F')
+            if 'fo_min_points' in job:
+                content += 'FO_MIN_POINTS = %d\n' % job['fo_min_points']
             if job.get('channel_type', 0) == 1:
                 content = content.replace('\nCHANNEL =', '\nCHANNEL_TYPE = 1\nCHANNEL =')
         else:
@@ -2513,8 +2538,13 @@ RESTART = %(mint_mode)s
     def run_all_jobs(self,jobs_to_run,integration_step,fixed_order=True):
         """Loops over the jobs_to_run and executes them using the function 'run_exe'"""
         if fixed_order:
+            phase = jobs_to_run[0].get('fo_phase') if jobs_to_run else None
             if integration_step == 0:
                 self.update_status('Setting up grids', level=None)
+            elif phase == 'production':
+                self.update_status('Fixed-grid production, step %i' % integration_step, level=None)
+            elif phase == 'refine':
+                self.update_status('Refining grids', level=None)
             else:
                 self.update_status('Refining results, step %i' % integration_step, level=None)
         self.ijob = 0
@@ -2549,8 +2579,15 @@ RESTART = %(mint_mode)s
            final answer.
         """
 # Get the results of the current integration/MINT step
+        if fixed_order:
+            jobs_to_run.sort(key=self.fo_job_key)
+            jobs_to_collect.sort(key=self.fo_job_key)
+            stream_offset = max((j.get('fo_stream', 0) for j in jobs_to_collect), default=0)
         self.append_the_results(jobs_to_run,integration_step)
-        self.cross_sect_dict = self.write_res_txt_file(jobs_to_collect,integration_step)
+        # Reporting sorts by error. Keep FO checkpoints and grid reduction
+        # in canonical job order, and preserve the MC event allocation order.
+        report_jobs = jobs_to_collect.copy() if fixed_order else jobs_to_collect
+        self.cross_sect_dict = self.write_res_txt_file(report_jobs,integration_step)
 # Update HTML pages
         if fixed_order:
             cross, error = self.make_make_all_html_results(folder_names=['%s*' % run_mode], 
@@ -2562,7 +2599,10 @@ RESTART = %(mint_mode)s
         self.results.add_detail('error', error)
 # Combine grids from split fixed order jobs
         if fixed_order:
-            jobs_to_run=self.combine_split_order_run(jobs_to_run)
+            # Include groups which skipped adaptive refinement. In production
+            # this also lets us check the precision of the complete result.
+            # Plan on copies, keeping the checkpoint of completed jobs intact.
+            jobs_to_run=self.combine_split_order_run([job.copy() for job in jobs_to_collect])
 # Set-up jobs for the next iteration/MINT step
         jobs_to_run_new=self.update_jobs_to_run(req_acc,integration_step,jobs_to_run,fixed_order)
         # IF THERE ARE NO MORE JOBS, WE ARE DONE!!!
@@ -2610,6 +2650,10 @@ RESTART = %(mint_mode)s
             if fixed_order and self.run_card['req_acc_FO'] > 0:
                 jobs_to_run_new,jobs_to_collect= \
                     self.split_jobs_fixed_order(jobs_to_run_new,jobs_to_collect)
+            if fixed_order:
+                self.assign_fo_streams(jobs_to_run_new, stream_offset)
+                if req_acc == -1:
+                    jobs_to_collect = jobs_to_run_new.copy()
             self.prepare_directories(jobs_to_run_new,mode,fixed_order)
             jobs_to_collect_new=jobs_to_collect
         if fixed_order:
@@ -2662,7 +2706,8 @@ RESTART = %(mint_mode)s
                 continue
         for job_group in jobgroups_to_combine:
             # Combine the grids (mint-grids & MC-integer grids) first
-            self.combine_split_order_grids(job_group)
+            if job_group[0].get('fo_phase') != 'production':
+                self.combine_split_order_grids(job_group)
             jobs_to_run_new.append(self.combine_split_order_jobs(job_group))
         return jobs_to_run_new
 
@@ -2692,8 +2737,8 @@ RESTART = %(mint_mode)s
                 sum_job[key]+=math.pow(job[key],2)
         for key in keys2:
             sum_job[key]=math.sqrt(sum_job[key])
-        sum_job['err_percABS'] = sum_job['errorABS']/sum_job['resultABS']*100.
-        sum_job['err_perc'] = sum_job['error']/sum_job['result']*100.
+        sum_job['err_percABS'] = sum_job['errorABS']/sum_job['resultABS']*100. if sum_job['resultABS'] else 0.
+        sum_job['err_perc'] = sum_job['error']/sum_job['result']*100. if sum_job['result'] else 0.
         sum_job['niters']=int(sum_job['niters_done']/len(job_group))
         sum_job['niters_done']=int(sum_job['niters_done']/len(job_group))
         return sum_job
@@ -2827,71 +2872,100 @@ RESTART = %(mint_mode)s
                 f.writelines(data)
 
                 
-    def split_jobs_fixed_order(self,jobs_to_run,jobs_to_collect):
-        """Looks in the jobs_to_run to see if there is the need to split the
-           jobs, depending on the expected time they take. Updates
-           jobs_to_run and jobs_to_collect to replace the split-job by
-           its splits.
+    def fixed_order_capacity(self):
+        """Return the configured number of workers, including auto-detected CPUs."""
+        mode = self.options['run_mode']
+        if mode == 2:
+            return max(1, int(self.options['nb_core'] or self.nb_core or 1))
+        if mode == 1:
+            return max(1, int(self.options['cluster_size']))
+        return 1
+
+    def split_jobs_fixed_order(self, jobs_to_run, jobs_to_collect):
+        """Split equal-sized replicas of a planned fixed-order batch.
+
+        Keep all adaptive iterations on each replica. Only the point budget,
+        pilot statistics and configured capacity enter the decision.
         """
-        # determine the number jobs we should have (this is per p_dir)
-        if self.options['run_mode'] ==2:
-            nb_submit = int(self.options['nb_core'])
-        elif self.options['run_mode'] ==1:
-            nb_submit = int(self.options['cluster_size'])
-        else:
-            nb_submit =1 
-        # total expected aggregated running time
-        time_expected=0
-        for job in jobs_to_run:
-            time_expected+=job['time_spend']*(job['niters']*job['npoints'])/  \
-                           (job['niters_done']*job['npoints_done'])
-        # this means that we must expect the following per job (in
-        # ideal conditions)
-        time_per_job=time_expected/(nb_submit*(1+len(jobs_to_run)/2))
-        jobs_to_run_new=[]
-        jobs_to_collect_new=[job for job in jobs_to_collect if job['resultABS']!=0]
-        for job in jobs_to_run:
-            # remove current job from jobs_to_collect. Make sure
-            # to remove all the split ones in case the original
-            # job had been a split one (before it was re-combined)
-            for j in [j for j in jobs_to_collect_new if \
-                    self.fixed_order_job_identity(j) == self.fixed_order_job_identity(job)]:
-                jobs_to_collect_new.remove(j)
-            time_expected=job['time_spend']*(job['niters']*job['npoints'])/  \
-                           (job['niters_done']*job['npoints_done'])
-            # if the time expected for this job is (much) larger than
-            # the time spend in the previous iteration, and larger
-            # than the expected time per job, split it
-            if time_expected > max(2*job['time_spend']/job['combined'],time_per_job) \
-                    or job['npoints'] >= __maxint__:
-                # determine the number of splits needed; the second condition 
-                # (job['npoints'] >= __maxint__) prevents integer overflow in fortran
-                nsplit = min(max(int(time_expected/max(2*job['time_spend']/job['combined'],time_per_job)),2),nb_submit)
-                nsplit*= int(job['npoints'] / __maxint__) + 1
-                for i in range(1,nsplit+1):
-                    job_new=copy.copy(job)
-                    job_new['split']=i
-                    job_new['wgt_mult']=1./float(nsplit)
-                    job_new['dirname']=job['dirname']+'_%i' % job_new['split']
-                    job_new['accuracy']=min(job['accuracy']*math.sqrt(float(nsplit)),0.1)
-                    if nsplit >= job['niters']:
-                        job_new['npoints']=int(job['npoints']*job['niters']/nsplit)
-                        job_new['niters']=1
-                    else:
-                        job_new['npoints']=int(job['npoints']/nsplit)
+        capacity = self.fixed_order_capacity()
+        replacing = {self.fixed_order_job_identity(j) for j in jobs_to_run}
+        retained = [j for j in jobs_to_collect
+                    if (j['resultABS'] or j.get('fo_phase') == 'production')
+                    and self.fixed_order_job_identity(j) not in replacing]
+        work = []
+        for job in sorted(jobs_to_run, key=self.fo_job_key):
+            points = job['npoints']  # per iteration across all replicas
+            minimum = job.get('setup_points', job['npoints_done'])
+            if job.get('fo_phase') == 'refine':
+                minimum *= 2
+            count = min(capacity, max(1, points // max(1, minimum)))
+            # The Fortran loop counter and its terminating increment must fit.
+            count = max(count, (points + __maxint__ - 2) // (__maxint__ - 1))
+            if count > FO_STREAM_COUNT:
+                raise aMCatNLOError('Requested precision exceeds the RANMAR seed space.')
+            for index in range(count):
+                replica = job.copy()
+                replica['split'] = index+1 if count > 1 else 0
+                replica['wgt_mult'] = 1. / count
+                replica['npoints'] = (points + count - 1) // count
+                replica['fo_min_points'] = minimum
+                if count > 1:
+                    replica['dirname'] += '_%d' % (index+1)
+                work.append(replica)
+        return work, retained + work
 
-                    if job_new['npoints'] > __maxint__:
-                        raise aMCatNLOError('Too many point for the job. Fortran will likely crash' + \
-                                        'for integer overflow. %d' % job_new['npoints'])
+    def plan_fixed_order(self, req_acc, step, jobs):
+        """Plan one complete batch after the cheap, unsplit setup.
 
-                    jobs_to_collect_new.append(job_new)
-                    jobs_to_run_new.append(job_new)
-            else:
-                jobs_to_collect_new.append(job)
-                jobs_to_run_new.append(job)
-        return jobs_to_run_new,jobs_to_collect_new
-                
-        
+        Groups too small to train wait for production. Refinement is a pilot:
+        once its replicas have merged their grids, every group gets fresh
+        production samples. Accuracy is tested only at batch boundaries.
+        """
+        total = abs(self.cross_sect_dict['xsect'])
+        absolute = self.cross_sect_dict['xseca']
+        if not absolute:
+            return []
+        if not total:
+            raise aMCatNLOError('Cannot target a relative accuracy for a zero '
+                                'signed cross section. Use req_acc_FO = -1.')
+        # A restart (step -1) always requests fresh samples from saved grids.
+        production = step > 0 and all(j.get('fo_phase') == 'production' for j in jobs)
+        if production and self.cross_sect_dict['errt'] <= 1.2*req_acc*total:
+            return []
+
+        refine, produce = [], []
+        for job in jobs:
+            if not job['resultABS']:
+                continue
+            # Allocate an absolute variance budget proportional to each
+            # group's ABS rate, even for near-cancelling signed estimates.
+            goal = req_acc * total * math.sqrt(job['resultABS'] / absolute)
+            if production and job['error'] <= goal:
+                continue
+            pilot = job.get('setup_points', job['npoints_done'])
+            samples = job['niters_done'] * job['npoints_done']
+            # Bound extrapolation from noisy estimates to a factor of 100
+            # per available slot. Later batches can grow again if needed.
+            growth = 100 * max(1., self.fixed_order_capacity() / job.get('combined', 1))
+            target = math.ceil(samples * min(job['error'] / goal, math.sqrt(growth))**2)
+            common = dict(job, mint_mode=-1, accuracy=0., setup_points=pilot)
+            # Five local iterations, spending about 15% of the projected
+            # work, with at least twice the pilot's last count per iteration.
+            iterations = 5
+            points = (15 * target) // (100 * iterations)
+            if step == 0 and points >= 2 * pilot:
+                refine.append(dict(common, fo_phase='refine', niters=iterations,
+                                   npoints=points))
+
+            # A fresh frozen batch replaces a group if its error was too
+            # large. Reproject from the measured error with a safety margin.
+            points = max(pilot, (11 * target + 9) // 10)
+            if production:
+                points = max(points, 2 * samples)
+            produce.append(dict(common, fo_phase='production', niters=1,
+                                npoints=points))
+        return refine or produce
+
     def check_the_need_to_split(self,jobs_to_run,jobs_to_collect):
         """Looks in the jobs_to_run to see if there is the need to split the
            event generation step. Updates jobs_to_run and
@@ -2941,57 +3015,25 @@ RESTART = %(mint_mode)s
         For fixed order: determines which jobs need higher precision and
                          returns those with the newly requested precision.
         """
-        err=self.cross_sect_dict['errt']
-        tot=self.cross_sect_dict['xsect']
-        errABS=self.cross_sect_dict['erra']
-        totABS=self.cross_sect_dict['xseca']
         jobs_new=[]
         if fixed_order:
             if req_acc == -1:
-                if step+1 == 1:
+                if step <= 0:
                     npoints = self.run_card['npoints_FO']
                     niters = self.run_card['niters_FO']
                     for job in jobs:
+                        job['fo_phase']='manual'
+                        job.pop('fo_min_points', None)
                         job['mint_mode']=-1
+                        job['accuracy']=0.
                         job['niters']=niters
                         job['npoints']=npoints
                         jobs_new.append(job)
-                elif step+1 == 2:
-                    pass
-                elif step+1 > 2:
-                    raise aMCatNLOError('Cannot determine number of iterations and PS points '+
-                                        'for integration step %i' % step )
-            elif ( req_acc > 0 and err/abs(tot) > req_acc*1.2 ) or step <= 0:
-                req_accABS=req_acc*abs(tot)/totABS # overall relative required accuracy on ABS Xsec.
-                for job in jobs:
-                    # skip jobs with 0 xsec
-                    if job['resultABS'] == 0.:
-                        continue
-                    job['mint_mode']=-1
-                    # Determine relative required accuracy on the ABS for this job
-                    job['accuracy']=req_accABS*math.sqrt(totABS/job['resultABS'])
-                    # If already accurate enough, skip the job
-                    if job['accuracy'] > job['errorABS']/job['resultABS'] and step != 0:
-                            continue
-                    # Update the number of PS points based on errorABS, ncall and accuracy
-                    itmax_fl=job['niters_done']*math.pow(job['errorABS']/
-                                                         (job['accuracy']*job['resultABS']),2)
-                    itmax_fl=itmax_fl*1.1 # add 10% to make sure to have enough
-                    if itmax_fl <= 4.0 :
-                        job['niters']=max(int(round(itmax_fl)),2)
-                        job['npoints']=job['npoints_done']*2
-                    elif itmax_fl > 4.0 and itmax_fl <= 16.0 :
-                        job['niters']=4
-                        job['npoints']=int(round(job['npoints_done']*itmax_fl/4.0))*2
-                    else:
-                        if itmax_fl > 100.0 : itmax_fl=50.0
-                        job['niters']=int(round(math.sqrt(itmax_fl)))
-                        job['npoints']=int(round(job['npoints_done']*itmax_fl/
-                                                 round(math.sqrt(itmax_fl))))*2
-                    # Add the job to the list of jobs that need to be run
-                    jobs_new.append(job)
+            elif req_acc > 0:
+                return self.plan_fixed_order(req_acc, step, jobs)
             return jobs_new
         elif step+1 <= 2:
+            totABS=self.cross_sect_dict['xseca']
             nevents=self.run_card['nevents']
             # Total required accuracy for the upper bounding envelope
             if req_acc<0: 
@@ -3067,7 +3109,7 @@ RESTART = %(mint_mode)s
             job['time_spend']=float(results[6])
             if job['resultABS'] != 0:
                 job['err_percABS'] = job['errorABS']/job['resultABS']*100.
-                job['err_perc'] = job['error']/job['result']*100.
+                job['err_perc'] = job['error']/job['result']*100. if job['result'] else 0.
             else:
                 job['err_percABS'] = 0.
                 job['err_perc'] = 0.
@@ -3129,7 +3171,7 @@ RESTART = %(mint_mode)s
 
     def write_res_txt_file(self,jobs,integration_step):
         """writes the res.txt files in the SubProcess dir"""
-        jobs.sort(key = lambda job: -job['errorABS'])
+        jobs.sort(key=lambda job: -job['errorABS'])
         content=[]
         content.append('\n\nCross section per integration channel:')
         for job in jobs:
@@ -3585,7 +3627,7 @@ RESTART = %(mint_mode)s
         elif mode in ['NLO', 'LO']:
             status = ['Results after grid setup:','Current results:',
                       'Final results and run summary:']
-            computed='(computed from histogram information)'
+            computed='(computed from reweighted integration points)'
 
         if step != 2 and mode in ['aMC@NLO', 'aMC@LO', 'noshower', 'noshowerLO']:
             message = status[step] + '\n\n      Intermediate results:' + \

@@ -100,6 +100,18 @@ class TestMintChannels(unittest.TestCase):
             self.assertLess(abs(mean - 3.), 5 * error)
             self.assertLess(abs(second - 1.5), .1)
 
+    def test_frozen_restart_samples_without_changing_the_grid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, moments = self.run_case('seed', directory)
+            grid = pathlib.Path(directory) / 'mint_grids'
+            original = grid.read_bytes()
+            result, frozen = self.run_case('frozen', directory)
+            mean, error, recovered = map(float, result)
+            self.assertLess(abs(mean - .75), 5 * error)
+            self.assertGreater(recovered, .3)
+            self.assertEqual(list(map(float, moments)), list(map(float, frozen)))
+            self.assertEqual(grid.read_bytes(), original)
+
     def test_restart_recovers_a_channel_with_zero_integral(self):
         for legacy in (False, True):
             with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as directory:
@@ -361,9 +373,10 @@ case('zero')
  channel_moment=0d0
  call set_channel_probabilities
  write(*,*) 'CHECK ',channel_probability(1:2)
-case('seed','recover','automatic')
+case('seed','recover','automatic','frozen')
  seed_only=mode.eq.'seed'
- if(mode.eq.'recover') then
+ fo_frozen=mode.eq.'frozen'
+ if(mode.eq.'recover'.or.fo_frozen) then
   imode=-1
   wgt_mult=.25d0
  endif

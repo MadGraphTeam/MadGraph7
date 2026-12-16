@@ -150,14 +150,15 @@ c To keep track of the accumulated results:
       common /for_pineappl/ pineappl
       include "pineappl_common.inc"
 c
-      xnorm=1.d0/float(ncalls0)
-      if(useitmax)xnorm=xnorm/float(itmax)
+      xnorm=1.d0/dble(ncalls0)
+      if(useitmax)xnorm=xnorm/dble(itmax)
 c Normalization factor for the PineAPPL grids
       if(pineappl) appl_norm_histo = 1d0 / (dble(ncalls0)*dble(itmax))
       call analysis_end(xnorm)
 c Write the accumulated results to a file
       open (unit=34,file='scale_pdf_dependence.dat',status='unknown')
-      if (.not.useitmax) xnorm=xnorm/float(itmax)
+c Match the MINT and HwU iteration weights for every scale and PDF.
+      if (fo_weight_sum.gt.0d0) xnorm=1d0/fo_weight_sum
       if (do_rwgt_scale) then
          write (34,*) "scale variations:"
          do kk=1,dyn_scale(0)
@@ -210,6 +211,7 @@ C where ylab is the rapidity in the lab frame and ycm the rapidity
 C in the center-of-momentum frame.
 C
 C *WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING*
+      use mint_module, only: fo_point_weight
       use extra_weights
       implicit none
       include 'nexternal.inc'
@@ -225,7 +227,7 @@ C *WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING*
       integer istatus(nexternal),iPDG(nexternal)
       double precision pmass(nexternal)
       common/to_mass/pmass
-      double precision www(*)
+      double precision www(*),point_weight
       double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
@@ -294,6 +296,7 @@ c      (see comments inside the fill_plots subroutine)
         call APPL_delete_itype
       endif
 c Fill the accumulated results
+      point_weight=fo_point_weight()
       i_wgt=1
       if (do_rwgt_scale) then
          do kk=1,dyn_scale(0)
@@ -302,13 +305,13 @@ c Fill the accumulated results
                   do jj=1,nint(scalevarR(0))
                      i_wgt=i_wgt+1
                      xsecScale_acc(jj,ii,kk)=xsecScale_acc(jj,ii,kk)
-     $                    +www(i_wgt)
+     $                    +point_weight*www(i_wgt)
                   enddo
                enddo
             else
                i_wgt=i_wgt+1
                xsecScale_acc(1,1,kk)=xsecScale_acc(1,1,kk)
-     $              +www(i_wgt)
+     $              +point_weight*www(i_wgt)
             endif
          enddo
       endif
@@ -317,11 +320,11 @@ c Fill the accumulated results
             if (lpdfvar(nn)) then
                do n=0,nmemPDF(nn)
                   i_wgt=i_wgt+1
-                  xsecPDFr_acc(n,nn)=xsecPDFr_acc(n,nn)+www(i_wgt)
+                  xsecPDFr_acc(n,nn)=xsecPDFr_acc(n,nn)+point_weight*www(i_wgt)
                enddo
             else
                i_wgt=i_wgt+1
-               xsecPDFr_acc(0,nn)=xsecPDFr_acc(0,nn)+www(i_wgt)
+               xsecPDFr_acc(0,nn)=xsecPDFr_acc(0,nn)+point_weight*www(i_wgt)
             endif
          enddo
       endif

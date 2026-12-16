@@ -23,7 +23,11 @@ class TestFxFxFixedOrder(unittest.TestCase):
                            'common/test_run/ickkw,ktscheme,do_rwgt_scale,do_rwgt_pdf',
                 'orders.inc': 'integer amp_split_size,maxchannels\n'
                               'parameter(amp_split_size=1,maxchannels=1)',
-                'fks_info.inc': '',
+                'fks_info.inc': 'logical, parameter :: HAS_PHYSICAL_FKS_CLASSES=.false.\n'
+                                'integer, parameter :: nborn_flavor_configs=1\n'
+                                'integer born_fks_config_d(1),born_flavor_index_d(1)',
+                'genps.inc': 'integer, parameter :: ngraphs=1,ncolor=1,nsplitorders=1',
+                'born_nhel.inc': 'integer, parameter :: max_bhel=1',
                 'has_ewsudakov.inc': '',
             }
             for name, source in includes.items():
@@ -39,14 +43,15 @@ class TestFxFxFixedOrder(unittest.TestCase):
             # The fixture supplies Born/real process metadata and records the
             # scales received by every contribution, including counterevents
             # that pass collinear cuts while their Born point fails cuts.
-            noops = ('update_fks_dir', 'compute_prefactors_nbody',
-                     'compute_prefactors_n1body', 'include_multichannel_enhance',
-                     'compute_ewsudakov', 'init_process_module_n1body_wrapper',
+            noops = ('update_fks_dir_FO', 'compute_prefactors_nbody',
+                     'compute_prefactors_n1body', 'include_multichannel_enhance_buffered',
+                     'compute_ewsudakov_buffered', 'init_process_module_n1body_wrapper',
+                     'refresh_born_cache', 'sborn_amp_frame', 'smatrix_real_amp_frame',
+                     'bornsoftvirtual_buffered', 'sreal_store_buffered', 'sreal_deg_buffered',
                      'include_PDF_and_alphas',
                      'include_bias_wgt', 'reweight_scale',
-                     'reweight_pdf', 'fill_pineappl_weights', 'fill_MC_integer',
+                     'reweight_pdf', 'fill_pineappl_weights',
                      'fill_plots', 'vs_begin_point', 'reset_folded_virtual',
-                     'virt_surrogate_fit_point',
                      'compute_hard_real_channels')
             (work / 'noops.f90').write_text('\n'.join(
                 'subroutine ' + name + '\nend subroutine' for name in noops))
@@ -59,6 +64,8 @@ class TestFxFxFixedOrder(unittest.TestCase):
                 str(work / 'noops.f90'), '-o', str(executable)],
                 cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            result = subprocess.run([str(executable)], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn('PASS fixed-order FxFx counterevent scales', result.stdout)
+            for mode in ('adaptive', 'frozen'):
+                with self.subTest(mode=mode):
+                    result = subprocess.run([str(executable), mode], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn('PASS fixed-order FxFx counterevent scales', result.stdout)

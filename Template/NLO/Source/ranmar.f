@@ -1,3 +1,10 @@
+      block data init_fo_stream
+      implicit none
+      integer fo_stream
+      common /c_fo_stream/ fo_stream
+      data fo_stream /0/
+      end
+
       subroutine ntuple(x,a,b,ii,jconfig)
 c-------------------------------------------------------
 c     Front to ranmar which allows user to easily
@@ -23,6 +30,9 @@ c     18/6/2012 tjs promoted to integer*8 to avoid overflow for iseed > 60K
 c------
       integer*8       iseed
       common /to_seed/iseed
+      integer fo_stream
+      integer*8 stream_key
+      common /c_fo_stream/ fo_stream
 c
 c     Data
 c
@@ -33,13 +43,24 @@ c  Begin Code
 c-----
       if (init .eq. 1) then
          init = 0
-         call get_offset(ioffset)
 cRF : always read the seed from the randinit file (this file is updated
 c by amcatnlo_run_interface every time a run starts). This makes sure
 c that the code does not need any remcompilation when only the seed is
 c changed (useful for NLO gridpack mode).
 c$$$         if (iseed .eq. 0) call get_base(iseed)
          call get_base(iseed)
+         if (fo_stream.gt.0) then
+c The scheduler numbers FO jobs in canonical order, across all steps.
+c jconfig is not yet set when drawing the first random channel. Use
+c the full RANMAR seed space instead. Both multipliers are coprime
+c to 31329*30082, so distinct jobs in a run get distinct seed pairs.
+            stream_key=modulo(31301_8*iseed+104729_8*fo_stream,
+     &                        31329_8*30082_8)
+            ij=int(stream_key/30082_8)
+            kl=int(mod(stream_key,30082_8))
+            write(*,*) 'Fixed-order random stream',fo_stream
+            write(*,*) ' with seed',iseed
+         else
 c
 c     TJS 3/13/2008
 c     Modified to allow for more sequences 
@@ -55,6 +76,7 @@ c     Updated to better divide iseed among ij and kl seeds
 c     Note it may still be possible to get identical ij,kl for
 c     different iseed, if have exactly compensating joffset, ioffset, jconfig
 c
+         call get_offset(ioffset)
          call get_moffset(joffset)
          joffset = joffset * 3157
          iseed = iseed * 31300       
@@ -72,6 +94,7 @@ c
          do while (kl .gt. 30081)
             kl = kl - 30081
          enddo
+         endif
         call rmarin(ij,kl)         
       endif
       call ranmar(x)
