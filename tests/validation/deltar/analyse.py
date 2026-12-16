@@ -7,6 +7,7 @@ independent of those rows. No absolute bin is divided by the sample rate.
 """
 import argparse
 import csv
+import gzip
 from pathlib import Path
 import re
 
@@ -38,7 +39,7 @@ def write(path, rows):
 
 
 def load_table(path, names):
-    with path.open() as stream:
+    with (gzip.open(path, 'rt') if path.suffix == '.gz' else path.open()) as stream:
         labels = stream.readline().strip().split(',')
         data = np.loadtxt(stream, delimiter=',', usecols=[labels.index(k) for k in names],
                           ndmin=2, encoding='ascii')

@@ -33,8 +33,9 @@ in `examples/README-DeltaR.md`. Ordinary LHE showering needs no plugin.
 
 Start from `mcatnlo_delta = True`, `parton_shower = PYTHIA8`, `ickkw = 0`,
 `reweight_scale = False`, `reweight_pdf = False` and `store_rwgt_info = False`.
-Use unmerged pp QCD NLO+PS with the default fixed colour flow, no explicit
-KL sum and nominal weights. Rerun the integration when changing a setting.
+Use unmerged pp QCD NLO+PS with fixed colour flow and nominal weights.
+The explicit KL sum is optional. Each grouped H event is paired using the
+outer sector and luminosity row used by the LHE writer. Rerun the integration when changing a setting.
 
 | Run-card key | Default | Effect |
 |---|---:|---|
@@ -43,6 +44,7 @@ KL sum and nominal weights. Rerun the integration when changing a setting.
 | `deltar_cap` | 0 | Fraction η in [0,1] of the unmarked allocation to shower at the lower start. Zero disables this change alone. |
 | `deltar_qfactor` | 1 | Positive multiplier ρ of the resolution before applying the 3 GeV floor. Affects both terms. |
 | `deltar_trials` | 1 | Number of independent marks averaged **after** allocating the overlap, shared among all hard partners of a row. |
+| `deltar_damping` | True | Multiply both allocated shares by min(1, k/Q) using the raw real resolution and S start. False recovers the first campaign. |
 
 Both controls can be varied independently. The transfer uses r times the
 marked share, the ceiling uses η times the complementary share. Their sum
@@ -128,6 +130,116 @@ at r=0 because the diagnostic draw used the residual S weight at r=1.
   are shared across couplings and cuts. It tests the emission probability
   alone. The hard weight and physical shower are unchanged in production.
 
+## Isolate other sources of negative weights
+
+Use `sources.py` with a separate work directory after the first campaign.
+For each process it writes the complete FKS settings and MG commands, then
+runs each requested sample with fresh integration. `--cards-only` works
+without a generator build. To select a subset, pass e.g.
+`--only kfold0 kfoldinspect kfold kfoldsafe` for DY. The following commands
+reproduce the complete second study, including the output-shower checks.
+
+```sh
+S="$PWD/../deltar-sources"
+for proc in dy higgs top; do
+    python3 "$T/sources.py" "$proc" "$S" --jobs 8 || exit 1
+done
+python3 "$T/shower_scales.py" "$W" "$S/scales"
+python3 "$T/analyse_sources.py" "$W" "$S" "$S/results"
+python3 "$T/replicas.py" "$W" "$S" "$S/replicas" "$S/results/replicas.csv" \
+    --generate ./shower_deltar --jobs 12
+c++ -std=c++17 -O2 -I"$PYTHIA8/include" "$T/recoil.cc" -L"$PYTHIA8/lib" \
+    -Wl,-rpath,"$PYTHIA8/lib" -lpythia8 -ldl -o "$S/recoil"
+"$S/recoil" "$S/results/recoil.csv"
+```
+
+The default sample has 50,000 events. The generation seed and event
+count for every exception are in `sources.py`. Each shower uses the
+generation seed plus 22,000. Case names describe the following changes.
+
+| Case | Compared with the first study |
+|---|---|
+| `v100`, `grid`, `exact` | Set `MinVirtualFraction` to 1, choose `VirtTrickSurrogate=0`, or enable `MCVirtualInS`, respectively. These use the original undamped transfer. |
+| `spr`, `fold`, `kl` | Born spreading, (2,2,1) folding, or `MCExplicitKLSum` alone on top of the transfer. |
+| `kfold`, `combo` | Sum splitting histories with folding or with Born spreading, respectively. |
+| `check`, `mass` | Independent DY repeats with 200,000 or 400,000 events per sample. The second round uses up to 5,000 events per job, as does `kfoldsafe`. |
+| `sprrepinspect`, `sprrep` | Repeat the DY Born-spreading comparison at 150,000 events per sample with up to 5,000 events per job. |
+
+Suffix `0` is stock Δ with the same integration choices. Suffix `inspect`
+is also Δ but records the alternative weights. The string `safe` in a
+case name means the raw-resolution damping factor is on. This is a
+configuration label, without any implication of certified accuracy.
+All runs here have η=0. Compare a transfer only with a control with the
+same folding, spreading and history sum. The original `campaign.py`
+sets `deltar_damping=False` explicitly to reproduce the historical study.
+
+- `strategies.csv` includes counts by sign and event class, settings,
+  generation CPU, separate virtual event counts and actual unweighting
+  diagnostics. The column `saved` is the fractional change in required
+  downstream event count relative to the original Δ reference, using
+  1 − [(1−2f_old)/(1−2f_new)]². It is an inclusive proxy. It assumes
+  equal absolute weights and identical processing cost per event.
+  For diagnostics, `predicted` is the negative fraction expected after
+  transfer and `untagged` counts events without a DR1 tag. The latter
+  can include unpaired S events in addition to residual virtual events.
+- `strategy_bins.csv` stores signed pb per bin, including each baseline,
+  each independent result, diagnostic predictions (`pred_`) and their
+  paired differences (`shift_`). `mu_half` and `mu_twice` give differences
+  from the original mode-1 Δ shower when multiplying the renormalization
+  scale of both showers by 1/2 or 2. Only the validation adapter changes
+  these settings. This is a sensitivity test with fixed LHE, matching
+  terms and trial law, not a matched scale uncertainty.
+- `strategy_checks.csv` uses the same full bin covariance model as
+  `closure.csv`. Comparisons to `pred_` test implementation closure.
+  Comparisons to `reference` also include genuine prescription shifts.
+  The tests share samples. Negative bins stay in the tables and plots.
+- `replicas.csv` averages 12 independent per-event-seeded showers per
+  input LHE event before estimating covariances. It includes differences
+  from the original single shower, plus paired transfer predictions
+  and percentages with denominator covariance for diagnostic files.
+  No ceiling is replayed. Re-running without `--generate` uses the saved
+  CSVs. The published runs used the gratis account on UBELIX.
+- `recoil.csv` tests two configurations of the same backend on three
+  fixed Born states. It records first-branch threshold counts, FSR counts,
+  retries, and the difference with common random seeds. Only this
+  standalone validation adapter selects local FSR recoil. The matching
+  terms, production shower and Δr integrand remain unchanged.
+
+### Virtual integration and grid reuse
+
+In `Cards/FKS_params.dat` set the value **below** `#MCVirtualInS` to
+`.true.` to put the full finite loop estimate in type 15. The default
+is `.false.`. Use all contributions of unmerged pp QCD Δ with nominal
+weights. The setting is independent of Δr. MINT step 0 trains the normal
+grids and any Born-spreading fit with the standard surrogate. Steps 1
+and 2 evaluate the loop on the first supported fold and reuse it across
+folds. No inverse sampling fraction is applied. There is no type-14
+residual event stream. A nonzero `MinVirtualFraction` only adjusts
+sampling in the standard split. The zero surrogate setting selects a
+grid or polynomial approximation.
+
+The usual MadLoop helicity sampling remains enabled. Setting
+`NHelForMCoverHels=-1` explicitly sums the helicities before the
+nonlinear fold and cancellation choices. Recombination preserves
+the nominal inclusive integrand in expectation. It can alter the
+association of S starting scales with the finite virtual, and the
+distribution of Δr allocations, so check the showered distributions.
+
+Use fresh grids after changing **any** integration option. An `IDE 15`
+record identifies step-1 grids trained with the full loop in S. Step 2
+rejects a mismatched mode in either direction. Run the negative test
+on a completed, unsplit full-virtual channel, for example
+
+```sh
+python3 "$T/check_virtual_grid.py" "$S/dy/SubProcesses/P0_uux_emep/GF1.0"
+```
+
+This command must be run while the full-virtual grids are still present.
+Use a fresh `sources.py dy ... --only exact` output for this test.
+For an additional batching check, the published smoke run used
+`vector_size=2`, folding (2,2,1), `NHelForMCoverHels=-1`, Δr off, seed
+4455 and 3,000 events.
+
 ## Fast checks and report
 
 ```sh
@@ -141,7 +253,7 @@ typst compile "$D/amcatnlo_deltar.typ" "$W/amcatnlo_deltar.pdf"
 ```
 
 The last two commands rebuild the published figures and PDF using the
-archived tables in `$D/data`. To report a new campaign, replace the four
+archived tables in `$D/data`. To report a new campaign, replace the
 tables with your results and update the numerical discussion in the source.
 The two-leg quadrature uses the supplied v009 note, sections 6–8, with
 the formula documented at the start of `toy.py`.

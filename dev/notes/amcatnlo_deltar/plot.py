@@ -168,6 +168,108 @@ def coupling():
     save(fig,'checks')
 
 
+
+
+def strategies():
+    rows = {(v['process'], v['run']): v
+            for v in read('samples.csv') + read('strategies.csv')}
+    fig, axes = plt.subplots(1, 3, figsize=(8, 2.5))
+    fig.subplots_adjust(left=.115, right=.98, wspace=.58, top=.77, bottom=.14)
+    for ax, proc, title in zip(axes, ('dy', 'higgs', 'top'), ('Drell–Yan', 'Higgs', 'Top pair')):
+        extra = [('spr0', 'Spread'), ('combosafe', 'Spread +\nKL + Δr')] if proc != 'top' else [
+            ('fold0', 'Fold'), ('safe', 'Δr')]
+        tests = [('reference', 'Δ')] + extra + [
+            ('kfoldinspect' if proc == 'top' else 'kfold0', 'KL + fold'),
+            ('kfoldsafe', '+ Δr'), ('kfold', '+ raw Δr')]
+        for j, (name, _) in enumerate(tests):
+            r = rows[proc, name]
+            s, h = [100*float(r[k])/int(r['n']) for k in ('negS', 'negH')]
+            ax.barh(j, s, height=.62, color=BLUE)
+            ax.barh(j, h, height=.62, left=s, color=GREEN)
+            ax.text(s+h+.023*100*float(rows[proc,'reference']['fraction']), j, f'{s+h:.2f}',
+                    fontsize=8.1, color=INK, ha='left', va='center', weight='bold')
+        ax.set(yticks=range(len(tests)), yticklabels=[name for _, name in tests], ylim=(5.6,-.6),
+               xlim=(0, 126*float(rows[proc,'reference']['fraction'])))
+        ax.set_title(title, pad=5)
+        ax.axhline(2.5, c=MID, lw=.7)
+        ax.grid(axis='x')
+        ax.tick_params(axis='y', length=0, labelsize=7.7)
+        ax.spines['left'].set_visible(False)
+    fig.legend(handles=[Patch(facecolor=BLUE, label='Born-like S'),
+                        Patch(facecolor=GREEN, label='Hard H')],
+               loc='upper left', bbox_to_anchor=(.004,1.025), ncol=2, handlelength=1)
+    fig.text(.98,.935,'Share of all LHE events with a negative weight (%)',ha='right',color=BLUE)
+    save(fig, 'strategies')
+
+
+def profiles():
+    rows = read('replicas.csv')
+    fig, axes = plt.subplots(1, 3, figsize=(8, 2.63))
+    fig.subplots_adjust(left=.07, right=.99, wspace=.2, top=.76, bottom=.22)
+    for j, (var, title) in enumerate([('tt_pt','Pair recoil'), ('j1_pt','Leading jet'),
+                                      ('j2_pt','Second jet')]):
+        ax = axes[j]
+        for tag, label, color, marker, dx in [
+                ('closure','Original',BLUE,'o',-.12),
+                ('foldinspect','Original with folding',RUST,'s',0),
+                ('safeinspect','Damped',GREEN,'D',.12)]:
+            selected = [r for r in rows if r['process']=='top' and r['run']==tag
+                        and r['observable']==var]
+            x, y, err = [np.array([float(r[k]) for r in selected])
+                         for k in ('low', 'percent', 'error_percent')]
+            indices = np.arange(len(x))
+            ax.errorbar(indices+dx, y, err, color=color, marker=marker, ms=3.45,
+                        lw=1.15 if tag=='safeinspect' else .8, capsize=1.7,
+                        mew=.7, label=label)
+        ax.set_title(title, pad=6)
+        ax.axhline(0, lw=.7, color=BLUE)
+        ax.grid(axis='y')
+        ticks = indices[::2] if j==0 else indices
+        labels = ['∅' if x[i]<0 else f'{x[i]:g}' for i in ticks]
+        labels[-1] += '+'
+        ax.set(xlim=(-.6,len(x)-.4), ylim=(-5,5), xticks=ticks, xticklabels=labels,
+               yticks=[-4,-2,0,2,4])
+        ax.tick_params(axis='x',labelsize=7.4)
+        if j==0:
+            ax.set_ylabel('Paired shift (%)')
+    fig.text(.53,.02,r'Lower edge in $p_T$  [GeV]', ha='center',color=BLUE)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='upper center', bbox_to_anchor=(.5,1.01),
+               ncol=3, handlelength=1.6)
+    save(fig,'profiles')
+
+
+def repeats():
+    rows = read('strategy_bins.csv')
+    repeated = read('replicas.csv')
+    fig, axes = plt.subplots(1, 2, figsize=(8, 2.49))
+    fig.subplots_adjust(left=.16, right=.985, wspace=.18, top=.75, bottom=.185)
+    for j, (var, low, title) in enumerate([('j1_pt',10,'Leading jet  ·  10–15 GeV'),
+                                            ('ll_m',106,'Dilepton mass  ·  106–120 GeV')]):
+        ax=axes[j]
+        for i, (pair, table) in enumerate([(('reference','full'),rows),
+                                            (('reference','full'),repeated),
+                                            (('check0','check'),rows),
+                                            (('mass0','mass'),rows)]):
+            for k, tag in enumerate(pair):
+                r, = [d for d in table if d['process']=='dy' and d['observable']==var
+                      and float(d['low'])==low and d['run']==tag]
+                ax.errorbar(float(r['pb']), i+(k-.5)*.31, xerr=float(r['error_pb']),
+                            fmt='o' if k==0 else 'D', markersize=4.4, lw=1.1,
+                            color=BLUE if k==0 else GREEN, capsize=2.4)
+        ax.set_title(title)
+        ax.set(ylim=(3.48,-.51),yticks=[0,1,2,3],
+               yticklabels=['100k', '100k × 12', '200k', '400k'] if not j else [])
+        ax.tick_params(axis='y',length=0,pad=7)
+        ax.grid(axis='x')
+        ax.axhline(1.5, lw=.7,color=MID)
+    fig.legend(handles=[Line2D([], [], ls='none', marker='o', color=BLUE, ms=5, label='Δ'),
+                        Line2D([], [], ls='none', marker='D', color=GREEN, ms=5, label='Original Δr')],
+               loc='upper right', bbox_to_anchor=(1,1.03), ncol=2, handlelength=.9)
+    fig.text(.003,.93,'Drell–Yan   /   Signed cross section in the bin  [pb]',color=BLUE)
+    save(fig,'repeats')
+
+
 if __name__ == '__main__':
     for row in read('bins.csv'):
         key = row['process'], row['observable'], row['run']
@@ -176,3 +278,6 @@ if __name__ == '__main__':
     spectra()
     secondary()
     coupling()
+    strategies()
+    profiles()
+    repeats()
