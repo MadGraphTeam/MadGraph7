@@ -336,7 +336,13 @@ jobs:
       && needs.check_version.result == 'success'
       && needs.publish_pypi.result == 'success'
       && needs.attach_pyamplicol.result == 'success'
-    runs-on: ubuntu-24.04
+    # Self-hosted: create_release.py downloads COLLIER and SMWidth from
+    # madgraph.phys.ucl.ac.be, which GitHub's hosted runners cannot reach (the
+    # connection times out; v0.9.9's tarball job failed on it twice, while the
+    # same downloads worked from GitHub in September). The alma10 machines
+    # reach it and have gh. The job is light (one core, < 2 GB of disk); a
+    # release event never comes from a fork, so self-hosted is safe here.
+    runs-on: [self-hosted, alma10, small]
     # No permissions: block: the workflow-level ones (contents and id-token
     # write for the upload and Sigstore, actions: read for the reused run's
     # artifacts) are what this job needs.
@@ -344,6 +350,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0  # full history: create_release.py's authors.md needs it
+      # The smoke test unpacks into /tmp, which persists between jobs here.
+      - uses: ./.github/actions/clean_tmp
 
       # The actual wheel filenames built for this release, so create_release.py
       # can record them in input/.release (with the sha256 of the pyamplicol
@@ -422,6 +430,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: gh release upload '${{ github.ref_name }}' dist/** --repo '${{ github.repository }}' --clobber
+
+      - if: always()
+        uses: ./.github/actions/clean_tmp
 
   revert_to_draft:
     needs:
