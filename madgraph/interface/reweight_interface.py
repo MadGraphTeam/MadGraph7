@@ -4920,15 +4920,8 @@ class DensityInterface(ReweightInterface):
         for i in range(len(PDGs)):
             All_PDGs.append(self.permutations_PGD(PDGs[i], status))
 
-        #We take the card in the general folder, not in the reweight folder
-        Card_dir = os.path.join(self.me_dir, "Cards", "param_card.dat")
-
-        # Initialisation of the Fortran scripts with param_card.dat
-        Initialise_allmatrix = getattr(module, 'initialise')
-        Initialise_allmatrix(Card_dir)
-        #for i in range(len(prefix_unique)):
-        #    InitialiseMatrix = getattr(module, prefix_unique[i] + 'initialisemodel')
-        #    InitialiseMatrix(Card_dir)   
+        # the module already holds the param_card of the events' banner
+        # (handle_param_card)
 
         #The prefix is defined for a given event
         for k in range(len(All_PDGs)):
