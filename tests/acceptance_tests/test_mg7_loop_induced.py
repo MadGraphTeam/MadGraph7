@@ -47,8 +47,8 @@ from tests.acceptance_tests.test_mg7_reproducibility import (
 pjoin = os.path.join
 
 # umami.h
-IN_MOMENTA, IN_ALPHA_S = 0, 1
-OUT_MATRIX_ELEMENT = 0
+IN_MOMENTA, IN_ALPHA_S, IN_HELICITY_INDEX = 0, 1, 6
+OUT_MATRIX_ELEMENT, OUT_HELICITY_INDEX = 0, 3
 # the rows of loop_worker.h for the 4 helicities, 16 diagrams and 1 color flow
 NEXTERNAL, NCOMB, NROW = 4, 4, 2 + 4 + 16 + 1
 # |M|^2 of `output standalone_fortran` at sqrt(s) = 500 GeV, cos(theta) = 0.3,
@@ -66,6 +66,49 @@ def hh_point(energy, cos_theta, mass=125.):
 
 class LoopGridpackCheck(object):
     """For the tests of both providers, with the process in self.out_dir."""
+
+    def check_single_helicities(self):
+        """With IN_HELICITY_INDEX, |M|^2 of the helicities adds up to the sum,
+        also if the points of a call have different helicities."""
+        handle = ctypes.c_void_p()
+        self.assertEqual(
+            self.library.umami_initialize(ctypes.byref(handle), self.card.encode()), 0)
+        self.addCleanup(self.library.umami_free, handle)
+        points = [hh_point(300. + 100 * i, 0.1 * i) for i in range(NCOMB)]
+        size = ctypes.c_size_t
+
+        def evaluate(helicities=None, status=0):
+            momenta = (ctypes.c_double * (4 * NEXTERNAL * NCOMB))(*[
+                point[leg][mu] for mu in range(4) for leg in range(NEXTERNAL)
+                for point in points])
+            values = [momenta, (ctypes.c_double * NCOMB)(*[0.118] * NCOMB)]
+            keys = [IN_MOMENTA, IN_ALPHA_S]
+            if helicities is not None:
+                values.append((ctypes.c_int * NCOMB)(*helicities))
+                keys.append(IN_HELICITY_INDEX)
+            result, chosen = (ctypes.c_double * NCOMB)(), (ctypes.c_int * NCOMB)()
+            self.assertEqual(self.library.umami_matrix_element(
+                handle, size(NCOMB), size(NCOMB), size(0), size(len(keys)),
+                (ctypes.c_int * len(keys))(*keys),
+                (ctypes.c_void_p * len(keys))(*[ctypes.addressof(v) for v in values]),
+                size(2), (ctypes.c_int * 2)(OUT_MATRIX_ELEMENT, OUT_HELICITY_INDEX),
+                (ctypes.c_void_p * 2)(ctypes.addressof(result), ctypes.addressof(chosen)),
+            ), status)
+            if helicities is not None and status == 0:
+                self.assertEqual(list(chosen), helicities)
+            return list(result)
+
+        total = evaluate()
+        single = [evaluate([helicity] * NCOMB) for helicity in range(NCOMB)]
+        for point in range(NCOMB):
+            self.assertAlmostEqual(
+                sum(row[point] for row in single) / total[point], 1., 12)
+            self.assertGreater(max(row[point] for row in single), 0)
+        mixed = evaluate(list(range(NCOMB)))
+        for point in range(NCOMB):
+            self.assertAlmostEqual(mixed[point] / total[point],
+                                   single[point][point] / total[point], 12)
+        evaluate([NCOMB] * NCOMB, status=1)
 
     def check_gridpack(self):
         """A gridpack moved away from its process directory gives the cross
@@ -177,6 +220,9 @@ class MG7LoopWorkerTest(LoopGridpackCheck, unittest.TestCase):
             os.kill(pid, signal.SIGKILL)
         self.assertEqual(self.evaluate(first, points), expected)
 
+    def test_madloop_worker_single_helicities(self):
+        self.check_single_helicities()
+
     def test_madloop_worker_gridpack(self):
         self.check_gridpack()
 
@@ -255,6 +301,9 @@ class MG7LoopPyAmplicolTest(LoopGridpackCheck, unittest.TestCase):
         point = hh_point(500., 0.3)
         ratio = self.evaluate([point], card=card)[0] / self.evaluate([point])[0]
         self.assertGreater(abs(ratio - 1), 0.05)
+
+    def test_pyamplicol_loop_single_helicities(self):
+        self.check_single_helicities()
 
     def test_pyamplicol_loop_gridpack(self):
         self.check_gridpack()

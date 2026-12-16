@@ -161,3 +161,186 @@ def test_adaptive_flavor_choice(tmp_path):
     for status in statuses[1:]:
         error = np.hypot(uniform.error, status.error)
         assert abs(uniform.mean - status.mean) < 5 * error
+
+
+def test_vanishing_category_is_dropped():
+    context = ms.Context(ms.cpu_device(), 1)
+    sampler = ms.DiscreteSampler([3], "vanishing")
+    sampler.initialize_globals(context)
+    (name,) = sampler.prob_names()
+    optimizer = ms.DiscreteOptimizer([context], [name], [20])
+    # the last entry, events failing the cuts, is ignored
+    for dropped in (False, True):
+        optimizer.add_data(
+            [
+                np.array([[10.0, 1e-20, 0.0, 0.0]]),
+                np.array([[12, 12, 3, 500]], dtype=np.int32),
+            ]
+        )
+        optimizer.optimize()
+        p = probabilities(context, name)
+        assert p.sum() == pytest.approx(1.0, rel=1e-14)
+        assert (p[1] == 0.0) == dropped
+        # too few events to tell
+        assert p[2] > 0.0
+
+
+HELICITY_FRACTIONS = np.array([0.05, 0.0, 0.7, 0.25])
+
+
+def helicity_matrix_element(context, sampled):
+    """|M|^2 = 2 f(cos theta), shared between four helicities."""
+
+    def evaluate(momenta, helicity=None):
+        p = np.asarray(momenta)
+        cos = p[:, 2, 3] / p[:, 2, 0]
+        total = 1.0 + cos**2
+        if helicity is None:
+            return total, np.zeros(len(p), dtype=np.int32)
+        helicity = np.asarray(helicity)
+        fractions = HELICITY_FRACTIONS[helicity]
+        # a dependence on the angle that cancels in the sum
+        fractions = fractions + 0.04 * cos * ((helicity == 0) * 1.0 - (helicity == 2))
+        return total * fractions, helicity.astype(np.int32)
+
+    api = context.add_matrix_element(
+        ms.PythonFunction(
+            evaluate,
+            ["momenta", "helicity_index"] if sampled else ["momenta"],
+            ["matrix_element", "helicity_index"],
+            particle_count=5,
+        )
+    )
+    return ms.MatrixElement(
+        api.index(),
+        5,
+        [ms.MatrixElement.momenta_in]
+        + ([ms.MatrixElement.helicity_in] if sampled else []),
+        [ms.MatrixElement.matrix_element_out, ms.MatrixElement.helicity_index_out],
+    )
+
+
+def helicity_integrand(alphas_file, context, sampler, **options):
+    cuts = ms.Cuts(
+        [
+            ms.CutItem(
+                observable=ms.Observable(
+                    [11, -11, 1, -1, 21], ms.Observable.obs_pt, [[1, -1, 21]]
+                ),
+                min=20.0,
+            )
+        ]
+    )
+    mapping = ms.PhaseSpaceMapping(
+        TOPOLOGY, CM_ENERGY, permutations=[[0, 1, 2, 3, 4]], leptonic=True, cuts=cuts
+    )
+    diff_xs = ms.DifferentialCrossSection(
+        matrix_element=helicity_matrix_element(context, sampler is not None),
+        cm_energy=CM_ENERGY,
+        running_coupling=None,
+        energy_scale=ms.CachedScale(),
+    )
+    return ms.Integrand(
+        mapping,
+        [diff_xs],
+        running_coupling=ms.RunningCoupling(ms.AlphaSGrid(alphas_file)),
+        energy_scale=ms.EnergyScale(5, 91.188),
+        channel_indices=[0],
+        **({} if sampler is None else {"discrete_helicity": sampler}),
+        **options,
+    )
+
+
+def test_helicity_sampling(tmp_path):
+    """One helicity per point: the cross section is that of the sum, and the
+    probabilities go to the shares of the helicities without adaptive_discrete."""
+    context, alphas_file = make_context(str(tmp_path), 2)
+    statuses = []
+    for setup in ("sum", "sample"):
+        sampler = None
+        if setup == "sample":
+            sampler = ms.DiscreteSampler([4], "helicity")
+            sampler.initialize_globals(context)
+        config = make_config()
+        config.target_count = 5000
+        channel = ms.ChannelEventGenerator(
+            contexts=[context],
+            integrand=helicity_integrand(alphas_file, context, sampler),
+            event_file=os.path.join(str(tmp_path), f"events_{setup}.npy"),
+            weight_file=os.path.join(str(tmp_path), f"weights_{setup}.npy"),
+            config=config,
+            subprocess_index=0,
+            name=f"helicity_{setup}",
+            histograms=None,
+        )
+        generator = ms.EventGenerator([context], [channel], seed=7, config=config)
+        generator.survey()
+        generator.generate()
+        statuses.append(generator.status())
+    p = probabilities(context, sampler.prob_names()[0])
+    assert p.sum() == pytest.approx(1.0, rel=1e-12)
+    # moved from 1/4, the vanishing helicity is dropped
+    assert p[1] == 0.0
+    assert p[0] < 0.25 < p[2]
+    summed, sampled = statuses
+    error = np.hypot(summed.error, sampled.error)
+    assert abs(summed.mean - sampled.mean) < 5 * error
+
+
+def test_helicity_input_needs_a_sampler(tmp_path):
+    context, alphas_file = make_context(str(tmp_path), 1)
+    sampler = ms.DiscreteSampler([4], "helicity")
+    with pytest.raises(ValueError, match="helicity_in"):
+        ms.Integrand(
+            ms.PhaseSpaceMapping(
+                TOPOLOGY, CM_ENERGY, permutations=[[0, 1, 2, 3, 4]], leptonic=True
+            ),
+            [
+                ms.DifferentialCrossSection(
+                    matrix_element=helicity_matrix_element(context, False),
+                    cm_energy=CM_ENERGY,
+                    running_coupling=None,
+                    energy_scale=ms.CachedScale(),
+                )
+            ],
+            discrete_helicity=sampler,
+        )
+
+
+@pytest.mark.parametrize("drop_cuts_and_rescale", [False, True])
+def test_helicity_training_density(drop_cuts_and_rescale, tmp_path):
+    """The MadNIS training output: the density includes the helicity."""
+    context, alphas_file = make_context(str(tmp_path), 1)
+    sampler = ms.DiscreteSampler([4], "helicity")
+    sampler.initialize_globals(context)
+    flow = ms.Flow(input_dim=5, condition_dim=0, prefix="flow")
+    flow.initialize_globals(context, 1)
+    cwnet = ms.ChannelWeightNetwork(channel_count=1, particle_count=5, prefix="cwnet")
+    cwnet.initialize_globals(context, 1)
+    integrand = helicity_integrand(
+        alphas_file,
+        context,
+        sampler,
+        adaptive_map=flow,
+        chan_weight_net=cwnet,
+        madnis_training=True,
+        drop_cuts_and_rescale=drop_cuts_and_rescale,
+    )
+    function = integrand.function()
+    count = 2000
+    outputs = ms.FunctionRuntime(function, context).call(
+        [np.array([count], dtype=np.int64)]
+    )
+    # full_weight, weight, latent, adaptive_prob, channel_index, channel_weights,
+    # cwnet_input, channel_index_in_group, discrete_helicity_index
+    outputs = [np.from_dlpack(output) for output in outputs]
+    weight, latent, prob, index, helicity = (outputs[i] for i in (1, 2, 3, 7, 8))
+    assert set(helicity) == {0, 1, 2, 3}
+    (density,) = ms.FunctionRuntime(
+        ms.IntegrandProbability(integrand).function(), context
+    ).call([latent, index, helicity])
+    density = np.from_dlpack(density)
+    np.testing.assert_allclose(outputs[0] * density, weight, rtol=1e-10)
+    if drop_cuts_and_rescale:
+        density = density * count / len(weight)
+    np.testing.assert_allclose(prob, density, rtol=1e-10)

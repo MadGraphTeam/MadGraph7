@@ -111,6 +111,7 @@ class Channel:
     # (flavor, pdg, outgoing legs) of every resonance the channel maps,
     # protected by the MadNIS channel dropping (see resonance_keys)
     resonances: tuple = ()
+    discrete_helicity: ms.DiscreteSampler | ms.DiscreteFlow | None = None
 
 
 @dataclass
@@ -379,6 +380,9 @@ def build_multi_channel_data(
 
 
 class MadgraphSubprocess:
+    # whether the warning of sampled_helicity_count was given
+    helicity_sum_reported = False
+
     def __init__(
         self,
         process: MadgraphProcess,
@@ -773,6 +777,7 @@ class MadgraphSubprocess:
                     adaptive_mapping = self.build_vegas(mapping, prefix),
                     discrete_sym = discrete_sym,
                     discrete_flavor = discrete_flavor,
+                    discrete_helicity = self.build_discrete_helicity(prefix),
                     channel_weight_indices = indices,
                     name = name,
                     active_flavors = active_flavors,
@@ -846,6 +851,7 @@ class MadgraphSubprocess:
             adaptive_mapping = self.build_vegas(mapping, prefix),
             discrete_sym = discrete_sym,
             discrete_flavor = discrete_flavor,
+            discrete_helicity = self.build_discrete_helicity(prefix),
             channel_weight_indices = [0],
             name = "F",
             active_flavors = [],
@@ -933,6 +939,7 @@ class MadgraphSubprocess:
                 adaptive_mapping = channel.adaptive_mapping,
                 discrete_sym = channel.discrete_sym,
                 discrete_flavor = channel.discrete_flavor,
+                discrete_helicity = channel.discrete_helicity,
                 channel_weight_indices = list(range(
                     channel_index, channel_index + perm_count
                 )),
@@ -949,6 +956,7 @@ class MadgraphSubprocess:
             adaptive_mapping = flat_channel.adaptive_mapping,
             discrete_sym = flat_channel.discrete_sym,
             discrete_flavor = flat_channel.discrete_flavor,
+            discrete_helicity = flat_channel.discrete_helicity,
             channel_weight_indices = [len(symfact)],
             name = flat_channel.name,
             active_flavors = flat_channel.active_flavors,
@@ -1498,6 +1506,8 @@ class MadgraphSubprocess:
                 adaptive_mapping = flow,
                 discrete_sym = discrete_sym,
                 discrete_flavor = discrete_flavor,
+                # keeps the probabilities of the survey
+                discrete_helicity = channel.discrete_helicity,
                 channel_weight_indices = channel.channel_weight_indices,
                 name = channel.name,
                 active_flavors = channel.active_flavors,
@@ -1560,6 +1570,42 @@ class MadgraphSubprocess:
             discrete_flavor = None
 
         return discrete_sym, discrete_flavor
+
+    def build_discrete_helicity(self, prefix: str) -> ms.DiscreteSampler | None:
+        helicity_count = self.sampled_helicity_count()
+        if helicity_count == 0:
+            return None
+        discrete_helicity = ms.DiscreteSampler(
+            [helicity_count], f"{prefix}.discrete_helicity"
+        )
+        for context in self.process.contexts:
+            discrete_helicity.initialize_globals(context)
+        return discrete_helicity
+
+    def sampled_helicity_count(self) -> int:
+        """The number of helicities to choose one from for every phase-space
+        point ([phasespace] helicity_mode = "sample"), 0 for their sum."""
+        if self.process.run_card["phasespace"]["helicity_mode"] != "sample":
+            return 0
+        metas = [self.meta] if self.unmerged_meta is None else [
+            self.unmerged_meta[index] for index in self.meta["subprocesses"]]
+        counts = {len(meta.get("helicities", [])) for meta in metas}
+        if self.has_weighting_steps():
+            reason = "a second pass"
+        elif self.process.store_matrix_elements:
+            reason = "reweighting with MadtRex"
+        elif any(meta.get("interference") for meta in metas):
+            reason = "an interference"
+        elif len(counts) > 1 or not all(self.matrix_elements):
+            reason = "this subprocess"
+        else:
+            return counts.pop() if max(counts) > 1 else 0
+        if not self.helicity_sum_reported:
+            self.helicity_sum_reported = True
+            logger.warning(
+                "subprocess %s: helicity_mode = \"sample\" does not work with %s, "
+                "the helicities are summed", self.subproc_id, reason)
+        return 0
 
     def build_cwnet(self, channel_count: int) -> ms.ChannelWeightNetwork:
         #if channel_count == 1:
@@ -1697,9 +1743,13 @@ class MadgraphSubprocess:
                     self.process.incoming_count,
                 ))
             elif matrix_element:
+                inputs = list(ms.Integrand.matrix_element_inputs)
+                if self.sampled_helicity_count() > 0:
+                    inputs[inputs.index(ms.MatrixElement.random_helicity_in)] = (
+                        ms.MatrixElement.helicity_in)
                 mat = ms.MatrixElement(
                     matrix_element,
-                    list(ms.Integrand.matrix_element_inputs)
+                    inputs
                     + ([ms.MatrixElement.diagram_in]
                        if per_diagram_mlm else []),
                     self.matrix_element_outputs(),
@@ -1857,6 +1907,7 @@ class MadgraphSubprocess:
                 None if dressed is None else dressed.luminosity,
                 None if upc is None else upc.luminosity,
                 parton_density_output=self.parton_density_output() and not madnis_training,
+                discrete_helicity=channel.discrete_helicity,
             ))
         #print(integrands[1].function())
         #for i in integrands: print(i.function())

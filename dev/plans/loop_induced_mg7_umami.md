@@ -246,7 +246,7 @@ Sampling one helicity is estimated from the time of one helicity alone and the s
 | g g > z z | 4.1 | 0.50 | 1.06 | 1.33 |
 | g g > e+ e- mu+ mu- | 4.4 | 0.58 | 1.21 | 1.51 |
 
-With the RSD of these runs (0.5 to 0.9, and 1.5 for the four leptons) sampling only pays for the four leptons, so the sum stays the only mode.
+With the RSD of these runs (0.5 to 0.9, and 1.5 for the four leptons) sampling only pays for the four leptons, so the sum stays the only mode. (Superseded: these estimates are for helicities in the lab frame, see "Helicity sampling" below.)
 
 Points per second against the number of workers, on 4 performance and 4 efficiency cores:
 
@@ -319,6 +319,29 @@ Status: done (`madgraph/mg7/loop_gridpack.py`, `docs/source/loop_induced.rst`), 
 - CI: `test_madloop_worker_*` in `acceptancetest_mg7.yml`, the pyAmpliCol tests except the gridpack one in `pyamplicol.yml`, which has no madspace.
 
 M4 depends only on M1, so it can run in parallel with M2 and M3.
+
+## Helicity sampling
+
+Added after M5: `phasespace.helicity_mode = "sample"`, default `"sum"`.
+
+- The integrand draws the helicity with a `DiscreteSampler` (`discrete_helicity`) after the permutation and before the cuts, and passes it on as `UMAMI_IN_HELICITY_INDEX`. The probabilities start equal and adapt in the survey with the criterion of the other discrete variables (the mean contribution), also without `adaptive_discrete`.
+- Cut events do not count for the probabilities. (For flavours with `adaptive_discrete` they count as flavour 0, not changed here.)
+- A helicity whose weights all vanish gets probability zero once it has had 20 events after cuts, or 1000 with several flavours, as it may be non-zero for a rare flavour only.
+- It works with MadLoop, pyAmpliCol and madmatrix. Fallback to the sum, with a warning: `[surrogate]`, MadtRex reweighting, interferences. `[amplicol]` always uses the sum.
+- MadLoop: the worker evaluates the given helicity only. A point fails if the accuracy of that helicity is worse than 1% and it is unstable at every precision. This affects 1e-4 of the points of g g > z z, none with the sum.
+
+10000 events, 4 threads, total wall time of a run in seconds (pyAmpliCol: mean of three seeds, MadLoop: one seed):
+
+| Process | Provider | Sum | Sample |
+| --- | --- | --- | --- |
+| g g > z z | MadLoop | 430 | 214 |
+| g g > z z | pyAmpliCol | 139 | 68 |
+| four leptons, no a or h | MadLoop | 648 | 276 |
+| four leptons, no a or h | pyAmpliCol | 117 | 63 |
+
+Cross sections, distributions and helicities of sum and sample agree. For tree-level matrix elements of madmatrix sampling is slower, CPU time of the generation for 20000 events: p p > e+ e- j 2.0 s (sum) and 5.2 s, g g > t t~ g g 35 s and 48 s, leptonic W W Z 11 s and 21 s.
+
+With MadNIS the probabilities are those of the survey, not learned: p p > e+ e- j has an unweighting efficiency after cuts of 5% instead of 25%. Next step: a `DiscreteFlow` with the survey probabilities as prior. Open: other criteria than the mean, such as a high quantile of the weights, once the interplay with the MadNIS prior is clear.
 
 ## Risks
 

@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <dlfcn.h>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -158,8 +159,9 @@ namespace
       }
     }
 
-    // |M|^2 of the rows of helicities of `count` points, and the status of each point
-    void evaluate( std::size_t count, const double* momenta, const double* alpha_s, double* rows, int* statuses )
+    // |M|^2 of the rows of helicities of `count` points, and the status of each point.
+    // With `helicity_rows` only that row of each point, -1 for a helicity without one.
+    void evaluate( std::size_t count, const double* momenta, const double* alpha_s, const int* helicity_rows, double* rows, int* statuses )
     {
       std::fill_n( rows, count * LOOP_NROWS, 0. );
       std::fill_n( statuses, count, static_cast<int>( LOOP_FAILED ) );
@@ -168,6 +170,7 @@ namespace
       _momenta.clear();
       _scales.clear();
       _ids.clear();
+      _rows.clear();
       for( std::size_t i = 0; i < count; ++i )
       {
         const double* point = momenta + 4 * nexternal * i;
@@ -178,19 +181,30 @@ namespace
           for( int mu = 0; mu < 4; ++mu ) total[mu] += point[4 * leg + mu];
         const double s = total[0] * total[0] - total[1] * total[1] - total[2] * total[2] - total[3] * total[3];
         if( !finite || !( s > 0 ) || !std::isfinite( s ) ) continue;
+        if( helicity_rows && helicity_rows[i] < 0 )
+        {
+          statuses[i] = LOOP_STABLE;
+          continue;
+        }
+        if( helicity_rows ) _rows.push_back( helicity_rows[i] );
         _momenta.insert( _momenta.end(), point, point + 4 * nexternal );
         _scales.push_back( s );
         _ids.push_back( i );
       }
       const std::size_t used = _ids.size();
       if( used == 0 ) return;
-      const rusticol_virtual_batch_request request = { _momenta.data(), _momenta.size(), used, _ids.data(), _scales.data(), used, 1, nullptr };
+      const rusticol_virtual_batch_request request = { _momenta.data(), _momenta.size(), used, _ids.data(), _scales.data(), used, helicity_rows ? 0u : 1u, nullptr };
       rusticol_virtual_result* result_pointer = nullptr;
-      check( rusticol_virtual_evaluate( _handle.get(), &request, &result_pointer ) );
+      rusticol_virtual_selection selection = {};
+      selection.helicity_by_point = _rows.data();
+      selection.helicity_by_point_count = _rows.size();
+      check( helicity_rows ? rusticol_virtual_evaluate_selected( _handle.get(), &request, &selection, &result_pointer )
+                           : rusticol_virtual_evaluate( _handle.get(), &request, &result_pointer ) );
       const std::unique_ptr<rusticol_virtual_result, ResultDeleter> result( result_pointer );
       rusticol_virtual_result_shape_info shape;
       check( rusticol_virtual_result_shape( result.get(), &shape ) );
-      constexpr std::size_t row_size = LOOP_NORDERS * LOOP_NROWS;
+      const std::size_t nrows = helicity_rows ? 1 : LOOP_NROWS;
+      const std::size_t row_size = LOOP_NORDERS * nrows;
       const std::size_t neps = shape.axes.epsilon_count;
       if( shape.virtual_values != shape.successful_points * row_size * neps ) throw std::runtime_error( "unexpected layout of the results" );
       std::vector<double> values( shape.virtual_values ), uncertainties( used );
@@ -209,8 +223,8 @@ namespace
         for( int order = 0; order < LOOP_NORDERS; ++order )
         {
           const double factor = std::pow( alpha_s[point] / reference_alpha_s, loop_alpha_s_powers[order] );
-          for( int helicity = 0; helicity < LOOP_NROWS; ++helicity )
-            row[helicity] += factor * values[( row_size * i + LOOP_NROWS * order + helicity ) * neps];
+          for( std::size_t value = 0; value < nrows; ++value )
+            row[helicity_rows ? helicity_rows[point] : value] += factor * values[( row_size * i + nrows * order + value ) * neps];
         }
         for( int helicity = 0; helicity < LOOP_NROWS; ++helicity ) sum += row[helicity];
         if( !std::isfinite( sum ) ) continue;
@@ -243,6 +257,7 @@ namespace
     std::unique_ptr<rusticol_virtual_handle, HandleDeleter> _handle;
     std::vector<double> _momenta, _scales;
     std::vector<uint64_t> _ids;
+    std::vector<uint32_t> _rows;
     std::array<double, LOOP_NPROPAGATORS + 1> _mass2{}, _mass_width2{};
   };
 
@@ -256,7 +271,7 @@ namespace
 
   constexpr auto required_inputs = key_table<UmamiInputKey, UMAMI_INPUT_KEY_COUNT>( { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S } );
   constexpr auto supported_inputs = key_table<UmamiInputKey, UMAMI_INPUT_KEY_COUNT>(
-    { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_RANDOM_COLOR, UMAMI_IN_RANDOM_HELICITY, UMAMI_IN_RANDOM_DIAGRAM } );
+    { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_RANDOM_COLOR, UMAMI_IN_RANDOM_HELICITY, UMAMI_IN_RANDOM_DIAGRAM, UMAMI_IN_HELICITY_INDEX } );
   constexpr auto supported_outputs = key_table<UmamiOutputKey, UMAMI_OUTPUT_KEY_COUNT>(
     { UMAMI_OUT_MATRIX_ELEMENT, UMAMI_OUT_COLOR_INDEX, UMAMI_OUT_HELICITY_INDEX, UMAMI_OUT_DIAGRAM_INDEX } );
 
@@ -352,6 +367,7 @@ extern "C"
     void* const* outputs )
   {
     const double *momenta = nullptr, *alpha_s = nullptr, *random_helicity = nullptr, *random_diagram = nullptr;
+    const int* helicity_in = nullptr;
     for( std::size_t i = 0; i < input_count; ++i )
     {
       if( input_keys[i] < 0 || input_keys[i] >= UMAMI_INPUT_KEY_COUNT || !supported_inputs[input_keys[i]] ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
@@ -360,8 +376,11 @@ extern "C"
       if( input_keys[i] == UMAMI_IN_ALPHA_S ) alpha_s = input;
       if( input_keys[i] == UMAMI_IN_RANDOM_HELICITY ) random_helicity = input;
       if( input_keys[i] == UMAMI_IN_RANDOM_DIAGRAM ) random_diagram = input;
+      if( input_keys[i] == UMAMI_IN_HELICITY_INDEX ) helicity_in = static_cast<const int*>( inputs[i] );
     }
     if( !momenta || !alpha_s ) return UMAMI_ERROR_MISSING_INPUT;
+    for( std::size_t i = offset; helicity_in && i < offset + count; ++i )
+      if( helicity_in[i] < 0 || helicity_in[i] >= LOOP_NCOMB ) return UMAMI_ERROR;
     double* m2_out = nullptr;
     int *color_out = nullptr, *helicity_out = nullptr, *diagram_out = nullptr;
     for( std::size_t i = 0; i < output_count; ++i )
@@ -376,7 +395,7 @@ extern "C"
     return guarded( [&] {
       const std::size_t capacity = std::min( count, max_batch );
       std::vector<double> points( 4 * nexternal * capacity ), rows( LOOP_NROWS * capacity );
-      std::vector<int> statuses( capacity );
+      std::vector<int> statuses( capacity ), helicity_rows( helicity_in ? capacity : 0 );
       for( std::size_t start = 0; start < count; start += max_batch )
       {
         const std::size_t size = std::min( max_batch, count - start ), first = offset + start;
@@ -384,7 +403,12 @@ extern "C"
           for( int leg = 0; leg < nexternal; ++leg )
             for( int mu = 0; mu < 4; ++mu ) points[4 * ( nexternal * i + leg ) + mu] = momenta[stride * ( nexternal * mu + leg ) + first + i];
         Instance& instance = *static_cast<Instance*>( handle );
-        instance.evaluate( size, points.data(), alpha_s + first, rows.data(), statuses.data() );
+        for( std::size_t i = 0; i < helicity_rows.size() && i < size; ++i )
+        {
+          const int* found = std::find( std::begin( loop_row_helicities ), std::end( loop_row_helicities ), helicity_in[first + i] );
+          helicity_rows[i] = found == std::end( loop_row_helicities ) ? -1 : static_cast<int>( found - loop_row_helicities );
+        }
+        instance.evaluate( size, points.data(), alpha_s + first, helicity_in ? helicity_rows.data() : nullptr, rows.data(), statuses.data() );
         for( std::size_t i = 0; i < size; ++i )
         {
           status_counts[statuses[i]]++;
@@ -395,7 +419,9 @@ extern "C"
           const std::size_t event = first + i;
           if( m2_out ) m2_out[event] = sum;
           if( color_out ) color_out[event] = 0;
-          if( helicity_out )
+          if( helicity_out && helicity_in )
+            helicity_out[event] = helicity_in[event];
+          else if( helicity_out )
           {
             const int chosen = draw( failed ? 0 : LOOP_NROWS, random_helicity ? random_helicity[event] : 0.5, [&]( int h ) { return std::abs( row[h] ); } );
             helicity_out[event] = loop_row_helicities[std::max( chosen, 0 )];

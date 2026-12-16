@@ -456,6 +456,13 @@ changed (``set`` takes them as any other).
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
 
+``helicity_mode`` (``sum``)
+    ``sum`` adds up the helicities at every phase-space point. ``sample`` evaluates a single
+    helicity per point, drawn with probabilities that the survey adapts: every point is
+    cheaper, but more points are needed. This can pay off for slow matrix elements with many
+    helicities, such as :doc:`loop-induced <loop_induced>` ones. Subprocesses of the
+    ``[amplicol]`` backend, with a ``[surrogate]`` or with MadtRex reweighting keep the sum.
+
 ``color_ordered_mass_invariant_power`` (``0.5``)
     Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
     :math:`1/s^p` sampling of the masses of the groups of particles of each side. ``0.5``

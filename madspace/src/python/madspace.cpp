@@ -2560,9 +2560,13 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("DiscreteOptimizer::optimize")
         )
         .def(
-            py::init<const std::vector<ContextPtr>&, const std::vector<std::string>&>(),
+            py::init<
+                const std::vector<ContextPtr>&,
+                const std::vector<std::string>&,
+                const std::vector<std::size_t>&>(),
             py::arg("contexts"),
             py::arg("prob_names"),
+            py::arg("min_zero_counts") = std::vector<std::size_t>{},
             pydoc::doc("DiscreteOptimizer::DiscreteOptimizer")
         );
 
@@ -2997,7 +3001,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 int,
                 const std::optional<EELuminosity>&,
                 const std::optional<TabulatedLuminosity>&,
-                bool>(),
+                bool,
+                const Integrand::AdaptiveDiscrete&>(),
             py::arg("mapping"),
             py::arg("diff_xs"),
             py::arg("adaptive_map") = std::monostate{},
@@ -3033,6 +3038,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("lepton_luminosity") = std::nullopt,
             py::arg("tabulated_luminosity") = std::nullopt,
             py::arg("parton_density_output") = false,
+            py::arg("discrete_helicity") = std::monostate{},
             pydoc::doc("Integrand::Integrand")
         )
         .def(
@@ -3076,6 +3082,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "discrete_flavor",
             &Integrand::discrete_flavor,
             pydoc::doc("Integrand::discrete_flavor")
+        )
+        .def(
+            "discrete_helicity",
+            &Integrand::discrete_helicity,
+            pydoc::doc("Integrand::discrete_helicity")
         )
         .def(
             "energy_scale",

@@ -8047,6 +8047,8 @@ class RunCardMG7(RunCard):
             comment="exponent of the 1/s^p sampling of propagator invariants")
         self.add_toml_param('phasespace', 'adaptive_symmetry_sampling', True,
             comment="sample symmetric channels adaptively")
+        self.add_toml_param('phasespace', 'helicity_mode', "sum", allowed=['sum', 'sample'],
+            comment="sum: sum over the helicities at every phase-space point; sample: evaluate one helicity per point, drawn with probabilities adapted in the survey")
         # colour-ordered mapping of the [amplicol] subprocesses, for tests
         self.add_toml_param('phasespace', 'color_ordered_mass_invariant_power', 0.5,
             comment="[amplicol] colour-ordered mapping: exponent of the 1/s^p sampling of the composite and rest masses (0.5: flat in the mass)")
@@ -8055,7 +8057,7 @@ class RunCardMG7(RunCard):
             'combine_channel_threshold', 'drop_qcd_s_channel',
             'ew_channel_reduction', 'ew_channel_reduction_mode',
             'channel_reduction_with_vegas', 'invariant_power',
-            'adaptive_symmetry_sampling', 'color_ordered_mass_invariant_power'])
+            'adaptive_symmetry_sampling', 'helicity_mode', 'color_ordered_mass_invariant_power'])
 
         # ---------------------------- [merging] -----------------------
         # MLM and CKKW-L merging: a section of its own, shown once the sample

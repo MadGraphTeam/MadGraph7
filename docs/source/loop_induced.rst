@@ -42,6 +42,16 @@ Channel weights
 loop-induced processes, which usually needs fewer points. ``"diagrams"`` is available with
 MadLoop only.
 
+Helicity sampling
+-----------------
+
+By default the helicities are summed at every phase-space point. Setting ``helicity_mode`` to
+``"sample"`` in the ``[phasespace]`` section evaluates one helicity per point instead. This
+took about half the time for 10000 events of :math:`g g \to z z` and of
+:math:`g g \to e^+ e^- \mu^+ \mu^-`, with both providers. It is not expected to help for
+:math:`g g \to h h`, which has only four helicities. Keep ``me_frame = [1, 2]``: with
+helicities in the lab frame sampling is less efficient for massive particles.
+
 Helicity frame
 --------------
 

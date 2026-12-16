@@ -57,6 +57,9 @@ namespace madspace {
  *   `matrix_element_flavor` – `int` – the flavor index passed to it, and with
  *   several differential cross sections `matrix_element_index` – `int` – the
  *   index of the one evaluated.
+ * - `discrete_helicity_index` – `int`, shape `(batch,)` – with a helicity
+ *   sampler the sampled helicity, the number of helicities for an event that
+ *   fails the cuts.
  * - `bias` – `float`, shape `(batch,)` – the event bias, present only with a
  *   custom bias. `weight` then includes the bias factor.
  *
@@ -202,6 +205,11 @@ public:
      *                                          x f(x, mu_F) of both legs for the
      *                                          PDG ids -6..6 (6: gluon), shape
      *                                          `(2, 13)`, for a @ref WeightingStep.
+     * @param discrete_helicity                 Optional sampler of the helicity
+     *                                          of each event, an index into the
+     *                                          helicities of the matrix
+     *                                          elements, which then need the
+     *                                          input `helicity_in`.
      */
     Integrand(
         const PhaseSpaceMapping& mapping,
@@ -238,7 +246,8 @@ public:
         int mlm_history_qcd_power = -1,
         const std::optional<EELuminosity>& lepton_luminosity = std::nullopt,
         const std::optional<TabulatedLuminosity>& tabulated_luminosity = std::nullopt,
-        bool parton_density_output = false
+        bool parton_density_output = false,
+        const AdaptiveDiscrete& discrete_helicity = std::monostate{}
     );
     /// Globals prefix under which the second beam's PDF grid is registered
     /// (PdfGrid::initialize_globals) when `pdf_grid2` is given.
@@ -281,6 +290,10 @@ public:
     const AdaptiveDiscrete& discrete_sym() const { return _discrete_sym; }
     /// The flavour-choice adaptive sampler.
     const AdaptiveDiscrete& discrete_flavor() const { return _discrete_flavor; }
+    /// The helicity sampler, if the matrix element is evaluated for one helicity.
+    const AdaptiveDiscrete& discrete_helicity() const { return _discrete_helicity; }
+    /// Number of helicities @ref discrete_helicity chooses from, 0 without one.
+    std::size_t helicity_option_count() const;
     /// The shared energy scale, if any.
     const std::optional<EnergyScale>& energy_scale() const { return _energy_scale; }
     /// The propagator-based channel weights, if any.
@@ -301,6 +314,8 @@ public:
     /// The dimensions of the latent inputs and, per input, whether it is a
     /// float (true) or an integer index (false).
     std::tuple<std::vector<std::size_t>, std::vector<bool>> latent_dims() const;
+    /// Number of flavour options.
+    std::size_t flavor_count() const { return _pid_options.size(); }
     /// Global indices of this integrand's channels.
     const std::vector<me_int_t>& channel_indices() const { return _channel_indices; }
     /// Flavour indices this integrand covers.
@@ -345,6 +360,7 @@ private:
     AdaptiveMapping _adaptive_map;
     AdaptiveDiscrete _discrete_sym;
     AdaptiveDiscrete _discrete_flavor;
+    AdaptiveDiscrete _discrete_helicity;
     nested_vector2<me_int_t> _pid_options;
     std::array<std::optional<PartonDensity>, 2> _pdfs;
     std::optional<EELuminosity> _lepton_luminosity;
@@ -548,7 +564,8 @@ private:
  * the density of stored points in MadNIS training.
  *
  * **Arguments**
- * - `latent`, `channel_index_in_group`, and with an adaptive flavour sampler
+ * - `latent`, `channel_index_in_group`, `discrete_helicity_index` with a
+ *   helicity sampler, and with an adaptive flavour sampler
  *   `discrete_flavor_index` (plus `pdf_prior` if the integrand has one).
  *
  * **Returns**
@@ -571,6 +588,7 @@ private:
     Integrand::AdaptiveMapping _adaptive_map;
     Integrand::AdaptiveDiscrete _discrete_sym;
     Integrand::AdaptiveDiscrete _discrete_flavor;
+    Integrand::AdaptiveDiscrete _discrete_helicity;
     std::size_t _permutation_count;
     std::size_t _flavor_count;
     bool _has_pdf_prior;

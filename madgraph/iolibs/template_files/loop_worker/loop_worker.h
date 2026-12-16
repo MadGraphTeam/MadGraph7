@@ -9,7 +9,7 @@
 #include "loop_worker_process.h"
 
 #define WORKER_MAGIC 0x4d4c5750
-#define WORKER_PROTOCOL 1
+#define WORKER_PROTOCOL 2
 #define WORKER_SOCKET_FD 3
 #define WORKER_MEMORY_FD 4
 /* exit status of a worker that was not used for WORKER_IDLE_SECONDS */
@@ -35,8 +35,9 @@ enum
   LOOP_STATUS_COUNT = 4
 };
 
-/* input row: momenta (E, px, py, pz) of each leg, alpha_s, mu_r (0: sqrt(s)) */
-#define WORKER_INPUTS ( 4 * WORKER_NEXTERNAL + 2 )
+/* input row: momenta (E, px, py, pz) of each leg, alpha_s, mu_r (0: sqrt(s)), and for
+ * a loop-induced process the 1-based helicity to evaluate (0: all) */
+#define WORKER_INPUTS ( 4 * WORKER_NEXTERNAL + 3 )
 
 /* output row: status, accuracy, and
  * - loop-induced: |M|^2 of each helicity (not averaged over the initial ones),

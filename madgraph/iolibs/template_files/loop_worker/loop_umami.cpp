@@ -427,6 +427,7 @@ namespace
       random_point( random, masses, threshold * energies[i], i % 2 ? -1 : 1, row );
       row[4 * nexternal] = 0.118;
       row[4 * nexternal + 1] = 0;
+      row[4 * nexternal + 2] = 0;
     }
     return rows;
   }
@@ -580,7 +581,7 @@ namespace
     { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S } );
 #if WORKER_LOOP_INDUCED
   constexpr auto supported_inputs = key_table<UmamiInputKey, UMAMI_INPUT_KEY_COUNT>(
-    { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_RANDOM_COLOR, UMAMI_IN_RANDOM_HELICITY, UMAMI_IN_RANDOM_DIAGRAM, UMAMI_IN_SCALE } );
+    { UMAMI_IN_MOMENTA, UMAMI_IN_ALPHA_S, UMAMI_IN_FLAVOR_INDEX, UMAMI_IN_RANDOM_COLOR, UMAMI_IN_RANDOM_HELICITY, UMAMI_IN_RANDOM_DIAGRAM, UMAMI_IN_SCALE, UMAMI_IN_HELICITY_INDEX } );
   constexpr auto supported_outputs = key_table<UmamiOutputKey, UMAMI_OUTPUT_KEY_COUNT>(
     { UMAMI_OUT_MATRIX_ELEMENT, UMAMI_OUT_DIAGRAM_AMP2, UMAMI_OUT_COLOR_INDEX, UMAMI_OUT_HELICITY_INDEX, UMAMI_OUT_DIAGRAM_INDEX } );
 #else
@@ -596,6 +597,7 @@ namespace
     Instance& instance, std::size_t count, std::size_t stride, std::size_t offset, std::size_t input_count, UmamiInputKey const* input_keys, void const* const* inputs, UseRow use_row )
   {
     const double *momenta = nullptr, *alpha_s = nullptr, *scale = nullptr;
+    const int* helicity = nullptr;
     for( std::size_t i = 0; i < input_count; ++i )
     {
       const double* input = static_cast<const double*>( inputs[i] );
@@ -604,11 +606,16 @@ namespace
         case UMAMI_IN_MOMENTA: momenta = input; break;
         case UMAMI_IN_ALPHA_S: alpha_s = input; break;
         case UMAMI_IN_SCALE: scale = input; break;
+        case UMAMI_IN_HELICITY_INDEX: helicity = static_cast<const int*>( inputs[i] ); break;
         default:
           if( input_keys[i] < 0 || input_keys[i] >= UMAMI_INPUT_KEY_COUNT || !supported_inputs[input_keys[i]] ) return UMAMI_ERROR_UNSUPPORTED_INPUT;
       }
     }
     if( !momenta || !alpha_s ) return UMAMI_ERROR_MISSING_INPUT;
+#if WORKER_LOOP_INDUCED
+    for( std::size_t i = offset; helicity && i < offset + count; ++i )
+      if( helicity[i] < 0 || helicity[i] >= WORKER_NCOMB ) return UMAMI_ERROR;
+#endif
     if( count == 0 ) return UMAMI_SUCCESS;
     instance.start();
     Worker& worker = *instance.worker;
@@ -623,6 +630,7 @@ namespace
           for( int mu = 0; mu < 4; ++mu ) input[4 * leg + mu] = momenta[stride * ( nexternal * mu + leg ) + event];
         input[4 * nexternal] = alpha_s[event];
         input[4 * nexternal + 1] = scale ? scale[event] : 0.;
+        input[4 * nexternal + 2] = helicity ? helicity[event] + 1 : 0;
       }
       worker.evaluate( size );
       for( std::size_t row = 0; row < size; ++row )
@@ -757,12 +765,14 @@ extern "C"
 #if WORKER_LOOP_INDUCED
     Instance& instance = *static_cast<Instance*>( handle );
     const double *random_color = nullptr, *random_helicity = nullptr, *random_diagram = nullptr;
+    const int* helicity_in = nullptr;
     for( std::size_t i = 0; i < input_count; ++i )
     {
       const double* input = static_cast<const double*>( inputs[i] );
       if( input_keys[i] == UMAMI_IN_RANDOM_COLOR ) random_color = input;
       if( input_keys[i] == UMAMI_IN_RANDOM_HELICITY ) random_helicity = input;
       if( input_keys[i] == UMAMI_IN_RANDOM_DIAGRAM ) random_diagram = input;
+      if( input_keys[i] == UMAMI_IN_HELICITY_INDEX ) helicity_in = static_cast<const int*>( inputs[i] );
     }
     double* m2_out = output_pointer<double>( output_count, output_keys, outputs, UMAMI_OUT_MATRIX_ELEMENT );
     double* amp2_out = output_pointer<double>( output_count, output_keys, outputs, UMAMI_OUT_DIAGRAM_AMP2 );
@@ -781,10 +791,10 @@ extern "C"
         sum += helicities[i];
         absolute += std::abs( helicities[i] );
       }
-      const int helicity = draw( failed ? 0 : WORKER_NCOMB, random_helicity ? random_helicity[event] : 0.5, [&]( int i ) { return std::abs( helicities[i] ); } );
+      const int helicity = helicity_in ? helicity_in[event] : draw( failed ? 0 : WORKER_NCOMB, random_helicity ? random_helicity[event] : 0.5, [&]( int i ) { return std::abs( helicities[i] ); } );
       // an interference can be negative for some helicities: as madevent, the sign is
       // that of the chosen one
-      if( random_helicity && helicity >= 0 && !instance.summed_helicity ) sum = std::copysign( absolute, helicities[helicity] );
+      if( random_helicity && !helicity_in && helicity >= 0 && !instance.summed_helicity ) sum = std::copysign( absolute, helicities[helicity] );
 
       // flat weights where all configurations vanish but not their interference, as madevent
       double amp2[WORKER_NDIAGRAMS], amp2_sum = 0;
