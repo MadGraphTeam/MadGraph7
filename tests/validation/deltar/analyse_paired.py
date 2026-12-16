@@ -47,14 +47,17 @@ def study(work, sources, proc, results, bins, tests):
             or f'seed = {case.seed + 22000}\n' not in header or info['failed'] or info['flagged']):
         raise ValueError(f'{prefix}: unmatched settings or failed showers')
     original = prefix.with_suffix('.lhe')
-    group, r, sign, lost = audit(export, original, info, virt, with_rows=True)
+    group, r, vn, sign, lost = audit(export, original, info, virt, with_rows=True, with_stream=True)
+    if np.any((vn == 1) & (data['isorh'] != 1)):
+        raise ValueError('a residual virtual must be an S event')
     keep, _ = marks(original, data)
     row, row_err = row_drop(sign, lost)
     drop, drop_err = transfer_drop((data['w_lhe'] < 0).astype(float), keep)
     alt = next(c for c in cases(proc) if c.name == 'kfoldsafe')
     direct, other = sample(sources, proc, alt.name, list(variables))
     check_run(sources / proc / 'Events' / alt.name, alt, other['n'])
-    results.append(dict(info, seed=case.seed, row_loss=lost.mean(),
+    results.append(dict(info, seed=case.seed, virt=virt,
+                        negV=np.count_nonzero((vn == 1) & (data['w_lhe'] < 0)), row_loss=lost.mean(),
                         row_drop=row, row_error=row_err, transfer_drop=drop,
                         transfer_error=drop_err, mode2_fraction=other['fraction'],
                         max_ratio=r.max(), mean_excess=(r-1).mean()))

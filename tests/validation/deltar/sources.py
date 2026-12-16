@@ -5,7 +5,7 @@ Run from the MG7 root. Each launch performs fresh integration. Unlike the
 initial campaign, these diagnostic samples always have zero ceiling share.
 """
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import os
 import re
@@ -31,22 +31,44 @@ class Case:
     group_rows: bool = False
     sum_flows: bool = False
     scale_folds: int = 1
+    guard: bool = False  # Historical controls predate forced-branch protection.
+    profile: int = 0
+    s_copies: int = 1
+    xi_folds: int = 2
+    generation_pt: float = 30.
+    generation_radius: float = .7
+    start_factor: float = 1.
+    ordinary_factor: int = 1
+
+    @property
+    def folding(self):
+        return f'{self.xi_folds} 2 1' if self.fold else '1 1 1'
 
     def fks(self):
         return {'MinVirtualFraction': str(self.virtual_min),
+                **({'MCOrdinaryEnvelopeFactor': f'{self.ordinary_factor}.0d0'}
+                   if self.ordinary_factor != 1 else {}),
                 'VirtTrickSurrogate': str(self.surrogate),
                 'MCVirtualInS': '.true.' if self.in_s else '.false.',
                 'MCSumVirtualHelicities': '.true.' if self.hel_sum else '.false.',
                 'MCGroupHistoryRows': '.true.' if self.group_rows else '.false.',
                 'MCSumHistoryFlows': '.true.' if self.sum_flows else '.false.',
                 'MCHistoryScaleFolds': str(self.scale_folds),
+                'MCSFoldCopies': str(self.s_copies),
                 'MCExplicitKLSum': '.true.' if self.kl else '.false.'}
 
     def commands(self, base, n=None):
         card = [line.replace(' -n full', ' -n ' + self.name) for line in base]
         edits = dict(nevents=n or self.n, iseed=self.seed, deltar_mode=self.mode,
-                     deltar_damping=self.damping,
-                     folding='2 2 1' if self.fold else '1 1 1')
+                     deltar_damping=self.damping, deltar_guard=self.guard,
+                     deltar_profile=self.profile,
+                     folding=self.folding)
+        if self.generation_pt != 30.:
+            edits['ptj'] = self.generation_pt
+        if self.generation_radius != .7:
+            card.insert(-1, f'set run_card jetradius {self.generation_radius}')
+        if self.start_factor != 1.:
+            card.insert(-1, f'set run_card shower_scale_factor {self.start_factor}')
         for i, line in enumerate(card):
             if line.startswith('set run_card ') and line.split()[2] in edits:
                 key = line.split()[2]
@@ -54,7 +76,7 @@ class Case:
         card.insert(-1, f'set run_card born_spreading {self.spread}')
         if self.name in ('kfoldsafe', 'mass0', 'mass', 'sprrepinspect', 'sprrep',
                          'helref', 'helsum', 'kref', 'row', 'flow', 'rowflow', 'rowflowsafe',
-                         'rowflowslice', 'slice', 'ksafeaudit'):
+                         'rowflowslice', 'slice', 'ksafeaudit') or self.guard:
             card.insert(-1, 'set run_card nevt_job 5000')
         return card
 
@@ -120,6 +142,69 @@ def pairing_case():
     return Case('ksafeaudit', 4427, 1, fold=True, kl=True, damping=True)
 
 
+def profile_cases(proc):
+    """Independent unweighting tests and paired diagnostics with the guard on."""
+    opts = dict(fold=True, kl=True, damping=True, guard=True,
+                n=10000 if proc == 'jet' else 50000)
+    return [Case('guardinspect', 4427, 1, **opts),
+            Case('symminspect', 4427, 1, profile=1, **opts),
+            Case('guarded', 4430, 2, **opts),
+            Case('symmetric', 4431, 2, profile=1, **opts)]
+
+
+def combined_cases():
+    """Hold the profile, folding and KL sum fixed. Change one control at a time."""
+    opts = dict(fold=True, kl=True, damping=True, guard=True, profile=1,
+                group_rows=True, hel_sum=True)
+    return [Case('hidden', 4530, 1, **opts),
+            Case('combined', 4531, 1, in_s=True, **opts),
+            Case('distributed', 4532, 1, in_s=True, spread=True, **opts),
+            Case('combinedrun', 4533, 2, in_s=True, **opts),
+            Case('distributedrun', 4534, 2, in_s=True, spread=True, **opts)]
+
+
+def confirmation_cases(proc='top'):
+    """Independent, high-statistics generation of the selected control and transfer."""
+    if proc == 'jet':
+        return [replace(c, name=name, seed=seed, n=50000, ordinary_factor=4)
+                for c in combined_cases()
+                for base, name, seed in [('distributed', 'repinspect', 4860),
+                                         ('distributedrun', 'repdirect', 4861)]
+                if c.name == base]
+    if proc != 'top':
+        raise ValueError('only top and jet have independent confirmation runs')
+    return [replace(c, name=name, seed=seed, n=200000)
+            for c in combined_cases()
+            for base, name, seed in [('combined', 'repinspect', 4850),
+                                     ('combinedrun', 'repdirect', 4851)]
+            if c.name == base]
+
+
+def start_cases():
+    """Vary the MG7 starting scale and its matching terms in fresh integrations."""
+    ref = confirmation_cases()[0]
+    return [ref, replace(ref, name='startdown', seed=4852, start_factor=.5),
+            replace(ref, name='startup', seed=4853, start_factor=2.)]
+
+
+def copy_cases(proc):
+    """Test conditional copies and ordinary folding at the same total cost in folds."""
+    opts = dict(fold=True, kl=True, damping=True, guard=True, n=10000 if proc == 'jet' else 50000)
+    return [Case('scbase', 4630, 0, **opts),
+            Case('sc2', 4631, 0, s_copies=2, **opts),
+            Case('sc4', 4632, 0, s_copies=4, **opts),
+            Case('fold4', 4633, 0, xi_folds=4, **opts),
+            Case('fold8', 4634, 0, xi_folds=8, **opts)]
+
+
+def boundary_cases():
+    """Change one generation cut at a time, keeping the output analysis fixed."""
+    opts = dict(fold=True, kl=True, damping=True, guard=True, profile=1, n=10000)
+    return [Case('cut10', 4732, 1, generation_pt=10., **opts),
+            Case('cut20', 4730, 1, generation_pt=20., **opts),
+            Case('radius4', 4731, 1, generation_radius=.4, **opts)]
+
+
 def edit_fks(text, updates):
     for key, val in updates.items():
         text, count = re.subn(r'(?m)^#' + re.escape(key) + r'\n[^\n]+', f'#{key}\n{val}', text)
@@ -135,8 +220,15 @@ def main():
     p.add_argument('--jobs', type=int, default=4)
     p.add_argument('--events', type=int)
     p.add_argument('--driver', type=Path, default=Path('shower_deltar'))
+    p.add_argument('--higgs-model', type=Path, help='path to a local HC_NLO_X0_UFO-heft')
     p.add_argument('--cards-only', action='store_true')
     group = p.add_mutually_exclusive_group()
+    group.add_argument('--profile', choices=[c.name for c in profile_cases('dy')])
+    group.add_argument('--combined', choices=[c.name for c in combined_cases()])
+    group.add_argument('--confirm', choices=[c.name for c in confirmation_cases()])
+    group.add_argument('--start', choices=[c.name for c in start_cases()])
+    group.add_argument('--copies', choices=[c.name for c in copy_cases('dy')])
+    group.add_argument('--boundary', choices=[c.name for c in boundary_cases()])
     group.add_argument('--helicity', choices=['helref', 'helsum'],
                        help='keep each helicity study in a separate export')
     group.add_argument('--history', choices=sorted({c.name for proc in ('dy', 'top')
@@ -145,7 +237,31 @@ def main():
     p.add_argument('--only', nargs='+', help='subset of case names')
     args = p.parse_args()
     proc, work = args.process, args.work.resolve()
-    if args.helicity:
+    if args.start:
+        if proc != 'top':
+            p.error('--start requires the top sample')
+        selected = [c for c in start_cases() if c.name == args.start]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.confirm:
+        if proc not in ('top', 'jet'):
+            p.error('--confirm requires top or jet')
+        selected = [c for c in confirmation_cases(proc) if c.name == args.confirm]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.boundary:
+        if proc != 'jet':
+            p.error('--boundary requires the jet sample')
+        selected = [c for c in boundary_cases() if c.name == args.boundary]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.copies:
+        selected = [c for c in copy_cases(proc) if c.name == args.copies]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.combined:
+        selected = [c for c in combined_cases() if c.name == args.combined]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.profile:
+        selected = [c for c in profile_cases(proc) if c.name == args.profile]
+        os.environ['MG7_MINT_AUDIT'] = '1'
+    elif args.helicity:
         if proc not in ('top', 'jet') or args.only:
             p.error('--helicity requires top or jet and excludes --only')
         selected = [c for c in helicity_cases(proc) if c.name == args.helicity]
@@ -160,7 +276,8 @@ def main():
         if proc == 'jet':
             p.error('jet requires --helicity')
         selected = [c for c in cases(proc) if not args.only or c.name in args.only]
-    separate = args.helicity or args.history
+    separate = (args.helicity or args.history or args.profile or args.combined or
+                args.copies or args.boundary or args.confirm or args.start)
     export = proc + '_' + separate if separate else proc
     output = work / export
     if args.only and set(args.only) != {c.name for c in selected}:
@@ -172,6 +289,9 @@ def main():
     obs = work / 'observables'
     obs.mkdir(parents=True, exist_ok=True)
     base = dict(campaign.commands(proc, output, args.jobs, args.events))
+    if proc == 'higgs' and args.higgs_model:
+        base['export'] = [cmd.replace('HC_NLO_X0_UFO-heft', str(args.higgs_model.resolve()))
+                          for cmd in base['export']]
 
     def run(name, commands):
         target = work / ((export if name == 'export' else proc) + '_' + name)

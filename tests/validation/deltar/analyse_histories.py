@@ -32,7 +32,7 @@ def records(path):
                 raise ValueError(f'{path}: truncated event')
 
 
-def audit(export, merged, info, virtual, with_rows=False):
+def audit(export, merged, info, virtual, with_rows=False, with_stream=False):
     """Pool job splits of one process/channel and separate the two MINT streams."""
     directory = export / 'SubProcesses'
     events, grids, groups = {}, {}, {}
@@ -62,6 +62,8 @@ def audit(export, merged, info, virtual, with_rows=False):
             np.count_nonzero((vn == 1) & (ratio > 1)) != info['over_virt'] or
             np.count_nonzero((vn == 2) & (ratio > 1)) != info['over_novi']):
         raise ValueError('channel audit does not reproduce generation counters')
+    if with_stream:
+        return group, np.maximum(1., ratio), vn, *rows
     return group, np.maximum(1., ratio), *rows
 
 
@@ -101,7 +103,9 @@ def examine(work, proc, case, summary, bins):
     if bool(matches) != case.group_rows:
         raise ValueError(f'{prefix}: unexpected history counters')
     counts = np.array(matches, dtype=int).reshape(-1, 2).sum(axis=0)
-    group, r = audit(export, prefix.with_suffix('.lhe'), info, virtual)
+    group, r, vn = audit(export, prefix.with_suffix('.lhe'), info, virtual, with_stream=True)
+    if np.any((vn == 1) & (data['isorh'] != 1)):
+        raise ValueError('a residual virtual must be an S event')
     stats, ratios = {}, []
     for k in np.unique(group):
         a = r[group == k]
@@ -109,6 +113,7 @@ def examine(work, proc, case, summary, bins):
     neg = (data['w_lhe'] < 0).astype(float)
     sign_change, sign_error = conditional_shift(neg[:, None], group, r)
     summary.append(dict(info, seed=case.seed, mode=case.mode, virt=virtual,
+                        negV=np.count_nonzero((vn == 1) & (neg == 1)),
                         group_rows=int(case.group_rows), sum_flows=int(case.sum_flows),
                         scale_folds=case.scale_folds,
                         matched=counts[0], opposite=counts[1], strata=len(ratios),

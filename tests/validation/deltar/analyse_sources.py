@@ -39,7 +39,7 @@ def check_run(directory, case, n):
     log = (directory / 'alllogs_2.html').read_text()
     for key, val in case.fks().items():
         values = re.findall(r'>\s+' + key + r'\s*=\s*(\S+)', log)
-        if not values and key == 'MCHistoryScaleFolds' and val == '1':
+        if not values and key in ('MCHistoryScaleFolds', 'MCSFoldCopies') and val == '1':
             continue
         if not values and key in ('MCVirtualInS', 'MCSumVirtualHelicities',
                                   'MCGroupHistoryRows', 'MCSumHistoryFlows') and val == '.false.':
@@ -47,7 +47,8 @@ def check_run(directory, case, n):
         if val in ('.true.', '.false.'):
             ok = all(v.lower().strip('.')[0] == val[1] for v in values)
         else:
-            ok = all(np.isclose(float(v), float(val)) for v in values)
+            reference = float(val.lower().replace('d', 'e'))
+            ok = all(np.isclose(float(v.lower().replace('d', 'e')), reference) for v in values)
         if not values or not ok:
             raise ValueError(f'{directory}: inconsistent {key}')
     virtual = int(counter(log, 'events generated, virt'))

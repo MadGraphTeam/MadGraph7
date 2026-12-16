@@ -39,7 +39,8 @@ contains
     end if
   end subroutine
 
-  ! Relative transverse momentum of the extra parton in the real CM.
+  ! Use the stored H momenta. The beam pT is invariant under ISR boosts.
+  ! The Durham distance uses the frame supplied by the caller.
   ! For a final-state sister also bound by the Durham relative kT.
   pure function resolution(p, i, j) result(q)
     real(dp), intent(in) :: p(0:,:)

@@ -16,12 +16,19 @@ from analyse_sources import marks, observables
 SETS = {'top': (42000, ['closure', 'safeinspect', 'foldinspect']),
         'dy': (45000, ['reference', 'full', 'closure']),
         'jet': (47000, ['reference', 'full'])}
+SCALES = {'half': .25, 'twice': 4., 'lower': .81, 'higher': 1.21}
+JET_SEEDS = {'symminspect': 56100, 'symmetric': 56200, 'cut20': 56300,
+             'radius4': 56400, 'cut10': 56500}
 
 
-def shower(driver, lhe, prefix, seed):
+def shower(driver, lhe, prefix, seed, scale=None):
+    extra = []
+    if scale:
+        for which in ('Time', 'Space'):
+            extra += ['--set', f'{which}Shower:renormMultFac = {SCALES[scale]}']
     with prefix.with_suffix('.log').open('w') as log:
         subprocess.run([driver, '--lhe', lhe, '--out', prefix, '--event-seeds',
-                        '--seed', str(seed)], stdout=log, stderr=subprocess.STDOUT, check=True)
+                        '--seed', str(seed), *extra], stdout=log, stderr=subprocess.STDOUT, check=True)
     table = prefix.with_suffix('.csv')
     with table.open('rb') as src, gzip.open(str(table) + '.gz', 'wb', compresslevel=1) as dst:
         shutil.copyfileobj(src, dst)
@@ -84,13 +91,17 @@ def main():
     parser.add_argument('--generate', type=Path, metavar='DRIVER')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--count', type=int, default=12)
+    parser.add_argument('--scale', choices=SCALES, help='vary only the output shower')
     parser.add_argument('--process', choices=[*SETS, 'higgs'])
     study = parser.add_mutually_exclusive_group()
     study.add_argument('--helicity', action='store_true',
                        help='use the separate top and jet exports of sources.py --helicity')
     study.add_argument('--kl', choices=['kfoldinspect', 'ksafeaudit'],
                        help='repeat the original or damped KL + folding diagnostic')
+    study.add_argument('--jet-cut', choices=JET_SEEDS, help='repeat a DY + jet boundary study')
     args = parser.parse_args()
+    if args.scale and args.kl != 'ksafeaudit' and not args.jet_cut:
+        parser.error('--scale requires --kl ksafeaudit or --jet-cut')
     args.replicas.mkdir(parents=True, exist_ok=True)
     rows = []
     sets = ({'top': (49000, ['helref', 'helsum']), 'jet': (49200, ['helref', 'helsum'])}
@@ -98,30 +109,33 @@ def main():
     if args.kl:
         start = 51000 if args.kl == 'kfoldinspect' else 52000
         sets = {proc: (start + 100*i, [args.kl]) for i, proc in enumerate(('dy', 'higgs', 'top'))}
+    if args.jet_cut:
+        sets = {'jet': (JET_SEEDS[args.jet_cut], [args.jet_cut])}
     if args.process and args.process not in sets:
         parser.error('no such process in this study')
     for proc in ([args.process] if args.process else sets):
         start, tags = sets[proc]
         variables = list(observables(proc))
         for group, tag in enumerate(tags):
-            work = args.work if tag.endswith('inspect') or tag == 'ksafeaudit' else args.baseline
-            separate = args.helicity or tag == 'ksafeaudit'
+            work = args.work if args.jet_cut or tag.endswith('inspect') or tag == 'ksafeaudit' else args.baseline
+            separate = bool(args.jet_cut or args.helicity or tag == 'ksafeaudit')
             directory = work / f'{proc}_{tag}' / 'Events' / tag if separate else None
             original, info = sample(work, proc, tag, variables, directory=directory)
             lhe = work / 'observables' / f'{proc}_{tag}.lhe'
             k = None
-            if tag.endswith('inspect') or tag in ('closure', 'ksafeaudit'):
+            if tag.endswith('inspect') or tag in ('closure', 'ksafeaudit', 'cut10', 'cut20', 'radius4'):
                 k, _ = marks(lhe, original, allow_cap=tag == 'closure')
-            jobs = [(args.replicas / f'{proc}_{tag}_{i}', start + group*100 + i)
+            label = f'{tag}_{args.scale}' if args.scale else tag
+            jobs = [(args.replicas / f'{proc}_{label}_{i}', start + group*100 + i)
                     for i in range(1, args.count+1)]
             if args.generate:
                 with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-                    tasks = [pool.submit(shower, args.generate.resolve(), lhe, prefix, seed)
+                    tasks = [pool.submit(shower, args.generate.resolve(), lhe, prefix, seed, args.scale)
                              for prefix, seed in jobs]
                     for task in tasks:
                         task.result()
             replicas = [read(prefix, info, seed, variables) for prefix, seed in jobs]
-            rows.extend(collect(proc, tag, original, info, replicas, k))
+            rows.extend(collect(proc, label, original, info, replicas, k))
     write(args.out, rows)
 
 

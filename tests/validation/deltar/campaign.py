@@ -59,7 +59,7 @@ def commands(proc, output, jobs, nevents):
                       reweight_pdf=False, folding='2 2 1' if proc == 'dyfold' else '1 1 1',
                       # This campaign predates the power-suppressed profile.
                       deltar_mode=mode, deltar_strength=r, deltar_cap=cap, deltar_trials=1,
-                      deltar_damping=False,
+                      deltar_damping=False, deltar_guard=False, deltar_profile=0,
                       deltar_qfactor={'softer': 0.5, 'hard': 2.0}.get(name, 1.0))
         if proc in ('dy', 'dyfold', 'jet'):
             params['mll_sf'] = 60
