@@ -340,9 +340,11 @@ jobs:
     # madgraph.phys.ucl.ac.be, which GitHub's hosted runners cannot reach (the
     # connection times out; v0.9.9's tarball job failed on it twice, while the
     # same downloads worked from GitHub in September). The alma10 machines
-    # reach it and have gh. The job is light (one core, < 2 GB of disk); a
-    # release event never comes from a fork, so self-hosted is safe here.
-    runs-on: [self-hosted, alma10, small]
+    # reach it and have gh. A release event never comes from a fork, so
+    # self-hosted is safe here. The job is light (one core, < 2 GB of disk),
+    # but it signs and uploads the release, so it runs on the large machines,
+    # not on the small ones that also serve other jobs.
+    runs-on: [self-hosted, alma10, large]
     # No permissions: block: the workflow-level ones (contents and id-token
     # write for the upload and Sigstore, actions: read for the reused run's
     # artifacts) are what this job needs.
