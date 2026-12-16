@@ -22,6 +22,7 @@ module FKSParams
   logical :: MCVirtualInS=.false.
   logical :: MCSumVirtualHelicities=.false.
   double precision :: MCVirtualEnvelopeFactor=1d0
+  double precision :: MCOrdinaryEnvelopeFactor=1d0
   logical :: MCExplicitKLSum=.false.
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
@@ -119,6 +120,10 @@ contains
              read(68,*,end=999) MCVirtualEnvelopeFactor
              if (.not.ieee_is_finite(MCVirtualEnvelopeFactor).or.MCVirtualEnvelopeFactor<1d0) &
                   error stop 'MCVirtualEnvelopeFactor must be finite and at least one'
+          else if (buff .eq. '#MCOrdinaryEnvelopeFactor') then
+             read(68,*,end=999) MCOrdinaryEnvelopeFactor
+             if (.not.ieee_is_finite(MCOrdinaryEnvelopeFactor).or.MCOrdinaryEnvelopeFactor<1d0) &
+                  error stop 'MCOrdinaryEnvelopeFactor must be finite and at least one'
           else if (buff .eq. '#MCVirtualInS') then
              read(68,*,end=999) MCVirtualInS
           else if (buff .eq. '#MCSumVirtualHelicities') then
@@ -280,6 +285,7 @@ contains
        write(*,*) ' > FKSISRMapping             = ',FKSISRMapping
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
        write(*,*) ' > MCVirtualEnvelopeFactor   = ',MCVirtualEnvelopeFactor
+       write(*,*) ' > MCOrdinaryEnvelopeFactor  = ',MCOrdinaryEnvelopeFactor
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
        write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
@@ -318,6 +324,7 @@ contains
     FKSISRMapping=0
     Pythia8MMaxGamma=10d0
     MCVirtualEnvelopeFactor=1d0
+    MCOrdinaryEnvelopeFactor=1d0
     MCVirtualInS=.false.
     MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.

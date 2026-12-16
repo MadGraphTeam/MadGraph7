@@ -1,5 +1,7 @@
 """Tests of conditional overshoot estimates and history configurations."""
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import numpy as np
@@ -93,8 +95,37 @@ def test_virtual_control_changes_only_stream_choice_and_bound():
         isolate(grid, 0)
 
 
-def test_factor_is_unity_by_default():
+@pytest.mark.parametrize('name', ['MCVirtualEnvelopeFactor', 'MCOrdinaryEnvelopeFactor'])
+def test_factor_is_unity_by_default(name):
     card = (Path(__file__).resolve().parents[3]/'Template/NLO/Cards/FKS_params.dat').read_text()
-    name = 'MCVirtualEnvelopeFactor'
     assert f'#{name}\n1.0d0\n' in card
     assert f'#{name}\n8\n' in edit_fks(card, {name: '8'})
+
+
+@pytest.mark.skipif(not shutil.which('gfortran'), reason='Fortran compiler unavailable')
+def test_fks_envelope_parameters_are_independent(tmp_path):
+    """Run the production reader, including reloading an older card."""
+    source = Path(__file__).resolve().parents[3]/'Template/NLO/SubProcesses/FKSParams.f90'
+    (tmp_path/'orders.inc').write_text('integer, parameter :: nsplitorders=2\n')
+    (tmp_path/'check.f90').write_text("""
+program check
+  use FKSParams
+  implicit none
+  call FKSParamReader('factors.dat',.false.,.true.)
+  if (MCOrdinaryEnvelopeFactor/=4d0.or.MCVirtualEnvelopeFactor/=8d0) error stop 'values'
+  call FKSParamReader('legacy.dat',.false.,.true.)
+  if (MCOrdinaryEnvelopeFactor/=1d0.or.MCVirtualEnvelopeFactor/=1d0) error stop 'reset'
+  print *, 'reader ok'
+end program
+""")
+    (tmp_path/'legacy.dat').write_text('#NHelForMCoverHels\n4\n')
+    subprocess.run(['gfortran', '-I.', str(source), 'check.f90', '-o', 'check'], cwd=tmp_path, check=True)
+    card = tmp_path/'factors.dat'
+    card.write_text('#MCOrdinaryEnvelopeFactor\n4\n#MCVirtualEnvelopeFactor\n8\n')
+    p = subprocess.run(['./check'], cwd=tmp_path, capture_output=True, text=True, check=True)
+    assert 'reader ok' in p.stdout
+    for name in ('MCOrdinaryEnvelopeFactor', 'MCVirtualEnvelopeFactor'):
+        for bad in ('0.75', 'NaN', 'Infinity'):
+            card.write_text(f'#{name}\n{bad}\n')
+            p = subprocess.run(['./check'], cwd=tmp_path, capture_output=True, text=True)
+            assert p.returncode != 0 and name in p.stderr+p.stdout

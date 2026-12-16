@@ -3514,6 +3514,8 @@ contains
     call get_random_x(x,vol,kfold)
     ! A constant within this generation stream. Leave the channel
     ! mixture, fitted grid, integrated rates and all event weights alone.
+    if (ymax_virt(ichan)>huge(upper_bound)/MCVirtualEnvelopeFactor) &
+         error stop 'MCVirtualEnvelopeFactor overflows the event bound'
     upper_bound=ymax_virt(ichan)*MCVirtualEnvelopeFactor
   end subroutine get_random_cell_flat
 
@@ -3541,6 +3543,14 @@ contains
     do kdim=1,ndim
        upper_bound=upper_bound*ymax(ncell(kdim),kdim,ichan)
     enddo
+    ! A single factor after drawing the cell preserves the proposal
+    ! probabilities, integration grids and stream mixture. This path also
+    ! serves Born-only events. Separate virtuals use get_random_cell_flat.
+    if (MCOrdinaryEnvelopeFactor>1d0) then
+       if (upper_bound>huge(upper_bound)/MCOrdinaryEnvelopeFactor) &
+            error stop 'MCOrdinaryEnvelopeFactor overflows the event bound'
+       upper_bound=upper_bound*MCOrdinaryEnvelopeFactor
+    endif
   end subroutine get_weighted_cell
   
 

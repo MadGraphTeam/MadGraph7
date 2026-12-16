@@ -195,6 +195,15 @@
 1.0d0
 ! Default :: 1.0d0
 !
+! Extra safety factor for the ordinary S/H hit-or-miss envelope.
+! Includes Born-only generation. Separate virtual events use the
+! factor above. A finite constant >= 1 costs more generation trials
+! but reduces clipping by underestimated bounds. Inspect both streams
+! after a change. Neither factor requires a new integration grid.
+#MCOrdinaryEnvelopeFactor
+1.0d0
+! Default :: 1.0d0
+!
 ! Keep step 0 and its fitted surrogate unaltered. In steps 1 and 2
 ! sum the loop helicities instead of sampling one, before taking the
 ! absolute value. With MCVirtualInS off this only changes the virtual
