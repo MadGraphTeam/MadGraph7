@@ -16,7 +16,28 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-PAIR = {'dy': 'll_pt', 'top': 'tt_pt'}
+RESOLVED = {'dy': 'll_pt', 'top': 'tt_pt', 'higgs': 'h_pt', 'jet': 'j2_pt'}
+POWER = {'dy': 1, 'top': 3, 'higgs': 3, 'jet': 2}
+
+
+# A blank column in an older archive denotes the behaviour before that
+# option was introduced. An explicit zero can be a non-default setting.
+DEFAULT_SCAN = dict(pt0=0, ratio=1.5, density=1, screen=1, ordering=0,
+                    common_ceiling=False, no_pdf=False, project=False,
+                    shared=0, ordered=False, fsr_ptmin=0, start=1)
+
+
+def variation(cfg):
+    for name, default in DEFAULT_SCAN.items():
+        value = cfg.get(name)
+        if value in (None, ''):
+            continue
+        if isinstance(default, bool):
+            if str(value) != str(default):
+                return name
+        elif float(value) != default:
+            return name
+    return None
 
 
 def read(path):
@@ -49,13 +70,20 @@ def fit(points, real, real_error, degree=1):
 def compare(inputs, summaries, resolved, benchmark):
     configs = {r['tag']: r for r in inputs}
     summary = {r['tag']: r for r in summaries}
-    real = {(r['proc'], int(r['cut_GeV'])): r for r in benchmark}
+    real = {}
+    for r in benchmark:
+        key = r['proc'], int(r['cut_GeV'])
+        if key in real:
+            raise ValueError(f'duplicate fixed-order result for {key}')
+        if int(r['lambda_power']) != POWER[key[0]]:
+            raise ValueError(f'{key}: wrong power for fixed-order control')
+        real[key] = r
     groups = defaultdict(dict)
     for row in resolved:
         tag = row['tag']
         cfg = configs[tag]
         proc = cfg['process']
-        if proc not in PAIR or row['var'] != PAIR[proc]:
+        if row['var'] != RESOLVED[proc]:
             continue
         stage, level = row['stage'], int(row['level'])
         if (stage not in {'LHE', 'PS'} or level < 0 or int(cfg['level']) != level
@@ -63,12 +91,20 @@ def compare(inputs, summaries, resolved, benchmark):
             raise ValueError(f'{tag}: inconsistent fixed-coupling settings')
         if int(cfg['mode']) == 3:
             if (int(cfg['kernel']) != 1 or cfg['fixed_hard'] != 'True'
-                    or cfg['sudakov_remnant'] != 'True' or float(cfg.get('pt0') or 0)
+                    or cfg['sudakov_remnant'] != 'True'
+                    or variation(cfg) is not None
                     or float(cfg['cut']) != 1 or int(cfg['folds']) != 2):
                 raise ValueError(f'{tag}: unexpected matching prescription')
         elif int(cfg['mode']) != 0 or cfg.get('standard') == 'True':
             raise ValueError(f'{tag}: unexpected control')
         cut = int(row['pt'])
+        # The independent V+2-jet check requires both partons above
+        # the generation cut. It is intentionally inclusive in dilepton pT.
+        if proc == 'jet':
+            if float(cfg['ptj']) != 30:
+                raise ValueError(f'{tag}: jet generation cut mismatch')
+            if cut < 30:
+                continue
         ref = real.get((proc, cut))
         if ref is None:
             raise ValueError(f'{tag}: missing fixed-order denominator for cut {cut}')
@@ -105,11 +141,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('data', type=Path, help='archive.py output directory')
     p.add_argument('--name', default='weak')
+    p.add_argument('--benchmark', action='append', type=Path, default=[],
+                   help='additional real-control CSV with the results_prod.csv schema')
     args = p.parse_args()
     def records(kind):
         return read(args.data/f'{args.name}_{kind}.csv')
+    files = [HERE/'real_control/results_prod.csv', *args.benchmark]
     rows = list(compare(records('inputs'), records('summary'), records('resolved'),
-                        read(HERE/'real_control/results_prod.csv')))
+                        (r for f in files for r in read(f))))
     if not rows:
         raise ValueError('need three or more coupling levels for a free linear fit')
     with (args.data/f'{args.name}_limits.csv').open('w', newline='') as out:

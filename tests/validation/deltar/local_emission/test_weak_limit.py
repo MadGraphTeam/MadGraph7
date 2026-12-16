@@ -81,8 +81,31 @@ class TestScan(TestCase):
                 self.scan()
             rows[1][field] = before
 
+    def test_higgs_and_jet(self):
+        for proc, variable, power in (('higgs', 'h_pt', 3), ('jet', 'j2_pt', 2)):
+            with self.subTest(proc=proc):
+                for c in self.c:
+                    c.update(process=proc, ptj='30')
+                self.ref[0].update(proc=proc, lambda_power=power)
+                for r in self.r:
+                    x = 2.**-r['level']
+                    r.update(var=variable, pb=(2+x)*x**power, se_pb=.1*x**power)
+                self.test_both_stages()
+        self.c[1]['ptj'] = '20'
+        with self.assertRaisesRegex(ValueError, 'generation cut'):
+            self.scan()
+
+    def test_duplicate_control(self):
+        self.ref.extend(self.ref[:1])
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            self.scan()
+
     def test_configuration_changed(self):
         for field, bad in [('kernel', 0), ('folds', 1), ('cut', 3), ('pt0', 2),
+                           ('screen', 0), ('ratio', 1.), ('density', 2),
+                           ('project', 'True'), ('ordering', 1), ('common_ceiling', 'True'),
+                           ('shared', 4), ('ordered', 'True'), ('fsr_ptmin', .5),
+                           ('no_pdf', 'True'), ('start', 2),
                            ('fixed_hard', 'False'), ('sudakov_remnant', 'False')]:
             before = self.c[0].get(field)
             self.c[0][field] = bad

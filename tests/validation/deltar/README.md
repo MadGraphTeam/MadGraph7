@@ -3,8 +3,10 @@
 See the [implementation note and plots](../../../dev/notes/amcatnlo_deltar/amcatnlo_deltar.pdf).
 The [table index](../../../dev/notes/amcatnlo_deltar/data/README.md) lists
 the denominators, sign diagnostics and run families.
-The generator implements the **forward-trial variant**. The common-real
-prescription from the two-leg model is a separate quadrature test.
+The [local first-emission implementation](local_emission/README.md) is
+`deltar_mode = 3`. It combines the first S emission with the hard term
+at common real kinematics before unweighting. The forward-trial studies
+below cover the separately selectable modes 1 and 2.
 
 ## Build
 

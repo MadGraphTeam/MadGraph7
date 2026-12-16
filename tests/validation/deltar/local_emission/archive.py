@@ -63,7 +63,7 @@ def archive(root, out, name, spectra, signs):
     for (tag,), rec in rows['summary'].items():
         sg = rows['signs'][tag,]
         cfg = json.loads((root/'runs'/f'{tag}_run.json').read_text())
-        report = json.loads((root/'obs'/f'{tag}.report.json').read_text())
+        report = json.loads((root/'observables'/f'{tag}.report.json').read_text())
         bad = [r['check'] for r in report['checks'] if not r['ok']]
         if bad:
             raise ValueError(f'{tag}: unresolved checks {bad}')

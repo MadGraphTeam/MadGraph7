@@ -30,6 +30,34 @@ CUTS = (10, 20, 30, 50, 75, 100, 150, 200)
 BORN_POWER = dict(dy=0, higgs=2, top=2, jet=1)
 
 
+def two_parton_j2(partons):
+    """Second accepted anti-kT jet at LHE level for an unmerged V+jet run.
+
+    There are at most two partons. They merge iff Delta R < R. Single-jet
+    events, including those with only one jet in the acceptance, get -1.
+    """
+    if len(partons) not in (1, 2):
+        raise ValueError('expected one or two final-state QCD partons')
+    if len(partons) == 1:
+        return -1.
+    ys, phis = [], []
+    subleading = math.inf
+    for px, py, pz, energy in partons:
+        pt = math.hypot(px, py)
+        if pt < 10 or energy <= abs(pz):
+            return -1.
+        y = math.atanh(pz/energy)
+        if abs(y) >= 5:
+            return -1.
+        ys.append(y)
+        phis.append(math.atan2(py, px))
+        subleading = min(pt, subleading)
+    dphi = math.remainder(phis[1] - phis[0], math.tau)
+    if math.hypot(ys[1] - ys[0], dphi) < .4:
+        return -1.
+    return subleading
+
+
 def lhe_columns(path, proc):
     """Final heavy pair or boson four-vector in the event record."""
     pid = {'dy': 11, 'jet': 11, 'top': 6, 'higgs': 25}[proc]
@@ -40,9 +68,15 @@ def lhe_columns(path, proc):
             head = next(f).split()
             px = py = pz = energy = 0.
             ids = []
+            jets = []
             for _ in range(int(head[0])):
                 fields = next(f).split()
-                if int(fields[1]) == 1 and abs(int(fields[0])) == pid:
+                if int(fields[1]) != 1:
+                    continue
+                apid = abs(int(fields[0]))
+                if proc == 'jet' and apid in (1, 2, 3, 4, 5, 21):
+                    jets.append(tuple(map(float, fields[6:10])))
+                if apid == pid:
                     ids.append(int(fields[0]))
                     px += float(fields[6])
                     py += float(fields[7])
@@ -53,7 +87,8 @@ def lhe_columns(path, proc):
             pt = math.hypot(px, py)
             mass = math.sqrt(max(0., (energy+pz)*(energy-pz)-pt**2))
             rapidity = .5*math.log((energy+pz)/(energy-pz))
-            yield float(head[2]), float(head[5]), pt, mass, rapidity
+            j2 = two_parton_j2(jets) if proc == 'jet' else -1.
+            yield float(head[2]), float(head[5]), pt, mass, rapidity, j2
 
 
 def histogram_settings(proc):
@@ -115,7 +150,7 @@ def run(work, tag, level):
         plain = Path(tmp)/'input.lhe'
         with gzip.open(events, 'rb') as src, plain.open('wb') as dst:
             shutil.copyfileobj(src, dst)
-        weights, alpha, pt, mass, rapidity = np.array(list(lhe_columns(plain, proc))).T
+        weights, alpha, pt, mass, rapidity, j2 = np.array(list(lhe_columns(plain, proc))).T
         # The benchmark integrates the exact loop into S in both modes.
         grp, bound = audit(export, plain, meta, virtual=0)
     if not np.array_equal(weights, d['w_lhe']):
@@ -125,6 +160,10 @@ def run(work, tag, level):
     key = PT[proc][0]
     base = key[:-2]
     hard = {key: pt, base+'m': mass, base+'y': rapidity, 'w': d['w']}
+    if proc == 'jet':
+        if 'jets = anti-kT R=0.4 pTmin=10 |y|<5' not in header.splitlines():
+            raise ValueError('inconsistent LHE and shower jet definition')
+        hard['j2_pt'] = j2
     meta.update(mode=mode, tag=tag, seed=int(re.search(r'^seed = (\d+)', header, re.M)[1]),
                 level=level if level is not None else -1, max_over=float(bound.max()))
     # Save both raw and signed event numbers for every output class.
@@ -152,7 +191,10 @@ def run(work, tag, level):
                                  pb=avg[b], se_pb=math.sqrt(cov[b, b]),
                                  mint_pb=shift[b], mint_se_pb=shift_err[b]))
     thresholds = []
-    for stage, name, a in [('LHE', key, pt), ('PS', key, d[key]), ('PS', 'j1_pt', d['j1_pt'])]:
+    tails = [('LHE', key, pt), ('PS', key, d[key]), ('PS', 'j1_pt', d['j1_pt'])]
+    if proc == 'jet':
+        tails += [('LHE', 'j2_pt', j2), ('PS', 'j2_pt', d['j2_pt'])]
+    for stage, name, a in tails:
         y = weights[:, None]*(a[:, None] > np.array(CUTS))
         avg, cov = moments(y, rel)
         shift, shift_err = conditional_shift(y, grp, bound, rel)
