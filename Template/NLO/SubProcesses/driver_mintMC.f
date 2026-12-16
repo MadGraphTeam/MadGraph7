@@ -172,7 +172,18 @@ c
      $     error stop 'History options require combined flavour configurations'
       if (MCSumHistoryFlows.and..not.MCSubtractionAtFixedFlow)
      $     error stop 'MCSumHistoryFlows requires sampled outer flows'
-      if (MCVirtualInS.or.MCSumVirtualHelicities.or.history_options) then
+      if (MCSFoldCopies.gt.1) then
+         if (.not.FKSExplicitSum)
+     $     error stop 'MCSFoldCopies requires FKSExplicitSum'
+         if (deltar_mode.ne.0.or.separate_flavour_configs.or.
+     $       .not.MCSubtractionAtFixedFlow)
+     $     error stop 'MCSFoldCopies requires mode 0, combined flavours and sampled outer flow'
+         if (ixi_i.lt.1.or.ixi_i.gt.8/MCSFoldCopies)
+     $     error stop 'MCSFoldCopies times energy folds must divide 8'
+         if (mod(8,ixi_i*MCSFoldCopies).ne.0)
+     $     error stop 'MCSFoldCopies times energy folds must divide 8'
+      endif
+      if (MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1) then
          if (abrv.ne.'all'.or..not.mcatnlo_delta.or.ickkw.ne.0.or.
      $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
      $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
@@ -183,7 +194,7 @@ c
      $       SelectedCouplingOrders(1,0).ne.0.or.
      $       VetoedContributionTypes(0).ne.0.or.
      $       SelectedContributionTypes(0).ne.0)
-     $       error stop 'Virtual and history options require unmerged pp PYTHIA8 Delta, all terms and nominal weights'
+     $       error stop 'Virtual, S-fold and history options require unmerged pp PYTHIA8 Delta, all terms and nominal weights'
       endif
 c Keep the fitted function and integration grid from step 0 unchanged.
 c BinothLHA reads this threshold when it initializes each loop flavour.
@@ -249,6 +260,13 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+! MINT integrates K strata of the original base energy cell. Its normal
+! folding measure already includes 1/K, for every S, H and loop term.
+      if (MCSFoldCopies.gt.1.and.imode.ge.1) then
+         ifold(ifold_energy)=ixi_i*MCSFoldCopies
+         if (product(int(ifold(1:ndim),int64)).gt.max_fold)
+     $      error stop 'MCSFoldCopies exceeds maximum number of folds'
+      endif
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
@@ -256,8 +274,8 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
-      if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options).and.qed_matching)
-     $     error stop 'Virtual and history options require QCD matching'
+      if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
+     $     error stop 'Virtual, S-fold and history options require QCD matching'
       call deltar_check()
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,product(ifold(1:ndim)))
@@ -286,6 +304,8 @@ c history and flow cursors, plus resumed timer stack.
      $       +4_int64*(timing_stack_size+1+fks_configs+2*lmaxconfigs)
      $       +12_int64*max_bcol
      $       +8_int64*(fks_configs+2_int64)*ndelH*ndelH
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      bytes=bytes+8_int64*(fks_configs+1)*nfolds/MCSFoldCopies
          call configure_context_memory(native_mc_capacity,bytes)
       endif
          
@@ -497,15 +517,18 @@ c Randomly pick the contribution that will be written in the event file
 
       subroutine select_native_event(event_weight,x,weight)
       use mint_module, only: ndim,ndimmax,max_fold
-      use FKSParams, only: MCGroupHistoryRows
+      use FKSParams, only: MCGroupHistoryRows,MCSFoldCopies
+      use s_fold_copies, only: project_s_copies
       implicit none
       double precision event_weight,x(ndimmax),weight,inv_bias
       double precision x_save(ndimmax,max_fold)
-      integer sector,ifold_picked
+      integer sector,ifold_picked,chosen_granny
       character*7 event_norm
       common /event_normalisation/event_norm
       common /c_vegas_x_fold/x_save,ifold_picked
-      call pick_unweight_contr(sector,ifold_picked)
+      chosen_granny=0
+      if (MCSFoldCopies.gt.1) call project_s_copies(granny=chosen_granny)
+      call pick_unweight_contr(sector,ifold_picked,chosen_granny)
       call update_fks_dir(sector)
       weight=event_weight
       if (event_norm(1:4).eq.'bias') then
@@ -514,7 +537,7 @@ c Randomly pick the contribution that will be written in the event file
       endif
 ! A combined leader may contain another group's mapped row. The
 ! nominal-only guard above forbids reweighting these merged records.
-      if (.not.MCGroupHistoryRows) call fill_rwgt_lines
+      if (.not.MCGroupHistoryRows.and.MCSFoldCopies.eq.1) call fill_rwgt_lines
       x(:ndim)=x_save(:ndim,ifold_picked)
       end
 
@@ -810,6 +833,7 @@ c     Older native event jobs continue directly with the integer pair.
 
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
       use deltar_mint, only: deltar_apply
+      use s_fold_copies, only: project_s_copies,copy_scale,reset_copy_scales
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
       use mc_point_state, only: real_waiting,complete_native_real
@@ -821,7 +845,7 @@ c     Older native event jobs continue directly with the integer pair.
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
       use mc_native_context, only: history_flavours
-      use FKSParams, only: MCSubtractionAtFixedFlow,MCGroupHistoryRows
+      use FKSParams, only: MCSubtractionAtFixedFlow,MCGroupHistoryRows,MCSFoldCopies
       use weight_lines
       use mint_module
       use mc_counterterms, only: fksfather,gfactsf,gfactcl,
@@ -940,6 +964,9 @@ c "npNLO".
          point%shared_born=.false.
          ifold_counter=1
          point%sample%rejected=.false.
+         deltar_scale_owner=0
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      call reset_copy_scales(point%sample,fks_configs)
          nonfinite_contribution=.false.
          nonfinite_type=0
          nonfinite_sector=0
@@ -1048,6 +1075,19 @@ c 1/proc_map(0,0)*point%sample%group_probability)
          p_cms=point%outer%p_cms
          if (p_born(0,1).lt.0d0) goto 12
          call check_event_projection(.false.)
+         if (MCSFoldCopies.gt.1.and.imode.ge.1) then
+            if (.not.point%outer%born%event_projection)
+     $         error stop 'MCSFoldCopies requires a common projected Born'
+            if (point%shared_born) then
+               if (any(point%outer%born%p.ne.point%sum_born).or.
+     $             any(point%outer%born%xbjrk.ne.point%sum_xbjrk))
+     $           error stop 'MCSFoldCopies encountered different Born momenta'
+            else
+               point%sum_born=point%outer%born%p
+               point%sum_xbjrk=point%outer%born%xbjrk
+               point%shared_born=.true.
+            endif
+         endif
          if (FKSExplicitSum) then
             sum_born=point%outer%born%p
             sum_xbjrk=point%outer%born%xbjrk
@@ -1082,8 +1122,8 @@ c 1/proc_map(0,0)*point%sample%group_probability)
                   call get_born_flow(born_flow_picked,point%sample%flow_probability)
                   if(born_flow_picked.eq.0)goto 900
                endif
-               call compute_shower_scale_nbody(p_born,born_flow_picked,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,0,ifold_counter,
+     $              p_born,born_flow_picked,mc_shower_scale_mass())
                call save_shower_scale_nbody(nFKS_picked_nbody,
      $              ifold_counter,fksfather)
             else
@@ -1101,8 +1141,8 @@ c 1/proc_map(0,0)*point%sample%group_probability)
                ! will be used if we are in the dead-zone. If we are not
                ! in the dead-zone, this will not be used (or
                ! overwritten).
-               call compute_shower_scale_nbody(p_born,born_flow_picked,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,0,ifold_counter,
+     $              p_born,born_flow_picked,mc_shower_scale_mass())
                call save_shower_scale_nbody(nFKS_picked_nbody,
      $              ifold_counter,fksfather)
             endif
@@ -1153,8 +1193,8 @@ c the active Born. Starting scales still belong to the shared sample.
 !     Consider all flows for the shower scale assignment (with
 !     assignements only needed for the dipoles where the fks-mother is
 !     one end of the dipole line)
-               call compute_shower_scale_nbody(p_born,-fks_father,
-     $              mc_shower_scale_mass())
+               call copy_scale(point%sample,iFKS,ifold_counter,
+     $              p_born,-fks_father,mc_shower_scale_mass())
 !     assign emsca_S: we know flow (from driver_mintMC) and the
 !     father. Therefore the partner is fixed (except when father is a gluon
 !     (then there is a two-fold ambiguity)). Determine the partner:
@@ -1403,6 +1443,10 @@ c Sum the contributions that can be summed before taking the ABS value
          endif
          call fill_mint_function_NLOPS(f,n1body_wgt)
          if(nonfinite_contribution)goto 900
+! Only the absolute integral and event selection need the resolved S law.
+! f(2) and the signed consistency test above retain all original lines.
+         if (MCSFoldCopies.gt.1.and.imode.ge.1)
+     $      call project_s_copies(absolute=f(1))
          call fill_MC_integer(1,point%sample%group,n1body_wgt*point%sample%group_probability)
 c Use the final, finite PDF/bias weights of the complete point for the fit.
          call virt_surrogate_fit_point

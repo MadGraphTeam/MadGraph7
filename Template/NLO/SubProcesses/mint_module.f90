@@ -212,6 +212,8 @@ module mint_module
   double precision, dimension(nintervals_virt,ndimmax,0:n_ave_virt,maxchannels), private :: ave_virt,ave_virt_acc,ave_born_acc
   double precision, private :: upper_bound,vol_chan
   integer, private :: audit_unit=-1
+  integer, private :: copy_audit_unit=-1
+  double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
   ! leaves the cells of the last lane in icell/ncell/rand, but each lane
@@ -2373,6 +2375,12 @@ contains
   end subroutine write_channel_info
   
 
+  function s_copy_marker() result(values)
+    integer :: values(4)
+    ! ifold contains the expanded energy fold count during steps 1 and 2.
+    values=[MCSFoldCopies,ifold(ndim-2)/MCSFoldCopies,ifold(ndim-1),ifold(ndim)]
+  end function s_copy_marker
+
   subroutine setup_imode_1
     implicit none
     even_rn=.false.
@@ -2520,6 +2528,7 @@ contains
        if (MCHistoryScaleFolds>1) write(12,'(a,i0)') 'IDE 11 ',MCHistoryScaleFolds
        call deltar_grid_marker(deltar_active,deltar_marker)
        if (deltar_active) write(12,'(a,*(1x,i0))') 'IDE 16',deltar_marker
+       if (MCSFoldCopies>1) write(12,'(a,4(1x,i0))') 'IDE 17',s_copy_marker()
     endif
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2538,6 +2547,8 @@ contains
     logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
     logical :: saved_deltar
     integer :: saved_deltar_marker(deltar_marker_len)
+    integer :: saved_copies(4)
+    logical :: copy_marker
     character(len=1) :: extra_field
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
@@ -2549,6 +2560,8 @@ contains
     saved_scale_folds=1
     saved_deltar=.false.
     saved_deltar_marker=0
+    copy_marker=.false.
+    saved_copies=0
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2563,6 +2576,15 @@ contains
        if (marker.eq.'IDE 13') saved_group_rows=.true.
        if (marker.eq.'IDE 12') saved_flow_sum=.true.
        if (marker(1:7).eq.'IDE 11 ') read(marker(8:),*) saved_scale_folds
+       if (marker(1:7)=='IDE 17 ') then
+          if (copy_marker) error stop 'Duplicate MCSFoldCopies marker in mint_grids'
+          copy_marker=.true.
+          if (verify(marker(8:),' 0123456789'//achar(9))/=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_copies
+          if (ios/=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_copies,extra_field
+          if (ios>=0) error stop 'Malformed MCSFoldCopies (IDE 17) in mint_grids'
+       endif
        if (marker(1:7).eq.'IDE 16 ') then
           if (saved_deltar) error stop 'mint_grids has more than one DeltaR (IDE 16) row'
           ! Reject list-directed null fields and early termination, as
@@ -2589,6 +2611,14 @@ contains
          error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order) &
          call check_deltar_grid_marker(saved_deltar,saved_deltar_marker)
+    if (imode==2.and..not.fixed_order) then
+       if (copy_marker.neqv.(MCSFoldCopies>1)) &
+            error stop 'MCSFoldCopies differs from mint_grids, rerun integration'
+       if (copy_marker) then
+          if (any(saved_copies/=s_copy_marker())) &
+               error stop 'MCSFoldCopies or folding differs from mint_grids, rerun integration'
+       endif
+    endif
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2635,6 +2665,7 @@ contains
     if (saved_flow_sum) read(12,*) dummy,idum
     if (saved_scale_folds>1) read(12,*) dummy,idum,idum
     if (saved_deltar) read(12,*) dummy
+    if (copy_marker) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans
@@ -3174,6 +3205,11 @@ contains
 
   ! Scalar validation only. A channel file has one record per accepted
   ! LHE event, in write order. Batched trials can finish out of order.
+  subroutine record_s_copy_norms(before,after,collapsed,signed_total)
+    double precision,intent(in) :: before,after,collapsed,signed_total
+    if (copy_audit_unit/=-1) copy_norms=[before,after,collapsed,signed_total]
+  end subroutine
+
   subroutine open_mint_audit(capacity)
     integer, intent(in) :: capacity
     character(8) :: flag
@@ -3181,6 +3217,7 @@ contains
     if (flag/='1') return
     if (capacity/=1) error stop 'MG7_MINT_AUDIT requires vector_size=1'
     open(newunit=audit_unit,file='mint_audit.dat',status='replace',action='write')
+    if (MCSFoldCopies>1) open(newunit=copy_audit_unit,file='s_copy_audit.dat',status='replace',action='write')
   end subroutine
 
   subroutine gen(fun,gen_mode,vn,x)
@@ -3195,6 +3232,8 @@ contains
        call initialise_mint_gen
     elseif(gen_mode.eq.3) then
        if (audit_unit/=-1) close(audit_unit)
+       if (copy_audit_unit/=-1) close(copy_audit_unit)
+       copy_audit_unit=-1
        audit_unit=-1
        call print_gen_counters
     elseif(gen_mode.eq.1) then
@@ -3207,12 +3246,20 @@ contains
        else
           call get_weighted_cell(x,vol)
        endif
+       if (copy_audit_unit/=-1) copy_norms=0d0
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
        call decision_context(current_draw,0,stage_hit)
        bound=upper_bound
        call check_upper_bound(vn,found_point)
        call trace_mc_draw('COMMIT')
+       ! Include rejected draws too. The proposal is proportional to the
+       ! original envelope, so divide each mass by its pre-hit bound.
+       if (copy_audit_unit/=-1) then
+          if (.not.(bound>0d0)) error stop 'Invalid bound in S copy audit'
+          write(copy_audit_unit,'(2(i0,1x),6(es26.17e3,1x))') vn,merge(1,0,found_point), &
+               f(1:2)/bound,copy_norms/bound
+       endif
        call trace_mc_draw(merge('ACCEPT','REJECT',found_point))
        if (.not.found_point) goto 10
        if (audit_unit/=-1) then

@@ -26,6 +26,7 @@ module FKSParams
   logical :: MCGroupHistoryRows=.false.
   logical :: MCSumHistoryFlows=.false.
   integer :: MCHistoryScaleFolds=1
+  integer :: MCSFoldCopies=1
   logical :: MCSubtractionAtFixedFlow=.true.
   logical :: FKSExplicitSum=.true.
   logical :: FxFxPythia8FiniteTerms=.false.
@@ -131,6 +132,9 @@ contains
           else if (buff .eq. '#MCHistoryScaleFolds') then
              read(68,*,end=999) MCHistoryScaleFolds
              if (MCHistoryScaleFolds.lt.1) error stop 'MCHistoryScaleFolds must be positive'
+          else if (buff .eq. '#MCSFoldCopies') then
+             read(68,*,end=999) MCSFoldCopies
+             if (.not.any(MCSFoldCopies==[1,2,4])) error stop 'MCSFoldCopies must be 1, 2 or 4'
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
              read(68,*,end=999) MCSubtractionAtFixedFlow
           else if (buff .eq. '#FxFxPythia8FiniteTerms') then
@@ -282,6 +286,7 @@ contains
        write(*,*) ' > MCGroupHistoryRows        = ',MCGroupHistoryRows
        write(*,*) ' > MCSumHistoryFlows         = ',MCSumHistoryFlows
        write(*,*) ' > MCHistoryScaleFolds       = ',MCHistoryScaleFolds
+       write(*,*) ' > MCSFoldCopies             = ',MCSFoldCopies
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
        write(*,*) ' > FxFxPythia8FiniteTerms     = ',FxFxPythia8FiniteTerms
@@ -319,6 +324,7 @@ contains
     MCGroupHistoryRows=.false.
     MCSumHistoryFlows=.false.
     MCHistoryScaleFolds=1
+    MCSFoldCopies=1
     MCSubtractionAtFixedFlow=.true.
     FKSExplicitSum=.true.
     FxFxPythia8FiniteTerms=.false.

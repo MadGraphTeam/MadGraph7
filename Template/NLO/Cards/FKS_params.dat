@@ -303,6 +303,17 @@
 1
 ! Default :: 1
 !
+! Average complete sets of radiation folds at common S shower inputs.
+! 1 is the stock algorithm. 2 or 4 multiply the number of energy folds.
+! The product with the xi folding in the run card must divide 8.
+! Preserve each copy's joint law of flavour, scale and resonance choice.
+! Unmerged pp QCD PYTHIA8 Delta, full nominal output, combined flavours,
+! sampled Born flow and FKSExplicitSum. Use deltar_mode 0.
+! Rerun integration after changes.
+#MCSFoldCopies
+1
+! Default :: 1
+!
 ! Choose how Born colour flows enter the MC@NLO subtraction in both
 ! H and S events. With .true., evaluate at a sampled Born flow and apply
 ! its sampling weight (the current prescription). With .false., explicitly

@@ -4132,7 +4132,7 @@ c n1body_wgt is used for the importance sampling over FKS directories
       end
 
 
-      subroutine pick_unweight_contr(iFKS_picked,ifold_picked)
+      subroutine pick_unweight_contr(iFKS_picked,ifold_picked,chosen_granny)
 c Randomly pick (weighted by the ABS values) the contribution to a given
 c PS point that should be written in the event file.
       use mc_native_context, only: history_flavours
@@ -4145,6 +4145,7 @@ c PS point that should be written in the event file.
       include 'nFKSconfigs.inc'
       include 'fks_info.inc'
       integer i,j,k,iFKS_picked,ict,ifold_picked
+      integer,intent(in) :: chosen_granny
       double precision tot_sum,rnd,ran2,current,target
       external ran2
       integer           i_process_addwrite
@@ -4233,6 +4234,9 @@ c determined which contributions are identical.
 c Determine if we need to write the granny (based only on the special
 c mapping in genps_fks) randomly, weighted by the separate contributions
 c that are summed together in a single S-event.
+         if (chosen_granny.gt.0) then
+            i=chosen_granny
+         else
          do i=1,fks_configs
             tmp_wgt(i)=0d0
          enddo
@@ -4253,6 +4257,7 @@ c Randomly select an FKS configuration
             i=i+1
             current=current+abs(tmp_wgt(i))
          enddo
+         endif
 c Overwrite the granny information of the FKS configuration with the
 c soft singularity with the FKS configuration randomly chosen.
          write_granny(iFKS_picked)=write_granny(i)
