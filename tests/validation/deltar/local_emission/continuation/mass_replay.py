@@ -11,6 +11,7 @@ import csv
 import filecmp
 import hashlib
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -63,14 +64,25 @@ c Write-out the events
 
 def instrument(source):
     text = source.read_text()
+    card = (source.parent.parent / 'Source/run_card.inc').read_text()
+    settings = re.findall(r'(?im)^\s*deltar_ordering\s*=\s*([^\s!]+)', card)
+    if len(settings) > 1 or (settings and settings[0] not in ('0', '1')):
+        raise ValueError(f'unknown deltar_ordering in run_card.inc: {settings}')
     for before, after in EDITS:
+        if settings == ['1']:
+            after = after.replace(',ii,jj)', ',ii,jj,1)').replace(',orig_i,orig_j)', ',orig_i,orig_j,1)')
         if text.count(before) != 1:
             raise ValueError(f'missing or repeated anchor {before!r}')
         text = text.replace(before, after)
     source.write_text(text)
 
 
-def replay(export, dest, jobs, selected=None):
+def replay(export, dest, jobs, selected=None, batch=None):
+    """Reproduce the physics points locally or with a synchronous batch runner.
+
+    batch(private_export, channels) must finish generation in the private
+    tree. Local and batch runs use identical byte and event checks.
+    """
     original = export/'SubProcesses'
     info = [line.split() for line in (original/'nevents_unweighted').read_text().splitlines()]
     channels = {Path(path).parent: int(n) for path, n, *_ in info if int(n)}
@@ -98,7 +110,7 @@ def replay(export, dest, jobs, selected=None):
             subprocess.run(['make', 'madevent_mintMC'], cwd=folder, env=env,
                            stdout=log, stderr=subprocess.STDOUT, check=True)
 
-    def generate(path):
+    def prepare(path):
         folder = private/path
         if not folder.resolve().is_relative_to(private):
             raise ValueError('channel outside private tree')
@@ -107,9 +119,13 @@ def replay(export, dest, jobs, selected=None):
         request = (folder/'input_app.txt').read_text()
         if request.splitlines()[7].split()[0] != '2':
             raise ValueError('expected a step-2 request')
-        with (folder/'mass_run.log').open('w') as log:
-            subprocess.run(['../madevent_mintMC'], cwd=folder, env=env, input=request,
-                           stdout=log, stderr=subprocess.STDOUT, check=True, text=True)
+        if batch is None:
+            with (folder/'mass_run.log').open('w') as log:
+                subprocess.run(['../madevent_mintMC'], cwd=folder, env=env, input=request,
+                               stdout=log, stderr=subprocess.STDOUT, check=True, text=True)
+
+    def check_result(path):
+        folder = private/path
         new = list(records(folder/'events.lhe'))
         old = list(records(original/path/'events.lhe'))
         if len(new) != channels[path] or new != old:
@@ -127,8 +143,11 @@ def replay(export, dest, jobs, selected=None):
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(build, sorted({p.parent for p in channels})))
+        list(pool.map(prepare, channels))
+        if batch is not None:
+            batch(private.parent, channels)
         joined = {}
-        for result in pool.map(generate, channels):
+        for result in pool.map(check_result, channels):
             for key, row in result:
                 if key in joined and not np.array_equal(joined[key], row):
                     raise ValueError('ambiguous particle digest')

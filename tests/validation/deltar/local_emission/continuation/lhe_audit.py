@@ -24,8 +24,9 @@ Checks per event (nothing is ever written to the input):
             state (beam energies from the run card); Pythia skips other
             events (e.g. an incoming top) and reads the next one
   resol     W/F: the ceiling equals max(q0, q) for MG7's resolution q of
-            one candidate splitting (ISR kT of a final parton; FSR
-            min(Ei,Ej) sqrt(2(1-cos)) in the partonic rest frame).
+            one candidate splitting. Read deltar_ordering from the run card.
+            Mode 0 uses ISR kT and FSR min(Ei,Ej) sqrt(2(1-cos)).
+            Mode 1 uses the ISR or global-FSR evolution momentum.
             --mass-replay checks the original scale and the post-adjustment
             LHE kinematics separately, using mass_replay.py on the export.
   heavy     incoming c/b legs: regime of Pythia's start scale t of that leg
@@ -257,8 +258,33 @@ def isr_pt_evol(pa, pb, pc):
     return math.sqrt(max(0., (1. - sb / s) * q2))
 
 
-def resolution_candidates(e):
-    """MG7 deltar_first.f90 resolution for every possible splitting."""
+def evolution_pt(frame, pi, pj, mj=None):
+    """Inverse shower evolution scale. A missing sister mass denotes ISR.
+
+    The emitted FKS parton is massless in the partonic calculation. Keep
+    that convention also when replaying the scale on reshuffled momenta.
+    """
+    s = minkowski(frame, frame)
+    di = minkowski(frame, pi)
+    mij = 2. * minkowski(pi, pj)
+    if min(s, di, mij) <= 0.:
+        return 0.
+    if mj is None:
+        return math.sqrt((2. * di / s) * mij)
+    dj = minkowski(frame, pj)
+    if dj <= 0.:
+        return 0.
+    shift = mj * mj * di / mij
+    # Stable when the emitted gluon takes little energy.
+    omz = (di + shift) / (di + dj)
+    z = (dj - shift) / (di + dj)
+    return math.sqrt(max(0., z * omz * mij))
+
+
+def resolution_candidates(e, ordering=0):
+    """Return each possible FKS history in the specified ordering variable."""
+    if ordering not in (0, 1):
+        raise ValueError(f'unknown deltar_ordering {ordering}')
     parts = e['parts']
     inc = [q for q in parts if q['st'] == -1]
     fin = [(i, q) for i, q in enumerate(parts, 1) if q['st'] == 1 and colour_type(q['id']) != 1]
@@ -270,7 +296,11 @@ def resolution_candidates(e):
     # c and b as massless: every parton lighter than LIGHT may be FKS i.
     for i, q in fin:
         if q['m'] < LIGHT:
-            out.append(('isr', i, 0, math.hypot(q['p'][0], q['p'][1])))
+            if ordering:
+                for j, beam in enumerate(inc, 1):
+                    out.append(('isr', i, j, evolution_pt(frame, q['p'], beam['p'])))
+            else:
+                out.append(('isr', i, 0, math.hypot(q['p'][0], q['p'][1])))
     for a in range(len(fin)):
         for b in range(len(fin)):
             if a == b:
@@ -278,6 +308,9 @@ def resolution_candidates(e):
             i, qi = fin[a]
             j, qj = fin[b]
             if qi['m'] >= LIGHT:       # FKS i is massless
+                continue
+            if ordering:
+                out.append(('fsr', i, j, evolution_pt(frame, qi['p'], qj['p'], qj['m'])))
                 continue
             if j < i and qj['m'] < LIGHT:  # symmetric for two light partons
                 continue
@@ -327,6 +360,9 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
     gen = events(path)
     head, _ = next(gen)
     run, contract, mc = parse_header(head)
+    ordering = int(run.get('deltar_ordering', 0))
+    if ordering not in (0, 1):
+        raise ValueError(f'unknown deltar_ordering {ordering}')
     rows = []
     for n, (_, e) in enumerate(gen):
         if limit is not None and n >= limit:
@@ -471,7 +507,7 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
         r['heavy'] = '|'.join(heavy)
         # MG7 resolution of the explicit emission.
         if cls in ('W', 'F') and q > 0. and q0 is not None:
-            cand = resolution_candidates(e)
+            cand = resolution_candidates(e, ordering)
             best = None
             for kind, i, j, qq in cand:
                 d = abs(max(q0, qq) / q - 1.)
@@ -505,7 +541,7 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
                     inc = [p['p'] for p in e['parts'] if p['st'] == -1]
                     pc = e['parts'][best[2] - 1]['p']
                     ev = [isr_pt_evol(inc[0], inc[1], pc), isr_pt_evol(inc[1], inc[0], pc)]
-                    r['isr_ptevol_over_q'] = min(ev) / q
+                    r['isr_ptevol_over_q'] = (ev[best[3]-1] if ordering else min(ev)) / q
             else:
                 flags.append('resol')
         r['flags'] = ' '.join(sorted(set(flags)))
@@ -513,7 +549,8 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
     meta = dict(path=str(path), n_events=len(rows), q0=q0, q0_source=q0_src,
                 n_born=nborn, n_born_source=nb_src, masses_c_b=mass,
                 mass_replay=str(mass_replay) if replay is not None else None,
-                deltar_mode=run.get('deltar_mode'), mcatnlo_delta=run.get('mcatnlo_delta'),
+                deltar_mode=run.get('deltar_mode'), deltar_ordering=ordering,
+                mcatnlo_delta=run.get('mcatnlo_delta'),
                 parton_shower=run.get('parton_shower'), ickkw=run.get('ickkw'),
                 born_spreading=run.get('born_spreading'),
                 contract_born_coloured_partons=contract.get('born_coloured_partons'),

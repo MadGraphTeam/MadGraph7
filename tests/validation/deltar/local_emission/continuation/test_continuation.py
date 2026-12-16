@@ -158,6 +158,41 @@ def real_event(kt, flav=2, y=0.2):
             (21, 1, 1, 2, 501, 502, g)]
 
 
+@pytest.mark.parametrize('beam', [0, 1])
+def test_evolution_scale_and_wrong_ordering(tmp_path, beam):
+    parts = real_event(25.)
+    p, r, g = parts[beam][6], parts[1-beam][6], parts[-1][6]
+    pt = lhe_audit.isr_pt_evol(p, r, g)
+    assert pt > 25.
+    path = tmp_path / 'evolution.lhe'
+    end = event(parts, 1, pt, 2) + '</LesHouchesEvents>\n'
+    def card(order):
+        return header(1.).replace('</MGRunCard>', f' {order} = deltar_ordering\n</MGRunCard>')
+    path.write_text(card(1) + end)
+    meta, rows = lhe_audit.audit(path)
+    assert meta['deltar_ordering'] == 1 and rows[0]['flags'] == ''
+    assert rows[0]['isr_ptevol_over_q'] == pytest.approx(1.)
+    path.write_text(card(0) + end)
+    assert lhe_audit.audit(path)[1][0]['flags'] == 'resol'
+    path.write_text(card(2) + end)
+    with pytest.raises(ValueError, match='deltar_ordering'):
+        lhe_audit.audit(path)
+
+
+def test_global_fsr_scale_and_boost():
+    rest = (0., 0., 0., 400.)
+    pi = (15., 0., 0., 15.)
+    pj = (0., 0., 40., 50.)
+    z = (50 - 30**2 * 15/1500) / 65
+    expected = math.sqrt(z * (1 - z) * 1500)
+    for v in [(0., 0., 0., 1.), (0., 0., 0.75, 1.)]:
+        inputs = [boost(p, v) for p in (rest, pi, pj)]
+        assert lhe_audit.evolution_pt(*inputs, 30.) == pytest.approx(expected)
+    # With a massless sister at right angles, t = Durham * max(z,1-z).
+    assert lhe_audit.evolution_pt(rest, pi, (0., 0., 40., 40.), 0.) == pytest.approx(
+        15 * math.sqrt(2.) * 40 / 55)
+
+
 def test_native_directed_scales_have_no_common_ceiling(tmp_path):
     # In mode 0, SCALUP=-1 allows a gluon's two directed scales to
     # straddle the largest of the individual particle starts.
