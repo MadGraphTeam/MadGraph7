@@ -627,8 +627,15 @@ python3 "$T/analyse_boundary.py" "$P" "$P/traces" "$B" "$B/results" --replicas "
 The selection study averages 12 showers per event before estimating errors.
 Results for `symminspect` include both original Δ (prediction 0) and the
 mode-1 replay of symmetric Δr (prediction 1). The direct runs have a single
-entry per region. The denominators are the average numbers of events passing
-the selection. Counts become fractional. The original hard signs stay fixed.
+entry per region. `totalH`, `totalOrdinaryS` and `totalV` count both signs
+and sum to `selected`. For each class divide its negative count by its own
+total to obtain the within-class negative fraction. A zero denominator means
+the class is empty. `totalCutH` is the subset of H with only counterterms
+after a failed jet cut. Its negative count is `cutH`. Subtract these two
+columns from `totalH` and `negH` respectively to isolate the rest of H.
+Inclusive counts are exact for generated samples. Selected counts can be
+fractional because each event contributes its mean acceptance over the
+twelve showers. The original hard signs stay fixed.
 
 ```sh
 Q="$PWD/../selection"

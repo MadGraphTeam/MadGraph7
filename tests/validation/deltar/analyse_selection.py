@@ -31,13 +31,20 @@ def memberships(pt):
 
 
 def parts(proc, d):
-    """Disjoint H, ordinary S and residual V. Cut columns are subsets."""
+    """Give both signs and the negative subset for each disjoint class.
+
+    The jet-cut H subset is defined without consulting the sign. The
+    pivotal S test diagnoses a sign change within ordinary negative S.
+    """
     negative = d['raw'] < 0
     h, v = d['kind'] == 2, d['stream'] == 1
+    if np.any(h & v):
+        raise ValueError('a hard event cannot belong to the virtual stream')
     s = ~(h | v)
     cut = pure_jet_loss(d) if proc == 'jet' else np.zeros_like(h)
     pivotal = ((d['abs_jet_loss'] > 0.) & (d['raw']-d['jet_loss'] >= 0.)) if proc == 'jet' else np.zeros_like(s)
-    return dict(neg=negative, negH=negative & h, negOrdinaryS=negative & s, negV=negative & v,
+    return dict(totalH=h, totalOrdinaryS=s, totalV=v, totalCutH=h & cut,
+                neg=negative, negH=negative & h, negOrdinaryS=negative & s, negV=negative & v,
                 cutH=negative & h & cut, pivotalS=negative & s & pivotal)
 
 
@@ -50,6 +57,8 @@ def fractions(classes, a, weight):
     if w.sum() == 0:
         raise ValueError('empty selection')
     counts = {key: w[mask].sum() for key, mask in classes.items()}
+    if not np.isclose(w.sum(), counts['totalH']+counts['totalOrdinaryS']+counts['totalV']):
+        raise ValueError('selected events are not partitioned')
     if not np.isclose(counts['neg'], counts['negH']+counts['negOrdinaryS']+counts['negV']):
         raise ValueError('negative sign count is not partitioned')
     f = counts['neg']/w.sum()

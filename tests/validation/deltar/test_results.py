@@ -212,13 +212,24 @@ def test_same_trial_copy_estimates():
 
 def test_post_shower_selections():
     selected = keyed('selected_signs', 'process', 'run', 'prediction', 'region')
-    origins = {}
+    origins, composition = {}, {}
+    cut_counts = {r['run']: int(r['any_failed_jet'])
+                  for group in ('guarded', 'combined')
+                  for r in records(group + '_migration.csv') if r['group'] == 'H'}
     for group in ('guarded', 'combined', 'undamped'):
-        origins.update(keyed(group + '_composition', 'process', 'run'))
+        origins.update(keyed(group + '_origins', 'process', 'run'))
+        composition.update(keyed(group + '_composition', 'process', 'run'))
+    counts = ('totalH', 'totalOrdinaryS', 'totalV')
     for (proc, run, forecast, region), row in selected.items():
         n = int(row['n'])
         w = float(row['selected'])
         neg = float(row['neg'])
+        assert math.isclose(sum(float(row[k]) for k in counts), w)
+        for total, negative in zip(counts, ('negH', 'negOrdinaryS', 'negV'), strict=True):
+            assert 0 <= float(row[negative]) <= float(row[total]) + 1e-10
+        assert float(row['cutH']) <= float(row['totalCutH']) + 1e-10
+        remaining_h = float(row['totalH']) - float(row['totalCutH'])
+        assert 0 <= float(row['negH']) - float(row['cutH']) <= remaining_h + 1e-10
         assert math.isclose(sum(float(row[k]) for k in ('negH', 'negOrdinaryS', 'negV')), neg)
         assert 0 <= float(row['cutH']) <= float(row['negH']) + 1e-10
         assert 0 <= float(row['pivotalS']) <= float(row['negOrdinaryS']) + 1e-10
@@ -237,14 +248,24 @@ def test_post_shower_selections():
             continue
         assert math.isclose(w, n)
         if forecast == '0':
-            comp = origins[proc, run]
+            origin = origins[proc, run]
+            assert float(row['totalH']) == int(origin['H'])
+            assert float(row['totalV']) == int(origin['V'])
+            assert float(row['totalOrdinaryS']) == n - int(origin['H']) - int(origin['V'])
+            # No H event in these files mixes passing and failing histories.
+            assert float(row['totalCutH']) == (cut_counts[run] if proc == 'jet' else 0)
+            comp = composition[proc, run]
             assert neg == int(comp['neg'])
             assert float(row['negV']) == int(comp['negV'])
             assert float(row['cutH']) == int(comp['h_jet_cut'])
-        for quantity in ('selected', 'neg', 'negV', 'negH', 'negOrdinaryS', 'cutH', 'pivotalS'):
+        for quantity in ('selected', *counts, 'totalCutH', 'neg', 'negV', 'negH',
+                         'negOrdinaryS', 'cutH', 'pivotalS'):
             parts = ('no_jet', '10_30', '30_50', '50_inf')
             total = sum(float(selected[proc, run, forecast, r][quantity]) for r in parts)
             assert math.isclose(total, float(row[quantity]), abs_tol=1e-12)
+            above30 = sum(float(selected[proc, run, forecast, r][quantity]) for r in ('30_50', '50_inf'))
+            above30_row = selected[proc, run, forecast, '30_inf']
+            assert math.isclose(above30, float(above30_row[quantity]), abs_tol=1e-12)
 
 
 def test_angular_response():

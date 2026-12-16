@@ -18,7 +18,7 @@ settings and have their own files.
 | Which terms set the sign? | [guarded_composition.csv](guarded_composition.csv) | Add the `h_*` fields, the `s_*` fields and `negV` exactly once. The `s_*` fields cover ordinary S only. |
 | Would the sign survive a particular change? | [guarded_origins.csv](guarded_origins.csv) | Tests can overlap. `h_near_beam` is the numerator among `all_h_near_beam`. Jet runs have no unique extra parton and omit these fields. |
 | How does the generation cut enter? | [guarded_migration.csv](guarded_migration.csv) | H `neg_no_real` and S `neg_pivotal` are disjoint. They are already included in the preceding counts. The S test removes counterterm contributions only for diagnosis. |
-| Which events pass the output selection? | [selected_signs.csv](selected_signs.csv) | `prediction=0` uses generated signs. Selected counts average twelve showers of each hard event. Errors use independent hard events. |
+| Which events pass the output selection? | [selected_signs.csv](selected_signs.csv) | `prediction=0` uses generated signs. Both signs count toward `totalH`, `totalOrdinaryS` and `totalV`. H includes `totalCutH`. Selected counts average twelve showers of each hard event. Errors use independent hard events. |
 | What happens when controls are combined? | [combined_steps.csv](combined_steps.csv), [combined_composition.csv](combined_composition.csv) | `distributedrun` includes the loop in S, full loop helicities, H grouping, Born spreading and the symmetric transfer. |
 | Does the low Higgs count refer to this setup? | [undamped_composition.csv](undamped_composition.csv) | `kfold` is the earlier undamped Δr run with 29 negatives in 50,000. |
 

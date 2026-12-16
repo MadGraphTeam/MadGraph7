@@ -17,7 +17,7 @@
 #let branch = "mcatnlo_deltar"
 #let source = repo + "/tree/" + branch
 #let files = repo + "/blob/" + branch
-#let checked = datetime(year: 2026, month: 12, day: 16, hour: 18, minute: 1, second: 0)
+#let checked = datetime(year: 2026, month: 12, day: 16, hour: 18, minute: 10, second: 0)
 #let asof = checked.display("[day] [month repr:long] [year]")
 #set document(date: checked, title: "MC@NLO–Δr | Forward trials in MadGraph7",
   description: "Origin and reduction of negative weights in unmerged QCD with Pythia 8.318")
@@ -116,15 +116,15 @@ flavour row, including PDFs, couplings and scale logarithms. *H* carries an
 extra parton. *Ordinary S* has Born kinematics and integrated subtractions.
 *Virtual residuals* are sampled separately at Born kinematics.
 #fig("composition.svg")
-#small[Each bar partitions the negative events in one sample. The number at right
-uses all events in that sample. The small Higgs count limits the precision.]
+#small[Bars divide the negatives by origin. The rate at right uses all events in the sample.
+The table gives *negative / total* in each class, counting both signs in the denominator. There were no Higgs V events.]
 
-#table(columns:(1.18fr,.98fr,.8fr,1.13fr,1.15fr,.9fr),align:(left,right,right,right,right,right),
-  [*Process*],[*All events*],[*H−*],[*Ordinary S−*],[*Residual−*],[*Negatives*],
-  [Drell–Yan],[50,000],[363],[279],[3],[645],
-  [Higgs],[50,000],[25],[12],[0],[37],
-  [Top pair],[50,000],[3,001],[8],[272],[3,281],
-  [DY + jet],[10,000],[647],[377],[151],[1,175])
+#table(columns:(.95fr,1.14fr,1.17fr,1.02fr,1.25fr),align:(left,right,right,right,right),
+  [*Process*],[*Hard H*],[*Ordinary S*],[*Residual V*],[*All classes*],
+  [Drell–Yan],[363 / 7,350],[279 / 42,644],[3 / 6],[645 / 50,000],
+  [Higgs],[25 / 6,445],[12 / 43,555],[0 / 0],[37 / 50,000],
+  [Top pair],[3,001 / 7,535],[8 / 41,989],[272 / 476],[3,281 / 50,000],
+  [DY + jet],[647 / 4,055],[377 / 5,604],[151 / 341],[1,175 / 10,000])
 #small[Replay reproduced 640,000 guarded and 400,000 historical events in order,
 checking group sums and output signs. S/H tags alone cannot identify virtual residuals.]
 
@@ -161,10 +161,10 @@ negatives. See the #link(<partitions>)[uniform sign tests] and
 #link(<jetcuts>)[cut study].
 
 #note[The earlier undamped Δr Higgs run (`kfold`) had *29 negatives in 50,000*.
-All 14 H had incoming oversubtraction. Of the 15 ordinary S, 12 needed both
-radiation groups and three only the flavour-preserving one. No residual was
-negative. None of the 29 exceeded its MINT bound. At fixed inclusive
-precision this costs 0.23% extra events, versus 0.30% for 37.]
+Of 6,395 H events, 14 were negative from incoming oversubtraction. Of 43,605
+ordinary S events, 15 were negative. Twelve needed both radiation groups and
+three only the flavour-preserving one. None of the 29 exceeded its MINT bound.
+At fixed inclusive precision this costs 0.23% extra events, versus 0.30% for 37.]
 
 #pagebreak()
 #title[Which terms determine the sign?] <partitions>
@@ -245,16 +245,17 @@ zero weight, but subtraction for a shower off that Born is still required.
 These events test migration through the generation cut. They tell us little
 about whether a shower kernel is too large where the real term is present.
 
-#table(columns:(1.75fr,1.05fr,1.05fr,1.05fr,1.05fr),align:(left,right,right,right,right),
- [*10,000 events each*],[*H−*],[*No real*],[*Ordinary S−*],[*Pivotal*],
- [Folded Δ],[834],[404],[362],[177],
- [Symmetric Δr],[647],[354],[377],[186])
-#small[“No real” counts negative H events with only counterterms after a jet
-failure. “Pivotal” counts negative S events that would change sign or reach
-zero if one omitted the terms on folds with that failure. The omission is
-only a diagnostic. These are subsets of H− and S−.]
+#table(columns:(1.38fr,.97fr,1.1fr,1.07fr,1.09fr,.85fr),align:(left,right,right,right,right,right),
+ [*10,000 each*],[*All H*],[*With real*],[*No real*],[*Ordinary S*],[*Pivotal*],
+ [Folded Δ],[834 / 4,228],[430 / 3,824],[404 / 404],[362 / 5,401],[177],
+ [Symmetric Δr],[647 / 4,055],[293 / 3,701],[354 / 354],[377 / 5,604],[186])
+#small[Counts give *negative / total*. The two H subsets split “All H” according
+to whether the real term survives the jet cut. “Pivotal” counts negative S
+events that would change sign or reach zero if one omitted terms on folds
+with a failed jet cut. The omission is only a diagnostic.]
 
-In the Δr run, *293* negative H rows have a positive real contribution.
+In the Δr run all 354 H events without a real term are negative. Of the 3,701
+H events with a real term, *293* are negative (7.92%).
 The subtractions from incoming histories alone exceed that real weight in
 170 cases where outgoing histories do not. The converse holds in 60 cases.
 Either group suffices in nine cases and 54 require both. This split uses the
@@ -315,16 +316,16 @@ differ. “0j” means no anti-$k_T$ jet above 10 GeV with $abs(y)<5$.
 For DY + jet only 8.6 events per run enter 0j, so we omit that bin.]
 
 #section[Require a leading jet above 30 GeV]
-#table(columns:(1.13fr,1.1fr,.82fr,.88fr,1fr,1.58fr),align:(left,right,right,right,right,right),
- [*Process*],[*Selected*],[*H−*],[*S−*],[*Residual−*],[*Negative fraction*],
- [Drell–Yan],[6,151],[24.6],[17.2],[0.3],[0.685 ± 0.066%],
- [Higgs],[15,311],[0.6],[2.1],[0.0],[0.017 ± 0.006%],
- [Top pair],[26,463],[1,480.2],[5.6],[139.5],[6.142 ± 0.129%],
- [DY + jet],[7,703],[276.2],[179.7],[132.8],[7.64 ± 0.27%])
-#small[Mean counts in one showering of the 50,000 hard events in each sample
-(10,000 for DY + jet). S− excludes the separate virtual residual. Numbers
-are rounded independently. The uncertainty describes this generator sample
-and shower, with no correction for missed MINT weight.]
+#table(columns:(.90fr,.95fr,1.44fr,1.48fr,1.23fr,1.54fr),align:(left,right,right,right,right,right),
+ [*Process*],[*Selected*],[*Hard H*],[*Ordinary S*],[*Residual V*],[*Negative fraction*],
+ [Drell–Yan],[6,151],[24.58 / 4,208.25],[17.25 / 1,942.50],[0.33 / 0.67],[0.685 ± 0.066%],
+ [Higgs],[15,311],[0.58 / 5,833.83],[2.08 / 9,476.92],[0 / 0],[0.017 ± 0.006%],
+ [Top pair],[26,463],[1,480.17 / 5,872.75],[5.58 / 20,340.50],[139.50 / 249.33],[6.142 ± 0.129%],
+ [DY + jet],[7,703],[276.25 / 2,923.83],[179.67 / 4,498.08],[132.83 / 281.25],[7.64 ± 0.27%])
+#small[H, S and V show *negative / total* within each class. Counts average twelve
+showers of the same 50,000 hard events (10,000 for DY + jet). Numbers are
+rounded independently. The uncertainty includes sampling and shower
+fluctuations, with no correction for missed MINT weight.]
 
 *Top pairs.* The 30–50 GeV bin still has $9.03±0.20%$ negative events.
 Above 50 GeV this falls to $4.12±0.12%$. Hard subtraction dominates both
