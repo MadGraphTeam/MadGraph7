@@ -15,9 +15,11 @@ from pathlib import Path
 
 TABLES = dict(summary=('tag',), classes=('tag', 'cls'), bins=('tag', 'stage', 'var', 'bin'),
               resolved=('tag', 'stage', 'var', 'pt'), shifts=('reference', 'tag', 'stage', 'var', 'bin'),
-              comparisons=('reference', 'tag', 'stage', 'var'), signs=('export',), inputs=('tag',))
+              comparisons=('reference', 'tag', 'stage', 'var'), signs=('export',), inputs=('tag',),
+              diagnostics=('export', 'quantity'), proposals=('export', 'cls', 'quantity'))
 KNOBS = ('process', 'mode', 'seed', 'events', 'split', 'folds', 'envelope', 'start', 'ptj',
-         'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level')
+         'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level',
+         'screen', 'pt0', 'project', 'common_ceiling', 'no_pdf', 'ordering', 'standard', 'separate_loop')
 
 
 def fetch(path):
@@ -42,6 +44,12 @@ def archive(root, out, name, spectra, signs):
         for rec in fetch(root/'measurements'/group/'compare.csv'):
             rec.setdefault('zero_count_upper95', '')
             add('signs', {k: v for k, v in rec.items() if not k.startswith(('ref_', 'negfrac_ratio_', 'dnegfrac_ratio_', 'cost_ratio_'))})
+        for source, dest in [('diagnostics', 'diagnostics'), ('classes', 'proposals')]:
+            path = root / 'measurements' / group / (source + '.csv')
+            if path.exists():
+                for rec in fetch(path):
+                    if rec['scope'] == 'total' and rec['mixture'] == 'fixed':
+                        add(dest, rec)
     if not rows['summary'] or set(rows['summary']) != set(rows['signs']):
         raise ValueError('spectra and sign tables must include exactly the same samples')
     for (tag,), rec in rows['summary'].items():
@@ -60,6 +68,16 @@ def archive(root, out, name, spectra, signs):
                            **{k: cfg.get(k) for k in KNOBS}))
         parts = [v for (label, c), v in rows['classes'].items() if label == tag]
         expected = {'S', 'H'} if cfg['mode'] == 0 else {'S0', 'W', 'F'}
+        if cfg['mode'] == 3:
+            # For the same channel mixture, all disjoint negative masses
+            # must add to (J-I)/(2J), including any signed complement.
+            audit = rows['diagnostics']
+            sign = float(audit[tag, 'signed_over_abs']['value'])
+            parts_neg = sum(float(rows['proposals'][tag, c, 'neg_share']['value']) for c in expected)
+            if (not math.isclose(parts_neg, float(sg['negfrac_step2_fixed']), abs_tol=1e-9)
+                    or not math.isclose(1 - 2*parts_neg, sign, abs_tol=1e-9)
+                    or abs(float(audit[tag, 'sum_rule_residual']['value'])) > 1e-9):
+                raise ValueError(f'{tag}: inconsistent proposal weights or projected sum')
         n = int(rec['n'])
         neg = int(rec['negS']) + int(rec['negH'])
         if ({r['cls'] for r in parts} != expected or sum(int(r['n']) for r in parts) != n or
