@@ -13,15 +13,19 @@
 #let note(body) = block(width: 100%, inset: (x: 10pt, y: 8pt), fill: light,
   stroke: (left: 2pt + ocean), body)
 #let fig(file) = block(width: 100%, above: 5pt, below: 3pt, image(file, width: 100%))
-#let source = "https://github.com/MadGraphTeam/MadGraph7/tree/mcatnlo_deltar"
-#let fork = "https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar"
-#set document(title: "MC@NLO–Δr | Forward trials in MadGraph7",
+#let repo = "https://github.com/MadGraphTeam/MadGraph7"
+#let branch = "mcatnlo_deltar"
+#let source = repo + "/tree/" + branch
+#let files = repo + "/blob/" + branch
+#let checked = datetime(year: 2026, month: 12, day: 16, hour: 18, minute: 1, second: 0)
+#let asof = checked.display("[day] [month repr:long] [year]")
+#set document(date: checked, title: "MC@NLO–Δr | Forward trials in MadGraph7",
   description: "Origin and reduction of negative weights in unmerged QCD with Pythia 8.318")
 #set page(paper: "a4", margin: (x: 18mm, top: 19mm, bottom: 17mm),
   header: [#link(<overview>)[#label[MADGRAPH7     /     MATCHING]] #h(1fr) #small[MC\@NLO–Δr     •     PYTHIA 8.318]
   #v(3pt)#line(length: 100%, stroke: .6pt + hair)],
   footer: [#line(length: 100%, stroke: .6pt + hair)#v(3pt)
-    #small[Unmerged NLO QCD   /   16 December 2026] #h(1fr)
+    #small[Unmerged NLO QCD   /   #asof] #h(1fr)
     #small[#context counter(page).display("1")   /   #context counter(page).final().first()]])
 #set text(font: "Libertinus Serif", size: 11pt, fill: ink, lang: "en")
 #set par(leading: .6em, spacing: .82em, justify: false)
@@ -32,10 +36,11 @@
   fill: (_, y) => if y == 0 {light} else if calc.even(y) {rgb("#f4f7f8")})
 #show table.cell: set text(font: sans, size: 8.4pt)
 
-#let validation = source + "/tests/validation/deltar"
-#let tables = source + "/dev/notes/amcatnlo_deltar/data"
+#let validation = files + "/tests/validation/deltar"
+#let tables = files + "/dev/notes/amcatnlo_deltar/data"
 #let pysha = "e277118794c67c3542ac2fb8ac55e21d8e3f633e"
-#let pycode = "https://github.com/ValentinHirschi/pythia8/tree/" + pysha
+#let pyrepo = "https://github.com/ValentinHirschi/pythia8"
+#let pycode = pyrepo + "/tree/" + pysha
 #let sub(body) = block(below: 7pt, text(font: sans, size: 11.4pt, fill: slate, body))
 
 #let topic(target, name) = context {
@@ -46,11 +51,12 @@
 #sub[How much negative weight can we remove before detector simulation?]
 
 #note[For top pairs, the symmetric profile predicts *8.03% → 6.43%* negative
-events. A fresh run produced *6.56%*. This could save *7.2%* of downstream
-events at the same inclusive statistical power. The estimate for DY + jet
-is *6.3%*. DY and Higgs production gain less. A separate #link(<bounded>)[angular pilot] reached
-*3.134%* in 200,000 top events with the loop in S and Δr. This is a
-validation study. See the #link(<outlook>)[current assessment].]
+events, equivalent to *7.2% fewer events* at fixed inclusive precision. The
+independent run gave *6.56%*. The projected saving for DY + jet is *6.3%*.
+Inclusive DY and Higgs gain less. In a separate #link(<bounded>)[top study]
+with the loop in S, we generated *7.593%* with Δ, *5.756%* with Δr and
+*3.134%* with Δr plus an angular change at $c=0.025$. An
+#link(<hardrepeat>)[independent repeat] gave *3.073%*.]
 
 #section[Measure the extra gain at fixed matching settings]
 We start from #link("https://arxiv.org/abs/2002.12716")[MC\@NLO–Δ] with an
@@ -89,39 +95,38 @@ Multiscale hierarchies and numerical losses in unweighting need separate checks.
 
 #block(inset: (top: 5pt, bottom: 4pt), stroke: (top: .5pt+hair, bottom: .5pt+hair), width: 100%)[
 #grid(columns: (1fr,1fr,1fr,1fr), row-gutter: 3pt,
-  topic(<origins>, [Sign composition]), topic(<selections>, [After jet cuts]),
+  topic(<origins>, [Sign composition]), topic(<partitions>, [Sign tests]),
+  topic(<jetcuts>, [Jet boundary]), topic(<softcurrents>, [Soft radiation]),
   topic(<prescription>, [Transfer rule]), topic(<counting>, [NLO + LL]),
   topic(<starts>, [Scale variations]), topic(<combos>, [Combined runs]),
-  topic(<sampling>, [Sampling bias]), topic(<setup>, [Card settings]),
-  topic(<jetconfirm>, [Jet repeat]), topic(<bounded>, [Angular pilot]),
-  topic(<retryshape>, [Shower retry]), topic(<outlook>, [Status and limits]))]
+  topic(<jetconfirm>, [Jet repeat]), topic(<copies>, [Conditional folds]),
+  topic(<sampling>, [Sampling bias]), topic(<bounded>, [Angular pilot]),
+  topic(<retryshape>, [Shower retry]), topic(<hardrepeat>, [Independent repeat]),
+  topic(<outlook>, [Status and limits]), topic(<setup>, [Card settings]))]
 
 #small[#link(source)[MG7 feature branch] #h(1fr) #link(pycode)[Pythia 8.318 fork] #h(1fr)
-#link(validation + "/README.md")[Reproduction guide] #h(1fr) #link(tables)[Numerical tables]]
+#link(validation + "/README.md")[Reproduction guide] #h(1fr) #link(tables + "/README.md")[Numerical tables]]
 
 #pagebreak()
 #title[Where the remaining signs come from] <origins>
 #sub[Counts in independently generated samples with the guarded symmetric profile]
 
-MG7 assigns the sign before showering, after summing the contributions to a
-flavour row with their PDFs, coupling factors and scale logarithms. *H* carries
-one extra parton. *Ordinary S* has Born kinematics and includes integrated
-subtractions. *Virtual residual* is an S event drawn from the difference between
-the finite loop and its fitted approximation. It is counted separately here.
+MG7 determines the sign before showering by summing all terms for a given
+flavour row, including PDFs, couplings and scale logarithms. *H* carries an
+extra parton. *Ordinary S* has Born kinematics and integrated subtractions.
+*Virtual residuals* are sampled separately at Born kinematics.
 #fig("composition.svg")
 #small[Each bar partitions the negative events in one sample. The number at right
 uses all events in that sample. The small Higgs count limits the precision.]
 
 #table(columns:(1.18fr,.98fr,.8fr,1.13fr,1.15fr,.9fr),align:(left,right,right,right,right,right),
-  [*Process*],[*All events*],[*H*],[*Ordinary S*],[*Residual*],[*Negatives*],
+  [*Process*],[*All events*],[*H−*],[*Ordinary S−*],[*Residual−*],[*Negatives*],
   [Drell–Yan],[50,000],[363],[279],[3],[645],
   [Higgs],[50,000],[25],[12],[0],[37],
   [Top pair],[50,000],[3,001],[8],[272],[3,281],
   [DY + jet],[10,000],[647],[377],[151],[1,175])
-#small[Replaying generation with a passive observer reproduced all 640,000 guarded
-channel events and 400,000 historical ones. The observer checks the group sum,
-output sign and ordered event records. A standard S/H event tag alone cannot
-identify the residual stream.]
+#small[Replay reproduced 640,000 guarded and 400,000 historical events in order,
+checking group sums and output signs. S/H tags alone cannot identify virtual residuals.]
 
 #section[Different mechanisms call for different remedies]
 *Top pairs.* The shower subtraction often exceeds the real matrix element in
@@ -132,30 +137,103 @@ $R+M<0$ on 2,860 of 3,001 negative H rows. Restoring each nonzero Δ to
 one in the recorded terms leaves 3,000 negative. A more accurate virtual
 approximation can affect the 272 residuals but cannot remove these H signs.
 
-*Drell–Yan.* The Born, integrated and approximate virtual subtotal is positive
-on all 279 ordinary negative S rows. In every case, radiation terms from
-sectors with changed incoming flavours overcome it. Removing only their
+*Drell–Yan.* All 279 ordinary negative S rows have a positive subtotal
+from Born, integrated and approximate virtual terms. Radiation with a
+change of incoming flavour reverses its sign in every case. Removing only their
 finite collinear remnant would restore 278 signs. This test includes the
 factorization logarithm at the chosen FKS partition. The calculation must
-retain this term. On the H side, 230 of 363 negative rows have an emitted
-parton with $abs(cos theta^*)>0.9$ relative to the beam. All 363 have a
-positive real term outweighed by the incoming subtraction and its replacements.
+retain this term. Incoming subtraction and its replacements outweigh the
+positive real term on all 363 H rows. With the loop in S, #link(<combos>)[Born spreading]
+reduces the ordinary S count from 271 to nine per 50,000.
 
 *Higgs.* On 10 of 12 ordinary negative S rows, both flavour-preserving and
 flavour-changing radiation terms are needed to reverse the positive subtotal.
 The remnant test restores none of these 12 signs. In top pairs it restores
 none of eight. All 25 negative Higgs H rows have an incoming subtraction excess.
-Setting nonzero Δ factors to one in this diagnostic leaves 15 negative and
-turns 10 positive. The mix of history weights matters for these small deficits.
+Of these, 19 carry an extra gluon. Setting nonzero Δ factors to one in this
+diagnostic leaves 15 negative and turns 10 positive. The mix of history
+weights matters for these small deficits.
 
 *DY + jet.* The jet requirement removes the positive real term on 354 of
-647 negative H rows. The next page separates these from shower oversubtraction.
+647 negative H rows. It also decides the sign on 186 of 377 ordinary
+negative S rows. Together these disjoint groups account for 46% of all
+negatives. See the #link(<partitions>)[uniform sign tests] and
+#link(<jetcuts>)[cut study].
 
-#note[The earlier undamped Higgs run (`kfold`) had *29 negatives in 50,000*.
+#note[The earlier undamped Δr Higgs run (`kfold`) had *29 negatives in 50,000*.
 All 14 H had incoming oversubtraction. Of the 15 ordinary S, 12 needed both
 radiation groups and three only the flavour-preserving one. No residual was
 negative. None of the 29 exceeded its MINT bound. At fixed inclusive
 precision this costs 0.23% extra events, versus 0.30% for 37.]
+
+#pagebreak()
+#title[Which terms determine the sign?] <partitions>
+#sub[One classification for all four processes in the guarded symmetric Δr samples]
+
+#section[H events with one extra parton]
+First separate cases where the generation jet cut removes the real term.
+For every remaining event, compare the full positive real weight $R$ with
+two signed sums of subtraction and replacement terms $M+G$. Split those
+terms by whether the emitter in the matching history is incoming or outgoing.
+
+#table(columns:(1.43fr,.79fr,1.17fr,1.17fr,.86fr,.85fr,.82fr), align:(left,right,right,right,right,right,right),
+ [*Process*],[*Cut*],[*In only*],[*Out only*],[*Either*],[*Both*],[*H−*],
+ [Drell–Yan],[0],[363],[0],[0],[0],[363],
+ [Higgs],[0],[25],[0],[0],[0],[25],
+ [Top pair],[0],[2,674],[15],[98],[214],[3,001],
+ [DY + jet],[354],[170],[60],[9],[54],[647])
+#small[“In only” means that adding just the incoming terms to $R$ makes the sum
+negative, while adding just the outgoing terms does not. “Either” means
+each group suffices alone. “Both” means neither suffices alone. Each event
+is counted once. These history sums cannot identify which parton radiates
+in a later shower.]
+
+For top pairs, incoming histories alone suffice on $2674+98=2772$ rows.
+The different count of 2,860 on the #link(<origins>)[previous page] tests
+$R+M$ with *all* emitters and *no* replacement terms. Neither test uniquely
+identifies a physical dipole. The #link(<softcurrents>)[soft-current scan]
+tests the proposed mechanism independently.
+
+#section[Ordinary S events at Born kinematics]
+The Born, integrated and approximate virtual subtotal is positive on
+every ordinary negative S event in these samples. Add back the radiation
+terms in two groups according to whether the *incoming flavour* changes.
+Use the same “only”, “either” and “both” tests as above.
+
+#table(columns:(1.34fr,1.24fr,1.17fr,.89fr,.86fr,1fr,1.02fr), align:(left,right,right,right,right,right,right),
+ [*Process*],[*Changed only*],[*Same only*],[*Either*],[*Both*],[*S−*],[*V−*],
+ [Drell–Yan],[279],[0],[0],[0],[279],[3],
+ [Higgs],[1],[0],[1],[10],[12],[0],
+ [Top pair],[0],[4],[0],[4],[8],[272],
+ [DY + jet],[42],[202],[122],[11],[377],[151])
+#small[V− is the separate virtual residual, excluded from S−. An outgoing
+gluon splitting to quarks can leave incoming flavours unchanged. The
+#link(tables+"/guarded_composition.csv")[full classification] and
+#link(tables+"/guarded_migration.csv")[jet-cut tests] overlap within S−.]
+
+DY has 279 changed-only events. With a jet, the unchanged group alone
+decides the sign in 202 cases. A single treatment of flavour-changing
+collinear terms therefore has very different reach in these two samples.
+
+#section[What produces the separate virtual signs?]
+The residual is the finite loop minus its fitted approximation. Where the
+fit overshoots, that difference is negative. This happened in 272 of 476
+residual events for top pairs, 151 of 341 for DY + jet and three of six
+for DY. The Higgs run had none. #link(<combos>)[Including the loop in S]
+lets this difference cancel with other Born-like terms before unweighting.
+
+#section[How often is an H event negative near a beam?]
+Use the extra parton in the real partonic centre of mass. Define “near”
+by $abs(cos theta^*)>0.9$. DY + jet has two possible partons and is omitted.
+
+#table(columns:(1.1fr,1.35fr,.91fr,1.37fr,.89fr), align:(left,right,right,right,right),
+ [*Process*],[*Near, H− / H*],[*Rate*],[*Elsewhere, H− / H*],[*Rate*],
+ [Drell–Yan],[230 / 1,043],[22.05%],[133 / 6,307],[2.11%],
+ [Higgs],[3 / 1,055],[0.28%],[22 / 5,390],[0.41%],
+ [Top pair],[402 / 1,610],[24.97%],[2,599 / 5,925],[43.86%])
+#small[The #link(tables+"/guarded_origins.csv")[negative rate] peaks near the beams in DY and
+away from them in top pairs. In DY, 181 negative H events carry an extra gluon
+and 182 a quark or antiquark. In top pairs 2,869 of 3,001 carry a gluon.]
 
 #pagebreak()
 #title[Why the jet requirement matters] <jetcuts>
@@ -306,9 +384,10 @@ The incoming kernels each follow one end of a beam–beam dipole. With a
 coloured final state, the physical soft current also connects the beams
 to outgoing colour charges. At central angles, incoming radiation alone
 can already be too large. Additional top radiation deepens the mismatch.
-For $abs(eta)<1$ the ratio of the exact to model angular integrals is
-*0.685* for gluon fusion and *0.381* for quark annihilation. At $abs(eta)=3$
-it is 0.996 and 0.991. Much of the excess is present at leading colour.
+For $abs(eta)<1$ the ratios of exact to model angular integrals are
+*0.685* for gluon fusion and *0.381* for quark annihilation. Integrating
+over $abs(eta)<3$ gives 0.854 and 0.682. On the ring at $abs(eta)=3$
+alone they reach 0.996 and 0.991. Much of the excess is present at leading colour.
 
 #small[The #link(validation+"/soft_current/README.md")[scan] varies mass,
 angle and emission energy. It does not measure the full Pythia emission
@@ -366,7 +445,7 @@ negative weight. Only 2.6% moves with the symmetric profile.]
 #pagebreak()
 #title[Shower API and run controls] <api>
 #section[Two shower queries]
-Use the #link(pycode + "/include/Pythia8Plugins/DeltaRShower.h")[Pythia 8.318 plugin at `e2771187`].
+Use the #link(pyrepo + "/blob/" + pysha + "/include/Pythia8Plugins/DeltaRShower.h")[Pythia 8.318 plugin at `e2771187`].
 One `DeltaRShower(EA, EB, nBornColoured, extraSettings = {})` per thread takes
 proton energies in GeV and the number of coloured Born finals. MG7 leaves
 the extra settings empty. No FKS labels, event indices or weights cross the interface.
@@ -408,7 +487,14 @@ under the installation on workers. Use a fresh export after a card schema change
 For an active mode 2, rerun integration after changing a transfer setting.
 MINT records the seven settings in `IDE 16` and rejects missing, unexpected or
 inconsistent records at generation. Mode 0, mode 1 and zero transfer with
-zero ceiling share the original measure. See the #link(validation)[guide and tests].
+zero ceiling accept grids without that marker. See the
+#link(validation + "/README.md")[guide and tests].
+
+#note[Mode 1 with an active setting leaves hard weights unchanged.
+At eligible points it draws the S scale owner before choosing an event,
+uses that same scale if it writes an S event and consumes random numbers
+for the trial. Use it as a paired control for mode 2. The random sequence
+can differ from mode 0.]
 
 #pagebreak()
 #title[Why the shift can be subleading] <counting>
@@ -744,7 +830,7 @@ Generate the same Δ hard histories with both diagnostic profiles (mode 1).
 The event payloads agree after removing the `DR1` coefficients, and the
 showered measurements agree event by event. Reweight by `keep`, including
 zero-retention events. Compare to a fresh integration, unweighting and
-shower for each profile (mode 2). Use signed absolute bin cross sections
+shower for each profile (mode 2). Use signed bin cross sections in pb
 and one shower per event on both sides here.
 #fig("guarded_closure.svg")
 #small[Symmetric profile. Upper panels show signed bin cross sections. Lower
@@ -908,7 +994,7 @@ isolate each step with the transfer off.]
 
 #section[What is left in the last configuration?]
 #table(columns:(1.15fr,.74fr,.74fr,1.52fr,1.6fr),align:(left,right,right,right,right),
- [*Process*],[*H*],[*S*],[*Total negative*],[*CPU ms / effective*],
+ [*Process*],[*H−*],[*S−*],[*Total negative*],[*CPU ms / effective*],
  [DY],[344],[9],[353 / 50,000],[4.7 → 6.6],
  [Higgs],[39],[0],[39 / 50,000],[5.6 → 5.5],
  [Top pair],[2,913],[1],[2,914 / 50,000],[33.8 → 49.1],
@@ -964,7 +1050,9 @@ seeds 4860 and 4861.
  [Above the inflated bound],[152],[133],
  [Shower failures or flags],[0],[0])
 #small[All counts refer to generated events before shower cuts. Neither
-sample has a separate virtual stream. #link(tables+"/jet_confirmation_samples.csv")[Run details].]
+sample has a separate virtual stream. Its removal accounts for much
+of the difference from the 13.69% control with 173 V− in 10,000.
+#link(tables+"/jet_confirmation_samples.csv")[Run details].]
 
 #section[Does the control predict the independent run?]
 The retained fractions of the control predict $10.113±0.132$% negative
@@ -981,10 +1069,21 @@ with the other changes already enabled.
 #small[The spectra compare independent generation with retention-weighted
 control events after showering. #link(tables+"/jet_confirmation_bins.csv")[Individual bins].]
 
-#note[Neither discrepancy recurs in the larger comparison. The bound
-multiplier also changed between studies. A separate replay of every proposed
-row is in progress to distinguish fluctuations in the choice of event from
-the effect of the remaining upper-bound violations.]
+#section[Check all 6.72 million proposals]
+The replay reproduced all 100,000 events and their MINT audits. At the
+fourfold bound the integrated fractions are $10.158±0.033$% projected
+and $10.201±0.032$% direct. Restoring the weight lost above the bound
+gives $10.227±0.040$% and $10.321±0.046$%. The direct count exceeds the
+conditional expectation at accepted points by $1.07 sigma$.
+#small[The errors condition on the trained grids and stream mixture.
+In the #link(tables+"/jet_confirmation_proposals.csv")[replay], bound 1
+denotes the actual fourfold bound. Neither earlier discrepancy recurs.]
+
+#note[In the #link(tables+"/jet_confirmation_composition.csv")[direct run],
+1,981 negative H events have no real term and 1,036 negative S events
+depend on the failed jet cut. Together they represent 58.7% of the
+5,142 negatives. With the separate virtual stream and no spreading, the
+#link(<jetcuts>)[smaller symmetric sample] gave 46.0%.]
 
 #pagebreak()
 #title[Cancel S weights at fixed shower input] <copies>
@@ -1220,7 +1319,7 @@ at 50k per side and 4.13 at 150k. In the larger sample the Collins–Soper
 polar angle gave 22.65 for eight bins with a 3.43σ excursion. MINT recorded
 11,199 envelope overshoots in 9,946,411 calls. These are a numerical effect separate from the prescription.
 
-#note[*Reproducibility.* The #link(source + "/tests/validation/deltar/README.md")[validation instructions]
+#note[*Reproducibility.* The #link(validation + "/README.md")[validation instructions]
 give the case definitions, seeds, API tests, scripts and plotting commands.
 The tables include all signed bins, transfer predictions and covariance checks.
 The 5.64 million historical repeats in this study used the #link("https://hpc-unibe-ch.github.io/costs/freetier/")[UBELIX gratis account].
@@ -1421,7 +1520,7 @@ fraction to predict a separate run with symmetric Δr.]
 
 *What stays fixed?* When choosing the S scale and resonance parent, divide the
 modified type-12 terms by their own $F_b>0$ to recover their native values.
-This retains the original conditional probabilities for that point. The S
+This retains the conditional probabilities of the mode-1 control at that point. The S
 versus H probability and the flavour selection respond to the new weights.
 A different sample of S points can still have a different distribution of
 starting scales.
@@ -1571,9 +1670,9 @@ of one row at each accepted point. #link(tables+"/pilot_proposals.csv")[Audit].]
 
 The projected and direct integrands agree within their statistical errors.
 Ignoring the upper-bound clipping changes either prediction by less than
-0.001 percentage points. The higher written fraction at $c=0.025$ is
-consistent with a fluctuation at the row selection step. The independent
-400,000-event proposal gives another check.
+0.001 percentage points. At $c=0.025$ the written fraction exceeds the conditional mean for
+accepted points by $2.68 sigma$. This locates the excess in row selection.
+The #link(<rowdraws>)[independent repeat and sign check] test its reproducibility.
 
 #section[After writing the events]
 #table(columns:(2.9fr,.92fr,.92fr),align:(left,right,right),
@@ -1639,6 +1738,10 @@ full change by the control change and by $lambda$. Its intercept is
 $1.650±0.026$ for H and $1.192±0.025$ for recoil. Omitting either endpoint
 moves the recoil intercept by at most 0.007. The control denominator is
 at least $6.6 sigma$ from zero there.
+
+For the stronger $c=0.025$ change, the quadratic coefficients rise to
+$0.473±0.016$ for H and $0.150±0.009$ for recoil. For recoil the
+two powers give $chi^2=3.29$ and 3.38, again indistinguishable.
 
 #note[This supports one extra power at fixed resolution. The unshowered
 signed total for the full factor at $c=0.05$ stays within $1.97 sigma$ of
@@ -1808,7 +1911,9 @@ one output event with its original sign.
  [Leading jet $chi^2$ / rank],[5.55 / 8],[6.66 / 8])
 #small[The histograms compare the signed rates with the paired estimate at
 the same frozen coefficient. The fit uncertainty is common and cancels
-from this residual. #link(tables+"/restart_checks.csv")[All checks].]
+from this residual. At $c=0.025$, pair rapidity gives $10.15\/6$ and the
+second jet gives $11.37\/7$, with largest pulls of 2.51 and 2.80.
+#link(tables+"/restart_checks.csv")[All checks].]
 
 The cumulative rate is protected by keeping every hard event. The full
 distribution is not fixed by that condition. As a separate check we
@@ -1887,7 +1992,240 @@ the final prescription with ordinary Δ. Errors include the fitted rate.]
 #note[Four independent 200,000-event runs kept every sign. For the retry
 alone the recoil $chi^2$ ranges from 5.45 to 9.12 for ten degrees of
 freedom. The full $c=0.05$ spectrum without Δr has a $3.33 sigma$ bin
-($chi^2=20.71$ for 11 bins). A new shower-seed test is in progress.]
+($chi^2=20.71$ for 11 bins). The #link(<freshrecoil>)[repeat] separates
+the part already present before the retry.]
+
+#pagebreak()
+#title[Trace the high-recoil discrepancy] <freshrecoil>
+#sub[Top pairs, $c=0.05$, no Δr transfer. Keep the same hard events and change the showers.]
+
+The comparison inherited a difference *before any shower*. Reconstruct the
+pair recoil by summing the two top transverse momenta in the event file.
+Above 150 GeV, the direct rate is $1.44±0.45$ pb lower than the prediction
+from the positive proposal. Only H events can populate this bin at that stage.
+
+#section[Where did the events above 150 GeV come from?]
+#table(columns:(2.08fr,1.12fr,1.08fr,1.43fr,.68fr),align:(left,right,right,right,right),
+ [*Signed rate in pb*],[*Predicted*],[*Direct*],[*Difference*],[*Pull*],
+ [Hard event file],[36.306],[34.870],[$-1.435±.449$],[$-3.20$],
+ [After ordinary shower],[50.010],[48.412],[$-1.598±.508$],[$-3.14$],
+ [#h(7pt) H already above],[31.033],[29.881],[$-1.152±.411$],[$-2.80$],
+ [#h(7pt) H from below],[5.121],[4.794],[$-.327±.163$],[$-2.01$],
+ [#h(7pt) S into bin],[13.856],[13.737],[$-.119±.257$],[$-.46$],
+ [Change from retry],[$+.005$],[$-.090$],[$-.096±.064$],[$-1.50$],
+ [After retry],[50.015],[48.321],[$-1.694±.508$],[$-3.33$])
+#small[Indented rows partition the ordinary shower result. Differences are direct
+minus predicted. All rows reuse the same events. The retry coefficient
+$r=0.71916$ is fixed for both sides. #link(tables+"/hard_original_tail.csv")[Hard bins].]
+
+#section[Four more shower replicas]
+Use two independent showers for each of the 400,000 weighted proposal events.
+On the 200,000 direct events, pair each retry shower with an ordinary shower
+starting from the same seed. Repeat this with four independent seed sets.
+Average *within each hard event* before computing errors.
+
+#fig("retry_residuals.svg")
+#small[Pulls after averaging the four fresh replicas. The retry increment has
+its own smaller error. Pulls in different series cannot be added.
+#link(tables+"/retry_replica_bins.csv")[Original, individual and paired results].]
+
+Above 150 GeV the difference averaged over the fresh showers is
+$-1.283±0.433$ pb before the retry and $-1.295±0.432$ pb after it. The
+retry accounts for $-0.012±0.031$ pb.
+Across the eleven bins the full result gives $chi^2=21.82\/11$, including
+a $+3.04 sigma$ difference below 5 GeV. The retry increment alone gives
+$21.15\/10$, with the largest pull $-2.78$ in the 40–60 GeV bin.
+
+#note[Comparing the original discrepancy to the one averaged over four new
+shower seeds gives $chi^2=10.98\/10$. The two studies share the same hard events.
+The #link(<hardrepeat>)[next test] uses independent grids and events.]
+
+#pagebreak()
+#title[Repeat with independent hard samples] <hardrepeat>
+#sub[Keep the original settings and change the integration grids, event generation and showers]
+
+#section[Two prespecified tests]
+Use a fresh 400,000-event positive proposal. Compare it with a
+200,000-event direct sample at $c=0.05$ without Δr and a 200,000-event
+direct sample at $c=0.025$ with Δr. Use seeds 6888, 6881 and 6887.
+The #link(files + "/dev/plans/deltar_hard_repeat.md")[test plan] fixes the
+original coefficient and high-recoil threshold before examining these samples.
+The first comparison measures signed recoil above 150 GeV after the retry.
+The second compares pre-shower negative fractions in independent events.
+
+#section[Top-pair recoil above 150 GeV at $c=0.05$ without Δr]
+Each entry is the direct signed rate minus the prediction in pb. We used
+two new shower streams for the proposal and the same new seed for the
+direct events with and without the retry. The uncertainty includes the shared-event
+covariance and the integration error on each normalization.
+
+#table(columns:(2.3fr,1.49fr,1.49fr,.97fr),align:(left,right,right,right),
+ [*Stage*],[*Original, pb*],[*Repeat, pb*],[*New pull*],
+ [Before the shower],[−1.435 ± 0.449],[−0.483 ± 0.451],[−1.07],
+ [After the ordinary shower],[−1.598 ± 0.508],[+0.190 ± 0.512],[+0.37],
+ [Increment from retry alone],[−0.096 ± 0.064],[+0.002 ± 0.063],[+0.03],
+ [*After the retry*],[−1.694 ± 0.508],[+0.192 ± 0.512],[+0.38],)
+#small[The original high-bin discrepancy was already visible in the
+#link(tables+"/hard_original_tail.csv")[hard events]. In the
+#link(tables+"/hard_repeat_tail.csv")[repeat], the signed rate before showering
+is 35.58 pb direct and 36.06 pb projected.]
+
+Across all eleven #link(tables+"/hard_repeat_recoil.csv")[recoil bins], the result after retry
+gives $chi^2=7.29$ for 11 degrees of freedom, compared with
+$20.71$ for 11 originally. The largest absolute pull in the new spectrum
+is 1.61. The #link(tables+"/hard_repeat_counters.csv")[direct stream] retried
+6,311 events once each. No event retried twice.
+
+The ordinary-shower difference of $+0.190$ pb combines three contributions.
+H events already above the cut contribute $-0.486±0.412$ pb, other H
+events $+0.014±0.165$ pb and S events $+0.662±0.261$ pb. The last component
+alone differs by $+2.54 sigma$. These uncertainties are correlated.
+
+#section[Negative fraction before showering]
+#table(columns:(1.01fr,.7fr,.55fr,1.56fr,1.56fr,.62fr),align:(left,right,right,right,right,right),
+ [*Sample*],[*$c$*],[*Δr*],[*Projection*],[*Direct*],[*Pull*],
+ [Original],[$0.05$],[Off],[5.089 ± 0.030%],[5.036 ± 0.049%],[−0.93],
+ [Original],[$0.025$],[On],[3.050 ± 0.020%],[3.134 ± 0.039%],[+1.91],
+ [Repeat],[$0.05$],[Off],[5.094 ± 0.030%],[5.156 ± 0.049%],[+1.07],
+ [Repeat],[$0.025$],[On],[3.047 ± 0.020%],[3.073 ± 0.039%],[+0.61],)
+#small[The #link(tables+"/pilot_closure_rates.csv")[original] and
+#link(tables+"/hard_repeat_rates.csv")[repeat] comparisons use distinct hard files.
+Each pull includes both errors. The $c=0.025$ row with Δr is the primary
+sign test. At $c=0.05$ the direct repeat had 10,312 negatives.]
+
+With Δr and $c=0.025$, the direct count went from 6,268 to 6,146.
+The independent comparison uses a separate positive proposal.
+The #link(<rowdraws>)[conditional test] instead uses the probabilities on
+the accepted points of the direct run itself.
+
+#section[Check the other bins]
+Among #link(tables+"/hard_repeat_bins.csv")[80 correlated bins] with the ordinary
+shower, the largest difference is $-3.00 sigma$ at 20–25 GeV in top-pair
+recoil for $c=0.025$ with Δr. The direct rate is $45.36±0.42$ pb against
+$46.91±0.30$ pb projected. The same bin gave $-0.10 sigma$ originally.
+The full #link(tables+"/hard_repeat_checks.csv")[eleven-bin comparison]
+gives $chi^2=13.23$ for 11 degrees of freedom.
+
+#note[Neither primary difference recurs at two standard errors in the
+original direction. With the coefficient fixed, inverse-variance averaging
+both high-recoil results gives $-0.76±0.36$ pb. The original bin was
+selected after inspection. The independent repeat is the cleaner test,
+and a smaller residual remains possible.]
+
+#pagebreak()
+#title[Does the sign draw favour negative rows?] <rowdraws>
+#sub[Top pairs with the loop in S, the angular change at $c=0.025$ and symmetric Δr]
+
+#section[What can fluctuate after a MINT hit?]
+A point can contain many rows. Once it passes unweighting, MG7 picks one
+row in proportion to its absolute weight. If a hit has row weights $u_j$,
+the chance of writing a negative event is $p=sum_(u_j<0) abs(u_j)\/sum_j abs(u_j)$.
+This probability already includes the transfer. The expected number of
+negative events is $sum_i p_i$, with conditional variance $sum_i p_i (1-p_i)$.
+The difference divided by the square root of that variance tests the
+row draw separately from grid training and acceptance.
+
+#table(columns:(1.4fr,1fr,1.1fr,1.32fr,.77fr),align:(left,right,right,right,right),
+[*Sample*],[*Events*],[*Observed*],[*Expected*],[*Pull*],
+[Original],[200,000],[6,268],[6,066.1 ± 75.3],[+2.68],
+[Independent repeat],[200,000],[6,146],[6,048.4 ± 75.2],[+1.30])
+#small[The #link(tables+"/pilot_proposals.csv")[original] and
+#link(tables+"/hard_repeat_proposals.csv")[repeat] replays reproduced all
+400,000 events and their audit records. All 84 jobs used distinct initial
+random states.]
+
+For the second run, including rejected trials gives $3.0162±0.0041$%.
+Restoring the excess above the MINT bound on 236 of 589,395 trials
+gives 3.0160%. Restricting to accepted points gives 3.0242% before the
+row draw and 3.073% afterwards. The 3.047% on the
+#link(<hardrepeat>)[previous page] comes from a separate 400,000-event run.
+
+Both differences are positive. Pooling them gives an excess of
+$299.5 ± 106.4$ events. The original discrepancy prompted the extra tests,
+so this $+2.81 sigma$ result includes a sample chosen after seeing its excess.
+
+#section[Fresh sign choices with a fixed grid]
+The #link(files + "/dev/plans/deltar_fixed_row_check.md")[follow-up plan]
+uses five fresh seeds with the repeat’s grids and the same split counts
+in all 42 jobs. The new events resample the phase space and the row draw.
+We recalculate $p_i$ on every new hit. The test combines all five seeds
+and excludes both samples above. There is no output shower.
+
+#table(columns:(.95fr,1.1fr,1fr,1.58fr,.8fr),align:(left,right,right,right,right),
+ [*Seed*],[*Events*],[*Observed*],[*Expected*],[*Pull*],
+ [7887],[200,000],[5,907],[6,038.1 ± 75.1],[−1.74],
+ [8887],[200,000],[5,959],[6,043.8 ± 75.2],[−1.13],
+ [9887],[200,000],[5,927],[6,022.1 ± 75.0],[−1.27],
+ [10887],[200,000],[6,061],[6,029.8 ± 75.1],[+0.42],
+ [11887],[200,000],[5,975],[6,026.1 ± 75.1],[−0.68],
+ [*Combined*],[1,000,000],[29,829],[30,159.8 ± 167.9],[−1.97],)
+#small[The #link(tables+"/fixed_row_channels.csv")[210 jobs] used distinct initial states and
+2,941,233 MINT trials. All accepted weights agreed with the audits in order.
+The two-sided normal approximation gives $p=0.0489$. Summing the
+#link(tables+"/fixed_row_seeds.csv")[count probabilities] at least as far from the mean
+on either side gives $p=0.0491$ for independent row draws.]
+
+#note[The negative fraction was $0.0331±0.0168$ percentage points *lower*
+than expected. This reverses the earlier excess. At $-1.97 sigma$ it
+falls just short of the planned two-standard-error threshold, although
+the two-sided probability is just below 5%. This is a borderline result.
+It gives no evidence for a consistent upward bias. It cannot certify
+the sampler or the radiation spectra.]
+
+#section[What survives in the second direct sample?]
+Of the 6,045 negative H events, 5,769 contain an extra gluon.
+On 5,406 rows $R+M$ is already negative before adding the replacement
+terms $G$. Counting $M+G$ by history, 4,474 are incoming only, 29 outgoing
+only, 97 either and 1,445 need both. The 101 negative S events all
+contain folds of opposite signs. The
+#link(tables+"/hard_repeat_composition.csv")[sign partition] and
+#link(tables+"/hard_repeat_origins.csv")[term tests] point to the same
+dominant H mechanism as the #link(<topresidual>)[original sample].
+
+#pagebreak()
+#title[A local retry without a fitted rate] <localretry>
+#sub[Use the Born contribution of the selected S row as a bounded multiplier]
+
+The angular change acts on the part of S that approximates radiation off the
+Born. The shower sees the entire S weight. Can a local fraction account for
+that difference without fitting the H gain? Use $B$ for the type-2 term summed
+over the selected flavour row, with the same PDFs and weights as the row.
+Use $s$ for the signed row after the angular change and any Δr transfer.
+For $B>0$ and $s>0$, retry with probability
+$ p_"local" = p' min(B,s)/s . $
+Use zero for every other row, including H. This retains the suppression of
+$p'$ at small resolution and changes no hard sign. It cannot enforce a
+particular H integral. The original LHE event weight alone does not supply
+$B/s$. A passive #link(validation+"/soft_response/veto/observe_born.f")[observer]
+recorded it during replay of all 82 channels of the positive proposal.
+
+#table(columns:(1.34fr,1.1fr,1.19fr,1.4fr,1fr,1.21fr), align:(left,right,right,right,right,right),
+ [*Setting*],[*H gain*],[*Retry rate*],[*Difference*],[*Capped S*],[*Retries*],
+ [.05],[23.95],[22.36],[$-1.59±.16$],[8.40%],[5,848],
+ [.05 + Δr],[18.39],[22.32],[$+3.94±.13$],[8.88%],[6,139],
+ [.025],[34.09],[31.47],[$-2.62±.22$],[8.83%],[8,689],
+ [.025 + Δr],[26.01],[31.42],[$+5.41±.18$],[9.22%],[8,691])
+#small[First three numerical columns are in pb. The H gain holds the Δr setting
+fixed. Capped S is the share of the model’s absolute S weight where $B>s>0$.
+The last column counts actual choices in each independent 200,000-event test.]
+
+#fig("local_retry.svg")
+#small[Recoil in top events at $c=0.025$ with Δr. Compare to ordinary Δ at
+left and to Δr alone at right. Error bars use the same 400,000 hard events
+across the three estimates. The fitted rate in this comparison calibrates
+only the angular change. #link(tables+"/local_bins.csv")[All local shifts].]
+
+In the lowest bin, the local rule reduces the total shift from $-3.54$%
+to $-0.74±0.08$%. Relative to Δr alone it overshoots by $0.41±0.06$%.
+Δr reduces the incremental H gain while the local retry rate hardly moves.
+The apparently smaller total shift includes partial cancellation of Δr’s
+own change. There is no general identity that restores the original spectrum.
+
+#note[The #link(tables+"/local_direct.csv")[independent check] chose one of
+two stored showers for each hard event. It kept all 800,000 weights and signs.
+For $c=0.05$ with Δr, the recoil increment gives $chi^2=16.32\/10$ for actual
+retries and $20.46\/10$ after averaging the retry decision. This test uses
+stored showers. The local rule has no production switch.]
 
 #pagebreak()
 #title[Does the angular change help DY + jet?] <angjet>
@@ -1931,7 +2269,9 @@ the virtual stream. Each $f_-$ uses its own absolute rate. The last column
 uses common proposals. All estimates use the observed mixture of channel
 and stream counts and correct for the MINT bounds. Weighting by the
 step-1 integrals instead gives 13.60% before the change and almost
-the same drops. #link(tables+"/angular_jet_rates.csv")[Both estimates].]
+the same drops. In the #link(tables+"/angular_jet_rates.csv")[table],
+`gate_c*` denotes the two gated rows, `powergate_c0.05` the row without
+a radiator and `veto` the clipped angular ratio.]
 
 The gain comes mainly from H events with a surviving real term.
 The correction does little for H events where the real jet fails
@@ -1947,58 +2287,75 @@ $m_(e e)$ and $sqrt(hat(s)_B)$. See the
 
 #pagebreak()
 #title[Current assessment] <outlook>
-#sub[16 December 2026   /   16:39 UTC   /   Results available at this snapshot]
+#sub[#asof   /   #checked.display("[hour]:[minute]") UTC   /   Scope and recommended checks]
 
 #section[Which changes are worth using?]
-*For Higgs production the remaining cost is already tiny.* The earlier
-29 negative events in 50,000 cost about 0.23% in extra events at equal
-inclusive statistical power. A more elaborate matching scheme needs a
-different justification here. In Drell–Yan the flavour-changing collinear
-remnant is a clear target. The #link(<copies>)[conditional fold test] shows
-how to reduce it while keeping the event and shower labels together.
+*Higgs production.* The 37 negatives in 50,000 with guarded symmetric Δr
+cost about 0.30% in extra events at equal inclusive precision. The earlier
+undamped Δr sample gave 29, a difference of roughly one standard error.
+The practical gain from a more elaborate matching scheme is limited here.
 
-*For top pairs the largest opportunity is in H.* The soft calculation
-points to the way recoil partners distribute radiation at wide angles.
-The leading-colour angular modification has the largest demonstrated
-gain in this study. With the same hard settings the positive proposal
-predicts $7.54$% negatives for Δ, $5.92$% for Δr and $3.05$% for the
-stronger angular choice with Δr. The last figure would save *18.2%*
-of downstream events relative to Δ. Independent generation gave
-$3.134$%, with 6,171 H and 97 S negatives. The angular code is confined
-to validation exports.
+*Drell–Yan.* A flavour-changing remnant drives the ordinary S negatives.
+With the loop in S, #link(<combos>)[Born spreading] reduces them from 271 to nine
+per 50,000. The other 344 negatives are H events with excess incoming
+subtraction. #link(<copies>)[Conditional folding] is an alternative when
+preserving the joint distribution of shower labels is important.
 
-*For DY + jet the generation threshold matters.* A real event can
-fail the jet cut while its projected Born passes. The positive real
-contribution is then absent. Neither a better soft current nor more
-S averaging addresses the entire problem. Compare samples at common
-showered cuts and vary the generation cut. The new
-#link(<jetconfirm>)[50,000-event repeat] supports the Δr reduction.
+*Top pairs.* Including the finite loop in S removes the separate virtual
+stream. With spreading and Δr, only one of 2,914 negatives is S. The
+larger remaining opportunity is the wide-angle soft excess in H.
+With the loop in S and no spreading, the #link(<bounded>)[common proposal]
+gives 7.54% negatives with Δ, 5.92% with Δr and 3.05% with the angular
+change at $c=0.025$ plus Δr. Direct generation of the latter gave 3.134%
+and #link(<hardrepeat>)[3.073% on repetition]. In the repeat, 6,045 of 6,146 negatives
+were #link(<rowdraws>)[H events].
+
+*DY + jet.* The cut can remove the real contribution while the projected
+Born passes. This affects S as well as H. The #link(<jetconfirm>)[50,000-event
+repeat] supports the additional Δr reduction at fixed settings. Before
+using it for a given analysis, compare at common output cuts and lower
+the generation threshold to test stability.
+
+#section[How many top events could we save?]
+#table(columns:(.8fr,2.16fr,1.39fr,1.4fr),align:(left,left,right,right),
+ [*From*],[*To*],[*Original*],[*Repeat*],
+ [Δ],[Δr],[7.22 ± 0.06%],[7.23 ± 0.06%],
+ [Δ],[Angular $c=0.05$],[10.61 ± 0.07%],[10.67 ± 0.07%],
+ [Δ],[Angular $c=0.025$ + Δr],[18.21 ± 0.10%],[18.29 ± 0.10%],
+ [Δr],[Angular $c=0.025$ + Δr],[11.85 ± 0.08%],[11.92 ± 0.08%],)
+#small[Projected savings for separate unweighted runs at equal inclusive
+precision. The #link(tables+"/hard_original_efficiency.csv")[original] and
+#link(tables+"/hard_repeat_efficiency.csv")[repeat] each use 400,000 common
+draws. Errors include correlations within each comparison. Generation time
+and efficiency in individual analysis bins can differ.]
+
+The primary top recoil discrepancy fell from $-3.33 sigma$ to $+0.38 sigma$
+when we regenerated the hard events. The independent prediction of the
+negative fraction with $c=0.025$ and Δr differed from the count by
+$0.61 sigma$. A #link(<hardrepeat>)[separate 20–25 GeV bin] differed by
+three standard errors in the new sample. On a further million events,
+#link(<rowdraws>)[sign selection] shifted by $-1.97 sigma$ relative to its
+conditional mean, opposite to the earlier positive shifts.
 
 #section[Which shifts are acceptable?]
-A change in a radiation spectrum can be consistent with the intended
-NLO + LL accuracy. A useful test is whether its perturbative order,
-limiting behaviour and size in relevant bins all have a physical
-explanation. For the guarded transfer this includes the FKS partition
-and suppression at low resolution. For the angular change it includes
-an explicit extra coupling power at fixed positive $c$. The
-#link(<angweak>)[control without that power] fails the weak-coupling test.
-At physical coupling the coefficients can be large. A starting-scale
-variation does not bound all these differences.
+A change in a spectrum can be consistent with NLO + LL. Check the
+perturbative order, limiting behaviour and size in relevant bins. For
+the guarded transfer the argument uses the FKS partition and suppression
+at low resolution. For the angular change it uses an extra power of the
+coupling at fixed positive $c$. The #link(<angweak>)[control without that power]
+fails the weak-coupling test. At physical coupling, coefficients can be large.
+Starting-scale variations do not bound every difference.
 
-#section[Checks under way]
-The new #link(<retryshape>)[shower comparison] separates the angular
-change from Δr. The single retry keeps every event and reduces the
-low-recoil distortion. It cannot restore every bin. We are repeating
-the largest remaining discrepancy with independent shower seeds,
-testing a bounded local Born fraction in place of the fitted coefficient,
-and replaying all proposals of the larger jet samples. No projected
-gain from those checks is included here.
+A #link(<retryshape>)[single calibrated retry] reduces the additional low-recoil
+shift at $c=0.025$ with Δr to $-0.21$% relative to Δr alone.
+The total shift relative to Δ remains $-1.35$%, mostly from Δr itself.
+The #link(<localretry>)[local Born rule] gives $+0.41$% and $-0.74$% respectively.
+Neither retry changes how many negative events reach the shower.
 
-#note[Keep the guarded transfer optional. Use the separate controls to
-identify the origin of the remaining signs before changing the physics.
-The top study tests a possible higher-order matching variation. It
-does not establish a universal improvement for multiscale observables,
-resonance decays, merging or other showers.]
+#note[The guarded transfer is optional. The angular and retry tests are
+confined to validation exports. They test a possible higher-order matching
+variation for stable tops. They do not establish improved accuracy for
+multiscale observables, resonance decays, merging or other showers.]
 
 #pagebreak()
 #title[Reproduce and isolate the changes] <setup>
@@ -2063,3 +2420,13 @@ and independent auxiliary S integration. The self-contained
 and a fraction $3.8 times 10^(-11)$ at $r=0,1/2,1$. Its empty plus first-emission
 decomposition closes to $2 times 10^(-14)$. This near-zero result uses an
 explicit density and correlated continuation unavailable from a forward mark.
+
+#section[Find the measurements behind the tables]
+Start with the #link(tables+"/README.md")[index of numerical evidence].
+The #link(validation+"/README.md")[validation guide] gives the exports,
+control settings and replay checks. The
+#link(validation+"/soft_response/README.md")[angular study] and
+#link(validation+"/soft_response/veto/README.md")[single-retry tests] use
+private validation builds. Neither is enabled by the card above.
+Use #link(files+"/dev/notes/amcatnlo_deltar/plot.py")[plot.py] in the note
+directory to reproduce its figures and compile `amcatnlo_deltar.typ` with Typst.

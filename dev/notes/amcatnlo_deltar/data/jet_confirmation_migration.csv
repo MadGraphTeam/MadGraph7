@@ -1,0 +1,5 @@
+process,run,group,n,neg,any_failed_jet,neg_failed_jet,neg_mixed,neg_pivotal,neg_no_real,mean_no_opposite,mean_moved
+jet,repinspect,H,21890,4097,2105,2105,0,,2105,0.19477434679334918,0.12164349350886948
+jet,repinspect,S,28110,1600,10570,1455,1455,1026,,0.0,0.027194860139279717
+jet,repdirect,H,21669,3553,1981,1981,0,,1981,,
+jet,repdirect,S,28331,1589,10743,1454,1454,1036,,,

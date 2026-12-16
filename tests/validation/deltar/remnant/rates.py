@@ -272,7 +272,7 @@ def main():
         sigma_signed_step1_pb=step1_signed)
     path = args.csv or run / 'results.csv'
     with open(path, 'w', newline='') as f:
-        w = csv.DictWriter(f, fieldnames=rows[0])
+        w = csv.DictWriter(f, fieldnames=rows[0], lineterminator='\n')
         w.writeheader()
         w.writerows(rows)
     (run / 'checks.json').write_text(json.dumps(ev, indent=1) + '\n')

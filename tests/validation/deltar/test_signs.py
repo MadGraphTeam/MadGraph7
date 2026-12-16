@@ -181,3 +181,42 @@ def test_cards():
         expected = configs[base]
         assert case.seed != expected.seed and case.n == 200000
         assert sources.replace(case, seed=expected.seed, n=expected.n, name=base) == expected
+
+
+def test_jet_only_trace_has_no_single_parton_spectrum(tmp_path, monkeypatch):
+    def fake(trace_path, folder, proc, tag, regional, audits):
+        assert proc == 'jet'
+        r = dict(negH=3, negOrdinaryS=2, negV=0, V=0, run=tag)
+        return r, [], [], [r], r, [r]
+
+    monkeypatch.setattr(signs, 'study', fake)
+    monkeypatch.setattr(sys, 'argv', ['analyse_signs.py', 'traces', 'files', 'controls',
+                                      str(tmp_path), '--jet-confirm'])
+    signs.main()
+    assert not (tmp_path/'sign_kinematics.csv').exists()
+    for name in ('composition', 'origins', 'hard_shares', 'migration'):
+        lines = (tmp_path/(name+'.csv')).read_text().splitlines()
+        assert len(lines) == 3
+        assert 'repinspect' in lines[1] and 'repdirect' in lines[2]
+
+
+@pytest.mark.parametrize('flag,tags', [
+    ('--angular', ('angle05', 'angle025', 'joint05', 'joint025')),
+    ('--angular-repeat', ('angle05', 'joint025')),
+])
+def test_angular_trace_sources(flag, tags, tmp_path, monkeypatch):
+    visits = []
+
+    def fake(trace_path, folder, proc, tag, regional, audits):
+        assert proc == 'top' and regional is not None
+        assert trace_path == Path('traces')/('top_'+tag)/'trace.npz'
+        assert folder == Path('controls' if tag.startswith('angle') else 'files')
+        visits.append(tag)
+        r = dict(negH=3, negOrdinaryS=2, negV=0, V=0, run=tag)
+        return r, [r], [], [r], r, []
+
+    monkeypatch.setattr(signs, 'study', fake)
+    monkeypatch.setattr(sys, 'argv', ['analyse_signs.py', 'traces', 'files', 'controls',
+                                     str(tmp_path), flag])
+    signs.main()
+    assert tuple(visits) == tags

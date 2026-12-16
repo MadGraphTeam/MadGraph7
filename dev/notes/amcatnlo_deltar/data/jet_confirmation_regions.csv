@@ -1,0 +1,13 @@
+process,run,n,neg,negV,h_jet_cut,h_other_nonpositive_real,h_initial_only,h_final_only,h_either,h_needs_both,s_nonpositive_nbody,s_changed_only,s_diagonal_only,s_either,s_needs_both,region,negH,negOrdinaryS,pivotalS
+jet,repinspect,50000,5697,0,2105,0,1236,327,85,344,8,32,1077,399,84,all,4097,1600,1026
+jet,repinspect,40,24,0,21,0,0,0,0,0,0,0,2,0,1,no_jet,21,3,1
+jet,repinspect,11503,3096,0,1937,0,130,46,16,51,2,15,603,268,28,10_30,2180,916,695
+jet,repinspect,20782,1663,0,147,0,528,158,44,155,4,17,435,131,44,30_50,1032,631,328
+jet,repinspect,17675,914,0,0,0,578,123,25,138,2,0,37,0,11,50_inf,864,50,2
+jet,repinspect,38457,2577,0,147,0,1106,281,69,293,6,17,472,131,55,30_inf,1896,681,330
+jet,repdirect,50000,5142,0,1981,0,990,247,57,278,10,26,1103,375,75,all,3553,1589,1036
+jet,repdirect,44,22,0,18,0,0,0,0,0,0,0,1,3,0,no_jet,18,4,3
+jet,repdirect,11372,2918,0,1827,0,98,32,7,35,5,12,618,261,23,10_30,1999,919,732
+jet,repdirect,20961,1469,0,135,0,438,118,25,142,4,11,441,111,44,30_50,858,611,300
+jet,repdirect,17623,733,0,1,0,454,97,25,101,1,3,43,0,8,50_inf,678,55,1
+jet,repdirect,38584,2202,0,136,0,892,215,50,243,5,14,484,111,52,30_inf,1536,666,301

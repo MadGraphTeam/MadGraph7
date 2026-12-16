@@ -170,3 +170,126 @@ def test_replay_recipe_inputs(tmp_path):
     (tmp_path/'null.csv').write_text('id\n0\n2\n')
     with pytest.raises(ValueError):
         check_null(tmp_path, 2)
+
+
+def test_born_share_is_a_local_probability():
+    from local_retry import born_share, realised
+    from numpy import array
+
+    born = array([2., 1., 1., 0., -1., 1.e200, 0.])
+    signed = array([1., 2., -1., 0., 3., 1.e-200, 4.])
+    is_s = array([True]*6 + [False])
+    with np.errstate(all='raise'):
+        r = born_share(born, signed, is_s)
+    np.testing.assert_array_equal(r, [1., .5, 0., 0., 0., 1., 0.])
+    # Including the points where no candidate was available.
+    np.testing.assert_array_equal(realised(r, array([.1, .5, -1., -1., .8, .99, -1.])),
+                                  [True, False, False, False, False, True, False])
+    with pytest.raises(ValueError, match='hard row'):
+        born_share(born+1., signed, is_s)
+    with pytest.raises(ValueError, match='nonfinite'):
+        born_share(born, signed*np.nan, is_s)
+    with pytest.raises(ValueError, match='missing first'):
+        realised(array([.1]), array([np.nan]))
+    with pytest.raises(ValueError, match='probability'):
+        realised(array([np.nan]), array([.1]))
+
+
+def test_recoil_streams_and_prespecified_seed_split():
+    from hard_repeat import CASES, INDEX
+    from pilot import pilot
+    from recoil_replicas import FRESH, recipe
+
+    seeds = set()
+    for i in (-1, *FRESH, INDEX):
+        a, b, r, d = recipe(i, Path('more'), Path('original'), .7)
+        assert r[-1] == d[-1] and r[2] == 0 and d[2] == .05
+        assert a[1] == b[1] == 'anglepaired'
+        assert r[1] == d[1] == 'angle05'
+        for x in [a, b, r]:
+            assert x[-1] not in seeds
+            seeds.add(x[-1])
+    assert INDEX not in FRESH and d[-1] == 390015
+    for name in CASES:
+        case = pilot(name, repeat=True)
+        assert case.seed == pilot(name).seed+1000 and case.n == pilot(name).n
+
+
+def test_hard_recoil_and_tags(tmp_path):
+    from hard_repeat import born_recoil
+    path = tmp_path/'events.lhe'
+    path.write_text('''<event>
+4 1 200 0 0 0
+21 -1 0 0 0 0 0 0
+21 -1 0 0 0 0 0 0
+6 1 0 0 0 0 50 0
+-6 1 0 0 0 0 -50 0
+</event>
+<event>
+5 1 -200 0 0 0
+21 -1 0 0 0 0 0 0
+21 -1 0 0 0 0 0 0
+-6 1 0 0 0 0 90 0
+21 1 0 0 0 0 -90 -120
+6 1 0 0 0 0 0 120
+</event>
+''')
+    events = dict(w=np.array([200., -200.]), w_lhe=[200., -200.], isorh=np.array([1, 2]))
+    np.testing.assert_array_equal(born_recoil(path, events), [0., 150.])
+    with pytest.raises(ValueError):
+        born_recoil(path, dict(events, isorh=np.array([1, 1])))
+
+
+def test_paired_saving_influence():
+    from hard_repeat import savings
+    a = np.array([1., -.25, .5, 1., -.8, .95])
+    b = np.array([.8, -.1, .6, .95, -.3, .85])
+    same = savings(a, a)
+    assert same['saving'] == same['saving_error'] == 0.
+    row = savings(a, b)
+
+    # Reweight one shared event at a time to check the entire influence.
+    def saving(w):
+        x, y = a*w, b*w
+        return 1.-(x.sum()/abs(x).sum()*abs(y).sum()/y.sum())**2
+
+    delta = np.eye(len(a))*1.e-5
+    influence = [(saving(1.+d)-saving(1.-d))*len(a)/2.e-5 for d in delta]
+    np.testing.assert_allclose(row['saving'], saving(np.ones_like(a)))
+    np.testing.assert_allclose(row['saving_error'], np.std(influence, ddof=1)/np.sqrt(len(a)))
+
+
+def test_conditional_sign_variance():
+    from fixed_rows import probability_check, summarize
+    first = probability_check(np.array([.1, 1., 0.]), np.array([False, True, False]))
+    second = probability_check(np.array([.3, .5]), np.array([True, False]))
+    row = summarize([first, second])
+    assert first['deterministic'] == 2 and row['n'] == 5 and row['negative'] == 2
+    assert row['expected'] == pytest.approx(1.9)
+    assert row['count_error'] == pytest.approx(np.sqrt(.55))
+    assert row['pull'] == pytest.approx(.1/np.sqrt(.55))
+    assert row['error'] == pytest.approx(np.sqrt(.55)/5.)
+    with pytest.raises(ValueError, match='deterministic'):
+        probability_check(np.array([0., 1.]), np.array([True, False]))
+    for p in ([-.01], [1.1], [np.nan], [.2, .3]):
+        with pytest.raises(ValueError, match='invalid conditional'):
+            probability_check(np.array(p), np.array([True]))
+
+
+def test_sign_count_tail_against_direct_convolution():
+    from fixed_rows import count_tail
+    rng = np.random.default_rng(17)
+    for n in (1, 29, 32, 33, 60, 64, 137, 1111):
+        p = rng.random(n)**3
+        if n >= 32:
+            p[:2] = [0., 1.]
+        coeff = np.ones(1)
+        for x in p:
+            coeff = np.convolve(coeff, [1.-x, x])
+        for k in (0, n//3, round(p.sum()), max(0, round(p.sum()-np.sqrt(p.sum())))):
+            tail = np.abs(np.arange(n+1)-p.sum()) >= abs(k-p.sum())
+            assert count_tail(p, k) == pytest.approx(coeff[tail].sum(), abs=2.e-12)
+    assert count_tail([.5, .5, .5], 3) == pytest.approx(.25)
+    assert count_tail([0., 1.], 1) == pytest.approx(1.)
+    with pytest.raises(ValueError):
+        count_tail([-.01, .1], 0)

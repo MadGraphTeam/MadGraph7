@@ -156,6 +156,7 @@ def origins(proc, tag, d, obs):
                 h_flat_negative=count(reliable & (d['flat'] < 0)),
                 h_flat_positive=count(reliable & (d['flat'] > 0)),
                 h_gluon=count(hn & (gluon == 1)), h_near_beam=count(hn & (angle > .9)),
+                all_h_near_beam=count(h & (angle > .9)),
                 H_low=count(low), negH_low=count(low & neg),
                 H_low_gluon=count(low & (gluon == 1)), negH_low_gluon=count(low & neg & (gluon == 1)),
                 s_born_sum_positive=count(sn & (born > 0)),
@@ -404,7 +405,8 @@ def study(trace, folder, proc, tag, regional=None, audits=None):
     result = origins(proc, tag, d, obs)
     born_jets = proc == 'jet'
     if born_jets:
-        for key in ('h_gluon', 'h_near_beam', 'H_low', 'negH_low', 'H_low_gluon', 'negH_low_gluon'):
+        for key in ('h_gluon', 'h_near_beam', 'all_h_near_beam', 'H_low', 'negH_low',
+                    'H_low_gluon', 'negH_low_gluon'):
             result[key] = ''
     result['lhe_fnv1a64'] = re.search(r'lhe_fnv1a64 = (\w+)', summary)[1]
     result['channel_fingerprint'] = fingerprint
@@ -429,8 +431,10 @@ def main():
                        help='trace the distributedrun samples with the loop in S and Born spreading')
     group.add_argument('--start', action='store_true',
                        help='trace top-pair confirmation and matching-scale samples')
-    group.add_argument('--angular', action='store_true',
+    group.add_argument('--angular', action='store_const', const='pilot',
                        help='private top-pair pilots with fixed scale probabilities')
+    group.add_argument('--angular-repeat', dest='angular', action='store_const', const='repeat',
+                       help='two independent direct samples from the angular repeat')
     group.add_argument('--jet-confirm', action='store_true',
                        help='new DY+jet confirmation samples, larger ordinary bound')
     parser.add_argument('--include-jet', action='store_true', help='include the guarded DY+jet sample')
@@ -444,7 +448,8 @@ def main():
     if args.include_jet and not args.guarded:
         parser.error('--include-jet requires --guarded')
     if args.angular:
-        cases = [('top', tag) for tag in ANGULAR_RUNS]
+        tags = ANGULAR_RUNS if args.angular == 'pilot' else ('angle05', 'joint025')
+        cases = [('top', tag) for tag in tags]
     elif args.jet_confirm:
         cases = [('jet', tag) for tag in ('repinspect', 'repdirect')]
     elif args.start:
@@ -482,7 +487,10 @@ def main():
         cut_rows.extend(cuts)
         print(proc, tag, row['negH'], row['negOrdinaryS'], row['negV'])
     write(args.out/'origins.csv', rows)
-    write(args.out/'sign_kinematics.csv', spectra)
+    # A jet-only study has two final partons in H. The single-emission
+    # kinematic histograms are undefined for that sample.
+    if spectra:
+        write(args.out/'sign_kinematics.csv', spectra)
     if budgets:
         write(args.out/'sign_budget.csv', budgets)
     write(args.out/'hard_shares.csv', partners)

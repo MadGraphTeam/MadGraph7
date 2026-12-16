@@ -24,12 +24,12 @@ PROFILES = {
 }
 
 
-def pilot(name, n=None):
+def pilot(name, n=None, *, repeat=False):
     if n is None:
         n = 400000 if name == 'anglepaired' else 200000
     # Direct mode 2 applies exactly the same map factor before the Δr transfer.
     control = confirmation_cases()[1 if name.startswith('joint') else 0]
-    return replace(control, name=name, n=n, seed=PROFILES[name][2],
+    return replace(control, name=name, n=n, seed=PROFILES[name][2] + (1000 if repeat else 0),
                    ordinary_factor=2 if name == 'anglepaired' else control.ordinary_factor)
 
 
@@ -51,6 +51,8 @@ def main():
     p.add_argument('--jobs', type=int, default=3)
     p.add_argument('--events', type=int, help='default 400k for anglepaired, 200k otherwise')
     p.add_argument('--driver', type=Path)
+    p.add_argument('--repeat', action='store_true',
+                   help='independent grids, hard events and showers with seed offset 1000')
     p.add_argument('--level', type=int, choices=WEAK_LEVELS,
                    help='fixed-coupling paired test with a first-order control, default 100k')
     a = p.parse_args()
@@ -62,7 +64,9 @@ def main():
     if a.level is not None and a.name != 'anglepaired':
         p.error('--level is only valid with anglepaired')
     weak = a.level is not None
-    case = weak_case(a.level, a.events) if weak else pilot(a.name, a.events)
+    if weak and a.repeat:
+        p.error('--repeat is for the physical-coupling pilot')
+    case = weak_case(a.level, a.events) if weak else pilot(a.name, a.events, repeat=a.repeat)
     root = work / ('top_'+case.name)
     output = root/'Events'/case.name/'events.lhe.gz'
     if a.action == 'prepare':

@@ -1,6 +1,8 @@
 # MC@NLO-Δr validation
 
 See the [implementation note and plots](../../../dev/notes/amcatnlo_deltar/amcatnlo_deltar.pdf).
+The [table index](../../../dev/notes/amcatnlo_deltar/data/README.md) lists
+the denominators, sign diagnostics and run families.
 The generator implements the **forward-trial variant**. The common-real
 prescription from the two-leg model is a separate quadrature test.
 
@@ -493,14 +495,16 @@ for proc in dy higgs top jet; do
     done
 done
 for tag in repinspect repdirect; do
-    python3 "$T/sources.py" top "$F" --confirm "$tag"
+    for proc in top jet; do
+        python3 "$T/sources.py" "$proc" "$F" --confirm "$tag"
+    done
 done
 for tag in startdown startup; do
     python3 "$T/sources.py" top "$F" --start "$tag"
 done
 python3 "$T/analyse_guarded.py" "$P" "$P/results"
 python3 "$T/analyse_combined.py" "$C" "$P" "$C/results" \
-    --process dy higgs top jet --confirm "$F"
+    --process dy higgs top jet --confirm "$F" --confirm-jet "$F"
 python3 "$T/analyse_start.py" "$F" "$F/results"
 ```
 
@@ -539,7 +543,23 @@ python3 "$T/analyse_signs.py" "$C/traces" "$C/observables" "$C/observables" \
     "$C/signs" --combined --audit
 python3 "$T/analyse_signs.py" "$F/traces" "$F/observables" "$F/observables" \
     "$F/signs" --start --audit
+for tag in repinspect repdirect; do
+    python3 "$T/trace_signs.py" "$F/jet_$tag" "$F/traces/jet_$tag" --proposals
+done
+python3 "$T/analyse_signs.py" "$F/traces" "$F/observables" "$F/observables" \
+    "$F/jet-signs" --jet-confirm --audit
+python3 "$T/analyse_proposals.py" "$F" "$F/traces" "$F/jet-signs/proposals.csv" \
+    jet_repinspect jet_repdirect --cuts
 ```
+
+Use a separate destination for each trace study. The 50,000-event jet
+confirmation uses full helicities, grouping, loop in S, Born spreading
+and an ordinary envelope factor of four. In its proposal table,
+`bound=1` uses that actual inflated bound. The `ideal` row restores the
+sampled excesses. The jet-only run does not write the single-parton
+`sign_kinematics.csv`. In samples with a unique extra parton,
+`h_near_beam / all_h_near_beam` is the H negative fraction at
+|cos θ*| > 0.9 in the real partonic centre-of-mass frame.
 
 To audit the earlier undamped sample including the 29 negative Higgs
 events, point `$S` to the original source study containing the three
@@ -767,6 +787,14 @@ The paired errors average repeats within each LHE event first.
   compensation and the H change on all top proposals. It changes no shower
   kernel. The raw counterterm rescaling would leave an unmatched first-order
   contribution to differential distributions.
+* [Angular histories](soft_response/crossing/README.md) compare the
+  multiplier on forward S and inverse H calls at the same point.
+  [DY + jet](soft_response/jet/README.md) covers a massless final-state
+  parton and generation-cut failures.
+* [Shower response](soft_response/veto/README.md) compares ordinary
+  continuation, a single fresh shower and an event-level Born fraction.
+  It also describes the independent hard and shower seeds. These are
+  private validation builds with stable tops.
 
 ## Fast checks and report
 

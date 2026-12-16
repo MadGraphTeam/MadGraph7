@@ -143,8 +143,8 @@ def instrument(private, proposals=False, totals_only=False, *, grouped=False):
 
 def replay(export, out, jobs, proposals=False, totals_only=False, build_only=False):
     proposals = proposals or totals_only
-    if build_only and not totals_only:
-        raise ValueError('only the grouped proposal audit can be built separately')
+    if build_only and not proposals:
+        raise ValueError('a separate build is for proposal audits only')
     export = export.resolve()
     original = export / 'SubProcesses'
     # Keep all relative links between channels, modules and loop resources.

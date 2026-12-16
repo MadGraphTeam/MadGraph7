@@ -832,6 +832,59 @@ def restart_spectra():
     save(fig, 'restart_spectra')
 
 
+def retry_residuals():
+    data = read('retry_replica_bins.csv')
+    fig, ax = plt.subplots(figsize=(7.2, 2.33))
+    fig.subplots_adjust(left=.095, right=.99, bottom=.24, top=.82)
+    for k, (name, color, mark, label) in enumerate([
+            ('hard', BLUE, 's', 'Before retry'),
+            ('retry', RUST, 'D', 'Retry increment'),
+            ('full', GREEN, 'o', 'After retry')]):
+        rows = [r for r in data if r['series'] == 'fresh' and r['component'] == name]
+        x = np.arange(len(rows))
+        ax.scatter(x + .21*(k-1), [float(r['pull']) for r in rows], s=23, color=color,
+                   label=label, marker=mark, linewidths=0, zorder=4)
+    ax.axhspan(-2., 2., fc=LIGHT, alpha=.38, zorder=0)
+    ax.axhline(0., lw=.8, color=MID)
+    ax.set_xticks(x, [r['edge'] for r in rows])
+    ax.set(yticks=[-3, -2, -1, 0, 1, 2, 3], ylim=(-3.5, 3.5), xlim=(-.64, len(x)-.36),
+           ylabel='Direct minus predicted  (σ)',
+           xlabel=r'Pair recoil $p_T$  (GeV)   ·   bin start')
+    ax.grid(axis='y')
+    fig.legend(*ax.get_legend_handles_labels(), ncol=3, loc='upper center',
+               columnspacing=1.65, handlelength=1.2, fontsize=9)
+    save(fig, 'retry_residuals')
+
+
+def local_retry():
+    local = read('local_bins.csv')
+    fitted = [r for r in read('balance_bins.csv') if r['balance'] == 'same']
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.65), sharey=True)
+    fig.subplots_adjust(left=.085, right=.99, bottom=.22, top=.72, wspace=.12)
+    for ax, key, title in zip(axes, ('total', 'versus_same'), ('Relative to Δ', 'Relative to Δr')):
+        for i, (rows, tag, color, marker, label) in enumerate([
+                (local, 'hard_'+key, BLUE, 's', 'Hard change only'),
+                (fitted, key+'_fit', RUST, 'D', 'Fitted retry'),
+                (local, key, GREEN, 'o', 'Local Born fraction')]):
+            series = [r for r in rows if float(r['c']) == .025 and r['transfer'] == '1'
+                      and r['variable'] == 'tt_pt']
+            low = [int(float(r['edge'])) for r in series]
+            x = np.arange(len(low))
+            ys, errors = [[float(r[tag+k]) for r in series] for k in ('_pct', '_err')]
+            ax.errorbar(x+.22*(i-1), ys, yerr=errors, fmt=marker, ms=3.1, color=color,
+                        label=label, lw=.9, capsize=1.2)
+        ax.axhline(0., color=MID, lw=.9)
+        ax.set_xticks(x, low)
+        ax.tick_params(axis='x', labelsize=7.6)
+        ax.set(xlim=(-.56, x[-1]+.56), xlabel=r'Pair recoil $p_T$  (GeV)   ·   bin start')
+        ax.set_title(title, pad=6)
+        ax.grid(axis='y')
+    axes[0].set_ylabel('Signed change  (%)')
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=3,
+               columnspacing=1.45, handlelength=1.4, fontsize=9)
+    save(fig, 'local_retry')
+
+
 if __name__ == '__main__':
     for row in read('bins.csv'):
         key = row['process'], row['observable'], row['run']
@@ -860,3 +913,5 @@ if __name__ == '__main__':
     angular_trade()
     angular_order()
     restart_spectra()
+    retry_residuals()
+    local_retry()
