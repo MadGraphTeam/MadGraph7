@@ -1381,6 +1381,17 @@ class MG7ReweightingTest(unittest.TestCase):
         self.write_card("# launch\n")
         self.assertIsNone(self.prepare({'reweight': 'ON'}))
 
+    def test_density_card_needs_no_launch(self):
+        import madgraph
+        template = os.path.join(madgraph.MG5DIR, 'Template', 'Common', 'Cards',
+                                'density_card_default.dat')
+        with open(template) as f:
+            self.write_card(f.read())
+        for value in ('density', 'ON'):
+            decision = self.prepare({'reweight': value})
+            self.assertEqual((decision.backend, decision.card_kind),
+                             ('classic', 'density'))
+
     def test_auto_prefers_madtrex(self):
         self.write_card(self.CARD)
         decision = self.prepare({'reweight': 'ON'})
