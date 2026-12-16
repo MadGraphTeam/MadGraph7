@@ -35,7 +35,7 @@ def records(path):
 def audit(export, merged, info, virtual, with_rows=False, with_stream=False):
     """Pool job splits of one process/channel and separate the two MINT streams."""
     directory = export / 'SubProcesses'
-    events, grids, groups = {}, {}, {}
+    events, grids, groups, extra = {}, {}, {}, {}
     for line in (directory / 'nevents_unweighted').read_text().splitlines():
         path, n, *_ = line.split()
         if int(n) == 0:
@@ -52,19 +52,35 @@ def audit(export, merged, info, virtual, with_rows=False, with_stream=False):
         rows = (np.loadtxt(channel.parent / 'row_audit.dat', ndmin=2) if with_rows
                 else [()] * len(ratios))
         for key, (vn, ratio), row in zip(records(channel), ratios, rows, strict=True):
+            # Distinct one-particle Born events can have identical LHE text.
+            # A shuffled join is unique for this audit iff all returned
+            # quantities coincide, including the effective clipping correction.
+            record = groups.setdefault((base, vn), len(groups)), vn, max(1., ratio), *row
             if key in events:
-                raise ValueError(f'{channel}: ambiguous duplicate event')
-            events[key] = groups.setdefault((base, vn), len(groups)), vn, ratio, *row
-    if len(events) != info['n']:
+                if events[key] != record:
+                    raise ValueError(f'{channel}: ambiguous duplicate event')
+                extra[key] = extra.get(key, 0) + 1
+            else:
+                events[key] = record
+    if len(events) + sum(extra.values()) != info['n']:
         raise ValueError('missing channel events')
-    group, vn, ratio, *rows = np.array([events.pop(k) for k in records(merged)]).T
+
+    def take(key):
+        if key not in events:
+            raise ValueError('unmatched or excess merged event')
+        if extra.get(key, 0):
+            extra[key] -= 1
+            return events[key]
+        return events.pop(key)
+
+    group, vn, ratio, *rows = np.array([take(k) for k in records(merged)]).T
     if (events or np.count_nonzero(vn == 1) != virtual or
             np.count_nonzero((vn == 1) & (ratio > 1)) != info['over_virt'] or
             np.count_nonzero((vn == 2) & (ratio > 1)) != info['over_novi']):
         raise ValueError('channel audit does not reproduce generation counters')
     if with_stream:
-        return group, np.maximum(1., ratio), vn, *rows
-    return group, np.maximum(1., ratio), *rows
+        return group, ratio, vn, *rows
+    return group, ratio, *rows
 
 
 def conditional_shift(y, group, ratio, relative_norm=0.):

@@ -54,3 +54,50 @@ class Jet(TestCase):
 </event>
 """)
             self.assertEqual(list(analysis.lhe_columns(p, "jet")), [(-2.25, .1, 0., 90., 0., 55.)])
+
+
+class AuditMultiset(TestCase):
+    """The merged LHE need only determine the quantities used by the audit."""
+
+    def check(self, other=.35, second="GF1.0_2", row=1., merged="aba", total=3):
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            sub = work / "SubProcesses"
+
+            def events(order):
+                return "".join(f"<event>\n{key}\n</event>\n" for key in order)
+
+            for split, order, ratios, rows in (
+                    ("GF1.0_1", "ab", "2 0.2\n2 1.3\n", "1 0\n2 0\n"),
+                    (second, "a", f"2 {other}\n", f"{row} 0\n")):
+                job = sub / split
+                job.mkdir(parents=True)
+                (job / "events.lhe").write_text(events(order))
+                (job / "mint_grids").write_text("same")
+                (job / "mint_audit.dat").write_text(ratios)
+                (job / "row_audit.dat").write_text(rows)
+            (sub / "nevents_unweighted").write_text(
+                f"GF1.0_1/events.lhe 2\n{second}/events.lhe 1\n")
+            (work / "all").write_text(events(merged))
+            info = dict(n=total, over_virt=0, over_novi=1)
+            return analysis.audit(work, work / "all", info, virtual=0,
+                                  with_rows=True, with_stream=True)
+
+    def test_identical_correction(self):
+        g, r, v, row, flag = self.check(merged="baa")
+        self.assertEqual(list(g), [0, 0, 0])
+        self.assertEqual(list(r), [1.3, 1., 1.])
+        self.assertEqual(list(v), [2, 2, 2])
+        self.assertEqual(list(row), [2, 1, 1])
+        self.assertFalse(flag.any())
+
+    def test_ambiguous_correction(self):
+        for changed in (dict(other=1.1), dict(row=2), dict(second="GF2.0_1")):
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "ambiguous"):
+                self.check(**changed)
+
+    def test_bad_multiplicity(self):
+        for changed in (dict(merged="aa"), dict(merged="aabx"), dict(merged="abb"),
+                        dict(merged="aaa"), dict(total=2)):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.check(**changed)
