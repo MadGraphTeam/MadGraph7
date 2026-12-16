@@ -47,7 +47,7 @@ from madgraph.mg7.subprocess_amplicol import (
     is_amplicol, lc_flavor_mode, quark_lines,
 )
 from madgraph.mg7.subprocess_madmatrix import (
-    MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
+    LOOP_PROVIDER_NAMES, MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
     check_unique_channel_names, is_loop_induced,
 )
 
@@ -648,7 +648,7 @@ class MadgraphProcess:
         # the helicity choice of each madmatrix library (by path format), see
         # helicity_choice()
         self.helicity_choices = {}
-        # the MadLoop libraries of this run, see compile_madloop()
+        # the libraries of the loop providers in this run, see compile_loop_induced()
         self.loop_libraries = []
         self.device_types = []
         self.devices = []
@@ -1967,7 +1967,7 @@ class MadgraphProcess:
         # FPTYPE is part of the library names ({fptype} in me_path)
         fptype = self.fptype = fptype_of(self.run_card["run"]["precision"])
         self.compile_amplicol()
-        self.compile_madloop()
+        self.compile_loop_induced()
         madmatrix_data = [
             meta for meta in self.subprocess_data
             if not is_amplicol(meta) and not is_loop_induced(meta)
@@ -2067,9 +2067,9 @@ class MadgraphProcess:
             hr_args, hr_flags, nb_core, log_path)
         return resolved
 
-    def compile_madloop(self) -> None:
-        """Build the MadLoop workers and libraries of the loop-induced
-        subprocesses (make skips those that are up to date)."""
+    def compile_loop_induced(self) -> None:
+        """Build the libraries of the loop-induced subprocesses, and the workers
+        of MadLoop (make skips those that are up to date)."""
         metas = [meta for meta in self.subprocess_data if is_loop_induced(meta)]
         self.loop_libraries = []
         if not metas or self.run_card["run"]["dummy_matrix_element"]:
@@ -2082,22 +2082,32 @@ class MadgraphProcess:
                     f"not on the device '{device}'")
         if self.run_card["gridpack"]["save_gridpack"]:
             raise RuntimeError("loop-induced processes cannot be stored in a gridpack yet")
+        # an output has one loop provider
+        (provider,) = {meta["backend"] for meta in metas}
+        self.loop_provider = LOOP_PROVIDER_NAMES[provider]
+        if (provider == "pyamplicol_loop"
+                and self.run_card["phasespace"]["sde_strategy"] != "denominators"):
+            raise RuntimeError(
+                "the loop-induced matrix elements of pyAmpliCol have no diagrams: they "
+                "need sde_strategy = \"denominators\" in [phasespace]")
         nb_core = self.run_card["run"]["cpu_thread_pool_size"]
         if not nb_core or nb_core < 0:
             nb_core = os.cpu_count() or 1
-        log_path = os.path.join(self.run_path, "compile_madloop.log")
-        logger.info("Compiling the MadLoop matrix elements, see %s", log_path)
+        log_path = os.path.join(self.run_path, f"compile_{provider}.log")
+        logger.info("Compiling the %s matrix elements, see %s", self.loop_provider, log_path)
         start_time = time.time()
         self.loop_libraries = sorted({meta["me_path"] for meta in metas})
         self.make_subprocesses(
             os.path.dirname(os.path.dirname(self.loop_libraries[0])),
-            ["-f", "makefile_workers"], nb_core, log_path)
-        logger.info("Compilation of MadLoop done in %.1f s", time.time() - start_time)
+            ["-f", "makefile_pyamplicol" if provider == "pyamplicol_loop"
+             else "makefile_workers"], nb_core, log_path)
+        logger.info("Compilation of %s done in %.1f s", self.loop_provider,
+                    time.time() - start_time)
         # the counts go on from one run of this process to the next
         self.loop_statistics_start = self.loop_statistics()
 
     def loop_statistics(self) -> list[int]:
-        """The number of points MadLoop found stable, rescued at higher
+        """The number of points the loop provider found stable, rescued at higher
         precision, of unknown accuracy and unstable (weight 0), see
         loop_worker.h."""
         total = [0] * 4
@@ -2108,15 +2118,15 @@ class MadgraphProcess:
         return total
 
     def report_loop_statistics(self) -> None:
-        """The stability of the MadLoop evaluations of this run."""
+        """The stability of the loop evaluations of this run."""
         if not self.loop_libraries:
             return
         counts = [now - start for now, start in zip(
             self.loop_statistics(), self.loop_statistics_start)]
         total = sum(counts)
         logger.info(
-            "MadLoop evaluated %d points: %d stable, %d rescued at higher precision, "
-            "%d of unknown accuracy, %d unstable", total, *counts)
+            "%s evaluated %d points: %d stable, %d rescued at higher precision, "
+            "%d of unknown accuracy, %d unstable", self.loop_provider, total, *counts)
         if counts[3]:
             log = logger.warning if counts[3] > 1e-3 * total else logger.info
             log("%d unstable points (%.2g of all) have weight 0",

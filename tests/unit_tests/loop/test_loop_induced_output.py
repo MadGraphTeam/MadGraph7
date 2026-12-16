@@ -71,6 +71,8 @@ import tests.unit_tests as unittest
 import madgraph.core.base_objects as base_objects
 import madgraph.interface.master_interface as MGCmd
 import madgraph.interface.loop_interface as loop_interface
+import madgraph.iolibs.amplicol_generation as amplicol_generation
+import madgraph.iolibs.export_amplicol as export_amplicol
 import madgraph.iolibs.export_mg7_loop as export_mg7_loop
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.loop.loop_diagram_generation as loop_diagram_generation
@@ -499,6 +501,59 @@ class TestLoopInducedOutput(unittest.TestCase):
             self.assertEqual(vertex.max_n_loop_for_multichanneling, 3)
         self.assertEqual(len(subprocess['channels']), 2)
 
+    def test_output_mg7_pyamplicol(self):
+        """What 'output mg7 --loop_provider=pyamplicol' asks of pyamplicol and
+        writes for its library, without running it."""
+
+        artifact = {
+            'process_id': 'p', 'helicities': [[1, 1, 0, 0], [-1, -1, 0, 0]],
+            'squared_orders': [{'QCD': 4, 'QED': 4}], 'alpha_s': 'aS', 'scale': 'MU_R',
+            'parameters': {'aS': 0.118, 'MU_R': 91.188, 'MT': 173., 'MC': 0.}}
+        with mock.patch.object(export_amplicol, 'check_pyamplicol', return_value={}), \
+                mock.patch.object(amplicol_generation, 'generate_loop_induced',
+                                  return_value=artifact) as generate:
+            out_dir, (subprocess,) = self.get_mg7_subprocesses(
+                'g g > h h [noborn=QCD]', options='--loop_provider=pyamplicol')
+        job = generate.call_args_list[0][0][0]
+        self.assertEqual((list(job['incoming']), list(job['outgoing'])),
+                         ([21, 21], [25, 25]))
+        self.assertEqual(job['orders'], {'QCD': 2, 'QED': 2})
+        # the names of the UFO model, not those of MG
+        self.assertEqual((job['names'][13], job['names'][25]), ('m-', 'H'))
+        self.assertEqual(subprocess['backend'], 'pyamplicol_loop')
+        self.assertEqual(subprocess['me_path'],
+                         'SubProcesses/P0_gg_hh/libpyamplicol_umami.so')
+        self.assertFalse(os.path.exists(pjoin(out_dir, 'MadLoop')))
+        proc_dir = pjoin(out_dir, 'SubProcesses')
+        for name in ['loop_umami_pyamplicol.cpp', 'makefile_pyamplicol', 'umami.h',
+                     'check-pyamplicol', 'rusticol-config']:
+            self.assertTrue(os.path.exists(pjoin(proc_dir, name)), name)
+        with open(pjoin(proc_dir, 'P0_gg_hh', 'loop_pyamplicol_process.h')) as header:
+            text = header.read()
+        for line in ['loop_row_helicities[] = { 3, 0 };',
+                     'loop_alpha_s_powers[] = { 2.0 };',
+                     '{\n  { "MT", "mass 6" } };',
+                     'loop_diagrams[] = { 0, 2 };',
+                     # the Higgs of the second configuration, from legs 3 and 4
+                     'loop_propagators[] = {\n  { 1, 12, 25 } };']:
+            self.assertIn(line, text)
+
+        # other orders than those of the diagrams
+        artifact['squared_orders'] = [{'QCD': 4, 'QED': 2}]
+        with mock.patch.object(export_amplicol, 'check_pyamplicol', return_value={}), \
+                mock.patch.object(amplicol_generation, 'generate_loop_induced',
+                                  return_value=artifact), \
+                self.assertRaisesRegex(InvalidCmd, 'squared orders'):
+            self.get_mg7_subprocesses('g g > h h [noborn=QCD]',
+                                      options='--loop_provider=pyamplicol')
+
+    def test_output_mg7_pyamplicol_refuses(self):
+        """Processes with several color flows, for example."""
+
+        for process in ['g g > h g [noborn=QCD]', 'g g > h h QCD^2<=4 [noborn=QCD]']:
+            self.assert_refusal_keeps_directory(
+                'output mg7 %s --loop_provider=pyamplicol -f', process)
+
     def test_output_mg7_unknown_loop_provider(self):
         """--loop_provider names one of the known providers."""
 
@@ -550,7 +605,7 @@ class TestLoopInducedOutput(unittest.TestCase):
         """
 
         out_dir = pjoin(self.tmpdir, 'existing')
-        os.mkdir(out_dir)
+        os.makedirs(out_dir, exist_ok=True)
         sentinel = pjoin(out_dir, 'sentinel.txt')
         open(sentinel, 'w').write('do not delete me\n')
 

@@ -9992,7 +9992,7 @@ class RunCardMG7(RunCard):
 
         # the denominators need up to half the loop matrix elements for the same
         # error (M3 of dev/plans/loop_induced_mg7_umami.md)
-        if proc_characteristic and proc_characteristic['loop_induced']:
+        if proc_characteristic and proc_characteristic.get('loop_induced'):
             self['phasespace']['sde_strategy'] = 'denominators'
 
         # the histograms are a list of observables of *this* final state, so

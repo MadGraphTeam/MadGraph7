@@ -150,7 +150,7 @@ pyAmpliCol gets its own UMAMI library for loop-induced artifacts, separate from 
 - `OUT_MATRIX_ELEMENT` is the finite part of the squared loop amplitude, summed over the selected orders, with the same averaging factors as madmatrix.
 - The provider's own per-event status is mapped to the table in section 7.
 - It is built on the existing `rusticol_virtual_*` interface, which already takes batches in the UMAMI layout.
-- Model parameters come from the run's param card. If an artifact fixes some parameters at generation, changing them must give an error, not a silently wrong result **(check, M4)**.
+- Model parameters come from the run's param card. If an artifact fixes some parameters at generation, changing them must give an error, not a silently wrong result (see M4).
 
 ### 10. Overlap with NLO
 
@@ -192,7 +192,7 @@ Status: done (`madgraph/iolibs/export_mg7_loop.py`), checked for g g > h h, g g 
 - The virtual of p p > t t~ through the same layer agrees with MadLoop standalone, finite part and poles.
 - The private memory per worker is measured.
 
-Status: done (`madgraph/iolibs/template_files/loop_worker/`, `export_mg7_loop.py`, `compile_madloop` in `madgraph_process.py`), measured on an Apple laptop with COLLIER.
+Status: done (`madgraph/iolibs/template_files/loop_worker/`, `export_mg7_loop.py`, `compile_loop_induced` in `madgraph_process.py`), measured on an Apple laptop with COLLIER.
 
 - 40 points each of g g > h h, g g > h g and g g > z z, from near threshold to 6 TeV, agree with MadLoop standalone to 3e-12. g g > t t~ and u u~ > t t~ virtuals agree to 1e-13 for the finite part and both poles.
 - The results of 1 and 4 workers are identical to the last bit, also when workers are killed on the way. 4 workers are 3.3 to 3.7 times faster than 1.
@@ -258,8 +258,54 @@ Points per second against the number of workers, on 4 performance and 4 efficien
 | g g > e+ e- mu+ mu- | 138 | 267 | 481 | 518 |
 
 **M4: pyAmpliCol library.**
+
 - Single points agree with MadLoop, including after a change of the param card.
 - The cross sections of g g > h h and g g > z z agree with M3.
+
+Status: done (`madgraph/iolibs/template_files/loop_pyamplicol/`, `PyAmplicolExporterMG7` in `export_mg7_loop.py`, `generate_loop_induced` in `amplicol_generation.py`), measured on an Apple laptop. The linker options for Linux are untested.
+
+How it works:
+
+- The artifact is evaluated at alpha_s = 0.118, and each squared order is rescaled to the alpha_s of the point. mu_R^2 is set to s: the finite result does not depend on it.
+- The other parameters are read from the param card. At output, an artifact parameter that is missing from the card is an error unless its value is 0 or 1 (MadGraph removes those). A card without a needed entry fails when the library starts. The models tried have no parameter fixed at generation that the card can change, so the error of the runtime for that case has not been triggered.
+- The exporter compares the squared orders of the artifact with those of the MadGraph diagrams.
+- Particles are passed with their names in the UFO model, which MadGraph renames (`mu-` is `m-`).
+- Refused at output: several color flows, squared orders, decay chains, polarisations, required or forbidden s-channels, and several flavors in one matrix element.
+- There are no squared diagrams, so `sde_strategy = diagrams` is refused at launch. The diagram of the event record is drawn from the propagator denominators.
+- Non-finite points get weight 0 without affecting the rest of the batch.
+
+Single points against MadLoop (random points, 270 GeV to 4 TeV, boosted, random alpha_s), largest relative difference of |M|^2:
+
+| Process | Default card | Changed m_t, m_b, m_h, Gamma_Z |
+| --- | --- | --- |
+| g g > h h | 7e-6 | 2e-6 |
+| g g > z z | 1e-8 | 5e-9 |
+| g g > e+ e- mu+ mu- / a h | 6e-8 | 9e-8 |
+| u u~ > h g | 2e-14 | not run |
+
+The differences in g g > h h come from MadLoop: pyAmpliCol agrees with its own double-double evaluation to 1e-12 at such points. The helicity fractions agree within the resolution of the test (2e-4).
+
+Cross sections, same setup as M3:
+
+| Process | pyAmpliCol | MadLoop (M3) | madevent |
+| --- | --- | --- | --- |
+| g g > h h | 18.99(6) fb | 18.99(7) fb | 19.04 fb |
+| g g > z z, pT(Z) > 10 GeV | 1.076(2), 1.082(2) pb | 1.077(2) pb | 1.077(1) pb |
+| g g > e+ e- mu+ mu- / a h | 1.620(5) fb | 1.618(3) fb | 1.606(4) fb |
+
+Distributions and helicities of the events agree with the reference samples.
+
+Accuracy: every point is reported as stable unless the runtime says otherwise, because its stability checks are off (they cost about a factor 2.4). Against double-double on 1500 generated events, the 99% quantile of the error is 2e-9 for g g > z z and 1e-7 for four leptons, the largest error 5e-7 and 3e-5. At p_T down to 10 MeV the largest error is 5e-7. So the checks stay off, and "stable" is an assumption here, not a measurement.
+
+Speed in points per second (MadLoop: one worker, with COLLIER):
+
+| Process | MadLoop, 1 worker | 1 thread | 2 | 4 | 8 |
+| --- | --- | --- | --- | --- | --- |
+| g g > h h | 1366 | 4325 | 8399 | 15325 | 19737 |
+| g g > z z | 181 | 634 | 1201 | 2072 | 2686 |
+| four leptons | 141 | 833 | 1589 | 2824 | 3718 |
+
+Each library is 70 MB, because the runtime is linked into it.
 
 **M5: production features.** Gridpacks, multi-particle processes such as `p p > h j [noborn=QCD]` with quark channels, documentation and CI tests.
 

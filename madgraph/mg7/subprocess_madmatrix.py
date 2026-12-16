@@ -72,9 +72,13 @@ if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
 
+# the "backend" of the loop providers (export_mg7_loop.LOOP_PROVIDERS)
+LOOP_PROVIDER_NAMES = {"madloop": "MadLoop", "pyamplicol_loop": "pyAmpliCol"}
+
+
 def is_loop_induced(meta: dict) -> bool:
     """Whether the matrix element of a subprocess comes from a loop provider."""
-    return meta.get("backend") == "madloop"
+    return meta.get("backend") in LOOP_PROVIDER_NAMES
 
 
 def check_unique_channel_names(names, where: str) -> None:
@@ -1647,6 +1651,14 @@ class MadgraphSubprocess:
         else:
             raise ValueError(f"Invalid activation function '{name}'")
 
+    def matrix_element_outputs(self) -> list:
+        """The outputs of the matrix elements the integrand uses."""
+        outputs = list(ms.Integrand.matrix_element_outputs)
+        if self.meta.get("backend") == "pyamplicol_loop":
+            # pyAmpliCol has no diagrams
+            outputs.remove(ms.MatrixElement.diagram_amp2_out)
+        return outputs
+
     def integrand_matrix_elements(self) -> list:
         """The matrix element of every member subprocess in the integrand. Sets
         the step_matrix_elements of the second pass of a [surrogate]."""
@@ -1690,7 +1702,7 @@ class MadgraphSubprocess:
                     list(ms.Integrand.matrix_element_inputs)
                     + ([ms.MatrixElement.diagram_in]
                        if per_diagram_mlm else []),
-                    ms.Integrand.matrix_element_outputs,
+                    self.matrix_element_outputs(),
                     True,
                     self.process.me_frame,
                     self.process.incoming_count,
