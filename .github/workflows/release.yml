@@ -112,6 +112,14 @@ jobs:
           branch: main
           absent_is_failure: 'true'
           redispatch_ref: ${{ github.ref_name }}
+          # A tag moved past a green commit only to fix CI or the release
+          # script (v0.9.9: COLLIER's download) need not wait ~5 h for main's
+          # full CI again: the code it would test is the green commit's, and
+          # this run itself exercises the release tooling. Anything else --
+          # code, tests, models, VERSION -- still waits for its own CI.
+          ci_only_paths: |
+            ^\.github/
+            ^bin/create_release\.py$
           poll_timeout_minutes: '870'
           poll_interval_seconds: '60'
           required_workflows: |
@@ -175,8 +183,15 @@ jobs:
           pattern: cibw-*
           path: dist
           merge-multiple: true
+      # skip-existing: a release whose later job failed (v0.9.9: the tarball)
+      # has to be re-published, and that new run would otherwise fail here,
+      # since PyPI never takes the same file twice. The files already there
+      # are the ones built from the same madspace sources, so keeping them is
+      # right; a re-release that changes madspace needs a new version anyway.
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   # Builds and tests the pyamplicol sdist and wheels (and the prepared-model
   # archive they contain), validated by pyamplicol's own release tooling.
