@@ -5,7 +5,7 @@
       module deltar_local
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use mint_module, only: max_fold,ndim,ifold,imode,first_norms
-      use deltar_first, only: proposal,split_real,combine_first,resolution
+      use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
@@ -35,12 +35,16 @@
       if (deltar_strength.ne.1d0.or.deltar_cap.ne.0d0.or.deltar_trials.ne.1.or.
      $    .not.deltar_damping.or..not.deltar_guard.or.deltar_profile.ne.0.or.deltar_qfactor.ne.1d0)
      $    error stop 'DeltaR mode 3 requires forward-trial parameters at their defaults'
+      if (deltar_kernel.lt.0.or.deltar_kernel.gt.2)
+     $    error stop 'DeltaR mode 3: invalid first-emission kernel'
       enabled=imode.ge.1
       if (.not.allocated(law)) allocate(law(nexternal-1))
       naux=product(ifold(1:ndim))
       if (naux.ge.max_fold) error stop 'DeltaR mode 3 needs space for radiation proposals'
       write(*,*) 'MG7_DR3 qcut ratio density running:',
      $           deltar_qcut,deltar_ratio,deltar_density,deltar_running
+      write(*,*) 'MG7_DR3 kernel sudakov_remnant run_hard:',
+     $           deltar_kernel,deltar_sudakov_remnant,deltar_run_hard
       end subroutine
 
       subroutine local_reset()
@@ -65,7 +69,7 @@
 ! type-2 sum per flavour is Z_X b_j. Both multichannel enhancement
 ! and luminosity multiply b_j later. Do this BEFORE channel enhancement.
       subroutine local_born(born,sector,f)
-      use fks_radiation_maps, only: isr_stiny,isr_ctiny
+      use fks_radiation_maps, only: isr_stiny,isr_ctiny,fsr_stiny,fsr_ctiny
       use fks_phase_space, only: fks_born_point,plain_born_measure
       implicit none
       include 'nexternal.inc'
@@ -104,7 +108,8 @@
          rep=abs(particle_type_d(sector,r))
          if (rep.ne.3.and.rep.ne.8) cycle
          c=merge(3d0,4d0/3,rep.eq.8)
-         if (born%mass(i).gt.0d0) c=0.5d0*c
+         if (i.gt.nincoming.and.born%mass(i).gt.0d0)
+     $        law(i)%mass_angle=(0.5d0*born%mass(i)/born%p(0,i))**2
          casimir=casimir+c
 ! Independent Poisson processes for the coloured Born legs. All
 ! flavour changes and FKS partitions of one leg compete at a single
@@ -113,8 +118,8 @@
          law(i)%beam_log=tiny(1d0)
          if (i.le.nincoming) law(i)%beam_log=max(tiny(1d0),-log(born%xbjrk(i)))
          if (i.le.nincoming.and.deltar_running) law(i)%beam_band=5d0/born%sqrtshat
-         law(i)%xi_min=isr_stiny
-         law(i)%angle_min=isr_ctiny
+         law(i)%xi_min=merge(isr_stiny,fsr_stiny,i.le.nincoming)
+         law(i)%angle_min=merge(isr_ctiny,fsr_ctiny,i.le.nincoming)
          law(i)%coefficient=deltar_density*4d0*c*0.4d0/pi
          if (i.gt.nincoming.and.born%mass(i).eq.0d0) then
             pt=norm2(born%p(1:2,i))
@@ -155,7 +160,7 @@
 
 ! On the backward-evolution leg replace f_R(mu_F,R)/f_B(mu_F,B)
 ! by f_R(q)/f_B(q). All x factors and fluxes stay in the native R.
-! This ratio multiplies BOTH the kernel and the singular real target.
+! The ratio multiplies the hazard and optionally the hard difference.
 ! Keep fixed scales where the perturbative PDF ratio is undefined.
       double precision function evolution(beam,q,ir,jr,ib,jb)
       use weight_lines, only: bjx,parton_pdg,parton_pdg_uborn,scales2
@@ -194,7 +199,8 @@
      $     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
       integer i,j,s,f,ib,is,f0,s0,a,na,p,ny,js,nr,leg,lo,hi,edge(0:nexternal-1)
-      integer jb,nrow
+      integer jb,nrow,idx
+      double precision fx1,fx2,half_diff
       integer,allocatable :: leader(:,:),sec(:),row(:)
       double precision,allocatable :: rw(:,:,:),mc(:,:,:),q(:,:),ratio(:,:),born(:),nlo(:)
       double precision,allocatable :: radiative(:,:),hazard(:,:),strength(:,:),t(:,:),h(:,:)
@@ -325,7 +331,12 @@
             jb=etoi(ib,s0)
          endif
          base=nlo(ib)
-         do f=1,nfold
+         half_diff=0d0
+         do idx=1,nfold
+! For a damped complement, prepare both independent Y lists before
+! processing the ordinary X folds. All physical records stay in place.
+            f=idx
+            if (deltar_sudakov_remnant) f=mod(idx+naux-1,nfold)+1
             do a=1,na
                s=sec(a)
                j=row(a)
@@ -335,12 +346,10 @@
                fac(a)=ratio(s,f)
                if (r(a).le.0d0.or.res(a).le.q0.or.born(ib).le.0d0) cycle
                i=leader(s,f)
-! Real flavours with a higher forced-branch threshold than the
-! Born are resolved only above that threshold.
-               if (res(a).le.shower_floor(parton_pdg(1:2,j,i))) then
-                  res(a)=0d0
-                  cycle
-               endif
+! Only the underlying Born sets the first-step cutoff. A flavour
+! change may leave a heavy incoming real leg below its threshold.
+! Keep that real point. The continuation may freeze that leg, but
+! projecting it here would remove a resolved first-order term.
                if (deltar_running.and.fks_j_d(s).le.nincoming) then
                   fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)
                endif
@@ -357,11 +366,22 @@
                if (hi.lt.lo) cycle
                call split_real(flat,r(lo:hi),m(lo:hi),res(lo:hi),q0,
      $              hard,deltar_ratio,fac(lo:hi),law(leg)%density(sites(:,f)),
-     $              k(lo:hi),y(lo:hi),fin(lo:hi))
+     $              k(lo:hi),y(lo:hi),fin(lo:hi),deltar_kernel,deltar_run_hard)
             enddo
             if (f.le.naux) then
 ! Integrate F in the native MINT measure. Do not add it again on
 ! the Poisson list. All unresolved R and all of -C stay in N_X.
+! A survival on the hard complement must use the *other* list when
+! this complement is debited against the first-emission weight.
+               if (deltar_sudakov_remnant) then
+                  do a=1,na
+                     if (fin(a).eq.0d0) cycle
+                     fx1=fin(a)*survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)))
+                     fx2=fin(a)*survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:))
+                     half_diff=half_diff+0.5d0*(fx1-fx2)
+                     fin(a)=0.5d0*(fx1+fx2)
+                  enddo
+               endif
                base=base-sum(fin)
                do a=1,na
                   if (fin(a).eq.0d0) cycle
@@ -384,7 +404,7 @@
 ! F already contains those lines. A different summation order in
 ! N_X - F_X can leave a rounding residual with no physical carrier.
          if (is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
-         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit)
+         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,half_diff)
          if (w0.ne.0d0) then
             if (is.eq.0) error stop 'DeltaR: nonzero empty weight without Born carrier'
             unwgt(ib,is)=w0

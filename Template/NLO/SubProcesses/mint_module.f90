@@ -303,8 +303,10 @@ module mint_module
   ! (6:7) deltar_density as the two 32-bit words of each double,
   ! (8) deltar_running, (9) MCVirtualInS, (10) FKSExplicitSum,
   ! (11) MCExplicitKLSum, (12) MCSFoldCopies, (13:15) physical xi, y and
-  ! phi fold counts. A new layout needs a new version number.
-  integer, parameter, public :: deltar3_marker_len=15, deltar3_schema_version=1
+  ! phi fold counts, (16) deltar_kernel, (17) deltar_sudakov_remnant,
+  ! (18) deltar_run_hard. A new layout needs a new version number. Version
+  ! 1 rows (fields 1 to 15 only) predate fields 16 to 18 and are refused.
+  integer, parameter, public :: deltar3_marker_len=18, deltar3_schema_version=2
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2804,15 +2806,18 @@ contains
     implicit none
     logical, intent(out) :: active
     integer, intent(out) :: values(deltar3_marker_len)
-    integer :: deltar_mode
+    integer :: deltar_mode,deltar_kernel
     double precision :: deltar_qcut,deltar_ratio,deltar_density
-    logical :: deltar_running
+    logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
     common /c_deltar_ratio/ deltar_ratio
     common /c_deltar_density/ deltar_density
     common /c_deltar_running/ deltar_running
+    common /c_deltar_kernel/ deltar_kernel
+    common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
+    common /c_deltar_run_hard/ deltar_run_hard
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2828,6 +2833,9 @@ contains
     values(13)=ifold(ndim-2)/max(1,MCSFoldCopies)
     values(14)=ifold(ndim-1)
     values(15)=ifold(ndim)
+    values(16)=deltar_kernel
+    values(17)=merge(1,0,deltar_sudakov_remnant)
+    values(18)=merge(1,0,deltar_run_hard)
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2865,8 +2873,11 @@ contains
        problem='deltar_ratio is below 1'
     elseif (x(3)<1d0) then
        problem='deltar_density is below 1'
-    elseif (any(values(8:11)<0).or.any(values(8:11)>1)) then
+    elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
+         any(values(17:18)<0).or.any(values(17:18)>1)) then
        problem='a logical field is not 0 or 1'
+    elseif (values(16)<0.or.values(16)>2) then
+       problem='deltar_kernel is not 0, 1 or 2'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then
@@ -2918,6 +2929,8 @@ contains
     if (version/=deltar3_schema_version) then
        write(*,*) 'ERROR: mint_grids IDE 18 schema version ',version, &
             ', this build reads version ',deltar3_schema_version
+       if (version==1) write(*,*) 'Version 1 grids do not record deltar_kernel,', &
+            ' deltar_sudakov_remnant and deltar_run_hard.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -2976,6 +2989,8 @@ contains
          ' MCVirtualInS=',values(9),' FKSExplicitSum=',values(10), &
          ' MCExplicitKLSum=',values(11),' MCSFoldCopies=',values(12), &
          ' folds(xi,y,phi)=',values(13:15)
+    write(*,'(1x,a,i0,a,i0,a,i0)') '  kernel=',values(16), &
+         ' sudakov_remnant=',values(17),' run_hard=',values(18)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)

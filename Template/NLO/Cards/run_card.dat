@@ -111,7 +111,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_running lines
+                    ! reads only the deltar_qcut to deltar_run_hard lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -131,13 +131,26 @@ $ion_pdf
                     ! keep their S starts. False reproduces the old diagnostic.
  %(deltar_qcut)s = deltar_qcut ! mode 3 only: technical resolution q0 in
                     ! GeV (>0), radiation at or below it goes to the Born
- %(deltar_ratio)s = deltar_ratio ! mode 3 only: bound r>=1 on the native MC
-                    ! coefficient over the real emission or its inverse,
-                    ! 1 uses the real emission itself as the kernel
+ %(deltar_ratio)s = deltar_ratio ! mode 3 only: r>=1. Kernel 0 uses the real
+                    ! at r=1. Kernels 1 and 2 take at most r times the
+                    ! proposed subtraction into the radiative sample.
  %(deltar_density)s = deltar_density ! mode 3 only: factor >=1 on the default
                     ! logarithmic proposal intensity
  %(deltar_running)s = deltar_running ! mode 3 only: running coupling and PDF
                     ! ratio in the first-emission law
+ %(deltar_kernel)s = deltar_kernel ! mode 3 only: first-emission kernel,
+                    ! 0 guided by the real emission (earlier default),
+                    ! 1 anchored to the positive native MC and at most
+                    ! deltar_ratio times the real emission, 2 the same
+                    ! anchor without that upper bound (diagnostics only)
+ %(deltar_sudakov_remnant)s = deltar_sudakov_remnant ! mode 3 only: also
+                    ! apply the first-emission survival to the hard
+                    ! complement (False keeps the earlier behaviour)
+ %(deltar_run_hard)s = deltar_run_hard ! mode 3 only: if the coupling runs,
+                    ! dress the hard part too (earlier default). False puts
+                    ! the running coupling and PDF factor on the unitary
+                    ! hazard only and keeps the finite hard difference at
+                    ! fixed scales
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

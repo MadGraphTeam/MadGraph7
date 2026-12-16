@@ -117,6 +117,7 @@ program first_test
   case ('lists'); call marked_lists()
   case ('eq49'); call first_order()
   case ('limits'); call limits()
+  case ('native'); call native_case()
   case ('stop_folds', 'stop_negative', 'stop_infinite', 'stop_rate', 'stop_chart', 'stop_lists'); call guards()
   case default; error stop 'first_test: unknown case'
   end select
@@ -135,6 +136,7 @@ contains
        g%xi_min = arg(7)
        g%angle_min = arg(8)
        if (command_argument_count() >= 9) g%beam_band = arg(9)
+       if (command_argument_count() >= 10) g%mass_angle = arg(10)
     end if
     nl = nint(arg(4))
     call seed(nint(arg(5)))
@@ -333,6 +335,48 @@ contains
     end do
     call combine_first(born, born, last, q, prob, target, w, w0, h, empty, debit)
     call show('h_ratio_one', maxval(abs(h)))
+  end subroutine
+
+  subroutine native_case()
+    real(dp), parameter :: b=2, g=2, ratio=1.5_dp
+    integer, parameter :: last(0:2)=[0,2,3]
+    real(dp) :: q(6), rw(6), mw(6), fac(6), prob(6), target(6), rem(6), rs(6), mc(6)
+    real(dp) :: t(2,3), k(2,3), y(2,3), w(2,3), h(2,3), debit(2), empty(2), w0, f1, f2, base, a1, a2
+    integer :: choice
+    ! The last three entries are an absent MC history, a negative G
+    ! contribution, and a failed cut. All belong to the complement.
+    q = [2,3,4,5,6,7]
+    rw = [0.1_dp,0.1_dp,0.1_dp,0.1_dp,0.1_dp,0._dp]
+    mw = [0.12_dp,0.02_dp,0.2_dp,0._dp,-0.01_dp,0.03_dp]
+    fac = [0.7_dp,1.3_dp,1.4_dp,1._dp,1._dp,1._dp]
+    do choice=1,2
+       mc = [0.12_dp,0.02_dp,merge(0.15_dp,0.2_dp,choice==1),0._dp,0._dp,0._dp]
+       rs = [0.1_dp,0.03_dp,0.1_dp,0._dp,0._dp,0._dp]
+       call split_real(b,rw,mw,q,1._dp,100._dp,ratio,fac,g,prob,target,rem,choice,.false.)
+       call show_indexed('rate',choice,maxval(abs(b*g*prob-fac*mc)))
+       call show_indexed('fixed',choice,maxval(abs(b*g*(target-prob)-(rs-mc))))
+       call show_indexed('remnant',choice,maxval(abs(rem-(rw-rs))))
+       call split_real(b,rw,mw,q,1._dp,100._dp,ratio,fac,g,prob,target,rem,choice,.true.)
+       call show_indexed('running',choice,maxval(abs(b*g*(target-prob)-fac*(rs-mc))))
+    end do
+    ! X cut=3. In list 1 the first site has one strictly harder mark
+    ! and the second has two. List 2 has one mark exactly on the cut.
+    t = reshape([2,4,5,6,3,7],[2,3])
+    k = reshape([0.1_dp,0.2_dp,0.15_dp,0.3_dp,0.5_dp,0.25_dp],[2,3])
+    y = 0.8_dp*k
+    f1 = survival_above(3._dp,t(:,:2),k(:,:2))
+    f2 = survival_above(3._dp,t(:,3:),k(:,3:))
+    call show('f1',f1)
+    call show('f2',f2)
+    call show('no_list',survival_above(0._dp,t(:,:0),k(:,:0)))
+    base = 2.5_dp-0.5_dp*(f1+f2)
+    call combine_first(b,base,last,t,k,y,w,w0,h,empty,debit,0.5_dp*(f1-f2))
+    a1 = 2.5_dp-f2-debit(2)
+    a2 = 2.5_dp-f1-debit(1)
+    call show('cross_empty',abs(w0-0.5_dp*(a1*empty(1)+a2*empty(2))))
+    call show('cross_one',abs(2*w(1,1)-h(1,1)-a1*k(1,1)*0.55_dp))
+    call show('cross_two',abs(2*w(2,3)-h(2,3)-a2*k(2,3)))
+    call show('cross_total',abs(w0+sum(w)+0.5_dp*(f1+f2)-2.5_dp))
   end subroutine
 
   subroutine limits()

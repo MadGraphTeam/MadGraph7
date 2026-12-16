@@ -18,7 +18,7 @@ c depending on the higher-level phase-space orchestration.
      $     use_symmetric_isr_mapping,fsr_born_cutoff_factor
 
       double precision,parameter,public :: isr_stiny=1d-6,isr_ctiny=5d-7
-      double precision,parameter :: fsr_stiny=1d-6,fsr_ctiny=5d-7
+      double precision,parameter,public :: fsr_stiny=1d-6,fsr_ctiny=5d-7
 
       contains
 

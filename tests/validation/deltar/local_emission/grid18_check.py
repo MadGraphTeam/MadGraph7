@@ -9,9 +9,10 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row and changed fold
-counts must stop generation with the matching message, and the unchanged
-grid must generate. For other modes a valid foreign IDE 18 row must stop
+For deltar_mode=3 every row alteration, a missing row, the version 1 row of
+the same settings (as an older build wrote it) and changed fold counts must
+stop generation with the matching message, and the unchanged grid must
+generate. For other modes a valid foreign IDE 18 row must stop
 generation. With --integrate, steps 0 and 1 are first rerun in a temporary
 directory.
 """
@@ -35,9 +36,15 @@ def run_card_settings(text):
     if 'mode' not in found:
         raise ValueError('run_card.inc has no DELTAR_MODE')
     real = lambda key, default: float(found.get(key, default).upper().replace('D', 'E'))
+    logical = lambda key, default: found.get(key, default).upper() == '.TRUE.'
     return {'mode': int(found['mode']), 'qcut': real('qcut', '1'), 'ratio': real('ratio', '1.5'),
-            'density': real('density', '1'),
-            'running': found.get('running', '.FALSE.').upper() == '.TRUE.'}
+            'density': real('density', '1'), 'running': logical('running', '.FALSE.'),
+            'kernel': int(found.get('kernel', '0')),
+            'sudakov_remnant': logical('sudakov_remnant', '.FALSE.'),
+            'run_hard': logical('run_hard', '.TRUE.')}
+
+
+CARD_KEYS = g.DOUBLES + ('running', 'kernel', 'sudakov_remnant', 'run_hard')
 
 
 def request_folds(request):
@@ -48,8 +55,7 @@ def request_folds(request):
 
 
 def expected_marker(card, folds):
-    return g.encode({**g.SETTINGS, **{k: card[k] for k in g.DOUBLES + ('running',)},
-                     'folds': folds})
+    return g.encode({**g.SETTINGS, **{k: card[k] for k in CARD_KEYS}, 'folds': folds})
 
 
 def cases(grid, request, mode):
@@ -65,8 +71,11 @@ def cases(grid, request, mode):
     for field in g.FIELDS:
         values = g.altered(saved, field)
         expected = (g.VERSIONED if field == 'version' else
-                    g.INVALID if g.problem(values) else g.DIFFERENT)
+                    g.INVALID if g.problem(values, current=True) else g.DIFFERENT)
         result.append((f'grid {field}', row(values), request, expected))
+    # Grids of an older build: same settings, version 1 layout.
+    result.append(('version 1 row', row(g.encode(g.decode(saved), version=1)), request,
+                   g.VERSIONED))
     folds = request_folds(request)
     for k, name in enumerate(('xi', 'y', 'phi')):
         changed = list(folds)
@@ -79,6 +88,7 @@ def cases(grid, request, mode):
                ('short row', row(saved[:-1]), request, g.MALFORMED),
                ('null field', row(saved[:-1] + [',']), request, g.MALFORMED),
                ('NaN qcut', row(saved[:1] + g.words(float('nan')) + saved[3:]), request, g.INVALID),
+               ('kernel 3', row(saved[:15] + [3] + saved[16:]), request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 
@@ -96,6 +106,9 @@ def verify(channel, events=2, timeout=600, integrate_first=False, keep_going=Fal
         if saved is None:
             raise ValueError('deltar_mode=3 but no IDE 18 row: integrate with this build '
                              '(or use --integrate)')
+        if saved[0] != g.VERSION:
+            raise ValueError(f'IDE 18 row of version {saved[0]}, this build writes version '
+                             f'{g.VERSION}: integrate with this build (or use --integrate)')
         expected = expected_marker(card, request_folds(request))
         if saved != expected:
             raise ValueError(f'IDE 18 row {g.decode(saved)} differs from the channel settings '

@@ -52,7 +52,9 @@ def cards(args):
     settings = {'nevt_job': args.split}
     if local:
         settings.update(deltar_qcut=args.cut, deltar_ratio=args.ratio,
-                        deltar_density=args.density,
+                        deltar_density=args.density, deltar_kernel=args.kernel,
+                        deltar_sudakov_remnant=args.sudakov_remnant,
+                        deltar_run_hard=not args.fixed_hard,
                         deltar_running=not args.fixed_scales and args.level is None)
     for key, value in settings.items():
         item = f'set run_card {key} '
@@ -77,6 +79,10 @@ def main():
     p.add_argument("--cut", type=float, default=1.)
     p.add_argument("--ratio", type=float, default=1.5)
     p.add_argument("--density", type=float, default=1.)
+    p.add_argument("--kernel", type=int, choices=(0, 1, 2), default=0,
+                   help="0 guided, 1 bounded native, 2 no upper bound on the native counterterm")
+    p.add_argument("--sudakov-remnant", action="store_true", help="dress F with first-step survival")
+    p.add_argument("--fixed-hard", action="store_true", help="apply running factors only to the hazard")
     p.add_argument("--fixed-scales", action="store_true", help="turn off the first-step scale change")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
     p.add_argument("--model", type=Path, help="local path to the Higgs EFT model")
@@ -95,7 +101,8 @@ def main():
         p.error('--model applies to the Higgs EFT benchmark')
     if args.ptj != 30. and args.process != 'jet':
         p.error('--ptj applies to the jet benchmark')
-    if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales) != (1., 1.5, 1., False):
+    if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales, args.kernel,
+                           args.sudakov_remnant, args.fixed_hard) != (1., 1.5, 1., False, 0, False, False):
         p.error('first-emission settings only apply to mode 3')
     os.environ.update(MG7_MINT_AUDIT='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     out.parent.mkdir(parents=True, exist_ok=True)

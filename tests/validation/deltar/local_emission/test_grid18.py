@@ -5,15 +5,25 @@ stub harness (grid18_tools.build_harness) and drive write_grids_to_file and
 read_grids_from_file. The split-grid combination uses the real
 amcatnlo_run_interface.combine_split_order_grids.
 
+The row is at schema version 2 (deltar_kernel, deltar_sudakov_remnant and
+deltar_run_hard appended). Version 1 grids, written before those settings
+existed, must never generate with this build, in either direction: this
+reader refuses version 1 rows and the version 1 reader (built from
+V1_COMMIT when the git history is available) refuses version 2 rows. The
+Python helpers still read version 1 rows for offline analysis (signs.py).
+
 Set GRID18_CHANNEL to a step-2 channel (e.g. SubProcesses/P0_x/GF1.0) of a
 rebuilt export to also run grid18_check.py against madevent_mintMC; set
 GRID18_INTEGRATE=1 to rerun steps 0 and 1 first.
 """
+import itertools
 import math
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +32,14 @@ sys.path.insert(0, str(HERE))
 import grid18_tools as g
 
 ODD = {**g.SETTINGS, 'qcut': math.nextafter(0.1, 1.0), 'ratio': 1 + 2.0**-52,
-       'density': 4 / 3, 'running': True, 'folds': (4, 2, 1)}
+       'density': 4 / 3, 'running': True, 'folds': (4, 2, 1), 'kernel': 2,
+       'sudakov_remnant': True, 'run_hard': False}
+# The commit whose mint_module.f90 writes and reads version 1 rows.
+V1_COMMIT = '9709044fd8'
+V1_NOTE = 'Version 1 grids do not record deltar_kernel'
+# Every combination of the settings version 2 adds.
+NEW_SETTINGS = [dict(kernel=k, sudakov_remnant=r, run_hard=h)
+                for k, r, h in itertools.product(g.KERNELS, (False, True), (True, False))]
 
 
 @pytest.fixture(scope='module')
@@ -31,6 +48,20 @@ def harness(tmp_path_factory):
         return g.build_harness(tmp_path_factory.mktemp('grid18_build'))
     except FileNotFoundError:
         pytest.skip('gfortran not found (source env.sh)')
+
+
+@pytest.fixture(scope='module')
+def v1_harness(harness, tmp_path_factory):
+    """The same harness around the version 1 grid procedures (V1_COMMIT)."""
+    shown = subprocess.run(['git', '-C', str(g.ROOT), 'show',
+                            f'{V1_COMMIT}:{g.MINT.relative_to(g.ROOT).as_posix()}'],
+                           capture_output=True, text=True)
+    if shown.returncode:
+        pytest.skip(f'version 1 mint_module.f90 ({V1_COMMIT}) not in the git history')
+    directory = tmp_path_factory.mktemp('grid18_v1_build')
+    (directory / 'mint_module.f90').write_text(shown.stdout)
+    assert 'deltar3_schema_version=1' in shown.stdout
+    return g.build_harness(directory, directory / 'mint_module.f90')
 
 
 def written(harness, directory, mode=3, imode=1, settings=g.SETTINGS, **kw):
@@ -57,9 +88,10 @@ def rejected_with(result, message):
 # --------------------------------------------------------------- format ---
 
 def test_python_encoding_round_trip_is_exact():
+    assert (g.VERSION, g.LENGTH) == (2, 18)
     for s in (g.SETTINGS, ODD):
         values = g.encode(s)
-        assert len(values) == g.LENGTH and values[0] == 1
+        assert len(values) == g.LENGTH and values[0] == g.VERSION
         assert all(-2**31 <= v < 2**31 for v in values)
         decoded = g.decode(values)
         assert {k: decoded[k] for k in s} == s
@@ -68,6 +100,70 @@ def test_python_encoding_round_trip_is_exact():
         assert g.problem(values) == ''
     assert any(v < 0 for v in g.encode(ODD))  # negative words are exercised
     assert g.problem(g.encode({**ODD, 'density': 1 / 3})) == 'density below 1'
+
+
+def test_version2_appends_to_the_version1_layout():
+    for s in (g.SETTINGS, ODD, *({**ODD, **n} for n in NEW_SETTINGS)):
+        v1, v2 = g.encode(s, version=1), g.encode(s)
+        assert len(v1) == 15 and v1[0] == 1 and v2[0] == 2
+        assert v2[1:15] == v1[1:]
+        assert v2[15:] == [s['kernel'], int(s['sudakov_remnant']), int(s['run_hard'])]
+    assert g.encode(g.SETTINGS)[15:] == [0, 0, 1]  # setrun.f defaults
+    assert len({tuple(g.encode({**g.SETTINGS, **n})) for n in NEW_SETTINGS}) == len(NEW_SETTINGS)
+
+
+def test_version1_rows_remain_readable_offline(tmp_path):
+    """Historical grids keep their analysis: read_marker, decode and problem
+    accept version 1 rows; only the current-build mirror refuses them."""
+    base = written_grid_text()
+    for s in (g.SETTINGS, ODD):
+        v1 = g.encode(s, version=1)
+        values = g.read_marker(g.with_marker(base, v1))
+        assert values == v1
+        decoded = g.decode(values)
+        assert decoded == {'version': 1, **{k: s[k] for k in g.SETTINGS
+                                            if k not in ('kernel', 'sudakov_remnant', 'run_hard')}}
+        assert g.problem(values) == ''
+        assert g.problem(values, current=True) == 'unsupported schema version'
+        assert g.problem(g.encode(s), current=True) == g.problem(g.encode(s)) == ''
+    v1, v2 = g.encode(g.SETTINGS, version=1), g.encode(g.SETTINGS)
+    for wrong in ([1] + v2[1:], [2] + v1[1:], [3] + v2[1:], []):
+        with pytest.raises(ValueError):
+            g.read_marker(g.with_row(base, wrong))
+        assert g.problem(wrong)
+    # Invalid version 1 rows are still reported as such.
+    assert g.problem(v1[:7] + [2] + v1[8:]) == 'logical field'
+    assert g.problem(v1[:11] + [2] + v1[12:]) == 'deltar_mode=3 requires copies=1'
+
+
+def written_grid_text():
+    """A marker-free grid in the writer's layout (no compiler needed)."""
+    return ('AVE 0 1\nSPE 10 3 4\nAVE 0.5 0.25\n' * 2 + 'IDE 15\nPOL 1\n')
+
+
+def test_signs_analyses_version1_and_version2_grids(tmp_path):
+    """signs.py (read_grid, grid_checks) on historical and current grids."""
+    pytest.importorskip('numpy')
+    pytest.importorskip('scipy')
+    import signs
+    base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
+    for version, s in ((1, g.SETTINGS), (1, ODD), (2, g.SETTINGS), (2, ODD)):
+        values = g.encode(s, version=version)
+        path = tmp_path / f'v{version}_{len(list(tmp_path.iterdir()))}'
+        path.write_text(base + 'IDE 18 ' + ' '.join(map(str, values)) + '\n')
+        grid = signs.read_grid(path)
+        assert grid['marker'] == values
+        checks = []
+        ex = SimpleNamespace(
+            jobs=[SimpleNamespace(rel='P0/GF1.0', channel='P0/GF1.0')],
+            grids={'P0/GF1.0': grid}, mode=3,
+            check=lambda scope, name, state, value='', detail='':
+                checks.append((name, state, value, detail)))
+        signs.grid_checks(ex)
+        valid = [c for c in checks if c[0] == 'ide18_valid']
+        assert [c[1] for c in valid] == ['ok'], checks
+        assert f"qcut={s['qcut']}" in valid[0][2] and f"folds={s['folds']}" in valid[0][2]
+        assert not [c for c in checks if c[1] == 'fail'], checks
 
 
 def test_signed_zero_has_one_encoding():
@@ -111,7 +207,8 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
 @pytest.mark.parametrize('change', [{'copies': 2}, {'virtual_in_s': False},
                                     {'explicit_sum': False}, {'kl_sum': True},
                                     {'ratio': 0.5}, {'qcut': -1.0}, {'qcut': 0.0},
-                                    {'density': 0.5}, {'density': float('inf')}])
+                                    {'density': 0.5}, {'density': float('inf')},
+                                    {'kernel': 3}, {'kernel': -1}])
 def test_writer_refuses_invalid_settings_and_keeps_old_grid(harness, tmp_path, change):
     (tmp_path / 'mint_grids').write_text('previous grid\n')
     result = g.run_harness(harness, tmp_path, 'write', 1, 3, {**g.SETTINGS, **change})
@@ -182,12 +279,14 @@ def guard_cases(grid):
     for field, value in (('qcut', math.nextafter(1.0, 2)), ('ratio', math.nextafter(1.5, 0)),
                          ('density', 2.0), ('running', True), ('explicit_sum', False),
                          ('kl_sum', True), ('copies', 2), ('folds', (2, 1, 1)),
-                         ('folds', (1, 2, 1)), ('folds', (1, 1, 2))):
+                         ('folds', (1, 2, 1)), ('folds', (1, 1, 2)), ('kernel', 1),
+                         ('kernel', 2), ('sudakov_remnant', True), ('run_hard', False)):
         cases.append((f'current {field}={value}', grid, 3, {**s, field: value}, g.DIFFERENT))
     # Grid rows that must not parse or validate.
     for field in g.FIELDS[1:]:
         values = g.altered(v, field)
-        expected = g.VERSIONED if field == 'version' else g.INVALID if g.problem(values) else None
+        expected = (g.VERSIONED if field == 'version' else
+                    g.INVALID if g.problem(values, current=True) else None)
         if expected == g.VERSIONED:
             cases.append(('grid version altered', row(values), 3, s, g.VERSIONED))
         elif expected is None:
@@ -206,9 +305,12 @@ def guard_cases(grid):
         ('repeat count', row([1, '2*0'] + v[3:]), 3, s, g.MALFORMED),
         ('real field', row(v[:-1] + ['1.0']), 3, s, g.MALFORMED),
         ('overflow', row(v[:-1] + ['99999999999']), 3, s, g.MALFORMED),
-        ('version 2', row([2] + v[1:]), 3, s, g.VERSIONED),
-        ('version 2 short', row([2]), 3, s, g.VERSIONED),
+        ('version 3', row([3] + v[1:]), 3, s, g.VERSIONED),
+        ('version 3 short', row([3]), 3, s, g.VERSIONED),
         ('version 0', row([0] + v[1:]), 3, s, g.VERSIONED),
+        # Version 1 rows of the very same settings, as an older build wrote them.
+        ('version 1 row', row(g.encode(s, version=1)), 3, s, g.VERSIONED),
+        ('version 1 row, 18 fields', row([1] + v[1:]), 3, s, g.VERSIONED),
         ('NaN qcut', row(v[:1] + g.words(math.nan) + v[3:]), 3, s, g.INVALID),
         ('Inf density', row(v[:5] + g.words(math.inf) + v[7:]), 3, s, g.INVALID),
         ('negative zero qcut', row(v[:1] + g.words(-0.0) + v[3:]), 3, s, g.INVALID),
@@ -219,6 +321,10 @@ def guard_cases(grid):
         ('logical 2', row(v[:7] + [2] + v[8:]), 3, s, g.INVALID),
         ('fold 0', row(v[:12] + [0] + v[13:]), 3, s, g.INVALID),
         ('copies 2', row(v[:11] + [2] + v[12:]), 3, s, g.INVALID),
+        ('kernel 3', row(v[:15] + [3] + v[16:]), 3, s, g.INVALID),
+        ('kernel -1', row(v[:15] + [-1] + v[16:]), 3, s, g.INVALID),
+        ('sudakov_remnant 2', row(v[:16] + [2] + v[17:]), 3, s, g.INVALID),
+        ('run_hard -1', row(v[:17] + [-1]), 3, s, g.INVALID),
     ]
     return cases
 
@@ -251,10 +357,11 @@ def test_python_validator_matches_fortran(harness, tmp_path):
     for k, (name, trial, mode, settings, expected) in enumerate(guard_cases(grid)):
         if expected not in (g.INVALID, g.DIFFERENT) or name.startswith('current'):
             continue
-        assert bool(g.problem(g.read_marker(trial))) is (expected == g.INVALID), name
+        assert bool(g.problem(g.read_marker(trial), current=True)) is (expected == g.INVALID), name
 
 
-@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 2', 'copies 2'])
+@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 3', 'copies 2',
+                                  'version 1 row', 'kernel 3'])
 def test_rows_are_validated_at_step1_too(harness, tmp_path, name):
     grid = written(harness, tmp_path / 'w')
     case = next(c for c in guard_cases(grid) if c[0] == name)
@@ -281,6 +388,66 @@ def test_old_modes_unchanged(harness, tmp_path):
     assert accepted(read(harness, tmp_path / 'r1', grid0, mode=1))
 
 
+# ------------------------------------------- version 1 grids (v1 -> v2) ---
+
+@pytest.mark.parametrize('new', NEW_SETTINGS, ids=lambda n: '-'.join(map(str, n.values())))
+def test_version1_rows_never_generate(harness, tmp_path, new):
+    """A version 1 row of otherwise identical settings is refused at imode=2
+    whatever the new settings, including the defaults that reproduce the
+    earlier mode 3, and also at imode=1 and outside mode 3."""
+    current = {**ODD, **new}
+    v1 = g.encode(current, version=1)
+    grid = g.with_marker(written(harness, tmp_path / 'w', mode=0), v1)
+    for imode, mode in ((2, 3), (1, 3), (2, 0)):
+        result = read(harness, tmp_path / f'r{imode}{mode}', grid, mode=mode, imode=imode,
+                      settings=current)
+        assert rejected_with(result, g.VERSIONED), (imode, mode, result.stdout, result.stderr)
+        assert V1_NOTE in result.stdout
+
+
+def test_v1_writer_grids_are_refused(harness, v1_harness, tmp_path):
+    """Grids written by the version 1 procedures generate with the version 1
+    reader but not with this one."""
+    for k, s in enumerate((g.SETTINGS, ODD)):
+        grid = written(v1_harness, tmp_path / f'w{k}', settings=s)
+        assert g.read_marker(grid) == g.encode(s, version=1)
+        assert g.problem(g.read_marker(grid)) == ''      # still analysable offline
+        assert accepted(read(v1_harness, tmp_path / f'old{k}', grid, settings=s))
+        result = read(harness, tmp_path / f'new{k}', grid, settings=s)
+        assert rejected_with(result, g.VERSIONED) and V1_NOTE in result.stdout
+        # Same refusal at step 1 (a restart cannot quietly carry the row over).
+        assert rejected_with(read(harness, tmp_path / f'step1_{k}', grid, settings=s, imode=1),
+                             g.VERSIONED)
+        # Apart from the IDE 18 row the two writers agree.
+        assert g.without_marker(grid) == g.without_marker(
+            written(harness, tmp_path / f'v2_{k}', settings=s))
+
+
+def test_v2_grids_are_refused_by_the_v1_reader(harness, v1_harness, tmp_path):
+    """The other direction: an older binary does not generate from a version 2
+    grid, whatever the new settings were."""
+    for k, new in enumerate(NEW_SETTINGS):
+        s = {**ODD, **new}
+        grid = written(harness, tmp_path / f'w{k}', settings=s)
+        assert g.read_marker(grid) == g.encode(s)
+        assert rejected_with(read(v1_harness, tmp_path / f'r{k}', grid, settings=s),
+                             g.VERSIONED)
+
+
+def test_new_settings_change_is_caught_both_ways(harness, tmp_path):
+    """Every pair of distinct new-setting combinations: the grid of one does
+    not generate with the other."""
+    grids = {k: written(harness, tmp_path / f'w{k}', settings={**ODD, **n})
+             for k, n in enumerate(NEW_SETTINGS)}
+    failures = []
+    for (a, grid), (b, new) in itertools.product(grids.items(), enumerate(NEW_SETTINGS)):
+        result = read(harness, tmp_path / f'r{a}_{b}', grid, settings={**ODD, **new})
+        ok = accepted(result) if a == b else rejected_with(result, g.DIFFERENT)
+        if not ok:
+            failures.append((NEW_SETTINGS[a], new, g.stops(result)))
+    assert not failures, failures
+
+
 # ------------------------------------------------- run.inc contract ---
 
 def test_fortran_commons_match_run_inc():
@@ -288,8 +455,9 @@ def test_fortran_commons_match_run_inc():
     source = g.MINT.read_text()
     body = g.extract(source, 'deltar3_grid_marker')
     commons = dict(re.findall(r'common\s*/(\w+)/\s*(\w+)', body))
-    names = {'deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running'}
+    names = set(g.INPUTS)
     assert set(commons.values()) == names
+    assert all(block == 'c_' + name for block, name in commons.items())
     kinds = {}
     for kind, declared in re.findall(r'(?m)^\s*(integer|double precision|logical)\s*::\s*(.+)$', body):
         kinds.update({n.strip(): kind for n in declared.split(',')})
@@ -321,23 +489,31 @@ request = sys.stdin.read()
 card = {{k.lower(): v for k, v in re.findall(r'(?mi)^\s+DELTAR_(\w+)\s*=\s*(\S+)\s*$',
         Path('../../../Source/run_card.inc').read_text())}}
 real = lambda k: float(card[k].replace('D', 'E'))
+logical = lambda k: card[k] == '.TRUE.'
 imode = int(re.search(r'(?m)^\s*(-?\d+).*MINT imode', request)[1])
 folds = tuple(int(v) for v in re.search(r'(?m)^\s*(\d+)\s+(\d+)\s+(\d+)\s.*Folding', request).groups())
 settings = {{**g.SETTINGS, 'qcut': real('qcut'), 'ratio': real('ratio'), 'density': real('density'),
-            'running': card['running'] == '.TRUE.', 'folds': folds}}
+            'running': logical('running'), 'kernel': int(card['kernel']),
+            'sudakov_remnant': logical('sudakov_remnant'), 'run_hard': logical('run_hard'),
+            'folds': folds}}
 result = g.run_harness({binary!r}, '.', 'read', imode, int(card['mode']), settings)
 print(result.stdout + result.stderr)
 sys.exit(result.returncode)
 '''
 
 
-def fake_channel(root, binary, mode=3, grid=None):
+def fake_channel(root, binary, mode=3, grid=None, new=None):
+    """A step-2 channel of a fake export; new overrides the version 2 settings."""
+    new = {**{k: g.SETTINGS[k] for k in ('kernel', 'sudakov_remnant', 'run_hard')}, **(new or {})}
     export = root / 'export'
     (export / 'Source').mkdir(parents=True)
     (export / 'Source/run_card.inc').write_text(
         f'      DELTAR_MODE = {mode}\n      DELTAR_QCUT = 1.000000000000000D+00\n'
         '      DELTAR_RATIO = 1.500000000000000D+00\n      DELTAR_DENSITY = 1.000000000000000D+00\n'
-        '      DELTAR_RUNNING = .FALSE.\n')
+        '      DELTAR_RUNNING = .FALSE.\n'
+        f"      DELTAR_KERNEL = {new['kernel']}\n"
+        f"      DELTAR_SUDAKOV_REMNANT = {g.fortran_logical(new['sudakov_remnant']).upper()}\n"
+        f"      DELTAR_RUN_HARD = {g.fortran_logical(new['run_hard']).upper()}\n")
     process = export / 'SubProcesses/P0_test'
     channel = process / 'GF1.0'
     channel.mkdir(parents=True)
@@ -346,7 +522,8 @@ def fake_channel(root, binary, mode=3, grid=None):
     stand_in.chmod(0o755)
     (channel / 'input_app.txt').write_text(REQUEST)
     if grid is None:
-        grid = written(binary, root / 'step1', mode=mode, settings={**g.SETTINGS, 'folds': (4, 2, 1)})
+        grid = written(binary, root / 'step1', mode=mode,
+                       settings={**g.SETTINGS, **new, 'folds': (4, 2, 1)})
     (channel / 'mint_grids').write_text(grid)
     return channel
 
@@ -355,16 +532,20 @@ def snapshot(directory):
     return {p.relative_to(directory): p.read_bytes() for p in directory.rglob('*') if p.is_file()}
 
 
-@pytest.mark.parametrize('mode', [3, 0])
-def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode):
+@pytest.mark.parametrize('mode,new', [(3, {}), (3, NEW_SETTINGS[-1]), (0, {})],
+                         ids=['mode3', 'mode3-new-settings', 'mode0'])
+def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new):
     import grid18_check
-    channel = fake_channel(tmp_path, harness, mode)
+    channel = fake_channel(tmp_path, harness, mode, new=new)
     before = snapshot(tmp_path / 'export')
     grid18_check.verify(channel, timeout=60)
     assert snapshot(tmp_path / 'export') == before
     out = capsys.readouterr().out
     assert 'unchanged: generated' in out
-    assert out.count(': rejected') == (len(g.FIELDS) + 9 if mode == 3 else 1)
+    assert out.count(': rejected') == (len(g.FIELDS) + 11 if mode == 3 else 1)
+    if mode == 3:
+        assert f'version 1 row: rejected ({g.VERSIONED})' in out
+        assert f'kernel 3: rejected ({g.INVALID})' in out
 
 
 @pytest.mark.parametrize('mutation', [
@@ -374,8 +555,14 @@ def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode):
     ('    values(15)=ifold(ndim)\n', '    values(15)=1\n'),
     ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
      "    if (saved.and.any(values(2:7)/=saved_values(2:7))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
+    ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
+     "    if (saved.and.any(values(1:15)/=saved_values(1:15))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
+    ("    elseif (values(16)<0.or.values(16)>2) then\n       problem='deltar_kernel is not 0, 1 or 2'\n", ''),
+    ('    if (version/=deltar3_schema_version) then\n',
+     '    if (version/=deltar3_schema_version.and.version/=1) then\n'),
 ], ids=['no stage-2 check', 'no trailing check', 'no duplicate check', 'phi fold ignored',
-        'only doubles compared'])
+        'only doubles compared', 'version 2 fields not compared', 'kernel range unchecked',
+        'version 1 let through'])
 def test_check_driver_catches_a_broken_reader(tmp_path, mutation):
     import grid18_check
     source = g.MINT.read_text()
@@ -397,6 +584,13 @@ def test_check_driver_needs_a_consistent_channel(harness, tmp_path):
     with pytest.raises(ValueError):  # mode 3 channel without a row
         grid18_check.verify(fake_channel(tmp_path / 'b', harness, grid=g.without_marker(grid)),
                             timeout=60)
+    good = written(harness, tmp_path / 'w2', settings={**g.SETTINGS, 'folds': (4, 2, 1)})
+    v1 = g.with_marker(good, g.encode(g.decode(g.read_marker(good)), version=1))
+    with pytest.raises(ValueError, match='version 1'):  # grids of an older build
+        grid18_check.verify(fake_channel(tmp_path / 'c', harness, grid=v1), timeout=60)
+    with pytest.raises(ValueError):  # new settings of the card differ from the grid
+        grid18_check.verify(fake_channel(tmp_path / 'd', harness, grid=good,
+                                         new={'run_hard': False}), timeout=60)
 
 
 # ------------------------------------------------ real generation ---

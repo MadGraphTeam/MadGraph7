@@ -75,6 +75,32 @@ def trapezoid(y, x):
 
 # ------------------------------------------------------------ proposal ---
 
+def test_massive_proposal_law(driver):
+    """No hole at y=0 for a massive sister. Compare the independent
+    analytic volume and the Poisson mean including both xi branches."""
+    c, length, mass, xmin, ymin = .68, 6.5, .13, 1e-6, 5e-7
+    out = run(driver, 'proposal', c, length, 120_000, 53, 1e-25, xmin, ymin, 0, mass)
+    xlo = math.exp(-length) / 4
+    mu = c / 4 * math.log(1 / xlo) * math.log((1 + mass) / (ymin + mass))
+    agree(out, 'n', mu)
+    agree(out, 'empty', math.exp(-mu))
+    agree(out, 'inverse_density', 1 - math.sqrt((xlo - xmin) / (1 - xmin)))
+    agree(out, 'logx', -mu * math.log(xlo) / 2)
+    agree(out, 'phi_below_0.3', .3 * mu)
+
+
+def test_native_split_and_crossed_complement(driver):
+    out = run(driver, 'native')
+    for choice in (1, 2):
+        for part in ('rate', 'fixed', 'running', 'remnant'):
+            agree(out, f'{part}_{choice}', 0)
+    agree(out, 'no_list', 1)
+    agree(out, 'f1', .8 * .55)
+    agree(out, 'f2', .75)
+    for part in ('empty', 'one', 'two', 'total'):
+        agree(out, f'cross_{part}', 0)
+
+
 def test_triangle_proposal_law(driver):
     """Poisson count and Campbell sums for density c/(u v) on 2s + t < L."""
     c, length, lists = 0.7, 5.0, 100_000

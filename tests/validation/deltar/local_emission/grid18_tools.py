@@ -5,6 +5,14 @@ The row is written by write_grids_to_file for deltar_mode=3 stage-1 grids
 
     IDE 18 version qcut(2) ratio(2) density(2) running virtual_in_s
            explicit_sum kl_sum copies fold_xi fold_y fold_phi
+           kernel sudakov_remnant run_hard
+
+This is version 2. Version 1 rows (written before deltar_kernel,
+deltar_sudakov_remnant and deltar_run_hard existed) stop at fold_phi. The
+Fortran reader refuses them, so such grids never generate with a newer build,
+but read_marker, decode and problem still accept them for offline analysis of
+historical runs (signs.py); problem(values, current=True) mirrors the
+Fortran reader of this build instead.
 
 Doubles are stored as the two little-endian 32-bit words of Fortran
 transfer(x, int32(2)), so the split-grid combiner, which turns IDE fields into
@@ -22,11 +30,18 @@ import struct
 import subprocess
 
 TAG = 'IDE 18'
-VERSION = 1
-LENGTH = 15
+VERSION = 2
+# Row length (integers after the tag) of every schema version so far.
+LENGTHS = {1: 15, 2: 18}
+LENGTH = LENGTHS[VERSION]
 FIELDS = ('version', 'qcut', 'ratio', 'density', 'running', 'virtual_in_s',
-          'explicit_sum', 'kl_sum', 'copies', 'fold_xi', 'fold_y', 'fold_phi')
+          'explicit_sum', 'kl_sum', 'copies', 'fold_xi', 'fold_y', 'fold_phi',
+          'kernel', 'sudakov_remnant', 'run_hard')
+# Fields of each version (version 1 lacks the last three).
+VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS}
 DOUBLES = ('qcut', 'ratio', 'density')
+LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnant', 'run_hard')
+KERNELS = (0, 1, 2)
 # Settings mode 3 requires; anything else is an invalid row.
 REQUIRED = {'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1}
 
@@ -47,9 +62,14 @@ ROOT = HERE.parents[3]
 MINT = ROOT / 'Template/NLO/SubProcesses/mint_module.f90'
 RUN_INC = ROOT / 'Template/NLO/Source/run.inc'
 
+# run.inc commons each mode 3 input is read from (all in c_deltar_<name>).
+INPUTS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running',
+          'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard')
+
+# kernel, sudakov_remnant and run_hard at their setrun.f defaults.
 SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': False,
             'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1,
-            'folds': (1, 1, 1)}
+            'folds': (1, 1, 1), 'kernel': 0, 'sudakov_remnant': False, 'run_hard': True}
 
 
 def words(x):
@@ -61,33 +81,52 @@ def double(lo, hi):
     return struct.unpack('<d', struct.pack('<ii', lo, hi))[0]
 
 
-def encode(s):
-    """IDE 18 fields of settings s (with the writer's +0 canonicalization)."""
-    row = [VERSION]
+def encode(s, version=VERSION):
+    """IDE 18 fields of settings s (with the writer's +0 canonicalization).
+    version=1 gives the row a version 1 build wrote for the same settings."""
+    if version not in LENGTHS:
+        raise ValueError(f'unknown {TAG} version {version}')
+    s = {**SETTINGS, **s}
+    row = [version]
     for name in DOUBLES:
         row += words(0.0 if s[name] == 0 else s[name])
     row += [int(s['running']), int(s['virtual_in_s']), int(s['explicit_sum']),
             int(s['kl_sum']), s['copies']]
     row += list(s['folds'])
+    if version >= 2:
+        row += [s['kernel'], int(s['sudakov_remnant']), int(s['run_hard'])]
     return row
 
 
 def decode(values):
-    if len(values) != LENGTH:
-        raise ValueError(f'{TAG} needs {LENGTH} integers, found {len(values)}')
+    """Settings of a row of any known version (only the fields it stores)."""
+    if not values or values[0] not in LENGTHS:
+        raise ValueError(f'{TAG} has unknown version {values[0] if values else None}')
+    if len(values) != LENGTHS[values[0]]:
+        raise ValueError(f'{TAG} version {values[0]} needs {LENGTHS[values[0]]} integers, '
+                         f'found {len(values)}')
     v = values
-    return {'version': v[0], 'qcut': double(*v[1:3]), 'ratio': double(*v[3:5]),
-            'density': double(*v[5:7]), 'running': bool(v[7]), 'virtual_in_s': bool(v[8]),
-            'explicit_sum': bool(v[9]), 'kl_sum': bool(v[10]), 'copies': v[11],
-            'folds': tuple(v[12:15])}
+    s = {'version': v[0], 'qcut': double(*v[1:3]), 'ratio': double(*v[3:5]),
+         'density': double(*v[5:7]), 'running': bool(v[7]), 'virtual_in_s': bool(v[8]),
+         'explicit_sum': bool(v[9]), 'kl_sum': bool(v[10]), 'copies': v[11],
+         'folds': tuple(v[12:15])}
+    if v[0] >= 2:
+        s.update(kernel=v[15], sudakov_remnant=bool(v[16]), run_hard=bool(v[17]))
+    return s
 
 
-def problem(values):
-    """Python mirror of deltar3_marker_problem: '' for a valid row."""
-    if len(values) != LENGTH or any(not -2**31 <= v < 2**31 for v in values):
-        return 'not 15 int32 values'
-    if values[0] != VERSION:
+def problem(values, current=False):
+    """'' for a valid row of any known version (offline analysis of historical
+    grids). With current=True, the Python mirror of deltar3_marker_problem of
+    this build, which accepts only version VERSION."""
+    values = list(values)
+    version = values[0] if values else None
+    if current and version != VERSION:
         return 'unsupported schema version'
+    if version not in LENGTHS:
+        return 'unsupported schema version'
+    if len(values) != LENGTHS[version] or any(not -2**31 <= v < 2**31 for v in values):
+        return f'not {LENGTHS[version]} int32 values'
     for k, name in enumerate(DOUBLES):
         hi = values[2 + 2 * k]
         if hi < 0:
@@ -102,8 +141,10 @@ def problem(values):
         return 'ratio below 1'
     if s['density'] < 1:
         return 'density below 1'
-    if any(v not in (0, 1) for v in values[7:11]):
+    if any(v not in (0, 1) for v in values[7:11] + values[16:18]):
         return 'logical field'
+    if version >= 2 and values[15] not in KERNELS:
+        return 'kernel not 0, 1 or 2'
     for name, required in REQUIRED.items():
         if s[name] != required:
             return f'deltar_mode=3 requires {name}={required}'
@@ -117,14 +158,18 @@ def marker_rows(grid):
 
 
 def read_marker(grid):
+    """Integers of the IDE 18 row of grid text (None without one). Rows of
+    every known version are returned; values[0] is the version."""
     rows = marker_rows(grid)
     if len(rows) > 1:
         raise ValueError(f'more than one {TAG} row')
     if not rows:
         return None
     values = [int(v) for v in grid.splitlines()[rows[0]].split()[2:]]
-    if len(values) != LENGTH:
-        raise ValueError(f'{TAG} row has {len(values)} fields')
+    if not values or values[0] not in LENGTHS:
+        raise ValueError(f'{TAG} row has unknown version {values[0] if values else None}')
+    if len(values) != LENGTHS[values[0]]:
+        raise ValueError(f'{TAG} version {values[0]} row has {len(values)} fields')
     return values
 
 
@@ -164,11 +209,13 @@ def altered(values, field):
         v[k:k + 2] = words(next_double(double(v[k], v[k + 1])))
     elif field == 'version':
         v[0] += 1
-    elif field in ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum'):
-        k = 7 + ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum').index(field)
+    elif field in LOGICALS:
+        k = FIELDS.index(field) + 3  # after the three doubles' second words
         v[k] = 1 - v[k]
     elif field == 'copies':
         v[11] = 2 if v[11] == 1 else 1
+    elif field == 'kernel':
+        v[15] = (v[15] + 1) % len(KERNELS)
     else:
         k = 12 + ('fold_xi', 'fold_y', 'fold_phi').index(field)
         v[k] = 2 if v[k] == 1 else 1
@@ -272,14 +319,15 @@ end module mint_module
 program grid18_harness
 ! stdin: action imode fixed_order deltar_mode qcut ratio density running
 !        virtual_in_s explicit_sum kl_sum copies fold_xi fold_y fold_phi
-!        strength cap
+!        strength cap kernel sudakov_remnant run_hard
   use mint_module
   implicit none
   character(len=8) :: action
-  integer :: deltar_mode,deltar_trials,deltar_profile,folds(3)
+  integer :: deltar_mode,deltar_trials,deltar_profile,folds(3),deltar_kernel
   double precision :: deltar_strength,deltar_cap,deltar_qfactor
   double precision :: deltar_qcut,deltar_ratio,deltar_density
   logical :: deltar_damping,deltar_guard,deltar_running
+  logical :: deltar_sudakov_remnant,deltar_run_hard
   common /c_deltar_mode/ deltar_mode
   common /c_deltar_strength/ deltar_strength
   common /c_deltar_cap/ deltar_cap
@@ -292,6 +340,9 @@ program grid18_harness
   common /c_deltar_ratio/ deltar_ratio
   common /c_deltar_density/ deltar_density
   common /c_deltar_running/ deltar_running
+  common /c_deltar_kernel/ deltar_kernel
+  common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
+  common /c_deltar_run_hard/ deltar_run_hard
   deltar_qfactor=2.5d0
   deltar_trials=4
   deltar_damping=.true.
@@ -299,7 +350,7 @@ program grid18_harness
   deltar_profile=3
   read(*,*) action,imode,fixed_order,deltar_mode,deltar_qcut,deltar_ratio,deltar_density, &
        deltar_running,MCVirtualInS,FKSExplicitSum,MCExplicitKLSum,MCSFoldCopies,folds, &
-       deltar_strength,deltar_cap
+       deltar_strength,deltar_cap,deltar_kernel,deltar_sudakov_remnant,deltar_run_hard
   ifold(ndim-2)=folds(1)*MCSFoldCopies
   ifold(ndim-1)=folds(2)
   ifold(ndim)=folds(3)
@@ -350,12 +401,15 @@ def fortran_logical(x):
 
 def run_harness(binary, directory, action, imode, mode, s=SETTINGS, fixed_order=False,
                 strength=0.0, cap=0.0):
-    """Run the harness in directory (holding mint_grids for a read)."""
+    """Run the harness in directory (holding mint_grids for a read). Settings
+    missing from s take their SETTINGS values."""
+    s = {**SETTINGS, **s}
     fields = [action, imode, fortran_logical(fixed_order), mode,
               repr(float(s['qcut'])), repr(float(s['ratio'])), repr(float(s['density'])),
               fortran_logical(s['running']), fortran_logical(s['virtual_in_s']),
               fortran_logical(s['explicit_sum']), fortran_logical(s['kl_sum']), s['copies'],
-              *s['folds'], repr(float(strength)), repr(float(cap))]
+              *s['folds'], repr(float(strength)), repr(float(cap)), s['kernel'],
+              fortran_logical(s['sudakov_remnant']), fortran_logical(s['run_hard'])]
     text = ' '.join(str(f) for f in fields) + '\n'
     return subprocess.run([str(binary)], cwd=directory, input=text, capture_output=True,
                           text=True, timeout=60)

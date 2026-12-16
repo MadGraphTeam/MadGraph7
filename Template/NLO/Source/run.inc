@@ -100,8 +100,9 @@ c Require the mark to clear the shower's forced-branching bound.
       common /c_deltar_guard/ deltar_guard
 c deltar_mode 3 is another prescription: MG7 makes the first emission
 c from two independent lists with a common matching Sudakov. It reads
-c only the four settings below (modes 0 to 2 ignore them) and needs the
-c forward-trial settings above at their defaults.
+c only the seven settings below (modes 0 to 2 ignore them) and needs the
+c forward-trial settings above at their defaults. Any combination of
+c the seven is accepted; the defaults reproduce the earlier mode 3.
 c Technical resolution q0 in GeV (positive); below it, Born projection.
       double precision      deltar_qcut
       common /c_deltar_qcut/ deltar_qcut
@@ -115,6 +116,20 @@ c Factor (at least 1) on the default logarithmic proposal intensity.
 c Running alpha_s(q) in the first-emission law.
       logical                  deltar_running
       common /c_deltar_running/ deltar_running
+c First-emission kernel: 0 guided by the real emission (bounded by
+c deltar_ratio, the earlier default), 1 anchored to the positive native
+c MC and bounded above by deltar_ratio times the real emission, 2 the
+c same anchor without the upper bound (diagnostics only).
+      integer                 deltar_kernel
+      common /c_deltar_kernel/ deltar_kernel
+c Also apply the first-emission survival to the hard complement.
+      logical                          deltar_sudakov_remnant
+      common /c_deltar_sudakov_remnant/ deltar_sudakov_remnant
+c With deltar_running, also dress the hard part with the running
+c coupling and PDF factor (earlier default). False dresses only the
+c unitary hazard and keeps the finite hard difference at fixed scales.
+      logical                   deltar_run_hard
+      common /c_deltar_run_hard/ deltar_run_hard
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

@@ -124,6 +124,11 @@ class TestMintChannels(unittest.TestCase):
 SUPPORT = '''
 module FKSParams
 logical :: use_poly_virtual=.false.
+logical :: MCVirtualInS=.false.,MCSumVirtualHelicities=.false.
+logical :: MCExplicitKLSum=.false.,MCGroupHistoryRows=.false.,MCSumHistoryFlows=.false.
+logical :: FKSExplicitSum=.true.
+integer :: MCHistoryScaleFolds=1,MCSFoldCopies=1
+double precision :: MCVirtualEnvelopeFactor=1d0,MCOrdinaryEnvelopeFactor=1d0
 integer :: VirtTrickSurrogate=0
 double precision :: virt_fraction=1d0,min_virt_fraction=.005d0
 end module
