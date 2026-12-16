@@ -113,7 +113,7 @@ else
 endif
 MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
 	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o \
-	deltar_pairing.o deltar_mint.o s_fold_copies.o $(DELTAR_BACKEND)
+	deltar_pairing.o deltar_mint.o deltar_first.o deltar_local.o s_fold_copies.o $(DELTAR_BACKEND)
 
 # Files for check_poles
 POLES= $(RUN) check_poles.o BinothLHA.o write_event.o handling_lhe_events.o
@@ -290,7 +290,8 @@ native_mc_point.o: mc_point_state.o genps_fks.o weight_lines.o mc_native_context
 mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o
 mc_event_queues.o: mc_event_records.o mc_decision_ledger.o mint_module.o
 mc_native_generation.o: mc_event_queues.o mc_native_cohort.o
-driver_mintMC.o: mc_native_generation.o deltar_mint.o s_fold_copies.o
+driver_mintMC.o: mc_native_generation.o deltar_mint.o deltar_local.o s_fold_copies.o
+deltar_local.o: deltar_first.o genps_fks.o weight_lines.o mint_module.o FKSParams.o scale_module.o run.inc genps.inc nexternal.inc nFKSconfigs.inc fks_info.inc
 s_fold_copies.o: weight_lines.o mint_module.o FKSParams.o scale_module.o mc_point_state.o
 deltar_mint.o: deltar_pairing.o weight_lines.o mint_module.o FKSParams.o process_module.o scale_module.o mc_native_context.o run.inc
 driver_mintMC.o fks_singular.o: mc_point_state.o

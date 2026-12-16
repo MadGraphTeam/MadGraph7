@@ -122,7 +122,8 @@ c get info on beam and PDFs
       use process_module
       use scale_module
       use weight_lines, only: g_strong,picked_scale_contr,
-     $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling
+     $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling,
+     $     first_scale,first_aux,ifold_cnt
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -136,6 +137,7 @@ c get info on beam and PDFs
       double precision aqcd,aqed
       character*1000 buff
       double precision predicted_cap
+      integer first_kind
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -179,6 +181,15 @@ c limits; Delta additionally records the effective directed scales.
          scalup_a(1:npart,1:npart)=shower_scale_a(1:npart,1:npart)
       endif
 c
+! Mode 3 has already generated the hardest emission (or integrated
+! down to the cutoff). Supply a common ceiling as well as the tighter
+! directed dipole bounds. The scalar also labels the real events.
+      if (allocated(first_scale)) then
+         SCALUP=first_scale(icontr_picked)
+         if (iSorH_lhe.eq.1) SCALUP=deltar_ceiling(iproc_picked)
+         if (.not.(SCALUP.gt.0d0)) error stop 'DeltaR: missing continuation scale'
+         scalup_a(:npart,:npart)=min(scalup_a(:npart,:npart),SCALUP)
+      endif
 c The coupling in coupl.inc is that of the last phase-space evaluation
 c (and 'setrun' in 'write_header_init' resets it). Use the one stored
 c with the picked event's contributions.
@@ -209,6 +220,12 @@ c
      &         ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
      &         ,scale2_lhe(nFKSprocess),kwgtinfo,nexternal,iwgtnumpartn
      &         ,zero,zero,zero,zero,zero
+      endif
+! DR3 0 = empty, 1 = H plus first S emission, 2 = hard complement.
+      if (allocated(first_scale)) then
+         first_kind=0
+         if (iSorH_lhe.eq.2) first_kind=merge(1,2,ifold_cnt(icontr_picked).gt.first_aux)
+         write(buff(len_trim(buff)+1:),'(a,i1,1x,es22.14)') ' DR3 ',first_kind,SCALUP
       endif
 ! In closure runs the actual weight and scales stay at their Delta
 ! values. Append the controlled fraction and a sampled alternative

@@ -4,6 +4,7 @@ c     This is the driver for the whole calculation
 c**************************************************************************
       use extra_weights
       use deltar_mint, only: deltar_check,deltar_report
+      use deltar_local, only: local_setup,local_enabled=>enabled
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
      $     decision_context,current_draw,stage_output,stage_setup
@@ -34,6 +35,8 @@ C
       include 'genps.inc'
       include 'nFKSconfigs.inc'
       integer ncall_virt,ncall_novi
+      integer ini_fin_fks
+      common/fks_channels/ini_fin_fks
       logical history_options
       integer row_audit
       character(8) audit_setting
@@ -277,8 +280,9 @@ c     Prepare the MINT folding
       if ((MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1).and.qed_matching)
      $     error stop 'Virtual, S-fold and history options require QCD matching'
       call deltar_check()
+      if (deltar_mode.eq.3) call local_setup(native_mc_capacity,ini_fin_fks)
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
-     $     ,product(ifold(1:ndim)))
+     $     ,merge(max_fold,product(ifold(1:ndim)),local_enabled))
       if(native_mc_capacity.gt.1)then
 c The cohort interleaves its lanes between real-emission waves. Give
 c each lane its own Born cache slots so a resumed lane finds its Born.
@@ -494,7 +498,7 @@ c Randomly pick the contribution that will be written in the event file
       call cpu_time(job_finished)
       tTot=job_finished-job_started
       call timing_report(tTot)
-      if (deltar_mode.ne.0) call deltar_report()
+      if (deltar_mode.eq.1.or.deltar_mode.eq.2) call deltar_report()
       if (MCGroupHistoryRows.and.imode.ge.1) write(*,'(a,2(1x,i0))')
      $     'MG7_HIST matches opposite',history_matches,history_opposite
       call report_native_draws()
@@ -516,6 +520,8 @@ c Randomly pick the contribution that will be written in the event file
 
 
       subroutine select_native_event(event_weight,x,weight)
+      use deltar_local, only: local_enabled=>enabled
+      use weight_lines, only: deltar_scale_owner
       use mint_module, only: ndim,ndimmax,max_fold
       use FKSParams, only: MCGroupHistoryRows,MCSFoldCopies
       use s_fold_copies, only: project_s_copies
@@ -528,6 +534,7 @@ c Randomly pick the contribution that will be written in the event file
       common /c_vegas_x_fold/x_save,ifold_picked
       chosen_granny=0
       if (MCSFoldCopies.gt.1) call project_s_copies(granny=chosen_granny)
+      if (local_enabled) chosen_granny=deltar_scale_owner(1)
       call pick_unweight_contr(sector,ifold_picked,chosen_granny)
       call update_fks_dir(sector)
       weight=event_weight
@@ -537,7 +544,7 @@ c Randomly pick the contribution that will be written in the event file
       endif
 ! A combined leader may contain another group's mapped row. The
 ! nominal-only guard above forbids reweighting these merged records.
-      if (.not.MCGroupHistoryRows.and.MCSFoldCopies.eq.1) call fill_rwgt_lines
+      if (.not.local_enabled.and..not.MCGroupHistoryRows.and.MCSFoldCopies.eq.1) call fill_rwgt_lines
       x(:ndim)=x_save(:ndim,ifold_picked)
       end
 
@@ -817,12 +824,35 @@ c     Older native event jobs continue directly with the integer pair.
 
       function sigintF(xx,vegas_wgt,ifl,f)
       use mc_native_points, only: native_mc_point,mc_wait_real
-      use mint_module, only: ndimmax,nintegrals
+      use mint_module, only: ndim,ndimmax,nintegrals
+      use deltar_local, only: local_enabled=>enabled,local_reset,local_draw,naux,nfold,sites
+      use weight_lines, only: first_proposal
+      use mc_decision_ledger, only: decision_context,current_draw,stage_physics,stage_closing
       implicit none
-      double precision sigintF,xx(ndimmax),vegas_wgt,f(nintegrals)
-      integer ifl
+      double precision sigintF,xx(ndimmax),vegas_wgt,f(nintegrals),z(ndimmax)
+      integer ifl,site
       type(native_mc_point),save :: point
       point%batched=.false.
+      if (local_enabled.and.ifl.eq.0) call local_reset()
+! The additional folds have unit integration volume in the flat cube.
+! They leave both the MINT base cell and the ordinary X folds intact.
+      if (local_enabled.and.ifl.eq.2.and..not.point%sample%rejected) then
+         call local_draw()
+         first_proposal=.true.
+         z(1:ndim-3)=xx(1:ndim-3)
+         do site=naux+1,nfold
+            call decision_context(current_draw,site,stage_physics)
+            z(ndim-2:ndim)=sites(:,site)
+            do
+               call sigintF_advance(point,z,1d0,1,f)
+               if (point%status.ne.mc_wait_real) exit
+               call resolve_native_real_scalar(point%emission%request)
+            enddo
+            if (point%sample%rejected) exit
+         enddo
+         first_proposal=.false.
+         call decision_context(current_draw,nfold,stage_closing)
+      endif
       do
          call sigintF_advance(point,xx,vegas_wgt,ifl,f)
          if(point%status.ne.mc_wait_real)exit
@@ -833,6 +863,8 @@ c     Older native event jobs continue directly with the integer pair.
 
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
       use deltar_mint, only: deltar_apply
+      use deltar_local, only: local_enabled=>enabled,local_site,local_born,local_combine,
+     $     nx_local=>naux,nt_local=>nfold,local_emitter
       use s_fold_copies, only: project_s_copies,copy_scale,reset_copy_scales
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
@@ -1022,6 +1054,7 @@ c "npNLO".
          wgt_me_born=0d0
          if (ickkw.eq.3) call set_FxFx_scale(0,p)
          call update_vegas_x(xx,x_local)
+         if (local_enabled) call local_site(ifold_counter,vegas_wgt,x_local(ndim-2:ndim))
          do i=1,nndim
             x_save(i,ifold_counter)=x_local(i)
          enddo
@@ -1093,6 +1126,17 @@ c 1/proc_map(0,0)*point%sample%group_probability)
             sum_xbjrk=point%outer%born%xbjrk
             have_sum_born=.true.
          endif
+         if (local_enabled) then
+            if (.not.point%outer%born%event_projection) error stop 'DeltaR: no Born projection'
+            if (point%shared_born) then
+               if (any(point%outer%born%p.ne.point%sum_born).or.
+     $             any(point%outer%born%xbjrk.ne.point%sum_xbjrk))
+     $            error stop 'DeltaR: radiation changed the shared Born'
+            endif
+! Additional sites carry real and MC lines only. Do not deposit a
+! second copy of the Born or virtual integral on them.
+            if (ifold_counter.gt.nx_local) goto 11
+         endif
          call compute_prefactors_nbody(vegas_wgt)
          call set_cms_stuff(izero)
          if (ickkw.eq.3) call set_FxFx_scale(1,p1_cnt(0,1,0))
@@ -1102,6 +1146,7 @@ c 1/proc_map(0,0)*point%sample%group_probability)
             pass_cuts_check=.true.
             call set_born_spread_point(x_local(ndim-2),
      $           x_local(ndim-1),ifold_counter)
+            if (local_enabled) call local_born(point%outer%born,nFKS_picked_nbody,ifold_counter)
             call set_alphaS(p1_cnt(0,1,0))
             call include_multichannel_enhance(1)
             if (abrv.eq.'born') then
@@ -1181,6 +1226,9 @@ c The n+1-body contributions (including counter terms)
             wgt_me_real=0d0
             wgt_me_born=0d0
             iFKS=proc_map(point%sample%group,point%sector_index)
+            if (local_enabled.and.ifold_counter.gt.nx_local) then
+               if (local_emitter(ifold_counter).ne.min(fks_i_d(iFKS),fks_j_d(iFKS))) goto 230
+            endif
             call update_fks_dir(iFKS)
             if (qed_matching) call init_process_module_nbody_wrapper()
             if (FKSExplicitSum.and.have_sum_born) then
@@ -1398,7 +1446,7 @@ c check if event or counter-event passes cuts
          if(nonfinite_contribution)goto 900
       elseif(ifl.eq.2) then
          if (ifold_counter .ne.
-     $       ifold(ifold_energy)*ifold(ifold_yij)*ifold(ifold_phi)) then
+     $       merge(nt_local,ifold(ifold_energy)*ifold(ifold_yij)*ifold(ifold_phi),local_enabled)) then
             write (*,*) "ERROR in folding parameters (driver_mintMC.f)"
      $           ,ifold_counter,ifold_energy,ifold_yij,ifold_phi
             write (*,*) ifold(:)
@@ -1426,13 +1474,17 @@ c Include the weight from the bias_function
          enddo
          if(nonfinite_contribution)goto 900
 c Sum the contributions that can be summed before taking the ABS value
-         call sum_identical_contributions
+         if (local_enabled) then
+            call local_combine()
+         else
+            call sum_identical_contributions
+         endif
          if (MCGroupHistoryRows.and.imode.ge.1)
      $        call combine_history_rows(nexternal,history_flavours)
 ! Use the original grid training. In step 1 and generation only,
 ! the residual virtual is separate and the same nonvirtual weights
 ! determine both the absolute integral and the selected event.
-         if (deltar_mode.ne.0.and.imode.ge.1) then
+         if (deltar_mode.ne.0.and..not.local_enabled.and.imode.ge.1) then
             if (point%shared_born) then
                call deltar_apply(point%sum_born,point%sum_xbjrk,.true.)
             else

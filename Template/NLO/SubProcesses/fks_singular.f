@@ -1050,7 +1050,7 @@ c Other consumers, including flow sums, drain this same staged calculation.
 ! G replacement. During H repartitioning add_wgt discards S records.
       use mc_counterterms, only: gfactsf,gfactcl,gfactazi
       use mint_module, only: pass_cuts_check
-      use weight_lines, only: mc_H_only,mc_S_only
+      use weight_lines, only: mc_H_only,mc_S_only,first_proposal
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
@@ -1100,6 +1100,9 @@ c Other consumers, including flow sums, drain this same staged calculation.
             endif
             call set_alphaS(p1_cnt(0,1,0))
             if (counter_pass.eq.1) call include_multichannel_enhance(3)
+! The independent first-emission sites still use the outer integration
+! channel. Only after applying its weight can we skip the S counterterms.
+            if (first_proposal) mc_H_only=.true.
             replace_MC_subt=(1d0-gfactsf)*probne
             call compute_soft_counter_term(replace_MC_subt)
             call set_cms_stuff(1)
@@ -1122,6 +1125,7 @@ c Other consumers, including flow sums, drain this same staged calculation.
       end
 
       subroutine compute_MC_subt_term(p,p_cms,probne)
+      use mint_module, only: imode
       use mc_counterterms, only: compute_MCsubtraction_kl,compute_delta,
      $     bogus_probne_fun,get_qMC
       use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev,p_born,xbjrk_cnt
@@ -1138,6 +1142,7 @@ c     respectively.
       include 'timing_variables.inc'
       include 'coupl.inc'
       include 'orders.inc'
+      include 'run.inc'
       integer iconnect,n_connect
       double precision p(0:3,nexternal),probne,fks_Sij,sevmc_Hev,sevmc_Sev,g22,wgt1,xlum_mc_fact,fks_Hij,
      $     amp_split_xmcxsec(amp_split_size,2),xi,y,z(2),p_cms(0:3,nexternal)
@@ -1168,8 +1173,9 @@ c Use the coordinates of the active map, including the resonance frame.
      $     ,p_cms,p_born,include_gfun,z,n_connect
      $     ,amp_split_xmcxsec)
       if (mcatnlo_delta_mod) then
-!     include Delta
-         call compute_delta(p,probne)
+! Mode 3 needs the undamped R and M. Its common matching Sudakov
+! is supplied by competition on the explicit first-emission sites.
+         if (deltar_mode.ne.3.or.imode.eq.0) call compute_delta(p,probne)
       else
 !     Compute the artificial P_b from THIS history's kinematics, once.
 !     It also returns to the driver for its G terms and real H/S split;
@@ -2372,7 +2378,7 @@ c        contribution
 
 ! Repartitioning re-evaluates complete native histories, but their S
 ! contributions have already been included by the ordinary outer driver.
-      if (mc_H_only) then
+      if (mc_H_only.or.first_proposal) then
          if (type.ne.1 .and. type.ne.13 .and.
      $        (type.lt.8 .or. type.gt.10)) return
       endif

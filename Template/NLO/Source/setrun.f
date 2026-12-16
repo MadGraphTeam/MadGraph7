@@ -47,6 +47,10 @@ c any of them. In particular a missing guard must not opt out of it.
       deltar_damping=.true.
       deltar_guard=.true.
       deltar_profile=0
+      deltar_qcut=1d0
+      deltar_ratio=1.5d0
+      deltar_density=1d0
+      deltar_running=.true.
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

@@ -1,0 +1,418 @@
+! Adapter for the scalar, unmerged, nominal QCD path of the local
+! first-emission prescription. X is the original folded radiation
+! integral. Append two independent Poisson lists at the *same Born*.
+! Only the radiation coordinates change. MINT's draw and grid stay put.
+      module deltar_local
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mint_module, only: max_fold,ndim,ifold,imode,first_norms
+      use deltar_first, only: proposal,split_real,combine_first,resolution
+      implicit none
+      private
+      public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
+     $       enabled,naux,nfold,sites,local_emitter
+      logical :: enabled=.false.
+      integer :: naux=0,nfold=0,ends(0:2)
+      double precision :: volume(max_fold),sites(3,max_fold)
+      double precision :: deposit,hard
+      integer :: local_emitter(max_fold)
+      type(proposal),allocatable :: law(:)
+      contains
+      subroutine local_setup(capacity,split)
+      use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
+     $     MCSubtractionAtFixedFlow,MCSFoldCopies,separate_flavour_configs
+      implicit none
+      include 'run.inc'
+      include 'nexternal.inc'
+      integer,intent(in) :: capacity,split
+      if (.not.MCVirtualInS.or..not.FKSExplicitSum.or.MCExplicitKLSum.or.
+     $    .not.MCSubtractionAtFixedFlow.or.MCSFoldCopies.ne.1)
+     $    error stop 'DeltaR mode 3 requires MCVirtualInS, FKSExplicitSum, fixed flow, MCExplicitKLSum off, MCSFoldCopies=1'
+      if (capacity.ne.1.or.split.ne.0.or.born_spreading.or.separate_flavour_configs)
+     $    error stop 'DeltaR mode 3 requires scalar, combined ISR/FSR and flavours, no Born spreading'
+      if (.not.all(ieee_is_finite([deltar_qcut,deltar_ratio,deltar_density])).or.
+     $    deltar_qcut.le.0d0.or.deltar_ratio.lt.1d0.or.deltar_density.lt.1d0)
+     $    error stop 'DeltaR mode 3: invalid qcut, ratio or density'
+      if (deltar_strength.ne.1d0.or.deltar_cap.ne.0d0.or.deltar_trials.ne.1.or.
+     $    .not.deltar_damping.or..not.deltar_guard.or.deltar_profile.ne.0.or.deltar_qfactor.ne.1d0)
+     $    error stop 'DeltaR mode 3 requires forward-trial parameters at their defaults'
+      enabled=imode.ge.1
+      if (.not.allocated(law)) allocate(law(nexternal-1))
+      naux=product(ifold(1:ndim))
+      if (naux.ge.max_fold) error stop 'DeltaR mode 3 needs space for radiation proposals'
+      write(*,*) 'MG7_DR3 qcut ratio density running:',
+     $           deltar_qcut,deltar_ratio,deltar_density,deltar_running
+      end subroutine
+
+      subroutine local_reset()
+      nfold=naux
+      ends=0
+      deposit=0d0
+      hard=0d0
+      local_emitter=0
+      law=proposal()
+      end subroutine
+
+      subroutine local_site(f,vol,z)
+      integer,intent(in) :: f
+      double precision,intent(in) :: vol,z(3)
+      if (f.gt.nfold) error stop 'DeltaR: unknown radiation site'
+      volume(f)=vol
+      if (f.le.naux) sites(:,f)=z
+      end subroutine
+
+! The regulated Born contribution is deposited with an auxiliary
+! radiation Jacobian. Recover the common factor Z_X such that the
+! type-2 sum per flavour is Z_X b_j. Both multichannel enhancement
+! and luminosity multiply b_j later. Do this BEFORE channel enhancement.
+      subroutine local_born(born,sector,f)
+      use fks_radiation_maps, only: isr_stiny,isr_ctiny
+      use fks_phase_space, only: fks_born_point,plain_born_measure
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      include 'run.inc'
+      type(fks_born_point),intent(in) :: born
+      integer,intent(in) :: sector,f
+      double precision f_b,f_nb,sym,born_sym,deg,flat,casimir,c,pt,pi
+      integer ngluons,nquarks(-6:6),nphotons,i,r,rep
+      common /factor_nbody/ f_b,f_nb
+      common /numberofparticles/ sym,born_sym,deg,ngluons,nquarks,nphotons
+      if (.not.born%event_projection) error stop 'DeltaR mode 3 requires event projection'
+      if (f_b.le.0d0) return
+      flat=plain_born_measure(born)*born_sym
+      if (.not.(flat.gt.0d0)) error stop 'DeltaR: invalid underlying Born density'
+! The auxiliary ISR chart for a passing endpoint integrates to the
+! regulated volume, not unity. Deposit just the Born uniformly in the
+! original cube. The subtracted NLO terms retain the native Jacobians.
+! An FSR endpoint can depend on the radiation, so keep its normalized
+! native deposit (compute_prefactors_nbody removes its cutoff factor).
+      if (fks_j_d(sector).le.nincoming) then
+         flat=flat*(1d0-isr_stiny)*(1d0-isr_ctiny)
+         f_b=flat*volume(f)
+      endif
+      deposit=deposit+f_b/flat
+      if (hard.gt.0d0) return
+! A single hard reference. A Born jet supplies a lower radiation
+! scale than the partonic collision energy. Massive quarks have no
+! massless collinear pole but contribute to the proposal intensity.
+      hard=born%sqrtshat
+      pi=4d0*atan(1d0)
+      casimir=0d0
+      do i=1,nexternal-1
+         r=merge(i,i+1,i.lt.fks_i_d(sector))
+         rep=abs(particle_type_d(sector,r))
+         if (rep.ne.3.and.rep.ne.8) cycle
+         c=merge(3d0,4d0/3,rep.eq.8)
+         if (born%mass(i).gt.0d0) c=0.5d0*c
+         casimir=casimir+c
+! Independent Poisson processes for the coloured Born legs. All
+! flavour changes and FKS partitions of one leg compete at a single
+! site. The marks of all legs compete for the same hardest emission.
+         law(i)%length=log(born%sqrtshat/deltar_qcut)
+         law(i)%beam_log=tiny(1d0)
+         if (i.le.nincoming) law(i)%beam_log=max(tiny(1d0),-log(born%xbjrk(i)))
+         if (i.le.nincoming.and.deltar_running) law(i)%beam_band=5d0/born%sqrtshat
+         law(i)%xi_min=isr_stiny
+         law(i)%angle_min=isr_ctiny
+         law(i)%coefficient=deltar_density*4d0*c*0.4d0/pi
+         if (i.gt.nincoming.and.born%mass(i).eq.0d0) then
+            pt=norm2(born%p(1:2,i))
+            hard=min(hard,max(pt,deltar_qcut))
+         endif
+      enddo
+      hard=hard*shower_scale_factor
+      if (.not.(hard.gt.0d0).or.casimir.le.0d0)
+     $   error stop 'DeltaR: no hard scale or coloured radiator'
+      end subroutine
+
+      subroutine local_draw()
+      double precision,external :: ran2
+      integer l,n,leg
+      do l=1,2
+         do leg=1,size(law)
+            if (law(leg)%coefficient.le.0d0) cycle
+            call law(leg)%draw(ran2,sites(:,nfold+1:),n)
+            local_emitter(nfold+1:nfold+n)=leg
+            nfold=nfold+n
+         enddo
+         ends(l)=nfold-naux
+      enddo
+      end subroutine
+
+! The next shower owns any non-perturbative forced branching.
+! This is the PYTHIA8 SimpleSpaceShower::forcedBranchingPTmax
+! implementation for the masses written in the LHE header.
+      double precision function shower_floor(incoming)
+      integer,intent(in) :: incoming(2)
+      double precision mcmass(21)
+      mcmass=0d0
+      include 'MCmasses_PYTHIA8.inc'
+      shower_floor=0d0
+      if (any(abs(incoming).eq.4)) shower_floor=sqrt(2d0)*max(1.2d0,mcmass(4))
+      if (any(abs(incoming).eq.5)) shower_floor=max(shower_floor,sqrt(2d0)*max(4d0,mcmass(5)))
+      end function
+
+! On the backward-evolution leg replace f_R(mu_F,R)/f_B(mu_F,B)
+! by f_R(q)/f_B(q). All x factors and fluxes stay in the native R.
+! This ratio multiplies BOTH the kernel and the singular real target.
+! Keep fixed scales where the perturbative PDF ratio is undefined.
+      double precision function evolution(beam,q,ir,jr,ib,jb)
+      use weight_lines, only: bjx,parton_pdg,parton_pdg_uborn,scales2
+      implicit none
+      include 'run.inc'
+      integer,intent(in) :: beam,ir,jr,ib,jb
+      double precision,intent(in) :: q
+      integer fr,fb
+      double precision xr,xb,real_fix,real_run,born_fix,born_run
+      double precision,external :: pdg2pdf
+      evolution=1d0
+      fr=parton_pdg(beam,jr,ir)
+      fb=parton_pdg_uborn(beam,jb,ib)
+      if (fr.eq.21) fr=0
+      if (fb.eq.21) fb=0
+      xr=bjx(beam,ir)
+      xb=bjx(beam,ib)
+      real_fix=pdg2pdf(lpp(beam),fr,beam,xr,sqrt(scales2(3,ir)))
+      real_run=pdg2pdf(lpp(beam),fr,beam,xr,q)
+      born_fix=pdg2pdf(lpp(beam),fb,beam,xb,sqrt(scales2(3,ib)))
+      born_run=pdg2pdf(lpp(beam),fb,beam,xb,q)
+      if (min(real_fix,real_run,born_fix,born_run).gt.0d0)
+     $     evolution=(real_run/real_fix)*(born_fix/born_run)
+      if (.not.ieee_is_finite(evolution)) error stop 'DeltaR: invalid PDF evolution'
+      end function
+
+      subroutine local_combine()
+      use weight_lines
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      include 'run.inc'
+      integer iproc_save(fks_configs),eto(maxproc,fks_configs),
+     $     etoi(maxproc,fks_configs),maxproc_found
+      common/cproc_combination/iproc_save,eto,etoi,maxproc_found
+      integer i,j,s,f,ib,is,f0,s0,a,na,p,ny,js,nr,leg,lo,hi,edge(0:nexternal-1)
+      integer jb,nrow
+      integer,allocatable :: leader(:,:),sec(:),row(:)
+      double precision,allocatable :: rw(:,:,:),mc(:,:,:),q(:,:),ratio(:,:),born(:),nlo(:)
+      double precision,allocatable :: radiative(:,:),hazard(:,:),strength(:,:),t(:,:),h(:,:)
+      double precision,allocatable :: r(:),m(:),res(:),fac(:),k(:),y(:),fin(:)
+      double precision reference,norm,signed_w,base,w0,empty(2),debit(2),flat,alpha,pi,local_q,q0
+      double precision,external :: alphas
+
+      if (icontr.eq.0) return
+      pi=4d0*atan(1d0)
+      nr=maxproc_found
+      ny=nfold-naux
+      allocate(leader(fks_configs,nfold),q(fks_configs,nfold),ratio(fks_configs,nfold))
+! The current weight-line capacity can be smaller than the number
+! of flavours of a sector whose cuts failed. It still has zero rows.
+      nrow=maxval(iproc_save(1:fks_integrated))
+      allocate(rw(nrow,fks_configs,nfold),mc(nrow,fks_configs,nfold))
+      allocate(born(nr),nlo(nr))
+      rw=0d0
+      mc=0d0
+      q=0d0
+      ratio=1d0
+      born=0d0
+      nlo=0d0
+      leader=0
+      is=0
+      reference=0d0
+      norm=0d0
+      if (allocated(first_scale)) deallocate(first_scale)
+      allocate(first_scale(icontr))
+      first_scale=0d0
+      first_aux=naux
+! No KL sum: one distinct event per (fold, FKS map, real flavour).
+! Include every order, every luminosity and every G replacement.
+! Only X supplies Born, virtual, remnant and projected NLO terms.
+      do i=1,icontr
+         f=ifold_cnt(i)
+         s=nFKS(i)
+         if (f.lt.1.or.f.gt.nfold.or.niproc(i).ne.iproc_save(s))
+     $        error stop 'DeltaR: invalid sector or flavour map'
+         if (itype(i).eq.11.or.itype(i).eq.14)
+     $        error stop 'DeltaR: unexpected damped real or separate virtual'
+         if (f.le.naux) then
+            reference=reference+wgts(1,i)
+            norm=norm+abs(wgts(1,i))
+            if (itype(i).eq.2.and.is.eq.0) is=i
+            do j=1,niproc(i)
+               js=eto(j,s)
+               if (js.lt.1.or.js.gt.nr) error stop 'DeltaR: no projected flavour'
+               nlo(js)=nlo(js)+parton_iproc(j,i)
+               if (itype(i).eq.2) born(js)=born(js)+parton_iproc(j,i)
+            enddo
+         endif
+         if (.not.H_event(i)) cycle
+         select case (itype(i))
+         case (1)
+            if (leader(s,f).eq.0) then
+               leader(s,f)=i
+               local_q=resolution(momenta(:,:,i),fks_i_d(s),fks_j_d(s))
+               q(s,f)=local_q
+               first_scale(i)=max(deltar_qcut,local_q)
+               if (deltar_running.and.local_q.gt.deltar_qcut) then
+                  alpha=g_strong(i)**2/(4d0*pi)
+                  if (alpha.le.0d0) error stop 'DeltaR: invalid coupling'
+                  ratio(s,f)=alphas(max(2d0,local_q))/alpha
+               endif
+            endif
+            rw(1:niproc(i),s,f)=rw(1:niproc(i),s,f)+parton_iproc(1:niproc(i),i)
+         case (8,9,10,13)
+            mc(1:niproc(i),s,f)=mc(1:niproc(i),s,f)-parton_iproc(1:niproc(i),i)
+         case default
+            error stop 'DeltaR: unknown H contribution'
+         end select
+      enddo
+      if (norm.gt.0d0.and.abs(reference-sum(nlo)).gt.1d-9*norm)
+     $    error stop 'DeltaR: incomplete native NLO sum'
+      if (is.ne.0) then
+         if (deposit.le.0d0.or.niproc(is).ne.nr) error stop 'DeltaR: invalid Born carrier'
+         s0=nFKS(is)
+         f0=ifold_cnt(is)
+         deltar_scale_owner=[s0,f0]
+         first_scale(is)=deltar_qcut
+         if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
+         allocate(deltar_ceiling(nr))
+         do ib=1,nr
+            jb=etoi(ib,s0)
+            if (jb.lt.1.or.jb.gt.niproc(is)) error stop 'DeltaR: empty flavour index'
+            deltar_ceiling(ib)=max(deltar_qcut,shower_floor(parton_pdg_uborn(1:2,jb,is)))
+         enddo
+      endif
+
+! Replace the unweighting groups only after all signed input lines
+! have been read. A real carrier (type 1) always has the correct real
+! momenta, event owner, scale and colour; the S0 carrier is type 2.
+      do i=1,icontr
+         unwgt(1:niproc(i),i)=0d0
+         group_start(i)=i
+         group_members(i)=i
+         group_size(i)=1
+      enddo
+      first_norms=0d0
+      first_norms(7)=sum(born)
+      first_norms(8)=reference
+      do ib=1,nr
+         na=0
+         do s=1,fks_integrated
+            na=na+count(eto(1:iproc_save(s),s).eq.ib)
+         enddo
+         allocate(sec(na),row(na),r(na),m(na),res(na),fac(na),k(na),y(na),fin(na))
+         allocate(radiative(na,ny),hazard(na,ny),strength(na,ny),t(na,ny),h(na,ny))
+         a=0
+         edge(0)=0
+         do leg=1,nexternal-1
+            do s=1,fks_integrated
+               if (min(fks_i_d(s),fks_j_d(s)).ne.leg) cycle
+               do j=1,iproc_save(s)
+                  if (eto(j,s).ne.ib) cycle
+                  a=a+1
+                  sec(a)=s
+                  row(a)=j
+               enddo
+            enddo
+            edge(leg)=a
+         enddo
+         if (a.ne.na) error stop 'DeltaR: unassigned FKS map'
+         q0=deltar_qcut
+         if (is.ne.0) then
+            q0=deltar_ceiling(ib)
+            jb=etoi(ib,s0)
+         endif
+         base=nlo(ib)
+         do f=1,nfold
+            do a=1,na
+               s=sec(a)
+               j=row(a)
+               r(a)=rw(j,s,f)
+               m(a)=mc(j,s,f)
+               res(a)=q(s,f)
+               fac(a)=ratio(s,f)
+               if (r(a).le.0d0.or.res(a).le.q0.or.born(ib).le.0d0) cycle
+               i=leader(s,f)
+! Real flavours with a higher forced-branch threshold than the
+! Born are resolved only above that threshold.
+               if (res(a).le.shower_floor(parton_pdg(1:2,j,i))) then
+                  res(a)=0d0
+                  cycle
+               endif
+               if (deltar_running.and.fks_j_d(s).le.nincoming) then
+                  fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)
+               endif
+            enddo
+            flat=0d0
+            if (deposit.gt.0d0) flat=born(ib)*volume(f)/deposit
+            k=0d0
+            y=0d0
+            fin=0d0
+            do leg=1,nexternal-1
+               if (f.gt.naux.and.local_emitter(f).ne.leg) cycle
+               lo=edge(leg-1)+1
+               hi=edge(leg)
+               if (hi.lt.lo) cycle
+               call split_real(flat,r(lo:hi),m(lo:hi),res(lo:hi),q0,
+     $              hard,deltar_ratio,fac(lo:hi),law(leg)%density(sites(:,f)),
+     $              k(lo:hi),y(lo:hi),fin(lo:hi))
+            enddo
+            if (f.le.naux) then
+! Integrate F in the native MINT measure. Do not add it again on
+! the Poisson list. All unresolved R and all of -C stay in N_X.
+               base=base-sum(fin)
+               do a=1,na
+                  if (fin(a).eq.0d0) cycle
+                  i=leader(sec(a),f)
+                  if (i.eq.0) error stop 'DeltaR: missing real carrier in complement'
+                  unwgt(row(a),i)=fin(a)
+               enddo
+               first_norms(5)=first_norms(5)+sum(fin)
+               first_norms(6)=first_norms(6)+sum(abs(fin))
+               first_norms(9)=first_norms(9)+sum(max(m-r,0d0))
+               first_norms(10)=first_norms(10)+sum(max(m,0d0),mask=r.eq.0d0)
+            else
+               p=f-naux
+               hazard(:,p)=k
+               strength(:,p)=y
+               t(:,p)=res
+            endif
+         enddo
+! If only real lines exist, the failed Born has no empty event.
+! F already contains those lines. A different summation order in
+! N_X - F_X can leave a rounding residual with no physical carrier.
+         if (is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
+         call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit)
+         if (w0.ne.0d0) then
+            if (is.eq.0) error stop 'DeltaR: nonzero empty weight without Born carrier'
+            unwgt(ib,is)=w0
+         endif
+         do p=1,ny
+            do a=1,na
+               if (radiative(a,p).eq.0d0) cycle
+               i=leader(sec(a),p+naux)
+               if (i.eq.0) error stop 'DeltaR: missing first-emission carrier'
+               unwgt(row(a),i)=radiative(a,p)
+            enddo
+         enddo
+         first_norms(1)=first_norms(1)+w0
+         first_norms(2)=first_norms(2)+abs(w0)
+         first_norms(3)=first_norms(3)+sum(radiative)
+         first_norms(4)=first_norms(4)+sum(abs(radiative))
+         first_norms(11)=first_norms(11)+0.5d0*sum(max(-h,0d0))
+         first_norms(12)=first_norms(12)+sum(max(-radiative,0d0),mask=h.lt.0d0)
+         first_norms(13)=first_norms(13)+0.5d0*sum(empty)*born(ib)
+         first_norms(14)=first_norms(14)+0.5d0*sum(h)
+         deallocate(sec,row,r,m,res,fac,k,y,fin,radiative,hazard,strength,t,h)
+      enddo
+      do i=1,icontr
+         wgts(1,i)=sum(unwgt(1:niproc(i),i))
+      enddo
+      signed_w=sum(wgts(1,1:icontr))
+      norm=max(norm,sum(abs(wgts(1,1:icontr))),tiny(1d0))
+      if (.not.ieee_is_finite(signed_w).or.abs(signed_w-reference).gt.1d-9*norm)
+     $    error stop 'DeltaR: lost signed weight'
+      end subroutine
+      end module

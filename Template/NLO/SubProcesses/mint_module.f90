@@ -212,7 +212,8 @@ module mint_module
   double precision, dimension(nintervals_virt,ndimmax,0:n_ave_virt,maxchannels), private :: ave_virt,ave_virt_acc,ave_born_acc
   double precision, private :: upper_bound,vol_chan
   integer, private :: audit_unit=-1
-  integer, private :: copy_audit_unit=-1
+  integer, private :: copy_audit_unit=-1, first_audit_unit=-1
+  double precision, public :: first_norms(14)=0d0
   double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
@@ -289,11 +290,21 @@ module mint_module
        &,increase_gen_counters_middle,check_upper_bound &
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
        &,print_gen_counters,deltar_grid_marker,check_deltar_grid_marker &
-       &,print_deltar_marker
+       &,print_deltar_marker,deltar3_grid_marker,deltar3_marker_problem &
+       &,require_valid_deltar3_settings,read_deltar3_grid_marker &
+       &,check_deltar3_grid_marker,print_deltar3_marker
   ! IDE 16 marker: strength, cap and qfactor as two 32-bit words each
   ! (exact, integer-only for the split-grid combiner), then trials,
   ! damping, guard and profile.
   integer, parameter, private :: deltar_marker_len=10
+  ! IDE 18 marker of deltar_mode=3 stage-1 grids, integers only (the
+  ! split-grid combiner passes them through Python floats, exact below
+  ! 2**53): (1) schema version, (2:3) deltar_qcut, (4:5) deltar_ratio,
+  ! (6:7) deltar_density as the two 32-bit words of each double,
+  ! (8) deltar_running, (9) MCVirtualInS, (10) FKSExplicitSum,
+  ! (11) MCExplicitKLSum, (12) MCSFoldCopies, (13:15) physical xi, y and
+  ! phi fold counts. A new layout needs a new version number.
+  integer, parameter, public :: deltar3_marker_len=15, deltar3_schema_version=1
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2484,7 +2495,11 @@ contains
     implicit none
     integer :: i,j,k,kchan
     integer :: deltar_marker(deltar_marker_len)
-    logical :: deltar_active
+    integer :: deltar3_marker(deltar3_marker_len)
+    logical :: deltar_active,deltar3_active
+    ! Refuse settings that the IDE 18 schema cannot represent before the
+    ! file is truncated, so that earlier grids survive.
+    if (imode.ge.1.and..not.fixed_order) call require_valid_deltar3_settings
     open (unit=12,file='mint_grids',status='unknown')
     do kchan=1,nchans
        do j=0,nintervals
@@ -2529,6 +2544,8 @@ contains
        call deltar_grid_marker(deltar_active,deltar_marker)
        if (deltar_active) write(12,'(a,*(1x,i0))') 'IDE 16',deltar_marker
        if (MCSFoldCopies>1) write(12,'(a,4(1x,i0))') 'IDE 17',s_copy_marker()
+       call deltar3_grid_marker(deltar3_active,deltar3_marker)
+       if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
     endif
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
@@ -2545,8 +2562,9 @@ contains
     character(len=3) :: dummy
     character(len=4096) :: marker
     logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
-    logical :: saved_deltar
+    logical :: saved_deltar,saved_deltar3
     integer :: saved_deltar_marker(deltar_marker_len)
+    integer :: saved_deltar3_marker(deltar3_marker_len)
     integer :: saved_copies(4)
     logical :: copy_marker
     character(len=1) :: extra_field
@@ -2560,6 +2578,8 @@ contains
     saved_scale_folds=1
     saved_deltar=.false.
     saved_deltar_marker=0
+    saved_deltar3=.false.
+    saved_deltar3_marker=0
     copy_marker=.false.
     saved_copies=0
     call vs_reset
@@ -2597,6 +2617,9 @@ contains
           if (ios>=0) error stop 'Malformed DeltaR (IDE 16) row in mint_grids, rerun integration'
           saved_deltar=.true.
        endif
+       ! Validated at every imode; only generation compares it below.
+       if (marker(1:7)=='IDE 18 ') &
+            call read_deltar3_grid_marker(marker(8:),saved_deltar3,saved_deltar3_marker)
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
@@ -2609,6 +2632,10 @@ contains
          error stop 'MCSumHistoryFlows differs from mint_grids, rerun integration'
     if (imode==2.and..not.fixed_order.and.saved_scale_folds/=MCHistoryScaleFolds) &
          error stop 'MCHistoryScaleFolds differs from mint_grids, rerun integration'
+    ! The mode 3 guard runs first, so that a grid of the other DeltaR
+    ! prescription is reported with its IDE 18 reason.
+    if (imode==2.and..not.fixed_order) &
+         call check_deltar3_grid_marker(saved_deltar3,saved_deltar3_marker)
     if (imode==2.and..not.fixed_order) &
          call check_deltar_grid_marker(saved_deltar,saved_deltar_marker)
     if (imode==2.and..not.fixed_order) then
@@ -2666,6 +2693,7 @@ contains
     if (saved_scale_folds>1) read(12,*) dummy,idum,idum
     if (saved_deltar) read(12,*) dummy
     if (copy_marker) read(12,*) dummy
+    if (saved_deltar3) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans
@@ -2766,6 +2794,189 @@ contains
     write(*,'(1x,a,i0,a,l1,a,l1,a,i0)') '  trials=',values(7),' damping=',values(8)==1, &
          ' guard=',values(9)==1,' profile=',values(10)
   end subroutine print_deltar_marker
+
+  subroutine deltar3_grid_marker(active,values)
+! Current deltar_mode=3 settings in the IDE 18 layout (see
+! deltar3_marker_len). run.inc is fixed form, so its commons are declared
+! here; tests/validation/deltar/local_emission/test_grid18.py checks that
+! they match run.inc.
+    use iso_fortran_env, only: int32
+    implicit none
+    logical, intent(out) :: active
+    integer, intent(out) :: values(deltar3_marker_len)
+    integer :: deltar_mode
+    double precision :: deltar_qcut,deltar_ratio,deltar_density
+    logical :: deltar_running
+    integer(int32) :: words(2)
+    common /c_deltar_mode/ deltar_mode
+    common /c_deltar_qcut/ deltar_qcut
+    common /c_deltar_ratio/ deltar_ratio
+    common /c_deltar_density/ deltar_density
+    common /c_deltar_running/ deltar_running
+    active=deltar_mode==3
+    values(1)=deltar3_schema_version
+    ! One encoding for zero: a signed zero would otherwise compare unequal.
+    values(2:3)=transfer(merge(0d0,deltar_qcut,deltar_qcut==0d0),words)
+    values(4:5)=transfer(merge(0d0,deltar_ratio,deltar_ratio==0d0),words)
+    values(6:7)=transfer(merge(0d0,deltar_density,deltar_density==0d0),words)
+    values(8)=merge(1,0,deltar_running)
+    values(9)=merge(1,0,MCVirtualInS)
+    values(10)=merge(1,0,FKSExplicitSum)
+    values(11)=merge(1,0,MCExplicitKLSum)
+    values(12)=MCSFoldCopies
+    ! ifold holds the expanded energy fold count during steps 1 and 2.
+    values(13)=ifold(ndim-2)/max(1,MCSFoldCopies)
+    values(14)=ifold(ndim-1)
+    values(15)=ifold(ndim)
+  end subroutine deltar3_grid_marker
+
+  function deltar3_marker_problem(values) result(problem)
+! Empty when values is a valid IDE 18 row, otherwise the first violation.
+! Works on the integer words only (no floating-point traps on NaN rows).
+    use iso_fortran_env, only: int32
+    implicit none
+    integer, intent(in) :: values(deltar3_marker_len)
+    character(len=96) :: problem
+    character(len=14), parameter :: names(3)=[character(len=14) :: &
+         'deltar_qcut','deltar_ratio','deltar_density']
+    double precision :: x(3)
+    integer :: k
+    problem=''
+    if (values(1)/=deltar3_schema_version) then
+       problem='unsupported schema version'
+       return
+    endif
+    do k=1,3
+       ! High word: sign bit, 11 exponent bits (all set for Inf and NaN).
+       if (values(2*k+1)<0) then
+          problem=trim(names(k))//' is negative or a negative zero'
+          return
+       endif
+       if (iand(ishft(values(2*k+1),-20),2047)==2047) then
+          problem=trim(names(k))//' is not finite'
+          return
+       endif
+       x(k)=transfer(int(values(2*k:2*k+1),int32),x(k))
+    enddo
+    ! The ranges deltar_local.f accepts for deltar_mode=3.
+    if (x(1)<=0d0) then
+       problem='deltar_qcut is not positive'
+    elseif (x(2)<1d0) then
+       problem='deltar_ratio is below 1'
+    elseif (x(3)<1d0) then
+       problem='deltar_density is below 1'
+    elseif (any(values(8:11)<0).or.any(values(8:11)>1)) then
+       problem='a logical field is not 0 or 1'
+    elseif (values(9)/=1) then
+       problem='deltar_mode=3 requires MCVirtualInS=.true.'
+    elseif (values(10)/=1) then
+       problem='deltar_mode=3 requires FKSExplicitSum=.true.'
+    elseif (values(11)/=0) then
+       problem='deltar_mode=3 requires MCExplicitKLSum=.false.'
+    elseif (values(12)/=1) then
+       problem='deltar_mode=3 requires MCSFoldCopies=1'
+    elseif (any(values(13:15)<1)) then
+       problem='a fold count is below 1'
+    endif
+  end function deltar3_marker_problem
+
+  subroutine require_valid_deltar3_settings
+! Stop when deltar_mode=3 settings cannot be written as a valid IDE 18 row.
+! The grid writer calls it before opening mint_grids; a driver may call it
+! once ifold is set to fail before integrating.
+    implicit none
+    integer :: values(deltar3_marker_len)
+    logical :: active
+    character(len=96) :: problem
+    call deltar3_grid_marker(active,values)
+    if (.not.active) return
+    problem=deltar3_marker_problem(values)
+    if (problem=='') return
+    write(*,*) 'ERROR: deltar_mode=3 settings cannot be stored in mint_grids: ',trim(problem)
+    call print_deltar3_marker('current   ',values)
+    error stop 'Invalid DeltaR mode 3 settings for the IDE 18 grid marker'
+  end subroutine require_valid_deltar3_settings
+
+  subroutine read_deltar3_grid_marker(text,seen,values)
+! Parse the fields of an IDE 18 row (text after 'IDE 18 '). Stops on a
+! second row, anything but an exact list of deltar3_marker_len integers,
+! an unknown schema version or an invalid row.
+    implicit none
+    character(len=*), intent(in) :: text
+    logical, intent(inout) :: seen
+    integer, intent(out) :: values(deltar3_marker_len)
+    integer :: ios,version
+    character(len=1) :: extra_field
+    character(len=96) :: problem
+    values=0
+    if (seen) error stop 'mint_grids has more than one DeltaR mode 3 (IDE 18) row'
+    ! Reject list-directed separators, null fields, repeat counts and '/'.
+    if (verify(text,' 0123456789+-'//achar(9))/=0) &
+         error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
+    read(text,*,iostat=ios) version
+    if (ios/=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
+    if (version/=deltar3_schema_version) then
+       write(*,*) 'ERROR: mint_grids IDE 18 schema version ',version, &
+            ', this build reads version ',deltar3_schema_version
+       error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
+    endif
+    read(text,*,iostat=ios) values
+    if (ios/=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
+    read(text,*,iostat=ios) values,extra_field
+    if (ios>=0) error stop 'Malformed DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
+    problem=deltar3_marker_problem(values)
+    if (problem/='') then
+       write(*,*) 'ERROR: mint_grids IDE 18 row: ',trim(problem)
+       error stop 'Invalid DeltaR mode 3 (IDE 18) row in mint_grids, rerun integration'
+    endif
+    seen=.true.
+  end subroutine read_deltar3_grid_marker
+
+  subroutine check_deltar3_grid_marker(saved,saved_values)
+! Generation (imode=2) must use the deltar_mode=3 settings of the stage-1
+! grids, and only grids with an IDE 18 row may generate with deltar_mode=3.
+    implicit none
+    logical, intent(in) :: saved
+    integer, intent(in) :: saved_values(deltar3_marker_len)
+    integer :: values(deltar3_marker_len)
+    logical :: active
+    call deltar3_grid_marker(active,values)
+    if (active.and..not.saved) then
+       write(*,*) 'ERROR: deltar_mode=3, but mint_grids has no DeltaR mode 3 (IDE 18)'
+       write(*,*) 'marker: the grids were integrated with another deltar_mode or by'
+       write(*,*) 'an older version.'
+       call print_deltar3_marker('current   ',values)
+       error stop 'DeltaR mode 3 marker (IDE 18) missing from mint_grids, rerun integration'
+    endif
+    if (saved.and..not.active) then
+       write(*,*) 'ERROR: mint_grids were integrated with deltar_mode=3, but the'
+       write(*,*) 'current deltar_mode is not 3.'
+       call print_deltar3_marker('mint_grids',saved_values)
+       error stop 'DeltaR mode 3 (IDE 18) grids used without deltar_mode=3, rerun integration'
+    endif
+    if (saved.and.any(values/=saved_values)) then
+       write(*,*) 'ERROR: deltar_mode=3 settings differ from those used for mint_grids.'
+       call print_deltar3_marker('mint_grids',saved_values)
+       call print_deltar3_marker('current   ',values)
+       error stop 'DeltaR mode 3 settings differ from mint_grids, rerun integration'
+    endif
+  end subroutine check_deltar3_grid_marker
+
+  subroutine print_deltar3_marker(label,values)
+    use iso_fortran_env, only: int32
+    implicit none
+    character(len=*), intent(in) :: label
+    integer, intent(in) :: values(deltar3_marker_len)
+    double precision :: x
+    write(*,'(1x,a,a,a,i0)',advance='no') label,':',' version=',values(1)
+    write(*,'(a,es24.16)',advance='no') ' qcut=',transfer(int(values(2:3),int32),x)
+    write(*,'(a,es24.16)',advance='no') ' ratio=',transfer(int(values(4:5),int32),x)
+    write(*,'(a,es24.16)') ' density=',transfer(int(values(6:7),int32),x)
+    write(*,'(1x,a,i0,a,i0,a,i0,a,i0,a,i0,a,3(1x,i0))') '  running=',values(8), &
+         ' MCVirtualInS=',values(9),' FKSExplicitSum=',values(10), &
+         ' MCExplicitKLSum=',values(11),' MCSFoldCopies=',values(12), &
+         ' folds(xi,y,phi)=',values(13:15)
+  end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)
     implicit none
@@ -3212,11 +3423,14 @@ contains
 
   subroutine open_mint_audit(capacity)
     integer, intent(in) :: capacity
+    integer :: deltar_mode
+    common /c_deltar_mode/ deltar_mode
     character(8) :: flag
     call get_environment_variable('MG7_MINT_AUDIT',flag)
     if (flag/='1') return
     if (capacity/=1) error stop 'MG7_MINT_AUDIT requires vector_size=1'
     open(newunit=audit_unit,file='mint_audit.dat',status='replace',action='write')
+    if (deltar_mode==3) open(newunit=first_audit_unit,file='first_audit.dat',status='replace',action='write')
     if (MCSFoldCopies>1) open(newunit=copy_audit_unit,file='s_copy_audit.dat',status='replace',action='write')
   end subroutine
 
@@ -3232,6 +3446,8 @@ contains
        call initialise_mint_gen
     elseif(gen_mode.eq.3) then
        if (audit_unit/=-1) close(audit_unit)
+       if (first_audit_unit/=-1) close(first_audit_unit)
+       first_audit_unit=-1
        if (copy_audit_unit/=-1) close(copy_audit_unit)
        copy_audit_unit=-1
        audit_unit=-1
@@ -3246,6 +3462,7 @@ contains
        else
           call get_weighted_cell(x,vol)
        endif
+       if (first_audit_unit/=-1) first_norms=0d0
        if (copy_audit_unit/=-1) copy_norms=0d0
        call compute_integrand(fun,x,vol)
        call increase_gen_counters_middle(vn)
@@ -3255,6 +3472,11 @@ contains
        call trace_mc_draw('COMMIT')
        ! Include rejected draws too. The proposal is proportional to the
        ! original envelope, so divide each mass by its pre-hit bound.
+       if (first_audit_unit/=-1) then
+          if (.not.(bound>0d0)) error stop 'Invalid bound in first-emission audit'
+          write(first_audit_unit,'(2(i0,1x),16(es26.17e3,1x))') vn,merge(1,0,found_point), &
+               f(1:2)/bound,first_norms/bound
+       endif
        if (copy_audit_unit/=-1) then
           if (.not.(bound>0d0)) error stop 'Invalid bound in S copy audit'
           write(copy_audit_unit,'(2(i0,1x),6(es26.17e3,1x))') vn,merge(1,0,found_point), &

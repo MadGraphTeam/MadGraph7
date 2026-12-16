@@ -74,7 +74,8 @@ c
       common /cMCatNLO_Delta/ mcatnlo_delta
 
 c Optional forward-trial transfer. See dev/notes/amcatnlo_deltar.
-c deltar_mode 0 = off, 1 = Delta with DR1 diagnostics, 2 = transfer.
+c deltar_mode 0 = off, 1 = Delta with DR1 diagnostics, 2 = transfer,
+c 3 = first emission made by MG7 (see the settings further below).
 c deltar_strength multiplies the marked opposite-sign share. The
 c unmarked share can receive a ceiling with probability deltar_cap.
 c deltar_qfactor scales the resolution before the lower cut is applied.
@@ -97,6 +98,23 @@ c 0 linear x, 1 symmetric 2x/(1+x). Use the raw kT before the floor.
 c Require the mark to clear the shower's forced-branching bound.
       logical                 deltar_guard
       common /c_deltar_guard/ deltar_guard
+c deltar_mode 3 is another prescription: MG7 makes the first emission
+c from two independent lists with a common matching Sudakov. It reads
+c only the four settings below (modes 0 to 2 ignore them) and needs the
+c forward-trial settings above at their defaults.
+c Technical resolution q0 in GeV (positive); below it, Born projection.
+      double precision      deltar_qcut
+      common /c_deltar_qcut/ deltar_qcut
+c Bound r (at least 1) on native MC coefficient over real or inverse.
+c r = 1 takes the real emission itself as the first-emission kernel.
+      double precision       deltar_ratio
+      common /c_deltar_ratio/ deltar_ratio
+c Factor (at least 1) on the default logarithmic proposal intensity.
+      double precision         deltar_density
+      common /c_deltar_density/ deltar_density
+c Running alpha_s(q) in the first-emission law.
+      logical                  deltar_running
+      common /c_deltar_running/ deltar_running
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

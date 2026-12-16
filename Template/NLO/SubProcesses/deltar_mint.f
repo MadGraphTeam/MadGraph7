@@ -34,7 +34,7 @@
       character*7 event_norm
       common /event_normalisation/event_norm
       if (deltar_mode.eq.0) return
-      if (deltar_mode.lt.1.or.deltar_mode.gt.2.or.
+      if (deltar_mode.lt.1.or.deltar_mode.gt.3.or.
      $    deltar_profile.lt.0.or.deltar_profile.gt.1.or.
      $    (.not.deltar_damping.and.deltar_profile.ne.0).or.
      $    deltar_trials.lt.1.or.deltar_qfactor.le.0d0.or.
@@ -51,6 +51,9 @@
       if (store_rwgt_info.or.do_rwgt_scale.or.do_rwgt_pdf.or.
      $    event_norm.eq.'bias'.or.flavour_bias(2).ne.1)
      $   error stop 'DeltaR supports nominal equal-magnitude weights only'
+! Mode 3 evaluates its first emission inside MG. It never draws a
+! forward-trial mark and does not require the linked shower library.
+      if (deltar_mode.eq.3) return
       if (mg7_deltar_available().ne.1)
      $   error stop 'DeltaR: rebuild with DELTAR_PYTHIA8 pointing to the shower installation'
       write(*,*) 'MG7_DELTAR mode, strength, cap, trials:',

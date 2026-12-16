@@ -40,6 +40,11 @@
          integer :: deltar_scale_owner(2)=0
          double precision, allocatable :: deltar_ceiling(:)
          double precision, allocatable :: deltar_keep(:,:)
+! Mode 3 is scalar only. The common upper scale and the class of the
+! chosen row are copied to the LHE record before the next draw.
+         double precision, allocatable :: first_scale(:)
+         integer :: first_aux=0
+         logical :: first_proposal=.false.
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
 ! allocation status. No momentum, flavour row or diagram is copied.

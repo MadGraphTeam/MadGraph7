@@ -17,6 +17,7 @@ c depending on the higher-level phase-space orchestration.
      $     generate_momenta_initial_noevpr,native_fsr_angle,
      $     use_symmetric_isr_mapping,fsr_born_cutoff_factor
 
+      double precision,parameter,public :: isr_stiny=1d-6,isr_ctiny=5d-7
       double precision,parameter :: fsr_stiny=1d-6,fsr_ctiny=5d-7
 
       contains
@@ -1074,7 +1075,7 @@ c soft and emitter-collinear limits leave the underlying Born unchanged.
       double complex ximag
       parameter (ximag=(0d0,1d0))
       double precision stiny,ctiny,pi
-      parameter (stiny=1d-6,ctiny=5d-7,pi=3.1415926535897932d0)
+      parameter (stiny=isr_stiny,ctiny=isr_ctiny,pi=3.1415926535897932d0)
       type(isr_recoil_boost) recoil_boost
 
       pass=.true.

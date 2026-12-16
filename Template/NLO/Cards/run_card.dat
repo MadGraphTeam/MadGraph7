@@ -109,9 +109,13 @@ $ion_pdf
                         ! (only with Pythia8309 or later)
  %(deltar_mode)s = deltar_mode ! MC@NLO-Delta-r on top of the above: 0 off
                     ! (reference), 1 closure (live trials, weights kept),
-                    ! 2 controlled H/S transfer. Needs Pythia8, no merging,
-                    ! two protons, pure [QCD], nominal weight only (no
-                    ! scale/PDF reweighting, systematics or bias)
+                    ! 2 controlled H/S transfer, 3 first emission made by
+                    ! MG7 from two independent lists (another prescription:
+                    ! reads only the deltar_qcut to deltar_running lines
+                    ! below and needs the lines up to deltar_guard at their
+                    ! defaults and born_spreading off). Needs Pythia8, no
+                    ! merging, two protons, pure [QCD], nominal weight only
+                    ! (no scale/PDF reweighting, systematics or bias)
  %(deltar_strength)s = deltar_strength ! fraction in [0,1] of the marked H/S
                     ! overlap cancelled before unweighting (0 disables)
  %(deltar_cap)s = deltar_cap ! independent fraction in [0,1] of the unmarked
@@ -125,6 +129,15 @@ $ion_pdf
                     ! and 1 uses 2*x/(1+x), with Q the S shower start
  %(deltar_guard)s = deltar_guard ! exclude potentially forced emissions and
                     ! keep their S starts. False reproduces the old diagnostic.
+ %(deltar_qcut)s = deltar_qcut ! mode 3 only: technical resolution q0 in
+                    ! GeV (>0), radiation at or below it goes to the Born
+ %(deltar_ratio)s = deltar_ratio ! mode 3 only: bound r>=1 on the native MC
+                    ! coefficient over the real emission or its inverse,
+                    ! 1 uses the real emission itself as the kernel
+ %(deltar_density)s = deltar_density ! mode 3 only: factor >=1 on the default
+                    ! logarithmic proposal intensity
+ %(deltar_running)s = deltar_running ! mode 3 only: running coupling and PDF
+                    ! ratio in the first-emission law
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

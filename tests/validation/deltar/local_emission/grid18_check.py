@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Check the DeltaR mode 3 (IDE 18) guard between MINT step 1 and generation.
+
+Give an event-generation channel (for example SubProcesses/P0_x/GF1.0) of an
+export built with the IDE 18 marker. The compiled settings are read from
+Source/run_card.inc and the fold counts from the channel's input_app.txt.
+The helper checks the channel's mint_grids row against them, then runs
+../madevent_mintMC at imode=2 on altered copies of the grid and request. The
+channel files are never modified: each run uses a temporary sibling
+directory, removed afterwards (check_deltar_grid.scratch_copy).
+
+For deltar_mode=3 every row alteration, a missing row and changed fold
+counts must stop generation with the matching message, and the unchanged
+grid must generate. For other modes a valid foreign IDE 18 row must stop
+generation. With --integrate, steps 0 and 1 are first rerun in a temporary
+directory.
+"""
+import argparse
+from pathlib import Path
+import re
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import check_deltar_grid as base
+import grid18_tools as g
+
+
+def run_card_settings(text):
+    """deltar_mode=3 inputs of a generated run_card.inc (setrun.f defaults)."""
+    found = {k.lower(): v.strip() for k, v in
+             re.findall(r'(?mi)^\s+DELTAR_(\w+)\s*=\s*(\S+)\s*$', text)}
+    if 'mode' not in found:
+        raise ValueError('run_card.inc has no DELTAR_MODE')
+    real = lambda key, default: float(found.get(key, default).upper().replace('D', 'E'))
+    return {'mode': int(found['mode']), 'qcut': real('qcut', '1'), 'ratio': real('ratio', '1.5'),
+            'density': real('density', '1'),
+            'running': found.get('running', '.FALSE.').upper() == '.TRUE.'}
+
+
+def request_folds(request):
+    match = re.search(r'(?m)^\s*(\d+)\s+(\d+)\s+(\d+)\s.*Folding parameters', request)
+    if not match:
+        raise ValueError('input_app.txt has no folding parameters')
+    return tuple(int(v) for v in match.groups())
+
+
+def expected_marker(card, folds):
+    return g.encode({**g.SETTINGS, **{k: card[k] for k in g.DOUBLES + ('running',)},
+                     'folds': folds})
+
+
+def cases(grid, request, mode):
+    """(name, grid, request, expected stop or None) for one channel."""
+    saved = g.read_marker(grid)
+    if mode != 3:
+        foreign = expected_marker({**g.SETTINGS, 'running': False}, request_folds(request))
+        return [('foreign IDE 18 row', g.with_marker(grid, foreign), request, g.UNEXPECTED),
+                ('unchanged', grid, request, None)]
+    bare = g.without_marker(grid)
+    row = lambda fields: g.with_row(bare, fields)
+    result = [('missing row', bare, request, g.MISSING)]
+    for field in g.FIELDS:
+        values = g.altered(saved, field)
+        expected = (g.VERSIONED if field == 'version' else
+                    g.INVALID if g.problem(values) else g.DIFFERENT)
+        result.append((f'grid {field}', row(values), request, expected))
+    folds = request_folds(request)
+    for k, name in enumerate(('xi', 'y', 'phi')):
+        changed = list(folds)
+        changed[k] = 2 if folds[k] == 1 else 1
+        result.append((f'card fold {name}', grid,
+                       base.set_input(request, fold=' '.join(map(str, changed))), g.DIFFERENT))
+    result += [('duplicate row', grid + 'IDE 18 ' + ' '.join(map(str, saved)) + '\n',
+                request, g.DUPLICATE),
+               ('trailing token', row(saved + [0]), request, g.MALFORMED),
+               ('short row', row(saved[:-1]), request, g.MALFORMED),
+               ('null field', row(saved[:-1] + [',']), request, g.MALFORMED),
+               ('NaN qcut', row(saved[:1] + g.words(float('nan')) + saved[3:]), request, g.INVALID),
+               ('unchanged', grid, request, None)]
+    return result
+
+
+def verify(channel, events=2, timeout=600, integrate_first=False, keep_going=False):
+    channel = channel.resolve()
+    card = run_card_settings((channel.parent.parent.parent / 'Source/run_card.inc').read_text())
+    request = (channel / 'input_app.txt').read_text()
+    grid = (base.integrate(channel, request, timeout) if integrate_first
+            else (channel / 'mint_grids').read_text())
+    request = base.set_input(request, imode=2, events=events)
+    saved = g.read_marker(grid)
+    print(f"deltar_mode={card['mode']} IDE 18={saved}")
+    if card['mode'] == 3:
+        if saved is None:
+            raise ValueError('deltar_mode=3 but no IDE 18 row: integrate with this build '
+                             '(or use --integrate)')
+        expected = expected_marker(card, request_folds(request))
+        if saved != expected:
+            raise ValueError(f'IDE 18 row {g.decode(saved)} differs from the channel settings '
+                             f'{g.decode(expected)}')
+    elif saved is not None:
+        raise ValueError('IDE 18 row without deltar_mode=3')
+    failures = []
+    for name, trial_grid, trial_request, expected in cases(grid, request, card['mode']):
+        trial = run_trial(channel, trial_grid, trial_request, timeout)
+        found = [m for m in g.MESSAGES if m in trial.stdout]
+        ok = (not trial.returncode and not found) if expected is None else \
+            (trial.returncode and found == [expected])
+        if ok:
+            print(f'{name}: ' + ('generated' if expected is None else f'rejected ({expected})'))
+            continue
+        message = f'{name}: expected {expected!r}, found {found}\n' + trial.stdout[-2000:]
+        if not keep_going:
+            raise AssertionError(message)
+        print(message)
+        failures.append(name)
+    if failures:
+        raise AssertionError('failed cases: ' + ', '.join(failures))
+
+
+def run_trial(channel, grid, request, timeout):
+    scratch = base.scratch_copy(channel, 'test_grid18_gen_')
+    try:
+        (scratch / 'mint_grids').write_text(grid)
+        (scratch / 'input_app.txt').write_text(request)
+        return base.run(scratch, request, timeout)
+    finally:
+        shutil.rmtree(scratch)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('channel', type=Path, help='step-2 channel, e.g. SubProcesses/P0_x/GF1.0')
+    p.add_argument('--events', type=int, default=2, help='events for the accepted run')
+    p.add_argument('--timeout', type=float, default=600)
+    p.add_argument('--integrate', action='store_true', help='rerun steps 0 and 1 first')
+    p.add_argument('--keep-going', action='store_true', help='report every failing case')
+    args = p.parse_args()
+    verify(args.channel, args.events, args.timeout, args.integrate, args.keep_going)
