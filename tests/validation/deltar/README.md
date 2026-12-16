@@ -1,0 +1,137 @@
+# MC@NLO-Δr validation
+
+See the [implementation note and plots](../../../dev/notes/amcatnlo_deltar/amcatnlo_deltar.pdf).
+The generator implements the **forward-trial variant**. The common-real
+prescription from the two-leg model is a separate quadrature test.
+
+## Build
+
+Use a C++17 compiler, gfortran, GNU Make and Python with NumPy, SciPy,
+Matplotlib and pytest. Build Pythia in a sibling directory of MadGraph7.
+The hook lives in the [Pythia feature branch](https://github.com/ValentinHirschi/pythia8/tree/mcatnlo_deltar).
+The release history is imported directly from GitLab.
+
+```sh
+git clone -b mcatnlo_deltar https://github.com/ValentinHirschi/pythia8.git
+cd pythia8
+git checkout 6d21bfea0ab1c95b0963bd8820d446e1df6c7bc5
+./configure
+make -j8
+export PYTHIA8="$PWD"
+export DELTAR_PYTHIA8="$PYTHIA8"
+export PYTHIA8DATA="$PYTHIA8/share/Pythia8/xmldoc"
+cd ../MadGraph7
+```
+
+Use these variables on the generation workers too. Leave `DELTAR_PYTHIA8`
+unset to build MG7 without the trial library. Rebuild the process when
+changing the backend. Generate a fresh output when changing the run-card
+schema. The Pythia branch contains two stand-alone tests with build commands
+in `examples/README-DeltaR.md`. Ordinary LHE showering needs no plugin.
+
+## Switches and limitations
+
+Start from `mcatnlo_delta = True`, `parton_shower = PYTHIA8`, `ickkw = 0`,
+`reweight_scale = False`, `reweight_pdf = False` and `store_rwgt_info = False`.
+Use unmerged pp QCD NLO+PS with the default fixed colour flow, no explicit
+KL sum and nominal weights. Rerun the integration when changing a setting.
+
+| Run-card key | Default | Effect |
+|---|---:|---|
+| `deltar_mode` | 0 | 0 leaves stock matching untouched. 1 samples Δ and writes diagnostic coefficients. 2 changes the unweighting measure. |
+| `deltar_strength` | 1 | Fraction r in [0,1]. Zero disables both changes. |
+| `deltar_cap` | 0 | Fraction η in [0,1] of the unmarked allocation to shower at the lower start. Zero disables this change alone. |
+| `deltar_qfactor` | 1 | Positive multiplier ρ of the resolution before applying the 3 GeV floor. Affects both terms. |
+| `deltar_trials` | 1 | Number of independent marks averaged **after** allocating the overlap, shared among all hard partners of a row. |
+
+The auxiliary forward trial has its own fixed, documented settings. It
+uses the sampled Born, colour flow and scalar S start before LHE mass
+reshuffling. Its only use is to select weight. It does not have to reproduce
+the dipole-limited LHE shower. A Pythia retry declines the entire row,
+including any other trials for the same row. Thus varying the trial count
+can affect the mean at the retry rate. A physical empty shower is an
+unmarked trial. Invalid inputs, unsupported particle data and unexpected
+shower errors abort generation. Tests cover standard QCD colour flows with
+massless incoming quarks through b and gluons, undecayed heavy particles,
+and the default MG7 projection. No accuracy claim is made for other
+showers, decays, merging, arbitrary BSM states or systematic weights.
+
+## Reproduce the event study
+
+From the MG7 root, [build the driver](README_shower.md#build) as
+`./shower_deltar`. The optional Higgs sample needs the
+[HC_NLO_X0_UFO model](http://feynrules.irmp.ucl.ac.be/raw-attachment/wiki/HiggsCharacterisation/HC_NLO_X0_UFO.tar.gz)
+in `models/HC_NLO_X0_UFO` with the `heft` restriction. The archive used
+had SHA-256 `e5f2372f29231b1c2267dda780b8707f18de0303b5f8df08fcafb83c85b018ae`.
+The run commands are in `campaign.py`. Pass `--cards-only` to write them
+without generating events. Use `--events 3000` for a smoke test.
+
+```sh
+T=tests/validation/deltar
+D=dev/notes/amcatnlo_deltar
+W="$PWD/../deltar-runs"
+for proc in dy higgs top jet dyfold; do
+    python3 "$T/campaign.py" "$proc" "$W" || exit 1
+done
+python3 "$T/analyse.py" "$W" "$W/results"
+c++ -std=c++17 -O2 -I"$PYTHIA8/include" "$T/scaling.cc" -L"$PYTHIA8/lib" \
+    -Wl,-rpath,"$PYTHIA8/lib" -lpythia8 -ldl -o "$W/scaling"
+"$W/scaling" "$W/results/alpha.csv"
+```
+
+Each benchmark uses the same prescription. The principal DY and Higgs
+controls in the note came from a pristine archive of `2acbd0ff6a`.
+The script uses mode 0 on this branch. Top, jet and folded controls used
+mode 0. The nominal runs predate the addition of the explicit multiplier
+ρ, whose default 1 is the original resolution. Event-file headers and
+hashes depend on installation paths, card provenance and versions.
+
+Modes in the CSV files are `reference` (Δ), `full` (r=1, η=0),
+`ceiling` (r=η=1), `half` (r=0.5), `softer` (ρ=0.5) and `hard` (ρ=2).
+The folded runs are `foldref` and `foldnew`. The run `inspect` produces
+`closure` and `replay` with common event seeds. Mode 1 appends
+`DR1 keep cap` to the event comment. Missing tags mean (1,0), including
+the separate virtual stream. The actual weights and scales are unchanged.
+`replay.py` lowers only positive SCALUP and directed dipole bounds above
+a sampled positive cap. `analyse.py` verifies all unchanged measurements
+and multiplies the original weight by `keep` during analysis. This includes
+histories whose controlled weight is exactly zero. A half-strength
+prediction is obtained by replacing `keep` by `(1+keep)/2`.
+
+- `samples.csv` contains counts before any shower rejection, MINT signed
+  and absolute estimates I and J, overshoots, live trial counts, hashes
+  and shower checks. CPU is the sum of worker times in generation step 2.
+  The effective-event proxy uses N(1−2f)². It excludes grid setup,
+  envelope training and final showering.
+- `bins.csv` contains absolute pb per bin, with flows included in the end
+  bins and an absent-jet bin labelled −1. `delta_transfer`,
+  `delta_ceiling` and `delta_both` are paired signed differences. Ratios
+  in figures divide these by the central closure bin. Their error bars
+  use the paired numerator uncertainty with the denominator fixed.
+- `closure.csv` compares independent runs against the corresponding
+  mode-1 predictions using the fixed-N sample covariance plus the
+  fully correlated J error within each sample. The diagnostics ignore
+  correlations from channel stratification, grid adaptation and the
+  finite MINT envelope. Tests across observables share events.
+- `scaling.cc` scans fixed couplings in a standalone trial, including
+  values below Pythia's tuning range. Its 50,000 seeds per configuration
+  are shared across couplings and cuts. It tests the emission probability
+  alone. The hard weight and physical shower are unchanged in production.
+
+## Fast checks and report
+
+```sh
+python3 -m pytest -q tests/unit_tests/various/test_deltar_card.py "$T"
+gfortran -O2 -fcheck=all -J"$W" Template/NLO/SubProcesses/deltar_pairing.f90 \
+    "$T/pairing.f90" -o "$W/pairing"
+"$W/pairing"
+python3 "$T/toy.py" --out "$W/toy"
+python3 "$D/plot.py"
+typst compile "$D/amcatnlo_deltar.typ" "$W/amcatnlo_deltar.pdf"
+```
+
+The last two commands rebuild the published figures and PDF using the
+archived tables in `$D/data`. To report a new campaign, replace the four
+tables with your results and update the numerical discussion in the source.
+The two-leg quadrature uses the supplied v009 note, sections 6–8, with
+the formula documented at the start of `toy.py`.
