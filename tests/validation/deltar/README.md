@@ -274,8 +274,8 @@ switches off `deltar_guard` and `deltar_damping` explicitly to reproduce the his
 
 In `Cards/FKS_params.dat` set the value **below** `#MCVirtualInS` to
 `.true.` to put the full finite loop estimate in type 15. The default
-is `.false.`. Use all contributions of unmerged pp QCD Δ with nominal
-weights. The setting is independent of Δr. MINT step 0 trains the normal
+is `.false.`. Use all contributions of unmerged pp QCD with Pythia8 and
+nominal weights. This applies to ordinary MC@NLO as well as MC@NLO–Δ. The setting is independent of Δr. MINT step 0 trains the normal
 grids and any Born-spreading fit with the standard surrogate. Steps 1
 and 2 evaluate the loop on the first supported fold and reuse it across
 folds. No inverse sampling fraction is applied. There is no type-14
@@ -309,9 +309,11 @@ For an additional batching check, the published smoke run used
 ## Cancellations at fixed shower input
 
 These controls in `Cards/FKS_params.dat` act in steps 1 and 2 after
-ordinary training. Like `MCVirtualInS`, these require a full calculation
-of unmerged pp QCD Δ with Pythia8 and nominal unbiased weights, without
-coupling-order or contribution-type selections or vetoes. Enable
+ordinary training. They require a full calculation of unmerged pp QCD
+with Pythia8 and nominal unbiased weights, without coupling-order or
+contribution-type selections or vetoes. `MCSumVirtualHelicities` and
+`MCVirtualInS` work with or without Δ damping. The history options and
+extra S copies require Δ. Enable
 `#MCExplicitKLSum` and disable `#SeparateFlavourConfigurations` for the
 three H options. `MCSumHistoryFlows` also requires fixed-flow subtraction.
 Step 2 checks each option against its corresponding step-1 grid marker.

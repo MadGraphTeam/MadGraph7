@@ -187,7 +187,13 @@ c
      $     error stop 'MCSFoldCopies times energy folds must divide 8'
       endif
       if (MCVirtualInS.or.MCSumVirtualHelicities.or.history_options.or.MCSFoldCopies.gt.1) then
-         if (abrv.ne.'all'.or..not.mcatnlo_delta.or.ickkw.ne.0.or.
+c The type-15 virtual replacement and the loop helicity sum act
+c entirely on the Born state. They require no Delta damping, so the
+c ordinary MC@NLO control can use the same virtual estimator. Keep
+c history changes, extra S copies and Delta-r restricted to Delta.
+         if (.not.mcatnlo_delta.and.(history_options.or.MCSFoldCopies.gt.1.or.deltar_mode.ne.0))
+     $       error stop 'S-fold copies, history options and DeltaR require MC@NLO-Delta'
+         if (abrv.ne.'all'.or.ickkw.ne.0.or.
      $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
      $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
      $       any(nb_neutron.ne.0).or.has_ewsudakov.or.
@@ -197,7 +203,7 @@ c
      $       SelectedCouplingOrders(1,0).ne.0.or.
      $       VetoedContributionTypes(0).ne.0.or.
      $       SelectedContributionTypes(0).ne.0)
-     $       error stop 'Virtual, S-fold and history options require unmerged pp PYTHIA8 Delta, all terms and nominal weights'
+     $       error stop 'Virtual, S-fold and history options require unmerged pp PYTHIA8, all terms and nominal weights'
       endif
 c Keep the fitted function and integration grid from step 0 unchanged.
 c BinothLHA reads this threshold when it initializes each loop flavour.

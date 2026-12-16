@@ -182,7 +182,8 @@
 ! MinVirtualFraction to one, this removes the separate residual stream.
 ! The usual loop helicity sampling still applies. Set NHelForMCoverHels
 ! to -1 to sum helicities before choosing the S fold and cancelling.
-! For unmerged, nominal pp QCD MC@NLO-Delta events only. Regenerate grids.
+! For nominal unmerged pp QCD MC@NLO with PYTHIA8, with or without
+! Delta damping. Regenerate grids after a change.
 #MCVirtualInS
 .false.
 ! Default :: .false.
