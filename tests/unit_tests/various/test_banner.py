@@ -1964,6 +1964,16 @@ c
         with self.assertRaises(Exception):
             run_card.set('mlm_shower_start', 'softest_scale', user=True, raiseerror=True)
 
+    def test_independent_lo_and_nlo_block_registration(self):
+        nlo = bannermod.RunCardNLO()
+        lo = bannermod.RunCardLO()
+        self.assertIsNot(nlo.parameter_in_block, lo.parameter_in_block)
+        self.assertIn('fixed_fac_scale', lo.parameter_in_block)
+        self.assertNotIn('fixed_fac_scale', nlo.parameter_in_block)
+        for card in (lo, nlo):
+            self.assertEqual(set(card.parameter_in_block),
+                             {k for block in card.blocks for k in block.fields})
+
     def test_fixed_fac_scale_block(self):
 
         run_card = bannermod.RunCardLO()

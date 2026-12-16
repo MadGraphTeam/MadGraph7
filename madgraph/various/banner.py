@@ -3125,6 +3125,10 @@ class RunCard(ConfigFile):
         """set the post_set function for any parameter defined in a run_block"""
 
         if not cls.parameter_in_block and cls.blocks:
+            # Build the index on this card class. Otherwise loading an NLO
+            # card first prevents the LO scale callbacks from registering
+            # (and loading LO first silently hides the NLO blocks).
+            cls.parameter_in_block = {}
             for block in cls.blocks:
                 for parameter in block.fields:
                     if hasattr(block, 'post_set_%s' % parameter):
