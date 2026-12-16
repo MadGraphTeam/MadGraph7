@@ -219,6 +219,10 @@ module mint_module
   double precision, allocatable, dimension(:,:), private :: rand_vec
   double precision, dimension(0:nintervals,ndimmax) :: xgrid_new
 
+  ! Restores the unreduced absolute integrand for envelope training
+  ! when a random cancellation is used. The integral itself uses f(1).
+  double precision, public :: envelope_padding=0d0
+
   ! The MINT half of an in-flight point. Grids, sampler statistics, fitted
   ! coefficients and RNG engines belong to the job; none is rolled back.
   type :: mint_draw
@@ -226,6 +230,7 @@ module mint_module
      integer :: channel=0, config=0, fold_number=1, ifl=0
      integer :: cell(ndimmax), base_cell(ndimmax), folds(ndimmax)
      double precision :: offset(ndimmax), coordinates(ndimmax), volume, channel_prob, envelope
+     double precision :: padding=0d0
      double precision :: integrals(nintegrals)=0d0, virtual_approx(0:n_ave_virt)=0d0
      double precision :: virtual_weight(0:n_ave_virt)=0d0, born_weight(0:n_ave_virt)=0d0
      logical :: first=.true., passed_cuts=.false., complete=.false.
@@ -461,6 +466,7 @@ contains
     point%passed_cuts=.false.
     point%complete=.false.
     point%integrals=0d0
+    point%padding=0d0
     point%virtual_weight=0d0
     point%born_weight=0d0
     point%surrogate=surrogate_point()
@@ -517,6 +523,7 @@ contains
     endif
     pass_cuts_check=point%passed_cuts
     f=point%integrals
+    envelope_padding=point%padding
     virt_wgt_mint=point%virtual_weight
     born_wgt_mint=point%born_weight
     call restore_surrogate_point(point%surrogate)
@@ -561,6 +568,7 @@ contains
     point%first=new_point
     if (allocated(mint_schannel_order)) point%schannel_order=mint_schannel_order
     point%passed_cuts=pass_cuts_check
+    point%padding=envelope_padding
     point%virtual_weight=virt_wgt_mint
     point%born_weight=born_wgt_mint
     call capture_surrogate_point(point%surrogate)
@@ -1941,7 +1949,7 @@ contains
     do kdim=1,ndim
        prod=prod*ymax(ncell(kdim),kdim,ichan)
     enddo
-    prod=(f(1)/prod)
+    prod=(f(1)+envelope_padding)/prod
     if (prod.gt.1d0) then
 ! Weight for this PS point is larger than current upper bound. Increase
 ! the bound so that it is equal to the current max weight.  If the new
@@ -2061,6 +2069,7 @@ contains
     double precision, dimension(nintegrals) :: f1
     double precision, dimension(ndimmax) :: x
     double precision, external :: fun
+    envelope_padding=0d0
     ! Select once per complete point; never consume physics random numbers.
     call timing_begin_point()
     ! contribution to integral

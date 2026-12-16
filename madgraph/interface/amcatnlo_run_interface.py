@@ -2136,6 +2136,18 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         """Use a single value for all settings that disable real channels."""
         return value if 0.0 < value < 1.0 else -1.0
 
+    def check_deltar_mode(self, mode):
+        """MC@NLO-Delta-r (deltar_mode > 0) is refused for anything but
+        NLO+PS event generation of a pure NLO QCD process; the card itself
+        stays reusable for fixed-order runs with deltar_mode = 0."""
+        if not 'deltar_mode' in self.run_card or not self.run_card['deltar_mode']:
+            return
+        proc_charac = getattr(self, 'proc_characteristics', None)
+        try:
+            self.run_card.check_deltar_run(mode, proc_charac)
+        except banner_mod.InvalidRunCard as error:
+            raise self.InvalidCmd(str(error))
+
     def check_real_channels_mode(self,mode):
         """Real-diagram channels are supported only for ordinary fixed-order NLO.
         The run_card of a process can enable them by default (chosen at output),
@@ -6531,6 +6543,7 @@ RESTART = %(mint_mode)s
         if not mode =='onlyshower':
             self.run_card = self.banner.charge_card('run_card')
             self.check_real_channels_mode(mode)
+            self.check_deltar_mode(mode)
             self.run_tag = self.run_card['run_tag']
             #this is if the user did not provide a name for the current run
             if not hasattr(self, 'run_name') or not self.run_name:

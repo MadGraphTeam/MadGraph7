@@ -105,8 +105,15 @@ RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
 MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
 
 # Files for mintMC
+ifneq ($(strip $(DELTAR_PYTHIA8)),)
+    DELTAR_BACKEND = deltar_shower.o
+    DELTAR_LIBS = -L$(DELTAR_PYTHIA8)/lib -Wl,-rpath,$(DELTAR_PYTHIA8)/lib -lpythia8 $(STDLIB) -ldl
+else
+    DELTAR_BACKEND = deltar_off.o
+endif
 MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
-	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o
+	driver_mintMC.o handling_lhe_events.o write_event.o BinothLHA.o \
+	deltar_pairing.o deltar_mint.o $(DELTAR_BACKEND)
 
 # Files for check_poles
 POLES= $(RUN) check_poles.o BinothLHA.o write_event.o handling_lhe_events.o
@@ -184,6 +191,11 @@ gensym: $(SYM)
 	rm fks_singular.o
 	strip gensym
 
+ifneq ($(strip $(DELTAR_PYTHIA8)),)
+deltar_shower.o: deltar_shower.cc $(DELTAR_PYTHIA8)/include/Pythia8Plugins/DeltaRShower.h
+	$(CXX) $(CXXFLAGS) -std=c++17 -I$(DELTAR_PYTHIA8)/include -c $< -o $@
+endif
+
 test_soft_col_limits: $(TEST) mint_module.o
 	$(FC) $(LDFLAGS) -o test_soft_col_limits $(TEST) $(APPLLIBS) $(LINKLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(FJLIBS)
 	rm test_soft_col_limits.o
@@ -222,7 +234,7 @@ check_poles: $(POLES) $(libmadloop)
 	strip check_poles
 
 madevent_mintMC: $(MINTMC) $(libmadloop) makefile $(LIBS)
-	$(FC) -o madevent_mintMC $(MINTMC) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(LDFLAGS)
+	$(FC) -o madevent_mintMC $(MINTMC) $(NLOLIBS) $(APPLLIBS) $(LINKLIBS) $(FJLIBS) $(FO_EXTRAPATHS) $(FO_EXTRALIBS) $(DELTAR_LIBS) $(LDFLAGS)
 	rm handling_lhe_events.o
 	strip madevent_mintMC
 
@@ -277,7 +289,8 @@ native_mc_point.o: mc_point_state.o genps_fks.o weight_lines.o mc_native_context
 mc_native_cohort.o: mint_module.o native_mc_point.o mc_native_context.o
 mc_event_queues.o: mc_event_records.o mc_decision_ledger.o mint_module.o
 mc_native_generation.o: mc_event_queues.o mc_native_cohort.o
-driver_mintMC.o: mc_native_generation.o
+driver_mintMC.o: mc_native_generation.o deltar_mint.o
+deltar_mint.o: deltar_pairing.o weight_lines.o mint_module.o FKSParams.o process_module.o scale_module.o run.inc
 driver_mintMC.o fks_singular.o: mc_point_state.o
 mc_provider_worker.o: mc_native_context.o mc_batch_trace.o
 native_real_me_chooser.o: mc_decision_ledger.o mc_batch_trace.o

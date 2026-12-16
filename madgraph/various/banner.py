@@ -6440,6 +6440,25 @@ class RunCardNLO(RunCard):
         self.add_param('parton_shower', 'PYTHIA8', fortran_name='shower_mc')        
         self.add_param('shower_scale_factor',1.0)
         self.add_param('mcatnlo_delta', False)
+        # Optional forward-trial transfer at a common sampled Born.
+        # See dev/notes/amcatnlo_deltar for the prescription and tests.
+        self.add_param('deltar_mode', 0, allowed=[0, 1, 2],
+                       comment='MC@NLO-Delta-r: 0 untouched Delta (reference), '
+                               '1 closure (trials run, weights unchanged), '
+                               '2 controlled H/S transfer')
+        self.add_param('deltar_strength', 1.0,
+                       comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
+                               'opposite-sign H/S overlap transferred')
+        self.add_param('deltar_cap', 0.0,
+                       comment='MC@NLO-Delta-r: fraction in [0,1] of the '
+                               'surviving no-emission partner whose S starting '
+                               'scales are capped (0: no cap)')
+        self.add_param('deltar_qfactor', 1.0,
+                       comment='Positive multiplier of the real-emission '
+                               'resolution before applying the shower cut')
+        self.add_param('deltar_trials', 1,
+                       comment='MC@NLO-Delta-r: positive number of independent '
+                               'live Pythia8 trials per paired S row')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6750,6 +6769,7 @@ class RunCardNLO(RunCard):
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")
+        self.check_deltar()
 
     # check that the flavour_bias is consistent
         if len(self['flavour_bias']) != 2:
@@ -6774,6 +6794,97 @@ class RunCardNLO(RunCard):
                     self.set('ebeam%i' %i, 0.938)
                 else:
                     raise InvalidRunCard("Energy for beam %i lower than proton mass. Please fix this")
+
+    def check_deltar(self):
+        """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
+
+        The ranges of the settings are always checked. Once enabled,
+        the method is defined only for nominal-only, unmerged, unbiased
+        MC@NLO-Delta events from two protons matched to Pythia8: the H/S
+        transfer acts on the central weight alone, so no scale, PDF or
+        stored reweighting information may be produced alongside it.
+        What depends on the run mode or on the process (fixed order, pure
+        QCD) is checked by check_deltar_run, when they are known. The
+        Fortran driver enforces the main settings again."""
+        if self['deltar_mode'] not in (0, 1, 2):
+            raise InvalidRunCard("'deltar_mode' must be 0, 1 or 2")
+        if not 0.0 <= self['deltar_strength'] <= 1.0:
+            raise InvalidRunCard("'deltar_strength' must lie in [0, 1]")
+        if not 0.0 <= self['deltar_cap'] <= 1.0:
+            raise InvalidRunCard("'deltar_cap' must lie in [0, 1]")
+        if not math.isfinite(self['deltar_qfactor']) or self['deltar_qfactor'] <= 0:
+            raise InvalidRunCard("'deltar_qfactor' must be finite and positive")
+        if self['deltar_trials'] < 1:
+            raise InvalidRunCard("'deltar_trials' must be a positive integer")
+        if self['deltar_mode'] == 0:
+            return
+
+        def refuse(reason):
+            raise InvalidRunCard('MC@NLO-Delta-r (deltar_mode = %s) %s. '
+                                 'Set deltar_mode = 0 otherwise.'
+                                 % (self['deltar_mode'], reason))
+
+        if not self['mcatnlo_delta']:
+            refuse('requires MC@NLO-Delta matching (mcatnlo_delta = True)')
+        if self['parton_shower'].lower() != 'pythia8':
+            refuse('requires parton_shower = PYTHIA8')
+        if self['ickkw'] != 0:
+            refuse('is unmerged only and requires ickkw = 0')
+        if self['lpp1'] != 1 or self['lpp2'] != 1:
+            refuse('requires two proton beams (lpp1 = lpp2 = 1)')
+        if any(self['nb_proton%i' % i] != 1 or self['nb_neutron%i' % i] != 0
+               for i in (1, 2)):
+            refuse('requires proton beams, not ions '
+                   '(nb_proton = 1, nb_neutron = 0)')
+        if any(self['reweight_scale']):
+            refuse('produces the nominal weight only: set reweight_scale '
+                   '= False')
+        if any(self['reweight_pdf']):
+            refuse('produces the nominal weight only: set reweight_pdf '
+                   '= False')
+        if len(self['dynamical_scale_choice']) != 1:
+            refuse('produces the nominal weight only: give a single '
+                   'dynamical_scale_choice')
+        if len(self['lhaid']) != 1:
+            refuse('produces the nominal weight only: give a single lhaid')
+        if self['store_rwgt_info']:
+            refuse('produces the nominal weight only: set store_rwgt_info '
+                   '= False')
+        if str(self['systematics_program']).lower() not in ('none', ''):
+            refuse('produces the nominal weight only: set '
+                   'systematics_program = none')
+        if self['event_norm'].lower() == 'bias' or \
+                self['flavour_bias'][1] != 1:
+            refuse('does not support biased generation (event_norm = bias, '
+                   'flavour_bias)')
+
+    def check_deltar_run(self, mode, proc_characteristics=None):
+        """Requirements of MC@NLO-Delta-r on the run mode and the process.
+
+        A run card of an NLO output serves fixed-order and NLO+PS runs
+        alike, so a card with deltar_mode > 0 stays valid and is refused
+        here, when it is used for anything but NLO+PS event generation
+        (aMC@NLO, or noshower, which writes the same events unshowered).
+        proc_characteristics, when given, must describe pure NLO QCD."""
+        if self['deltar_mode'] == 0:
+            return
+        self.check_deltar()
+        if mode not in ('aMC@NLO', 'noshower'):
+            raise InvalidRunCard(
+                'MC@NLO-Delta-r (deltar_mode = %s) applies to NLO+PS event '
+                'generation only, not to run mode %s. Set deltar_mode = 0.'
+                % (self['deltar_mode'], mode))
+        if proc_characteristics is None:
+            return
+        pure_qcd = (list(proc_characteristics['perturbation_order']) == ['QCD']
+                    and set(proc_characteristics['splitting_types']) <= {'QCD'}
+                    and not proc_characteristics['ew_sudakov']
+                    and not proc_characteristics['loop_induced'])
+        if not pure_qcd:
+            raise InvalidRunCard(
+                'MC@NLO-Delta-r (deltar_mode = %s) requires a pure NLO QCD '
+                'process ([QCD] corrections only). Set deltar_mode = 0.'
+                % self['deltar_mode'])
 
     def add_citation(self, cite_fn):
         """Emit citations implied by NLO run_card settings.

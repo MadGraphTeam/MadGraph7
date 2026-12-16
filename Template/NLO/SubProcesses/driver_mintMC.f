@@ -3,6 +3,7 @@ c**************************************************************************
 c     This is the driver for the whole calculation
 c**************************************************************************
       use extra_weights
+      use deltar_mint, only: deltar_check,deltar_report
       use mc_batch_trace, only: mc_real_profile_open,mc_real_profile_close
       use mc_decision_ledger, only: decision_open,decision_close,
      $     decision_context,current_draw,stage_output,stage_setup
@@ -159,6 +160,8 @@ c
       call get_user_params(ncalls0,itmax,
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
+      if (deltar_mode.ne.0.and.(do_rwgt_scale.or.do_rwgt_pdf))
+     $    error stop 'DeltaR: disable scale and PDF reweighting'
 c Only do the reweighting when actually generating the events
       if (imode.eq.2) then
          doreweight=do_rwgt_scale.or.do_rwgt_pdf.or.store_rwgt_info
@@ -222,6 +225,7 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
+      call deltar_check()
       call init_scale_module(nexternal,shower_scale_factor,fks_configs
      $     ,product(ifold(1:ndim)))
       if(native_mc_capacity.gt.1)then
@@ -423,6 +427,7 @@ c Randomly pick the contribution that will be written in the event file
       call cpu_time(job_finished)
       tTot=job_finished-job_started
       call timing_report(tTot)
+      if (deltar_mode.ne.0) call deltar_report()
       call report_native_draws()
       call report_context_memory()
 
@@ -752,6 +757,7 @@ c     Older native event jobs continue directly with the integer pair.
       end
 
       subroutine sigintF_advance(point,xx,vegas_wgt,ifl,f)
+      use deltar_mint, only: deltar_apply
       use mc_native_points, only: native_mc_point,mc_wait_real,
      $     mc_fold_complete
       use mc_point_state, only: real_waiting,complete_native_real
@@ -878,6 +884,7 @@ c "npNLO".
       endif
       if (ifl.eq.0) then
          point%sequence=0
+         point%shared_born=.false.
          ifold_counter=1
          point%sample%rejected=.false.
          nonfinite_contribution=.false.
@@ -1277,6 +1284,19 @@ c check if event or counter-event passes cuts
  240     continue
          call apply_born_spread_weight(ifold_counter)
  12      continue
+! Retain the validated Born even if the final radiation map failed.
+         if (deltar_mode.ne.0) then
+            if (have_sum_born) then
+               point%shared_born=.true.
+               point%sum_born=sum_born
+               point%sum_xbjrk=sum_xbjrk
+            elseif (point%outer%born%valid.and.
+     $              point%outer%born%event_projection) then
+               point%shared_born=.true.
+               point%sum_born=point%outer%born%p
+               point%sum_xbjrk=point%outer%born%xbjrk
+            endif
+         endif
 ! Also catch overflow in history/flow rescaling after add_wgt returned.
          if (icontr.gt.0) then
             if (.not.all(ieee_is_finite(wgt(:,1:icontr))))
@@ -1314,6 +1334,18 @@ c Include the weight from the bias_function
          if(nonfinite_contribution)goto 900
 c Sum the contributions that can be summed before taking the ABS value
          call sum_identical_contributions
+! Use the original grid training. In step 1 and generation only,
+! the residual virtual is separate and the same nonvirtual weights
+! determine both the absolute integral and the selected event.
+         if (deltar_mode.ne.0.and.imode.ge.1) then
+            if (point%shared_born) then
+               call deltar_apply(point%sum_born,point%sum_xbjrk,.true.)
+            else
+               call deltar_apply(point%outer%born%p,
+     $              point%outer%born%xbjrk,point%outer%born%valid.and.
+     $              point%outer%born%event_projection)
+            endif
+         endif
          call fill_mint_function_NLOPS(f,n1body_wgt)
          if(nonfinite_contribution)goto 900
          call fill_MC_integer(1,point%sample%group,n1body_wgt*point%sample%group_probability)
@@ -1342,6 +1374,10 @@ c Use the final, finite PDF/bias weights of the complete point for the fit.
          endif
       endif
       point%sample%rejected=.true.
+      envelope_padding=0d0
+      deltar_scale_owner=0
+      if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
+      if (allocated(deltar_keep)) deallocate(deltar_keep)
       call vs_begin_point
       call mc_set_history(0)
       icontr=0

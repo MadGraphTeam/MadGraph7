@@ -107,6 +107,18 @@ $ion_pdf
                             ! scale by this factor
   %(mcatnlo_delta)s = MCatNLO_DELTA ! use MC@NLO-Delta matching, arXiv:2002.12716
                         ! (only with Pythia8309 or later)
+ %(deltar_mode)s = deltar_mode ! MC@NLO-Delta-r on top of the above: 0 off
+                    ! (reference), 1 closure (live trials, weights kept),
+                    ! 2 controlled H/S transfer. Needs Pythia8, no merging,
+                    ! two protons, pure [QCD], nominal weight only (no
+                    ! scale/PDF reweighting, systematics or bias)
+ %(deltar_strength)s = deltar_strength ! fraction in [0,1] of the opposite-sign
+                    ! H/S overlap moved between the paired H and S
+ %(deltar_cap)s = deltar_cap ! fraction in [0,1] of the surviving S partner
+                    ! whose shower starting scales are capped (0: none)
+ %(deltar_qfactor)s = deltar_qfactor ! resolution multiplier before the
+                    ! lower cut (default 1, vary by a factor of two)
+ %(deltar_trials)s = deltar_trials ! live Pythia8 trials per paired S row (>0)
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

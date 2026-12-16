@@ -34,6 +34,11 @@
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
      $        ,unwgt_B(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
+! Optional S starting bound per summed flavour. The pending selection
+! travels with the point, including batched generation and replay.
+         integer :: deltar_scale_owner(2)=0
+         double precision, allocatable :: deltar_ceiling(:)
+         double precision, allocatable :: deltar_keep(:,:)
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
 ! allocation status. No momentum, flavour row or diagram is copied.
@@ -67,6 +72,9 @@
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
      $        ,unwgt_B(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
+         integer :: deltar_scale_owner(2)=0
+         double precision, allocatable :: deltar_ceiling(:)
+         double precision, allocatable :: deltar_keep(:,:)
          end type
 ! Stores of finished native points, kept at their grown capacity for the
 ! next fresh point instead of regrowing a store from one contribution.
@@ -90,6 +98,11 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          bytes=4*(24*c+2*n*(c+1)+2*n*p*c+n*c)
      $        +8*(12*n*c+16*c+2*w*c+2*p*c+2*p*f)
          largest=max(8*8*n*c,8*w*c,8*p*c,8*p*f,4*n*p*c)
+         if(allocated(deltar_ceiling))bytes=bytes+8*size(deltar_ceiling,kind=8)
+         if(allocated(deltar_keep))then
+            bytes=bytes+8*size(deltar_keep,kind=8)
+            largest=max(largest,8*size(deltar_keep,kind=8))
+         endif
          if(legacy)then
             bytes=bytes+4*(n*p*c+(c+1)*c+2*n*c)
             largest=max(largest,4*(c+1)*c)
@@ -142,6 +155,10 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(plot_wgts,state%plot_wgts)
          call move_alloc(shower_scale,state%shower_scale)
          call move_alloc(unwgt,state%unwgt)
+         state%deltar_scale_owner=deltar_scale_owner
+         deltar_scale_owner=0
+         call move_alloc(deltar_ceiling,state%deltar_ceiling)
+         call move_alloc(deltar_keep,state%deltar_keep)
          call move_alloc(unwgt_B,state%unwgt_B)
          call move_alloc(unwgt_noB,state%unwgt_noB)
          call move_alloc(bias_wgt,state%bias_wgt)
@@ -223,6 +240,9 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(state%plot_wgts,plot_wgts)
          call move_alloc(state%shower_scale,shower_scale)
          call move_alloc(state%unwgt,unwgt)
+         deltar_scale_owner=state%deltar_scale_owner
+         call move_alloc(state%deltar_ceiling,deltar_ceiling)
+         call move_alloc(state%deltar_keep,deltar_keep)
          call move_alloc(state%unwgt_B,unwgt_B)
          call move_alloc(state%unwgt_noB,unwgt_noB)
          call move_alloc(state%bias_wgt,bias_wgt)
@@ -282,6 +302,9 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          nonfinite_sector=0
          nonfinite_history=0
          call release_born_spread_lines
+         deltar_scale_owner=0
+         if(allocated(deltar_ceiling))deallocate(deltar_ceiling)
+         if(allocated(deltar_keep))deallocate(deltar_keep)
          if(allocated(parton_pdf))deallocate(parton_pdf)
          if(allocated(icontr_sum))deallocate(icontr_sum)
          if(allocated(icolour_con))deallocate(icolour_con)
@@ -783,6 +806,9 @@ c update maximum
       if (allocated(plot_wgts)) deallocate(plot_wgts)
       if (allocated(shower_scale)) deallocate(shower_scale)
       if (allocated(unwgt)) deallocate(unwgt)
+      deltar_scale_owner=0
+      if (allocated(deltar_ceiling)) deallocate(deltar_ceiling)
+      if (allocated(deltar_keep)) deallocate(deltar_keep)
       call release_born_spread_lines
       if (allocated(need_match)) deallocate(need_match)
       if (allocated(vector_index)) deallocate(vector_index)

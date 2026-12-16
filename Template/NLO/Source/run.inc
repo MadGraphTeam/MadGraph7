@@ -73,6 +73,22 @@ c
       logical                 mcatnlo_delta
       common /cMCatNLO_Delta/ mcatnlo_delta
 
+c Optional forward-trial transfer. See dev/notes/amcatnlo_deltar.
+c deltar_mode 0 = off, 1 = Delta with DR1 diagnostics, 2 = transfer.
+c deltar_strength multiplies the marked opposite-sign share. The
+c unmarked share can receive a ceiling with probability deltar_cap.
+c deltar_qfactor scales the resolution before the lower cut is applied.
+      integer              deltar_mode
+      common /c_deltar_mode/ deltar_mode
+      double precision         deltar_strength
+      common /c_deltar_strength/ deltar_strength
+      double precision    deltar_cap
+      common /c_deltar_cap/ deltar_cap
+      double precision    deltar_qfactor
+      common /c_deltar_qfactor/ deltar_qfactor
+      integer                deltar_trials
+      common /c_deltar_trials/ deltar_trials
+
 c Born spreading of the Born contribution in S events
       logical                 born_spreading
       common /cBornSpreading/ born_spreading

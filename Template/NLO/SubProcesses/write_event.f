@@ -121,7 +121,8 @@ c get info on beam and PDFs
       use extra_weights
       use process_module
       use scale_module
-      use weight_lines, only: g_strong,picked_scale_contr
+      use weight_lines, only: g_strong,picked_scale_contr,
+     $     icontr_picked,iproc_picked,deltar_keep,deltar_ceiling
       implicit none
       include "nexternal.inc"
       include "coupl.inc"
@@ -134,6 +135,7 @@ c get info on beam and PDFs
       parameter (izero=0)
       double precision aqcd,aqed
       character*1000 buff
+      double precision predicted_cap
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -207,6 +209,17 @@ c
      &         ,ipartner_lhe(nFKSprocess),scale1_lhe(nFKSprocess)
      &         ,scale2_lhe(nFKSprocess),kwgtinfo,nexternal,iwgtnumpartn
      &         ,zero,zero,zero,zero,zero
+      endif
+! In closure runs the actual weight and scales stay at their Delta
+! values. Append the controlled fraction and a sampled alternative
+! S ceiling to the existing LHE comment for paired distribution tests.
+! Absent metadata denotes (1,0), including the separate virtual channel.
+      if (allocated(deltar_keep)) then
+         predicted_cap=0d0
+         if (iSorH_lhe.eq.1.and.allocated(deltar_ceiling))
+     $        predicted_cap=deltar_ceiling(iproc_picked)
+         write(buff(len_trim(buff)+1:),'(a,2(1x,es22.14))')
+     $        ' DR1',deltar_keep(iproc_picked,icontr_picked),predicted_cap
       endif
 c********************************************************************
 c     Writes one event from data file #lun according to LesHouches

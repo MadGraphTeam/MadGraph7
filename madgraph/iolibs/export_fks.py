@@ -851,6 +851,8 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'MC_integer.f',
                      'montecarlocounter.f',
                      'mcatnlo_delta_scales.f90',
+                     'deltar_mint.f', 'deltar_pairing.f90',
+                     'deltar_shower.cc', 'deltar_off.f90',
                      'herwig7_scales.f90',
                      'q_es.inc',
                      'reweight_xsec.f',

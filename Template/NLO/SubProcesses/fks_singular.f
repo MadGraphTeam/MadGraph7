@@ -3853,14 +3853,32 @@ c folds).
       integer n_folds
       n_folds=product(ifold(1:ndim))
       if (icontr.eq.0) return
-      call update_shower_scale_Sevents_v2(n_folds
-     $     ,ifold_picked)
+      call update_shower_scale_Sevents_v2(n_folds,ifold_picked)
       return
       end
 
 
-      subroutine update_shower_scale_Sevents_v2(n_folds
-     $     ,ifold_picked)
+      subroutine update_shower_scale_Sevents_v2(n_folds,ifold_picked)
+      use weight_lines, only: deltar_scale_owner
+      use process_module, only: ndelS
+      use scale_module
+      implicit none
+      integer n_folds,ifold_picked,ifl,iFKS
+      if (deltar_scale_owner(1).gt.0) then
+! The auxiliary shower already used this draw. Do not sample it again.
+         iFKS=deltar_scale_owner(1)
+         ifl=deltar_scale_owner(2)
+      else
+         call pick_S_scale_owner(n_folds,iFKS,ifl,.false.)
+         if (iFKS.eq.0) return
+      endif
+      showerscaleS(1:ndelS,1:ndelS)=emsca_S(iFKS,ifl,1:ndelS,1:ndelS)
+      showerscaleS_hard=emsca_S_hard(iFKS,ifl)
+      ifold_picked=ifl
+      end
+
+
+      subroutine pick_S_scale_owner(n_folds,iFKS,ifl,nonvirtual)
 c Improved way of assigning shower starting scales. It picks a fold
 c randomly, based on the weight of the fold to the sum over all
 c folds. Within a fold, pick an FKS configuration randomly, weighted by
@@ -3874,12 +3892,15 @@ c contributions to the picked fold, use the weights of those instead).
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
       include 'run.inc'
-      integer i,j,ict,ifl,n_folds,iFKS,ifold_picked
+      integer i,j,ict,ifl,n_folds,iFKS
+      logical nonvirtual
       double precision wgt_fold_fks(fks_configs,n_folds),ran2,target
      $     ,wgt_fold_fks_born(fks_configs
      $     ,n_folds),wgt_fold(n_folds),wgt_sum,wgt_accum
       external ran2
 c
+      iFKS=0
+      ifl=0
       wgt_fold_fks(1:fks_configs,1:n_folds)=0d0
       wgt_fold_fks_born(1:fks_configs,1:n_folds)=0d0
       wgt_fold(1:n_folds)=0d0
@@ -3890,6 +3911,8 @@ c configuration.
          if (group_size(i).eq.0) cycle
          do j=1,group_size(i)
             ict=group_member(j,i)
+! Type 14 is absent from the nonvirtual unweighting measure.
+            if (nonvirtual.and.itype(ict).eq.14) cycle
             ifl=ifold_cnt(ict)
             if ( itype(ict).ne.2 .and. itype(ict).ne.3 .and.
      $           itype(ict).ne.14 .and.
@@ -3951,7 +3974,10 @@ c instead.
          do iFKS=1,fks_configs
             wgt_sum=wgt_sum+abs(wgt_fold_fks_born(iFKS,ifl))
          enddo
-         if (wgt_sum.eq.0d0) return
+         if (wgt_sum.eq.0d0) then
+            iFKS=0
+            return
+         endif
          target=wgt_sum*ran2()
          wgt_accum=0d0
          do iFKS=1,fks_configs
@@ -3964,9 +3990,6 @@ c instead.
             stop 1
          endif
       endif
-      showerscaleS(1:ndelS,1:ndelS)=emsca_S(iFKS,ifl,1:ndelS,1:ndelS)
-      showerscaleS_hard=emsca_S_hard(iFKS,ifl)
-      ifold_picked=ifl
       return
       end
 
@@ -4196,6 +4219,13 @@ c found the contribution that should be written:
 c Update the shower starting scale for the S-events after we have
 c determined which contributions are identical.
          call update_shower_scale_Sevents(ifold_picked)
+         if (allocated(deltar_ceiling).and..not.allocated(deltar_keep)) then
+            if (deltar_ceiling(iproc_picked).gt.0d0) then
+               showerscaleS_hard=min(showerscaleS_hard,
+     $              deltar_ceiling(iproc_picked))
+               showerscaleS=min(showerscaleS,deltar_ceiling(iproc_picked))
+            endif
+         endif
          
          do k=1,group_size(icontr_picked)
             ict=group_member(k,icontr_picked)
