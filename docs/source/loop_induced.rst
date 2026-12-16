@@ -42,6 +42,13 @@ Channel weights
 loop-induced processes, which usually needs fewer points. ``"diagrams"`` is available with
 MadLoop only.
 
+Helicity frame
+--------------
+
+The helicities of massive particles depend on the frame, set by ``me_frame`` in the
+``[beam]`` section. For loop-induced processes the default is ``[1, 2]``, the partonic
+centre-of-mass frame, as in MadEvent. Other unpolarised processes use the lab frame.
+
 Unstable points
 ---------------
 
@@ -69,6 +76,3 @@ Limitations
   ``output madevent``.
 - Channels in which a contact vertex, or a loop shrunk to one, sits inside a t-channel have
   no phase-space mapping. They are left out, and the other channels cover their phase space.
-- The helicities of massive particles are defined in the frame set by ``me_frame`` in the
-  ``[beam]`` section. MadEvent uses the partonic centre-of-mass frame by default, MG7 the lab
-  frame. Set ``me_frame = [1, 2]`` to compare them.

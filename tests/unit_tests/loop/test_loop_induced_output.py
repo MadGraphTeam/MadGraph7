@@ -415,6 +415,7 @@ class TestLoopInducedOutput(unittest.TestCase):
             self.assertTrue(os.path.exists(pjoin(out_dir, path)), path)
         run_card = banner_mod.RunCardMG7(pjoin(out_dir, 'Cards/run_card.toml'))
         self.assertEqual(run_card['phasespace.sde_strategy'], 'denominators')
+        self.assertEqual(run_card['beam.me_frame'], [1, 2])
         self.assertFalse(os.path.exists(pjoin(out_dir, 'src')))
         self.assert_madloop_worker(out_dir, subprocess)
 

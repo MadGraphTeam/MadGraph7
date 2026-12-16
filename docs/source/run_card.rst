@@ -288,6 +288,7 @@ The files of a run: the event file format, its compression, and the name of the 
     ``[]`` applies no boost, ``[1, 2]`` is the partonic centre of mass. A polarised
     process gets the default of MadEvent and aMC@NLO, set in the process definition.
     Hidden: written to the card only once it differs from ``[]``.
+    For :doc:`loop-induced processes <loop_induced>` the default is ``[1, 2]``.
 
 [generation]
 ------------

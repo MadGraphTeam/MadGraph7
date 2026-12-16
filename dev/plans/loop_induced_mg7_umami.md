@@ -220,7 +220,7 @@ Status: done. All runs at 13 TeV with NNPDF40_lo_as_01180 and fixed scales of 91
 
 - The four-lepton cross sections differ by 0.7%, which is 2.4 standard deviations. Cuts, scales, PDFs and parameters are the same. The excess seems to sit in off-shell Z pairs and at large four-lepton masses. Accepted as good enough, since madevent often undersamples a little; not investigated further.
 - With 10000 events each (2000 for the four leptons), the distributions of pT, rapidity and mass, the helicity configurations and the colour flows agree.
-- Helicities of massive particles need the same frame. mg7 evaluates in the lab frame unless `me_frame` is set, at tree level as well, while madevent uses the partonic rest frame. The Z helicities of g g > z z agree with `me_frame = [1, 2]` and differ strongly without it. The default stays as it is for now; to be reconsidered, possibly for loop-induced outputs only.
+- Helicities of massive particles need the same frame. mg7 evaluates in the lab frame unless `me_frame` is set, at tree level as well, while madevent uses the partonic rest frame. The Z helicities of g g > z z agree with `me_frame = [1, 2]` and differ strongly without it. Loop-induced outputs therefore have `me_frame = [1, 2]` as their default since December 2026; other unpolarised outputs keep the lab frame.
 - madevent cannot run with COLLIER alone: it counts vanishing helicities as unstable and stops.
 - Pythia 8 showers 2000 of 2000 events of each of the four samples.
 - g g > h g g: the JAMP2 permute with the gluons as the colour lines in `color_flows` do, and in the collinear limits only the flows in which the two gluons are colour connected survive. There is no comparison of full runs with madevent: at 44 ms per point it takes too long.

@@ -9983,6 +9983,10 @@ class RunCardMG7(RunCard):
         # See default_me_frame_for_process.
         frame = default_me_frame_for_process(proc_def, density=bool(
             proc_characteristic and proc_characteristic.get('density_matrix')))
+        # loop-induced: the helicities of the events as in madevent, also when unpolarised
+        if (frame is None and proc_characteristic
+                and proc_characteristic.get('loop_induced')):
+            frame = 'cm'
         if frame is not None and 'beam.me_frame' not in self.user_set:
             if frame == 'cm':
                 ninitial = proc_characteristic['ninitial'] \
