@@ -26,11 +26,13 @@ class Case:
     virtual_min: float = .005
     surrogate: int = 2
     in_s: bool = False
+    hel_sum: bool = False
 
     def fks(self):
         return {'MinVirtualFraction': str(self.virtual_min),
                 'VirtTrickSurrogate': str(self.surrogate),
                 'MCVirtualInS': '.true.' if self.in_s else '.false.',
+                'MCSumVirtualHelicities': '.true.' if self.hel_sum else '.false.',
                 'MCExplicitKLSum': '.true.' if self.kl else '.false.'}
 
     def commands(self, base, n=None):
@@ -43,7 +45,8 @@ class Case:
                 key = line.split()[2]
                 card[i] = f'set run_card {key} {edits[key]}'
         card.insert(-1, f'set run_card born_spreading {self.spread}')
-        if self.name in ('kfoldsafe', 'mass0', 'mass', 'sprrepinspect', 'sprrep'):
+        if self.name in ('kfoldsafe', 'mass0', 'mass', 'sprrepinspect', 'sprrep',
+                         'helref', 'helsum'):
             card.insert(-1, 'set run_card nevt_job 5000')
         return card
 
@@ -83,6 +86,12 @@ def cases(proc):
     yield Case('kfoldsafe', 4335, 2, fold=True, kl=True, damping=True)
 
 
+def helicity_cases(proc):
+    """Use a common training seed, with independent exports to retain both grids."""
+    n = {'top': 50000, 'jet': 15000}[proc]
+    return [Case('helref', 4410, 0, n), Case('helsum', 4410, 0, n, hel_sum=True)]
+
+
 def edit_fks(text, updates):
     for key, val in updates.items():
         text, count = re.subn(r'(?m)^#' + re.escape(key) + r'\n[^\n]+', f'#{key}\n{val}', text)
@@ -93,17 +102,27 @@ def edit_fks(text, updates):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('process', choices=['dy', 'higgs', 'top'])
+    p.add_argument('process', choices=['dy', 'higgs', 'top', 'jet'])
     p.add_argument('work', type=Path)
     p.add_argument('--jobs', type=int, default=4)
     p.add_argument('--events', type=int)
     p.add_argument('--driver', type=Path, default=Path('shower_deltar'))
     p.add_argument('--cards-only', action='store_true')
+    p.add_argument('--helicity', choices=['helref', 'helsum'],
+                   help='keep each helicity study in a separate export')
     p.add_argument('--only', nargs='+', help='subset of case names')
     args = p.parse_args()
     proc, work = args.process, args.work.resolve()
-    output = work / proc
-    selected = [c for c in cases(proc) if not args.only or c.name in args.only]
+    if args.helicity:
+        if proc not in ('top', 'jet') or args.only:
+            p.error('--helicity requires top or jet and excludes --only')
+        selected = [c for c in helicity_cases(proc) if c.name == args.helicity]
+    else:
+        if proc == 'jet':
+            p.error('jet requires --helicity')
+        selected = [c for c in cases(proc) if not args.only or c.name in args.only]
+    export = proc + '_' + args.helicity if args.helicity else proc
+    output = work / export
     if args.only and set(args.only) != {c.name for c in selected}:
         p.error('unknown case name for this process')
     if any(c.isspace() for c in str(work)):
@@ -115,7 +134,7 @@ def main():
     base = dict(campaign.commands(proc, output, args.jobs, args.events))
 
     def run(name, commands):
-        target = work / (proc + '_' + name)
+        target = work / ((export if name == 'export' else proc) + '_' + name)
         card = target.with_suffix('.mg7')
         card.write_text('\n'.join(commands) + '\n')
         if not args.cards_only:

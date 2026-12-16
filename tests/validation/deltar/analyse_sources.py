@@ -39,7 +39,7 @@ def check_run(directory, case, n):
     log = (directory / 'alllogs_2.html').read_text()
     for key, val in case.fks().items():
         values = re.findall(r'>\s+' + key + r'\s*=\s*(\S+)', log)
-        if not values and key == 'MCVirtualInS' and not case.in_s:
+        if not values and key in ('MCVirtualInS', 'MCSumVirtualHelicities') and val == '.false.':
             continue  # Older controls predate this option.
         if val in ('.true.', '.false.'):
             ok = all(v.lower().strip('.')[0] == val[1] for v in values)

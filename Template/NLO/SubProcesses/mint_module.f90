@@ -2504,7 +2504,10 @@ contains
     ! The envelope and the event mix must use the same virtual prescription.
     ! IDE rows are preserved by the split-grid combiner. Type 15 here holds
     ! the entire finite virtual. Legacy and ordinary grids have no marker.
-    if (imode.ge.1.and..not.fixed_order.and.MCVirtualInS) write(12,'(a)') 'IDE 15'
+    if (imode.ge.1.and..not.fixed_order) then
+       if (MCVirtualInS) write(12,'(a)') 'IDE 15'
+       if (MCSumVirtualHelicities) write(12,'(a)') 'IDE 14'
+    endif
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2519,11 +2522,12 @@ contains
     double precision :: saved_moment
     character(len=3) :: dummy
     character(len=4096) :: marker
-    logical :: saved_surrogate,saved_virtual_in_s
+    logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
     saved_virtual_in_s=.false.
+    saved_hel_sum=.false.
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2534,10 +2538,13 @@ contains
        endif
        marker=adjustl(marker)
        if (marker.eq.'IDE 15') saved_virtual_in_s=.true.
+       if (marker.eq.'IDE 14') saved_hel_sum=.true.
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
          error stop 'MCVirtualInS differs from mint_grids, rerun integration'
+    if (imode.eq.2.and..not.fixed_order.and.(saved_hel_sum.neqv.MCSumVirtualHelicities)) &
+         error stop 'MCSumVirtualHelicities differs from mint_grids, rerun integration'
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2579,6 +2586,7 @@ contains
     enddo
     unc(1,0)=sqrt(unc(1,0))
     if (saved_virtual_in_s) read(12,*) dummy,idum
+    if (saved_hel_sum) read(12,*) dummy,idum
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans

@@ -20,6 +20,7 @@ module FKSParams
   ! 2 = colour dipoles and logarithms of all Born pairs (default).
   integer :: VirtTrickSurrogate=2
   logical :: MCVirtualInS=.false.
+  logical :: MCSumVirtualHelicities=.false.
   logical :: MCExplicitKLSum=.false.
   logical :: MCSubtractionAtFixedFlow=.true.
   logical :: FKSExplicitSum=.true.
@@ -110,6 +111,8 @@ contains
              endif
           else if (buff .eq. '#MCVirtualInS') then
              read(68,*,end=999) MCVirtualInS
+          else if (buff .eq. '#MCSumVirtualHelicities') then
+             read(68,*,end=999) MCSumVirtualHelicities
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
@@ -257,6 +260,7 @@ contains
        write(*,*) ' > FKSISRMapping             = ',FKSISRMapping
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
        write(*,*) ' > MCVirtualInS              = ',MCVirtualInS
+       write(*,*) ' > MCSumVirtualHelicities    = ',MCSumVirtualHelicities
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
@@ -289,6 +293,7 @@ contains
     FKSISRMapping=0
     Pythia8MMaxGamma=10d0
     MCVirtualInS=.false.
+    MCSumVirtualHelicities=.false.
     MCExplicitKLSum=.false.
     MCSubtractionAtFixedFlow=.true.
     FKSExplicitSum=.true.

@@ -187,6 +187,15 @@
 .false.
 ! Default :: .false.
 !
+! Keep step 0 and its fitted surrogate unaltered. In steps 1 and 2
+! sum the loop helicities instead of sampling one, before taking the
+! absolute value. With MCVirtualInS off this only changes the virtual
+! residual stream. For a helicity sum in all steps use
+! NHelForMCoverHels = -1 instead. Regenerate grids after a change.
+#MCSumVirtualHelicities
+.false.
+! Default :: .false.
+!
 ! ==========================================================================
 ! Combination of matrix elements
 ! ==========================================================================

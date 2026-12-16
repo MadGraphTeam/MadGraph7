@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Integration check using an exported channel after successful step 2.
 
-Run on a standard, unsplit MCVirtualInS channel with folding. Use a new
+Run on an unsplit channel with the selected option enabled. Use a new
 temporary sibling directory so the original cards and grids remain intact.
 """
 import argparse
@@ -13,13 +13,13 @@ import tempfile
 from sources import edit_fks
 
 
-def verify(channel):
+def verify(channel, option='MCVirtualInS'):
     channel = channel.resolve()
     params = (channel / 'FKS_params.dat').read_text()
     grid = (channel / 'mint_grids').read_text()
-    marker = 'IDE 15\n'
-    if grid.count(marker) != 1 or '#mcvirtualins\n.true.' not in params.lower():
-        raise ValueError('provide an MCVirtualInS step-2 channel')
+    marker = 'IDE ' + {'MCVirtualInS': '15', 'MCSumVirtualHelicities': '14'}[option] + '\n'
+    if grid.count(marker) != 1 or '#' + option.lower() + '\n.true.' not in params.lower():
+        raise ValueError(f'provide a step-2 channel with {option} enabled')
     request = (channel / 'input_app.txt').read_text()
     if not request.splitlines()[7].strip().startswith('2 '):
         raise ValueError('step-2 input required')
@@ -31,17 +31,20 @@ def verify(channel):
                                                             'mint_grids', 'log.txt'):
                     shutil.copyfile(source, scratch / source.name)
             value = '.true.' if enabled else '.false.'
-            (scratch / 'FKS_params.dat').write_text(edit_fks(params, {'MCVirtualInS': value}))
+            (scratch / 'FKS_params.dat').write_text(edit_fks(params, {option: value}))
             (scratch / 'mint_grids').write_text(grid.replace(marker, '') if enabled else grid)
             trial = subprocess.run(['../madevent_mintMC'], cwd=scratch, input=request,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, timeout=60)
-            if not trial.returncode or 'MCVirtualInS differs from mint_grids' not in trial.stdout:
+            if not trial.returncode or option + ' differs from mint_grids' not in trial.stdout:
                 raise AssertionError(trial.stdout[-1500:])
-            print(f'Correctly rejected MCVirtualInS = {value} with the opposite grid mode')
+            print(f'Correctly rejected {option} = {value} with the opposite grid mode')
 
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('channel', type=Path)
-    verify(p.parse_args().channel)
+    p.add_argument('--option', choices=['MCVirtualInS', 'MCSumVirtualHelicities'],
+                   default='MCVirtualInS')
+    args = p.parse_args()
+    verify(args.channel, args.option)
