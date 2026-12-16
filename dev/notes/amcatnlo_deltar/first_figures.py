@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Render the MC@NLO-Delta-r signed recoil comparison in the note."""
+import csv
+from pathlib import Path
+
+import matplotlib as mpl
+mpl.use('Agg')
+import matplotlib.pyplot as plt
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent
+INK, BLUE, GREEN, RUST = '#132f46', '#466783', '#007c72', '#b85125'
+mpl.rcParams.update({
+    'font.family': 'DejaVu Sans', 'font.size': 9, 'text.color': INK,
+    'xtick.color': BLUE, 'ytick.color': BLUE, 'axes.labelcolor': INK,
+    'axes.titleweight': 'bold', 'axes.titlelocation': 'left',
+    'xtick.labelsize': 8.3, 'ytick.labelsize': 8.3, 'axes.titlesize': 10,
+    'axes.edgecolor': '#a3b5be', 'axes.spines.top': False, 'axes.spines.right': False,
+    'xtick.major.size': 2.5, 'ytick.major.size': 2.5, 'axes.linewidth': .65,
+    'legend.frameon': False, 'axes.axisbelow': True, 'grid.linewidth': .55,
+    'grid.color': '#dfe8eb', 'svg.hashsalt': 'MG7-local-rad', 'mathtext.fontset': 'dejavusans',
+})
+
+
+def read(name):
+    with (ROOT/'data'/name).open() as stream:
+        return list(csv.DictReader(stream))
+
+
+def save(fig, name):
+    path = ROOT / (name + '.svg')
+    fig.savefig(path, metadata={'Date': None}, transparent=True)
+    plt.close(fig)
+    lines = path.read_text(encoding='utf-8').splitlines()
+    path.write_text(''.join(line.rstrip() + '\n' for line in lines), encoding='utf-8')
+
+
+def first_recoil():
+    """Signed bin integrals and independent differences on the native split."""
+    records = read('first_bins.csv')
+    shifts = read('first_shifts.csv')
+    fig, axes = plt.subplots(2, 3, figsize=(8.2, 4.5),
+                             gridspec_kw={'height_ratios': [1.32, 1.]}, sharex='col')
+    fig.subplots_adjust(left=.088, right=.985, top=.84, bottom=.17, wspace=.22, hspace=.16)
+    for col, (pr, var, title) in enumerate([('dy', 'll_pt', 'Drell–Yan'),
+                                            ('higgs', 'h_pt', 'Higgs'),
+                                            ('top', 'tt_pt', 'Top pair')]):
+        ax, ratio = axes[:, col]
+        ax.set_title(title, pad=8, loc='left')
+        for j, (case, color, mark, label) in enumerate(
+                [('match', BLUE, 'o', 'Δ reference'),
+                 ('anchor', GREEN, 's', 'Δr   ·   1 GeV'),
+                 ('a5', RUST, '^', 'Δr   ·   5 GeV')]):
+            def selected(rows):
+                return sorted([r for r in rows if r['tag'] == pr+'_'+case
+                               and r['stage'] == 'PS' and r['var'] == var], key=lambda r: int(r['bin']))
+            table = selected(records)
+            ticks = np.arange(len(table))
+            x = ticks + (j-1)*.17
+            y = np.array([float(r['pb']) for r in table])
+            err = np.array([float(r['se_pb']) for r in table])
+            ax.errorbar(x, y, yerr=err, color=color, label=label, marker=mark, lw=.85,
+                        markersize=3.6, capsize=1, alpha=.95)
+            if j > 0:
+                data = selected(shifts)
+                pct = np.array([float(r['pct']) for r in data])
+                err = np.array([100.*float(r['se_pb'])/float(r['ref_pb']) for r in data])
+                ratio.errorbar(x, pct, yerr=err, fmt=mark, color=color, lw=1, markersize=3.6,
+                               capsize=1.25)
+        for g in (ax, ratio):
+            g.margins(x=.045)
+            g.grid(axis='y')
+        ax.set_ylim(bottom=0)
+        ratio.axhline(0, lw=1, color=INK)
+        ratio.set_ylim(-39, 33)
+        ratio.set_yticks([-30, -15, 0, 15, 30], labels=['−30', '−15', '0', '+15', '+30'] if not col else ['']*5)
+        ratio.set_xticks(ticks, labels=[r['low'] for r in table], fontsize=7.7, rotation=48)
+    axes[0, 0].set_ylabel('Signed rate per bin  [pb]')
+    axes[1, 0].set_ylabel('Change / Δ  [%]')
+    fig.text(.54, .02, 'Recoil bin lower edge  [GeV]     ·     last bin includes overflow', ha='center',
+             fontsize=8.5, color=BLUE)
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc='upper center',
+               ncol=3, bbox_to_anchor=(.54, 1.012))
+    save(fig, 'first_recoil')
+
+
+if __name__ == '__main__':
+    first_recoil()

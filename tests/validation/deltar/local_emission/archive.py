@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Compile the signed tables in the note from completed spectra and sign analyses.
+
+Input is a validation directory (runs/, measurements/, spectra/, obs/).
+Each independently generated sample must appear once per spectra group.
+Reused reference rows are checked before deduplicating them. Nothing is
+inferred from the number of negative events about the absolute integral.
+"""
+import argparse
+import csv
+import hashlib
+import json
+import math
+from pathlib import Path
+
+TABLES = dict(summary=('tag',), classes=('tag', 'cls'), bins=('tag', 'stage', 'var', 'bin'),
+              resolved=('tag', 'stage', 'var', 'pt'), shifts=('reference', 'tag', 'stage', 'var', 'bin'),
+              comparisons=('reference', 'tag', 'stage', 'var'), signs=('export',), inputs=('tag',))
+KNOBS = ('process', 'mode', 'seed', 'events', 'split', 'folds', 'envelope', 'start', 'ptj',
+         'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level')
+
+
+def fetch(path):
+    with path.open() as src:
+        yield from csv.DictReader(src)
+
+
+def archive(root, out, name, spectra, signs):
+    rows = {t: {} for t in TABLES}
+
+    def add(t, rec):
+        key = tuple(rec[k] for k in TABLES[t])
+        if key in rows[t] and rows[t][key] != rec:
+            raise ValueError(f'{t}: conflicting rows for {key}')
+        rows[t][key] = rec
+
+    for group in spectra:
+        for t in ('summary', 'classes', 'bins', 'resolved', 'shifts', 'comparisons'):
+            for rec in fetch(root/'spectra'/group/f'{t}.csv'):
+                add(t, rec)
+    for group in signs:
+        for rec in fetch(root/'measurements'/group/'compare.csv'):
+            rec.setdefault('zero_count_upper95', '')
+            add('signs', {k: v for k, v in rec.items() if not k.startswith(('ref_', 'negfrac_ratio_', 'dnegfrac_ratio_', 'cost_ratio_'))})
+    if not rows['summary'] or set(rows['summary']) != set(rows['signs']):
+        raise ValueError('spectra and sign tables must include exactly the same samples')
+    for (tag,), rec in rows['summary'].items():
+        sg = rows['signs'][tag,]
+        cfg = json.loads((root/'runs'/f'{tag}_run.json').read_text())
+        report = json.loads((root/'obs'/f'{tag}.report.json').read_text())
+        bad = [r['check'] for r in report['checks'] if not r['ok']]
+        if bad:
+            raise ValueError(f'{tag}: unresolved checks {bad}')
+        sample = next((root/'runs'/tag/'Events').glob('*/events.lhe.gz'))
+        with sample.open('rb') as data:
+            source = hashlib.file_digest(data, 'sha256').hexdigest()
+        if source != report['input_sha256']:
+            raise ValueError(f'{tag}: showered a different file')
+        add('inputs', dict(tag=tag, lhe=source, driver=report['driver_source_sha256'],
+                           **{k: cfg.get(k) for k in KNOBS}))
+        parts = [v for (label, c), v in rows['classes'].items() if label == tag]
+        expected = {'S', 'H'} if cfg['mode'] == 0 else {'S0', 'W', 'F'}
+        n = int(rec['n'])
+        neg = int(rec['negS']) + int(rec['negH'])
+        if ({r['cls'] for r in parts} != expected or sum(int(r['n']) for r in parts) != n or
+                sum(int(r['neg']) for r in parts) != neg or cfg['events'] != n or
+                int(sg['events']) != n or abs(float(sg['negfrac_lhe'])-neg/n) > 1e-8 or
+                not math.isclose(float(sg['signed']), float(rec['I']), rel_tol=1e-7) or
+                not math.isclose(float(sg['abs']), float(rec['J']), rel_tol=1e-7)):
+            raise ValueError(f'{tag}: inconsistent sign, class or normalization tables')
+        for stage, var in {(stage, var) for label, stage, var, _ in rows['bins'] if label == tag}:
+            total = sum(float(r['pb']) for (label, st, v, _), r in rows['bins'].items()
+                        if (label, st, v) == (tag, stage, var))
+            if not math.isclose(total, float(rec['shower_pb']), abs_tol=1e-5, rel_tol=1e-6):
+                raise ValueError(f'{tag}: {stage} {var} {total} vs {rec["shower_pb"]}')
+    out.mkdir(parents=True, exist_ok=True)
+    for t, d in rows.items():
+        if not d:
+            continue
+        with (out/f'{name}_{t}.csv').open('w', newline='') as dest:
+            w = csv.DictWriter(dest, fieldnames=next(iter(d.values())).keys(), lineterminator='\n')
+            w.writeheader()
+            w.writerows(d.values())
+        print(t, len(d))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('root', type=Path)
+    parser.add_argument('out', type=Path)
+    parser.add_argument('--name', default='first')
+    parser.add_argument('--spectra', nargs='+', required=True)
+    parser.add_argument('--signs', nargs='+', required=True)
+    args = parser.parse_args()
+    archive(args.root, args.out, args.name, args.spectra, args.signs)
