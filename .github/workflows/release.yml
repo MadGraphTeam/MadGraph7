@@ -423,6 +423,16 @@ jobs:
           test "$status" -eq 0
           test -d pyamplicol/install/pyamplicol
 
+      # sigstore/gh-action-sigstore-python runs `python -m venv`; AlmaLinux has
+      # only python3 (GitHub's Ubuntu images have both). A `python` link in
+      # this job's temp dir, nothing installed on the machine.
+      - name: Give the Sigstore action a python command
+        run: |
+          mkdir -p "$RUNNER_TEMP/python-alias"
+          ln -sf "$(command -v python3)" "$RUNNER_TEMP/python-alias/python"
+          echo "$RUNNER_TEMP/python-alias" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/python-alias/python" -V
+
       - name: Sign the tarball with Sigstore
         uses: sigstore/gh-action-sigstore-python@v3.0.0
         with:
