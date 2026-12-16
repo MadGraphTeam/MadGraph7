@@ -84,19 +84,33 @@ def main():
     parser.add_argument('--generate', type=Path, metavar='DRIVER')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--count', type=int, default=12)
-    parser.add_argument('--process', choices=SETS)
+    parser.add_argument('--process', choices=[*SETS, 'higgs'])
+    study = parser.add_mutually_exclusive_group()
+    study.add_argument('--helicity', action='store_true',
+                       help='use the separate top and jet exports of sources.py --helicity')
+    study.add_argument('--kl', choices=['kfoldinspect', 'ksafeaudit'],
+                       help='repeat the original or damped KL + folding diagnostic')
     args = parser.parse_args()
     args.replicas.mkdir(parents=True, exist_ok=True)
     rows = []
-    for proc in ([args.process] if args.process else SETS):
-        start, tags = SETS[proc]
+    sets = ({'top': (49000, ['helref', 'helsum']), 'jet': (49200, ['helref', 'helsum'])}
+            if args.helicity else SETS)
+    if args.kl:
+        start = 51000 if args.kl == 'kfoldinspect' else 52000
+        sets = {proc: (start + 100*i, [args.kl]) for i, proc in enumerate(('dy', 'higgs', 'top'))}
+    if args.process and args.process not in sets:
+        parser.error('no such process in this study')
+    for proc in ([args.process] if args.process else sets):
+        start, tags = sets[proc]
         variables = list(observables(proc))
         for group, tag in enumerate(tags):
-            work = args.work if tag.endswith('inspect') else args.baseline
-            original, info = sample(work, proc, tag, variables)
+            work = args.work if tag.endswith('inspect') or tag == 'ksafeaudit' else args.baseline
+            separate = args.helicity or tag == 'ksafeaudit'
+            directory = work / f'{proc}_{tag}' / 'Events' / tag if separate else None
+            original, info = sample(work, proc, tag, variables, directory=directory)
             lhe = work / 'observables' / f'{proc}_{tag}.lhe'
             k = None
-            if tag.endswith('inspect') or tag == 'closure':
+            if tag.endswith('inspect') or tag in ('closure', 'ksafeaudit'):
                 k, _ = marks(lhe, original, allow_cap=tag == 'closure')
             jobs = [(args.replicas / f'{proc}_{tag}_{i}', start + group*100 + i)
                     for i in range(1, args.count+1)]

@@ -7,6 +7,7 @@ initial campaign, these diagnostic samples always have zero ceiling share.
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import os
 import re
 import subprocess
 
@@ -27,12 +28,18 @@ class Case:
     surrogate: int = 2
     in_s: bool = False
     hel_sum: bool = False
+    group_rows: bool = False
+    sum_flows: bool = False
+    scale_folds: int = 1
 
     def fks(self):
         return {'MinVirtualFraction': str(self.virtual_min),
                 'VirtTrickSurrogate': str(self.surrogate),
                 'MCVirtualInS': '.true.' if self.in_s else '.false.',
                 'MCSumVirtualHelicities': '.true.' if self.hel_sum else '.false.',
+                'MCGroupHistoryRows': '.true.' if self.group_rows else '.false.',
+                'MCSumHistoryFlows': '.true.' if self.sum_flows else '.false.',
+                'MCHistoryScaleFolds': str(self.scale_folds),
                 'MCExplicitKLSum': '.true.' if self.kl else '.false.'}
 
     def commands(self, base, n=None):
@@ -46,7 +53,8 @@ class Case:
                 card[i] = f'set run_card {key} {edits[key]}'
         card.insert(-1, f'set run_card born_spreading {self.spread}')
         if self.name in ('kfoldsafe', 'mass0', 'mass', 'sprrepinspect', 'sprrep',
-                         'helref', 'helsum'):
+                         'helref', 'helsum', 'kref', 'row', 'flow', 'rowflow', 'rowflowsafe',
+                         'rowflowslice', 'slice', 'ksafeaudit'):
             card.insert(-1, 'set run_card nevt_job 5000')
         return card
 
@@ -92,6 +100,26 @@ def helicity_cases(proc):
     return [Case('helref', 4410, 0, n), Case('helsum', 4410, 0, n, hel_sum=True)]
 
 
+def history_cases(proc):
+    """Common-seed DY null test, then independent top-pair comparisons."""
+    if proc == 'dy':
+        for name in ('kref', 'row'):
+            yield Case(name, 4421, 0, 10000, fold=True, kl=True, group_rows=name == 'row')
+        yield Case('slice', 4426, 0, 30000, fold=True, kl=True, scale_folds=2)
+    elif proc == 'top':
+        for seed, name in enumerate(('kref', 'row', 'flow', 'rowflow', 'rowflowsafe'), 4420):
+            transfer = name == 'rowflowsafe'
+            yield Case(name, seed, 2 if transfer else 0, fold=True, kl=True,
+                       damping=transfer, group_rows=name.startswith('row'), sum_flows='flow' in name)
+        yield Case('rowflowslice', 4425, 0, fold=True, kl=True,
+                   group_rows=True, sum_flows=True, scale_folds=2)
+
+
+def pairing_case():
+    """Mode 1 for the same damped, folded KL prescription as kfoldsafe."""
+    return Case('ksafeaudit', 4427, 1, fold=True, kl=True, damping=True)
+
+
 def edit_fks(text, updates):
     for key, val in updates.items():
         text, count = re.subn(r'(?m)^#' + re.escape(key) + r'\n[^\n]+', f'#{key}\n{val}', text)
@@ -108,8 +136,12 @@ def main():
     p.add_argument('--events', type=int)
     p.add_argument('--driver', type=Path, default=Path('shower_deltar'))
     p.add_argument('--cards-only', action='store_true')
-    p.add_argument('--helicity', choices=['helref', 'helsum'],
-                   help='keep each helicity study in a separate export')
+    group = p.add_mutually_exclusive_group()
+    group.add_argument('--helicity', choices=['helref', 'helsum'],
+                       help='keep each helicity study in a separate export')
+    group.add_argument('--history', choices=sorted({c.name for proc in ('dy', 'top')
+                                                   for c in history_cases(proc)} | {pairing_case().name}),
+                       help='keep channel events and scalar MINT audit files for this case')
     p.add_argument('--only', nargs='+', help='subset of case names')
     args = p.parse_args()
     proc, work = args.process, args.work.resolve()
@@ -117,11 +149,19 @@ def main():
         if proc not in ('top', 'jet') or args.only:
             p.error('--helicity requires top or jet and excludes --only')
         selected = [c for c in helicity_cases(proc) if c.name == args.helicity]
+    elif args.history:
+        selected = [c for c in history_cases(proc) if c.name == args.history]
+        if args.history == pairing_case().name and proc in ('dy', 'top', 'higgs'):
+            selected = [pairing_case()]
+        if not selected or args.only:
+            p.error('choose a history case for this process without --only')
+        os.environ['MG7_MINT_AUDIT'] = '1'
     else:
         if proc == 'jet':
             p.error('jet requires --helicity')
         selected = [c for c in cases(proc) if not args.only or c.name in args.only]
-    export = proc + '_' + args.helicity if args.helicity else proc
+    separate = args.helicity or args.history
+    export = proc + '_' + separate if separate else proc
     output = work / export
     if args.only and set(args.only) != {c.name for c in selected}:
         p.error('unknown case name for this process')

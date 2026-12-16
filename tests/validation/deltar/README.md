@@ -240,6 +240,151 @@ For an additional batching check, the published smoke run used
 `vector_size=2`, folding (2,2,1), `NHelForMCoverHels=-1`, Δr off, seed
 4455 and 3,000 events.
 
+## Cancellations at fixed shower input
+
+These controls in `Cards/FKS_params.dat` act in steps 1 and 2 after
+ordinary training. All require nominal unmerged pp QCD Δ. The three H
+options require `MCExplicitKLSum=.true.` with combined flavour rows.
+Step 2 checks each option against its corresponding step-1 grid marker.
+
+| Key | Default | Marker | Quantity averaged or combined |
+|---|---:|---|---|
+| `MCSumVirtualHelicities` | False | IDE 14 | Sum helicities of the loop after fitting the virtual surrogate. Keep `MCVirtualInS` off to isolate the separate residual. |
+| `MCGroupHistoryRows` | False | IDE 13 | Combine rows in different native luminosity orders when their full written H flavour, owner, fold, momenta, boost, matching tags and coupling agree. |
+| `MCSumHistoryFlows` | False | IDE 12 | Sum only the inner H history flows with positive sampling probability. Keep the outer flow sampled with `MCSubtractionAtFixedFlow=.true.`. |
+| `MCHistoryScaleFolds` | 1 | IDE 11 K | Average the internal damping draw over K equal-probability strata with a common random offset for each history and recoil. |
+
+For `deltar_mode=0`, at fixed inputs to the final shower, replacing a
+signed weight by its conditional mean preserves every signed observable
+in expectation. Grouping is pointwise. The hidden-flow and scale
+integrals keep the outer colour and S/H starting scales. In a region
+with only counterevents for some flows, summing can change which record
+supplies the LHE coupling metadata. The parton shower here uses its own
+coupling. Do not extrapolate this argument to a backend using that
+metadata. The loop test assumes the sampled helicity is hidden, a single
+Born coupling order and the separate residual with an unchanged fit.
+The argument precedes all MINT clipping, numerical rejections and
+nonlinear Δr allocation. Folding across S owners with different starts
+and moving the virtual into S need separate shower tests.
+
+Run the following from the MG7 root with `T` and `S` as above.
+Preserve the generated channel files, including split jobs.
+
+```sh
+H="$PWD/../deltar-histories"
+for proc in top jet; do
+    for tag in helref helsum; do
+        python3 "$T/sources.py" "$proc" "$H" --helicity "$tag" || exit 1
+    done
+done
+python3 "$T/analyse_helicities.py" "$H" "$H/results"
+python3 "$T/replicas.py" "$H" "$H" "$H/replicas" "$H/results/helicity_replicas.csv" \
+    --helicity --generate ./shower_deltar
+for tag in kref row slice ksafeaudit; do
+    python3 "$T/sources.py" dy "$H" --history "$tag" || exit 1
+done
+for tag in kref row flow rowflow rowflowslice rowflowsafe ksafeaudit; do
+    python3 "$T/sources.py" top "$H" --history "$tag" || exit 1
+done
+python3 "$T/sources.py" higgs "$H" --history ksafeaudit
+python3 "$T/analyse_histories.py" "$H" "$H/results"
+python3 "$T/analyse_paired.py" "$H" "$S" "$H/results"
+python3 "$T/replicas.py" "$S" "$S" "$H/replicas" "$H/results/kfoldinspect_replicas.csv" \
+    --kl kfoldinspect --generate ./shower_deltar
+python3 "$T/replicas.py" "$S" "$H" "$H/replicas" "$H/results/ksafeaudit_replicas.csv" \
+    --kl ksafeaudit --generate ./shower_deltar
+G="$H/top_rowflowslice/SubProcesses/P0_gg_ttx/GF1.0"
+python3 "$T/check_history_replay.py" "$G"
+for key in MCGroupHistoryRows MCSumHistoryFlows MCHistoryScaleFolds; do
+    python3 "$T/check_virtual_grid.py" "$G" --option "$key" || exit 1
+done
+```
+
+The helicity exports share a seed. The analysis checks fitted VSU
+records and reports differences without assuming independent errors.
+The DY row test requires identical events in order. The independent top
+comparisons include full bin covariances within each histogram. The
+replay check compares entire event records between recording and
+replaying the same width. Width 1 also checks that disabling the
+diagnostic output leaves the events unchanged.
+
+`ksafeaudit` measures two **separate** changes at the same mode-1
+points. After writing the event, the scalar diagnostic regroups the
+remaining H rows. It records the point's signed sum divided by absolute
+sum s and fraction of absolute weight removed l. Holding the signed
+integral fixed gives a drop in negative fraction of
+`mean(s) * mean(l) / (2 * (1 - mean(l)))`. The alternative transfer alone
+uses the event's retained weight in the denominator and numerator of
+the sign fraction. Both error estimates include covariance. The paired
+histograms test transfer against independent `kfoldsafe` production.
+The estimates should not be added since grouping changes the overlap.
+
+## Validate unweighting in the tails
+
+`--history` enables `MG7_MINT_AUDIT=1` for scalar generation only.
+Each channel records the stream and accepted point's absolute weight
+divided by its **pre-veto** bound U. Match these rows to the shuffled
+LHE by the complete event contents. Reconcile counts with the logs.
+For the observed mixture of channels and streams, the diagnostic weight
+is `r/mean(r)` within each stream of each channel, with
+`r = max(1, f/U)`. Split jobs with identical grids are pooled.
+The reported shifts use the difference of the ratio and original mean,
+including their covariance. This is an asymptotic diagnostic. It cannot
+recover unsampled tails or account for errors in the stream mixture.
+Singletons contribute no estimate of missing weight. The event files
+and nominal results are unchanged.
+
+`MCVirtualEnvelopeFactor` in the FKS card multiplies the flat generation
+bound for separate virtual residuals. Its default 1 reproduces the
+original sampler. A larger factor adds generation cost. It leaves the
+proposals, relative stream counts, fits and integration grids unchanged.
+It cannot fix overshoots of the nonvirtual stream. This generation-only
+setting needs no grid retraining. Verify the printed value and the
+remaining overshoots in the step-2 logs.
+
+The following validation uses private sibling directories for step 2.
+It requests only virtual residuals by zeroing the nonvirtual absolute
+integral in copies of the grids. For each bound it generates four
+independent streams of 500 events and showers them with the parent
+settings. Each sign is normalized with the **original** step-1 absolute
+residual of that channel. Errors condition on this integral. The
+temporary LHE header is for shower initialization only. Its mixed
+normalization is inapplicable to these selected events.
+
+In the virtual tables, `pb` is the directly sampled signed bin and
+`estimate_pb` is the within-channel ratio estimate. `target_error_pb`
+records the common step-1 normalization uncertainty separately. Compare
+bound choices within a channel. For a cross-check, `check_pb` estimates
+the absolute integral directly from the constant bound U and acceptance
+probability. For N successes in T proposals it uses
+`U * (N-1)/(T-1) * mean(r)`. The approximate error includes both
+acceptance and accepted-weight fluctuations. This check leaves the
+normalization of the reported bins unchanged. Use `--process` to select
+other observable sets and `--reuse` to analyse saved virtual events.
+
+```sh
+for tag in rowflow rowflowsafe; do
+    case "$tag" in
+        rowflow) channel=GF3.0_1; seed=53000 ;;
+        rowflowsafe) channel=GF2.0_1; seed=54000 ;;
+    esac
+    python3 "$T/check_virtual_envelope.py" \
+        "$H/top_$tag/SubProcesses/P0_gg_ttx/$channel" "$H/observables/top_$tag.lhe" \
+        ./shower_deltar "$H/test_$tag" --seed "$seed" || exit 1
+    cp "$H/test_$tag/virtual.csv" "$H/results/virtual_$tag.csv"
+done
+python3 "$T/check_virtual_envelope.py" \
+    "$H/top_ksafeaudit/SubProcesses/P0_gg_ttx/GF2.0_1" "$H/observables/top_ksafeaudit.lhe" \
+    ./shower_deltar "$H/test_card" --events 16 --check-card
+```
+
+The last check compares scaling the bound in the grid copy with setting
+the FKS parameter using identical seeds. Both the full event records
+and pre-veto ratios must agree byte for byte. The example channels are
+the ones with the largest virtual excesses in this study. When the job
+split changes, select the corresponding generated directory from
+`SubProcesses/nevents_unweighted`.
+
 ## Fast checks and report
 
 ```sh

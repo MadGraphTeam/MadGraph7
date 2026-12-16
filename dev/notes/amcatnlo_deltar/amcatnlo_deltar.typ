@@ -33,12 +33,12 @@
 #title[MC\@NLO–Δr in MadGraph7]
 #text(font: sans, size: 12pt, fill: slate)[How much negative weight can a live shower trial remove?]
 
-#note[*First study.* The original trial transfer reduced the negative fraction by
-*14.5%* in Drell–Yan, *16.3%* in gluon fusion and *33.3%* for top pairs. It preserves the
-local signed sum but shifts radiation spectra. Δr remains off by default. When
-enabled, the revised method damps unresolved transfers (pages 5–7).]
+#note[*Main result.* With the same history sum and folding, damped Δr reduced
+the top-pair negative fraction from *8.21% to 7.12%*. Drell–Yan and Higgs
+gained less. The method shifts radiation spectra and remains off by default.
+Pages 5–9 separate its effect from changes to integration and unweighting.]
 
-#section[Signs are fixed before the output shower]
+#section[First study with the original, undamped transfer]
 Each bar counts negative equal-magnitude LHE events divided by all events in the
 file, including the separate virtual channel. The two colours give the contributions
 of Born-like (S) and hard (H) events to that fraction. Δr uses one trial, full
@@ -199,7 +199,7 @@ The two paired shifts summed to the combined shift within $5 times 10^(-14)$ pb
 in all 126 bins.
 
 MINT recorded 4,721 upper-bound overshoots in 4.34 million generation calls.
-Residual sampling bias remains unquantified. The hook declined 12 retried rows.
+These files lack a measure of the excess. The hook declined 12 retried rows.
 Pythia reported occasional ISR weights above unity in both Δ and Δr.
 
 At $r=eta=0$ all 3,000 events matched the no-backend sample byte for byte from
@@ -363,10 +363,123 @@ All 2,358 direct bin estimates in this comparison were positive. We checked
 With Born spreading the DY rapidity test gave $chi^2 = 28.93$ for eight bins
 at 50k per side and 4.13 at 150k. In the larger sample the Collins–Soper
 polar angle gave 22.65 for eight bins with a 3.43σ excursion. MINT recorded
-11,199 envelope overshoots in 9,946,411 calls. Residual bias remains unquantified.
+11,199 envelope overshoots in 9,946,411 calls. Page 9 tests this in new runs.
 
 #note[*Reproducibility.* The #link(source + "/tests/validation/deltar/README.md")[validation instructions]
 give the case definitions, seeds, API tests, scripts and plotting commands.
 The tables include all signed bins, transfer predictions and covariance checks.
 The 5.64 million repeated showers used the #link("https://hpc-unibe-ch.github.io/costs/freetier/")[UBELIX gratis account].
 They do not increase the number of independent hard events.]
+
+#pagebreak()
+#title[Which cancellations preserve the shower?]
+Let $L$ contain all inputs used by the output shower, including the momenta,
+flavours, colour connections and starting scales. For an observable with shower
+expectation $G(L)$, averaging a hidden variable in the signed weight $W$ gives
+$ bb(E)[W G(L) | L] = bb(E)[W | L] G(L), quad
+  abs(bb(E)[W | L]) <= bb(E)[abs(W) | L]. $
+This preserves every signed bin in expectation and can reduce the absolute
+integral. It applies before numerical rejections and unweighting. The tests
+below leave Δr off unless stated. Every new switch is in `FKS_params.dat`.
+
+#section[Sum loop helicities after the fit]
+`MCSumVirtualHelicities` keeps the step-0 approximation $A$ and sums the
+helicity contributions to the finite virtual $V$ in steps 1–2. In the separate
+residual stream the helicity is hidden, and the shower sees the same Born
+state. This test uses a single Born coupling order and leaves `MCVirtualInS` off.
+
+#table(columns: (1fr, .9fr, 1.45fr, 1.4fr, 1.3fr),
+  align: (left, right, right, right, right),
+  [*Sample*], [*N each*], [*Sampled (pb)*], [*Summed (pb)*], [*Residual events*],
+  [Top pair], [50 000], [8.62 ± 1.06], [4.94 ± 0.70], [475 → 235],
+  [DY + jet], [15 000], [16.17 ± 0.68], [7.39 ± 0.39], [398 → 166])
+#small[Absolute residual integrals. The training results and fits agreed in all 53
+channels. The two runs per process share a seed. Differences are descriptive.]
+
+The full negative fractions moved from 13.302% to 13.108% and from 22.040%
+to 21.893%, respectively. The separate stream is small. For summed DY + jet
+the 10–15 GeV leading-jet bin gave −0.04 ± 0.52 pb with one shower and
++0.34 ± 0.20 pb after averaging twelve showers per hard event.
+
+#section[Combine H records at the same real point]
+With an explicit history sum, each inner calculation can order its PDF rows
+differently. `MCGroupHistoryRows` maps them to the written flavour, requiring
+the same outer owner, fold, kinematics, matching tags and coupling. The owner
+and fold fix the colours and starting scales. Adding these weights before taking
+their magnitude is exact point by point. All 10,000 DY control records matched
+byte for byte. In top pairs the paired gain was *0.121 ± 0.002 percentage points*.
+
+`MCSumHistoryFlows` integrates over the supported inner Born colours with
+their native weights. `MCHistoryScaleFolds` averages the internal scale draw
+at $(j+U)/K$, $j=0,…,K-1$, with a common uniform $U$. Both keep the outer
+colour and starting scales sampled. The shower here uses its own coupling.
+
+#table(columns: (1fr, 1fr, 1fr, 1.14fr, 1.6fr), align: center,
+  [*KL + fold*], [*Rows*], [*Flows*], [*Rows + flows*], [*Both and K = 2*],
+  [8.022%], [7.918%], [7.974%], [8.144%], [7.744%])
+#small[Independent 50k top runs, about 0.12 pp counting error each. K = 2
+raised generation time from 34 to 49 ms per effective event. The small
+differences between independent runs do not establish a gain from flow summation.]
+
+#section[Measure a small cancellation on the same points]
+At each accepted point let $s$ be the signed sum divided by the absolute
+sum and $l$ the fraction of the absolute sum removed by grouping. The reduction
+in $f_-$ is $overline(s) thin overline(l) / (2(1-overline(l)))$. The scalar
+audit computes both quantities after writing the original event. In top pairs
+the mean loss was 0.287% of the absolute weight. The uncertainty on the
+paired gain includes the covariance of $s$ and $l$ conditional on that sample.
+
+#note[*Scope.* Restore the three Boolean switches to false and $K=1$ for the
+control. Changing the order of averaging and nonlinear Δr allocation can
+change the prescription. The individual savings cannot simply be added.]
+
+#pagebreak()
+#title[Recoil and unweighting checks]
+#section[Compare at fixed history sum and folding]
+Each scheme uses 50,000 mode-1 events per process, with the KL sum,
+$(2,2,1)$ folding and no ceiling. The paired comparison uses each event before
+and after applying its retained weight. The two profiles use separate samples.
+#fig("folded_profiles.svg")
+#small[Different vertical scales. Each point averages 12 showers per hard event.
+These 3.60 million repeats and the 1.56 million on page 8 used UBELIX gratis.]
+
+#table(columns: (1.06fr, 1.38fr, 1.52fr, 1.15fr), align: (left,right,right,right),
+  [*Sample*], [*Rows alone (pp)*], [*Damped Δr (pp)*], [*Recoil χ² / bins*],
+  [Drell–Yan], [0], [0.072 ± 0.007], [12.89 / 11],
+  [Higgs], [0], [0.015 ± 0.003], [6.62 / 11],
+  [Top pair], [0.121 ± 0.002], [1.045 ± 0.025], [8.91 / 11])
+#small[Two separate reductions of the negative fraction on the damped sample.
+The last column compares the predicted transfer with independent mode-2 events
+using one shower per event and the full bin covariance in each sample.]
+
+The largest discrepancy across the 15 histogram tests was 2.59σ in DY recoil.
+Higgs rapidity gave $chi^2=19.81$ for eight bins. In the 100–150 GeV top recoil
+bin the paired shift fell from *−3.19 ± 0.12%* to *−0.44 ± 0.05%*. At 0–5 GeV
+the damped shift was −0.83 ± 0.03%. For single-scale recoil the suppression
+agrees with the power counting on page 6. The shifts remain measurable.
+
+#section[Isolate an unrelated loss in the high-mass tail]
+MINT accepts a proposal with probability $min(1,F/U)$ for absolute integrand
+$F$ and envelope $U$. Overshoots therefore underrepresent regions with $F>U$.
+`MG7_MINT_AUDIT=1` records the ratio before the hit test. A diagnostic
+reweights accepted events by $max(1,F/U)$ divided by its mean within each
+channel and stream, holding their mixture fixed. Sparse samples can miss tails.
+
+In two top runs with row and flow sums, this estimated a change above 1 TeV
+of −0.84 ± 0.31 pb with Δ and −0.90 ± 0.21 pb with damped Δr. The full bins
+were 15.62 and 16.79 pb. Both excesses arose mainly in the separate virtual
+stream. We regenerated 2,000 residual events per bound in each affected
+channel with fixed grids, normalizing to its original absolute residual.
+
+#table(columns: (1.27fr, 1fr, 1fr, 1fr, 1.24fr), align: (left,right,right,right,right),
+  [*Residual only*], [*1× (pb)*], [*8× (pb)*], [*64× (pb)*], [*Overshoots*],
+  [Δ, channel 3], [−0.37 ± 0.05], [−1.13 ± 0.06], [−1.20 ± 0.06], [169 → 109 → 0],
+  [Δr, channel 2], [−0.40 ± 0.04], [−1.16 ± 0.06], [−1.20 ± 0.06], [259 → 104 → 0])
+#small[Signed residual above 1 TeV. Compare across a row. The errors condition
+on the fitted grids. The common normalization uncertainties are 38% and 31%.
+Δr never acts on this stream. No nominal bin has been corrected.]
+
+#note[*Generation control.* `MCVirtualEnvelopeFactor` multiplies only the
+residual bound. At 64× we observed no excesses in these channels, at the cost
+of 52–54 times as many virtual proposals. The default is 1. Other channels
+and the nonvirtual envelope still require checks.]

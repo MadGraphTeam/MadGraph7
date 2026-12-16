@@ -68,7 +68,7 @@ def integration(directory):
                 trials=accumulated[4], empty=accumulated[5], retries=accumulated[6])
 
 
-def sample(work, proc, label, variables):
+def sample(work, proc, label, variables, *, directory=None):
     prefix = work / 'observables' / (proc + '_' + label)
     data = load_table(prefix.with_suffix('.csv'), ['ievt', 'status', 'isorh', 'w_lhe'] + variables)
     summary = prefix.with_suffix('.summary.txt').read_text()
@@ -87,7 +87,7 @@ def sample(work, proc, label, variables):
     if label == 'replay':
         return data, None
     name = 'inspect' if label == 'closure' else label
-    info = integration(work / proc / 'Events' / name)
+    info = integration(directory or work / proc / 'Events' / name)
     if not np.isclose(abs(w[0]), info['J'], rtol=1e-6):
         raise ValueError('LHE and MINT absolute normalizations disagree')
     frac = np.mean(w < 0)

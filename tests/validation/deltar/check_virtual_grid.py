@@ -6,19 +6,26 @@ temporary sibling directory so the original cards and grids remain intact.
 """
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 
 from sources import edit_fks
 
+MARKERS = {'MCVirtualInS': '15', 'MCSumVirtualHelicities': '14',
+           'MCGroupHistoryRows': '13', 'MCSumHistoryFlows': '12', 'MCHistoryScaleFolds': '11'}
+
 
 def verify(channel, option='MCVirtualInS'):
     channel = channel.resolve()
     params = (channel / 'FKS_params.dat').read_text()
     grid = (channel / 'mint_grids').read_text()
-    marker = 'IDE ' + {'MCVirtualInS': '15', 'MCSumVirtualHelicities': '14'}[option] + '\n'
-    if grid.count(marker) != 1 or '#' + option.lower() + '\n.true.' not in params.lower():
+    value_on = re.search(r'(?m)^#' + option + r'\n(\S+)', params)[1]
+    integer = option == 'MCHistoryScaleFolds'
+    value_off = '1' if integer else '.false.'
+    marker = 'IDE ' + MARKERS[option] + (' ' + value_on if integer else '') + '\n'
+    if grid.count(marker) != 1 or value_on.lower() == value_off:
         raise ValueError(f'provide a step-2 channel with {option} enabled')
     request = (channel / 'input_app.txt').read_text()
     if not request.splitlines()[7].strip().startswith('2 '):
@@ -30,7 +37,7 @@ def verify(channel, option='MCVirtualInS'):
                 if source.is_file() and source.name not in ('FKS_params.dat', 'events.lhe',
                                                             'mint_grids', 'log.txt'):
                     shutil.copyfile(source, scratch / source.name)
-            value = '.true.' if enabled else '.false.'
+            value = value_on if enabled else value_off
             (scratch / 'FKS_params.dat').write_text(edit_fks(params, {option: value}))
             (scratch / 'mint_grids').write_text(grid.replace(marker, '') if enabled else grid)
             trial = subprocess.run(['../madevent_mintMC'], cwd=scratch, input=request,
@@ -44,7 +51,6 @@ def verify(channel, option='MCVirtualInS'):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('channel', type=Path)
-    p.add_argument('--option', choices=['MCVirtualInS', 'MCSumVirtualHelicities'],
-                   default='MCVirtualInS')
+    p.add_argument('--option', choices=MARKERS, default='MCVirtualInS')
     args = p.parse_args()
     verify(args.channel, args.option)

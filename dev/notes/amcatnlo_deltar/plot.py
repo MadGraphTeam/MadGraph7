@@ -239,6 +239,43 @@ def profiles():
     save(fig,'profiles')
 
 
+def folded_profiles():
+    """Paired shifts in the same KL + folding setup, with separate panel scales."""
+    raw, damped = [read(f'{tag}_replicas.csv') for tag in ('kfoldinspect', 'ksafeaudit')]
+    fig, axes = plt.subplots(1, 3, figsize=(8, 2.62))
+    fig.subplots_adjust(left=.082, right=.99, wspace=.31, top=.76, bottom=.22)
+    for j, (ax, var, title, lim, ticks) in enumerate(zip(
+            axes, ['ll_pt', 'h_pt', 'tt_pt'], ['Drell–Yan', 'Higgs', 'Top pair'],
+            [(-.24,.31), (-.10,.20), (-3.7,2.8)],
+            [[-.2,-.1,0,.1,.2,.3], [-.1,0,.1,.2], [-3,-2,-1,0,1,2]])):
+        previous = None
+        for rows, label, color, shape, dx in [
+                (raw, 'Undamped', RUST, 'o', -.08),
+                (damped, 'Damped', GREEN, 'D', .08)]:
+            data = [r for r in rows if r['observable'] == var]
+            edges, values, errors = [np.array([float(r[k]) for r in data])
+                                     for k in ('low', 'percent', 'error_percent')]
+            if previous is not None:
+                np.testing.assert_array_equal(edges, previous)
+            previous = edges
+            x = np.arange(len(edges))
+            ax.errorbar(x+dx, values, errors, marker=shape, color=color, label=label,
+                        ms=3.5, capsize=1.7, mew=.7, lw=1.)
+        ax.set_title(title, pad=6)
+        ax.axhline(0, color=BLUE, lw=.7)
+        ax.grid(axis='y')
+        labels = [f'{v:g}' for v in edges[::2]]
+        labels[-1] += '+'
+        ax.set(xlim=(-.55,len(x)-.2), ylim=lim, yticks=ticks, xticks=x[::2], xticklabels=labels)
+        ax.tick_params(labelsize=7.6)
+        if j == 0:
+            ax.set_ylabel('Paired shift (%)')
+    fig.text(.53,.02,r'Recoil bin lower edge  [GeV]', ha='center',color=BLUE)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center',
+               bbox_to_anchor=(.5,1.01), ncol=2, handlelength=1.6)
+    save(fig, 'folded_profiles')
+
+
 def repeats():
     rows = read('strategy_bins.csv')
     repeated = read('replicas.csv')
@@ -280,4 +317,5 @@ if __name__ == '__main__':
     coupling()
     strategies()
     profiles()
+    folded_profiles()
     repeats()

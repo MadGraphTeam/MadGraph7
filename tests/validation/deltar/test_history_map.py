@@ -97,3 +97,101 @@ def test_partial_history_and_eto(run):
     assert run[(3, 1)] == (3, 2)
     # The S row the H line pairs with follows the outer sector's eto.
     assert [run[(2, j)][1] for j in (1, 2, 3)] == [1, 3, 2]
+
+
+def test_combine_only_equal_written_states(tmp_path):
+    """Exercise actual leader, scale and permutation code with bounds checking."""
+    if not shutil.which('gfortran'):
+        pytest.skip('gfortran not available')
+    text = open(SRC).read()
+    procedures = text[text.index('         integer function event_owner'):
+                      text.index('         subroutine allocate_born_spread_lines')]
+    stub = """\
+      module stub
+      implicit none
+      integer icontr,icontr_picked,native_ids(3,3),nFKS(3),event_nFKS(3),ifold_cnt(3)
+      integer group_size(3),group_start(3),group_cursor(3),group_members(3),group_owner(3)
+      integer niproc(3),parton_pdg(3,3,3),need_match(3,3),itype(3)
+      integer history_matches,history_opposite
+      logical H_event(3)
+      double precision momenta(0:3,3,3),unwgt(3,3),g_strong(3),y_bst(3)
+      contains
+"""
+    program = """\
+      end module
+      program match
+      use stub
+      implicit none
+      integer t,hf(3,2)
+      double precision save(3,3)
+      icontr=3
+      group_size=0
+      call add_group_member(1,1)
+      call add_group_member(1,2)
+      call add_group_member(3,3)
+      call pack_contribution_groups()
+      itype=[8,13,1]
+      H_event=.true.
+      icontr_picked=1
+      if (picked_scale_contr().ne.2) error stop 1
+      do t=0,10
+         history_matches=0
+         history_opposite=0
+         H_event=.true.
+         nFKS=[1,1,2]
+         event_nFKS=1
+         ifold_cnt=1
+         y_bst=0d0
+         momenta=0d0
+         need_match=0
+         g_strong=[1d0,2d0,2d0]
+         native_ids=0
+         native_ids(3,:)=[1,1,2]
+         hf(:,1)=[2,1,0]
+         hf(:,2)=[1,0,3]
+         niproc=[2,2,3]
+         parton_pdg=0
+         parton_pdg(:,2,1)=[2,21,2]
+         parton_pdg(:,1,3)=[2,21,2]
+         unwgt=0d0
+         unwgt(:,1)=[1d0,-2d0,0d0]
+         unwgt(:,3)=[3d0,0d0,-1d0]
+         select case(t)
+         case(1)
+            event_nFKS(3)=2
+         case(2)
+            ifold_cnt(3)=2
+         case(3)
+            g_strong(2)=1d0
+         case(4)
+            y_bst(3)=1d0
+         case(5)
+            need_match(3,3)=1
+         case(6)
+            momenta(1,3,3)=1d0
+         case(7)
+            parton_pdg(2,1,3)=1
+         case(8)
+            H_event(1)=.false.
+         case(9)
+            hf(1,1)=0
+         case(10)
+            hf(1,1)=3
+         end select
+         save=unwgt
+         call combine_history_rows(3,hf)
+         if (sum(unwgt).ne.sum(save)) error stop 2
+         if (t.eq.0) then
+            if (unwgt(2,1).ne.1d0.or.unwgt(1,3).ne.0d0.or.unwgt(3,3).ne.-1d0) error stop 3
+            if (history_matches.ne.1.or.history_opposite.ne.1) error stop 4
+            if (sum(abs(unwgt)).ne.sum(abs(save))-4d0) error stop 5
+         else
+            if (any(unwgt.ne.save).or.history_matches.ne.0) error stop 6
+         endif
+      enddo
+      end
+"""
+    (tmp_path / 'match.f').write_text(stub + procedures + program)
+    subprocess.run(['gfortran', '-ffixed-line-length-132', '-fcheck=all', 'match.f',
+                    '-o', 'match'], cwd=tmp_path, check=True)
+    subprocess.run(['./match'], cwd=tmp_path, check=True)
