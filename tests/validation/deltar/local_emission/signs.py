@@ -70,6 +70,7 @@ TOL = 1e-9          # relative tolerance of exact per-trial identities
 RUN_KEYS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running',
             'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
             'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf', 'deltar_ordering',
+            'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin',
             'mcatnlo_delta', 'parton_shower', 'folding', 'pdlabel', 'lhaid', 'ebeam1', 'ebeam2',
             'mll_sf', 'ptj', 'shower_scale_factor', 'born_spreading', 'nevents', 'nevt_job')
 FKS_KEYS = ('MCVirtualInS', 'FKSExplicitSum', 'MCExplicitKLSum', 'MCSumVirtualHelicities',
@@ -81,7 +82,8 @@ SOURCES = ('.f', '.f90', '.F', '.F90', '.c', '.cc', '.cpp')
 EXPECTED_DIFFERENCES = {'deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density',
                         'deltar_running', 'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
                         'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles',
-                        'deltar_pdf', 'deltar_ordering', 'nevents', 'nevt_job'}
+                        'deltar_pdf', 'deltar_ordering', 'deltar_shared', 'deltar_ordered',
+                        'deltar_fsr_ptmin', 'nevents', 'nevt_job'}
 
 
 # ----------------------------------------------------------------------------
@@ -460,9 +462,11 @@ class Layout:
     """
 
     def __init__(self, extra):
-        # Schema 3 appends these three diagnostics as a group. None is
-        # an extra event class. Old, user-extended ledgers remain readable.
+        # The screen and the ordered/shared controls appended two groups
+        # of diagnostics. They do not add any event class.
         known = ('capped_hazard', 'negative_survival_w', 'empty_born_abs')
+        if extra >= 7:
+            known += ('shared_shift', 'shared_abs', 'fsr_projected', 'ordered_empty_shift')
         self.extra = [known[k] if extra >= len(known) and k < len(known)
                       else f'x{15 + k}' for k in range(extra)]
         base = ['y', 's', 'yc', 'excess', 'sat'] + list(FIELDS) + MASSES + ['neg'] + BASE + self.extra
@@ -522,6 +526,9 @@ def trial_checks(a, tally, where, screen=1):
                                     (a[:, 19] > .5 * (n['w_abs'] - n['w']) + tol) |
                                     ((screen == 1) & (a[:, 19] > tol)))
         tests['empty_absolute'] = np.abs(n['empty_born']) > a[:, 20] + tol
+    if a.shape[1] >= 25:
+        tests['shared_magnitude'] = np.abs(a[:, 21]) > a[:, 22] + tol
+        tests['fsr_projected'] = a[:, 23] < -tol
     for name, bad in tests.items():
         tally[name][0] += int(bad.sum())
         tally[name][1] += len(a)
@@ -555,9 +562,10 @@ def read_audits(ex):
         ex.check('export', 'audit_columns', 'fail', str(sorted(widths)),
                  'jobs have different numbers of fields; using the common ones')
     layout = Layout(min(widths) - 18)
-    if layout.extra:
+    unknown = [key for key in layout.extra if key.startswith('x')]
+    if unknown:
         ex.check('export', 'audit_columns', 'warn', min(widths),
-                 f'uninterpreted fields {layout.extra} reported as ratios to |I|')
+                 f'uninterpreted fields {unknown} reported as ratios to the absolute integral')
     tally = defaultdict(lambda: [0, 0, ''])
     strata, jobs, pool = {}, {}, Moments(len(layout.columns))
     for job in ex.jobs:
@@ -1096,7 +1104,7 @@ def grid_checks(ex):
                      ' '.join(f'{k}={v}' for k, v in grid18_tools.decode(values).items()
                               if k in ('qcut', 'ratio', 'density', 'running', 'folds', 'kernel',
                                        'sudakov_remnant', 'run_hard', 'screen', 'pt0', 'project',
-                                       'dipoles', 'pdf', 'ordering')), problem)
+                                       'dipoles', 'pdf', 'ordering', 'shared', 'ordered', 'fsr_ptmin')), problem)
 
 
 def analyse(ex, opt, tables):

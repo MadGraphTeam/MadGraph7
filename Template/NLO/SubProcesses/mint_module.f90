@@ -213,7 +213,7 @@ module mint_module
   double precision, private :: upper_bound,vol_chan
   integer, private :: audit_unit=-1
   integer, private :: copy_audit_unit=-1, first_audit_unit=-1
-  double precision, public :: first_norms(17)=0d0
+  double precision, public :: first_norms(21)=0d0
   double precision, private :: copy_norms(4)=0d0
   double precision, dimension(ndimmax), private :: rand
   ! Per-lane copies of the random cell state (vector mode): get_random_x
@@ -306,10 +306,12 @@ module mint_module
   ! phi fold counts, (16) deltar_kernel, (17) deltar_sudakov_remnant,
   ! (18) deltar_run_hard, (19) deltar_screen, (20:21) deltar_pt0 as two
   ! words, (22) deltar_project, (23) deltar_dipoles, (24) deltar_pdf,
-  ! (25) deltar_ordering. A new layout needs a new version number. Rows of
-  ! version 1 (fields 1 to 15) and version 2 (fields 1 to 18) predate the
+  ! (25) deltar_ordering, (26:27) deltar_shared as two words,
+  ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words. A new
+  ! layout needs a new version number. Rows of version 1 (fields 1 to 15),
+  ! version 2 (fields 1 to 18) and version 3 (fields 1 to 25) predate the
   ! later fields and are refused.
-  integer, parameter, public :: deltar3_marker_len=25, deltar3_schema_version=3
+  integer, parameter, public :: deltar3_marker_len=30, deltar3_schema_version=4
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2811,8 +2813,9 @@ contains
     integer, intent(out) :: values(deltar3_marker_len)
     integer :: deltar_mode,deltar_kernel,deltar_screen,deltar_ordering
     double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
+    double precision :: deltar_shared,deltar_fsr_ptmin
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
-    logical :: deltar_project,deltar_dipoles,deltar_pdf
+    logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2828,6 +2831,9 @@ contains
     common /c_deltar_dipoles/ deltar_dipoles
     common /c_deltar_pdf/ deltar_pdf
     common /c_deltar_ordering/ deltar_ordering
+    common /c_deltar_shared/ deltar_shared
+    common /c_deltar_ordered/ deltar_ordered
+    common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2852,6 +2858,9 @@ contains
     values(23)=merge(1,0,deltar_dipoles)
     values(24)=merge(1,0,deltar_pdf)
     values(25)=deltar_ordering
+    values(26:27)=transfer(merge(0d0,deltar_shared,deltar_shared==0d0),words)
+    values(28)=merge(1,0,deltar_ordered)
+    values(29:30)=transfer(merge(0d0,deltar_fsr_ptmin,deltar_fsr_ptmin==0d0),words)
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2861,20 +2870,22 @@ contains
     implicit none
     integer, intent(in) :: values(deltar3_marker_len)
     character(len=96) :: problem
-    character(len=14), parameter :: names(4)=[character(len=14) :: &
-         'deltar_qcut','deltar_ratio','deltar_density','deltar_pt0']
+    character(len=16), parameter :: names(6)=[character(len=16) :: &
+         'deltar_qcut','deltar_ratio','deltar_density','deltar_pt0', &
+         'deltar_shared','deltar_fsr_ptmin']
     ! Low word of each double; the high word follows it.
-    integer, parameter :: at(4)=[2,4,6,20]
-    double precision :: x(4)
+    integer, parameter :: at(6)=[2,4,6,20,26,29]
+    double precision :: x(6)
     integer :: k
     problem=''
     if (values(1)/=deltar3_schema_version) then
        problem='unsupported schema version'
        return
     endif
-    do k=1,4
+    do k=1,6
        ! High word: sign bit, 11 exponent bits (all set for Inf and NaN).
-       ! deltar_pt0 may be zero; finite and non-negative is all it needs.
+       ! deltar_pt0, deltar_shared and deltar_fsr_ptmin may be zero; finite
+       ! and non-negative is all they need.
        if (values(at(k)+1)<0) then
           problem=trim(names(k))//' is negative or a negative zero'
           return
@@ -2894,7 +2905,8 @@ contains
        problem='deltar_density is below 1'
     elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
          any(values(17:18)<0).or.any(values(17:18)>1).or. &
-         any(values(22:24)<0).or.any(values(22:24)>1)) then
+         any(values(22:24)<0).or.any(values(22:24)>1).or. &
+         values(28)<0.or.values(28)>1) then
        problem='a logical field is not 0 or 1'
     elseif (values(16)<0.or.values(16)>2) then
        problem='deltar_kernel is not 0, 1 or 2'
@@ -2902,6 +2914,10 @@ contains
        problem='deltar_screen is not 0, 1 or 2'
     elseif (values(25)<0.or.values(25)>1) then
        problem='deltar_ordering is not 0 or 1'
+    elseif (values(28)==1.and.values(17)/=1) then
+       problem='deltar_ordered requires deltar_sudakov_remnant'
+    elseif (x(6)>0d0.and.values(25)/=1) then
+       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then
@@ -2958,6 +2974,8 @@ contains
        if (version==1.or.version==2) write(*,'(1x,a,i0,2a)') 'Version ',version, &
             ' grids do not record deltar_screen, deltar_pt0, deltar_project,', &
             ' deltar_dipoles, deltar_pdf and deltar_ordering.'
+       if (version>=1.and.version<=3) write(*,'(1x,a,i0,a)') 'Version ',version, &
+            ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -3021,6 +3039,9 @@ contains
     write(*,'(a,es24.16)') ' pt0=',transfer(int(values(20:21),int32),x)
     write(*,'(1x,a,i0,a,i0,a,i0,a,i0)') '  project=',values(22), &
          ' dipoles=',values(23),' pdf=',values(24),' ordering=',values(25)
+    write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
+    write(*,'(a,i0)',advance='no') ' ordered=',values(28)
+    write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)
@@ -3519,7 +3540,7 @@ contains
        ! original envelope, so divide each mass by its pre-hit bound.
        if (first_audit_unit/=-1) then
           if (.not.(bound>0d0)) error stop 'Invalid bound in first-emission audit'
-          write(first_audit_unit,'(2(i0,1x),19(es26.17e3,1x))') vn,merge(1,0,found_point), &
+          write(first_audit_unit,'(2(i0,1x),23(es26.17e3,1x))') vn,merge(1,0,found_point), &
                f(1:2)/bound,first_norms/bound
        endif
        if (copy_audit_unit/=-1) then

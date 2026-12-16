@@ -89,6 +89,14 @@ def test_massive_proposal_law(driver):
     agree(out, 'phi_below_0.3', .3 * mu)
 
 
+def test_ordered_complement_preserves_harder_emissions_and_signed_rate(driver):
+    out = run(driver, 'debit')
+    for screen in (0, 1, 2):
+        for part in ('points', 'empty', 'above', 'sum'):
+            agree(out, f'{part}_{screen}', 0)
+    agree(out, 'no_mark', 0)
+
+
 def test_native_split_and_crossed_complement(driver):
     out = run(driver, 'native')
     for choice in (1, 2):
@@ -350,6 +358,10 @@ def test_signed_thinning_projection_and_evolution_order(driver):
     Signed survival is required above unit intensity, including in F."""
     result = {k: v for k, (v, _) in run(driver, 'controls').items()}
     assert result.pop('evolution_in') > 0
-    assert len(result) == 24
+    expected = {'kept', 'regulator', 'kept_hard', 'projected', 'isr', 'massive',
+                'ptorig', 'boost', 'massless', 'ptorig_light', 'durham_out'}
+    expected.update(f'{k}_{cap}' for k in ('cap', 'screen_identity', 'survival', 'unit', 'signed_loss')
+                    for cap in (0, 1, 2))
+    assert set(result) == expected
     for name, diff in result.items():
         assert abs(diff) < 2e-12, (name, diff)

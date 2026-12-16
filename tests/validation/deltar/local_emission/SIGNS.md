@@ -62,11 +62,11 @@ fall back to the realized mixture, in units of events (check
 
 | class | DR3 tag | iSorH | content |
 | --- | --- | --- | --- |
-| S0 | 0 | 1 | empty: no first emission on either list (starts at qcut) |
+| S0 | 0 | 1 | no resolved first emission, averaged over the two lists. The shower starts at the Born-specific resolution floor |
 | W | 1 | 2 | first S emission on an auxiliary list, H* plus the shared Born-local part |
 | F | 2 | 2 | hard complement on the X folds |
 
-`first_audit.dat` columns are `vn acc f1/U f2/U first_norms(1:14)/U`:
+`first_audit.dat` columns are `vn acc f1/U f2/U first_norms(1:21)/U`:
 
 - `vn` is the MINT stream: 1 virt, 2 novi, 3 born. Mode 3 runs only vn=2.
 - `acc` is the hit flag.
@@ -79,9 +79,20 @@ fall back to the realized mixture, in units of events (check
 s0 s0_abs w w_abs f f_abs born nlo mc_excess mc_noreal hstar_neg w_neg_hstar empty_born hstar
 ```
 
-Columns beyond these are kept as `x15, x16, ...` and reported as ratios to
-|I| (check `audit_columns`). The following hold exactly for every trial and
-are verified to a relative tolerance of 1e-9:
+The next three columns record the hazard mass removed by the proposal
+cap, negative W mass on negative survival, and the absolute empty Born
+measure. The last four record the signed shift from shared integration,
+its sum of magnitudes, the positive real term projected below the optional
+massive-gluon threshold, and the empty-record shift from the ordered
+debit relative to a debit of the mean complement. None is a separate event.
+The `nlo` column includes the signed shift when sharing is enabled.
+The absolute shift bounds the signed one in magnitude. The projected
+positive real term cannot be negative.
+
+The reader also accepts the historical 14- and 17-field versions.
+Unrecognized columns are named by their position, for example `x22`,
+and reported as ratios to the absolute integral. Most trial identities
+use a relative tolerance of 1e-9.
 
 - `closure_signed`: f2 = s0 + w + f
 - `closure_abs`: f1 = s0_abs + w_abs + f_abs

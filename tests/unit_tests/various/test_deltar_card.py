@@ -51,20 +51,27 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_project': ('logical', False),
             'deltar_dipoles': ('logical', True),
             'deltar_pdf': ('logical', True),
-            'deltar_ordering': ('integer', 0)}
+            'deltar_ordering': ('integer', 0),
+            'deltar_shared': ('double precision', 0.0),
+            'deltar_ordered': ('logical', False),
+            'deltar_fsr_ptmin': ('double precision', 0.0)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
            'deltar_qfactor': 2.0, 'deltar_trials': 3,
            'deltar_damping': False, 'deltar_profile': 1,
            'deltar_guard': False}
-# read by deltar_mode = 3 only, with a valid non-default value
+# read by deltar_mode = 3 only, with a valid non-default value. Taken
+# together they break one requirement of mode 3 (MODE3_NEEDS): the
+# deltar_ordered of MODE3 needs deltar_sudakov_remnant = True, the
+# default, which MODE3 changes (see mode3_card)
 MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_running': False, 'deltar_kernel': 2,
          'deltar_sudakov_remnant': False, 'deltar_run_hard': True,
          'deltar_screen': 2, 'deltar_pt0': 3.5, 'deltar_project': True,
          'deltar_dipoles': False, 'deltar_pdf': False,
-         'deltar_ordering': 1}
+         'deltar_ordering': 1, 'deltar_shared': 0.75,
+         'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0}
 # the settings added for the next variant of deltar_mode = 3. Their
 # defaults are the benchmarked mode 3 (anchored kernel, survival on the
 # explicit real complement, hard difference at fixed scales); the earlier
@@ -90,6 +97,19 @@ EQ49_VALUES = {'deltar_screen': (0, 1, 2),
                'deltar_dipoles': (False, True),
                'deltar_pdf': (False, True),
                'deltar_ordering': (0, 1)}
+# the settings added after the version 3 grid marker (IDE 18): sharing
+# of the subtracted real integral with the other list, ordered debit of
+# the hard complement, FSR resolution of massive final colour triplets.
+# All are off by default
+MODE3_V4 = ('deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin')
+# their valid values (the first is the default)
+V4_VALUES = {'deltar_shared': (0.0, 1e-9, 0.5, 1.0, 40.0),
+             'deltar_ordered': (False, True),
+             'deltar_fsr_ptmin': (0.0, 1e-6, 0.5, 5.0, 200.0)}
+# the requirements of mode 3 alone: setting -> (value that is off,
+# required setting, required value)
+MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', True),
+               'deltar_fsr_ptmin': (0.0, 'deltar_ordering', 1)}
 # substrings that the banner readers of the Fortran code react to
 BANNER_KEYS = ('mcatnlo_delta', 'MCatNLO_DELTA', 'parton_shower',
                'event_norm', '= nevents', '</header>', 'montecarlomasses',
@@ -112,6 +132,37 @@ def enabled_card(mode=2):
     card['reweight_pdf'] = [False]
     card['deltar_mode'] = mode
     return card
+
+
+def mode3_card(**changes):
+    """A valid mode 3 card with the MODE3 values, but for the one setting
+    that MODE3_NEEDS forbids together (deltar_ordered off), and changes."""
+    card = enabled_card(3)
+    card.update(MODE3)
+    card['deltar_ordered'] = False
+    card.update(changes)
+    return card
+
+
+def include_lines(card):
+    """name -> value of the include file of card."""
+    include = io.StringIO()
+    card.write_include_file(None, output_file=include)
+    return dict((k.strip(), v.strip()) for k, v in
+                (l.split('=', 1) for l in include.getvalue().split('\n')
+                 if '=' in l))
+
+
+def fortran_value(ftype, literal):
+    """The Python value of an include-file literal of type ftype."""
+    literal = literal.lower()
+    if ftype == 'logical':
+        assert literal in ('.true.', '.false.'), literal
+        return literal == '.true.'
+    if ftype == 'integer':
+        return int(literal)
+    assert re.match(r'^[0-9.]+d[+-]?[0-9]+$', literal), literal
+    return float(literal.replace('d', 'e'))
 
 
 class _no_op(object):
@@ -237,8 +288,7 @@ class TestDeltarRunCard(unittest.TestCase):
                 self.assertTrue(line.lstrip().startswith('!'), line)
         # the written card (template and values) is safe as well
         output = io.StringIO()
-        card = enabled_card(3)
-        card.update(MODE3)
+        card = mode3_card()
         card.write(output)
         for line in output.getvalue().split('\n'):
             if 'deltar' in line or 'MC@NLO-Delta-r' in line:
@@ -262,8 +312,7 @@ class TestDeltarRunCard(unittest.TestCase):
                 if re.search(r'\bdeltar_\w+', line):
                     self.assertLessEqual(len(line.rstrip('\n')), 72, line)
         include = io.StringIO()
-        card = enabled_card(3)
-        card.update(MODE3)
+        card = mode3_card()
         card.write_include_file(None, output_file=include)
         for line in include.getvalue().split('\n'):
             if 'deltar' in line:
@@ -309,8 +358,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card2.check_validity()
 
     def test_write_and_reread_mode3(self):
-        card = enabled_card(3)
-        card.update(MODE3)
+        card = mode3_card()
         output = io.StringIO()
         card.write(output)
         card2 = bannermod.RunCardNLO(output.getvalue(), consistency=False)
@@ -333,8 +381,9 @@ class TestDeltarRunCard(unittest.TestCase):
         self.assertEqual(lines['deltar_dipoles'].lower(), '.false.')
         self.assertEqual(lines['deltar_pdf'].lower(), '.false.')
         self.assertEqual(lines['deltar_ordering'], '1')
+        self.assertEqual(lines['deltar_ordered'].lower(), '.false.')
         for name in ('deltar_qcut', 'deltar_ratio', 'deltar_density',
-                     'deltar_pt0'):
+                     'deltar_pt0', 'deltar_shared', 'deltar_fsr_ptmin'):
             self.assertRegex(lines[name], r'^[0-9.]+d[+-]?[0-9]+$')
             self.assertEqual(float(lines[name].replace('d', 'e')),
                              MODE3[name])
@@ -697,22 +746,24 @@ class TestDeltarRunCard(unittest.TestCase):
         complement, native dipole caps, running PDF ratios, beam pT and
         mass-aware Durham ordering) and keeps its other mode 3 settings,
         those of the previous variant included."""
+        # such a card predates the MODE3_V4 settings as well
+        missing = MODE3_EQ49 + MODE3_V4
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
-                         if name not in MODE3_EQ49))
+                         if name not in missing))
         output = io.StringIO()
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
                          if not any(re.search(r'=\s*%s\b' % name, l)
-                                    for name in MODE3_EQ49))
-        for name in MODE3_EQ49:
+                                    for name in missing))
+        for name in missing:
             self.assertNotIn('= %s' % name, text)
         card2 = bannermod.RunCardNLO(text, consistency=False)
-        for name in MODE3_EQ49:
+        for name in missing:
             self.assertEqual(card2[name], SETTINGS[name][1], name)
             self.assertIs(type(card2[name]), type(SETTINGS[name][1]), name)
         for name in MODE3:
-            if name not in MODE3_EQ49:
+            if name not in missing:
                 self.assertEqual(card2[name], MODE3[name], name)
         self.assertEqual(card2['deltar_mode'], 3)
         card2.check_validity()
@@ -736,7 +787,7 @@ class TestDeltarRunCard(unittest.TestCase):
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
                          if not any(re.search(r'=\s*%s\b' % name, l)
-                                    for name in MODE3_EQ49))
+                                    for name in missing))
         card2 = bannermod.RunCardNLO(text, consistency=False)
         with self.assertNoLogs(bannermod.logger, level='WARNING') \
                 if hasattr(self, 'assertNoLogs') else _no_op():
@@ -885,12 +936,12 @@ class TestDeltarRunCard(unittest.TestCase):
 
     def test_legacy_modes_ignore_next_settings(self):
         """Modes 0, 1 and 2 are unchanged by the new settings (those of
-        the previous variant and the Eq. 49 controls): the
+        the previous variant, the Eq. 49 controls and MODE3_V4): the
         default card stays vanilla, modes 1 and 2 accept any valid value
         and name each changed one in their warning, and an invalid value
         is refused in every mode like the other mode 3 settings."""
         logger = bannermod.logger
-        for name in MODE3_NEXT + MODE3_EQ49:
+        for name in MODE3_NEXT + MODE3_EQ49 + MODE3_V4:
             for mode in (1, 2):
                 with self.subTest(name=name, mode=mode):
                     card = enabled_card(mode)
@@ -974,7 +1025,23 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_ordering', True),
                           ('deltar_ordering', False),
                           ('deltar_ordering', '0'),
-                          ('deltar_ordering', None)):
+                          ('deltar_ordering', None),
+                          ('deltar_shared', -0.1), ('deltar_shared', -1e-12),
+                          ('deltar_shared', float('inf')),
+                          ('deltar_shared', float('-inf')),
+                          ('deltar_shared', float('nan')),
+                          ('deltar_shared', True), ('deltar_shared', None),
+                          ('deltar_shared', 'x'),
+                          ('deltar_ordered', 1), ('deltar_ordered', 'T'),
+                          ('deltar_ordered', None),
+                          ('deltar_fsr_ptmin', -0.1),
+                          ('deltar_fsr_ptmin', -1e-12),
+                          ('deltar_fsr_ptmin', float('inf')),
+                          ('deltar_fsr_ptmin', float('-inf')),
+                          ('deltar_fsr_ptmin', float('nan')),
+                          ('deltar_fsr_ptmin', True),
+                          ('deltar_fsr_ptmin', None),
+                          ('deltar_fsr_ptmin', 'x')):
             for mode in (0, 1, 2, 3):
                 with self.subTest(name=name, bad=bad, mode=mode):
                     card = enabled_card(mode)
@@ -1134,9 +1201,16 @@ class TestDeltarRunCard(unittest.TestCase):
                 text = '\n'.join(logs.output)
                 for name in MODE3:
                     self.assertIn(name, text)
+        # in mode 3 the MODE3 values are valid together but for the one
+        # requirement of MODE3_NEEDS they break (test_mode3_v4_needs)
         card = enabled_card(3)
         card.update(MODE3)
-        card.check_validity()
+        with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                    'deltar_ordered.*deltar_sudakov_remnant'):
+            card.check_validity()
+        mode3_card().check_validity()
+        mode3_card(deltar_ordered=True,
+                   deltar_sudakov_remnant=True).check_validity()
 
     def test_mode3_defaults(self):
         """The documented defaults, valid for mode 3 without any other
@@ -1197,6 +1271,251 @@ class TestDeltarRunCard(unittest.TestCase):
         charac['perturbation_order'] = ['QED']
         with self.assertRaises(bannermod.InvalidRunCard):
             enabled_card().check_deltar_run('aMC@NLO', charac)
+
+
+    def test_v4_defaults_off(self):
+        """deltar_shared, deltar_ordered and deltar_fsr_ptmin are mode 3
+        settings, off by default in the card, the include file and
+        setrun.f, so that the default mode 3 is unchanged."""
+        defaults = dict(bannermod.RunCardNLO.DELTAR_MODE3_SETTINGS)
+        for name in MODE3_V4:
+            self.assertIn(name, defaults)
+            self.assertEqual(defaults[name], V4_VALUES[name][0], name)
+            self.assertEqual(SETTINGS[name][1], V4_VALUES[name][0], name)
+        self.assertEqual(
+            dict((name, (inactive, needed, value)) for name, inactive,
+                 needed, value in bannermod.RunCardNLO.DELTAR_MODE3_NEEDS),
+            MODE3_NEEDS)
+        for mode in (0, 1, 2, 3):
+            card = enabled_card(mode)
+            lines = include_lines(card)
+            for name in MODE3_V4:
+                self.assertEqual(fortran_value(SETTINGS[name][0],
+                                               lines[name]),
+                                 SETTINGS[name][1], name)
+            card.check_validity()
+        # the default mode 3 needs neither requirement of MODE3_NEEDS
+        for needed, value in ((n, v) for _, n, v in MODE3_NEEDS.values()):
+            card = enabled_card(3)
+            card[needed] = (not value) if isinstance(value, bool) else 0
+            card.check_validity()
+            card.check_deltar_run('aMC@NLO', ProcCharac())
+
+    def test_v4_values_read_back(self):
+        """Each value of the MODE3_V4 settings is read back from a
+        written card with the right type and written to the include file
+        as the Fortran literal of its declared type."""
+        names = list(MODE3_V4)
+        for values in itertools.product(*(V4_VALUES[n] for n in names)):
+            setting = dict(zip(names, values))
+            with self.subTest(**setting):
+                card = enabled_card(3)
+                card['deltar_ordering'] = 1
+                card.update(setting)
+                output = io.StringIO()
+                card.write(output)
+                card2 = bannermod.RunCardNLO(output.getvalue(),
+                                             consistency=False)
+                for name in names:
+                    self.assertEqual(card2[name], setting[name], name)
+                    self.assertIs(type(card2[name]),
+                                  type(SETTINGS[name][1]), name)
+                card2.check_validity()
+                lines = include_lines(card2)
+                for name in names:
+                    self.assertEqual(fortran_value(SETTINGS[name][0],
+                                                   lines[name]),
+                                     setting[name], name)
+        # integers and Fortran-style logicals in the card are taken
+        output = io.StringIO()
+        enabled_card(3).write(output)
+        text = output.getvalue()
+        for old, new in ((r'\S+\s*= deltar_shared\b', ' 2 = deltar_shared'),
+                         (r'\S+\s*= deltar_ordered\b',
+                          ' .true. = deltar_ordered'),
+                         (r'\S+\s*= deltar_fsr_ptmin\b',
+                          ' 3d0 = deltar_fsr_ptmin'),
+                         (r'\S+\s*= deltar_ordering\b',
+                          ' 1 = deltar_ordering')):
+            text, count = re.subn(old, new, text)
+            self.assertEqual(count, 1, new)
+        card = bannermod.RunCardNLO(text, consistency=False)
+        self.assertIs(type(card['deltar_shared']), float)
+        self.assertEqual(card['deltar_shared'], 2.0)
+        self.assertIs(card['deltar_ordered'], True)
+        self.assertIs(type(card['deltar_fsr_ptmin']), float)
+        self.assertEqual(card['deltar_fsr_ptmin'], 3.0)
+        card.check_validity()
+
+    def test_mode3_v4_needs(self):
+        """In mode 3, deltar_ordered needs deltar_sudakov_remnant = True
+        and a positive deltar_fsr_ptmin needs deltar_ordering = 1; at
+        their off values both are free, and deltar_shared is never
+        constrained. A violation is refused by check_validity and again
+        at run time, and names both settings. Modes 0, 1 and 2 accept
+        every combination (modes 1 and 2 warn that they ignore them)."""
+        logger = bannermod.logger
+        for shared, ordered, fsr, remnant, ordering, kernel in \
+                itertools.product((0.0, 0.5, 40.0), (False, True),
+                                  (0.0, 1e-6, 5.0), (False, True), (0, 1),
+                                  (0, 1, 2)):
+            setting = dict(deltar_shared=shared, deltar_ordered=ordered,
+                           deltar_fsr_ptmin=fsr,
+                           deltar_sudakov_remnant=remnant,
+                           deltar_ordering=ordering, deltar_kernel=kernel)
+            broken = [name for name, (off, needed, value) in
+                      MODE3_NEEDS.items()
+                      if setting[name] != off and setting[needed] != value]
+            with self.subTest(**setting):
+                card = enabled_card(3)
+                card.update(setting)
+                if not broken:
+                    card.check_validity()
+                    card.check_deltar_run('aMC@NLO', ProcCharac())
+                    card.check_deltar_run('noshower')
+                else:
+                    name = broken[0]
+                    needed = MODE3_NEEDS[name][1]
+                    with self.assertRaisesRegex(
+                            bannermod.InvalidRunCard,
+                            r'deltar_mode = 3.*%s.*%s' % (name, needed)):
+                        card.check_validity()
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                                needed):
+                        card.check_deltar_run('aMC@NLO', ProcCharac())
+                    # fixing the requirement, or switching the setting
+                    # off, is enough
+                    for fix in ([MODE3_NEEDS[n][1:] for n in broken],
+                                [(n, MODE3_NEEDS[n][0]) for n in broken]):
+                        card = enabled_card(3)
+                        card.update(setting)
+                        card.update(dict(fix))
+                        card.check_validity()
+                # outside mode 3 neither requirement applies
+                for mode in (0, 1, 2):
+                    card = enabled_card(mode)
+                    card.update(setting)
+                    changed = [n for n, d in
+                               bannermod.RunCardNLO.DELTAR_MODE3_SETTINGS
+                               if card[n] != d]
+                    if mode == 0 or not changed:
+                        card.check_validity()
+                    else:
+                        with self.assertLogs(logger,
+                                             level='WARNING') as logs:
+                            card.check_validity()
+                        text = '\n'.join(logs.output)
+                        for name in changed:
+                            self.assertIn(name, text)
+                    if mode:
+                        card.check_deltar_run('aMC@NLO', ProcCharac())
+                    else:
+                        card.check_deltar_run('NLO', ProcCharac(
+                            perturbation_order=['QED']))
+
+    def test_v4_non_default_combination_round_trip(self):
+        """A mode 3 card with every setting away from its default (all
+        three MODE3_V4 settings on, the other MODE3 values with the
+        survival kept) keeps everything through writing, reading, the
+        include file and writing again, and keeps the other requirements
+        of mode 3."""
+        setting = dict(MODE3, deltar_sudakov_remnant=True)
+        card = enabled_card(3)
+        card.update(setting)
+        card.check_validity()
+        output = io.StringIO()
+        card.write(output)
+        for consistency in (False, True):
+            card2 = bannermod.RunCardNLO(output.getvalue(),
+                                         consistency=consistency)
+            for name in SETTINGS:
+                self.assertEqual(card2[name], card[name], name)
+                self.assertIs(type(card2[name]), type(SETTINGS[name][1]),
+                              name)
+            card2.check_validity()
+            card2.check_deltar_run('aMC@NLO', ProcCharac())
+            lines = include_lines(card2)
+            for name, (ftype, _) in SETTINGS.items():
+                self.assertEqual(fortran_value(ftype, lines[name]),
+                                 card[name], name)
+                self.assertEqual(
+                    len([l for l in lines if l == name]), 1, name)
+        # the requirements of mode 3 are unchanged by them
+        for name, bad, message in (
+                ('deltar_trials', 3, r'deltar_mode = 3.*deltar_trials'),
+                ('born_spreading', True, 'born_spreading'),
+                ('mcatnlo_delta', False, 'mcatnlo_delta'),
+                ('deltar_qcut', 0.0, 'deltar_qcut')):
+            with self.subTest(name=name):
+                card = enabled_card(3)
+                card.update(setting)
+                dict.__setitem__(card, name, bad)
+                with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                            message):
+                    card.check_validity()
+        card = enabled_card(3)
+        card.update(setting)
+        with self.assertRaisesRegex(bannermod.InvalidRunCard, 'NLO\\+PS'):
+            card.check_deltar_run('NLO', ProcCharac())
+        with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                    'pure NLO QCD'):
+            card.check_deltar_run('aMC@NLO',
+                                  ProcCharac(perturbation_order=['QED']))
+
+    def test_v3_marker_card_without_v4_lines(self):
+        """A card of the version 3 grid marker (every setting up to
+        deltar_ordering, none of MODE3_V4) reads with the MODE3_V4
+        settings off and keeps its own values, for the default and for
+        non-default mode 3 cards, including those that would break
+        MODE3_NEEDS if the new settings were on (no survival, beam pT
+        ordering), and for mode 0 and 2 cards, which stay silent."""
+        v3 = dict((name, MODE3[name]) for name in MODE3
+                  if name not in MODE3_V4)
+        cases = [('default', 3, {}), ('mode3', 3, v3),
+                 ('mode3 beam pT', 3, dict(v3, deltar_ordering=0)),
+                 ('mode3 survival', 3, dict(v3, deltar_sudakov_remnant=True)),
+                 ('mode0', 0, {}), ('mode2', 2, {'deltar_strength': 0.5})]
+        for label, mode, setting in cases:
+            with self.subTest(label):
+                card = enabled_card(mode)
+                card.update(setting)
+                output = io.StringIO()
+                card.write(output)
+                text = '\n'.join(
+                    l for l in output.getvalue().split('\n')
+                    if not any(re.search(r'=\s*%s\b' % name, l)
+                               for name in MODE3_V4))
+                for name in MODE3_V4:
+                    self.assertNotIn('= %s' % name, text)
+                self.assertIn('= deltar_ordering', text)
+                for consistency in (False, True):
+                    card2 = bannermod.RunCardNLO(text,
+                                                 consistency=consistency)
+                    for name in MODE3_V4:
+                        self.assertEqual(card2[name], SETTINGS[name][1],
+                                         name)
+                        self.assertIs(type(card2[name]),
+                                      type(SETTINGS[name][1]), name)
+                    for name in SETTINGS:
+                        if name not in MODE3_V4:
+                            self.assertEqual(card2[name], card[name], name)
+                    with self.assertNoLogs(logger=bannermod.logger,
+                                           level='WARNING') \
+                            if hasattr(self, 'assertNoLogs') else _no_op():
+                        card2.check_validity()
+                    if mode:
+                        card2.check_deltar_run('aMC@NLO', ProcCharac())
+                    lines = include_lines(card2)
+                    for name in MODE3_V4:
+                        self.assertEqual(fortran_value(SETTINGS[name][0],
+                                                       lines[name]),
+                                         SETTINGS[name][1], name)
+                    # and a v3 card written again carries the new lines
+                    output = io.StringIO()
+                    card2.write(output)
+                    for name in MODE3_V4:
+                        self.assertRegex(output.getvalue(),
+                                         r'\n\s*\S+\s*=\s*%s\b' % name)
 
 
 class TestDeltarInterfaceHook(unittest.TestCase):

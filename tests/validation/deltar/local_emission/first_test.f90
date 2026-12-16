@@ -118,6 +118,7 @@ program first_test
   case ('eq49'); call first_order()
   case ('limits'); call limits()
   case ('native'); call native_case()
+  case ('debit'); call debit_case()
   case ('controls'); call controls()
   case ('stop_folds', 'stop_negative', 'stop_infinite', 'stop_rate', 'stop_chart', 'stop_lists'); call guards()
   case default; error stop 'first_test: unknown case'
@@ -379,6 +380,7 @@ contains
     z=(.75_dp-324._dp/924)/(1-324._dp/924)
     qpy=sqrt(z*(1-z)*600)
     call show('massive',abs(resolution(p,3,4,1)-qpy))
+    call show('ptorig',abs(shower_ptorig(p,3,4)-qpy*600/924)+abs(shower_ptorig(p,3,1)-sqrt(40._dp)))
     b=p
     a=0.65_dp
     b(0,:)=cosh(a)*p(0,:)+sinh(a)*p(3,:)
@@ -386,11 +388,63 @@ contains
     call show('boost',abs(resolution(b,3,4,1)-qpy)+abs(resolution(b,3,1,1)-sqrt(40._dp)))
     p(:,4)=[30,0,-30,0]
     call show('massless',abs(resolution(p,3,4,1)-sqrt(.75_dp*.25_dp*600)))
+    call show('ptorig_light',abs(shower_ptorig(p,3,4)-resolution(p,3,4,1)))
     g=proposal(length=log(100._dp),coefficient=1._dp,beam_log=tiny(1._dp), &
        xi_min=1.e-6_dp,angle_min=5.e-7_dp,mass_angle=.05_dp)
     call show('durham_out',g%density([.012_dp,.04_dp,.1_dp]))
     g%evolution_order=.true.
     call show('evolution_in',g%density([.012_dp,.04_dp,.1_dp]))
+  end subroutine
+
+  subroutine debit_case()
+    real(dp), parameter :: b=2, n=2.5_dp, delta=.025_dp, raw(2)=[.45_dp,-.08_dp], cut(2)=[3._dp,5._dp]
+    real(dp) :: t(2,3), k(2,3), y(2,3), w(2,3), h(2,3), debit(2), empty(2), w0, credited, f, err, a
+    real(dp) :: wref(2,3), w0ref, p(2,3), e, p0
+    integer :: cap, i, l, a_loop, last(0:2), first, final
+    type(ordered_debit) :: adjust
+    ! Scale ties at 3 and 5, a signed remnant, a crossed correction
+    ! delta unrelated to F, and an empty second list in the last test.
+    t = reshape([2,4,5,6,3,7],[2,3])
+    do cap=0,2
+       last=[0,2,3]
+       if (cap==2) last(1)=3
+       k = reshape([0.1_dp,0.2_dp,0.15_dp,0.3_dp,0.5_dp,0.25_dp],[2,3])
+       if (cap/=1) k(2,2)=1.3_dp
+       y = 0.8_dp*k
+       call combine_first(b,n,last,t,k,y,wref,w0ref,h,empty,debit,delta,cap)
+       call adjust%reset(2,3)
+       credited=0
+       do i=1,2
+          f=.5_dp*raw(i)*(survival_above(cut(i),t(:,:last(1)),k(:,:last(1)),cap) + &
+                         survival_above(cut(i),t(:,last(1)+1:),k(:,last(1)+1:),cap))
+          call adjust%add(t,cut(i),raw(i),f)
+          credited=credited+f
+       end do
+       call combine_first(b,n-credited,last,t,k,y,w,w0,h,empty,debit,delta,cap,ordered=adjust)
+       call show_indexed('above',cap,maxval(abs(w-wref),mask=t>maxval(cut)))
+       call show_indexed('empty',cap,abs(w0-w0ref+.5_dp*sum(empty)*sum(raw)))
+       call show_indexed('sum',cap,abs(w0+sum(w)+credited-n))
+       ! Compare each mark to the raw debit on the theta-supported
+       ! region. The probability of marks includes their own k.
+       err=0
+       do l=1,2
+          first=last(l-1)+1
+          final=last(l)
+          call compete(t(:,first:final),k(:,first:final),p(:,first:final),e,cap)
+          do i=first,final
+             do a_loop=1,2
+                a=sum(raw,mask=cut>=t(a_loop,i))
+                p0=p(a_loop,i)*k(a_loop,i)
+                err=max(err,abs(w(a_loop,i)-wref(a_loop,i)+.5_dp*p0*a))
+             end do
+          end do
+       end do
+       call show_indexed('points',cap,err)
+    end do
+    call adjust%reset(2,0)
+    call adjust%add(t(:,:0),3._dp,raw(1),raw(1))
+    call combine_first(b,n-raw(1),[0,0,0],t(:,:0),k(:,:0),y(:,:0),w(:,:0),w0,h(:,:0),empty,debit,ordered=adjust)
+    call show('no_mark',abs(w0+raw(1)-n))
   end subroutine
 
   subroutine native_case()

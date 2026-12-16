@@ -100,9 +100,11 @@ c Require the mark to clear the shower's forced-branching bound.
       common /c_deltar_guard/ deltar_guard
 c deltar_mode 3 is another prescription: MG7 makes the first emission
 c from two independent lists with a common matching Sudakov. It reads
-c only the thirteen settings below (modes 0 to 2 ignore them) and needs
+c only the sixteen settings below (modes 0 to 2 ignore them) and needs
 c the forward-trial settings above at their defaults. Any combination
-c of the thirteen is accepted. The defaults of deltar_kernel (1),
+c of the sixteen is accepted, except that deltar_ordered needs
+c deltar_sudakov_remnant and a positive deltar_fsr_ptmin needs
+c deltar_ordering 1. The defaults of deltar_kernel (1),
 c deltar_sudakov_remnant and deltar_run_hard are the benchmarked
 c mode 3. The earlier experimental mode 3 needs kernel 0, no remnant
 c survival and running on the hard difference, set explicitly.
@@ -164,6 +166,22 @@ c Ordering variable of the first step: 0 beam pT and mass-aware Durham
 c (default), 1 virtuality and momentum-sharing evolution pT.
       integer                   deltar_ordering
       common /c_deltar_ordering/ deltar_ordering
+c Sharing rho (at least 0, 0 = off): rho > 0 shares the subtracted
+c real integral, without the bare hard complement, between ordinary
+c radiation folds and the other independent Poisson list, a fraction
+c g/(g+rho) on that list. Variance reduction at fixed physics.
+      double precision        deltar_shared
+      common /c_deltar_shared/ deltar_shared
+c .true.: debit the hard complement only from emissions at or below
+c its scale and from the empty event. Needs deltar_sudakov_remnant.
+      logical                  deltar_ordered
+      common /c_deltar_ordered/ deltar_ordered
+c FSR resolution in GeV (at least 0, 0 = off): a positive value
+c projects gluon radiation of massive final colour triplets with
+c shower mass-corrected pTorig below it onto a passing Born (a
+c resolution power variation). Needs deltar_ordering 1.
+      double precision          deltar_fsr_ptmin
+      common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

@@ -5,7 +5,8 @@
       module deltar_local
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use mint_module, only: max_fold,ndim,ifold,imode,first_norms
-      use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above
+      use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
+     $     ordered_debit,shower_ptorig
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
@@ -40,6 +41,13 @@
       if (deltar_screen.lt.0.or.deltar_screen.gt.2.or.deltar_ordering.lt.0.or.deltar_ordering.gt.1.or.
      $    .not.ieee_is_finite(deltar_pt0).or.deltar_pt0.lt.0d0)
      $    error stop 'DeltaR mode 3: invalid screen, ordering or pt0'
+      if (.not.ieee_is_finite(deltar_shared).or.deltar_shared.lt.0d0)
+     $    error stop 'DeltaR mode 3: invalid sharing density'
+      if (deltar_ordered.and..not.deltar_sudakov_remnant)
+     $    error stop 'DeltaR mode 3: ordered debit requires survival on the complement'
+      if (.not.ieee_is_finite(deltar_fsr_ptmin).or.deltar_fsr_ptmin.lt.0d0.or.
+     $    (deltar_fsr_ptmin.gt.0d0.and.deltar_ordering.ne.1))
+     $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
       enabled=imode.ge.1
       if (.not.allocated(law)) allocate(law(nexternal-1))
       naux=product(ifold(1:ndim))
@@ -50,6 +58,7 @@
      $           deltar_kernel,deltar_sudakov_remnant,deltar_run_hard
       write(*,*) 'MG7_DR3 screen pt0 project dipoles pdf ordering:',
      $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
+      write(*,*) 'MG7_DR3 shared ordered fsr_ptmin:',deltar_shared,deltar_ordered,deltar_fsr_ptmin
       end subroutine
 
       subroutine local_reset()
@@ -205,7 +214,8 @@
      $     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
       integer i,j,s,f,ib,is,f0,s0,a,na,p,ny,js,nr,leg,lo,hi,edge(0:nexternal-1)
-      integer jb,nrow,idx
+      integer jb,nrow,idx,emitter,radiated
+      type(ordered_debit) :: ordered
       double precision fx1,fx2,half_diff,pt0,shortfall,neg_survival
       integer,allocatable :: leader(:,:),sec(:),row(:)
       double precision,allocatable :: rw(:,:,:),mc(:,:,:),q(:,:),ratio(:,:),born(:),nlo(:)
@@ -213,11 +223,24 @@
       double precision,allocatable :: r(:),m(:),res(:),fac(:),k(:),y(:),fin(:)
       double precision reference,norm,signed_w,base,w0,empty(2),debit(2),flat,alpha,pi,local_q,q0
       double precision,external :: alphas
+! Shared folding (deltar_shared > 0): rmc = R - C and fsite = F of each
+! fold or site, per projected flavour and radiating Born leg.
+      logical share
+      integer lg,lst
+      double precision shared(2),shift,moved,gl,balance,u
+      double precision,allocatable :: rmc(:,:,:),fsite(:,:,:)
 
       if (icontr.eq.0) return
       pi=4d0*atan(1d0)
       nr=maxproc_found
       ny=nfold-naux
+      share=deltar_shared.gt.0d0
+      moved=0d0
+      if (share) then
+         allocate(rmc(nr,nexternal-1,nfold),fsite(nr,nexternal-1,nfold))
+         rmc=0d0
+         fsite=0d0
+      endif
       allocate(leader(fks_configs,nfold),q(fks_configs,nfold),ratio(fks_configs,nfold))
 ! The current weight-line capacity can be smaller than the number
 ! of flavours of a sector whose cuts failed. It still has zero rows.
@@ -258,6 +281,21 @@
                nlo(js)=nlo(js)+parton_iproc(j,i)
                if (itype(i).eq.2) born(js)=born(js)+parton_iproc(j,i)
             enddo
+         endif
+! The FKS-subtracted real of every X fold and Poisson site. The MC
+! (12 against 13) and G (4-6 against 8-10) records cancel between S
+! and H at the same point. With deltar_shared > 0 fks_singular keeps the
+! S records on the sites; their own event weight remains zero.
+         if (share) then
+            select case (itype(i))
+            case (1,4,5,6,8,9,10,12,13)
+               lg=min(fks_i_d(s),fks_j_d(s))
+               do j=1,niproc(i)
+                  js=eto(j,s)
+                  if (js.lt.1.or.js.gt.nr) error stop 'DeltaR: no projected flavour'
+                  rmc(js,lg,f)=rmc(js,lg,f)+parton_iproc(j,i)
+               enddo
+            end select
          endif
          if (.not.H_event(i)) cycle
          select case (itype(i))
@@ -339,6 +377,7 @@
          endif
          base=nlo(ib)
          half_diff=0d0
+         if (deltar_ordered) call ordered%reset(na,ny)
          do idx=1,nfold
 ! For a damped complement, prepare both independent Y lists before
 ! processing the ordinary X folds. All physical records stay in place.
@@ -353,6 +392,22 @@
                fac(a)=ratio(s,f)
                if (r(a).le.0d0.or.res(a).le.q0.or.born(ib).le.0d0) cycle
                i=leader(s,f)
+! Optional resolution variation on massive Q -> Q g. Exclude only
+! radiation below the shower gluon threshold from the resolved
+! target and hazard. Keep its full contribution in N_X. A failed
+! Born retains the entire real measure with its unmodified scale.
+               if (deltar_fsr_ptmin.gt.0d0.and.fks_j_d(s).gt.nincoming) then
+                  emitter=fks_j_d(s)
+                  radiated=fks_i_d(s)
+                  if (abs(particle_type_d(s,emitter)).eq.3.and.particle_type_d(s,radiated).eq.8.and.
+     $                law(min(emitter,radiated))%mass_angle.gt.0d0) then
+                     if (shower_ptorig(momenta(:,:,i),radiated,emitter).lt.deltar_fsr_ptmin) then
+                        res(a)=0d0
+                        if (f.le.naux) first_norms(20)=first_norms(20)+r(a)
+                        cycle
+                     endif
+                  endif
+               endif
 ! Only the underlying Born sets the first-step cutoff. A flavour
 ! change may leave a heavy incoming real leg below its threshold.
 ! Keep that real point. The continuation may freeze that leg, but
@@ -379,18 +434,28 @@
 ! In X units, the hazard removed by the cap. Save the mass before
 ! any survival factor is attached. This diagnostic is never an event.
                if (f.le.naux) first_norms(15)=first_norms(15)+shortfall
+! The complement before any Sudakov weight is a function of the site
+! alone: split_real is homogeneous of degree one in (flat, R, M), and
+! flat = B vol(f) carries no other X or list dependence.
+               if (share) fsite(ib,leg,f)=sum(fin(lo:hi))
             enddo
             if (f.le.naux) then
 ! Integrate F in the native MINT measure. Do not add it again on
 ! the Poisson list. All unresolved R and all of -C stay in N_X.
-! A survival on the hard complement must use the *other* list when
-! this complement is debited against the first-emission weight.
+! A global debit uses survival from the other list. Alternatively
+! debit only softer or empty outcomes with the raw complement.
+! Then the credited F is the sum of precisely these probabilities
+! times the raw F, averaged over the two lists.
                if (deltar_sudakov_remnant) then
                   do a=1,na
                      if (fin(a).eq.0d0) cycle
                      fx1=fin(a)*survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
                      fx2=fin(a)*survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
-                     half_diff=half_diff+0.5d0*(fx1-fx2)
+                     if (deltar_ordered) then
+                        call ordered%add(t,res(a),fin(a),0.5d0*(fx1+fx2))
+                     else
+                        half_diff=half_diff+0.5d0*(fx1-fx2)
+                     endif
                      fin(a)=0.5d0*(fx1+fx2)
                   enddo
                endif
@@ -416,8 +481,46 @@
 ! F already contains those lines. A different summation order in
 ! N_X - F_X can leave a rounding residual with no physical carrier.
          if (is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
+! Shared folding, rho = deltar_shared. For each coloured leg l split the
+! S part u = R - C - F of N_X - F_X with a = g_l/(g_l+rho). In the
+! projected Born A_L of list L, replace the X estimate of int a u by
+! the Campbell estimate on the sites of the OTHER list L' of leg l:
+! E[sum_p a u/g_l] = int a u. deposit (J_B times Z_X, E[Z_X] = 1)
+! depends on X only. So A_L still depends only on X and L', and
+! E[S k A_L] = E[S k] E[A_L] with E[A_L] unchanged: the radiative
+! weight remains (h + S k A_L)/2 of Eq. 49 with the same law. The
+! terms a/g <= 1/rho are bounded. Born flavours without a positive
+! Born have no first emission and keep their native weights.
+         if (share.and.is.ne.0.and.born(ib).gt.0d0) then
+            shift=0d0
+            shared=0d0
+            do f=1,nfold
+               do lg=1,nexternal-1
+                  if (f.gt.naux.and.local_emitter(f).ne.lg) cycle
+                  if (law(lg)%coefficient.le.0d0) cycle
+                  gl=law(lg)%density(sites(:,f))
+                  if (.not.(gl.gt.0d0)) cycle
+                  balance=gl/(gl+deltar_shared)
+                  u=rmc(ib,lg,f)-fsite(ib,lg,f)
+                  if (f.le.naux) then
+                     shift=shift-balance*u
+                  else
+                     lst=merge(1,2,f-naux.le.ends(1))
+                     shared(lst)=shared(lst)+deposit*balance*u/gl
+                  endif
+               enddo
+            enddo
+            if (.not.(ieee_is_finite(shift).and.all(ieee_is_finite(shared))))
+     $         error stop 'DeltaR: invalid shared folding'
+! List 1 sees shift + shared(2) and list 2 shift + shared(1).
+            base=base+shift+0.5d0*(shared(1)+shared(2))
+            half_diff=half_diff+0.5d0*(shared(2)-shared(1))
+            moved=moved+shift+0.5d0*(shared(1)+shared(2))
+            first_norms(19)=first_norms(19)+0.5d0*sum(abs(shift+shared))
+         endif
          call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,
-     $                      half_diff,deltar_screen,neg_survival)
+     $                      half_diff,deltar_screen,neg_survival,ordered)
+         if (deltar_ordered) first_norms(21)=first_norms(21)+0.5d0*sum(empty)*ordered%no_emission
          first_norms(16)=first_norms(16)+neg_survival
          first_norms(17)=first_norms(17)+0.5d0*sum(abs(empty))*abs(born(ib))
          if (w0.ne.0d0) then
@@ -445,9 +548,15 @@
       do i=1,icontr
          wgts(1,i)=sum(unwgt(1:niproc(i),i))
       enddo
+! Shared folding changes this draw's signed sum by moved, a known
+! zero-mean difference of two estimates of the same integral. The
+! audited NLO is then the shared estimate, so S0 + W + F = NLO stays
+! an exact per-draw identity. Without sharing moved is exactly zero.
+      first_norms(8)=reference+moved
+      first_norms(18)=moved
       signed_w=sum(wgts(1,1:icontr))
-      norm=max(norm,sum(abs(wgts(1,1:icontr))),tiny(1d0))
-      if (.not.ieee_is_finite(signed_w).or.abs(signed_w-reference).gt.1d-9*norm)
+      norm=max(norm,abs(moved),sum(abs(wgts(1,1:icontr))),tiny(1d0))
+      if (.not.ieee_is_finite(signed_w).or.abs(signed_w-reference-moved).gt.1d-9*norm)
      $    error stop 'DeltaR: lost signed weight'
       end subroutine
       end module

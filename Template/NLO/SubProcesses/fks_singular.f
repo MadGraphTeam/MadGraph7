@@ -1102,7 +1102,9 @@ c Other consumers, including flow sums, drain this same staged calculation.
             if (counter_pass.eq.1) call include_multichannel_enhance(3)
 ! The independent first-emission sites still use the outer integration
 ! channel. Only after applying its weight can we skip the S counterterms.
-            if (first_proposal) mc_H_only=.true.
+! Shared folding (deltar_shared > 0) needs them on the sites as well.
+            if (first_proposal.and.deltar_shared.le.0d0)
+     $           mc_H_only=.true.
             replace_MC_subt=(1d0-gfactsf)*probne
             call compute_soft_counter_term(replace_MC_subt)
             call set_cms_stuff(1)
@@ -2378,7 +2380,9 @@ c        contribution
 
 ! Repartitioning re-evaluates complete native histories, but their S
 ! contributions have already been included by the ordinary outer driver.
-      if (mc_H_only.or.first_proposal) then
+! First-emission sites keep S records only for shared folding; their
+! event weight is set to zero in deltar_local.
+      if (mc_H_only.or.(first_proposal.and.deltar_shared.le.0d0)) then
          if (type.ne.1 .and. type.ne.13 .and.
      $        (type.lt.8 .or. type.gt.10)) return
       endif

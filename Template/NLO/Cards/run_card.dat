@@ -111,7 +111,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_ordering lines
+                    ! reads only the deltar_qcut to deltar_fsr_ptmin lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -178,6 +178,21 @@ $ion_pdf
                     ! first step, 0 beam pT and mass-aware Durham
                     ! (default), 1 virtuality and momentum-sharing
                     ! evolution pT
+ %(deltar_shared)s = deltar_shared ! mode 3 only: sharing rho (>=0, 0
+                    ! disables). rho>0 shares the subtracted real integral,
+                    ! without the bare hard complement, between ordinary
+                    ! radiation folds and the other independent Poisson
+                    ! list, a fraction g/(g+rho) on that list (variance
+                    ! reduction at fixed physics)
+ %(deltar_ordered)s = deltar_ordered ! mode 3 only: True debits the hard
+                    ! complement only from emissions at or below its
+                    ! scale and from the empty event. Needs
+                    ! deltar_sudakov_remnant True. False (default) off
+ %(deltar_fsr_ptmin)s = deltar_fsr_ptmin ! mode 3 only: FSR resolution
+                    ! in GeV (>=0, 0 disables). Gluon radiation of massive
+                    ! final colour triplets with shower mass-corrected
+                    ! pTorig below it is projected onto a passing Born (a
+                    ! resolution power variation). Needs deltar_ordering 1
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

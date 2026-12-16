@@ -9,8 +9,8 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1 and
-version 2 rows of the same settings (as older builds wrote them) and changed
+For deltar_mode=3 every row alteration, a missing row, the version 1, 2 and
+3 rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
 generation. With --integrate, steps 0 and 1 are first rerun in a temporary
@@ -30,7 +30,8 @@ import grid18_tools as g
 
 
 def run_card_settings(text):
-    """deltar_mode=3 inputs of a generated run_card.inc (setrun.f defaults)."""
+    """deltar_mode=3 inputs of a generated run_card.inc, with the setrun.f
+    defaults for settings an older card lacks."""
     found = {k.lower(): v.strip() for k, v in
              re.findall(r'(?mi)^\s+DELTAR_(\w+)\s*=\s*(\S+)\s*$', text)}
     if 'mode' not in found:
@@ -44,7 +45,9 @@ def run_card_settings(text):
             'run_hard': logical('run_hard', '.FALSE.'),
             'screen': int(found.get('screen', '1')), 'pt0': real('pt0', '0'),
             'project': logical('project', '.FALSE.'), 'dipoles': logical('dipoles', '.TRUE.'),
-            'pdf': logical('pdf', '.TRUE.'), 'ordering': int(found.get('ordering', '0'))}
+            'pdf': logical('pdf', '.TRUE.'), 'ordering': int(found.get('ordering', '0')),
+            'shared': real('shared', '0'), 'ordered': logical('ordered', '.FALSE.'),
+            'fsr_ptmin': real('fsr_ptmin', '0')}
 
 
 CARD_KEYS = g.CARD
@@ -76,8 +79,8 @@ def cases(grid, request, mode):
         expected = (g.VERSIONED if field == 'version' else
                     g.INVALID if g.problem(values, current=True) else g.DIFFERENT)
         result.append((f'grid {field}', row(values), request, expected))
-    # Grids of older builds: same settings, version 1 and 2 layouts.
-    for version in (1, 2):
+    # Grids of older builds: same settings, version 1, 2 and 3 layouts.
+    for version in (1, 2, 3):
         result.append((f'version {version} row', row(g.encode(g.decode(saved), version=version)),
                        request, g.VERSIONED))
     folds = request_folds(request)
@@ -98,7 +101,20 @@ def cases(grid, request, mode):
                 g.INVALID),
                ('negative pt0', row(saved[:19] + g.words(-1.0) + saved[21:]), request, g.INVALID),
                ('project 2', row(saved[:21] + [2] + saved[22:]), request, g.INVALID),
-               ('ordering 2', row(saved[:24] + [2]), request, g.INVALID),
+               # fsr_ptmin off, so that only the range check can refuse it.
+               ('ordering 2', row(saved[:24] + [2] + saved[25:28] + g.words(0.0)), request,
+                g.INVALID),
+               ('NaN shared', row(saved[:25] + g.words(float('nan')) + saved[27:]), request,
+                g.INVALID),
+               ('negative shared', row(saved[:25] + g.words(-1.0) + saved[27:]), request,
+                g.INVALID),
+               ('ordered 2', row(saved[:27] + [2] + saved[28:]), request, g.INVALID),
+               ('ordered without remnant', row(saved[:16] + [0] + saved[17:27] + [1] + saved[28:]),
+                request, g.INVALID),
+               ('Inf fsr_ptmin', row(saved[:28] + g.words(float('inf'))), request, g.INVALID),
+               ('negative fsr_ptmin', row(saved[:28] + g.words(-1.0)), request, g.INVALID),
+               ('fsr_ptmin without ordering 1', row(saved[:24] + [0] + saved[25:28] + g.words(1.0)),
+                request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 

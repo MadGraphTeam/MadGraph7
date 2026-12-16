@@ -7,7 +7,17 @@ module deltar_first
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private
-  public :: proposal, compete, split_real, combine_first, resolution, survival_above
+  public :: proposal, compete, split_real, combine_first, resolution, survival_above, shower_ptorig
+
+  ! Optional debit of a hard complement only from outcomes at or
+  ! below its scale. Offsets are relative to the mean F already in base.
+  type, public :: ordered_debit
+     real(dp) :: no_emission = 0
+     real(dp), allocatable :: emission(:,:)
+   contains
+     procedure :: reset => reset_debit
+     procedure :: add => add_debit
+  end type
 
   type proposal
      real(dp) :: length = 0, coefficient = 0
@@ -190,6 +200,21 @@ contains
     end if
   end function
 
+  ! Pythia's lower gluon resolution for a massive Q -> Q g branching.
+  ! The caller checks flavours. The daughter's squared mass is used
+  ! only here, never to change the evolution variable of a kept mark.
+  pure function shower_ptorig(p,i,j) result(pt)
+    real(dp), intent(in) :: p(0:,:)
+    integer, intent(in) :: i,j
+    real(dp) :: pt, mij, mj2
+    pt = evolution_pt(p,i,j)
+    if (j <= 2) return
+    mj2 = max(0._dp,p(0,j)**2-sum(p(1:3,j)**2))
+    if (mj2 <= 64*epsilon(1._dp)*p(0,j)**2) return
+    mij = 2*(p(0,i)*p(0,j)-dot_product(p(1:3,i),p(1:3,j)))
+    if (mij > 0) pt = pt*mij/(mij+mj2)
+  end function
+
   ! Partition the real measure into a singular part and a complementary
   ! hard sample. Return proposed intensities in units of the Born times g.
   ! Rows of a site must be screened TOGETHER for each underlying flavour.
@@ -300,6 +325,22 @@ contains
     end do
   end function
 
+  subroutine reset_debit(self, nmark, nsite)
+    class(ordered_debit), intent(out) :: self
+    integer, intent(in) :: nmark, nsite
+    allocate(self%emission(nmark,nsite), source=0._dp)
+  end subroutine
+
+  ! For each list, P(empty) + P(first scale <= cut) = survival_above(cut).
+  ! The strict comparison in survival_above fixes the convention for ties.
+  ! The two lists share the mean credited F, including any signed survival.
+  subroutine add_debit(self, q, cut, raw, credited)
+    class(ordered_debit), intent(inout) :: self
+    real(dp), intent(in) :: q(:,:), cut, raw, credited
+    self%no_emission = self%no_emission+(credited-raw)
+    self%emission = self%emission+merge(credited-raw,credited,q<=cut)
+  end subroutine
+
   ! Conditional survival against every OTHER site in the same list.
   ! Summing mutually exclusive marks precedes multiplying independent
   ! sites. For equal scales the smaller site index wins deterministically.
@@ -345,10 +386,13 @@ contains
   ! Given TWO independent lists at one Born, use the complementary
   ! hard integral of one as the debit in the S weight of the other.
   ! Input k = K/g, target - k = H*/(Pi b g), base = NLO_X - (F1+F2)/2.
-  ! With a Sudakov-weighted complement, half_diff = (F1-F2)/2
-  ! makes the base for list l use ONLY the opposite list for F.
+  ! With a crossed complement, half_diff = (F1-F2)/2 makes the base
+  ! for list l use only the opposite list for F. For an ordered debit
+  ! this term is absent. Further crossed corrections can use half_diff
+  ! in either case.
   ! The only output measures are W and W0 (plus the mean F at the caller).
-  subroutine combine_first(born, base, last, q, k, target, w, w0, h, empty, debit, half_diff, screen, signed_loss)
+  subroutine combine_first(born, base, last, q, k, target, w, w0, h, empty, debit, half_diff, screen, signed_loss, ordered)
+    type(ordered_debit), intent(in), optional :: ordered
     integer, intent(in), optional :: screen
     real(dp), intent(out), optional :: signed_loss
     real(dp), intent(in) :: born, base, q(:,:), k(:,:), target(:,:)
@@ -357,6 +401,12 @@ contains
     real(dp), intent(in), optional :: half_diff
     real(dp) :: survival(size(k,1),size(k,2)), a, norm, delta
     integer :: l, i, j
+    logical :: by_scale
+    by_scale = .false.
+    if (present(ordered)) by_scale = allocated(ordered%emission)
+    if (by_scale) then
+       if (any(shape(ordered%emission) /= shape(k))) error stop 'DeltaR: invalid ordered debit size'
+    end if
     if (last(0) /= 0.or.last(1) < 0.or.last(1) > last(2).or.last(2) /= size(k,2)) &
          error stop 'DeltaR: invalid first-emission list sizes'
     do l = 1,2
@@ -374,8 +424,13 @@ contains
        j = last(l)
        a = base-debit(3-l)+merge(delta,-delta,l==1)
        ! H + first S emission, added at identical kinematics BEFORE abs.
-       w(:,i:j) = 0.5_dp*(h(:,i:j)+survival(:,i:j)*k(:,i:j)*a)
-       w0 = w0+0.5_dp*empty(l)*a
+       if (by_scale) then
+          w(:,i:j) = 0.5_dp*(h(:,i:j)+survival(:,i:j)*k(:,i:j)*(a+ordered%emission(:,i:j)))
+          w0 = w0+0.5_dp*empty(l)*(a+ordered%no_emission)
+       else
+          w(:,i:j) = 0.5_dp*(h(:,i:j)+survival(:,i:j)*k(:,i:j)*a)
+          w0 = w0+0.5_dp*empty(l)*a
+       end if
     end do
     if (present(signed_loss)) signed_loss = sum(max(-w,0._dp),mask=survival < 0)
     norm = max(abs(born),abs(base),abs(delta),sum(abs(h)),sum(abs(w)),abs(w0),tiny(1._dp))

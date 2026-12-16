@@ -348,6 +348,29 @@ def test_appended_fields_are_reported(tmp_path):
     assert 'audit_columns' in checks(t, 'warn')
 
 
+def test_trial_ledger_checks_signed_control_variates():
+    from collections import defaultdict
+    sample = draw(np.random.default_rng(492), 40, extra=7)
+    sample[:, 18:] = 0
+    sample[:, 20] = abs(sample[:, 16])
+    sample[:, 21] = -.4
+    sample[:, 22] = .5
+    sample[:, 23] = 1.
+    sample[:, 24] = -.6
+    old = signs.Layout(3)
+    full = signs.Layout(7)
+    assert old.extra == full.extra[:3] == ['capped_hazard', 'negative_survival_w', 'empty_born_abs']
+    assert full.extra[3:] == ['shared_shift', 'shared_abs', 'fsr_projected', 'ordered_empty_shift']
+    np.testing.assert_array_equal(full.matrix(sample)[:, full.index['shared_shift']], sample[:, 21])
+    counts = defaultdict(lambda: [0, 0, ''])
+    signs.trial_checks(sample, counts, 'toy')
+    assert not {k for k, v in counts.items() if v[0]}
+    sample[0, 21] = -.51
+    sample[1, 23] = -.1
+    signs.trial_checks(sample, counts, 'toy')
+    assert {k: v[0] for k, v in counts.items() if v[0]} == {'shared_magnitude': 1, 'fsr_projected': 1}
+
+
 def test_pilot_without_listing_or_step1(tmp_path):
     root = make_export(tmp_path / 'exp', seed=10)
     for f in (root / 'SubProcesses').rglob('res_1.dat'):

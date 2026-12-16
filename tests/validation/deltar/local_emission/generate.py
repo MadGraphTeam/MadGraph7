@@ -6,6 +6,7 @@ only fresh private exports, and are unsuitable for physics samples.
 """
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -60,7 +61,8 @@ def cards(args):
                         deltar_run_hard=not args.fixed_hard, deltar_screen=args.screen,
                         deltar_pt0=args.pt0, deltar_project=args.project,
                         deltar_dipoles=not args.common_ceiling, deltar_pdf=not args.no_pdf,
-                        deltar_ordering=args.ordering,
+                        deltar_ordering=args.ordering, deltar_shared=args.shared,
+                        deltar_ordered=args.ordered, deltar_fsr_ptmin=args.fsr_ptmin,
                         deltar_running=not args.fixed_scales and args.level is None)
     for key, value in settings.items():
         item = f'set run_card {key} '
@@ -104,6 +106,9 @@ def main():
     p.add_argument("--common-ceiling", action="store_true", help="start each active dipole at the event ceiling")
     p.add_argument("--no-pdf", action="store_true", help="keep factorization scales in the first step")
     p.add_argument("--ordering", type=int, choices=(0, 1), default=0, help="0 beam/Durham, 1 evolution pT")
+    p.add_argument("--shared", type=float, default=0., help="density for shared integration (0 disables)")
+    p.add_argument("--ordered", action="store_true", help="debit F only from softer or empty outcomes")
+    p.add_argument("--fsr-ptmin", type=float, default=0., help="massive Q to Qg gluon threshold in GeV")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
     p.add_argument("--model", type=Path, help="local path to the Higgs EFT model")
     p.add_argument("--level", type=int, choices=range(9),
@@ -125,10 +130,17 @@ def main():
         p.error('--model applies to the Higgs EFT benchmark')
     if args.ptj != 30. and args.process != 'jet':
         p.error('--ptj applies to the jet benchmark')
+    if not all(math.isfinite(v) and v >= 0 for v in (args.shared, args.fsr_ptmin)):
+        p.error('shared and fsr-ptmin must be finite and nonnegative')
+    if args.ordered and not args.sudakov_remnant:
+        p.error('ordered debit requires a Sudakov remnant')
+    if args.fsr_ptmin and not args.ordering:
+        p.error('fsr-ptmin requires evolution ordering')
     if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales, args.kernel,
                            args.sudakov_remnant, args.fixed_hard, args.screen, args.pt0, args.project,
-                           args.common_ceiling, args.no_pdf, args.ordering) != (
-             1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0):
+                           args.common_ceiling, args.no_pdf, args.ordering, args.shared,
+                           args.ordered, args.fsr_ptmin) != (
+             1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0, 0., False, 0.):
         p.error('first-emission settings only apply to mode 3')
     os.environ.update(MG7_MINT_AUDIT='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     out.parent.mkdir(parents=True, exist_ok=True)
