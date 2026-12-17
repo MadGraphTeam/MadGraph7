@@ -174,7 +174,9 @@ jobs:
 
   source-contracts:
     name: Python 3.11 source and release contracts
-    needs: changes
+    # The packs come from the prepared-models job (an artifact), not from a
+    # regeneration of its own: three jobs used to regenerate them in parallel.
+    needs: [changes, prepared-models]
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
@@ -191,8 +193,12 @@ jobs:
           python-version: "3.11"
       - name: Install source-contract test dependency
         run: python -m pip install "pytest>=8.3,<9"
-      - name: Prepared models
-        uses: ./.github/actions/pyamplicol_prepared_models
+      - uses: actions/download-artifact@v5
+        with:
+          name: pyamplicol-prepared-models
+          path: pyamplicol/.artifacts/prepared-models
+      - name: Unpack the prepared models
+        run: python tools/release/prepared_models_archive.py unpack .artifacts/prepared-models/pyamplicol-prepared-models.tar.gz
       - name: Check the version is <MadGraph VERSION>.<N>
         run: python tools/release/sync_version.py --check
       - name: Check public source, repository, and release contracts
