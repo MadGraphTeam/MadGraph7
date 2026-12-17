@@ -29,6 +29,9 @@ are separate experiments. They do not enter the event counts on page one.
 | Repeated showers at fixed hard kinematics | [first_replay_rates.csv](first_replay_rates.csv), [first_replay_cov.csv](first_replay_cov.csv), [first_threshold_motion.csv](first_threshold_motion.csv) | Hard event clustered across shower seeds, couplings and recoil thresholds. |
 | First-order reference | [first_response_cuts.csv](first_response_cuts.csv), [first_response_moments.csv](first_response_moments.csv) | Born shower response and an independent integration of the hard term. |
 | Long logarithmic interval | [first_curvature_fits.csv](first_curvature_fits.csv), [first_edge_fits.csv](first_edge_fits.csv), [first_angle_fit.csv](first_angle_fit.csv) | Positive Born record, including repeated showers. The [logarithmic checks](../../../../tests/validation/deltar/local_emission/log_limit/README.md) can be repeated from the corresponding moments and input records. |
+| Separate emitters | [first_competition_rates.csv](first_competition_rates.csv), [first_competition_inputs.csv](first_competition_inputs.csv) | Competing first emissions on each common Born state. Changing the bound for ISR also changes FSR wins. |
+| Upper bound in signed spectra | [first_raw_bins.csv](first_raw_bins.csv), [first_raw_tests.csv](first_raw_tests.csv), [first_bound_signs.csv](first_bound_signs.csv) | Fresh samples at fixed folding. The `cap` and `rawmc` runs use ordering 2 and differ in the native counterterm bound. The `bound` comparisons use the coarser bins of the coupling study. |
+| G interpolation | [first_response_nog.csv](first_response_nog.csv), [first_response_nog_tests.csv](first_response_nog_tests.csv) | The two subtraction measurements share one independent shower recording. See the [control calculation](../../../../tests/validation/deltar/local_emission/born_response/COMPARISON.md). |
 
 ## Earlier studies
 

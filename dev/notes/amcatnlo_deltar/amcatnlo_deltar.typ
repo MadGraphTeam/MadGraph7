@@ -222,9 +222,9 @@ passes a separate test of its perturbative order.]
  refbody("25–27", <bornpair>, [Sudakov and shower restart]),
  refbody("28–29", <direct>, [Independent rate predictions]),
  refbody("30–31", <betascan>, [Shower and threshold effects]),
- refbody("32–33", <offset>, [Reference at first order]),
- refbody("34–35", <large>, [Sudakov curvature and PDFs]),
- refbody("36", <angles>, [Forward phase space]))
+ refbody("32–34", <offset>, [Reference at first order]),
+ refbody("35–37", <large>, [Sudakov curvature and PDFs]),
+ refbody("38–40", <compete>, [Competing emitters and recoil]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -642,6 +642,7 @@ the five-method comparison wherever Δr is active.
 #headingline[Integration and subtraction]
 #table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
  [Suffix], [Value], [Change when varied],
+ [#raw("isr_cover")], [False], [True extends the asymmetric ISR angular range if the numerical floor would cut into resolved radiation.],
  [#raw("screen")], [1], [2 allows a summed site rate up to two. 0 removes the bound. Both allow negative survival factors.],
  [#raw("ordered")], [False], [True charges a complement at $q_F$ only to outcomes with $q <= q_F$, including the empty one. Requires the Sudakov remnant.],
  [#raw("shared")], [0], [A positive $c$ integrates a fraction $g/(g+c)$ of the projected real minus counterterm and raw complement on the opposite list. This changes the estimator.])
@@ -1518,7 +1519,49 @@ stated settings.]
 #fine[#link(data+"first_response_cuts.csv")[All scale choices]   ·   #link(data+"first_response_moments.csv")[Cross-cut covariance]   ·   #link(code+"fks_singular.f")[Scale owner]   ·   #link(tests+"born_response/measure.py")[Reconstruction]]
 
 #pagebreak()
-#chapter("34","Validation   /   Sudakov curvature",[Opening a long radiation interval],
+#chapter("34","Validation   /   Reference subtraction",[What remains at low recoil?],
+[The subtraction interpolates between the shower approximation and the FKS limits. For a massive final state that interpolation affects even a 10 GeV recoil cut.]) <replacement>
+
+#image("first_substitution.svg",width:100%)
+#fine[Reference first-order gap as a percentage of the independent tree rate.
+Each panel has its own vertical scale. The two points at a cut share the
+same shower measurement. The Higgs axes extend past the support of both terms.]
+
+#headingline[Separate the interpolation from the infrared damping]
+Use the same luminosity convention on both sides, uniform start variates
+and the shower PDF set matched to the hard process. In a fixed-coupling
+recorder, a change from $p_(T 0)=2$ to $0.5$ GeV predicts an ISR rate
+ratio $(t^2+4)/(t^2+0.25)$ with $t$ in GeV. Three independent repeats
+per Born state at the lower scale allow the remaining factor to be
+divided out. Both shower cutoffs stay in place.
+
+In a separate integration, turn off the G interpolation in $M_B$.
+This isolates what the interpolation contributes to the difference
+between the subtraction and the first shower emission. Both terms are
+measured directly.
+
+#table(columns:(1.2fr,1fr,1fr,1.02fr),align:(left,right,right,right),inset:4.5pt,
+ [Joint test], [Drell–Yan], [Higgs], [Top pair],
+ [With G], [7.22 / 8], [1.69 / 6], [317.60 / 8],
+ [Without G], [8.67 / 8], [4.28 / 6], [13.75 / 8])
+#fine[Correlated $chi^2$ / rank for equality in pb across eight cumulative cuts.
+Two Higgs thresholds have zero support. Disjoint groups of three and nine
+top integration seeds agree at $chi^2=6.69$ for eight degrees of freedom.]
+
+#panel[*Top pairs above 10 GeV.* The shower coefficient is
+$1184.17 plus.minus 1.68$ pb. Removing G raises the subtraction from
+$1156.61 plus.minus 1.41$ to $1185.77 plus.minus 1.72$ pb.
+The gap falls from $+2.55 plus.minus 0.20$% to $-0.15 plus.minus 0.22$%.
+At 20 GeV a $-0.48 plus.minus 0.22$% residual remains.]
+
+This diagnostic identifies a first-order difference in the frozen test.
+The interpolation controls singular limits in the generator. The physical
+predictions retain it throughout.
+
+#fine[#link(data+"first_response_nog.csv")[Rates]   ·   #link(data+"first_response_nog_tests.csv")[Covariance tests]   ·   #link(data+"first_response_regulator.csv")[ISR reweighting]   ·   #link(tests+"born_response/no_g.py")[Analysis]]
+
+#pagebreak()
+#chapter("35","Validation   /   Sudakov curvature",[Opening a long radiation interval],
 [To see the double logarithm above the shower cutoff, raise the hard scale. A fixed coupling makes the expected coefficient independent of the tune.]) <large>
 
 #image("first_open.svg",width:100%)
@@ -1554,7 +1597,7 @@ of angular phase space towards the right of the Drell–Yan plot.]
 #fine[#link(data+"first_curvature_inputs.csv")[Run settings]   ·   #link(data+"first_curvature_fits.csv")[Fit windows]   ·   #link(data+"first_curvature_moments.csv")[Covariances]   ·   #link(tests+"log_limit/curvature.py")[Analysis]]
 
 #pagebreak()
-#chapter("35","Validation   /   Initial-state radiation",[How close should the curvature be to one?],
+#chapter("36","Validation   /   Initial-state radiation",[How close should the curvature be to one?],
 [Keep the full massless splitting functions and the backward PDF ratios. Their effect on the curvature is calculable even when the constant and the single logarithm are unknown.]) <endpoints>
 
 #headingline[Differentiate the available phase space]
@@ -1603,7 +1646,7 @@ quadratic fit would miss this distinction.]
 #fine[#link(data+"first_edge_inputs.csv")[Survivors and input checks]   ·   #link(data+"first_edge_fits.csv")[All fits]   ·   #link(tests+"log_limit/endpoint.py")[Integration]   ·   #link(tests+"log_limit/edge_pdf.cc")[PDF evaluation]]
 
 #pagebreak()
-#chapter("36","Validation   /   Resolved phase space",[A missing strip of forward radiation],
+#chapter("37","Validation   /   Resolved phase space",[A missing strip of forward radiation],
 [In light Drell–Yan the smallest threshold in the extended fit is 1.50 GeV. A loss of radiation here is above the 1 GeV restart and would survive any change confined to the shower below it.]) <angles>
 
 #image("first_angular.svg",width:100%)
@@ -1625,15 +1668,101 @@ No coefficient is adjusted to the observed deficit.
  [$lambda$], [Gap in $c$], [Predicted], [$chi^2$ before], [$chi^2$ after],
  [1/8],[0.1891 ± 0.0104],[0.182],[472.4],[8.85],
  [1/16],[0.1803 ± 0.0095],[0.185],[510.3],[3.17],
- [1/8, fine],[0.0150 ± 0.0103],[$< 0.001$],[7.74],[7.74])
+ [1/8, fine],[0.0150 ± 0.0103],[$< 0.001$],[7.74],[7.74],
+ [Adaptive],[−0.0022 ± 0.0091],[0],[9.85],[9.85])
 #fine[Fit Pythia minus MG over $5 <= L <= 9.5$. The last two columns test for a
 purely constant and linear difference before and after subtracting the predicted
 integral, with eight degrees of freedom. Each fit uses its own covariance.]
 
-#panel[*Direct test.* Repeat with new events and $epsilon=5 times 10^(-10)$
-(last row). The MG coefficient rises from $0.800 plus.minus 0.009$ to
-$0.986 plus.minus 0.009$. The residual shape is compatible with zero after
-fitting the affine part. This locates the loss in the numerical map at this
-extreme hierarchy. The cutoff in the four benchmark samples is unchanged.]
+#panel[*Two independent checks at $lambda=1\/8$.* A fixed $epsilon=5 times
+10^(-10)$ raises the MG coefficient from $0.800 plus.minus 0.009$ to
+$0.986 plus.minus 0.009$. With #raw("deltar_isr_cover") it is
+$0.999 plus.minus 0.008$. The adaptive run retains 7,938 Born states.
+At $3 <= L <= 7.5$ the residual is $-0.0165 plus.minus 0.0068$
+($chi^2=21.1$ for eight degrees of freedom).]
 
 #fine[#link(code+"genps_fks_radiation.f")[ISR map]   ·   #link(data+"first_angle_fit.csv")[Fit results]   ·   #link(data+"first_angle_slopes.csv")[Slopes and errors]   ·   #link(tests+"log_limit/angular.py")[Prediction]]
+
+#pagebreak()
+#chapter("38","Validation   /   Competing emitters",[Which emission wins in top production?],
+[The first branching competes against all the others. Reducing the probability for one leg raises the probability that a different leg wins. The total alone can hide both effects.]) <compete>
+
+#image("first_competition.svg",width:100%)
+#fine[Probability of a first branching above the threshold, in percentage points
+relative to Pythia. The first three panels sum all emitting legs. The last separates
+initial and final radiation for the two native-kernel choices. Curves share events.
+This observable is conditional on a positive Born state.]
+
+#headingline[Remove one bound at a time]
+Order in the evolution variable $t$ and include the shower ISR regulator.
+The bounded rate uses $m_i=min(M_i^+,1.5 R_i)$. The positive MC rate
+uses $m_i=M_i^+$ on positive real support. Both retain the site bound,
+the same real complement rule and the same PDF evolution.
+Recompute the competition on the very same lists at 14 thresholds.
+
+#table(columns:(1.64fr,1.14fr,1.14fr,1.14fr), align:(left,right,right,right), inset:4pt,
+ [Top pair at 30 GeV], [ISR (pp)], [FSR (pp)], [Total (pp)],
+ [Bounded minus shower],[−6.84 ± 0.14],[+1.21 ± 0.08],[−5.63 ± 0.15],
+ [Remove upper bound],[+6.01 ± 0.04],[−0.64 ± 0.02],[+5.37 ± 0.04],
+ [Positive minus shower],[−0.83 ± 0.15],[+0.57 ± 0.08],[−0.26 ± 0.15])
+
+#headingline[Scale and luminosity control]
+In blue, evaluate the Born powers of $alpha_s$ and spectator PDFs at
+the underlying Born scales in MG. Use PDF set 15 and two-loop running at
+0.119 in Pythia. The top residual at 30 GeV moves to $+0.84 plus.minus 0.15$
+points. Removing the G replacements as well gives $+0.91 plus.minus 0.15$.
+A smaller total can reflect compensation between effects.
+
+#panel[At 30 GeV the same change of bound shifts the total by just 0.15
+points in Drell–Yan and 0.54 in gluon fusion. The large response in top
+production gives a specific test for the signed matched samples.]
+
+#fine[#link(data+"first_competition_rates.csv")[All thresholds and variants]   ·   #link(data+"first_competition_inputs.csv")[Input checks]   ·   #link(tests+"sudakov/response_analysis.py")[Paired analysis]]
+
+#pagebreak()
+#chapter("39","Validation   /   Top pairs",[The upper bound changes the recoil],
+[Compare the same positive native MC rate with and without the bound $1.5 R$. Both Δr runs use the Pythia infrared scales and the same prescription for continuing the shower.]) <boundTop>
+
+#image("first_bound_top.svg",width:100%)
+#fine[Signed parton-level cross sections at 13 TeV, all with $2 times 2 times 1$ folding.
+The horizontal recoil axis is linear below 10 GeV. Ratios include independent
+sample errors. Tests compare each curve with Δ in 19, 6, 14 and 14 bins
+respectively, including the overflow and any absent jet.]
+
+#headingline[The change is visible after matching]
+Use the evolution scale, a common ceiling and the reduced ISR complement
+start from #link(<scale1>)[the continuation tests]. The smooth ISR
+projection and the massive FSR minimum are held fixed. With the bound,
+the zero-jet rate is $17.5 plus.minus 1.5$% high. Removing it brings all six
+multiplicity bins within 2% of Δ. The leading jet retains a deficit of
+$5.1 plus.minus 2.0$% at 100–130 GeV.
+
+#panel[*Cost in signs.* The negative share of the absolute integral rises from
+$0.00207 plus.minus 0.00021$% to $0.00544 plus.minus 0.00025$%.
+The two 120,000-event samples contain three and seven negative events.
+The reference has 9,675 in 100,000.]
+
+#fine[#link(data+"first_raw_bins.csv")[Signed bins]   ·   #link(data+"first_raw_tests.csv")[Fine-bin tests]   ·   #link(data+"first_bound_signs.csv")[Integrand signs]   ·   #link(data+"first_bound_inputs.csv")[Samples]]
+
+#pagebreak()
+#chapter("40","Validation   /   Colour singlets",[A different response in Drell–Yan and Higgs],
+[Apply the identical two prescriptions to colour singlets. A change that improves the top-pair spectrum need not improve either initial-state process.]) <boundSing>
+
+#image("first_bound_singlet.svg",width:100%)
+#fine[Same convention as the top-pair test. Recoil axes are linear up to 3 GeV
+in Drell–Yan and 10 GeV in Higgs production. The recoil and leading-jet tests
+use 19 and 14 bins, including the unplotted overflow and any absent jet.]
+
+#headingline[How large is the residual?]
+In Drell–Yan at 1–2 GeV the excess changes from $9.4 plus.minus 2.0$% to
+$9.3 plus.minus 2.0$%. In gluon fusion below 2 GeV the corresponding
+deficits are $21.1 plus.minus 2.9$% and $21.2 plus.minus 2.9$%.
+The tests share the same Δ denominator. The upper bound has little
+influence on these bins, and removing it worsens the Higgs recoil test.
+
+#panel(warn:true)[*Small sign fractions coexist with significant shape shifts.*
+Drell–Yan gives 141 and 170 negatives in 135,000 records per sample.
+Higgs gives zero in each of 120,000. The corresponding pre-unweighting
+estimates for Higgs are $0.000010$% and $0.000327$%.]
+
+#fine[#link(data+"first_raw_signs.csv")[Signs by bin]   ·   #link(data+"first_raw_runs.csv")[Integrals and hashes]   ·   #link(data+"first_bound_comparisons.csv")[Coarser binning]   ·   #link(tests+"distributions.py")[Analysis]]

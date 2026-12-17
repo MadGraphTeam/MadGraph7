@@ -804,6 +804,146 @@ def open_window():
         handlelength=2.,fontsize=8.6)
     save(fig,'open')
 
+
+def competition():
+    """Contrasts within Born draws. The cap acts on the native term."""
+    data = get('competition_rates')
+    fig, rows = plt.subplots(2, 2, figsize=(8.1,4.45))
+    fig.subplots_adjust(left=.087, right=.983, top=.842, bottom=.125, hspace=.39, wspace=.21)
+    for i, (proc, name, ax) in enumerate(zip(('dy','higgs','top','top'),
+            ('Drell–Yan','Gluon fusion','Top pair','Top pair by emitting leg'),rows.flat)):
+        def series(variant, measure, color, marker, label, lines='-'):
+            src = sorted([r for r in data if r['process']==proc and r['variant']==variant
+                          and r['measure']=='shift' and float(r['cut'])<=150.], key=lambda r: float(r['cut']))
+            t, y, se = np.array([[float(r[k]) for r in src] for k in ('cut',measure,measure+'_se')])
+            ax.errorbar(t, 100*y, yerr=100*se, color=color, fmt=marker, ls=lines, ms=3.25,
+                        capsize=1.65, elinewidth=.88, lw=1.15, mfc='white', label=label)
+        ax.set_title(name, loc='left', fontsize=9.6, pad=3)
+        ax.axhline(0.,color=NAVY,lw=.75)
+        if i==3:
+            series('initial','isr',RUST,'o','ISR')
+            series('initial','fsr',RUST,'s','FSR', '--')
+            series('uncapped_gap','isr',TEAL,'o','ISR')
+            series('uncapped_gap','fsr',TEAL,'s','FSR', '--')
+            ax.text(.05,.06,'Solid    ISR      Dashed    FSR', transform=ax.transAxes, color=NAVY,fontsize=7.55)
+            ax.set_ylim(-8.85,2.5)
+        else:
+            series('initial','total',RUST,'o','Bounded MC')
+            series('uncapped_gap','total',TEAL,'s','Positive MC')
+            series('matched','total',BLUE,'^','Positive MC and scale controls',':')
+        ax.set_xscale('log')
+        ax.set_xticks([10,20,30,50,100,150],labels=['10','20','30','50','100','150'])
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.grid(axis='y')
+        ax.tick_params(labelsize=7.95,pad=1.8)
+        ax.yaxis.set_major_locator(MaxNLocator(5))
+        if i%2==0:
+            ax.set_ylabel('MG − Pythia  [pp]')
+        if i>1:
+            ax.set_xlabel('Emission threshold  [GeV]')
+        ax.set_xlim(9.25,161.)
+    fig.legend(*rows[0,0].get_legend_handles_labels(),loc='upper center',bbox_to_anchor=(.52,1.008),
+               ncol=3,columnspacing=2.,handlelength=2.8,fontsize=8.6)
+    save(fig,'competition')
+
+
+def substitution():
+    """One common shower rate and two independent integrations of M."""
+    rows = get('response_nog')
+    fig, axes = plt.subplots(1, 3, figsize=(7.5, 2.9))
+    fig.subplots_adjust(left=.085, right=.987, wspace=.29, bottom=.218, top=.74)
+    for i, (proc, title, ax) in enumerate(zip(PROC, NAMES, axes)):
+        rec = selectrows(rows, process=proc)
+        cut = arr(rec, 'cut')
+        ax.set_title(title, fontsize=9.3, pad=5, loc='left')
+        ax.set_xscale('log')
+        ax.axhline(0., color=GRAY, lw=.9)
+        ax.grid(axis='y')
+        for name, label, color, shift, sym in (
+                ('before', 'With G interpolation', RUST, .968, 's'),
+                ('after', 'Pure MC counterterm', TEAL, 1.032, 'o')):
+            y, e = arr(rec, name+'_pct'), arr(rec, name+'_se')
+            ok = e > 0
+            ax.errorbar(cut[ok]*shift, y[ok], yerr=e[ok], fmt=sym+'-', label=label,
+                        ms=3.6, mew=.8, lw=1.2, color=color, capsize=1.7,
+                        mfc='white' if name=='before' else color)
+        ax.set_xticks([10, 20, 50, 100, 200], ['10','20','50','100','200'])
+        ax.set_xlim(8.,240.)
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_ylim(*[(-.32,.33),(-.68,.68),(-1.,3.1)][i])
+        ax.set_xlabel('Recoil threshold  [GeV]', fontsize=8.3, labelpad=3)
+        if i == 0:
+            ax.set_ylabel(r'$(B K_{\rm PS}-M_B)/R$  [%]', fontsize=8.8, labelpad=1)
+        ax.tick_params(labelsize=7.9)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='upper center', ncol=2,
+               fontsize=8.8, columnspacing=2.2, bbox_to_anchor=(.53, 1.01))
+    save(fig, 'substitution')
+
+
+def raw_page(name, plots, source='raw', sets=('match','cap','rawmc')):
+    """Constant central data. Vary only the upper bound in the last two rows."""
+    colors = BLUE, RUST, TEAL
+    lines = '-', (0, (3, 1.65)), '-'
+    items = ('Δ reference', 'Δr  ·  bounded MC term', 'Δr  ·  positive MC term')
+    legend = [Line2D([], [], color=c, lw=1.6, ls=l, label=t)
+              for c, l, t in zip(colors, lines, items)]
+    fig, slots = frame(legend, height=5.89, gap=.445)
+    for j, (proc, var, title, label, limits) in enumerate(plots):
+        jets = var == 'nj'
+        lo = 10. if var.startswith(('j1_', 'j2_')) else 0.
+        vals = [spectrum(proc+'_'+s, var, lo, np.inf, prefix=source,
+                         last=6 if jets else None) for s in sets]
+        x, ref, err = vals[0]
+        assert all(np.array_equal(q[0], x) for q in vals)
+        def stat(s):
+            r, = selectrows(get(source+'_tests'), tag=proc+'_'+s, var=var)
+            return f"{float(r['chi2']):.1f}"
+        test = f"χ²   {stat(sets[1])} → {stat(sets[2])}"
+        a, b = axis_pair(fig, slots[j], title, j%2, label, x, logx=False, logy=not jets,
+                         ratios=limits, tag=test, density=('pb / bin' if jets else 'pb / GeV'))
+        if jets:
+            b.set_xticks(np.arange(.5, 6), ['0', '1', '2', '3', '4', '≥5'])
+            a.set_ylabel('pb / bin', fontsize=8.2, labelpad=2)
+            a.set_ylim(0., 1.12*max(max(v[1]) for v in vals))
+        else:
+            if lo == 0:
+                split = 3 if proc == 'dy' else 10
+                b.set_xscale('symlog', linthresh=split, linscale=.56)
+                ticks = [0, 1, 3, 10, 30, 100, 200] if proc=='dy' else [0,5,10,30,100,300]
+            else:
+                b.set_xscale('log')
+                ticks = [10,20,40,80,150,230]
+            b.set_xticks(ticks, [str(z) for z in ticks])
+            b.xaxis.set_minor_locator(NullLocator())
+            a.set_xlim(x[0], x[-1])
+        width = 1. if jets else np.diff(x)
+        for idx in range(3):
+            _, val, sigma = vals[idx]
+            step(a, x, val/width, colors[idx], [2.,1.35,1.15][idx], lines[idx],
+                 alpha=.94, logy=not jets)
+            if idx:
+                rate, se = ratio(val, sigma, ref, err)
+                tr = b.xaxis.get_transform()
+                xx = tr.transform(x)
+                xx = tr.inverted().transform(xx[:-1]+[0., .34, .66][idx]*np.diff(xx))
+                b.errorbar(xx, rate, yerr=se, color=colors[idx],
+                           fmt='s' if idx==1 else 'o', ms=3, mew=.75, elinewidth=.95,
+                           mfc='white' if idx==1 else TEAL)
+    save(fig, name)
+
+
+def bounded():
+    raw_page('bound_top', [
+        ('top', 'tt_pt', 'Top-pair recoil', r'$p_T(t\bar t)$  [GeV]', (.825,1.305,[.9,1.,1.2])),
+        ('top', 'nj', 'Jet multiplicity', r'$N_{\rm jets}$,   $p_T>10$ GeV', (.86,1.245,[.9,1.,1.2])),
+        ('top', 'j1_pt', 'Leading jet', r'$p_T(j_1)$  [GeV]', (.765,1.19,[.8,1.,1.1])),
+        ('top', 'j2_pt', 'Second jet', r'$p_T(j_2)$  [GeV]', (.7,1.29,[.8,1.,1.2]))])
+    raw_page('bound_singlet', [
+        ('dy', 'll_pt', 'Drell–Yan', r'$p_T(\ell^+\ell^-)$  [GeV]', (.8,1.32,[.9,1.,1.2])),
+        ('higgs', 'h_pt', 'Gluon fusion', r'$p_T(H)$  [GeV]', (.705,1.215,[.8,1.,1.1])),
+        ('dy', 'j1_pt', 'Drell–Yan', r'$p_T(j_1)$  [GeV]', (.745,1.42,[.8,1.,1.3])),
+        ('higgs', 'j1_pt', 'Gluon fusion', r'$p_T(j_1)$  [GeV]', (.82,1.185,[.9,1.,1.1]))])
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -824,3 +964,6 @@ if __name__ == '__main__':
     conversion_test()
     angular_test()
     open_window()
+    competition()
+    substitution()
+    bounded()
