@@ -168,3 +168,36 @@ and `paired_measure top instrumented` with the same `--select P0_gg_ttx/GF1.0
 --points 200 --iterations 2 --seed 28017`. Compare `res_1`, `mint_grids`
 and `grid.MC_integer` in the channel directories. All three agreed byte
 for byte in this control, also with `--projection`.
+
+## Restore the smooth ISR projection at the real point
+
+The validation patch `recover_export.py` operates on a fresh local
+`generate.py --prepare-only` export. Use an independent export per
+configuration. For the restoration sample use `--mode 3 --kernel 2
+--ordering 2 --pt0 2 --project --isr-cover --common-ceiling --folds 2`.
+Leave the massive-FSR projection off and the complement survival on.
+For the combined variation, apply the [shower input change](../sudakov/README.md)
+before the restoration. Then run the following from MadGraph7.
+
+```sh
+python3 -I tests/validation/deltar/local_emission/integrand/recover_export.py ../local_radiation/runs/dy_restore
+```
+
+The missing resolved contribution at t has raw weight
+C = (1 - rho) min(R, r max(M, 0)) on a passing, supported real point.
+The existing two independent Poisson lists supply estimates E1 and E2
+of the probability of no harder outcome. Credit C E1 E2 to the real
+complement. Subtract C E2 from the underlying Born weight of list one
+only for outcomes at or below t, and C E1 from list two in the same way.
+This includes empty outcomes and ties. Since each list has weight one
+half, the sum of these payments equals the credit on each draw. Harder
+outcomes remain unchanged. The conditional mean credit is C Pi(t)^2.
+It restores C in the first real coefficient at fixed resolved scale.
+It vanishes like the regulator squared over t squared far above the
+infrared region. No extra events have a separate normalization.
+
+`test_recover.py` compares the Fortran implementation with enumeration
+over all mark choices for small lists, including signed weights,
+saturation, exact ties, empty lists and multiple restored terms.
+The comparison with a single survival factor and the undamped target
+is a test of the higher orders, with no change to the integrated rate.

@@ -33,13 +33,15 @@ def check_headers(nominal, other, variant):
             raise ValueError(f"unpaired {key}")
 
 
-def load(work, tag, names):
+def load(work, tag, names, variants=VARIANTS):
+    if not variants or variants[0] != 'nominal' or not set(variants) <= set(VARIANTS):
+        raise ValueError('paired inputs must start with the nominal sample')
     src, prefix, meta, mode, floor, params, header = hf.inputs(work, tag)
-    if mode != (0 if tag.endswith("_match") else 3):
+    if mode != (0 if tag.endswith(("_match","_refcheck")) else 3):
         raise ValueError(f"unexpected matching mode for {tag}")
     hashes = dict(lhe=meta["input_sha256"], nominal=hf.sha(prefix.with_suffix(".csv")))
     tables = []
-    for variant in VARIANTS:
+    for variant in variants:
         path = prefix if variant == "nominal" else work / "handoff" / (tag + "_" + variant)
         if variant != "nominal":
             detail = json.loads(path.with_suffix(".pair.json").read_text())
@@ -115,7 +117,7 @@ def write(path, rows):
         wr.writerows(rows)
 
 
-def run(work, out, processes):
+def run(work, out, processes, candidates=("anchor", "cap", "rawmc")):
     out.mkdir(exist_ok=True, parents=True)
     bins, tests, inputs = [], [], []
     for proc in processes:
@@ -125,7 +127,7 @@ def run(work, out, processes):
             names += ["tt_m", "t_pt"]
         if proc == "dy":
             names += ["ll_m"]
-        for suffix in ("match", "anchor", "cap", "rawmc"):
+        for suffix in ("match", *candidates):
             tag = f"{proc}_{suffix}"
             tables, rel, provenance = load(work, tag, names)
             if any(r["seed"] == provenance["seed"] or r["lhe"] == provenance["lhe"] for r in inputs):
@@ -158,5 +160,9 @@ if __name__ == "__main__":
     ap.add_argument("work", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--processes", nargs="+", choices=["dy", "higgs", "top"], default=["dy", "higgs", "top"])
+    ap.add_argument("--candidates", nargs="+", default=["anchor", "cap", "rawmc"],
+                    help="run suffixes, each compared with the folded Delta reference")
     a = ap.parse_args()
-    run(a.work, a.out, a.processes)
+    if any(not v.isalnum() or v == "match" for v in a.candidates):
+        ap.error("expected candidate names without path components")
+    run(a.work, a.out, a.processes, a.candidates)

@@ -337,3 +337,46 @@ the no-jet bin where relevant and the overflow. No parameter was fitted.
 Hashes in `first_input_samples.csv` identify the inputs. A comparison
 with altered Pythia settings measures the response to later radiation
 in Δr. The first resolved radiation is already encoded in the hard file.
+
+## Absolute spectra of independent scale and resolution runs
+
+`scale_spectra.py` compares nominal parton showers with independent
+hard-event and shower seeds. The reference is the folded Delta run.
+Use the recorded run material, the original banner and random seed file,
+the unweighted events, the mass replay where required, and the matching
+shower outputs. The script checks the intervention manifests and input
+files. The shower weights include all signs. A rapidity distribution
+uses only events below the indicated recoil threshold and keeps zeroes
+for all other events in the covariance. In jet multiplicities and jet
+momenta the first bin includes the specified missing-jet category.
+
+From the parent of the checkouts, run for example
+
+```sh
+P=MadGraph7/tests/validation/deltar/local_emission/continuation
+W=local_radiation
+python3 -I $P/scale_spectra.py "$W" "$W/build/ps" dy higgs --variants rawmc pscale --stem transport
+python3 -I $P/scale_spectra.py "$W" "$W/build/recovered" dy --variants rawmc retain keepord restore --stem restore
+python3 -I $P/scale_spectra.py "$W" "$W/build/repeated" higgs --reference refcheck --variants psrep --stem replica
+python3 -I $P/response_inputs.py "$W" "$W/build/changed" --processes higgs --candidates rawmc bscale pscale
+```
+
+`rawmc` and `cap` differ only by the upper bound on the positive MC
+kernel. The [transport controls](../sudakov/README.md) are `pscale`,
+its independent repeat `psrep`, and `bscale`. `retain` keeps the
+regulated part of the real emission in the complement, and `keepord`
+also orders the debit. `restore` uses [two independent estimates of
+survival](../integrand/README.md) for just the removed ISR contribution.
+`psrestore` also changes the scale evolution to that of `pscale`.
+All four real-preserving controls enable forward ISR coverage and
+disable massive-FSR projection. Do not attribute the entire difference
+from `rawmc` to one change. `refcheck` is an independent reference and
+`check` repeats `rawmc`.
+
+The output files hold absolute per-bin signed rates in pb, the full
+covariance test per observable, sample identifiers and checksums. The
+error model includes finite event statistics at fixed N and the
+integration error on the absolute rate. Integral tails and adjacent
+observables share events. Comparisons sharing a reference are correlated.
+No fit or area rescaling is applied. The cumulative cuts use the lower
+edge as inclusive and the overflow is retained.
