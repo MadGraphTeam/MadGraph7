@@ -207,15 +207,18 @@ generation cost. Gains for individual analysis bins can differ.]
 
 #panel(warn: true)[*Physics status.* Negative weights fall, but the first
 recoil bin changes by −32% in Drell–Yan, −24% in Higgs production and
-+16% in top production for the folded benchmark. The origin of these shifts
-and the accuracy of the shower handoff require separate tests.]
++16% in top production for the folded benchmark. The weak-coupling tests identify a
+first-order offset in the top-pair reference. The additional jet yield
+passes a separate test of its perturbative order.]
 
 #v(3pt)
 #grid(columns: (1fr,1fr), gutter: 6pt,
  refbody("01–03", <identity>, [Derivation and QCD measure]),
  refbody("04–05", <sample>, [Sampling and shower interface]),
  refbody("06–07", <signs>, [Contributions and sign checks]),
- refbody("10–15", <points>, [Tests of the weight and the spectra]))
+ refbody("10–15", <points>, [Perturbative and infrared tests]),
+ refbody("16–20", <dists>, [Differential cross sections]),
+ refbody("21–24", <scale1>, [Shower scales and extra jets]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -783,9 +786,10 @@ no upper cut. The dashed line is the independent prediction.]
 #table(columns:(1.25fr,1fr,1fr,1.15fr,1fr),align:(left,right,right,right,right),inset:(x:4pt,y:4pt),
  [Test $chi^2$], [Δr LHE], [Δr shower], [Δr quadratic], [Δ shower],
  ..wc.map(sfit).flatten())
-#fine[Each test has four degrees of freedom. The quadratic column
-refits the showered samples. Dashes mark unavailable comparisons.
-The jet benchmark requires a separate second-jet observable.]
+#fine[Each intercept test has four degrees of freedom. For Higgs Δr,
+the linear fit itself gives $chi^2=18.7$ for eight degrees of freedom.
+Allowing curvature changes the intercept test from 1.39 to 13.96.
+This extrapolation needs a smaller coupling or a repeat sample.]
 
 #headingline[The reference has a separate first-order test]
 In the Δ sample the residual at first order contains
@@ -918,3 +922,222 @@ For top pairs at 100–150 GeV the 1 GeV prescription gives
 radiation both matter.]
 
 #fine[#link(data+"first_bins.csv")[Signed bin contents]  ·  #link(data+"first_shifts.csv")[Changes and bound corrections]  ·  #link(data+"first_comparisons.csv")[Covariance tests]  ·  #link(data+"first_resolved.csv")[Integrated tails]]
+
+#pagebreak()
+#chapter("16", "Validation   /   Differential cross sections", [Recoil of the complete Born system],
+[Five matching and folding choices are shown for each process. Following the #link("https://arxiv.org/abs/2002.12716")[MC\@NLO–Δ study], each upper panel gives the signed cross section in equal intervals of $log p_T$.]) <dists>
+
+#image("first_born_pt.svg", width:100%)
+
+#fine[The lower panels divide MC\@NLO (open squares) and folded Δr (dots) by folded Δ.
+Error bars include the independent reference uncertainty. Dashed lines above are unfolded.
+For the jet sample the recoil includes the hardest jet, with $p_(T,1)>30$ GeV after the shower.]
+
+#headingline[The sign of the shift changes with scale]
+In Drell–Yan the folded Δr rate jumps from about half the reference
+just below 1 GeV to 1.22 times the reference just above it. Higgs
+production recovers more slowly. For top pairs the excess at a few GeV
+turns into a deficit near 100 GeV. The jet sample has a much flatter
+ratio. A common correction to all four spectra would miss these differences.
+
+#table(columns: (1.5fr,1fr,1fr,1fr,1fr), align:(left,right,right,right,right), inset:4pt,
+  [Below 0.25 GeV], [Drell–Yan], [Higgs], [Top pair], [Pair + jet],
+  [Δ (pb)], [112.09], [0.0331], [1.22], [0.63],
+  [Δr (pb)], [30.94], [0.0029], [0.40], [0.27])
+#fine[These folded rates include zero recoil. #link(data+"first_dist_bins.csv")[All bins and uncertainties]   ·   #link(data+"first_dist_runs.csv")[Run records]   ·   #link(tests+"DISTRIBUTIONS.md")[Analysis and cuts]]
+
+#pagebreak()
+#chapter("17", "Validation   /   Born observables", [Rapidity is less sensitive to the first emission],
+[These projections have support already at Born level. Migration in transverse momentum leaves a smaller change in the longitudinal motion of the hard system.]) <rapidities>
+
+#image("first_rapidity.svg", width:100%)
+
+#fine[The symbols and lines follow #link(<dists>)[the recoil comparison]. The numbers above the
+panels compare the full folded Δr and Δ spectra, including the high-rapidity tail
+outside the plot. For the jet sample the lepton pair is inclusive in shower jets.]
+
+#headingline[How the absolute comparison works]
+Each event contributes $+J$ or $-J$ in its bin and zero elsewhere,
+with $J$ the integral of the absolute weight. We average these vectors
+over all generated events. For each sample we add the covariance of the
+mean to the normalization term $(delta J / J)^2 mu mu^T$, where $mu$ is
+the vector of bin estimates. The test uses the sum of the two sample
+covariances. The denominator is its numerical rank. No rate is fitted.
+The largest deviation here is 23.2 for 14 degrees of freedom for Drell–Yan + jet.
+
+#fine[The ratios share a denominator.
+#link(data+"first_dist_tests.csv")[All one-dimensional tests]   ·   #link(data+"first_dist_bins.csv")[Statistical errors]]
+
+#pagebreak()
+#chapter("18", "Validation   /   Hard kinematics", [Mass, decay angle and top momentum],
+[These observables test the line shape, spin information and hard kinematics independently of the total transverse momentum of the pair.]) <hardobs>
+
+#image("first_hard.svg", width:100%)
+
+#fine[The ratio points show MC\@NLO (open) and folded Δr (solid) divided by folded Δ.
+Each heading reports the full folded Δr versus Δ test. The Collins–Soper axis follows
+the pair's longitudinal momentum, with the angle measured for the negative lepton.]
+
+#headingline[What passes this check]
+The largest absolute pulls are 1.6 for the dilepton mass, 2.6 for the
+angular distribution, 2.1 for the top-pair mass and 1.9 for the top
+momentum. Several projections reuse the same events. A fluctuation in
+one bin is therefore a poor test of a change of matching prescription.
+
+The top-pair mass gives $chi^2=12.5$ for 15 degrees of freedom.
+The same events give $392.8$ for 19 in pair recoil. Preserving
+the hard scale and the inclusive cross section leaves considerable
+freedom in how the shower distributes transverse momentum.
+
+#fine[#link(data+"first_dist_tests.csv")[Full comparisons and largest pulls]   ·   #link(branch+"tests/validation/deltar/shower.cc")[Parton definitions]]
+
+#pagebreak()
+#chapter("19", "Validation   /   Event classes", [Where the signed cross section comes from],
+[Top pairs, with folding. The coloured curves separate the input records by sign. The dark curve shows their signed sum after the shower. All curves use the same physical normalization within a sample.]) <signplots>
+
+#image("first_top_classes.svg", width:100%)
+
+#fine[The left column uses Δ and the right column uses Δr. Negative contributions
+are shown in magnitude. A gap denotes zero events. The upper panels are linear through
+20 GeV and logarithmic above it. The first bin includes all Born-like records.]
+
+#headingline[A bin where the hard part is negative]
+In the 800–950 GeV mass interval, folded Δ has 373 positive and 481
+negative H records. The S sample contributes 3,362 positive and five
+negative records. For Δr the same interval has 3,385 positive and one
+negative $W$, plus 323 positive $F$. The standalone hard-event sign is
+a poor guide to the sign of the complete prediction.
+
+#panel[Only three negative $W$ records remain in 100,000 folded Δr events.
+One is in each recoil bin starting at 0, 20 and 50 GeV. There are no
+negative $S_0$ or $F$ records in this sample. These counts constrain
+the weight distribution. They cannot establish shower accuracy.]
+
+#fine[#link(data+"first_dist_signs.csv")[All counts by class, sign and bin]   ·   #link(<points>)[Cancellation before the absolute value]]
+
+#pagebreak()
+#chapter("20", "Validation   /   Drell–Yan plus jet", [Is the jet threshold driving the comparison?],
+[Generate above 30 GeV or 20 GeV with $k_T$ jets of radius 0.7. After showering, reconstruct anti-$k_T$ jets of radius 0.4 with $abs(y)<5$. The ratios compare folded Δr with folded Δ at the same generation cut.]) <boundary>
+
+#image("first_jet_boundary.svg", width:100%)
+
+#fine[The two upper plots include all events with the indicated jet above 10 GeV.
+The shaded interval is below the nominal generation cut. For the two lower plots require
+$p_(T,1)>30$ GeV. Dots use the 30 GeV generation cut and open squares use 20 GeV.]
+
+#table(columns:(1.32fr,1fr,1fr,1fr,1fr),inset:4pt,align:(left,right,right,right,right),
+  [Cross section (pb)], [Δ, 30], [Δr, 30], [Δ, 20], [Δr, 20],
+  [$p_(T,1)>30$], [297.6 ± 1.5], [299.9 ± 1.3], [315.0 ± 2.2], [312.0 ± 1.7],
+  [$p_(T,1)>40$], [203.6 ± 1.3], [206.9 ± 1.2], [206.5 ± 1.8], [205.6 ± 1.4])
+
+Lowering the generation cut admits events that migrate above 30 GeV.
+The selected rate rises by 5.9% for Δ and 4.0% for Δr. Requiring 40 GeV
+reduces both effects to within 1.3 standard deviations. The recoil
+comparison moves from $chi^2=14.1$ to $29.1$ for 17 bins. In the
+20 GeV run Δr is 21% lower in the 0–2 GeV bin. This region remains
+sensitive to the event selection and the shower.
+
+#fine[#link(data+"first_lower_bins.csv")[20 GeV generation]   ·   #link(data+"first_lower_tests.csv")[Tests at 20 GeV]   ·   #link(data+"first_dist_bins.csv")[30 GeV generation]]
+
+#pagebreak()
+#chapter("21", "Validation   /   Starting-scale variation", [The leading jet and the shower scale],
+[Repeat the Δ calculation with #raw("shower_scale_factor") set to 0.5, 1 and 2. At each scale regenerate the matched events, including the change in the MC subtraction and shower starting conditions.]) <scale1>
+
+#image("first_jet1.svg", width:100%)
+
+#fine[The band spans the three absolute predictions. The lower panels divide by central Δ.
+Bars on Δr show statistical errors on the ratio. The band has its own sampling noise.
+All jets use anti-$k_T$, $R=0.4$, $abs(y)<5$. The dotted line marks the 30 GeV generation cut.]
+
+#headingline[Where this variation is informative]
+In top production the leading-jet deficit around 100 GeV is comparable
+to a change of shower start. In Higgs production at 20–25 GeV, both
+variations go down from 2.78 pb to about 2.62 pb. The Δr result
+goes up to $2.94 plus.minus 0.03$ pb. The envelope misses this shift.
+
+#panel[*Interpretation.* A scale variation tests sensitivity to finite matching
+and resummation terms. It cannot establish the order of a difference.
+The first-order control uses #link(<weak>)[the independent real cross section].]
+
+#fine[#link(data+"first_start_bins.csv")[Scale variation bins]   ·   #link(data+"first_start_runs.csv")[Normalizations]   ·   #link(code+"scale_module.f90")[Scale definitions]]
+
+#pagebreak()
+#chapter("22", "Validation   /   Additional radiation", [The second jet tests the continuation],
+[For inclusive Drell–Yan, Higgs and top pairs, two resolved jets require a second emission. In the jet benchmark the first jet is already present at Born level.]) <scale2>
+
+#image("first_jet2.svg", width:100%)
+
+#fine[Same definitions as #link(<scale1>)[the leading-jet analysis]. Each entry is inclusive
+in other jets. The plotted range ends earlier for samples with sparse high-momentum bins.]
+
+#headingline[The size of a formally higher-order effect]
+At 50–60 GeV in top production the bin falls from $21.64 plus.minus 0.45$
+to $17.25 plus.minus 0.34$ pb. The two Δ variations give 16.13 and 26.79 pb.
+Varying the starting scale can produce an effect this large. The
+second-jet spectrum is only shower-accurate here.
+
+In Higgs production the first bin gives 5.49 pb for Δr versus 5.29 pb
+for Δ. As for the leading jet, both scale variations lower the rate.
+The pattern motivates a direct test of the ordering variable and
+the ceiling on a resolved event.
+
+#fine[#link(data+"first_dist_extra.csv")[Jet counts at five thresholds]   ·   #link(data+"first_start_tests.csv")[Scale comparisons]   ·   #link(data+"first_dist_bins.csv")[All jet spectra]]
+
+#pagebreak()
+#chapter("23", "Validation   /   Inclusive and exclusive rates", [Counting beyond the first extra jet],
+[Let $n$ count jets above threshold in excess of the Born multiplicity. Count each such jet once, then subtract one entry for every event with at least one extra jet.]) <extra>
+
+$ X = integral n thin "d"sigma - sigma(n>=1)
+    = integral max(n-1, 0) thin "d"sigma . $
+
+#image("first_extra.svg", width:100%)
+
+#fine[The vertical axis gives $X$. Points are separated horizontally for clarity.
+For Drell–Yan + jet require a leading jet above 30 GeV, then count any additional
+jets above the indicated threshold. All four comparisons use the folded samples.]
+
+#headingline[At a jet threshold of 30 GeV]
+#table(columns:(1.2fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4pt,
+ [Rates (pb)], [Δ, $n>=1$], [Δr, $n>=1$], [Δ, $X$], [Δr, $X$],
+ [Drell–Yan], [222.3 ± 2.0], [225.2 ± 1.9], [43.2 ± 1.1], [41.4 ± 1.1],
+ [Higgs], [9.87 ± 0.05], [9.82 ± 0.05], [3.80 ± 0.05], [3.51 ± 0.05],
+ [Top pair], [362.1 ± 1.8], [330.2 ± 1.4], [257.0 ± 2.2], [216.6 ± 1.8],
+ [Pair + jet], [68.3 ± 0.8], [68.5 ± 0.9], [21.8 ± 0.6], [21.1 ± 0.7])
+
+For top pairs the two effects differ. The first extra jet is 8.8% less
+frequent and $X$ falls by 15.7%. The cross section with at least two
+extra jets falls from 158.9 to 133.6 pb. A third jet contributes a second
+entry to $X$, which explains why $X$ exceeds the two-jet event rate.
+
+#fine[This test adapts the two-endpoint toy model, v018, Eqs. (82)–(86).
+#link(data+"first_dist_extra.csv")[Thresholds, errors and clipping corrections]]
+
+#pagebreak()
+#chapter("24", "Validation   /   Order of additional radiation", [Does the multi-jet difference lose a power?],
+[At fixed cuts, a single real parton can produce at most one extra jet. A first-order contribution to $X$ would signal an inconsistency. Both methods can still differ in the coefficient of the second emission.]) <extraorder>
+
+#image("first_extra_limit.svg", width:100%)
+
+#fine[Jet threshold 10 GeV. Divide rates by $lambda^(b+1)$.
+Above, $X$ for Δ (open squares) and Δr (dots). Below, Δr minus Δ for $sigma(n>=1)$
+(orange squares) and $X$ (green dots). Lines are free linear fits.
+Diamonds show their intercepts with statistical errors.]
+
+#headingline[The first jet and the rest behave differently]
+#let xf = tabledata("weak_extra_tests").filter(r=>r.mode=="3-0")
+#let xint(p,kind,d:"1") = {
+  let a=xf.find(r=>r.process==p and r.observable==kind and r.degree==d)
+  if a==none {return [—]}
+  [#if float(a.intercept_pb) < 0 { [−] }#fixed(float(a.intercept_pb),3) ± #fixed(float(a.error_pb),3)]
+}
+#table(columns:(1fr,1.23fr,1.13fr,1.14fr),inset:4pt,align:(left,right,right,right),
+ [Intercept (pb)], [$n>=1$, linear], [$X$, linear], [$X$, quadratic],
+ ..wc.map(c=>(c.at(1),xint(c.first(),"at_least_one"),xint(c.first(),"further"),xint(c.first(),"further",d:"2"))).flatten())
+
+The linear and quadratic fits to the *difference* in $X$ are compatible
+with zero at first order. Higgs production shows curvature in the
+individual rates. The linear Δr fit gives $chi^2=6.7$ for two degrees of
+freedom. For top pairs the one-jet difference has a clear nonzero
+intercept. The reference shower and subtraction must be tested separately.
+
+#fine[#link(data+"first_weak_extra.csv")[Coupling scan]   ·   #link(data+"first_weak_extra_tests.csv")[Extrapolations]   ·   #link(tests+"weak_extra.py")[Eventwise subtraction]]
