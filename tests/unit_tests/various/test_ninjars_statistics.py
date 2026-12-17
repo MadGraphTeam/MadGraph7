@@ -206,6 +206,8 @@ class TestMadLoopStatisticsRoundTrip(unittest.TestCase):
       program test_statistics
       implicit none
       integer i,j,u,t,h,return_code,ret_code,outUnit,library
+      integer fo_mode
+      integer, parameter :: fo_replay_mode=2
       integer SET_RET_CODE_U,ML_GET_RET_CODE_LIBRARY
       logical doing_qp
       integer NINJARS_DP_USAGE,NINJARS_QP_USAGE
@@ -288,6 +290,8 @@ c Record the producing library through MadLoop's own return-code helper.
         source = (root / 'BinothLHA.f').read_text()
         tally = source[source.index('c Update the statistics using the MadLoop return code'):
                        source.index('c Write out the unstable, non-rescued')]
+        # A check of the same draw must not count as another sample.
+        tally = '      do fo_mode=1,fo_replay_mode\n' + tally + '      enddo\n'
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             for name in ('driver_mintFO.f', 'driver_mintMC.f'):

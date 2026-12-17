@@ -837,6 +837,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'analysis_dummy.f',
                      'analysis_lhe.f',
                      'mint_module.f90',
+                     'fo_replay.f90', 'fo_stability.f90',
                      'mc_decision_ledger.f90',
                      'mc_batch_trace.f90',
                      'mc_point_state.f',

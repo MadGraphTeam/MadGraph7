@@ -221,6 +221,7 @@ class TestPythia8Matching(unittest.TestCase):
                        '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
                        '-I', str(work), str(TEMPLATE / 'qed_shower_support.f90'),
                 str(TEMPLATE / 'process_module.f90'),
+                       str(TEMPLATE / 'fo_replay.f90'),
                        str(TEMPLATE / 'fks_phase_space_data.f'),
                        str(TEMPLATE / 'genps_fks_helpers.f'), 'native.f90', 'scale.f90',
                        str(TEMPLATE / "FKSParams.f90"),

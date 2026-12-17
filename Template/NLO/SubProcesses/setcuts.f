@@ -819,6 +819,7 @@ c selection is requested outside an active inner-history evaluation.
 
 
       subroutine sChan_order(ns_channel,order)
+      use fo_replay, only: fo_tag,fo_mass
       use mint_module
       implicit none
       include 'nexternal.inc'
@@ -855,6 +856,7 @@ c selection is requested outside an active inner-history evaluation.
             endif
          enddo
          if (npos.gt.1) then
+            call fo_tag(fo_mass,j)
             rnd=ran2()
             ipos=min(int(rnd*npos)+1,npos)
             mint_schannel_order(j)=pos(ipos)

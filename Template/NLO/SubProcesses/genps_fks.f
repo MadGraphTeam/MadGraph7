@@ -1,4 +1,5 @@
       module fks_phase_space
+      use fo_replay, only: fo_azimuth
       use fks_phase_space_data, only: p_born,p_born_l,p_born_ev,p1_cnt,jac_cnt
 c Public phase-space stages and their private implementation. Compiler
 c interfaces come from contained procedures, not repeated declarations.
@@ -833,7 +834,9 @@ c is correct; put i_fks momenta equal to zero.
 c
 c set-up phi_i_fks
 c
+c ISR uses the beam axes. FSR uses the already rotated mother.
       phi_i_fks=2d0*pi*rad(3)
+      if(j_fks.le.nincoming)phi_i_fks=2d0*pi*fo_azimuth(rad(3))
       xjac=xjac*2d0*pi
 c To keep track of the special phase-space region with massive j_fks
       isolsign=0
@@ -1065,7 +1068,7 @@ c snapshot deterministic while retaining the Born boost for consumers.
 c
 c set-up phi_i_fks
 c
-      phi_i_fks=2d0*pi*x(ixpi)
+      phi_i_fks=2d0*pi*fo_azimuth(x(ixpi))
       xjac=xjac*2d0*pi
 
       call generate_momenta_initial_noevpr(icountevts,i_fks,j_fks,xbjrk_born,tau_born,ycm_born,shat_born,phi_i_fks,xp,

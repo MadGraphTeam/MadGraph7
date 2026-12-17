@@ -155,6 +155,7 @@ class TestMomentumMaps(unittest.TestCase):
                    "-fdata-sections", "-fcheck=all",
                    "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                    "-I", str(work),
+                   str(TEMPLATE / "fo_replay.f90"),
                    str(TEMPLATE / "fks_phase_space_data.f"),
                    str(TEMPLATE / "genps_fks_helpers.f"),
                    str(work / "native_context.f90"),

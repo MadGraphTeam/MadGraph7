@@ -188,7 +188,7 @@ integer function ml_get_ret_code_library()
 ml_get_ret_code_library=0
 end function
 ''')
-            self.compile_and_run(work, work / 'params.f90', work / 'virtual.f',
+            self.compile_and_run(work, TEMPLATE / 'fo_replay.f90', work / 'params.f90', work / 'virtual.f',
                                  work / 'driver.f90')
 
     def test_histogram_layout_and_entry_state_survive_calls(self):

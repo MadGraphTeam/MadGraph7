@@ -1,4 +1,5 @@
       Program DRIVER
+      use fo_stability, only: checked_sigint,fo_finish
 c**************************************************************************
 c     This is the driver for the whole calculation
 c**************************************************************************
@@ -26,9 +27,6 @@ cc
 c     Vegas stuff
       integer         nndim
       common/tosigint/nndim
-
-      real*8 sigint
-      external sigint
 
       logical            flat_grid
       common/to_readgrid/flat_grid                !Tells if grid read from file
@@ -227,8 +225,9 @@ c PineAPPL needs the coupling orders before the analysis books its grids.
             enddo
          endif
          call initplot
-         call mint(sigint)
+         call mint(checked_sigint)
          call topout
+         call fo_finish
          call deallocate_weight_lines
 c
       else
@@ -298,6 +297,9 @@ c
 
 
       double precision function sigint(xx,vegas_wgt,ifl,f)
+      use fo_stability, only: fo_start_class,fo_stage_grid,
+     $     fo_prepare_weights,passcuts=>fo_passcuts,
+     $     set_alphas=>fo_set_alphas,set_FxFx_scale=>fo_set_fxfx_scale
       use fks_phase_space_data, only: jac_cnt
       use fks_phase_space_data, only: p1_cnt
       use fks_phase_space_data, only: p_born
@@ -333,9 +335,8 @@ c
      $     ,nFKS_max,izero,ione,itwo,mohdr,i,j,iran_picked,nFKS_sector
      $     ,iflav_config,born_class,dum
       parameter (izero=0,ione=1,itwo=2,mohdr=-100)
-      logical passcuts,passcuts_nbody,passcuts_n1body,sum,firsttime
+      logical passcuts_nbody,passcuts_n1body,sum,firsttime
       data firsttime/.true./
-      external passcuts
       integer             ini_fin_fks(maxchannels)
       common/fks_channels/ini_fin_fks
       integer real_channel_type
@@ -426,6 +427,8 @@ C Real deg amplitudes
 
 c Share the sampled Born within this evaluation when sectors permit it.
       phase_space%born%valid=.false.
+c Never reuse a previous orientation's helicity amplitudes.
+      calculatedBorn=.false.
       if (new_point .and. ifl.ne.2) then
          pass_cuts_check=.false.
       endif
@@ -456,6 +459,7 @@ c Share the sampled Born within this evaluation when sectors permit it.
          sum=.false.
       endif
       sigint=0d0
+      call fo_start_class(1,NBORN_FLAVOR_CONFIGS)
       f=0d0
       fo_bad_point=.false.
       nonfinite_contribution=.false.
@@ -497,6 +501,7 @@ c that flavour is stratified rather than Monte Carlo sampled.
          sig_no_nbody=0d0
 
          flavours: do iflav_config=1,NBORN_FLAVOR_CONFIGS
+            if (iflav_config.gt.1) call fo_start_class(iflav_config,NBORN_FLAVOR_CONFIGS)
             fo_bad_point=.false.
             nonfinite_contribution=.false.
             icontr=0
@@ -788,10 +793,9 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
                       real_amp_split=0d0
                       if (xi_i_fks_ev.ge.1d-6.and.1d0-y_ij_fks_ev.ge.1d-6) then
                          call fo_real_matrix(p,real_amp_split,fx_ev,.false.)
-                         if (fo_bad_point) then
-                            icontr=0
-                            cycle flavours
-                         endif
+c Finish sampling all sectors even on a failed original. Otherwise
+c the replay would lack the remaining decisions of this draw.
+                         if (fo_bad_point) cycle
                       endif
                       call sreal_store_buffered(p,xi_i_fks_ev,y_ij_fks_ev,
      $                     fx_ev,ret_amp_split,real_amp_split,
@@ -805,7 +809,7 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
                enddo
             enddo
 
-            call finalize_fixed_order_born_class(vegas_wgt,f_class,sig)
+            call finalize_fixed_order_born_class(f_class,sig)
             sig_no_nbody=sig_no_nbody+sig
             do i=2,nintegrals
                if (i.ne.4.and.i.ne.5) f(i)=f(i)+f_class(i)
@@ -816,10 +820,10 @@ c generation evaluates it in amplitudes_vec): evaluate it here.
          f(5)=abs(f(3))
          if (fo_frozen) return
          if (sum) then
-            call fill_MC_integer(max(nFKS_sector,1),iran_picked,
+            call fo_stage_grid(max(nFKS_sector,1),iran_picked,
      $           abs(sig_no_nbody))
          else
-            call fill_MC_integer(max(nFKS_sector,1),iran_picked,
+            call fo_stage_grid(max(nFKS_sector,1),iran_picked,
      $           abs(sig_no_nbody)*vol)
          endif
          return
@@ -1058,10 +1062,7 @@ c sreal_store_buffered takes the real matrix element as an input: evaluate it.
                real_amp_split=0d0
                if (xi_i_fks_ev.ge.1d-6.and.1d0-y_ij_fks_ev.ge.1d-6) then
                   call fo_real_matrix(p,real_amp_split,fx_ev,.false.)
-                  if (fo_bad_point) then
-                     icontr=0
-                     return
-                  endif
+                  if (fo_bad_point) cycle
                endif
                call sreal_store_buffered(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev,
      $              ret_amp_split,real_amp_split,born_amp_split,
@@ -1077,6 +1078,7 @@ c sreal_store_buffered takes the real matrix element as an input: evaluate it.
          return
       endif
 c Include PDFs and alpha_S and reweight to include the uncertainties
+      call fo_prepare_weights(.true.)
       call include_PDF_and_alphas
 
 c Include the bias weight specified in the bias_weight_function
@@ -1088,16 +1090,6 @@ c Include the bias weight specified in the bias_weight_function
       endif
       call fo_check_weights
       if (fo_bad_point) return
-      if (.not.fo_frozen) call virt_surrogate_fit_point
-
-      if (pineappl) then
-         if (sum) then
-            write (*,*) 'ERROR: PineAPPL only possible '/
-     &           /'with MC over FKS directories',pineappl,sum
-            stop 1
-         endif
-         call fill_pineappl_weights(vegas_wgt)
-      endif
 
 c Importance sampling for FKS configurations
       if (fo_frozen.or.real_channel_type.eq.1) then
@@ -1105,22 +1097,22 @@ c Frozen grids need no training. The hard contribution samples no integer.
          continue
       elseif (sum) then
          call get_wgt_nbody(sig)
-         call fill_MC_integer(max(ini_fin_fks(ichan),1),iran_picked
+         call fo_stage_grid(max(ini_fin_fks(ichan),1),iran_picked
      $        ,abs(sig))
       else
          call get_wgt_no_nbody(sig)
-         call fill_MC_integer(max(ini_fin_fks(ichan),1),iran_picked
+         call fo_stage_grid(max(ini_fin_fks(ichan),1),iran_picked
      $        ,abs(sig)*vol)
       endif
 
 c Finalize PS point
-      call fill_plots
       call fill_mint_function(f)
       return
       end
 
-      subroutine finalize_fixed_order_born_class(vegas_wgt,f,sig)
-c Apply PDFs, reweighting and analysis to one physical Born class. Keeping
+      subroutine finalize_fixed_order_born_class(f,sig)
+      use fo_stability, only: fo_prepare_weights
+c Apply PDFs and reweighting to one physical Born class. Keeping
 c this local is needed because virtual-trick weights have no flavour index
 c and must receive exactly one luminosity.
       use weight_lines
@@ -1129,12 +1121,12 @@ c and must receive exactly one luminosity.
       implicit none
       include 'nexternal.inc'
       include 'run.inc'
-      double precision vegas_wgt,f(nintegrals),sig
-      logical pineappl
-      common /for_pineappl/ pineappl
+      double precision f(nintegrals),sig
 
       sig=0d0
       f=0d0
+      if (fo_bad_point) return
+      call fo_prepare_weights(.false.)
       call include_PDF_and_alphas
       call include_bias_wgt
 
@@ -1145,9 +1137,7 @@ c and must receive exactly one luminosity.
       call fo_check_weights
       if (fo_bad_point) return
 
-      if (pineappl) call fill_pineappl_weights(vegas_wgt)
       call get_wgt_no_nbody(sig)
-      call fill_plots
       call fill_mint_function(f)
       return
       end
@@ -1294,6 +1284,7 @@ c in the number of physical FKS rows.
 
 
       subroutine update_vegas_x(xx,x)
+      use fo_replay, only: fo_tag,fo_radiation
       use mint_module
       implicit none
       integer i
@@ -1308,6 +1299,7 @@ c in the number of physical FKS rows.
             if(i.le.nndim-3)then
                x(i)=xx(i)
             elseif(i.le.nndim) then
+               call fo_tag(fo_radiation,i)
                x(i)=ran2()      ! Choose them flat when not including real-emision
             else
                x(i)=0.d0
@@ -1659,97 +1651,49 @@ c Keep the calling convention of the MC wrapper, which selects a Born flow.
       end
 
       subroutine fo_real_matrix(p,split,wgt,partition)
-c Check ill-conditioned tree amplitudes using azimuthal invariance.
-c The kinematics used by the cuts, subtraction and plots never change.
+c A poorly conditioned ME requests validation of the whole correlated
+c draw. Never select a different orientation for just one weight line.
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-      use mint_module, only: fo_bad_point,fo_points,
-     $     fo_checked,fo_rescued,fo_unstable
+      use mint_module, only: fo_bad_point
+      use fo_replay, only: fo_suspect,fo_mode,fo_replay_mode
       implicit none
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
       include 'orders.inc'
       include 'real_matrix_weights.inc'
       double precision p(0:3,nexternal),split(amp_split_size),wgt
-      logical partition,valid(3),check,agree,saved_flag
-      integer nFKSprocess,t,j,chosen
+      logical partition,saved_flag,valid,finite_diagrams
+      integer nFKSprocess
       common/c_nFKSprocess/nFKSprocess
       double precision wgt_me_born,wgt_me_real
       common /c_wgt_ME_tree/ wgt_me_born,wgt_me_real
-      double precision q(0:3,nexternal),values(amp_split_size+1,3)
-      double precision diagrams(size(real_amp2),3),scale,logw
-      double precision, parameter :: tol=1d-5
-      double precision, parameter :: c(3)=[1d0,3d0/5d0,-5d0/13d0]
-      double precision, parameter :: s(3)=[0d0,4d0/5d0,12d0/13d0]
+      double precision scale,logw
       logical, save :: seen(fks_configs)=.false.
       double precision, save :: typical(fks_configs)=0d0
 
       saved_flag=get_real_diagram_weights
       get_real_diagram_weights=.true.
-      chosen=0
-      q=p
-      do t=1,3
-         if (t.gt.1) then
-            q(1,:)=c(t)*p(1,:)-s(t)*p(2,:)
-            q(2,:)=s(t)*p(1,:)+c(t)*p(2,:)
-         endif
-         call smatrix_real_amp_frame(q,split,wgt)
-         values(:,t)=[wgt,split]
-         diagrams(:,t)=real_amp2
-         valid(t)=all(ieee_is_finite(values(:,t)))
-         if (partition) valid(t)=valid(t).and.
-     $        all(ieee_is_finite(diagrams(:,t)))
-         if (t.eq.1) then
-c Diagram squares have different normalizations from the full ME.
-c Use their scale, cancellations among orders and sudden growth only
-c to trigger a check. Never truncate a large but reproducible weight.
-            check=.true.
-            if (valid(1).and.all(ieee_is_finite(real_amp2))) then
-               scale=maxval(abs(values(:,1)))
-               check=maxval(abs(real_amp2))*1d-10.gt.scale.or.
-     $              scale*1d-10.gt.abs(wgt)
-               if (scale.gt.0d0) check=check.or..not.seen(nFKSprocess)
-     $              .or.log(max(scale,tiny(1d0))).gt.typical(nFKSprocess)+log(1d8)
-            endif
-            if (.not.check) then
-               chosen=1
-               exit
-            endif
-            fo_checked=fo_checked+1
-         else if (valid(t)) then
-            do j=1,t-1
-               if (.not.valid(j)) cycle
-               agree=all(abs(values(:,t)-values(:,j)).le.
-     $              tol*max(abs(values(:,t)),abs(values(:,j))))
-               if (partition) agree=agree.and.all(abs(diagrams(:,t)-diagrams(:,j)).le.
-     $              tol*max(abs(diagrams(:,t)),abs(diagrams(:,j))))
-               if (agree) then
-                  chosen=j
-                  exit
-               endif
-            enddo
-            if (chosen.ne.0) exit
-         endif
-      enddo
+      call smatrix_real_amp_frame(p,split,wgt)
       get_real_diagram_weights=saved_flag
-      if (chosen.eq.0) then
+      valid=ieee_is_finite(wgt).and.all(ieee_is_finite(split))
+      finite_diagrams=all(ieee_is_finite(real_amp2))
+      if (.not.finite_diagrams) then
+         fo_suspect=.true.
+         if (partition) valid=.false.
+      endif
+      if (.not.valid) then
          fo_bad_point=.true.
-         fo_unstable=fo_unstable+1
-         if (fo_unstable.le.5) then
-            write(*,*) 'Unstable real ME, draw and FKS sector',fo_points+1,nFKSprocess
-            write(*,*) 'Original and rotated values',values
-            write(*,*) 'Momenta',p
-         endif
          wgt=0d0
          split=0d0
          real_amp2=0d0
-      else
-         if (chosen.ne.1) fo_rescued=fo_rescued+1
-         wgt=values(1,chosen)
-         split=values(2:,chosen)
-         real_amp2=diagrams(:,chosen)
-         scale=maxval(abs(values(:,chosen)))
+      else if (finite_diagrams.and.fo_mode.ne.fo_replay_mode) then
+         scale=max(abs(wgt),maxval(abs(split)))
+         if (maxval(abs(real_amp2))*1d-10.gt.scale.or.
+     $        scale*1d-10.gt.abs(wgt)) fo_suspect=.true.
          if (scale.gt.0d0) then
             logw=log(scale)
+            if (.not.seen(nFKSprocess).or.logw.gt.typical(nFKSprocess)+log(1d8))
+     $           fo_suspect=.true.
             if (.not.seen(nFKSprocess)) typical(nFKSprocess)=logw
             typical(nFKSprocess)=typical(nFKSprocess)+
      $           0.02d0*(logw-typical(nFKSprocess))
@@ -1766,7 +1710,7 @@ c central, scale, PDF or histogram weights. add_wgt can have detected
 c an invalid term and returned before storing it in the weight array.
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use weight_lines, only: wgts,iwgt,icontr,nonfinite_contribution
-      use mint_module, only: fo_bad_point,fo_points,fo_unstable,
+      use mint_module, only: fo_bad_point,
      $     virt_wgt_mint,born_wgt_mint
       implicit none
       include 'orders.inc'
@@ -1785,17 +1729,14 @@ c Reserve headroom for accumulating squares over the Fortran loop.
             fo_bad_point=max_weight.gt.limit/max(icontr,amp_split_size)
          endif
       endif
-      if (fo_bad_point) then
-         fo_unstable=fo_unstable+1
-         if (fo_unstable.le.5) write(*,*) 'Unusable FO weights at draw',fo_points+1
-         icontr=0
-      endif
+      if (fo_bad_point) icontr=0
       end
 
       subroutine compute_hard_real_channels(ndim,id,x,p,vegas_wgt)
 c Finite real remainder of MadFKS (6.28). The full real phase space is
 c partitioned by real diagram squares. The FKS sum is local to this
 c Born subprocess: the same real process can belong to several Borns.
+      use fo_stability, only: passcuts=>fo_passcuts,set_alphas=>fo_set_alphas
       use fks_phase_space, only: generate_momenta_real_channels
       use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev,
      $     p_i_fks_ev,p_i_fks_cnt,sqrtshat,shat
@@ -1817,8 +1758,7 @@ c Born subprocess: the same real process can belong to several Borns.
       double precision rwgt,real_channel_invariant,fks_Sij,raw_split(amp_split_size)
       double precision vi,vj
       integer ids(nexternal),ids_me(nexternal)
-      logical passcuts
-      external real_channel_invariant,fks_Sij,passcuts
+      external real_channel_invariant,fks_Sij
       integer i_fks,j_fks
       common /fks_indices/ i_fks,j_fks
       integer fks_j_from_i(nexternal,0:nexternal)

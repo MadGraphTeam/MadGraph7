@@ -3758,7 +3758,7 @@ RESTART = %(mint_mode)s
         checked, rescued, unstable, loop = (sum(j.get(k, 0) for j in jobs) for k in
             ('fo_checked', 'fo_rescued', 'fo_unstable', 'fo_loop_unstable'))
         if checked or unstable or loop:
-            lines.append('Real ME checks %d, rescued %d, excluded contributions %d, '
+            lines.append('FO rotation checks %d, rescued %d, excluded contributions %d, '
                          'exceptional loop evaluations %d' % (checked, rescued, unstable, loop))
         if unstable or loop:
             lines.append('WARNING Numerical failures can bias the result. The statistical '

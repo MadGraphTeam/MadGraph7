@@ -44,7 +44,7 @@ class TestFKSExplicitSum(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-fcheck=all',
             '-ffixed-line-length-132', '-I', str(work),
             str(TEMPLATE / 'FKSParams.f90'), str(work / 'map.f'),
-            str(TEMPLATE / 'MC_integer.f'),
+            str(TEMPLATE / 'fo_replay.f90'), str(TEMPLATE / 'MC_integer.f'),
             str(ROOT / 'tests/input_files/check_fks_explicit_sum.f90'),
             '-o', str(work / 'check')], cwd=work, capture_output=True, text=True)
         if result.returncode:

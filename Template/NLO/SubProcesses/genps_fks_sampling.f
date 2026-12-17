@@ -1,4 +1,5 @@
       module fks_born_sampling
+      use fo_replay, only: fo_azimuth
 c Born phase-space trees and beam sampling share one sampling chart.
 c Keep intermediate samplers private; the phase-space orchestration
 c uses only the tree setup, beam sampler and Born-momentum generator.
@@ -604,7 +605,11 @@ c
             pass=.false.
             return
          endif
-         phi = 2d0*pi*x(nbranch+(-ibranch-1)*2)
+c Only the first scattering is measured from the fixed beam axes.
+c gentcms constructs the later azimuths relative to the rotated parent.
+         phi = x(nbranch+(-ibranch-1)*2)
+         if(ibranch.eq.-ns_channel-1)phi=fo_azimuth(phi)
+         phi = 2d0*pi*phi
          xjac0 = xjac0*2d0*pi
 c Finally generate the momentum. The call is of the form
 c pa+pb -> p1+ p2; t=(pa-p1)**2;   pr = pa-p1
@@ -657,7 +662,8 @@ c
          ix = nbranch+(-i-1)*2+(2-nincoming)
          if (nt_channel .eq. 0) ix=ix-1
          costh= 2d0*x(ix)-1d0
-         phi  = 2d0*pi*x(ix+1)
+c mom2cx uses fixed axes even in a daughter rest frame.
+         phi  = 2d0*pi*fo_azimuth(x(ix+1))
          xjac0 = xjac0 * 4d0*pi
          xa2 = m(itree(1,i))*m(itree(1,i))/s(i)
          xb2 = m(itree(2,i))*m(itree(2,i))/s(i)

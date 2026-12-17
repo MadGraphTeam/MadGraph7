@@ -48,6 +48,7 @@ c
 c Written by Rikkert Frederix, 2012.
 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
       subroutine get_MC_integer(this_dim,niint_thisd,iint,vol)
+      use fo_replay, only: fo_tag,fo_sector
       implicit none
       integer iint,i,this_dim
       double precision ran2,rnd,vol
@@ -127,6 +128,7 @@ c No random choice or importance weight is needed for an explicit sum.
          return
       endif
 c Take a fresh random number and find the corresponding 'iint'
+      call fo_tag(fo_sector,this_dim)
       rnd=ran2()
       iint=0
       do while (rnd .gt. grid(iint,this_dim))

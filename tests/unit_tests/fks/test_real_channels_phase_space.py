@@ -62,6 +62,7 @@ class TestRealChannelsPhaseSpace(unittest.TestCase):
         # The beam-integrated massless three-body volume divided by flux is
         # constant, so its exact dx1 dx2 integral equals the fixed-energy one.
         program = """program check_real_map
+use fo_replay
 use mint_module
 use fks_phase_space,only:generate_momenta_real_channels
 implicit none
@@ -79,7 +80,7 @@ common/c_configurations/props_mass,props_width,iforest,sprop,tprid,mapconfig
 double precision emass(nexternal)
 common/to_mass/emass
 double precision x(99),p(0:3,nexternal),wgt,total,total2,delta(0:3),dot
-double precision shat,mean,error
+double precision shat,mean,error,q(0:3,nexternal),rot_wgt
 integer i,j,ndim,nseed
 integer, allocatable :: seed(:)
 external dot
@@ -114,6 +115,14 @@ do i=1,12000
  do j=1,nexternal
   if(abs(dot(p(:,j),p(:,j))-emass(j)**2).gt.1d-7*shat) stop 4
  enddo
+ if(i<=100)then
+  call fo_begin_replay(.137d0)
+  call generate_momenta_real_channels(ndim,1,1,x,q,rot_wgt)
+  call fo_unrotate(q)
+  call fo_end_pass()
+  if(maxval(abs(q-p))>1d-8*maxval(abs(p)))error stop 'rotation changed map'
+  if(abs(wgt-rot_wgt)>1d-8*wgt)error stop 'rotation changed measure'
+ endif
  total=total+wgt
  total2=total2+wgt*wgt
 enddo
@@ -163,6 +172,7 @@ end program
                        "-ffunction-sections", "-fdata-sections",
                        "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                        "-o", "check", "mint.f90", "native.f90",
+                       str(template / "fo_replay.f90"),
                        str(template / "fks_phase_space_data.f"),
                        str(template.parent / "Source/timing.f"),
                        str(template / "genps_fks_helpers.f"),

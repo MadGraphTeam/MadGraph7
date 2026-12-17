@@ -14,3 +14,10 @@ def mint_runtime_modules(work):
     data.write_text(declarations + "\nend module driver_vec\n")
     return [str(data), str(TEMPLATES / "mc_decision_ledger.f90"),
             str(TEMPLATES / "mc_batch_trace.f90")]
+
+
+def fo_runtime_modules():
+    """Point storage, replay and surrogate modules used by the FO callback."""
+    return [str(TEMPLATES / name) for name in (
+        'mc_context_memory.f90', 'weight_lines.f', 'virtual_surrogate.f90',
+        'fo_replay.f90')]

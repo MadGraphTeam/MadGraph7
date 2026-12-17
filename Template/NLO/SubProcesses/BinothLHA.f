@@ -5,6 +5,7 @@ c Given the Born momenta, this is the Binoth-Les Houches interface file
 c that calls the OLP and returns the virtual weights. For convenience
 c also the born_wgt is passed to this subroutine.
 c
+      use fo_replay, only: fo_mode,fo_replay_mode,fo_loop_mode,fo_check_helicity
       use FKSParams
       implicit none
       include "nexternal.inc"
@@ -75,7 +76,7 @@ c (HELFILTER_PER_VIRTUAL_FLAVOR).
       data mc_hel_flavor/MAX_VIRTUAL_FLAVOR_INDEX*0/
       character*64 helfilter_file
       logical fillh
-      integer mc_hel,ihel
+      integer mc_hel,ihel,hel_mode
       double precision volh
       common/mc_int2/volh,mc_hel,ihel,fillh
       logical cpol
@@ -176,6 +177,9 @@ c splips unnoticed.
       endif
       firsttime=(.not.virtual_flavor_checked(virtual_flavor)).or.
      $     force_polecheck
+      hel_mode=mc_hel_flavor(virtual_flavor)
+      if(firsttime) hel_mode=-1
+      call fo_loop_mode(virtual_flavor,hel_mode)
       if (firsttime) then
          write(*,*) "alpha_s value used for the virtuals"/
      &        /" is (for the first PS point): ", alpha_S
@@ -223,7 +227,8 @@ C          different coupling combinations
          tolerance=PrecisionVirtualAtRunTime
 c Just set the accuracy found to a positive value as it is not specified
 c once the initial pole check is performed.
-         if (mc_hel_flavor(virtual_flavor).eq.0) then
+         if (hel_mode.le.0) then
+            if (hel_mode.eq.-1) tolerance=IRPoleCheckThreshold/10d0
 
             call sloopmatrixhel_thres_flavor(p,-1,virtual_flavor,
      $           virt_wgts,tolerance,accuracies,ret_code)
@@ -247,11 +252,12 @@ C          different coupling combinations
      $               =accuracies(i)
               endif
             enddo
-         elseif (mc_hel_flavor(virtual_flavor).eq.1) then
+         elseif (hel_mode.eq.1) then
 c Use the Born helicity amplitudes to sample the helicities of the
 c virtual as flat as possible
             call PickHelicityMC(p,goodhel(:,virtual_flavor),
      $           hel(:,virtual_flavor),ihel,volh,loc_saveamp)
+            call fo_check_helicity(virtual_flavor,ihel)
             !
             fillh=.false.
             call sloopmatrixhel_thres_flavor(p,hel(ihel,virtual_flavor),
@@ -529,6 +535,8 @@ c or more non-zero (independent) helicities
          virtual_flavor_checked(virtual_flavor)=.not.firsttime
       endif
 c Update the statistics using the MadLoop return code (ret_code)
+c Count MadLoop calls for the sampled draw only.
+      if (fo_mode.ne.fo_replay_mode) then
       ntot = ntot+1             ! total number of PS
       if (ret_code/100.eq.1) then
          nsun = nsun+1          ! stability unknown
@@ -564,7 +572,7 @@ c Unit 3 is shared by IREGI and TIRust (MLReductionLib=9).
          if (mod(ret_code,100)/10.eq.2.or.mod(ret_code,100)/10.eq.4)
      $        TIRUST_QP_USAGE=TIRUST_QP_USAGE+1
       endif
-
+      endif ! sampled draw
 c Write out the unstable, non-rescued phase-space points (MadLoop return
 c code is in the four hundreds) or the ones that are found by the pole
 c check (only available when not doing MC over hels)
@@ -572,7 +580,7 @@ c check (only available when not doing MC over hels)
          if (.not.firsttime .and. (ret_code/100.eq.4 .or. cpol .or.
      $        prec_found(iamp).gt.0.05d0 .or.
      $        isnan(amp_split_finite_ML(iamp)))) then
-            if (neps.lt.10) then
+            if (neps.lt.10.and.fo_mode.ne.fo_replay_mode) then
                if (neps.eq.1) then
                   open(unit=78, file='UPS.log')
                else

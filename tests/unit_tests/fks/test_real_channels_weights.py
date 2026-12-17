@@ -1,11 +1,13 @@
 """Compile the production hard-weight and damping routines against controlled MEs."""
 
+import os
 import pathlib
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+from tests.unit_tests.fks.mint_fixture import fo_runtime_modules
 from tests.unit_tests.fks.test_real_channels_phase_space import fortran_routine
 
 
@@ -63,11 +65,14 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         production += fortran_routine(kin, 'dot')
         (cls.path / 'production.f').write_text(production)
         (cls.path / 'support.f90').write_text(SUPPORT)
+        (cls.path / 'callback.f90').write_text(CALLBACK)
         (cls.path / 'check.f90').write_text(PROGRAM)
-        command = ['gfortran', '-O0', '-g', '-fcheck=all',
+        command = ['gfortran', '-I.', '-O0', '-g', '-fcheck=all',
                    '-ffixed-line-length-none', '-ffree-line-length-none',
                    '-fallow-argument-mismatch', '-o', 'check',
-                   'support.f90', 'production.f', 'check.f90']
+                   *fo_runtime_modules(), 'support.f90',
+                   str(ROOT / 'Template/NLO/SubProcesses/fo_stability.f90'),
+                   'callback.f90', 'production.f', 'check.f90']
         result = subprocess.run(command, cwd=cls.path, capture_output=True, text=True)
         if result.returncode:
             cls.directory.cleanup()
@@ -79,6 +84,7 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
 
     def run_case(self, *arguments):
         result = subprocess.run([str(self.path / 'check')] + list(map(str, arguments)),
+                                env=dict(os.environ, MG7_FO_ROTATION='auto'),
                                 cwd=self.path, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         rows = [line.split() for line in result.stdout.splitlines() if line.strip()]
@@ -239,19 +245,18 @@ integer :: QCD_power,orders_tag,amp_pos
 double precision :: wgtcpower
 end module
 
-module weight_lines
-logical :: nonfinite_contribution=.false.
-integer :: icontr=2,iwgt=2
-double precision :: wgts(2,2)=1d0
-end module
 module mint_module
+integer, parameter :: nintegrals=6,ndimmax=99,maxchannels=1
+integer :: ichan=1,iconfig=1,ndim=5
+logical :: new_point=.true.,fo_frozen=.false.
 logical :: pass_cuts_check=.false.,fo_bad_point=.false.
 double precision :: virt_wgt_mint(0:2)=0d0,born_wgt_mint(0:2)=0d0
 integer(8) :: fo_points=0,fo_checked=0,fo_rescued=0,fo_unstable=0
 end module
 
 module test_state
-integer :: me_calls=0,nrecords=0,sector_now=0
+integer :: me_calls=0,nrecords=0,sector_now=0,plots=0,grid_calls=0,channel_id=1
+double precision :: sampled(0:3,5)
 integer :: tags(6,20)=0
 double precision :: recorded(3,20)=0d0,theta=1d-12
 character(len=32) :: sample='normal'
@@ -320,11 +325,20 @@ fks_j_from_i(4,1)=3
 end subroutine
 
 subroutine generate_momenta_real_channels(ndim,config,fks,x,p,jac)
+use fo_replay
 use test_state
 implicit none
 integer ndim,config,fks
 double precision x(99),p(0:3,5),jac
 call point(p)
+if(fo_shift/=0d0)then
+ block
+ double precision :: angle
+ angle=2*acos(-1d0)*fo_shift
+ p(1:2,:)=matmul(reshape([cos(angle),sin(angle),-sin(angle),cos(angle)],[2,2]),p(1:2,:))
+ end block
+endif
+sampled=p
 jac=7d0
 if(sample=='invalid_map') jac=-1d0
 end subroutine
@@ -340,6 +354,7 @@ logical function passcuts(p,rwgt)
 use test_state
 double precision p(0:3,5),rwgt
 rwgt=1d0
+if(p(2,5)/=0d0)error stop 'rotated cuts'
 passcuts=sample/='cut'
 end function
 
@@ -369,7 +384,6 @@ if(sample=='spike'.and.me_calls==1) amp_split=1d40
 if(sample=='huge') amp_split=amp_split*1d40
 if(sample=='nan'.and.me_calls==1) amp_split=ieee_value(0d0,ieee_quiet_nan)
 if(sample=='unstable') amp_split=amp_split*me_calls
-if(sample=='cancel'.and.me_calls==4) amp_split=amp_split*2d0
 split=amp_split
 total=sum(split)
 end subroutine
@@ -423,15 +437,68 @@ integer kind,orders(2)
 double precision w1,w2,w3,w4,raw_total
 if(sector_now>=4.and.raw_total/=176d0) stop 76
 if(orders(1)/=QCD_power.or.dble(orders(2))/=wgtcpower) stop 74
-nrecords=nrecords+1
-tags(:,nrecords)=[kind,sector_now,QCD_power,int(wgtcpower),amp_pos,orders_tag]
-recorded(:,nrecords)=[w1,w2,w3]
+block
+use weight_lines
+icontr=icontr+1
+itype(icontr)=kind
+nFKS(icontr)=sector_now
+orderstag(icontr)=orders_tag
+tags(:,icontr)=[kind,sector_now,QCD_power,int(wgtcpower),amp_pos,orders_tag]
+wgts(:,icontr)=[w1,w2,w3]
+momenta(:,:,icontr)=sampled
+momenta_m(:,:,1,icontr)=sampled
+momenta_m(:,:,2,icontr)=sampled
+end block
+end subroutine
+
+'''
+
+CALLBACK = r'''
+double precision function sigint(x,vol,ifl,f)
+use fo_stability
+use mint_module
+use weight_lines
+use test_state
+integer ifl
+double precision x(99),vol,f(6),p(0:3,5)
+call fo_start_class(1,1)
+call weight_lines_allocated(5,20,3,1)
+iwgt=3
+pass_cuts_check=.false.
+call compute_hard_real_channels(5,channel_id,x,p,vol)
+call fo_prepare_weights(.false.)
+f=0d0
+f(2)=sum(wgts(1,:icontr))
+call fo_stage_grid(1,1,abs(f(2)))
+sigint=0d0
+end function
+subroutine fill_plots
+use test_state
+use weight_lines
+plots=plots+1
+nrecords=icontr
+recorded(:,:icontr)=wgts(:,:icontr)
+if (any(abs(momenta(2,5,:icontr))>1d-14)) error stop 'rotated histogram'
+end subroutine
+subroutine fill_MC_integer
+use test_state
+grid_calls=grid_calls+1
+end subroutine
+subroutine set_FxFx_scale
+end subroutine
+subroutine fill_pineappl_weights
+end subroutine
+subroutine virt_surrogate_fit_point
+end subroutine
+subroutine refresh_born_cache
 end subroutine
 '''
 
 
 PROGRAM = r'''
 program check_real_weights
+use fo_stability
+use fo_replay
 use ieee_arithmetic
 use weight_lines
 use test_state
@@ -441,6 +508,9 @@ include 'run.inc'
 include 'coupl.inc'
 include 'real_matrix_weights.inc'
 integer id,i
+logical pineappl
+common/for_pineappl/pineappl
+double precision f(6)
 double precision x(99),p(0:3,5),value,old,soft,split(2),saved(0:3,5)
 double precision real_channel_invariant,real_channel_soft_fraction,dot
 external real_channel_invariant,real_channel_soft_fraction,dot
@@ -453,39 +523,52 @@ get_real_diagram_weights=.false.
 shat=100d0
 sqrtshat=10d0
 x=.5d0
+pineappl=.false.
 if(action=='warm_guard') then
  sample='normal'
  call point(p)
  saved=p
  call update_fks_dir_FO(1)
  call fo_real_matrix(p,split,value,.false.)
+ if(.not.fo_suspect) error stop 5
+ fo_suspect=.false.
  call fo_real_matrix(p,split,value,.false.)
- if (me_calls/=3.or.fo_checked/=1) error stop 5
- ! A small finite remainder of huge diagrams is corrupt. Only the
- ! diagram condition number triggers the two additional evaluations.
+ if(fo_suspect) error stop 6
  sample='cancel'
  call fo_real_matrix(p,split,value,.false.)
- if (me_calls/=6.or.fo_checked/=2.or.fo_rescued/=1) error stop 6
- if (value/=56d0.or.any(split/=[8d0,48d0]).or.any(p/=saved)) error stop 7
+ if(me_calls/=3.or..not.fo_suspect.or.any(p/=saved)) error stop 7
+ fo_suspect=.false.
  sample='huge'
  call fo_real_matrix(p,split,value,.false.)
- if (me_calls/=8.or.fo_checked/=3.or.fo_rescued/=1.or.value<1d40) error stop 8
+ if(me_calls/=4.or..not.fo_suspect.or.value<1d40) error stop 8
 elseif(action=='bad_weights') then
+ call weight_lines_allocated(5,2,2,1)
+ icontr=2
+ iwgt=2
+ wgts=1d0
  wgts(2,2)=ieee_value(0d0,ieee_quiet_nan)
  call fo_check_weights
- if (.not.fo_bad_point.or.icontr/=0.or.fo_unstable/=1) error stop 3
+ if (.not.fo_bad_point.or.icontr/=0) error stop 3
  ! The invalid line was omitted upstream, leaving a finite counterevent.
  icontr=1
  nonfinite_contribution=.true.
  call fo_check_weights
- if (.not.fo_bad_point.or.icontr/=0.or.fo_unstable/=2) error stop 4
+ if (.not.fo_bad_point.or.icontr/=0) error stop 4
 elseif(action=='weights') then
  call get_command_argument(2,arg)
  read(arg,*) id
  call get_command_argument(3,sample)
  call get_command_argument(4,arg)
  read(arg,*) theta
- call compute_hard_real_channels(5,id,x,p,11d0)
+ channel_id=id
+ value=checked_sigint(x,11d0,0,f)
+ call point(p)
+ if (plots/=1-fo_unstable.or.grid_calls/=plots) error stop 'duplicate or missing output'
+ if (sample=='spike'.or.sample=='nan') then
+    if(fo_rescued/=1)error stop 'rescue failed'
+ else if (sample=='unstable') then
+    if(fo_unstable/=1.or.f(2)/=0d0)error stop 'unresolved point kept'
+ endif
  write(*,*) 'guard',fo_checked,fo_rescued,fo_unstable
  write(*,*) 'summary',me_calls,nrecords,merge(1,0,get_real_diagram_weights), &
                        merge(1,0,pass_cuts_check)

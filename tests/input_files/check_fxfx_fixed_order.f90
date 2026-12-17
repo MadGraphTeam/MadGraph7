@@ -12,8 +12,8 @@ module fo_fixture
   implicit none
   integer :: point=1,active_cms=0,nrecords=0
   integer :: sampler_updates=0,fit_updates=0
-  double precision :: mu(2)=0d0,record_mu(2,6)=0d0
-  integer :: record_kind(6)=0
+  double precision :: mu(2)=0d0,record_mu(2,12)=0d0
+  integer :: record_kind(12)=0
   logical :: born_cuts=.true.,real_cuts=.true.,coll_cuts=.true.
 contains
   subroutine record(kind)
@@ -37,12 +37,16 @@ module fks_phase_space
 contains
   subroutine generate_born_contribution(ndim,config,jac,x,phase_space)
     use fo_fixture, only: point
+    use fo_replay, only: fo_shift
     integer :: ndim,config
-    double precision :: jac,x(99)
+    double precision :: jac,x(99),phi
     type(fks_phase_space_point) :: phase_space
+    phi=fo_shift*2d0*acos(-1d0)
     phase_space%p=dble(point)
-    p1_cnt=dble(point)
-    p_born=dble(point)
+    phase_space%p(1,:)=point*(cos(phi)-sin(phi))
+    phase_space%p(2,:)=point*(sin(phi)+cos(phi))
+    p1_cnt=spread(phase_space%p,3,3)
+    p_born=phase_space%p(:,:6)
   end subroutine
   subroutine generate_real_phase_space(ndim,config,jac,x,phase_space)
     integer :: ndim,config
@@ -52,18 +56,14 @@ contains
   end subroutine
 end module
 
-module weight_lines
-  logical :: nonfinite_contribution=.false.
-  integer :: icontr=0
-end module
-
 module extra_weights
   logical :: doreweight=.false.
 end module
 
 module mint_module
   implicit none
-  integer,parameter :: ndimmax=5,nintegrals=6
+  integer,parameter :: ndimmax=5,nintegrals=6,ndim=5,maxchannels=1
+  integer(8) :: fo_points=1,fo_checked=0,fo_rescued=0,fo_unstable=0
   integer :: iconfig=1,ichan=1
   logical :: new_point=.true.,pass_cuts_check=.false.
   logical :: fo_bad_point=.false.
@@ -72,6 +72,7 @@ module mint_module
 end module
 
 program check_fo_scales
+  use fo_stability, only: checked_sigint
   use fo_fixture
   use mint_module
   implicit none
@@ -86,9 +87,8 @@ program check_fo_scales
   logical :: pineappl,use_evpr
   common/for_pineappl/pineappl
   common/to_use_evpr/use_evpr
-  double precision :: sigint,answer,f(nintegrals),xx(ndimmax),expected
+  double precision :: answer,f(nintegrals),xx(ndimmax),expected
   character(len=8) :: sampling
-  external sigint
   call get_command_argument(1,sampling)
   fo_frozen=sampling=='frozen'
   ini_fin_fks=1
@@ -115,7 +115,7 @@ program check_fo_scales
           nrecords=0
           sampler_updates=0
           fit_updates=0
-          answer=sigint(xx,1d0,0,f)
+          answer=checked_sigint(xx,1d0,0,f)
           if (sampler_updates/=merge(0,1,fo_frozen)) error stop 'unexpected integer grid update'
           if (fit_updates/=merge(0,1,fo_frozen)) error stop 'unexpected virtual fit update'
           do i=1,nrecords
@@ -131,7 +131,8 @@ program check_fo_scales
           enddo
           n_expected=4*merge(1,0,born_cuts)+merge(1,0,real_cuts) &
                      +merge(1,0,coll_cuts.or.(use_evpr.and.born_cuts))
-          if (nrecords.ne.n_expected) error stop 'wrong records'
+          ! Check the scales on both evaluations, but update the fit and grid once.
+          if (nrecords.ne.2*n_expected) error stop 'wrong records'
         enddo
       enddo
     enddo
@@ -169,6 +170,7 @@ subroutine set_alphaS(p)
   integer :: nren
   common/c_FxFx_scales/fac,ren,nren
   include 'run.inc'
+  if (any(p/=dble(point))) error stop 'rotated scale input'
   mu=99d0
   if (ickkw.eq.3) mu=[ren(1),fac(1)]
 end subroutine
@@ -182,6 +184,7 @@ end subroutine
 logical function passcuts(p,rwgt)
   use fo_fixture
   double precision :: p(0:3,7),rwgt
+  if (any(p/=dble(point))) error stop 'rotated cut input'
   rwgt=1d0
   passcuts=born_cuts
   if (active_cms.eq.-100) passcuts=real_cuts

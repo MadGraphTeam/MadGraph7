@@ -243,6 +243,62 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          state%parked=.false.
          end subroutine
 
+c Check each line (different bins), each class and the whole draw.
+c Large opposite contributions can cancel across physical Born classes
+c in one scale/PDF column even when the central value is stable.
+         logical function fo_lines_agree(a,b,atol,rtol) result(ok)
+         type(native_weight_lines),intent(in) :: a(:),b(:)
+         double precision,intent(in) :: atol,rtol
+         integer i,j,k,n,nw
+         integer,parameter :: qp=selected_real_kind(30)
+         real(qp) sa,sb,ta,tb
+         double precision wa,wb
+         ok=.false.
+         nw=0
+         do k=1,size(a)
+            n=a(k)%icontr
+            if(n.ne.b(k)%icontr)return
+            if(n.eq.0)cycle
+            if(nw.eq.0)nw=a(k)%iwgt
+            if(nw.ne.a(k)%iwgt.or.nw.ne.b(k)%iwgt)return
+            if(any(a(k)%itype(:n).ne.b(k)%itype(:n)).or.any(a(k)%nFKS(:n).ne.b(k)%nFKS(:n))
+     $           .or.any(a(k)%orderstag(:n).ne.b(k)%orderstag(:n)))return
+         enddo
+         do j=1,nw
+            ta=0
+            tb=0
+            do k=1,size(a)
+               sa=0
+               sb=0
+               do i=1,a(k)%icontr
+                  wa=a(k)%wgts(j,i)
+                  wb=b(k)%wgts(j,i)
+                  if(abs(wa-wb).gt.atol+rtol*max(abs(wa),abs(wb)))return
+                  sa=sa+wa
+                  sb=sb+wb
+               enddo
+               if(abs(sa-sb).gt.atol+rtol*max(abs(sa),abs(sb)))return
+               ta=ta+sa
+               tb=tb+sb
+            enddo
+            if(abs(ta-tb).gt.atol+rtol*max(abs(ta),abs(tb)))return
+         enddo
+         ok=.true.
+         end function
+
+c Restore exact analysis kinematics where the original lines survived.
+c A nonfinite original may have stopped before storing some lines.
+         logical function fo_original_kinematics(original) result(found)
+         type(native_weight_lines),intent(in) :: original
+         found=.false.
+         if(icontr.eq.0.or.icontr.ne.original%icontr)return
+         if(any(itype(:icontr).ne.original%itype(:icontr)).or.
+     $        any(nFKS(:icontr).ne.original%nFKS(:icontr)))return
+         momenta(:,:,:icontr)=original%momenta(:,:,:icontr)
+         momenta_m(:,:,:,:icontr)=original%momenta_m(:,:,:,:icontr)
+         found=.true.
+         end function
+
          subroutine recycle_weight_lines(state)
 ! Keep a finished point's parked store. Only an idle evaluator can move
 ! it: the swap below passes it through the active arrays.

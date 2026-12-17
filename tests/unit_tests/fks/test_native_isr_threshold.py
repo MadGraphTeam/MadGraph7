@@ -49,6 +49,7 @@ class TestNativeISRThreshold(unittest.TestCase):
                 '-ffixed-line-length-none', '-ffunction-sections', '-fdata-sections',
                 '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
                 '-I', str(work), str(TEMPLATE.parent / 'Source/timing.f'),
+                str(TEMPLATE / 'fo_replay.f90'),
                 str(TEMPLATE / 'fks_phase_space_data.f'),
                 str(TEMPLATE / 'genps_fks_helpers.f'), str(work / 'native_context.f90'),
                 str(TEMPLATE / 'FKSParams.f90'),

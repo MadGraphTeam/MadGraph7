@@ -1222,6 +1222,7 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
       use fks_phase_space_data, only: ybst_til_tolab
       use extra_weights
       use mint_module
+      use fo_replay, only: fo_tag,fo_virtual
       implicit none
       include "genps.inc"
       include 'nexternal.inc'
@@ -1655,6 +1656,7 @@ CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
       enddo
 
       if (fold.eq.0) then
+         call fo_tag(fo_virtual,nFKSprocess)
          if ((ran2().le.virtual_fraction(ichan) .and.
      $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)

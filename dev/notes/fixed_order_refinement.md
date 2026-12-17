@@ -90,29 +90,64 @@ error estimators. Rare unsampled regions can still affect coverage.
 
 ## Numerical failures
 
-The real tree evaluator checks the first nonzero result per FKS sector,
-nonfinite evaluations, large cancellations across diagrams or coupling
-orders (a scale ratio above \(10^{10}\)), and growth above \(10^8\)
-times a running geometric scale. Raw diagram squares and full matrix
-elements have different normalizations. These ratios only trigger
-verification. A verified large weight enters the integral in full.
+The unit of validation is one fixed-order MINT draw, including all its
+physical Born classes, real emissions and subtraction terms. The callback
+in `fo_stability.f90` delays the analysis, PineAPPL, integer grid and
+virtual fit until it has selected a complete set of weights. MINT receives
+one result and counts one sample.
 
-Rotate transverse momenta around the beam axis, with no change to the
-random stream, cuts or analysis momenta. Require agreement to relative
-precision \(10^{-5}\) on the total, split orders and any diagram weights
-used in the partition. Retain the original when it agrees. If necessary
-try a second rotation and use the agreeing pair. With no agreement, skip
-the entire affected correlated contribution, including subtraction.
-In grouped processes the unit of exclusion is one physical Born class.
-Honor invalid weight-line flags even when the offending line was never
-stored. Check reweighted arrays before committing plots or scale sums.
-The first failures appear in the job log and counts appear in the summary.
+For the central weights let \(S=\sum_i w_i\) and \(A=\sum_i |w_i|\).
+Check a draw when \(A>10^5 |S|\) for a class or the complete draw, or
+when \(|S|\) exceeds ten times the running RMS of earlier accepted draws
+in this channel. For example, a relative error of \(10^{-10}\) in a term
+can reach \(10^{-5}\) in the residual at this cancellation ratio. Check
+the first draw and every 4096th draw thereafter as a deterministic sample.
+Also check nonfinite or unsafe weights, the first nonzero real matrix
+element per sector, large ratios of diagram squares to the matrix
+element or of split orders to the total (above \(10^{10}\)), and growth
+above \(10^8\) times a running geometric scale. Raw diagram squares
+and full matrix elements have different normalizations. These ratios
+only trigger verification. A verified large weight enters in full.
 
-This check cannot diagnose errors invariant under rotation or guarantee
-that all unstable points are found. MadLoop retains its own precision
-rescue. Exclusions can bias the answer and are outside the statistical
-error. The central sum of correlated weight lines, scale and PDF sums,
-and per-point HwU bin sums use higher precision to reduce loss from
+The channel, coordinates, sampling volume and grid cells stay fixed.
+`fo_replay.f90` records the additional random decisions in memory.
+During replay, `ran2` returns the recorded numbers before reaching
+RANMAR. User callbacks that draw from independent random generators
+or maintain their own state must handle repeated calls themselves.
+Tags distinguish FKS selection, s-channel mass order, radiation
+coordinates, virtual selection and helicity sampling. The first MadLoop
+point can sum all helicities and initialize a filter. Its replay must
+still sum them even if later draws will sample a helicity.
+
+Apply the same azimuthal shift to all fixed-axis angles in the map.
+These include the first t-channel scattering, each s-channel decay
+and initial-state radiation. Subsequent t-channel scatterings and
+final-state radiation already follow their rotated parents. Cuts and
+scale functions receive the original momenta. Check the rotation of the
+regenerated kinematics before comparing weights. If the recorded choices
+or kinematics cannot be reproduced, log a divergent replay and retain
+the original if usable.
+
+Compare the central and variation sums for the complete draw and each
+class, and the individual lines since they can populate different bins.
+Require
+\(|a-b| \le 10^{-5}(\max(|a|,|b|)+\mathrm{RMS})\) with the same prior
+channel RMS. The absolute allowance keeps a tiny residual from causing
+a large relative discrepancy. Keep the original if it agrees with either
+rotation. Only evaluate the second rotation on disagreement. When the
+two rotations alone agree, use the complete first rotated evaluation with
+analysis momenta in the original orientation. If no pair agrees, exclude
+the draw and log the first failures. MadLoop retains its precision rescue.
+This check can miss rotation-invariant errors. Exclusions can bias the
+answer and are outside the statistical error.
+
+For validation, `MG7_FO_ROTATION=all` forces the check on every draw,
+`diagnostic` checks every draw while keeping usable original results,
+and `off` skips rotations. Invalid weights remain guarded in every mode.
+The default is selective. These settings require no inter-job communication.
+
+The central sum of correlated weight lines, scale and PDF sums, and
+per-point HwU bin sums use higher precision to reduce loss from
 cancellation of already evaluated weights.
 
 ## Reproducibility and recovery
@@ -137,7 +172,34 @@ not enter the schedule.
 
 ## Local validation with pp_wbb
 
-For pp → W⁺ b b̄ at 13 TeV, two runs with the four-flavour NNPDF40 NLO
+For pp → W⁺ b b̄ at 13 TeV, a fresh four-core export with seed 1734,
+`real_channels_x0 = 0.02` and `req_acc_fo = 0.05` gave
+476.3473 ± 9.1148 pb from 609,265 production draws. The central scale
+sum agreed within \(3\times10^{-13}\) pb. Of 1,100 draws checked,
+one was rescued and none excluded. Repeating the run gave byte-identical
+result tables, summaries and HwU files. One draw still accounted for
+14.91% of the total variance. Checking all 21,504 draws in its group
+confirmed the same peak, integral, error, histograms and scale weights.
+Passing the rotation test does not imply that a sample adequately
+covers its tails.
+
+At `real_channels_x0 = 0.01`, selective and exhaustive checks used
+identical frozen grids and streams 1 through 6. Each seed used
+16,384 draws in each of three groups for both beam orderings.
+
+| Seed | Draws | Selective checks | Rescued | Excluded |
+| --- | ---: | ---: | ---: | ---: |
+| 4230 | 98,304 | 597 | 3 | 0 |
+| 1734 | 98,304 | 599 | 0 | 0 |
+
+Both modes agreed on the rescues, results and errors. The grids, HwU and
+scale/PDF files were byte-identical between modes. The central scale sums
+agreed with the integrals to within \(5\times10^{-13}\) pb. In one
+rescued draw the absolute terms summed to about \(1.21\times10^7\).
+The original signed weight was 26.28424, while both rotated evaluations
+gave 26.62891. These are integrand weights before normalization.
+
+Before validation of complete draws, two runs with the four-flavour NNPDF40 NLO
 set, seed 1734, four cores, `real_channels_x0 = 0.02` and
 `req_acc_fo = 0.016` gave byte-identical result tables, summaries and
 HwU files. With equal cost per point, the ten production jobs used

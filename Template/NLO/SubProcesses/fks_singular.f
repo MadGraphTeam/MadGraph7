@@ -8462,6 +8462,8 @@ c     reset the default dynamical_scale_choice
 !     Wrapper for the random numbers; needed for the NLO stuff
       use mint_module
       use mc_decision_ledger, only: decision_mode,decision_uniform
+      use fo_replay, only: fo_mode,fo_record,fo_replay_mode,
+     $     fo_save_random,fo_read_random
       implicit none
       double precision ran2,x,a,b
       integer ii,jconfig
@@ -8469,8 +8471,13 @@ c     reset the default dynamical_scale_choice
       b=1d0                     ! max allowed value for x
       ii=0                      ! dummy argument of ntuple
       jconfig=iconfig           ! integration channel (for off-set)
-      call ntuple(x,a,b,ii,jconfig)
-      if (decision_mode.ne.0) call decision_uniform(jconfig,x)
+      if (fo_mode.eq.fo_replay_mode) then
+         call fo_read_random(jconfig,x)
+      else
+         call ntuple(x,a,b,ii,jconfig)
+         if (decision_mode.ne.0) call decision_uniform(jconfig,x)
+         if (fo_mode.eq.fo_record) call fo_save_random(jconfig,x)
+      endif
       ran2=x
       return
       end

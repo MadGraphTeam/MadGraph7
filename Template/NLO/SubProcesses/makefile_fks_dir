@@ -86,7 +86,7 @@ FILES= $(patsubst %.f,%.o,$(wildcard parton_lum_*.f)) 			\
 	 iproc_map.o sudakov.o  				\
 	 MC_integer.o $(reweight_xsec_events_pdf_dummy)			\
 	 $(pineappl_interface) weight_lines.o mint_module.o virtual_approximation.o \
-	 virtual_surrogate.o mc_decision_ledger.o mc_batch_trace.o mc_point_state.o polfit.o
+	 virtual_surrogate.o fo_replay.o mc_decision_ledger.o mc_batch_trace.o mc_point_state.o polfit.o
 
 FILESSUD= driver.o fks_phase_space_data.o \
          $(patsubst %.f,%.o,$(wildcard  ewsudakov*.f)) 			\
@@ -102,7 +102,7 @@ RUN= $(FO_ANALYSE) $(FILES) cuts.o dummy_fct.o 		\
 	add_write_info.o madfks_plot.o
 
 # Files for mintFO
-MINTFO= $(RUN) driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
+MINTFO= $(RUN) fo_stability.o driver_mintFO.o handling_lhe_events.o write_event.o BinothLHA.o
 
 # Files for mintMC
 MINTMC= $(RUN) native_mc_point.o mc_native_cohort.o mc_event_queues.o mc_native_generation.o \
@@ -267,7 +267,9 @@ fks_Sij.o: genps_fks_helpers.o
 genps_fks_radiation.o: FKSParams.o
 driver_mintFO.o driver_mintMC.o write_event.o add_write_info.o \
     test_soft_col_limits.o symmetry_fks_v3.o: genps_fks.o
-driver_mintFO.o: process_module.o
+driver_mintFO.o: process_module.o fo_stability.o
+fo_stability.o: mint_module.o weight_lines.o fo_replay.o nexternal.inc
+MC_integer.o setcuts.o fks_singular.o fks_buffered.o genps_fks_sampling.o genps_fks.o: fo_replay.o
 mint_module.o : FKSParams.o virtual_surrogate.o driver.o mc_decision_ledger.o mc_batch_trace.o
 mc_point_state.o: orders.inc nexternal.inc
 mc_shower_state.o: montecarlocounter.o scale_module.o process_module.o nexternal.inc born_nhel.inc nFKSconfigs.inc
@@ -286,7 +288,7 @@ virtual_approximation.o : weight_lines.o mint_module.o
 fks_singular.o genps_fks.o setscales.o cuts.o fastjet_wrapper.o \
     cluster.o mc_native_runtime.o born_support.o: timing_variables.inc
 BinothLHA_OLP.o: FKSParams.o
-BinothLHA.o: FKSParams.o
+BinothLHA.o: FKSParams.o fo_replay.o
 reweight_xsec_events.o: weight_lines.o
 fks_singular.o: weight_lines.o mint_module.o fks_symmetry.inc
 driver_mintMC.o: weight_lines.o mint_module.o genps_fks_helpers.o fks_symmetry.inc mc_histories.inc

@@ -1,11 +1,13 @@
 """Fixed-order FxFx counterevents must keep their underlying Born scales."""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
 
+from tests.unit_tests.fks.mint_fixture import fo_runtime_modules
 from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_routine
 
 
@@ -21,8 +23,8 @@ class TestFxFxFixedOrder(unittest.TestCase):
                 'run.inc': 'integer ickkw,ktscheme\n'
                            'logical do_rwgt_scale,do_rwgt_pdf\n'
                            'common/test_run/ickkw,ktscheme,do_rwgt_scale,do_rwgt_pdf',
-                'orders.inc': 'integer amp_split_size,maxchannels\n'
-                              'parameter(amp_split_size=1,maxchannels=1)',
+                'orders.inc': 'integer amp_split_size\n'
+                              'parameter(amp_split_size=1)',
                 'fks_info.inc': 'logical, parameter :: HAS_PHYSICAL_FKS_CLASSES=.false.\n'
                                 'integer, parameter :: nborn_flavor_configs=1\n'
                                 'integer born_fks_config_d(1),born_flavor_index_d(1)',
@@ -56,16 +58,22 @@ class TestFxFxFixedOrder(unittest.TestCase):
             (work / 'noops.f90').write_text('\n'.join(
                 'subroutine ' + name + '\nend subroutine' for name in noops))
             executable = work / 'check_fixed_order'
+            support, program = (ROOT / 'tests/input_files/check_fxfx_fixed_order.f90').read_text().split(
+                'program check_fo_scales\n', 1)
+            (work / 'support.f90').write_text(support)
+            (work / 'check.f90').write_text('program check_fo_scales\n' + program)
             result = subprocess.run([
                 shutil.which('gfortran'), str(TEMPLATE.parent / 'Source/timing.f'), '-O2', '-std=legacy', '-fcheck=all',
                 '-ffixed-line-length-none', '-I', str(work),
-                str(ROOT / 'tests/input_files/check_fxfx_fixed_order.f90'),
+                *fo_runtime_modules(), 'support.f90', str(TEMPLATE / 'fo_stability.f90'), 'check.f90',
                 str(work / 'driver.f'), str(work / 'fxfx.f'),
                 str(work / 'noops.f90'), '-o', str(executable)],
                 cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             for mode in ('adaptive', 'frozen'):
                 with self.subTest(mode=mode):
-                    result = subprocess.run([str(executable), mode], capture_output=True, text=True)
+                    result = subprocess.run([str(executable), mode], capture_output=True, text=True,
+                                            env=dict(os.environ, MG7_FO_ROTATION='all'))
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertNotIn('Inconclusive FO replay', result.stdout)
                     self.assertIn('PASS fixed-order FxFx counterevent scales', result.stdout)
