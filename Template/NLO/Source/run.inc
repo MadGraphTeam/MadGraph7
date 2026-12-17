@@ -199,6 +199,11 @@ c With running on, use Born scales for the Born coupling powers
 c and (with PDF evolution) spectator luminosities in the hazard.
       logical                   deltar_born_scales
       common /c_deltar_born_scales/ deltar_born_scales
+c Optional shower inputs for the running factor. Bit 0 selects
+c alpha_s, bit 1 the ISR PDF evolution between hard and shower
+c scales. The hard cross section always uses the original PDFs.
+      integer                   deltar_evolution
+      common /c_deltar_evolution/ deltar_evolution
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

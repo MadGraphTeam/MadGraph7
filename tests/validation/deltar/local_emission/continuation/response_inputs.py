@@ -37,7 +37,7 @@ def load(work, tag, names, variants=VARIANTS):
     if not variants or variants[0] != 'nominal' or not set(variants) <= set(VARIANTS):
         raise ValueError('paired inputs must start with the nominal sample')
     src, prefix, meta, mode, floor, params, header = hf.inputs(work, tag)
-    if mode != (0 if tag.endswith(("_match","_refcheck")) else 3):
+    if mode != (0 if tag.endswith(("_match", "_refcheck", "_refprod")) else 3):
         raise ValueError(f"unexpected matching mode for {tag}")
     hashes = dict(lhe=meta["input_sha256"], nominal=hf.sha(prefix.with_suffix(".csv")))
     tables = []

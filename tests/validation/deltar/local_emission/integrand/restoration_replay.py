@@ -15,7 +15,9 @@ import shutil
 import subprocess
 
 FILES = ("Source/run.inc", "Source/setrun.f", "SubProcesses/deltar_local.f",
-         "SubProcesses/deltar_first.f90", "SubProcesses/mint_module.f90")
+         "SubProcesses/deltar_first.f90", "SubProcesses/mint_module.f90",
+         "SubProcesses/deltar_shower.cc", "SubProcesses/deltar_off.f90",
+         "SubProcesses/makefile_fks_dir")
 TEMPLATE = Path(__file__).resolve().parents[5] / "Template/NLO"
 
 
@@ -89,9 +91,9 @@ def generate(a, current):
     execute(gf, cmd, "step1.log", "\n".join(lines)+"\n")
     envelope = (gf/"mint_grids").read_text().splitlines()
     marker, = [r.split()[2:] for r in envelope if r.startswith("IDE 18 ")]
-    if marker[0] != ("6" if current else "5"):
+    if marker[0] != ("7" if current else "5"):
         raise ValueError("unexpected grid schema")
-    if current and marker[-3:] != [str(int(restored)), "0", "0"]:
+    if current and marker[31:] != [str(int(restored)), "0", "0", "0"]:
         raise ValueError("wrong native settings")
     stats = (gf/"res.dat").read_text().split()
     lines[7] = "2"

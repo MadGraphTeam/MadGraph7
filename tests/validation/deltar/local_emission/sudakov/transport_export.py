@@ -62,7 +62,12 @@ def patch(text, data, born, alpha, pdf):
         update += NATIVE
     if born:
         update += BORN
-    text = once(text, NATIVE, update)
+    anchor = NATIVE
+    if "mg7_deltar_alpha_v1" in text:
+        anchor = NATIVE.replace("max(2d0,res(a))", "res(a)")
+        update = ("               if (deltar_evolution.ne.0) error stop 'use a native baseline for intervention'\n"
+                  + update)
+    text = once(text, anchor, update)
     if max(map(len, text.splitlines())) > 132:
         raise ValueError("overlong fixed-form line")
     return text

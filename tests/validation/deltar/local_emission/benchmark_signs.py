@@ -73,7 +73,7 @@ def settings(header, fks, process, method):
         for k, v in [('deltar_screen', '1'), ('deltar_ordering', '0'), ('deltar_dipoles', 'true'),
                      ('deltar_project', 'false'), ('deltar_pdf', 'true'), ('deltar_isr_cover', 'false'),
                      ('deltar_isr_restore', 'false'), ('deltar_hf_guard', 'false'),
-                     ('deltar_born_scales', 'false')]:
+                     ('deltar_born_scales', 'false'), ('deltar_evolution', '0')]:
             check(card.get(k, v).lower() == v, f'non-default {k}')
         for k in ('deltar_pt0', 'deltar_shared', 'deltar_fsr_ptmin'):
             check(float(card.get(k, 0.)) == 0, f'non-default {k}')

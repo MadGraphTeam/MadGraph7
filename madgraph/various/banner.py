@@ -6456,7 +6456,8 @@ class RunCardNLO(RunCard):
         # deltar_run_hard, deltar_screen, deltar_pt0, deltar_project,
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, deltar_isr_restore,
-        # deltar_hf_guard and deltar_born_scales, which modes 0, 1 and 2 ignore
+        # deltar_hf_guard, deltar_born_scales and deltar_evolution,
+        # which modes 0, 1 and 2 ignore
         # in turn. In mode 3, deltar_ordered needs deltar_sudakov_remnant
         # and a positive deltar_fsr_ptmin needs deltar_ordering = 1 or 2. The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
@@ -6475,7 +6476,8 @@ class RunCardNLO(RunCard):
                                'deltar_project, deltar_dipoles, deltar_pdf, '
                                'deltar_ordering, deltar_shared, '
                                'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, '
-                               'deltar_isr_restore, deltar_hf_guard, deltar_born_scales)')
+                               'deltar_isr_restore, deltar_hf_guard, deltar_born_scales, '
+                               'deltar_evolution)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6613,6 +6615,13 @@ class RunCardNLO(RunCard):
                        comment='MC@NLO-Delta-r mode 3: in the running factor, '
                                'evaluate Born coupling powers at the Born scale. '
                                'With deltar_pdf also transport the spectator PDFs.')
+        self.add_param('deltar_evolution', 0, allowed=[0, 1, 2, 3],
+                       comment='MC@NLO-Delta-r mode 3: use hard inputs (0), '
+                               'the nominal PYTHIA8 coupling (1), ISR PDF '
+                               'evolution (2) or both (3). Nonzero requires '
+                               'DeltaREvolution, proton beams, running and '
+                               'evolution-pT ordering. Match deltar_pt0 to the '
+                               'shower when using its coupling.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6993,7 +7002,8 @@ class RunCardNLO(RunCard):
                              ('deltar_isr_cover', False),
                              ('deltar_isr_restore', False),
                              ('deltar_hf_guard', False),
-                             ('deltar_born_scales', False))
+                             ('deltar_born_scales', False),
+                             ('deltar_evolution', 0))
     # Entries (setting, its inactive value, required setting, required
     # value):
     # in mode 3, a setting away from its inactive value needs the required
@@ -7028,7 +7038,7 @@ class RunCardNLO(RunCard):
     # is read or edited, instead of keeping the previous value: that would
     # silently run another prescription or variant (see __setitem__).
     DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
-                             'deltar_screen', 'deltar_ordering')
+                             'deltar_screen', 'deltar_ordering', 'deltar_evolution')
 
     def check_deltar(self):
         """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
@@ -7176,6 +7186,10 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_screen' must be 0 (no screen, "
                                  "diagnostics), 1 (positive and bounded) or "
                                  "2 (signed factors down to -1)")
+        if not choice('deltar_evolution', (0, 1, 2, 3)):
+            raise InvalidRunCard("'deltar_evolution' must be 0 (hard inputs), "
+                                 "1 (shower coupling), 2 (ISR PDF evolution) "
+                                 "or 3 (both)")
         if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
             raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
                                  "mass-aware Durham), 1 (evolution pT) or 2 "
@@ -7211,6 +7225,14 @@ class RunCardNLO(RunCard):
                     'MC@NLO-Delta-r (deltar_mode = 3): %s = %s needs '
                     '%s = %s. Reset %s to %s otherwise.'
                     % (name, self[name], needed, value, name, inactive))
+        if self['deltar_evolution']:
+            if not self['deltar_running'] or not self['deltar_ordering']:
+                raise InvalidRunCard("deltar_evolution needs deltar_running = True "
+                                     "and deltar_ordering = 1 or 2")
+            if self['deltar_evolution'] & 2 and not self['deltar_pdf']:
+                raise InvalidRunCard("deltar_evolution = 2 or 3 needs deltar_pdf = True")
+            if self['lpp1'] != 1 or self['lpp2'] != 1:
+                raise InvalidRunCard("deltar_evolution requires proton beams")
         if self['deltar_isr_restore'] and (self['deltar_pt0'] <= 0 or
                                            self['deltar_project'] or
                                            not self['deltar_sudakov_remnant']):

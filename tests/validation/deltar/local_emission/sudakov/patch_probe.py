@@ -303,7 +303,15 @@ def patch_local(text):
     text = once(text, '      double precision,external :: alphas\n', DECL_LOCAL + '\n', w)
     text = once(text, '      allocate(leader(fks_configs,nfold),q(fks_configs,nfold),ratio(fks_configs,nfold))',
                 ALLOC, w)
-    text = once(text, LEADER_OLD, LEADER_NEW, w)
+    if "mg7_deltar_alpha_v1" in text:
+        # The variants reproduce the historical hard-input control.
+        # Insert them after the complete switch, including its outer guard.
+        leader = "                  endif\n               endif\n            endif\n            rw(1:niproc(i),s,f)="
+        replacement = leader.replace("               endif\n            endif",
+                                     "               endif" + LEADER_NEW[len(LEADER_OLD):] + "\n            endif")
+        text = once(text, leader, replacement, w)
+    else:
+        text = once(text, LEADER_OLD, LEADER_NEW, w)
     text = once(text, '         deallocate(sec,row,r,m,res,fac,k,y,fin,radiative,hazard,strength,t,h)',
                 VARIANTS, w)
     # Check the signed NLO weight first. Only the subsequent projection

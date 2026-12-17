@@ -70,6 +70,11 @@ class TestScan(TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected matching"):
                 read()
             self.c[0][key] = old
+        for value in (1, 2, 3):
+            self.c[0]["evolution"] = str(value)
+            with self.assertRaisesRegex(ValueError, "unexpected matching"):
+                read()
+        self.c[0]["evolution"] = "0"
         for key in ("isr_cover", "isr_restore", "hf_guard", "born_scales"):
             old = self.c[0][key]
             self.c[0][key] = str(old != "True")

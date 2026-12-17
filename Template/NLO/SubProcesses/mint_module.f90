@@ -309,8 +309,8 @@ module mint_module
   ! (25) deltar_ordering, (26:27) deltar_shared as two words,
   ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
   ! (31) deltar_isr_cover, (32) deltar_isr_restore, (33) deltar_hf_guard,
-  ! (34) deltar_born_scales. Older schemas omit physical settings.
-  integer, parameter, public :: deltar3_marker_len=34, deltar3_schema_version=6
+  ! (34) deltar_born_scales, (35) deltar_evolution (two input selection bits).
+  integer, parameter, public :: deltar3_marker_len=35, deltar3_schema_version=7
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2816,6 +2816,7 @@ contains
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
     logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
     logical :: deltar_isr_restore,deltar_hf_guard,deltar_born_scales
+    integer :: deltar_evolution
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2838,6 +2839,7 @@ contains
     common /c_deltar_isr_restore/ deltar_isr_restore
     common /c_deltar_hf_guard/ deltar_hf_guard
     common /c_deltar_born_scales/ deltar_born_scales
+    common /c_deltar_evolution/ deltar_evolution
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2869,6 +2871,7 @@ contains
     values(32)=merge(1,0,deltar_isr_restore)
     values(33)=merge(1,0,deltar_hf_guard)
     values(34)=merge(1,0,deltar_born_scales)
+    values(35)=deltar_evolution
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2928,6 +2931,12 @@ contains
        problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'
     elseif (values(32)==1.and.(x(4)<=0d0.or.values(22)==1.or.values(17)==0)) then
        problem='invalid deltar_isr_restore combination'
+    elseif (values(35)<0.or.values(35)>3) then
+       problem='deltar_evolution is not 0, 1, 2 or 3'
+    elseif (values(35)>0.and.(values(8)==0.or.values(25)==0)) then
+       problem='shower inputs require running and evolution ordering'
+    elseif (btest(values(35),1).and.values(24)==0) then
+       problem='shower PDF evolution requires deltar_pdf'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then
@@ -2990,6 +2999,8 @@ contains
             ' grids do not record deltar_isr_cover.'
        if (version>=1.and.version<=5) write(*,'(1x,a,i0,a)') 'Version ',version, &
             ' grids do not record deltar_isr_restore, deltar_hf_guard and deltar_born_scales.'
+       if (version>=1.and.version<=6) write(*,'(1x,a,i0,a)') 'Version ',version, &
+            ' grids do not record deltar_evolution.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -3056,8 +3067,8 @@ contains
     write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
     write(*,'(a,i0)',advance='no') ' ordered=',values(28)
     write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
-    write(*,'(4(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
-         ' hf_guard=',values(33),' born_scales=',values(34)
+    write(*,'(5(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
+         ' hf_guard=',values(33),' born_scales=',values(34),' evolution=',values(35)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)

@@ -30,6 +30,13 @@ def test_archive_flags():
                   mcatnlo_delta="True", settings_source="RunMaterial",
                   parton_shower="PYTHIA8", pdlabel="nn23nlo")
     archive.verify_restored("jet_w2n", cfg, stamps)
+    for value in (1, 2, 3):
+        v7 = dict(cfg, evolution=value, level=None)
+        stamp = dict(stamps, deltar_evolution=str(value), deltar_running="True")
+        archive.verify_restored("jet_live", v7, stamp)
+        for a, b in [(v7, stamps), (cfg, stamp), (v7, dict(stamp, deltar_evolution="0"))]:
+            with pytest.raises(ValueError, match="deltar_evolution"):
+                archive.verify_restored("jet_live", a, b)
     for k in stamps:
         with pytest.raises(ValueError, match=k):
             archive.verify_restored("jet_w2n", cfg, {key: v for key, v in stamps.items() if key != k})

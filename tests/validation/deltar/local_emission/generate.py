@@ -66,6 +66,7 @@ def cards(args):
                         deltar_ordered=args.ordered, deltar_fsr_ptmin=args.fsr_ptmin,
                         deltar_isr_cover=args.isr_cover, deltar_isr_restore=args.isr_restore,
                         deltar_hf_guard=args.hf_guard, deltar_born_scales=args.born_scales,
+                        deltar_evolution=args.evolution,
                         deltar_running=not args.fixed_scales and args.level is None)
     for key, value in settings.items():
         item = f'set run_card {key} '
@@ -116,6 +117,8 @@ def main():
     p.add_argument("--isr-cover", action="store_true", help="cover resolved angles in the asymmetric ISR map")
     p.add_argument("--isr-restore", action="store_true", help="restore the ISR tail with two survival factors")
     p.add_argument("--hf-guard", action="store_true", help="restrict ordinary histories at heavy thresholds")
+    p.add_argument("--evolution", type=int, choices=(0, 1, 2, 3), default=0,
+                   help="0 hard, 1 shower coupling, 2 shower ISR PDF evolution, 3 both")
     p.add_argument("--born-scales", action="store_true", help="transport Born coupling powers and spectator PDFs")
     p.add_argument("--fsr-ptmin", type=float, help="massive Q to Qg gluon threshold in GeV (default 0)")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
@@ -151,13 +154,16 @@ def main():
         p.error('isr-restore needs positive pt0, no projection and a Sudakov remnant')
     if args.fsr_ptmin and not args.ordering:
         p.error('fsr-ptmin requires evolution ordering')
+    if args.evolution and (not args.ordering or args.fixed_scales or args.level is not None
+                           or args.evolution & 2 and args.no_pdf):
+        p.error('evolution needs shower ordering, running scales and the selected inputs')
     if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales, args.kernel,
                            args.sudakov_remnant, args.fixed_hard, args.screen, args.pt0, args.project,
                            args.common_ceiling, args.no_pdf, args.ordering, args.shared,
                            args.ordered, args.fsr_ptmin, args.isr_cover, args.isr_restore,
-                           args.hf_guard, args.born_scales) != (
+                           args.hf_guard, args.born_scales, args.evolution) != (
              1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0, 0., False, 0., False,
-             False, False, False):
+             False, False, False, 0):
         p.error('first-emission settings only apply to mode 3')
     os.environ.update(MG7_MINT_AUDIT='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,69 @@
       double precision :: deposit,hard
       integer :: local_emitter(max_fold)
       type(proposal),allocatable :: law(:)
+! The shower supplies perturbative inputs only. No random numbers or
+! kinematic histories cross this interface. All scales are in GeV.
+      interface
+         integer(c_int) function mg7_deltar_init_inputs_v1(beams,heavy,scales) bind(C)
+         use iso_c_binding
+         real(c_double),intent(in) :: beams(2),heavy(2)
+         real(c_double),intent(out) :: scales(5)
+         end function
+         integer(c_int) function mg7_deltar_alpha_v1(is_isr,q,value) bind(C)
+         use iso_c_binding
+         integer(c_int),value :: is_isr
+         real(c_double),value :: q
+         real(c_double),intent(out) :: value
+         end function
+         integer(c_int) function mg7_deltar_pdf_v1(beam,id,x,q,value) bind(C)
+         use iso_c_binding
+         integer(c_int),value :: beam,id
+         real(c_double),value :: x,q
+         real(c_double),intent(out) :: value
+         end function
+      end interface
       contains
+      subroutine initialize_inputs()
+      implicit none
+      include 'run.inc'
+      integer rc
+      double precision scales(5),mcmass(21)
+      if (deltar_evolution.lt.1.or.deltar_evolution.gt.3.or..not.deltar_running.or.deltar_ordering.eq.0)
+     $    error stop 'DeltaR: shower evolution needs running and shower ordering'
+      if (btest(deltar_evolution,1).and..not.deltar_pdf)
+     $    error stop 'DeltaR: shower PDF evolution needs deltar_pdf'
+      if (any(lpp.ne.1)) error stop 'DeltaR: shower inputs require proton beams'
+      mcmass=0d0
+      include 'MCmasses_PYTHIA8.inc'
+      rc=mg7_deltar_init_inputs_v1(ebeam,mcmass(4:5),scales)
+      if (rc.lt.0) error stop 'DeltaR: rebuild with DELTAR_PYTHIA8 and the DeltaREvolution plugin'
+      if (rc.ne.0.or..not.all(ieee_is_finite(scales))) error stop 'DeltaR: shower inputs unavailable'
+      if (deltar_qcut.lt.max(scales(2),scales(3))) error stop 'DeltaR: qcut below shower cutoff'
+      if (btest(deltar_evolution,0).and.abs(scales(1)-deltar_pt0).gt.1d-10)
+     $    error stop 'DeltaR: set deltar_pt0 to the initialized ISR scale for the shower coupling'
+      if (abs(scales(4)-shower_floor([4,0])).gt.1d-10.or.abs(scales(5)-shower_floor([5,0])).gt.1d-10)
+     $    error stop 'DeltaR: inconsistent heavy-flavour thresholds'
+      write(*,*) 'MG7_DR3 evolution, pt0, ISR/FSR floors and heavy thresholds:',deltar_evolution,scales
+      end subroutine
+
+      double precision function shower_alpha(is_isr,q)
+      implicit none
+      logical,intent(in) :: is_isr
+      double precision,intent(in) :: q
+      integer rc
+      rc=mg7_deltar_alpha_v1(merge(1,0,is_isr),q,shower_alpha)
+      if (rc.ne.0) error stop 'DeltaR: invalid shower coupling'
+      end function
+
+      double precision function shower_pdf(beam,id,x,q)
+      implicit none
+      integer,intent(in) :: beam,id
+      double precision,intent(in) :: x,q
+      integer rc
+      rc=mg7_deltar_pdf_v1(beam,merge(21,id,id.eq.0),x,q,shower_pdf)
+      if (rc.ne.0) error stop 'DeltaR: invalid shower PDF'
+      end function
+
       subroutine local_setup(capacity,split)
       use fks_radiation_maps, only: set_isr_resolution
       use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
@@ -51,6 +113,7 @@
      $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
       if (deltar_isr_restore.and.(deltar_pt0.le.0d0.or.deltar_project.or..not.deltar_sudakov_remnant))
      $    error stop 'DeltaR mode 3: ISR restoration needs positive pt0, no projection and remnant survival'
+      if (deltar_evolution.ne.0) call initialize_inputs()
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
       if (.not.allocated(law)) allocate(law(nexternal-1))
@@ -205,10 +268,19 @@
       if (fb.eq.21) fb=0
       xr=bjx(beam,ir)
       xb=bjx(beam,ib)
-      real_fix=pdg2pdf(lpp(beam),fr,beam,xr,sqrt(scales2(3,ir)))
-      real_run=pdg2pdf(lpp(beam),fr,beam,xr,q)
-      born_fix=pdg2pdf(lpp(beam),fb,beam,xb,sqrt(scales2(3,ib)))
-      born_run=pdg2pdf(lpp(beam),fb,beam,xb,q)
+      if (btest(deltar_evolution,1)) then
+! Evolve in the shower set on both sides of each ratio. The hard
+! anchor and the subtraction keep the original luminosity.
+         real_fix=shower_pdf(beam,fr,xr,sqrt(scales2(3,ir)))
+         real_run=shower_pdf(beam,fr,xr,q)
+         born_fix=shower_pdf(beam,fb,xb,sqrt(scales2(3,ib)))
+         born_run=shower_pdf(beam,fb,xb,q)
+      else
+         real_fix=pdg2pdf(lpp(beam),fr,beam,xr,sqrt(scales2(3,ir)))
+         real_run=pdg2pdf(lpp(beam),fr,beam,xr,max(2d0,q))
+         born_fix=pdg2pdf(lpp(beam),fb,beam,xb,sqrt(scales2(3,ib)))
+         born_run=pdg2pdf(lpp(beam),fb,beam,xb,max(2d0,q))
+      endif
       if (min(real_fix,real_run,born_fix,born_run).gt.0d0)
      $     evolution=(real_run/real_fix)*(born_fix/born_run)
       if (.not.ieee_is_finite(evolution)) error stop 'DeltaR: invalid PDF evolution'
@@ -354,7 +426,11 @@
                   alpha=g_strong(i)**2/(4d0*pi)
                   if (alpha.le.0d0) error stop 'DeltaR: invalid coupling'
                   pt0=merge(deltar_pt0,0d0,fks_j_d(s).le.nincoming)
-                  ratio(s,f)=alphas(max(2d0,hypot(local_q,pt0)))/alpha
+                  if (btest(deltar_evolution,0)) then
+                     ratio(s,f)=shower_alpha(fks_j_d(s).le.nincoming,local_q)/alpha
+                  else
+                     ratio(s,f)=alphas(max(2d0,hypot(local_q,pt0)))/alpha
+                  endif
                endif
             endif
             rw(1:niproc(i),s,f)=rw(1:niproc(i),s,f)+parton_iproc(1:niproc(i),i)
@@ -479,7 +555,7 @@
 ! Keep that real point. The continuation may freeze that leg, but
 ! projecting it here would remove a resolved first-order term.
                if (deltar_running.and.deltar_pdf.and.fks_j_d(s).le.nincoming) then
-                  fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)
+                  fac(a)=fac(a)*evolution(fks_j_d(s),res(a),i,j,is,jb)
                endif
             enddo
             flat=0d0

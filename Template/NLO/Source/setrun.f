@@ -70,6 +70,7 @@ c only selected explicitly, never by a missing line.
       deltar_isr_restore=.false.
       deltar_hf_guard=.false.
       deltar_born_scales=.false.
+      deltar_evolution=0
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

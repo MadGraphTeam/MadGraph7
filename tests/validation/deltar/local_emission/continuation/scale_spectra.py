@@ -25,7 +25,7 @@ BASE = dict(mode=3, qcut=1., ratio=1.5, density=1., running=True,
             kernel=2, sudakov_remnant=True, run_hard=False, screen=1, pt0=2.,
             project=True, dipoles=False, pdf=True, ordering=2, shared=0.,
             ordered=False, fsr_ptmin=.5, isr_cover=False, isr_restore=False,
-            hf_guard=False, born_scales=False)
+            hf_guard=False, born_scales=False, evolution=0)
 RESTORED = dict(isr_cover=True, project=False, fsr_ptmin=0., isr_restore=True)
 CONTROL = dict(rawmc={}, cap=dict(kernel=1), bscale={}, pscale={}, psrep={},
                retain=dict(isr_cover=True, project=False, fsr_ptmin=0.),
@@ -35,7 +35,13 @@ CONTROL = dict(rawmc={}, cap=dict(kernel=1), bscale={}, pscale={}, psrep={},
                plainrest=RESTORED, native=dict(RESTORED, hf_guard=True),
                bornnative=dict(RESTORED, hf_guard=True, born_scales=True),
                nativex2=dict(RESTORED, hf_guard=True, density=2.),
-               nativex4=dict(RESTORED, hf_guard=True, density=4.))
+               nativex4=dict(RESTORED, hf_guard=True, density=4.),
+               live=dict(RESTORED, hf_guard=True, evolution=3),
+               coupling=dict(RESTORED, hf_guard=True, evolution=1),
+               partons=dict(RESTORED, hf_guard=True, evolution=2),
+               fullborn=dict(RESTORED, hf_guard=True, evolution=3, born_scales=True),
+               double=dict(RESTORED, hf_guard=True, evolution=3, density=2.),
+               quad=dict(RESTORED, hf_guard=True, evolution=3, density=4.))
 TRANSPORT = dict(bscale=(True, False, 0), pscale=(False, True, 13), psrep=(False, True, 13),
                  psrestore=(False, True, 13))
 
@@ -55,16 +61,21 @@ def settings(run, suffix):
     if (info["folding"] != "2 2 1" or info["mcatnlo_delta"] != "True"
             or info["settings_source"] != "RunMaterial"):
         raise ValueError(f"{run}: missing cards or wrong comparison")
-    ref = suffix in ("match", "refcheck")
+    ref = suffix in ("match", "refcheck", "refprod")
     expected = dict(mode=0) if ref else dict(BASE, **CONTROL[suffix])
     for k, val in expected.items():
         legacy_off = k in ("isr_cover", "isr_restore", "hf_guard", "born_scales")
-        raw = info.get("deltar_"+k, "False" if legacy_off else None)
+        fallback = "0" if k == "evolution" else ("False" if legacy_off else None)
+        raw = info.get("deltar_"+k, fallback)
         if raw is None or (str(val) != raw if isinstance(val, bool) else float(raw) != val):
             raise ValueError(f"{run}: {k}={raw}, expected {val}")
     source = run/"SubProcesses"/"deltar_local.f"
     text = source.read_text()
     meta = dict(options=expected, source=sha(source), manifest="", generation_seed=int(seeds[0]))
+    if expected.get("evolution"):
+        if "mg7_deltar_init_inputs_v1" not in text:
+            raise ValueError("missing shower input interface")
+        meta["adapter"] = sha(source.with_name("deltar_shower.cc"))
     restored = suffix in ("restore", "psrestore")
     if ("call recover_double(" in text) != restored:
         raise ValueError("unknown restoration setting")
@@ -186,9 +197,10 @@ def main():
     ap.add_argument("work", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("processes", nargs="+", choices=("dy", "higgs", "top", "jet"))
-    ap.add_argument("--variants", nargs="+", choices=CONTROL, required=True)
-    ap.add_argument("--reference", choices=("match","refcheck"), default="match")
-    ap.add_argument("--stem", choices=("transport", "restore", "replica", "scales", "native"), required=True)
+    ap.add_argument("--variants", nargs="+", choices=(*CONTROL, "match", "refcheck", "refprod"), required=True)
+    ap.add_argument("--reference", choices=("match", "refcheck", "refprod"), default="match")
+    ap.add_argument("--stem", choices=("transport", "restore", "replica", "scales", "native", "evolution",
+                                       "density", "stability"), required=True)
     a = ap.parse_args()
     books, rows, tests = [], [], []
     for proc in a.processes:

@@ -45,7 +45,7 @@ The jet benchmark uses a 30 GeV generation cut. An event-file adjustment
 of heavy-parton momenta sometimes changes the reconstructed ordering scale.
 Use [the selection replay](continuation/README.md) to verify such samples
 before comparing distributions. Rebuild the integration grids for every
-changed prescription. Version 6 of the IDE 18 grid record checks all 20
+changed prescription. Version 7 of the IDE 18 grid record checks all 21
 first-emission parameters and the folds. Historical grids are still readable
 for offline analysis. Integrate again before generating with a new schema.
 
@@ -107,12 +107,57 @@ from the repository root.
 
 This imports `isr.pT0` and `fsr.pTmin`, checks the beams, radiation and recoil
 configuration, masses and forced heavy-flavour bounds, and leaves the
-`--project` and `--common-ceiling` switches independent. MG7 still evaluates
-the running coupling and PDF ratio. Neither the full shower support nor its
-PDF and coupling choices are transferred. `isr.pTmin` is recorded separately
+`--project` and `--common-ceiling` switches independent. The profile alone
+leaves the PDF and coupling choices unchanged. It supplies no branching
+histories. `isr.pTmin` is recorded separately
 from the generator resolution floor. Give the same physics settings to the
 subsequent shower. A profile is optional. Omission preserves the two zero
 scales of the primary benchmark.
+
+## First-step coupling and PDFs
+
+The resolution profile above supplies infrared scales. By default MG7
+still evaluates the coupling and PDF evolution. To use the nominal
+Simple shower inputs in the first-emission rate, build the export against
+the [DeltaREvolution plugin](https://github.com/ValentinHirschi/pythia8/blob/mcatnlo_deltar/include/Pythia8Plugins/DeltaREvolution.h).
+The common settings for the independent comparisons are
+
+```sh
+export DELTAR_PYTHIA8="$PYTHIA8"
+python3 -I "$T/generate.py" "$W/runs/dy_live" dy --mode 3 --folds 2 \
+  --kernel 2 --ordering 2 --pt0 2 --common-ceiling --isr-cover \
+  --isr-restore --hf-guard --evolution 3 --events 220000 --seed 11600
+```
+
+The integer `deltar_evolution` selects the hard inputs (0), shower
+coupling (1), shower PDF evolution (2) or both (3). The PDF option
+changes the scale dependence on the emitting ISR leg. Both the high
+and low ends of each ratio use the shower set. Hard luminosities,
+the fixed-order subtraction and the choice of spectator scales stay
+independent. The comparison holds `deltar_run_hard` false. A nonzero
+choice requires proton beams, running and evolution-pT ordering.
+The generator checks the initialized infrared scales and heavy-quark
+thresholds before using the interface. The nominal plugin uses PDF set
+13 and one-loop running with alpha_s(M_Z) = 0.118. A later change of
+the shower card cannot retroactively change a generated emission.
+Varying the shower separately is a different experiment.
+
+The tests in [continuation](continuation/test_evolution.py) compare the
+input snapshot and C interface to Pythia, including a second injected
+beam PDF. [The channel replay](integrand/evolution_replay.py) starts
+from training grids of a v6 export and rebuilds the integration and
+generation for every option. Use the input directory containing the
+training channels, before integration overwrites their grids.
+
+```sh
+python3 -m pytest -q "$T/continuation/test_evolution.py"
+python3 -I "$T/integrand/evolution_replay.py" "$W/runs/dy_native" \
+  "$W/training/dy_native/SubProcesses" P0_uux_emep/GF1.0 "$W/replay"
+```
+
+An older shower plugin or a build without the optional backend still
+supports evolution 0. A request for unavailable shower inputs stops
+with a diagnostic. Regenerate the integration grids for a new choice.
 
 ## Checks and limitations
 

@@ -26,7 +26,7 @@ DEFAULT_SCAN = dict(pt0=0, ratio=1.5, density=1, screen=1, ordering=0,
                     common_ceiling=False, no_pdf=False, project=False,
                     shared=0, ordered=False, fsr_ptmin=0, start=1,
                     isr_cover=False, isr_restore=False, hf_guard=False,
-                    born_scales=False, standard=False, separate_loop=False,
+                    born_scales=False, evolution=0, standard=False, separate_loop=False,
                     kl=False, kernel=1)
 PRESCRIPTIONS = dict(benchmark=DEFAULT_SCAN,
                      restored=dict(DEFAULT_SCAN, kernel=2, ordering=2,

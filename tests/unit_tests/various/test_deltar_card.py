@@ -58,7 +58,8 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_isr_cover': ('logical', False),
             'deltar_isr_restore': ('logical', False),
             'deltar_hf_guard': ('logical', False),
-            'deltar_born_scales': ('logical', False)}
+            'deltar_born_scales': ('logical', False),
+            'deltar_evolution': ('integer', 0)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
@@ -77,7 +78,8 @@ MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_ordering': 1, 'deltar_shared': 0.75,
          'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0,
          'deltar_isr_cover': True, 'deltar_isr_restore': True,
-         'deltar_hf_guard': True, 'deltar_born_scales': True}
+         'deltar_hf_guard': True, 'deltar_born_scales': True, 'deltar_evolution': 3}
+MODE3_V7 = ('deltar_evolution',)
 MODE3_V6 = ('deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales')
 # the settings added for the next variant of deltar_mode = 3. Their
 # defaults are the benchmarked mode 3 (anchored kernel, survival on the
@@ -93,7 +95,7 @@ MODE3_EARLIER = {'deltar_kernel': 0, 'deltar_sudakov_remnant': False,
 STRICT = {'deltar_mode': (4, 5, -1, 10),
           'deltar_kernel': (3, -1, 7),
           'deltar_screen': (3, -1),
-          'deltar_ordering': (3, -1)}
+          'deltar_ordering': (3, -1), 'deltar_evolution': (4, -1)}
 # the settings added afterwards for the Eq. 49 controls of deltar_mode = 3
 MODE3_EQ49 = ('deltar_screen', 'deltar_pt0', 'deltar_project',
               'deltar_dipoles', 'deltar_pdf', 'deltar_ordering')
@@ -147,6 +149,7 @@ def mode3_card(**changes):
     card.update(MODE3)
     card['deltar_ordered'] = False
     card['deltar_isr_restore'] = False
+    card['deltar_evolution'] = 0
     card.update(changes)
     return card
 
@@ -552,7 +555,7 @@ class TestDeltarRunCard(unittest.TestCase):
         are kept."""
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
-                         if name not in MODE3_NEXT + MODE3_V6))
+                         if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7))
         output = io.StringIO()
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
@@ -565,7 +568,7 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertEqual(card2[name], value, name)
             self.assertIs(type(card2[name]), type(value), name)
         for name in MODE3:
-            if name not in MODE3_NEXT + MODE3_V6:
+            if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7:
                 self.assertEqual(card2[name], MODE3[name], name)
         self.assertEqual(card2['deltar_mode'], 3)
         card2.check_validity()
@@ -754,7 +757,7 @@ class TestDeltarRunCard(unittest.TestCase):
         mass-aware Durham ordering) and keeps its other mode 3 settings,
         those of the previous variant included."""
         # such a card predates the MODE3_V4 settings as well
-        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6
+        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
                          if name not in missing))
@@ -1045,6 +1048,8 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_isr_cover', None),
                           ('deltar_isr_restore', 1), ('deltar_isr_restore', 'T'),
                           ('deltar_born_scales', 1), ('deltar_born_scales', 'F'),
+                          ('deltar_evolution', True), ('deltar_evolution', 2.0),
+                          ('deltar_evolution', '1'), ('deltar_evolution', None),
                           ('deltar_hf_guard', 0), ('deltar_hf_guard', 'T'),
                           ('deltar_fsr_ptmin', -0.1),
                           ('deltar_fsr_ptmin', -1e-12),
@@ -1301,6 +1306,34 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertIs(parsed[key], expected)
             self.assertIs(fortran_value("logical", include_lines(parsed)[key]), expected)
 
+    def test_shower_inputs(self):
+        for choice in range(4):
+            for order in (0, 1, 2):
+                for running in (False, True):
+                    for pdf in (False, True):
+                        card = enabled_card(3)
+                        card.update(deltar_evolution=choice, deltar_ordering=order,
+                                    deltar_pdf=pdf, deltar_running=running,
+                                    deltar_pt0=2.)
+                        if choice and (not order or not running or (choice & 2 and not pdf)):
+                            with self.assertRaisesRegex(bannermod.InvalidRunCard, 'deltar_evolution'):
+                                card.check_validity()
+                        else:
+                            card.check_validity()
+                            self.assertEqual(int(include_lines(card)['deltar_evolution']), choice)
+            out = io.StringIO()
+            card.write(out)
+            before = '\n'.join(l for l in out.getvalue().splitlines()
+                               if '= deltar_evolution' not in l)
+            for raw, expected in ((before, 0), (out.getvalue(), choice)):
+                parsed = bannermod.RunCardNLO(raw, consistency=False)
+                parsed.check_validity()
+                self.assertEqual(parsed['deltar_evolution'], expected)
+            if choice:
+                card['lpp2'] = -1
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, 'proton beams'):
+                    card.check_validity()
+
     def test_resolution_and_scale_controls(self):
         card = enabled_card(3)
         card['deltar_pt0'] = 2.
@@ -1478,7 +1511,8 @@ class TestDeltarRunCard(unittest.TestCase):
         survival kept) keeps everything through writing, reading, the
         include file and writing again, and keeps the other requirements
         of mode 3."""
-        setting = dict(MODE3, deltar_sudakov_remnant=True, deltar_isr_restore=False)
+        setting = dict(MODE3, deltar_sudakov_remnant=True, deltar_isr_restore=False,
+                       deltar_running=True, deltar_pdf=True)
         card = enabled_card(3)
         card.update(setting)
         card.check_validity()
@@ -1529,7 +1563,7 @@ class TestDeltarRunCard(unittest.TestCase):
         MODE3_NEEDS if the new settings were on (no survival, beam pT
         ordering), and for mode 0 and 2 cards, which stay silent."""
         v3 = dict((name, MODE3[name]) for name in MODE3
-                  if name not in MODE3_V4 + MODE3_V6)
+                  if name not in MODE3_V4 + MODE3_V6 + MODE3_V7)
         cases = [('default', 3, {}), ('mode3', 3, v3),
                  ('mode3 beam pT', 3, dict(v3, deltar_ordering=0)),
                  ('mode3 survival', 3, dict(v3, deltar_sudakov_remnant=True)),

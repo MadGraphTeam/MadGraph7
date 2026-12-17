@@ -49,6 +49,7 @@ def run_card_settings(text):
             'shared': real('shared', '0'), 'ordered': logical('ordered', '.FALSE.'),
             'fsr_ptmin': real('fsr_ptmin', '0'),
             'isr_cover': logical('isr_cover', '.FALSE.'),
+            'evolution': int(found.get('evolution', '0')),
             **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
@@ -113,7 +114,12 @@ def cases(grid, request, mode):
                ('isr_cover 2', row(saved[:30] + [2] + saved[31:]), request, g.INVALID),
                ('isr_restore 2', row(saved[:31] + [2] + saved[32:]), request, g.INVALID),
                ('hf_guard 2', row(saved[:32] + [2] + saved[33:]), request, g.INVALID),
-               ('born_scales 2', row(saved[:33] + [2]), request, g.INVALID),
+               ('born_scales 2', row(saved[:33] + [2] + saved[34:]), request, g.INVALID),
+               ('evolution 4', row(saved[:34] + [4]), request, g.INVALID),
+               ('evolution without running', row(g.encode({**g.decode(saved),
+                     'evolution': 1, 'ordering': 1, 'running': False})), request, g.INVALID),
+               ('evolution without pdf', row(g.encode({**g.decode(saved),
+                     'evolution': 2, 'ordering': 1, 'running': True, 'pdf': False})), request, g.INVALID),
                ('isr_restore and project', row(g.encode({**g.decode(saved), 'isr_restore': True,
                                                         'pt0': 2., 'project': True, 'sudakov_remnant': True})),
                 request, g.INVALID),
