@@ -215,16 +215,16 @@ passes a separate test of its perturbative order.]
 #grid(columns: (1fr,1fr), gutter: 6pt,
  refbody("01–03", <identity>, [Derivation and QCD measure]),
  refbody("04–05", <sample>, [Sampling and shower interface]),
- refbody("06–07", <signs>, [Contributions and sign checks]),
+ refbody("06–09", <signs>, [Contributions and sign checks]),
  refbody("10–15", <points>, [Perturbative and infrared tests]),
- refbody("16–20", <dists>, [Differential cross sections]),
- refbody("21–24", <scale1>, [Shower scales and extra jets]),
- refbody("25–27", <bornpair>, [Sudakov and shower restart]),
- refbody("28–29", <direct>, [Independent rate predictions]),
- refbody("30–31", <betascan>, [Shower and threshold effects]),
- refbody("32–34", <offset>, [Reference at first order]),
- refbody("35–37", <large>, [Sudakov curvature and PDFs]),
- refbody("38–40", <compete>, [Competing emitters and recoil]))
+ refbody("16–21", <dists>, [Differential cross sections]),
+ refbody("22–25", <scale1>, [Shower scales and extra jets]),
+ refbody("26–28", <bornpair>, [Sudakov and shower restart]),
+ refbody("29–30", <direct>, [Independent rate predictions]),
+ refbody("31–32", <betascan>, [Shower and threshold effects]),
+ refbody("33–35", <offset>, [Reference at first order]),
+ refbody("36–38", <large>, [Sudakov curvature and PDFs]),
+ refbody("39–42", <compete>, [Competing emitters and recoil]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -901,13 +901,13 @@ It cannot repair a discrepancy already present above that floor.]
 
 #pagebreak()
 #chapter("15", "Absolute signed predictions", [Recoil after the shower],
-[Each bin is a signed cross section in pb. The two Δr runs differ in the technical floor. Neither prediction is rescaled to the Δ integral.]) <recoil>
+[The two Δr runs differ in the technical floor. Each curve shows the signed cross section per GeV with its own absolute normalization.]) <recoil>
 
 #image("first_recoil.svg", width: 100%)
-#fine[Markers correspond to bin integrals on a categorical horizontal axis.
-The lower panels show the change divided by the central Δ value. The
-bars use the error of the signed difference, including independent event
-statistics and absolute normalization errors. Adjacent bins are correlated.]
+#fine[Dotted lines mark the change from a linear to a logarithmic axis. The
+unbounded last bin is omitted. The lower panels show the signed difference
+and its error divided by the central Δ rate. Errors include independent event
+samples and absolute normalizations. Adjacent bins are correlated.]
 
 #headingline[The first bin is sensitive to the handoff]
 #table(columns: (1.28fr,1.07fr,.85fr,1.53fr,1.53fr), align: (left,right,right,right,right),
@@ -932,13 +932,13 @@ radiation both matter.]
 
 #pagebreak()
 #chapter("16", "Validation   /   Differential cross sections", [Recoil of the complete Born system],
-[Five matching and folding choices are shown for each process. Following the #link("https://arxiv.org/abs/2002.12716")[MC\@NLO–Δ study], each upper panel gives the signed cross section in equal intervals of $log p_T$.]) <dists>
+[Compare MC\@NLO and the two folded benchmark samples. Following the #link("https://arxiv.org/abs/2002.12716")[MC\@NLO–Δ study], each upper panel gives the signed cross section in equal intervals of $log p_T$.]) <dists>
 
 #image("first_born_pt.svg", width:100%)
 
 #fine[The lower panels divide MC\@NLO (open squares) and folded Δr (dots) by folded Δ.
-Error bars include the independent reference uncertainty. Dashed lines above are unfolded.
-For the jet sample the recoil includes the hardest jet, with $p_(T,1)>30$ GeV after the shower.]
+The tests include the full spectrum. Errors include the reference. The jet sample
+includes the leading jet in the recoil and requires $p_(T,1)>30$ GeV after showering.]
 
 #headingline[The sign of the shift changes with scale]
 In Drell–Yan the folded Δr rate jumps from about half the reference
@@ -1023,7 +1023,31 @@ the weight distribution. They cannot establish shower accuracy.]
 #fine[#link(data+"first_dist_signs.csv")[All counts by class, sign and bin]   ·   #link(<points>)[Cancellation before the absolute value]]
 
 #pagebreak()
-#chapter("20", "Validation   /   Drell–Yan plus jet", [Is the jet threshold driving the comparison?],
+#chapter("20","Validation   /   Event classes",[Which negatives reach the second jet?],
+[The upper row measures dilepton recoil in inclusive Drell–Yan. In the lower row the Born process already contains a jet, so a second jet probes the real-emission density.]) <dyclasses>
+
+#image("first_dy_classes.svg",width:100%)
+#fine[Folded benchmark. The dark curve sums all signs after showering. Other
+curves show the magnitudes in each class before the shower. The upper axis
+is linear through 10 GeV. A Born record cannot populate the second-jet bins.
+The table below also includes the high-momentum overflow.]
+
+#headingline[Negative weight reaching each cut]
+#table(columns:(1.65fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4pt,
+ [Absolute mass (pb)], [Δ input], [Δ shower], [Δr input], [Δr shower],
+ [$p_T(ell^+ ell^-) > 10$ GeV], [13.265],[21.585],[1.081],[1.210],
+ [$p_T(j_2)>10$ GeV], [30.819],[33.827],[5.964],[5.143],
+ [$p_T(j_2)>30$ GeV], [2.861],[2.773],[0.065],[0.091])
+
+Most of the remaining negative jet weight lies outside these bins.
+Of 1,555 negative Δr records, 458 have a second jet above 10 GeV before the
+shower, and 395 do afterwards. Only seven pass the tighter 30 GeV selection.
+The shower changes which records pass the cut while preserving their signs.
+
+#fine[#link(data+"first_dist_signs.csv")[Both stages by class and sign]   ·   #link(<signplots>)[Top-pair comparison]   ·   #link(<integrals>)[Unweighting bounds]]
+
+#pagebreak()
+#chapter("21", "Validation   /   Drell–Yan plus jet", [Is the jet threshold driving the comparison?],
 [Generate above 30 GeV or 20 GeV with $k_T$ jets of radius 0.7. After showering, reconstruct anti-$k_T$ jets of radius 0.4 with $abs(y)<5$. The ratios compare folded Δr with folded Δ at the same generation cut.]) <boundary>
 
 #image("first_jet_boundary.svg", width:100%)
@@ -1047,13 +1071,13 @@ sensitive to the event selection and the shower.
 #fine[#link(data+"first_lower_bins.csv")[20 GeV generation]   ·   #link(data+"first_lower_tests.csv")[Tests at 20 GeV]   ·   #link(data+"first_dist_bins.csv")[30 GeV generation]]
 
 #pagebreak()
-#chapter("21", "Validation   /   Starting-scale variation", [The leading jet and the shower scale],
+#chapter("22", "Validation   /   Starting-scale variation", [The leading jet and the shower scale],
 [Repeat the Δ calculation with #raw("shower_scale_factor") set to 0.5, 1 and 2. At each scale regenerate the matched events, including the change in the MC subtraction and shower starting conditions.]) <scale1>
 
 #image("first_jet1.svg", width:100%)
 
 #fine[The band spans the three absolute predictions. The lower panels divide by central Δ.
-Bars on Δr show statistical errors on the ratio. The band has its own sampling noise.
+Thin bars give sampling errors for both variations. Dots show Δr with ratio errors.
 All jets use anti-$k_T$, $R=0.4$, $abs(y)<5$. The dotted line marks the 30 GeV generation cut.]
 
 #headingline[Where this variation is informative]
@@ -1069,7 +1093,7 @@ The first-order control uses #link(<weak>)[the independent real cross section].]
 #fine[#link(data+"first_start_bins.csv")[Scale variation bins]   ·   #link(data+"first_start_runs.csv")[Normalizations]   ·   #link(code+"scale_module.f90")[Scale definitions]]
 
 #pagebreak()
-#chapter("22", "Validation   /   Additional radiation", [The second jet tests the continuation],
+#chapter("23", "Validation   /   Additional radiation", [The second jet tests the continuation],
 [For inclusive Drell–Yan, Higgs and top pairs, two resolved jets require a second emission. In the jet benchmark the first jet is already present at Born level.]) <scale2>
 
 #image("first_jet2.svg", width:100%)
@@ -1091,7 +1115,7 @@ the ceiling on a resolved event.
 #fine[#link(data+"first_dist_extra.csv")[Jet counts at five thresholds]   ·   #link(data+"first_start_tests.csv")[Scale comparisons]   ·   #link(data+"first_dist_bins.csv")[All jet spectra]]
 
 #pagebreak()
-#chapter("23", "Validation   /   Inclusive and exclusive rates", [Counting beyond the first extra jet],
+#chapter("24", "Validation   /   Inclusive and exclusive rates", [Counting beyond the first extra jet],
 [Let $n$ count jets above threshold in excess of the Born multiplicity. Count each such jet once, then subtract one entry for every event with at least one extra jet.]) <extra>
 
 $ X = integral n thin "d"sigma - sigma(n>=1)
@@ -1120,7 +1144,7 @@ entry to $X$, which explains why $X$ exceeds the two-jet event rate.
 #link(data+"first_dist_extra.csv")[Thresholds, errors and clipping corrections]]
 
 #pagebreak()
-#chapter("24", "Validation   /   Order of additional radiation", [Does the multi-jet difference lose a power?],
+#chapter("25", "Validation   /   Order of additional radiation", [Does the multi-jet difference lose a power?],
 [At fixed cuts, a single real parton can produce at most one extra jet. A first-order contribution to $X$ would signal an inconsistency. Both methods can still differ in the coefficient of the second emission.]) <extraorder>
 
 #image("first_extra_limit.svg", width:100%)
@@ -1150,7 +1174,7 @@ intercept. The reference shower and subtraction must be tested separately.
 #fine[#link(data+"first_weak_extra.csv")[Coupling scan]   ·   #link(data+"first_weak_extra_tests.csv")[Extrapolations]   ·   #link(tests+"weak_extra.py")[Eventwise subtraction]]
 
 #pagebreak()
-#chapter("25","Validation   /   Paired Born showers", [The probability of no emission],
+#chapter("26","Validation   /   Paired Born showers", [The probability of no emission],
 [Repeat the Pythia shower on the exact momenta and colours used by the two MG lists. An empty trial contributes to survival at every scale.]) <bornpair>
 
 #image("first_paired.svg",width:100%)
@@ -1191,7 +1215,7 @@ use the same ordering. These probabilities do not predict the vector recoil dire
 #fine[#link(data+"first_survival.csv")[All scales and flavours]   ·   #link(data+"first_survival_runs.csv")[Input checks]   ·   #link(tests+"sudakov/README.md")[Paired protocol]]
 
 #pagebreak()
-#chapter("26","Validation   /   Small-scale limit", [Would a different restart fix the deficit?],
+#chapter("27","Validation   /   Small-scale limit", [Would a different restart fix the deficit?],
 [At each Born point, separate the probability of arriving at the infrared boundary from the conditional evolution after reaching it.]) <restart>
 
 #let prs=tabledata("survival_runs")
@@ -1239,7 +1263,7 @@ this difference intact. The test gives no reason to remove the plateau.]
 #fine[#link(<smallq>)[Single-line interpolation]   ·   #link(tests+"sudakov/survival.py")[Eventwise decomposition]   ·   #link(data+"first_survival.csv")[Measurements and paired errors]]
 
 #pagebreak()
-#chapter("27","Validation   /   Infrared inputs",[How much does the shower tune matter?],
+#chapter("28","Validation   /   Infrared inputs",[How much does the shower tune matter?],
 [Keep the Born event and its starting scales fixed. Change either the ISR regulator, the shower PDF, or the PDF together with the running coupling.]) <irinputs>
 
 #image("first_ir_inputs.svg",width:100%)
@@ -1276,7 +1300,7 @@ those scales.]
 #fine[#link(data+"first_survival.csv")[All variations and paired errors]   ·   #link(tests+"sudakov/py_first.cc")[Shower recorder]   ·   #link(<bornpair>)[Born experiment]]
 
 #pagebreak()
-#chapter("28","Validation   /   Higgs recoil", [A direct test of the extra power],
+#chapter("29","Validation   /   Higgs recoil", [A direct test of the extra power],
 [Subtract the leading term inside each integration draw. The difference keeps its precision as the coupling shrinks.]) <direct>
 
 #image("first_weighted.svg",width:100%)
@@ -1310,7 +1334,7 @@ folds and both radiation lists.]
 #fine[#link(tests+"integrand/README.md")[MINT measurement]   ·   #link(data+"first_weighted_bins.csv")[Rates]   ·   #link(data+"first_weighted_cov.csv")[Covariance]   ·   #link(data+"first_weighted_tests.csv")[Independent tests]]
 
 #pagebreak()
-#chapter("29","Validation   /   Statistical stability",[Repeating the Higgs measurement],
+#chapter("30","Validation   /   Statistical stability",[Repeating the Higgs measurement],
 [The first Higgs sample gave a poor quadratic extrapolation. New hard events and independent showers test whether the same discrepancy recurs.]) <replication>
 
 #image("first_replica.svg",width:100%)
@@ -1352,7 +1376,7 @@ the small-recoil Sudakov behaviour as a separate question.]
 #fine[#link(data+"first_replica_inputs.csv")[Repeat samples]   ·   #link(data+"first_replica_tests.csv")[Finite-coupling tests]   ·   #link(data+"first_replica_fits.csv")[Extrapolations]   ·   #link(tests+"integrand/repeats.py")[Pooling and fit code]]
 
 #pagebreak()
-#chapter("30","Validation   /   Shower coupling",[Isolating the effect of the continuation],
+#chapter("31","Validation   /   Shower coupling",[Isolating the effect of the continuation],
 [Freeze the Δr hard events at $lambda=1/4$. Change only the coupling of the subsequent Pythia shower, setting $alpha_s^"PS"=0.118 beta$. Count crossings of the 30 GeV recoil cut in both directions.]) <betascan>
 
 #image("first_shower_scan.svg",width:100%)
@@ -1394,7 +1418,7 @@ a small contribution at the weakest coupling. Its origin can be identified event
 #fine[#link(data+"first_replay_rates.csv")[Rates]   ·   #link(data+"first_replay_cov.csv")[Covariance]   ·   #link(data+"first_replay_fixed.csv")[Fixed hard sample]   ·   #link(data+"first_replay_joint.csv")[Joint scan]   ·   #link(tests+"continuation/reco_statistics.py")[Fit code]]
 
 #pagebreak()
-#chapter("31","Validation   /   Heavy quarks",[What moves when the coupling is tiny?],
+#chapter("32","Validation   /   Heavy quarks",[What moves when the coupling is tiny?],
 [At $beta=2^(-15)$ the shower still has to supply incoming charm and bottom quarks. The resulting recoil can move an event across a cut even when ordinary radiation is rare.]) <threshold>
 
 #image("first_thresholds.svg",width:100%)
@@ -1442,7 +1466,7 @@ $-0.048 plus.minus 0.069$% of $R$ at 30 GeV to $+0.187 plus.minus 0.046$% at 10 
 #fine[#link(data+"first_threshold_motion.csv")[Signed transfers]   ·   #link(data+"first_threshold_starts.csv")[Recoil quantiles]   ·   #link(tests+"continuation/threshold_motion.py")[Event checks]   ·   #link("https://github.com/ValentinHirschi/pythia8/blob/64df91be2111ff89a096d13fa120dbdc669309e0/src/SimpleSpaceShower.cc#L1557")[Threshold implementation]]
 
 #pagebreak()
-#chapter("32","Validation   /   A first-order prediction for Δ", [Why the reference can miss the real],
+#chapter("33","Validation   /   A first-order prediction for Δ", [Why the reference can miss the real],
 [At fixed recoil above the cutoff, the reference contains the shower's first emission on the Born sample. Measure this term separately from the subtraction.]) <offset>
 
 #headingline[Two measurements before the extrapolation]
@@ -1482,7 +1506,7 @@ to 2.7 against the prediction. The quadratic fits have larger errors.]
 #fine[#link(data+"first_response_bins.csv")[Bin coefficients]   ·   #link(data+"first_response_tests.csv")[Correlated tests]   ·   #link(tests+"hard_limit/README.md")[Hard measurement]   ·   #link(tests+"born_response/COMPARISON.md")[Born response]]
 
 #pagebreak()
-#chapter("33","Validation   /   Reference conventions", [Which choices survive the scan?],
+#chapter("34","Validation   /   Reference conventions", [Which choices survive the scan?],
 [Holding a PDF grid fixed while shrinking the coupling decouples the PDF scale dependence from its usual perturbative counting. Test each convention in turn.]) <scaleoffset>
 
 #image("first_conventions.svg",width:100%)
@@ -1519,7 +1543,7 @@ stated settings.]
 #fine[#link(data+"first_response_cuts.csv")[All scale choices]   ·   #link(data+"first_response_moments.csv")[Cross-cut covariance]   ·   #link(code+"fks_singular.f")[Scale owner]   ·   #link(tests+"born_response/measure.py")[Reconstruction]]
 
 #pagebreak()
-#chapter("34","Validation   /   Reference subtraction",[What remains at low recoil?],
+#chapter("35","Validation   /   Reference subtraction",[What remains at low recoil?],
 [The subtraction interpolates between the shower approximation and the FKS limits. For a massive final state that interpolation affects even a 10 GeV recoil cut.]) <replacement>
 
 #image("first_substitution.svg",width:100%)
@@ -1561,7 +1585,7 @@ predictions retain it throughout.
 #fine[#link(data+"first_response_nog.csv")[Rates]   ·   #link(data+"first_response_nog_tests.csv")[Covariance tests]   ·   #link(data+"first_response_regulator.csv")[ISR reweighting]   ·   #link(tests+"born_response/no_g.py")[Analysis]]
 
 #pagebreak()
-#chapter("35","Validation   /   Sudakov curvature",[Opening a long radiation interval],
+#chapter("36","Validation   /   Sudakov curvature",[Opening a long radiation interval],
 [To see the double logarithm above the shower cutoff, raise the hard scale. A fixed coupling makes the expected coefficient independent of the tune.]) <large>
 
 #image("first_open.svg",width:100%)
@@ -1597,7 +1621,7 @@ of angular phase space towards the right of the Drell–Yan plot.]
 #fine[#link(data+"first_curvature_inputs.csv")[Run settings]   ·   #link(data+"first_curvature_fits.csv")[Fit windows]   ·   #link(data+"first_curvature_moments.csv")[Covariances]   ·   #link(tests+"log_limit/curvature.py")[Analysis]]
 
 #pagebreak()
-#chapter("36","Validation   /   Initial-state radiation",[How close should the curvature be to one?],
+#chapter("37","Validation   /   Initial-state radiation",[How close should the curvature be to one?],
 [Keep the full massless splitting functions and the backward PDF ratios. Their effect on the curvature is calculable even when the constant and the single logarithm are unknown.]) <endpoints>
 
 #headingline[Differentiate the available phase space]
@@ -1646,7 +1670,7 @@ quadratic fit would miss this distinction.]
 #fine[#link(data+"first_edge_inputs.csv")[Survivors and input checks]   ·   #link(data+"first_edge_fits.csv")[All fits]   ·   #link(tests+"log_limit/endpoint.py")[Integration]   ·   #link(tests+"log_limit/edge_pdf.cc")[PDF evaluation]]
 
 #pagebreak()
-#chapter("37","Validation   /   Resolved phase space",[A missing strip of forward radiation],
+#chapter("38","Validation   /   Resolved phase space",[A missing strip of forward radiation],
 [In light Drell–Yan the smallest threshold in the extended fit is 1.50 GeV. A loss of radiation here is above the 1 GeV restart and would survive any change confined to the shower below it.]) <angles>
 
 #image("first_angular.svg",width:100%)
@@ -1684,7 +1708,7 @@ At $3 <= L <= 7.5$ the residual is $-0.0165 plus.minus 0.0068$
 #fine[#link(code+"genps_fks_radiation.f")[ISR map]   ·   #link(data+"first_angle_fit.csv")[Fit results]   ·   #link(data+"first_angle_slopes.csv")[Slopes and errors]   ·   #link(tests+"log_limit/angular.py")[Prediction]]
 
 #pagebreak()
-#chapter("38","Validation   /   Competing emitters",[Which emission wins in top production?],
+#chapter("39","Validation   /   Competing emitters",[Which emission wins in top production?],
 [The first branching competes against all the others. Reducing the probability for one leg raises the probability that a different leg wins. The total alone can hide both effects.]) <compete>
 
 #image("first_competition.svg",width:100%)
@@ -1720,8 +1744,8 @@ production gives a specific test for the signed matched samples.]
 #fine[#link(data+"first_competition_rates.csv")[All thresholds and variants]   ·   #link(data+"first_competition_inputs.csv")[Input checks]   ·   #link(tests+"sudakov/response_analysis.py")[Paired analysis]]
 
 #pagebreak()
-#chapter("39","Validation   /   Top pairs",[The upper bound changes the recoil],
-[Compare the same positive native MC rate with and without the bound $1.5 R$. Both Δr runs use the Pythia infrared scales and the same prescription for continuing the shower.]) <boundTop>
+#chapter("40","Validation   /   Top pairs",[The upper bound changes the recoil],
+[Infrared variation. Both Δr curves use evolution ordering, a common ceiling, ISR projection at 2 GeV and a massive FSR threshold of 0.5 GeV.]) <boundTop>
 
 #image("first_bound_top.svg",width:100%)
 #fine[Signed parton-level cross sections at 13 TeV, all with $2 times 2 times 1$ folding.
@@ -1730,9 +1754,9 @@ sample errors. Tests compare each curve with Δ in 19, 6, 14 and 14 bins
 respectively, including the overflow and any absent jet.]
 
 #headingline[The change is visible after matching]
-Use the evolution scale, a common ceiling and the reduced ISR complement
-start from #link(<scale1>)[the continuation tests]. The smooth ISR
-projection and the massive FSR minimum are held fixed. With the bound,
+Change only the upper bound on the native MC rate. Both Δr samples
+use the reduced ISR complement start. Both projections change the
+real coefficient at fixed cutoff. With the bound,
 the zero-jet rate is $17.5 plus.minus 1.5$% high. Removing it brings all six
 multiplicity bins within 2% of Δ. The leading jet retains a deficit of
 $5.1 plus.minus 2.0$% at 100–130 GeV.
@@ -1745,8 +1769,8 @@ The reference has 9,675 in 100,000.]
 #fine[#link(data+"first_raw_bins.csv")[Signed bins]   ·   #link(data+"first_raw_tests.csv")[Fine-bin tests]   ·   #link(data+"first_bound_signs.csv")[Integrand signs]   ·   #link(data+"first_bound_inputs.csv")[Samples]]
 
 #pagebreak()
-#chapter("40","Validation   /   Colour singlets",[A different response in Drell–Yan and Higgs],
-[Apply the identical two prescriptions to colour singlets. A change that improves the top-pair spectrum need not improve either initial-state process.]) <boundSing>
+#chapter("41","Validation   /   Colour singlets",[A different response in Drell–Yan and Higgs],
+[Infrared variation. Use evolution ordering, a common ceiling and the 2 GeV ISR projection. Both curves have a different first-order target from the front-page benchmark.]) <boundSing>
 
 #image("first_bound_singlet.svg",width:100%)
 #fine[Same convention as the top-pair test. Recoil axes are linear up to 3 GeV
@@ -1766,3 +1790,27 @@ Higgs gives zero in each of 120,000. The corresponding pre-unweighting
 estimates for Higgs are $0.000010$% and $0.000327$%.]
 
 #fine[#link(data+"first_raw_signs.csv")[Signs by bin]   ·   #link(data+"first_raw_runs.csv")[Integrals and hashes]   ·   #link(data+"first_bound_comparisons.csv")[Coarser binning]   ·   #link(tests+"distributions.py")[Analysis]]
+
+#pagebreak()
+#chapter("42","Validation   /   Paired shower variations",[Why the low-recoil gap changes sign],
+[Keep each hard event and its shower seed. Change Pythia’s PDF from set 13 to 15, then also change $alpha_s(m_Z)$ from 0.118 at one loop to 0.119 at two loops in ISR and FSR.]) <input_response>
+
+#image("first_input_response.svg",width:100%)
+#fine[The #link(<boundTop>)[infrared variation] has no upper bound on the positive MC term. The same
+Pythia inputs enter both samples. The three tests of signed cross sections follow the legend
+order and include overflow. Bars show one standard error. The curves are correlated.]
+
+#headingline[Gluon fusion isolates the effect on the reference]
+For $p_T(H) < 5$ GeV, the Δ rate changes from 2.292 to 1.951 to 1.825 pb.
+Δr gives 2.008, 1.991 and 2.007 pb. Even in the single 2–4 GeV bin, changing
+only the PDF raises the signed difference $sigma_(Delta r) - sigma_Delta$
+by $0.198 plus.minus 0.029$ pb. The paired error includes migration of the
+same events. Different methods use independent hard samples.
+
+#panel[*Where the variation enters.* Pythia generates the first emission of
+a Δ Born event. In Δr the hard file already encodes the first emission or its
+absence. Varying only the subsequent shower leaves that decision fixed. These
+tests quantify sensitivity to the shower inputs. They leave significant shape
+differences and cannot establish their perturbative order.]
+
+#fine[#link(data+"first_input_bins.csv")[Signed changes and ratios]   ·   #link(data+"first_input_tests.csv")[Covariance tests]   ·   #link(data+"first_input_samples.csv")[Run identifiers]   ·   #link(tests+"continuation/response_inputs.py")[Estimator]]

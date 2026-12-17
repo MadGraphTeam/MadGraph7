@@ -114,9 +114,10 @@ def bars(ax, x, y, err, color=TEAL, mark='o', offset=.5, logx=True):
                 markerfacecolor=color if mark == 'o' else 'white', zorder=5)
 
 
-def five(name, plots, tag=False):
-    legend = [Line2D([], [], color=c, lw=1.5 if i in (2, 4) else 1., ls=STYLE[i], label=t)
-              for i, (t, c) in enumerate(LEGEND)]
+def central_spectra(name, plots, tag=True):
+    legend = [Line2D([], [], color=LEGEND[j][1], lw=1.45, ls=STYLE[j],
+                     marker=m, markersize=3.4, mfc='white' if j == 0 else LEGEND[j][1],
+                     label=LEGEND[j][0]) for j, m in ((0, 's'), (2, ''), (4, 'o'))]
     fig, slots = frame(legend)
     for i, (proc, var, lo, hi, title, xlabel, spec) in enumerate(plots):
         rows = [spectrum(t, var, lo, hi, last=1 if var == 'cos_cs' else None)
@@ -129,7 +130,7 @@ def five(name, plots, tag=False):
             r, = [r for r in get('dist_tests') if r['tag']==proc+'_anchor' and r['var']==var]
             title2 = f"χ² = {float(r['chi2']):.1f} / {r['rank']}"
         upper, lower = axis_pair(fig, slots[i], title, i%2, xlabel, x, tag=title2, **spec)
-        for j in (2, 4, 0, 1, 3):
+        for j in (2, 4, 0):
             _, y, dy = rows[j]
             height = y/np.diff(x) if spec.get('density') else y
             step(upper, x, height, LEGEND[j][1], (1.65 if j in (2, 4) else .84), STYLE[j],
@@ -148,13 +149,13 @@ def recoil():
               r'$p_T(t\bar t)$  [GeV]', r'$p_T(\ell^+\ell^-+j_1)$  [GeV]')
     plots = []
     for i, p in enumerate(PROC):
-        a = (.25, .5, 1., 1.)[i]
+        a = .25
         b = (203., 406., 512., 203.)[i]
         ticks = [x for x in (.3, 1, 3, 10, 30, 100, 300) if a <= x < b]
-        ylim = ((.14, 1.61, [.5, 1, 1.5]), (.17, 1.54, [.5, 1, 1.5]),
-                (.57, 1.57, [.7, 1, 1.3]), (.53, 1.61, [.7, 1, 1.3]))[i]
+        ylim = ((.14, 1.61, [.5, 1, 1.5]), (.15, 1.96, [.5, 1, 1.5]),
+                (.33, 3., [.5, 1., 2., 3.]), (.45, 2.37, [.5, 1, 1.5, 2]))[i]
         plots.append((p, 'born_pt', a, b, NAMES[i], labels[i], dict(ticks=ticks, ratios=ylim)))
-    five('born_pt', plots)
+    central_spectra('born_pt', plots)
 
 
 def rapidity():
@@ -166,13 +167,13 @@ def rapidity():
         options = dict(logx=False, logy=False, density=r'$d\sigma/d|y|$  [pb]', ticks=np.arange(0, hi+.01, .5),
                        ratios=(1-d, 1+d, [1-.5*d, 1., 1+.5*d]))
         plots.append((p, var, 0., hi, NAMES[i], labels[i], options))
-    five('rapidity', plots, tag=True)
+    central_spectra('rapidity', plots, tag=True)
 
 
 def hard():
     mass = r'$d\sigma/dm$ [pb/GeV]'
     pts = r'$d\sigma/dp_T$ [pb/GeV]'
-    five('hard', [
+    central_spectra('hard', [
         ('dy', 'll_m', 60, 150, 'Drell–Yan', r'$m_{\ell\ell}$  [GeV]',
          dict(logx=False, ticks=[60, 80, 100, 120, 140], density=mass,
               ratios=(.72, 1.28, [.8, 1, 1.2]))),
@@ -187,33 +188,39 @@ def hard():
               ratios=(.68, 1.23, [.8, 1, 1.2])))], tag=True)
 
 
-def classes():
+def classes(singlets=False):
     """Paper-style LHE event magnitudes and the inclusive showered spectrum."""
     rows = get('dist_signs')
     records = [(NAVY, '-', 'Showered total'), (TEAL, '-', 'H⁺ or W⁺'),
                (RUST, '--', '|H⁻| or |W⁻|'), (BLUE, '-', 'S⁺ or S₀⁺'),
-               (PURPLE, '--', '|S⁻|'), ('#aa7b20', '-', 'F⁺')]
+               (PURPLE, '--', '|S⁻| or |S₀⁻|'), ('#aa7b20', '-', 'F⁺')]
     fig, axes = plt.subplots(2, 2, figsize=(6.85, 5.83))
     fig.subplots_adjust(left=.101, right=.977, top=.887, bottom=.085, hspace=.46, wspace=.202)
-    fig.legend(handles=[Line2D([], [], color=c, lw=1.5, ls=ls, label=t) for c, ls, t in records],
+    fig.legend(handles=[Line2D([], [], color=c, lw=1.5, ls=ls, label=t if not k else 'LHE '+t)
+                        for k, (c, ls, t) in enumerate(records)],
                ncol=6, bbox_to_anchor=(.525, 1.), loc='upper center',
-               handlelength=1.5, handletextpad=.42, columnspacing=1.03, fontsize=7.95)
-    for i, (var, lo, hi, ticks) in enumerate((
-            ('tt_pt', 0, 250, [0, 10, 20, 50, 100, 200]),
-            ('tt_m', 346, 1500, [350, 500, 700, 1000, 1400]))):
-        for j, (tag, kind) in enumerate((('top_match', 'Δ'), ('top_anchor', 'Δr'))):
+               handlelength=1.22, handletextpad=.4, columnspacing=.95, fontsize=7.38)
+    specs = (('dy', 'll_pt', 0, 170, [0, 5, 10, 30, 80, 150], 10,
+              (1.e-4, 2600), r'$p_T(\ell^+\ell^-)$  [GeV]'),
+             ('jet', 'j2_pt', 10, 130, [10, 20, 30, 50, 80, 130], 0,
+              (1.e-4, 28), r'$p_T(j_2)$  [GeV]')) if singlets else (
+             ('top', 'tt_pt', 0, 250, [0, 10, 20, 50, 100, 200], 20,
+              (.00015, 300), r'$p_T(t\bar t)$  [GeV]'),
+             ('top', 'tt_m', 346, 1500, [350, 500, 700, 1000, 1400], 0,
+              (.000015, 6), r'$m_{t\bar t}$  [GeV]'))
+    for i, (p, var, lo, hi, ticks, lin, yr, label) in enumerate(specs):
+        for j, (tag, kind) in enumerate(((p+'_match', 'Δ'), (p+'_anchor', 'Δr'))):
             ax = axes[i, j]
             x, y, _ = spectrum(tag, var, lo, hi)
             w = np.diff(x)
-            if i == 0:
-                ax.set_xscale('symlog', linthresh=20, linscale=.65)
-                ax.set_ylim(.00015, 300)
-                ax.set_xlabel(r'$p_T(t\bar t)$  [GeV]')
+            if lin:
+                ax.set_xscale('symlog', linthresh=lin, linscale=.65)
+                ax.axvline(lin, ls=':', color=GRAY, lw=.85)
             else:
                 ax.set_xscale('log')
-                ax.set_ylim(.000015, 6)
-                ax.set_xlabel(r'$m_{t\bar t}$  [GeV]')
-            ax.set_title('Top pair  /  '+kind+' + folds', loc='left', pad=6, fontsize=9.8)
+            ax.set_ylim(*yr)
+            ax.set_xlabel(label)
+            ax.set_title(NAMES[PROC.index(p)]+'  /  '+kind+' + folds', loc='left', pad=6, fontsize=9.8)
             ax.set_yscale('log')
             ax.xaxis.set_minor_locator(NullLocator())
             ax.yaxis.set_minor_locator(NullLocator())
@@ -242,7 +249,11 @@ def classes():
                     ax.plot(((x[1:]+x[:-1])/2)[k], h[k], 'o' if n==2 else 's',
                             color=c, ms=3.6, mew=0)
             assert sum(int(r['n']) for r in match if r['cls']=='F' and r['sign']=='-1') == 0
-    save(fig, 'top_classes')
+    save(fig, 'dy_classes' if singlets else 'top_classes')
+
+
+def dy_classes():
+    classes(singlets=True)
 
 
 def jetcut():
@@ -300,9 +311,12 @@ def jets(rank):
         assert all(np.array_equal(x, v[0]) for v in start) and np.array_equal(start[1][1],ref)
         ranges = np.array([q[1] for q in start])
         bottom, top = ranges.min(axis=0), ranges.max(axis=0)
+        # Show the sampling errors on both varied predictions separately,
+        # including their common central denominator in the lower panel.
+        bounds = [ratio(start[k][1], start[k][2], ref, se) for k in (0, 2)]
         ticks = [k for k in [10, 20, 30, 50, 80, 130, 200] if lo<=k<=hi]
-        low = min(.73, .965*np.min(bottom/ref))
-        high = max(1.27, 1.04*np.max(top/ref))
+        low = min(.73, .965*min(np.min(v-s) for v, s in bounds))
+        high = max(1.27, 1.04*max(np.max(v+s) for v, s in bounds))
         spec = dict(logx=True, ticks=ticks, density=r'$d\sigma/dp_T$ [pb/GeV]',
                     ratios=(low, high, [v for v in (.5, .75, 1., 1.25, 1.5, 1.75, 2.)
                                        if low<v<high and not (high>1.7 and v in (1.25,1.75))]))
@@ -315,6 +329,11 @@ def jets(rank):
         step(a, x, ref/w, BLUE, lw=1.6)
         step(a, x, test/w, TEAL, lw=1.35)
         fill(b, x, bottom/ref, top/ref, color=shade)
+        for k, pos, (v, s) in zip((0, 2), (.23, .77), bounds):
+            xx = x[:-1]**(1.-pos)*x[1:]**pos
+            for ax, y, dy in ((a, start[k][1]/w, start[k][2]/w), (b, v, s)):
+                ax.errorbar(xx, y, dy, fmt='none', ecolor=BLUE, capsize=1.05,
+                            elinewidth=.62, capthick=.62, alpha=.81)
         step(b, x, np.ones_like(ref), BLUE, lw=1.)
         r, e = ratio(test, err, ref, se)
         assert min(r)>=low and max(r)<=high
@@ -885,8 +904,9 @@ def raw_page(name, plots, source='raw', sets=('match','cap','rawmc')):
     colors = BLUE, RUST, TEAL
     lines = '-', (0, (3, 1.65)), '-'
     items = ('Δ reference', 'Δr  ·  bounded MC term', 'Δr  ·  positive MC term')
-    legend = [Line2D([], [], color=c, lw=1.6, ls=l, label=t)
-              for c, l, t in zip(colors, lines, items)]
+    legend = [Line2D([], [], color=c, lw=1.6, ls=l, label=t, marker=m,
+                     mfc='white' if m == 's' else c, markersize=3.65)
+              for c, l, t, m in zip(colors, lines, items, ('', 's', 'o'))]
     fig, slots = frame(legend, height=5.89, gap=.445)
     for j, (proc, var, title, label, limits) in enumerate(plots):
         jets = var == 'nj'
@@ -909,6 +929,8 @@ def raw_page(name, plots, source='raw', sets=('match','cap','rawmc')):
             if lo == 0:
                 split = 3 if proc == 'dy' else 10
                 b.set_xscale('symlog', linthresh=split, linscale=.56)
+                for ax in (a, b):
+                    ax.axvline(split, ls=':', color=GRAY, lw=.8)
                 ticks = [0, 1, 3, 10, 30, 100, 200] if proc=='dy' else [0,5,10,30,100,300]
             else:
                 b.set_xscale('log')
@@ -944,6 +966,51 @@ def bounded():
         ('dy', 'j1_pt', 'Drell–Yan', r'$p_T(j_1)$  [GeV]', (.745,1.42,[.8,1.,1.3])),
         ('higgs', 'j1_pt', 'Gluon fusion', r'$p_T(j_1)$  [GeV]', (.82,1.185,[.9,1.,1.1]))])
 
+def input_response():
+    """Post-shower recoil spectra at fixed input hard events and paired seeds."""
+    src = get('input_bins')
+    tests = get('input_tests')
+    choices = (('nominal', 'Nominal', BLUE, 'o', .30),
+               ('pdf15', 'NLO PDF', RUST, 's', .50),
+               ('nlo15', 'NLO PDF + two-loop coupling', TEAL, '^', .70))
+    fig, axes = plt.subplots(3, 1, figsize=(7.18, 5.76))
+    fig.subplots_adjust(top=.888, bottom=.082, left=.097, right=.977, hspace=.61)
+    items = [Line2D([], [], marker=m, ms=3.2, color=c, label=title, lw=1.1,
+                    mfc=c if m == 'o' else 'white') for _, title, c, m, _ in choices]
+    fig.legend(handles=items, loc='upper center', bbox_to_anchor=(.52,1.007),
+               frameon=False, ncol=3, fontsize=8.35, columnspacing=1.9)
+    for ax, proc, var, label, scale, ticks, lim in zip(
+        axes, PROC, ('ll_pt', 'h_pt', 'tt_pt'), NAMES, (3,10,10),
+        ([0,1,3,10,30,100,230], [0,5,10,30,100,300], [0,5,10,30,100,300,550]),
+        ((.785,1.34), (.73,1.205), (.87,1.34))):
+        tag = proc+'_rawmc'
+        ax.set_xscale('symlog', linthresh=scale, linscale=.56)
+        ax.set_xticks(ticks, [str(x) for x in ticks])
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_xlim(0, ticks[-1])
+        ax.set_ylim(*lim)
+        ax.axhline(1., lw=.75, color=GRAY)
+        ax.yaxis.set_major_locator(MaxNLocator(5, steps=[1,2,5,10]))
+        ax.grid(axis='y', alpha=.21, lw=.54)
+        ax.set_title(label, color=NAVY, loc='left', fontweight='bold', fontsize=9.7, pad=4.5)
+        ax.set_ylabel('Δr / Δ', size=8.4, labelpad=3)
+        ax.tick_params(axis='both', labelsize=7.75, length=2)
+        out = []
+        for variant, _, c, m, pos in choices:
+            target = dict(tag=tag, var=var, test=variant)
+            t, = selectrows(tests, **target)
+            out.append(f"{float(t['chi2']):.1f}")
+            values = [v for v in selectrows(src, **target) if v['high'] != 'inf']
+            x = np.array([float(v['low']) for v in values]+[float(values[-1]['high'])])
+            y, s = [np.array([float(v[k]) for v in values]) for k in ('ratio','ratio_se')]
+            assert np.min(y-s)>lim[0] and np.max(y+s)<lim[1] and x[-1]==ticks[-1]
+            step(ax, x, y, c, lw=1., alpha=.8)
+            bars(ax, x, y, s, color=c, mark=m, offset=pos, logx=False)
+        ax.set_title('χ²  (19 bins)      '+'   /   '.join(out), loc='right',
+                     color=NAVY, fontsize=8.3, pad=4.5)
+    axes[-1].set_xlabel('Transverse momentum of the produced system  [GeV]', fontsize=8.5, labelpad=2)
+    save(fig, 'input_response')
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -967,3 +1034,5 @@ if __name__ == '__main__':
     competition()
     substitution()
     bounded()
+    input_response()
+    dy_classes()

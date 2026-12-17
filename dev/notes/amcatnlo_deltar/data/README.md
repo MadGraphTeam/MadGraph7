@@ -32,6 +32,7 @@ are separate experiments. They do not enter the event counts on page one.
 | Separate emitters | [first_competition_rates.csv](first_competition_rates.csv), [first_competition_inputs.csv](first_competition_inputs.csv) | Competing first emissions on each common Born state. Changing the bound for ISR also changes FSR wins. |
 | Upper bound in signed spectra | [first_raw_bins.csv](first_raw_bins.csv), [first_raw_tests.csv](first_raw_tests.csv), [first_bound_signs.csv](first_bound_signs.csv) | Fresh samples at fixed folding. The `cap` and `rawmc` runs use ordering 2 and differ in the native counterterm bound. The `bound` comparisons use the coarser bins of the coupling study. |
 | G interpolation | [first_response_nog.csv](first_response_nog.csv), [first_response_nog_tests.csv](first_response_nog_tests.csv) | The two subtraction measurements share one independent shower recording. See the [control calculation](../../../../tests/validation/deltar/local_emission/born_response/COMPARISON.md). |
+| Input variations in the continuation | [first_input_bins.csv](first_input_bins.csv), [first_input_tests.csv](first_input_tests.csv), [first_input_samples.csv](first_input_samples.csv) | Each hard event supplies three correlated shower outcomes. The two hard samples entering a difference are independent. The [controls](../../../../tests/validation/deltar/local_emission/continuation/README.md) leave the hard events fixed. |
 
 ## Earlier studies
 
