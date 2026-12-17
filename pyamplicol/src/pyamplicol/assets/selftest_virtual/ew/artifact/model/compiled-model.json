@@ -143842,7 +143842,7 @@
     "model_compiler_version": 17,
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "native_build_inputs_sha256": "dd13e25bace90790d2aef83841c06c69284af127cc665f2853731858bb0ea3c7",
-    "pyamplicol": "0.9.9.1",
+    "pyamplicol": "0.9.10.1",
     "sources_sha256": "23e11216783fc8395aa8a6355fdc4a5f054fe3491bbc7c562c70af626cc07ac4",
     "symbol_namespace_policy": "model-name-and-pyamplicol-registry-v1",
     "symbolica": "3.0.3",
