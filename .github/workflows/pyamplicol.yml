@@ -1055,6 +1055,16 @@ jobs:
           --no-build
           --require-all-targets
           --skip-clean-install
+      # MadGraph7 refuses a pyamplicol whose hash is not that of its sources.
+      - name: Check the source hash of the wheels against the checkout
+        run: |
+          expected="SOURCE_HASH = \"$(python source_hash.py)\""
+          find .artifacts/validated -name 'pyamplicol-*.whl' | grep -q .
+          for wheel in $(find .artifacts/validated -name 'pyamplicol-*.whl'); do
+            found=$(unzip -p "$wheel" pyamplicol/_source_hash.py)
+            echo "$wheel: $found"
+            [ "$found" = "$expected" ] || { echo "::error::expected $expected"; exit 1; }
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: pyamplicol-validated-release
