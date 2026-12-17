@@ -144,3 +144,44 @@ between these columns or between thresholds as independent.
   standard error in the same units as the corresponding column.
 * All entries are probabilities or differences of probabilities.
   Multiply by 100 for percent or percentage points, respectively.
+
+## Which part of the kernel changes the radiation probability?
+
+Use the positive Born exports of the previous section, with all of their
+step-2 split inputs still present. This replay compiles private copies of
+the channels, reuses the same random numbers and checks that the accepted
+Born events agree. The first three variants must also reproduce both the
+stored survival and the sum of intensities on each of the two lists. A
+second pass varies the G terms in the subtraction. That pass must deliver
+the identical Born sample, with different radiation coefficients allowed.
+
+```sh
+source env.sh
+T=MadGraph7/tests/validation/deltar/local_emission/sudakov
+W=local_radiation/paired_check
+for p in dy higgs top
+do
+    x=local_radiation/paired_sudakov/procs/$p
+    nice -n 18 python3 -I "$T/response_probe.py" "$x" "$W/response/$p"
+    nice -n 18 python3 -I "$T/response_probe.py" "$x" "$W/response/${p}off" --off
+    nice -n 18 python3 -I "$T/response_analysis.py" "$W/extended" "$W/cpana" \
+        "$p" "$W/response/$p" --off "$W/response/${p}off"
+done
+```
+
+The output columns for ISR and FSR are *competing* first-emission
+probabilities. The sum gives the total probability, including the
+within-event correlation in its error. The intensity columns instead
+give mean sums of the screened rates before competition. All thresholds
+are at least 10 GeV, above the largest empty-state restart.
+
+The reference for these comparisons is the third MG variant (evolution
+ordering and ISR damping). `unbound` removes the upper bound on the
+positive native MC term. `born_alpha` replaces the Born powers of the
+strong coupling in the hazard by their value on the Born. `spectator`
+evaluates the PDFs on the non-emitting beam, or both beams for FSR,
+at the Born scale using the real momentum fractions. `both` applies both
+scale replacements. The one-loop option uses five flavours above
+10 GeV. The hard difference, remnant and signed sample are outside this
+Born-shower test. A shift in its probability is not a prediction of an
+equal shift in a matched cross section.

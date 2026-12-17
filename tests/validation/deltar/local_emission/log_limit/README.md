@@ -173,7 +173,9 @@ Use the values in `first_curvature_inputs.csv` for the other rows. For
 the scalar also give the generator its model path using `--model`.
 The optional `--ctiny N` replaces the common ISR angular endpoint
 by 5 times 10 to the power −N in the private export. Its default, 7,
-leaves the code unchanged. To repeat an existing shower in a fresh
+leaves the code unchanged. The fine DY sample in `llfloor` uses `--ctiny 10`,
+level 3, seed 767823, 6000 events, and 384 showers from seed 79101.
+To repeat an existing shower in a fresh
 work root, copy its `data/` records, the source files for the validation
 of the generator card, and its banner with the same relative paths.
 Then invoke only `scale_shower.py` with the new seed and replica count.
@@ -189,7 +191,8 @@ nice -n 18 g++ -std=c++17 -shared -fPIC -O2 -I"$PYTHIA8/include" \
     "$T/edge_pdf.cc" -o "$W/edge.so" -L"$PYTHIA8/lib" \
     -Wl,-rpath,"$PYTHIA8/lib" -lpythia8 -ldl
 set -- --run dy dy "$W/llbig" --run dy4 dy "$W/llhalf"
-nice -n 18 python3 -I "$T/angular.py" "$W/angle" --lib "$W/edge.so" "$@"
+nice -n 18 python3 -I "$T/angular.py" "$W/angle" --lib "$W/edge.so" "$@" \
+    --run dyfine dy "$W/llfloor"
 set -- "$@" --run higgs higgs "$W/llbig" --run higgs4 higgs "$W/llhalf"
 nice -n 18 python3 -I "$T/curvature.py" "$W/curvature" "$@"
 nice -n 18 python3 -I "$T/endpoint.py" "$W/edge" --lib "$W/edge.so" "$@" \

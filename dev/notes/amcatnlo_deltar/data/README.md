@@ -1,11 +1,42 @@
 # Numerical evidence for MC@NLO–Δr
 
-The [PDF](../amcatnlo_deltar.pdf) and [Typst source](../amcatnlo_deltar.typ)
-use these tables. [plot.py](../plot.py) regenerates the figures locally
-without running the generator. The [validation guide](../../../../tests/validation/deltar/README.md)
-gives the generator settings and replay commands.
+The [report](../amcatnlo_deltar.pdf) and its [Typst source](../amcatnlo_deltar.typ)
+use the tables whose names begin with `first_`. Each CSV has a header and each
+figure uses the archived numerical values. Rebuild from the MadGraph7 root
+with Python, NumPy, Matplotlib and Typst.
 
-## Start with the sign decomposition
+```sh
+D=dev/notes/amcatnlo_deltar
+for script in first_figures first_infrared first_weak first_shapes
+do
+    python3 "$D/$script.py" || exit 1
+done
+typst compile "$D/amcatnlo_deltar.typ"
+```
+
+The [generation guide](../../../../tests/validation/deltar/local_emission/README.md)
+describes the validation programs. Read the physical settings from the run
+records for each test. The high-mass, fixed-coupling and threshold controls
+are separate experiments. They do not enter the event counts on page one.
+
+| Measurement | Tables | Statistical unit |
+| --- | --- | --- |
+| Five methods in four processes | [first_benchmarks.csv](first_benchmarks.csv), [first_classes.csv](first_classes.csv) | Unweighted event. For Δr the radiative class contains W and F. The Born class is S₀. The independent virtual stream is empty. |
+| Integrand signs | [first_signs.csv](first_signs.csv), [first_proposals.csv](first_proposals.csv) | Weighted trial before unweighting. Keep the sign and absolute-weight integrals distinct. |
+| Absolute distributions | [first_dist_runs.csv](first_dist_runs.csv), [first_dist_bins.csv](first_dist_bins.csv), [first_dist_tests.csv](first_dist_tests.csv) | Hard event, with one shower. The associated `start` and `lower` tables vary shower starts and generation cuts. |
+| Weak coupling and independent real rates | [first_weak_limits.csv](first_weak_limits.csv), [first_weak_shape_tests.csv](first_weak_shape_tests.csv), [first_weighted_tests.csv](first_weighted_tests.csv), [first_replica_tests.csv](first_replica_tests.csv) | Separate hard samples at each coupling. The tests account for correlations between cumulative cuts. |
+| Paired no-emission probabilities | [first_survival_runs.csv](first_survival_runs.csv), [first_survival.csv](first_survival.csv) | Born event. Pair the lists, Pythia replicas and restart choices before estimating errors. |
+| Repeated showers at fixed hard kinematics | [first_replay_rates.csv](first_replay_rates.csv), [first_replay_cov.csv](first_replay_cov.csv), [first_threshold_motion.csv](first_threshold_motion.csv) | Hard event clustered across shower seeds, couplings and recoil thresholds. |
+| First-order reference | [first_response_cuts.csv](first_response_cuts.csv), [first_response_moments.csv](first_response_moments.csv) | Born shower response and an independent integration of the hard term. |
+| Long logarithmic interval | [first_curvature_fits.csv](first_curvature_fits.csv), [first_edge_fits.csv](first_edge_fits.csv), [first_angle_fit.csv](first_angle_fit.csv) | Positive Born record, including repeated showers. The [logarithmic checks](../../../../tests/validation/deltar/local_emission/log_limit/README.md) can be repeated from the corresponding moments and input records. |
+
+## Earlier studies
+
+The remaining index documents separate historical samples. The report
+uses the first-emission prescription above. The historical numbers have
+different event classes and settings. Their figure script is [plot.py](../plot.py).
+
+### Sign decomposition
 
 For the guarded symmetric run, filter `run=symmetric`. Each of the
 first three processes has 50,000 unweighted events. The corresponding
@@ -31,7 +62,7 @@ means neither group alone suffices. The history assignment depends on
 the subtraction scheme. These labels describe calculations before the
 output shower.
 
-## Repeated top samples
+### Repeated top samples
 
 The [two primary tests](../../../../dev/plans/deltar_hard_repeat.md)
 were specified before looking at the new hard samples. A separate
@@ -59,7 +90,7 @@ independent samples, so the two pulls need not agree.
   use the row labelled `lhe`. [Four more shower seeds](retry_replica_bins.csv)
   use the original hard events again.
 
-## Run families and statistical units
+### Run families and statistical units
 
 | Prefix or table | Scope |
 | --- | --- |

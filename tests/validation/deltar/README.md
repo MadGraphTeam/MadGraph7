@@ -815,11 +815,14 @@ gfortran -O2 -fcheck=all -J"$W" Template/NLO/SubProcesses/deltar_pairing.f90 \
     "$T/pairing.f90" -o "$W/pairing"
 "$W/pairing"
 python3 "$T/toy.py" --out "$W/toy"
-python3 "$D/plot.py"
+for script in first_figures first_infrared first_weak first_shapes
+do
+    python3 "$D/$script.py" || exit 1
+done
 typst compile "$D/amcatnlo_deltar.typ" "$W/amcatnlo_deltar.pdf"
 ```
 
-The last two commands rebuild the published figures and PDF using the
+The loop and the Typst command rebuild the published figures and PDF using the
 archived tables in `$D/data`. To report a new campaign, replace the
 tables with your results and update the numerical discussion in the source.
 The v009 toy model is an unpublished working note outside this repository.

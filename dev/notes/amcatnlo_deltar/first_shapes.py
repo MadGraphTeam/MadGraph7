@@ -614,6 +614,196 @@ def convention_test():
                bbox_to_anchor=(.52, 1.026), columnspacing=1.7, handletextpad=.45, labelspacing=.35)
     save(fig, 'conventions')
 
+
+def ir_inputs():
+    fig, axs = plt.subplots(2, 3, figsize=(8.1, 4.36), sharex=True)
+    fig.subplots_adjust(left=.079, right=.985, wspace=.31, hspace=.19, top=.791, bottom=.117)
+    cases = [('p05_minus_base', r'Pythia  ·  $p_{T0}=0.5$ GeV', RUST, 'o'),
+             ('pdf15_minus_base', 'Pythia  ·  NLO PDF', BLUE, 's'),
+             ('nlo_minus_base', 'Pythia  ·  NLO PDF and two loops', PURPLE, 'D'),
+             ('change_damp', 'Damped MG + continuation', TEAL, 'o')]
+    for j, proc in enumerate(PROC[:3]):
+        d = survival_data(proc)
+        top, low = axs[:, j]
+        x = d['t_GeV']
+        show = (x >= 1.) & (x <= 60.)
+        top.set_title(NAMES[j], fontsize=9.7)
+        for ax in (top, low):
+            ax.set_xscale('log')
+            ax.set_xlim(.9, 66.)
+            ax.set_xticks([1, 2, 5, 10, 20, 50], ['1', '2', '5', '10', '20', '50'])
+            ax.xaxis.set_minor_locator(NullLocator())
+            ax.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
+            ax.axhline(0., color=NAVY, lw=.7)
+            ax.tick_params(labelsize=8.1, pad=2)
+            ax.grid(axis='y')
+        for key, label, color, mark in cases:
+            axis = low if key == 'change_damp' else top
+            axis.errorbar(x[show], 100*d[key][show], yerr=100*d[key+'_se'][show],
+                          fmt=mark+'-', color=color, label=label, ms=3., lw=1.2, mew=.8,
+                          mfc=color if axis is low else 'white', capsize=1.7, elinewidth=.9)
+        low.set_xlabel(r'Evolution $p_T$  [GeV]')
+    axs[0, 0].set_ylabel('Pythia shift  [pp]')
+    axs[1, 0].set_ylabel('MG − Pythia  [pp]')
+    fig.legend([Line2D([], [], marker=m, lw=1.2, color=c, markersize=3.6,
+                       mfc='white' if k != 'change_damp' else c) for k, _, c, m in cases],
+               [s for _, s, _, _ in cases], loc='upper center', ncol=2, fontsize=8.35,
+               bbox_to_anchor=(.535, 1.012), columnspacing=3., handlelength=2.2)
+    save(fig, 'ir_inputs')
+
+
+def beta_test():
+    records, fits = get('replay_rates'), get('replay_fixed')
+    fig, axs = plt.subplots(2, 3, figsize=(8.1, 4.43))
+    fig.subplots_adjust(left=.077, right=.986, top=.838, bottom=.12,
+                        wspace=.31, hspace=.49)
+    for n, p in enumerate(PROC[:3]):
+        def keep(r):
+            return r['process'] == p and r['level'] == '2' and r['cut'] == '30'
+        denom = float(next(r['tree'] for r in get('response_cuts')
+                           if r['process'] == p and r['cut'] == '30'))
+        a, b = axs[:, n]
+        a.set_title(NAMES[n], fontsize=9.6)
+        for axis, key, marker, color, label in (
+                (a, 'regular_abs', 'o', TEAL, 'No forced conversion'),
+                (a, 'forced_abs', 's', RUST, 'At least one forced conversion'),
+                (b, 'net', 'o', BLUE, 'Net change, all histories')):
+            data = [r for r in records if keep(r) and r['measure'] == key]
+            data.sort(key=lambda r: float(r['beta']))
+            x, y, err = np.array([[float(r[k]) for r in data] for k in ('beta', 'value', 'se')])
+            scale = 100. / denom
+            axis.errorbar(x, scale*y, yerr=scale*err, fmt=marker+('-' if axis is a else ''),
+                          label=label, color=color, lw=1.05, ms=3.6, elinewidth=.9,
+                          capsize=1.8, mfc=color if marker == 'o' else 'white')
+        model = next(r for r in fits if keep(r) and r['measure'] == 'net' and r['degree'] == '1')
+        line = np.array([0., .25])
+        b.plot(line, scale*(line*float(model['slope'])+float(model['intercept'])),
+               lw=1.25, color=BLUE)
+        b.axhline(0, color=NAVY, lw=.65)
+        a.set_xscale('log', base=2)
+        a.set_yscale('log')
+        a.set_xlim(2.**-15.7, .345)
+        a.set_xticks(np.exp2([-15., -8., -5., -2.]), [r'$2^{-15}$', '1/256', '1/32', '1/4'])
+        a.set_ylim(.00023, 20.)
+        a.set_yticks([.001, .01, .1, 1., 10.], ['0.001', '0.01', '0.1', '1', '10'])
+        b.set_xlim(-.012, .266)
+        b.set_xticks([0., .0625, .125, .1875, .25], ['0', '1/16', '1/8', '3/16', '1/4'])
+        b.yaxis.set_major_locator(MaxNLocator(4))
+        b.set_xlabel(r'Shower coupling factor  $\beta$')
+        for ax in (a, b):
+            ax.grid(axis='y')
+            ax.tick_params(labelsize=8., pad=2)
+            ax.minorticks_off()
+    axs[0, 0].set_ylabel('All crossings  [% of R]')
+    axs[1, 0].set_ylabel('Net shift  [% of R]')
+    fig.legend(loc='upper center', handles=[k for ax in axs[:, 0] for k in ax.get_legend_handles_labels()[0]],
+               ncol=3, bbox_to_anchor=(.52, 1.004), handlelength=2., columnspacing=2.2, fontsize=8.4)
+    save(fig, 'shower_scan')
+
+
+def conversion_test():
+    fig, axs = plt.subplots(1, 3, figsize=(8.1, 2.85))
+    fig.subplots_adjust(left=.082, right=.984, bottom=.201, top=.756, wspace=.37)
+    for n, p in enumerate(PROC[:3]):
+        a = axs[n]
+        a.set_title(NAMES[n], fontsize=9.6)
+        rows = [r for r in get('threshold_motion') if r['process'] == p and int(r['cut']) <= 50]
+        x = np.array([int(r['cut']) for r in rows])
+        denom = np.array([float(next(row['tree'] for row in get('response_cuts')
+                                     if row['process'] == p and row['cut'] == r['cut']))
+                          for r in rows])
+        for i, (key, label, marker, color) in enumerate((
+                ('up', 'Into selection', '^', TEAL), ('down', 'Out of selection', 'v', RUST),
+                ('net', 'Net change', 'o', BLUE))):
+            v, e = np.array([[float(r[k]) for r in rows]
+                             for k in (key, key+'_se')]) * (100./denom)
+            a.errorbar(np.arange(len(x))+(i-1)*.21, v, yerr=e, fmt=marker, color=color, label=label,
+                       ms=4., capsize=2., elinewidth=1., mfc='white' if i != 2 else color)
+        a.set_xticks(np.arange(len(x)), x)
+        a.set_xlim(-.55, len(x)-.45)
+        a.set_xlabel(r'Recoil cut  [GeV]')
+        a.axhline(0., lw=.75, color=NAVY)
+        a.grid(axis='y')
+        a.tick_params(labelsize=8., pad=2)
+        a.yaxis.set_major_locator(MaxNLocator(5))
+    axs[0].set_ylabel('Transfer  [% of R]')
+    fig.legend(loc='upper center', handles=axs[0].get_legend_handles_labels()[0],
+               ncol=3, bbox_to_anchor=(.52, 1.016), handlelength=2., columnspacing=3., fontsize=8.6)
+    save(fig, 'thresholds')
+
+def angular_test():
+    data = get('angle_slopes')
+    fig, axs = plt.subplots(2, 2, figsize=(8.1, 4.05), sharex=True,
+                            gridspec_kw={'height_ratios': [2.1, 1]})
+    fig.subplots_adjust(left=.101, right=.982, top=.813, bottom=.141, wspace=.225, hspace=.11)
+    for j, key in enumerate(('dy','dy4')):
+        top, low = axs[:, j]
+        rows = [r for r in data if r['run'] == key]
+        x = np.array([float(r['right'])-.25 for r in rows])
+        def vec(k):
+            return 1.e3*np.array([float(r[k]) for r in rows])
+        top.set_title(r'$\lambda=1/%d$' % (8*2**j), loc='left', fontsize=9.8)
+        top.plot(x, vec('forecast'), color=RUST, lw=1.7, label='Angular cutoff prediction')
+        top.plot(x, vec('diag'), color=PURPLE, lw=1.1, ls='--', label='Same-flavour part')
+        top.errorbar(x, vec('gap'), yerr=vec('gap_se'), color=TEAL, fmt='o', ms=3.6, lw=1.,
+                     mec=TEAL, mfc='white', capsize=2., label='Pythia − MG')
+        low.errorbar(x,vec('residual'),yerr=vec('residual_se'),
+                     color=BLUE,fmt='o',ms=3.25,lw=.9,capsize=2.)
+        low.set_xlabel(r'$L = \ln(Q/t)$')
+        for a in (top,low):
+            a.grid(axis='y')
+            a.axhline(0., lw=.75, color=NAVY)
+            a.set_xticks([3,4,5,6,7,8,9])
+            a.set_xlim(2.94,9.56)
+            a.tick_params(labelsize=8.1,pad=2)
+            a.yaxis.set_major_locator(MaxNLocator(5 if a is top else 3))
+            a.axvspan(5.,9.5,color=BLUE,alpha=.048)
+    axs[0,0].set_ylabel(r'Slope gap  [$10^{-3}$]')
+    axs[1,0].set_ylabel(r'Residual  [$10^{-3}$]')
+    handles, labels = axs[0,0].get_legend_handles_labels()
+    fig.legend([handles[i] for i in [2,0,1]],[labels[i] for i in [2,0,1]],
+               loc='upper center', ncol=3, bbox_to_anchor=(.53,1.005),
+               columnspacing=2.3, handlelength=2.55, fontsize=8.6)
+    save(fig,'angular')
+
+
+def open_window():
+    fig, axs = plt.subplots(2, 2, figsize=(8.1,4.06), sharex='col',
+                            gridspec_kw={'height_ratios': [2., 1.]})
+    fig.subplots_adjust(left=.096, right=.983, top=.807, bottom=.14, wspace=.218, hspace=.1)
+    data = get('curvature_lines')
+    for j, key in enumerate(('dy','higgs')):
+        a, b = axs[:, j]
+        a.set_title(('Light Drell–Yan','Gluon fusion')[j], loc='left', fontsize=9.7)
+        for level, marker in [(3,'o'), (4,'s')]:
+            run = key+('4' if level == 4 else '')
+            for source, ax, color in [('MG',a,TEAL), ('PY',a,BLUE), ('MG-PY',b,RUST)]:
+                rows = [r for r in data if r['run'] == run and r['source'] == source]
+                logs, value, err = np.array([[float(r[k]) for r in rows] for k in ('L','value','se')])
+                if len(logs)==0:
+                    raise ValueError(run)
+                factor = 2.**(level-3)
+                ax.errorbar(logs+.033*(level-3.5),factor*value,yerr=factor*err,
+                            fmt=marker+'-',color=color,ms=3.45, mfc='white' if level == 4 else color,
+                            lw=1.1, capsize=1.6,elinewidth=.97)
+        for ax in (a,b):
+            ax.tick_params(labelsize=8.,pad=2)
+            ax.yaxis.set_major_locator(MaxNLocator(5 if ax is a else 3))
+            ax.grid(axis='y')
+            ax.axvspan(3.,7.5,color=TEAL,alpha=.054)
+            ax.set_xticks([1,2,3,4,5,6,7]+([] if j else [8,9]))
+            ax.set_xlim(.75, 7.8 if j else 9.8)
+        b.axhline(0.,color=NAVY,lw=.7)
+        b.set_xlabel(r'$L=\ln(Q/t)$')
+    axs[0,0].set_ylabel(r'$-\ln\,\langle\Pi\rangle$')
+    axs[1,0].set_ylabel('MG − Pythia')
+    fig.legend([Line2D([],[],lw=1.7,color=c) for c in (TEAL,BLUE)]+[
+        Line2D([],[],marker=m,color=NAVY,ms=4.,lw=0,mfc=f) for m,f in [('o',NAVY),('s','white')]],
+        ['MG lists','Pythia',r'$\lambda=1/8$', r'$\lambda=1/16$  ·  exponent doubled'],
+        loc='upper center', ncol=4,bbox_to_anchor=(.53,1.01),columnspacing=2.35,
+        handlelength=2.,fontsize=8.6)
+    save(fig,'open')
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -629,3 +819,8 @@ if __name__ == '__main__':
     repeat_test()
     difference_test()
     convention_test()
+    ir_inputs()
+    beta_test()
+    conversion_test()
+    angular_test()
+    open_window()

@@ -219,8 +219,12 @@ passes a separate test of its perturbative order.]
  refbody("10–15", <points>, [Perturbative and infrared tests]),
  refbody("16–20", <dists>, [Differential cross sections]),
  refbody("21–24", <scale1>, [Shower scales and extra jets]),
- refbody("25–26", <bornpair>, [Sudakov and shower restart]),
- refbody("27–30", <direct>, [Power tests and reference offset]))
+ refbody("25–27", <bornpair>, [Sudakov and shower restart]),
+ refbody("28–29", <direct>, [Independent rate predictions]),
+ refbody("30–31", <betascan>, [Shower and threshold effects]),
+ refbody("32–33", <offset>, [Reference at first order]),
+ refbody("34–35", <large>, [Sudakov curvature and PDFs]),
+ refbody("36", <angles>, [Forward phase space]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -1234,7 +1238,44 @@ this difference intact. The test gives no reason to remove the plateau.]
 #fine[#link(<smallq>)[Single-line interpolation]   ·   #link(tests+"sudakov/survival.py")[Eventwise decomposition]   ·   #link(data+"first_survival.csv")[Measurements and paired errors]]
 
 #pagebreak()
-#chapter("27","Validation   /   Higgs recoil", [A direct test of the extra power],
+#chapter("27","Validation   /   Infrared inputs",[How much does the shower tune matter?],
+[Keep the Born event and its starting scales fixed. Change either the ISR regulator, the shower PDF, or the PDF together with the running coupling.]) <irinputs>
+
+#image("first_ir_inputs.svg",width:100%)
+#fine[Change in the probability of no first emission above $t$, relative to
+the same nominal Pythia shower in both rows. Each of the three alternative
+showers uses #pn("controls") independent replicas per Born event. Errors
+are paired by Born event. Vertical scales differ by panel.]
+
+#headingline[The infrared regulator changes a resolved rate]
+Pythia multiplies the ISR rate by $t^2/(t^2+p_(T 0)^2)$ and evaluates
+$alpha_s$ at $sqrt(t^2+p_(T 0)^2)$. Lowering $p_(T 0)$ from 2 to 0.5 GeV increases the rate,
+so fewer events have an empty shower above 1 GeV. In Drell–Yan the
+survival falls from #psval(psrec("dy",1),"py_t") to
+#psval(psrec("dy",1),"p05"). MG without that damping gives
+#psval(psrec("dy",1),"shower_t") after continuation.
+This effect extends above the lower cutoff. Changing the curve below 1 GeV cannot reproduce it.
+
+#let variantone(c) = {
+ let r = psrec(c.first(),1)
+ (c.at(1),..("py_t","pdf15","nlo","shower_damp").map(k=>psval(r,k)),psdiff(r,"damp_minus_nlo"))
+}
+#table(columns:(1.14fr,.93fr,.93fr,.93fr,1fr,1.5fr),align:(left,right,right,right,right,right),inset:4pt,
+ [At 1 GeV], [Nominal], [NLO PDF], [Both], [MG + PS], [MG − both (pp)],
+ ..wc.map(variantone).flatten())
+#fine[Nominal uses Pythia set 13 and one-loop running with $alpha_s(m_Z)=0.118$.
+The PDF control uses set 15. “Both” also uses two-loop running at 0.119.
+All four columns keep $p_(T 0)=2$ GeV.]
+
+#panel[*What survives the change?* The PDF alone increases Drell–Yan survival and
+decreases Higgs survival. The top-pair discrepancy around 30 GeV is much larger
+than any of the three shower changes. It needs a test of the radiation kernel at
+those scales.]
+
+#fine[#link(data+"first_survival.csv")[All variations and paired errors]   ·   #link(tests+"sudakov/py_first.cc")[Shower recorder]   ·   #link(<bornpair>)[Born experiment]]
+
+#pagebreak()
+#chapter("28","Validation   /   Higgs recoil", [A direct test of the extra power],
 [Subtract the leading term inside each integration draw. The difference keeps its precision as the coupling shrinks.]) <direct>
 
 #image("first_weighted.svg",width:100%)
@@ -1268,7 +1309,7 @@ folds and both radiation lists.]
 #fine[#link(tests+"integrand/README.md")[MINT measurement]   ·   #link(data+"first_weighted_bins.csv")[Rates]   ·   #link(data+"first_weighted_cov.csv")[Covariance]   ·   #link(data+"first_weighted_tests.csv")[Independent tests]]
 
 #pagebreak()
-#chapter("28","Validation   /   Statistical stability",[Repeating the Higgs measurement],
+#chapter("29","Validation   /   Statistical stability",[Repeating the Higgs measurement],
 [The first Higgs sample gave a poor quadratic extrapolation. New hard events and independent showers test whether the same discrepancy recurs.]) <replication>
 
 #image("first_replica.svg",width:100%)
@@ -1310,7 +1351,97 @@ the small-recoil Sudakov behaviour as a separate question.]
 #fine[#link(data+"first_replica_inputs.csv")[Repeat samples]   ·   #link(data+"first_replica_tests.csv")[Finite-coupling tests]   ·   #link(data+"first_replica_fits.csv")[Extrapolations]   ·   #link(tests+"integrand/repeats.py")[Pooling and fit code]]
 
 #pagebreak()
-#chapter("29","Validation   /   A first-order prediction for Δ", [Why the reference can miss the real],
+#chapter("30","Validation   /   Shower coupling",[Isolating the effect of the continuation],
+[Freeze the Δr hard events at $lambda=1/4$. Change only the coupling of the subsequent Pythia shower, setting $alpha_s^"PS"=0.118 beta$. Count crossings of the 30 GeV recoil cut in both directions.]) <betascan>
+
+#image("first_shower_scan.svg",width:100%)
+#fine[Upper panels use logarithmic axes. Each crossing counts with its absolute weight.
+Lower panels use linear axes and the signed change. Each panel uses the corresponding
+independent real coefficient $R$ above 30 GeV as its reference. The fits in blue allow a free intercept.]
+
+#headingline[Shower fluctuations and hard-event statistics]
+For each of 110,000 hard events per process, average ten showers in Drell–Yan and
+Higgs production and eleven for top pairs. Reuse the seeds across $beta$.
+With $d=bold(1)_(p_T^"PS">30)-bold(1)_(p_T^"LHE">30)$, measure
+$sum abs(w d)$ and $sum w d$, divided by $lambda^(b+1)$.
+The fit uses the covariance across all seven couplings, grouping by hard
+event. Counting each shower as independent would underestimate the error.
+
+#let bf=tabledata("replay_fixed").filter(r=> r.cut=="30")
+#let bstat(p,m,d,k) = {
+ let r=bf.find(r=>r.process==p and r.measure==m and r.degree==d)
+ float(r.at(k))
+}
+#let brate(p) = {
+ let c=(m,d)=>fixed(bstat(p.first(),m,d,"chi2"),1)
+ let z=k=>bstat(p.first(),"net","1",k)
+ let q=if p.first()=="higgs" {5} else {3}
+ (p.at(1), c("absolute","1"), c("absolute","2"), c("net","1"),
+   [#if z("intercept") < 0 {[−]}#fixed(calc.abs(z("intercept")),q) ± #fixed(z("se"),q)])
+}
+#table(columns:(1.18fr,1fr,1fr,1fr,1.57fr),inset:4pt,align:(left,right,right,right,right),
+ [Fit $chi^2$], [All, linear], [All, quad.], [Net, linear], [Net intercept (pb)],
+ ..wc.map(brate).flatten())
+#fine[Five degrees of freedom for the linear fit and four for the quadratic.
+At the smallest $beta$ the lower error bars for the two single-count bins
+extend below the displayed logarithmic range.]
+
+#panel[The net effect is consistent with a term linear in the shower coupling and
+a zero intercept. The total amount crossing the cut shows curvature and retains
+a small contribution at the weakest coupling. Its origin can be identified event by event.]
+
+#fine[#link(data+"first_replay_rates.csv")[Rates]   ·   #link(data+"first_replay_cov.csv")[Covariance]   ·   #link(data+"first_replay_fixed.csv")[Fixed hard sample]   ·   #link(data+"first_replay_joint.csv")[Joint scan]   ·   #link(tests+"continuation/reco_statistics.py")[Fit code]]
+
+#pagebreak()
+#chapter("31","Validation   /   Heavy quarks",[What moves when the coupling is tiny?],
+[At $beta=2^(-15)$ the shower still has to supply incoming charm and bottom quarks. The resulting recoil can move an event across a cut even when ordinary radiation is rare.]) <threshold>
+
+#image("first_thresholds.svg",width:100%)
+#fine[Only histories consisting entirely of forced conversions enter the plot.
+The two transfer rates use signed event weights. The net change is their difference.
+Rates use the normalization of the previous page with $R$ evaluated above each cut.
+The four cuts share events. Errors are statistical.]
+
+#headingline[Account for every crossing]
+Repeat the same shower with the ISR and FSR branching counts recorded.
+Every original bin, sign and shower classification is recovered. The sample
+below requires at least one conversion and exactly as many ISR branchings as
+conversions, with no other radiation.
+
+#let thr=tabledata("threshold_motion").filter(r=>r.cut=="30")
+#let ths=tabledata("threshold_starts")
+#let throw(c) = {
+ let r=thr.find(r=>r.process==c.first())
+ let t=ths.find(r=>r.process==c.first())
+ (c.at(1),[#r.only_threshold / #r.transitions],nfmt(int(t.pure_showers)),
+   fixed(float(t.q50),2),fixed(float(t.q99),2),fixed(float(t.max_over_mass),3))
+}
+#table(columns:(1.13fr,1.2fr,1fr,.8fr,.8fr,1.27fr),align:(left,right,right,right,right,right),inset:4pt,
+ [Process], [At 30 GeV], [Showers], [Median], [99th pct.], [Max. ratio],
+ ..wc.map(throw).flatten())
+#fine[Second column gives pure conversion crossings over all crossings.
+The remaining columns cover every pure conversion history, including events that stay
+in their bin. Quantiles refer to $abs(delta p_T)$ in GeV. The ratio divides that
+shift by the sum of the converted quark masses in each shower.]
+
+#headingline[Why the limit is different]
+For a heavy quark $Q$, the backward evolution near threshold samples
+$dif t^2/t^2$ over $m_Q^2 <= t^2 <= 2m_Q^2$. With a fixed coupling,
+the branching probability conditional on supplying that quark has no
+overall factor of $alpha_s$. In the global ISR recoil map the branch
+transverse momentum satisfies
+$ p_(T,"corr")^2=t^2-m_Q^2-z (Q^2(Q^2+m_Q^2))/m_"dip"^2 <= m_Q^2 . $
+Here $Q^2$ is the spacelike virtuality in magnitude. The last column tests
+the observed hard-system displacement separately.
+
+#panel[*Consequence.* These are mass-scale recoils. At 30 GeV they account for
+nearly all crossings in the weakest shower. In Drell–Yan the net effect grows from
+$-0.048 plus.minus 0.069$% of $R$ at 30 GeV to $+0.187 plus.minus 0.046$% at 10 GeV.]
+
+#fine[#link(data+"first_threshold_motion.csv")[Signed transfers]   ·   #link(data+"first_threshold_starts.csv")[Recoil quantiles]   ·   #link(tests+"continuation/threshold_motion.py")[Event checks]   ·   #link("https://github.com/ValentinHirschi/pythia8/blob/64df91be2111ff89a096d13fa120dbdc669309e0/src/SimpleSpaceShower.cc#L1557")[Threshold implementation]]
+
+#pagebreak()
+#chapter("32","Validation   /   A first-order prediction for Δ", [Why the reference can miss the real],
 [At fixed recoil above the cutoff, the reference contains the shower's first emission on the Born sample. Measure this term separately from the subtraction.]) <offset>
 
 #headingline[Two measurements before the extrapolation]
@@ -1350,7 +1481,7 @@ to 2.7 against the prediction. The quadratic fits have larger errors.]
 #fine[#link(data+"first_response_bins.csv")[Bin coefficients]   ·   #link(data+"first_response_tests.csv")[Correlated tests]   ·   #link(tests+"hard_limit/README.md")[Hard measurement]   ·   #link(tests+"born_response/COMPARISON.md")[Born response]]
 
 #pagebreak()
-#chapter("30","Validation   /   Reference conventions", [Which choices survive the scan?],
+#chapter("33","Validation   /   Reference conventions", [Which choices survive the scan?],
 [Holding a PDF grid fixed while shrinking the coupling decouples the PDF scale dependence from its usual perturbative counting. Test each convention in turn.]) <scaleoffset>
 
 #image("first_conventions.svg",width:100%)
@@ -1385,3 +1516,124 @@ coupling test. The physical runs and the signs on page one all retain their
 stated settings.]
 
 #fine[#link(data+"first_response_cuts.csv")[All scale choices]   ·   #link(data+"first_response_moments.csv")[Cross-cut covariance]   ·   #link(code+"fks_singular.f")[Scale owner]   ·   #link(tests+"born_response/measure.py")[Reconstruction]]
+
+#pagebreak()
+#chapter("34","Validation   /   Sudakov curvature",[Opening a long radiation interval],
+[To see the double logarithm above the shower cutoff, raise the hard scale. A fixed coupling makes the expected coefficient independent of the tune.]) <large>
+
+#image("first_open.svg",width:100%)
+#fine[Same Born states in each comparison. The upper panels show the negative log of
+the mean survival down to $t$. The lower panels give the paired differences. Open
+squares show twice the exponent at half the coupling. The shading marks the fit.]
+
+#headingline[Measure the coefficient where emissions are resolved]
+Use $sqrt(s)=200$ TeV, $m_(ell ell)>20$ TeV for light Drell–Yan and a
+25 TeV scalar to test gluon radiation. These masses serve only to separate scales.
+Fix the PDFs at 100 GeV and $alpha_s=0.118 lambda$. Use the evolution scale $t$,
+with no ISR damping. Each Born event supplies the two MG lists and 384 Pythia
+showers. For $Q=sqrt(hat(s)_B)$ and $L=ln(Q/t)$, fit
+$ -ln ⟨ Pi ⟩ = a_0+a_1 L + c (alpha_s/pi) (C_1+C_2) L^2 . $
+#let cu = tabledata("curvature_fits").filter(r=>r.low=="3.0" and r.high=="7.5")
+#let rowcu(k,name,l) = {
+ let fact=s=>cu.find(r=>r.run==k and r.source==s)
+ let cc=s=>{let f=fact(s); [#fixed(float(f.curvature),3) ± #fixed(float(f.se),3)]}
+ (name,l,cc("intensity"),cc("MG"),cc("PY"))
+}
+#table(columns:(1fr,.55fr,1.23fr,1.23fr,1.23fr),align:(left,right,right,right,right),inset:4pt,
+ [Process], [$lambda$], [MG intensity], [MG survival], [Pythia survival],
+ ..rowcu("dy",[Light DY],[1/8]), ..rowcu("dy4",[Light DY],[1/16]),
+ ..rowcu("higgs",[Gluon fusion],[1/8]), ..rowcu("higgs4",[Gluon fusion],[1/16]))
+#fine[Coefficients $c$ for $3 <= L <= 7.5$, with the full covariance over thresholds.
+The intensity column fits the mean integrated rate directly. The strict soft-collinear
+prediction is one. The constants and single logarithms are free in every fit.]
+
+#panel[The quadratic terms are close to one. The precision resolves departures at
+the percent level. Two checks separate physical finite-energy effects from the loss
+of angular phase space towards the right of the Drell–Yan plot.]
+
+#fine[#link(data+"first_curvature_inputs.csv")[Run settings]   ·   #link(data+"first_curvature_fits.csv")[Fit windows]   ·   #link(data+"first_curvature_moments.csv")[Covariances]   ·   #link(tests+"log_limit/curvature.py")[Analysis]]
+
+#pagebreak()
+#chapter("35","Validation   /   Initial-state radiation",[How close should the curvature be to one?],
+[Keep the full massless splitting functions and the backward PDF ratios. Their effect on the curvature is calculable even when the constant and the single logarithm are unknown.]) <endpoints>
+
+#headingline[Differentiate the available phase space]
+Let $x_j$ be a Born momentum fraction and $F_i(x)=x f_i(x,100 "GeV")$.
+For a backward splitting from parent $i$ to daughter $j$, write
+$t^2/Q^2=y(1-z)^2/z$, with $0<y<1$. The upper endpoint $z_+$ obeys
+$ (1-z_+)^2=z_+ e^(-2L), quad (dif z_+)/(dif L)=(2 z_+ (1-z_+))/(1+z_+). $
+At fixed Born kinematics the first derivative of the integrated intensity
+$I$ integrates the splitting density up to that endpoint. A second derivative
+leaves the integrand on the moving boundary,
+$ I''(L)=alpha_s/pi (dif z_+)/(dif L) sum_(j,i) P_(j i)(z_+) F_i(x_j/z_+)/F_j(x_j). $
+The sum runs over both beams and all allowed parents. Set the PDF to zero
+outside its support. The diagonal pole gives $2 C_j$ after multiplication
+by the derivative. The other channels and the finite part of that pole
+are important at the lower end of this interval.
+
+#headingline[Compare at fixed Born kinematics]
+This prediction concerns $⟨ -ln Pi ⟩$. For each Born state with
+$n$ survivors in $m$ showers use $H_m-H_n$, where $H_k=sum_(i=1)^k 1/i$.
+Its expectation is the first $m$ terms of the series for $-ln Pi$ in
+$1-Pi$. Integrate the prediction twice. Fit the two free affine terms to
+the residual, with the full covariance across thresholds. Doubling the
+quadrature order changes the predicted $c$ by less than $3 times 10^(-8)$.
+
+#let ez = tabledata("edge_fits").filter(r=>r.low=="3.0" and r.high=="7.5" and r.source=="conditional")
+#let edgerow(k,lab,m) = {
+ let r=ez.find(r=>r.run==k)
+ let a=(s,n)=>fixed(float(r.at(s)),n)
+ (lab,str(m), [#a("coef",4) ± #a("se",4)],a("expected",4),a("ll_chi2",1),a("finite_chi2",1))
+}
+#table(columns:(1.39fr,.7fr,1.6fr,.86fr,.86fr,.9fr),align:(left,right,right,right,right,right),inset:4.3pt,
+ [Sample], [Showers], [Pythia $c$], [Model $c$], [$chi^2$ soft], [$chi^2$ full],
+ ..edgerow("dy",[DY 1/8],384), ..edgerow("dy4",[DY 1/16],384),
+ ..edgerow("higgs",[Gluons 1/8],384), ..edgerow("higgs_new",[Repeat],900),
+ ..edgerow("higgs_both",[Pooled],1284), ..edgerow("higgs4",[Gluons 1/16],384))
+#fine[Each test has eight degrees of freedom. The soft column fixes $c=1$. The full
+column uses the endpoint integral. Both use $3 <= L <= 7.5$. Rows with zero external
+shower PDF enter the preceding survival plot only. Repeat and pooled rows reuse
+the same hard events. Showers are counted per Born state.]
+
+#panel(warn:true)[The finite-$z$ calculation explains most of the change. The
+pooled gluon sample at $lambda=1/8$ still resolves structure in the residual.
+Its average curvature agrees much better than the ten-point shape. A single
+quadratic fit would miss this distinction.]
+
+#fine[#link(data+"first_edge_inputs.csv")[Survivors and input checks]   ·   #link(data+"first_edge_fits.csv")[All fits]   ·   #link(tests+"log_limit/endpoint.py")[Integration]   ·   #link(tests+"log_limit/edge_pdf.cc")[PDF evaluation]]
+
+#pagebreak()
+#chapter("36","Validation   /   Resolved phase space",[A missing strip of forward radiation],
+[In light Drell–Yan the smallest threshold in the extended fit is 1.50 GeV. A loss of radiation here is above the 1 GeV restart and would survive any change confined to the shower below it.]) <angles>
+
+#image("first_angular.svg",width:100%)
+#fine[Change in the difference of the conditional exponents per unit $L$, using
+intervals of width 0.5. The solid line predicts the radiation lost to the angular
+cut. The dashed line keeps the same-flavour parent only. Lower panels subtract
+the full prediction. Shading shows the extended fit.]
+
+#headingline[An angular cutoff becomes a longitudinal boundary]
+The asymmetric ISR map requires $y=(1-cos theta)/2 >= epsilon$, with
+$epsilon=5 times 10^(-7)$. At fixed $t$, this excludes low $z$ even though
+the emission is resolved. The missing integral obeys the same endpoint
+equation as on the preceding page, evaluated at
+$ z_-(L)=z_+ (L+1/2 ln epsilon). $
+Use the measured Born fractions and the splitting functions for each beam.
+No coefficient is adjusted to the observed deficit.
+
+#table(columns:(.72fr,1.29fr,1.08fr,1.04fr,1.04fr),align:(left,right,right,right,right), inset:4.2pt,
+ [$lambda$], [Gap in $c$], [Predicted], [$chi^2$ before], [$chi^2$ after],
+ [1/8],[0.1891 ± 0.0104],[0.182],[472.4],[8.85],
+ [1/16],[0.1803 ± 0.0095],[0.185],[510.3],[3.17],
+ [1/8, fine],[0.0150 ± 0.0103],[$< 0.001$],[7.74],[7.74])
+#fine[Fit Pythia minus MG over $5 <= L <= 9.5$. The last two columns test for a
+purely constant and linear difference before and after subtracting the predicted
+integral, with eight degrees of freedom. Each fit uses its own covariance.]
+
+#panel[*Direct test.* Repeat with new events and $epsilon=5 times 10^(-10)$
+(last row). The MG coefficient rises from $0.800 plus.minus 0.009$ to
+$0.986 plus.minus 0.009$. The residual shape is compatible with zero after
+fitting the affine part. This locates the loss in the numerical map at this
+extreme hierarchy. The cutoff in the four benchmark samples is unchanged.]
+
+#fine[#link(code+"genps_fks_radiation.f")[ISR map]   ·   #link(data+"first_angle_fit.csv")[Fit results]   ·   #link(data+"first_angle_slopes.csv")[Slopes and errors]   ·   #link(tests+"log_limit/angular.py")[Prediction]]
