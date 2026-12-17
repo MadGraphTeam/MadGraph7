@@ -45,8 +45,9 @@ The jet benchmark uses a 30 GeV generation cut. An event-file adjustment
 of heavy-parton momenta sometimes changes the reconstructed ordering scale.
 Use [the selection replay](continuation/README.md) to verify such samples
 before comparing distributions. Rebuild the integration grids for every
-changed prescription. Version 4 of the IDE 18 grid record checks all 16
-first-emission parameters and the folds.
+changed prescription. Version 5 of the IDE 18 grid record checks all 17
+first-emission parameters and the folds. Historical grids are still readable
+for offline analysis. Integrate again before generating with a new schema.
 
 ## What an option changes
 
@@ -71,6 +72,7 @@ a separate aspect of this definition.
 | `--ir-profile FILE` | With `--ordering 1` or `2`, take the ISR regularisation and massive-gluon threshold from an initialised Pythia profile. The file hash and scales are recorded with the run. |
 | `--pt0`, `--project` | Suppress the ISR hazard by q²/(q² + pT0²) and use the corresponding coupling scale. Return the removed target in F, or project it onto the Born if requested. Projection changes the first-order distribution by a resolution term. |
 | `--fsr-ptmin` | With evolution ordering, project a massive Q → Qg branching below the mass-reduced shower threshold. |
+| `--isr-cover` | Reduce the angular cutoff of the asymmetric ISR map if the fixed FKS endpoint removes resolved radiation. See the [coverage check](log_limit/README.md#resolved-angular-coverage). |
 | `--ordered` | Charge the raw complement to softer and empty outcomes only. Requires survival on F. |
 | `--shared` | Use existing independent radiation sites to estimate part of the subtracted integral. Zero disables reuse. |
 

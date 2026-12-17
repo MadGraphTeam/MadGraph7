@@ -58,7 +58,13 @@ def extract(folder, proc, lib, order):
     py = conditional(inp[:, 2], info['replicas'])
     alpha = .118*2.**-info['level']
     eps = 5.*10.**-info['ctiny']
-    loss = forecast(logs, x[ok], ids[ok], proc, alpha, compute, order, eps)
+    if info['isr_cover']:
+        # For z >= x and t > q0 the angular veto is kinematically
+        # unreachable. Test this prediction against the actual lists.
+        loss = np.zeros((ok.sum(), 2, len(logs)))
+        eps = 'adaptive'
+    else:
+        loss = forecast(logs, x[ok], ids[ok], proc, alpha, compute, order, eps)
     full = np.stack([inp[:, 0], py, loss[:, 0], loss[:, 1]], axis=1)
     if not np.isfinite(full).all():
         raise ValueError('invalid test row')

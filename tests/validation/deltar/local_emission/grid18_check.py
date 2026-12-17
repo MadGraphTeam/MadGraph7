@@ -47,7 +47,8 @@ def run_card_settings(text):
             'project': logical('project', '.FALSE.'), 'dipoles': logical('dipoles', '.TRUE.'),
             'pdf': logical('pdf', '.TRUE.'), 'ordering': int(found.get('ordering', '0')),
             'shared': real('shared', '0'), 'ordered': logical('ordered', '.FALSE.'),
-            'fsr_ptmin': real('fsr_ptmin', '0')}
+            'fsr_ptmin': real('fsr_ptmin', '0'),
+            'isr_cover': logical('isr_cover', '.FALSE.')}
 
 
 CARD_KEYS = g.CARD
@@ -79,8 +80,8 @@ def cases(grid, request, mode):
         expected = (g.VERSIONED if field == 'version' else
                     g.INVALID if g.problem(values, current=True) else g.DIFFERENT)
         result.append((f'grid {field}', row(values), request, expected))
-    # Grids of older builds: same settings, version 1, 2 and 3 layouts.
-    for version in (1, 2, 3):
+    # Repeat the same settings in each historical layout.
+    for version in range(1, g.VERSION):
         result.append((f'version {version} row', row(g.encode(g.decode(saved), version=version)),
                        request, g.VERSIONED))
     folds = request_folds(request)
@@ -102,18 +103,19 @@ def cases(grid, request, mode):
                ('negative pt0', row(saved[:19] + g.words(-1.0) + saved[21:]), request, g.INVALID),
                ('project 2', row(saved[:21] + [2] + saved[22:]), request, g.INVALID),
                # fsr_ptmin off, so that only the range check can refuse it.
-               ('ordering 3', row(saved[:24] + [3] + saved[25:28] + g.words(0.0)), request,
+               ('ordering 3', row(saved[:24] + [3] + saved[25:28] + g.words(0.0) + saved[30:]), request,
                 g.INVALID),
                ('NaN shared', row(saved[:25] + g.words(float('nan')) + saved[27:]), request,
                 g.INVALID),
                ('negative shared', row(saved[:25] + g.words(-1.0) + saved[27:]), request,
                 g.INVALID),
+               ('isr_cover 2', row(saved[:30] + [2]), request, g.INVALID),
                ('ordered 2', row(saved[:27] + [2] + saved[28:]), request, g.INVALID),
                ('ordered without remnant', row(saved[:16] + [0] + saved[17:27] + [1] + saved[28:]),
                 request, g.INVALID),
-               ('Inf fsr_ptmin', row(saved[:28] + g.words(float('inf'))), request, g.INVALID),
-               ('negative fsr_ptmin', row(saved[:28] + g.words(-1.0)), request, g.INVALID),
-               ('fsr_ptmin without evolution ordering', row(saved[:24] + [0] + saved[25:28] + g.words(1.0)),
+               ('Inf fsr_ptmin', row(saved[:28] + g.words(float('inf')) + saved[30:]), request, g.INVALID),
+               ('negative fsr_ptmin', row(saved[:28] + g.words(-1.0) + saved[30:]), request, g.INVALID),
+               ('fsr_ptmin without evolution ordering', row(saved[:24] + [0] + saved[25:28] + g.words(1.0) + saved[30:]),
                 request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result

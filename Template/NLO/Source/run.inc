@@ -100,9 +100,9 @@ c Require the mark to clear the shower's forced-branching bound.
       common /c_deltar_guard/ deltar_guard
 c deltar_mode 3 is another prescription: MG7 makes the first emission
 c from two independent lists with a common matching Sudakov. It reads
-c only the sixteen settings below (modes 0 to 2 ignore them) and needs
+c only the seventeen settings below (modes 0 to 2 ignore them) and needs
 c the forward-trial settings above at their defaults. Any combination
-c of the sixteen is accepted, except that deltar_ordered needs
+c of the seventeen is accepted, except that deltar_ordered needs
 c deltar_sudakov_remnant and a positive deltar_fsr_ptmin needs
 c deltar_ordering 1 or 2. The defaults of deltar_kernel (1),
 c deltar_sudakov_remnant and deltar_run_hard are the benchmarked
@@ -184,6 +184,10 @@ c shower mass-corrected pTorig below it onto a passing Born (a
 c resolution power variation). Needs deltar_ordering 1 or 2.
       double precision          deltar_fsr_ptmin
       common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
+c Extend the asymmetric ISR angular range if the technical cutoff
+c would remove radiation above the selected first-emission scale.
+      logical                   deltar_isr_cover
+      common /c_deltar_isr_cover/ deltar_isr_cover
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

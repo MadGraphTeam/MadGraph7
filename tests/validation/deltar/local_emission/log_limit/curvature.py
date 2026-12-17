@@ -38,6 +38,10 @@ def validate_settings(root, proc, meta, py):
     map_source = (directory/'SubProcesses/genps_fks_radiation.f').read_text().lower()
     if floor not in (7, 8, 9, 10) or map_source.count(f'isr_ctiny=5d-{floor}') != 1:
         raise ValueError('private angular floor differs from the map')
+    cover = meta.get('isr_cover', False)
+    if (type(cover) is not bool or card.get('deltar_isr_cover', 'False').lower() != str(cover).lower()
+            or (cover and (floor != 7 or 'isr_angle_floor(' not in map_source))):
+        raise ValueError('mismatched angular coverage')
     factor = meta['factor']
     if (meta['process'] != proc or meta['muf'] != 100 or meta['level'] not in (2, 3, 4)
             or factor not in (50, 100, 200)):
@@ -133,6 +137,7 @@ def extract(root, proc):
     py = np.column_stack([(t <= col[:, None]).mean(axis=1) for col in thresholds.T])
     data = np.stack([intensity, mg, py], axis=1)[keep]
     cfg.setdefault('ctiny', 7)
+    cfg.setdefault('isr_cover', False)
     summary = dict(cfg, selected=len(data), mincut=thresholds[keep].min(),
                    replicas=run['replicas'], pyseed=run['seed'], check=error,
                    marks=sha(base.with_suffix('.drp.gz')), source=run['source'],

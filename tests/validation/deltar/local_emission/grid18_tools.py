@@ -7,19 +7,19 @@ The row is written by write_grids_to_file for deltar_mode=3 stage-1 grids
            explicit_sum kl_sum copies fold_xi fold_y fold_phi
            kernel sudakov_remnant run_hard
            screen pt0(2) project dipoles pdf ordering
-           shared(2) ordered fsr_ptmin(2)
+           shared(2) ordered fsr_ptmin(2) isr_cover
 
-This is version 4. Version 1 rows (written before deltar_kernel,
+This is version 5. Version 1 rows (written before deltar_kernel,
 deltar_sudakov_remnant and deltar_run_hard existed) stop at fold_phi,
 version 2 rows (written before deltar_screen, deltar_pt0, deltar_project,
 deltar_dipoles, deltar_pdf and deltar_ordering existed) stop at run_hard, and
 version 3 rows (written before deltar_shared, deltar_ordered and
-deltar_fsr_ptmin existed) stop at ordering. The Fortran reader refuses all
-three, so such grids never generate with a newer build, but read_marker,
+deltar_fsr_ptmin existed) stop at ordering. Version 4 stops at fsr_ptmin.
+The Fortran reader refuses all four, so such grids never generate with a newer build, but read_marker,
 decode and problem still accept them for offline analysis of historical runs
 (signs.py); problem(values, current=True) mirrors the Fortran reader of this
 build instead. implied() gives the settings an older row stands for, with
-the version 4 settings at their (off) defaults. Each version appends to the previous
+known later switches set to their original off values. Each version appends to the previous
 layout, so a field keeps its position in every version that has it.
 
 Doubles are stored as the two little-endian 32-bit words of Fortran
@@ -39,18 +39,18 @@ import subprocess
 import sys
 
 TAG = 'IDE 18'
-VERSION = 4
+VERSION = 5
 # Row length (integers after the tag) of every schema version so far.
-LENGTHS = {1: 15, 2: 18, 3: 25, 4: 30}
+LENGTHS = {1: 15, 2: 18, 3: 25, 4: 30, 5: 31}
 LENGTH = LENGTHS[VERSION]
 FIELDS = ('version', 'qcut', 'ratio', 'density', 'running', 'virtual_in_s',
           'explicit_sum', 'kl_sum', 'copies', 'fold_xi', 'fold_y', 'fold_phi',
           'kernel', 'sudakov_remnant', 'run_hard',
           'screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering',
-          'shared', 'ordered', 'fsr_ptmin')
+          'shared', 'ordered', 'fsr_ptmin', 'isr_cover')
 # Fields of each version (version 1 stops at fold_phi, version 2 at
-# run_hard, version 3 at ordering).
-VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS[:15], 3: FIELDS[:21], 4: FIELDS}
+# run_hard, version 3 at ordering, version 4 at fsr_ptmin).
+VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS[:15], 3: FIELDS[:21], 4: FIELDS[:24], 5: FIELDS}
 # Index of each field in the row (0-based; Fortran values(k) is k-1 here).
 # A double takes the two words at its index and the next one.
 POSITIONS = {'version': 0, 'qcut': 1, 'ratio': 3, 'density': 5, 'running': 7,
@@ -58,10 +58,10 @@ POSITIONS = {'version': 0, 'qcut': 1, 'ratio': 3, 'density': 5, 'running': 7,
              'fold_xi': 12, 'fold_y': 13, 'fold_phi': 14, 'kernel': 15,
              'sudakov_remnant': 16, 'run_hard': 17, 'screen': 18, 'pt0': 19,
              'project': 21, 'dipoles': 22, 'pdf': 23, 'ordering': 24, 'shared': 25,
-             'ordered': 27, 'fsr_ptmin': 28}
+             'ordered': 27, 'fsr_ptmin': 28, 'isr_cover': 30}
 DOUBLES = ('qcut', 'ratio', 'density', 'pt0', 'shared', 'fsr_ptmin')
 LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnant', 'run_hard',
-            'project', 'dipoles', 'pdf', 'ordered')
+            'project', 'dipoles', 'pdf', 'ordered', 'isr_cover')
 KERNELS = (0, 1, 2)
 SCREENS = (0, 1, 2)
 ORDERINGS = (0, 1, 2)
@@ -70,7 +70,8 @@ CHOICES = {'kernel': KERNELS, 'screen': SCREENS, 'ordering': ORDERINGS}
 # Settings each version adds to the previous one.
 ADDED = {2: ('kernel', 'sudakov_remnant', 'run_hard'),
          3: ('screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering'),
-         4: ('shared', 'ordered', 'fsr_ptmin')}
+         4: ('shared', 'ordered', 'fsr_ptmin'),
+         5: ('isr_cover',)}
 # Settings mode 3 requires; anything else is an invalid row.
 REQUIRED = {'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1}
 
@@ -95,18 +96,20 @@ RUN_INC = ROOT / 'Template/NLO/Source/run.inc'
 INPUTS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'deltar_running',
           'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
           'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf',
-          'deltar_ordering', 'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin')
+          'deltar_ordering', 'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin',
+          'deltar_isr_cover')
 
-# The settings of versions 2 to 4 (kernel to fsr_ptmin) at their run card
+# The settings of versions 2 to 5 (kernel to isr_cover) at their run card
 # defaults; those of version 4 are off, which is what a version 3 row means.
 SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': True,
             'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1,
             'folds': (1, 1, 1), 'kernel': 1, 'sudakov_remnant': True, 'run_hard': False,
             'screen': 1, 'pt0': 0.0, 'project': False, 'dipoles': True, 'pdf': True,
-            'ordering': 0, 'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0}
+            'ordering': 0, 'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0,
+            'isr_cover': False}
 # Settings the run card sets (the others come from FKS_params.dat and the
 # channel's folds).
-CARD = ('qcut', 'ratio', 'density', 'running', *ADDED[2], *ADDED[3], *ADDED[4])
+CARD = ('qcut', 'ratio', 'density', 'running', *ADDED[2], *ADDED[3], *ADDED[4], *ADDED[5])
 
 
 def words(x):
@@ -139,6 +142,8 @@ def encode(s, version=VERSION):
                 int(s['pdf']), s['ordering']]
     if version >= 4:
         row += [*words(plus(s['shared'])), int(s['ordered']), *words(plus(s['fsr_ptmin']))]
+    if version >= 5:
+        row.append(int(s['isr_cover']))
     assert len(row) == LENGTHS[version]
     return row
 
@@ -162,18 +167,21 @@ def decode(values):
                  dipoles=bool(v[22]), pdf=bool(v[23]), ordering=v[24])
     if v[0] >= 4:
         s.update(shared=double(*v[25:27]), ordered=bool(v[27]), fsr_ptmin=double(*v[28:30]))
+    if v[0] >= 5:
+        s.update(isr_cover=bool(v[30]))
     return s
 
 
 # What a row of an older version means for the settings it does not store:
 # the later settings at the values that reproduce that build. Only the
-# version 4 settings are implied (all off); rows of versions 1 and 2 also
+# version 4 and 5 settings are implied (all off). Versions 1 and 2 also
 # lack settings whose earlier behaviour no single later value reproduces.
-IMPLIED = {3: {'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0}}
+IMPLIED = {3: {'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0, 'isr_cover': False},
+           4: {'isr_cover': False}}
 
 
 def implied(values):
-    """decode() plus the version 4 settings a version 3 row stands for."""
+    """Decode a row including known implicit choices in older versions."""
     s = decode(values)
     for version, settings in IMPLIED.items():
         if s['version'] == version:
@@ -408,7 +416,7 @@ program grid18_harness
 ! stdin: action imode fixed_order deltar_mode qcut ratio density running
 !        virtual_in_s explicit_sum kl_sum copies fold_xi fold_y fold_phi
 !        strength cap kernel sudakov_remnant run_hard
-!        screen pt0 project dipoles pdf ordering shared ordered fsr_ptmin
+!        screen pt0 project dipoles pdf ordering shared ordered fsr_ptmin isr_cover
 ! (older mint_module.f90 versions ignore the settings they do not know)
   use mint_module
   implicit none
@@ -420,7 +428,7 @@ program grid18_harness
   double precision :: deltar_shared,deltar_fsr_ptmin
   logical :: deltar_damping,deltar_guard,deltar_running
   logical :: deltar_sudakov_remnant,deltar_run_hard
-  logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered
+  logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
   common /c_deltar_mode/ deltar_mode
   common /c_deltar_strength/ deltar_strength
   common /c_deltar_cap/ deltar_cap
@@ -445,6 +453,7 @@ program grid18_harness
   common /c_deltar_shared/ deltar_shared
   common /c_deltar_ordered/ deltar_ordered
   common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
+  common /c_deltar_isr_cover/ deltar_isr_cover
   deltar_qfactor=2.5d0
   deltar_trials=4
   deltar_damping=.true.
@@ -454,7 +463,7 @@ program grid18_harness
        deltar_running,MCVirtualInS,FKSExplicitSum,MCExplicitKLSum,MCSFoldCopies,folds, &
        deltar_strength,deltar_cap,deltar_kernel,deltar_sudakov_remnant,deltar_run_hard, &
        deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering, &
-       deltar_shared,deltar_ordered,deltar_fsr_ptmin
+       deltar_shared,deltar_ordered,deltar_fsr_ptmin,deltar_isr_cover
   ifold(ndim-2)=folds(1)*MCSFoldCopies
   ifold(ndim-1)=folds(2)
   ifold(ndim)=folds(3)
@@ -517,7 +526,7 @@ def run_harness(binary, directory, action, imode, mode, s=SETTINGS, fixed_order=
               s['screen'], repr(float(s['pt0'])), fortran_logical(s['project']),
               fortran_logical(s['dipoles']), fortran_logical(s['pdf']), s['ordering'],
               repr(float(s['shared'])), fortran_logical(s['ordered']),
-              repr(float(s['fsr_ptmin']))]
+              repr(float(s['fsr_ptmin'])), fortran_logical(s['isr_cover'])]
     text = ' '.join(str(f) for f in fields) + '\n'
     return subprocess.run([str(binary)], cwd=directory, input=text, capture_output=True,
                           text=True, timeout=60)

@@ -66,6 +66,7 @@ c only selected explicitly, never by a missing line.
       deltar_shared=0d0
       deltar_ordered=.false.
       deltar_fsr_ptmin=0d0
+      deltar_isr_cover=.false.
 c Include all the parameters set in the run_card.dat
       include 'run_card.inc'
 c Set UPC parameter

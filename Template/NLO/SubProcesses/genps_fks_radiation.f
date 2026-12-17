@@ -15,12 +15,45 @@ c depending on the higher-level phase-space orchestration.
      $     generate_momenta_massive_final_inverse,
      $     generate_momenta_initial,generate_momenta_initial_inverse,
      $     generate_momenta_initial_noevpr,native_fsr_angle,
-     $     use_symmetric_isr_mapping,fsr_born_cutoff_factor
+     $     use_symmetric_isr_mapping,fsr_born_cutoff_factor,
+     $     set_isr_resolution,isr_angle_floor
 
       double precision,parameter,public :: isr_stiny=1d-6,isr_ctiny=5d-7
       double precision,parameter,public :: fsr_stiny=1d-6,fsr_ctiny=5d-7
+      double precision,save :: isr_resolution=0d0
 
       contains
+
+      subroutine set_isr_resolution(qcut)
+c Called once at setup of the first-emission integrand. All other
+c clients keep the original FKS endpoints.
+      double precision,intent(in) :: qcut
+      if(qcut.gt.0d0)then
+         if(use_symmetric_isr_mapping())
+     $        error stop 'DeltaR: deltar_isr_cover requires the asymmetric ISR map'
+      endif
+      isr_resolution=qcut
+      end subroutine set_isr_resolution
+
+
+      double precision function isr_angle_floor(shat_born,x_born)
+c With y=(1-cos(theta))/2, t^2=shat_born*(1-z)^2*y/z and
+c z>=x_born. Keep the original technical cutoff if the whole
+c omitted strip is unresolved. Beam pT is at most t. Use the same
+c endpoint for each n+1-body map, its inverse and the Poisson law.
+      double precision,intent(in) :: shat_born,x_born
+      double precision span
+      isr_angle_floor=isr_ctiny
+      if(isr_resolution.le.0d0) return
+      if(x_born.ge.1d0.or.shat_born.le.0d0) return
+      if(.not.(x_born.gt.0d0)) error stop 'DeltaR: invalid incoming momentum fraction'
+      span=shat_born*(1d0-x_born)**2
+      if(span*isr_ctiny.le.isr_resolution**2*x_born) return
+      isr_angle_floor=isr_resolution**2*x_born/span
+      if(isr_angle_floor.lt.128d0*epsilon(1d0))
+     $     error stop 'DeltaR: resolved ISR below angular precision, raise deltar_qcut'
+      end function isr_angle_floor
+
 
       logical function use_symmetric_isr_mapping()
 c Run settings are not part of a saved phase-space point. Resolve them
@@ -1090,8 +1123,9 @@ c soft and emitter-collinear limits leave the underlying Born unchanged.
          sstiny=0d0
          cctiny=0d0
       endif
-c The angular domain is independent of the incoming fractions, even
-c when the real invariant mass has a larger lower bound than the Born.
+c Leave the auxiliary Born measure and native history maps alone.
+      if(use_log_isr_xi_sampling(nbody_only))
+     $     cctiny=isr_angle_floor(shat_born,xbjrk_born(j_fks))
       if(abs(icountevts).eq.2.or.abs(icountevts).eq.1)then
          y_ij_fks=dble(sign(1,icountevts))
       elseif(colltest)then
@@ -1541,7 +1575,7 @@ c Use the same run-level choice for the event and every counterevent.
       common/to_mass/pmass
       type(isr_recoil_boost) recoil_boost
       double precision pi,stiny,ctiny
-      parameter(pi=3.1415926535897932d0,stiny=1d-6,ctiny=5d-7)
+      parameter(pi=3.1415926535897932d0,stiny=isr_stiny,ctiny=isr_ctiny)
       logical softtest,colltest,one_body
       common/sctests/softtest,colltest
       double complex ximag
@@ -1589,6 +1623,8 @@ c An exactly soft point can straddle threshold by an incoming-energy ulp.
          ycm_born=ycm+idir*log(z)/2d0
       endif
 
+      if(use_log_isr_xi_sampling(nbody_only))
+     $     cctiny=isr_angle_floor(sqrtborn**2,xbjrk_born(j_fks))
       x(2)=((1d0-y_ij_fks)/2d0-cctiny)/(1d0-cctiny)
       if(x(2).lt.-1d-12.or.x(2).gt.1d0+1d-12)then
          xjac=-33d0

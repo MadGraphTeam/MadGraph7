@@ -12,7 +12,8 @@ subroutine check_isr_mapping(mode)
        compute_flux,boost_born_momenta_noevpr,generate_fks_radiation, &
        fks_born_point,fks_phase_space_point
   use fks_phase_space_helpers, only: boost_n1_to_lab,boost_n1_to_its_cms
-  use fks_radiation_maps, only: generate_momenta_initial,generate_momenta_initial_inverse
+  use fks_radiation_maps, only: generate_momenta_initial,generate_momenta_initial_inverse, &
+       set_isr_resolution,isr_angle_floor,isr_ctiny
   implicit none
   include 'genps.inc'
   include 'nexternal.inc'
@@ -109,6 +110,9 @@ subroutine check_isr_mapping(mode)
       return
     elseif(mode.eq.'isr_nlops_api')then
       call check_public_mode()
+      return
+    elseif(mode.eq.'isr_nlops_cover')then
+      call check_isr_cover()
       return
     elseif(mode.eq.'isr_nlops_endpoints')then
       call check_log_endpoints()
@@ -545,6 +549,56 @@ contains
     enddo
   end subroutine
 
+  subroutine check_isr_cover()
+    ! Test both beams with a nonzero floor. Use qcut^2/(s_B / x)
+    ! to bound every possible backward z, including the hard edge.
+    double precision,parameter :: cuts(3)=[1d0,2d0,50d0]
+    double precision :: bound,at_floor,ctiny,old_jac,old_y,eps
+    integer :: ic,j
+    native_mapping=.false.
+    nbody=.false.
+    do side=1,2
+      jfks=side
+      bx=[.17d0,.43d0]
+      call set_born()
+      x(1:3)=[.65d0,.0001d0,.31d0]
+      call set_isr_resolution(0d0)
+      call generate_slot(-100)
+      old_y=tmp_y
+      old_jac=tmp_jac
+      do ic=1,size(cuts)
+        call set_isr_resolution(cuts(ic))
+        bound=cuts(ic)**2/(stot*bx(3-side)*(1d0-bx(side))**2)
+        ctiny=min(isr_ctiny,bound)
+        eps=isr_angle_floor(sb,bx(side))
+        if(abs(eps/ctiny-1d0).gt.1d-14)error stop 'wrong ISR angular floor'
+        do j=0,40
+          z=bx(side)+(1d0-bx(side))*j/40d0
+          at_floor=sb*eps*(1d0-z)**2/z
+          if(at_floor.gt.cuts(ic)**2*(1d0+1d-13))error stop 'lost resolved ISR'
+        enddo
+        call generate_slot(-100)
+        if(.not.pass.or.tmp_jac.le.0d0.or.abs((1d0-tmp_y)/2d0-ctiny-(1d0-ctiny)*x(2)**2).gt.1d-15) &
+             error stop 'ISR adaptive angle'
+        if(abs(tmp_jac/old_jac-(1d0-ctiny)/(1d0-isr_ctiny)).gt.1d-13)error stop 'ISR angular Jacobian'
+        call invert_slot()
+        if(jinv.le.0d0.or.maxval(abs(rad-x(1:3))).gt.2d-9.or.abs(jinv/(2d0*pi*tmp_jac)-1d0).gt.2d-8) &
+             error stop 'ISR adaptive inverse'
+        nbody=.true.
+        call generate_slot(-100)
+        if(tmp_y.ne.old_y)error stop 'ISR auxiliary Born angle changed'
+        nbody=.false.
+      enddo
+      call set_isr_resolution(0d0)
+      call generate_slot(-100)
+      if(tmp_y.ne.old_y.or.tmp_jac.ne.old_jac)error stop 'ISR adaptive switch not reversible'
+    enddo
+    ! Check the Jacobians of all three counterevents and the guard paths.
+    call set_isr_resolution(1d0)
+    call check_matched_sampling()
+    call set_isr_resolution(0d0)
+  end subroutine
+
   subroutine check_log_endpoints()
     ! At small xbar, a roundoff error in the logarithmic inverse must
     ! not reject an exactly allowed upper endpoint as u > 1.
@@ -605,6 +659,7 @@ contains
         y_fix=.42d0
         stiny=1d-6
         ctiny=5d-7
+        if(mode.eq.'isr_nlops_cover'.and.guard.eq.1)ctiny=min(ctiny,1d0/(stot*bx(3-side)*(1d0-bx(side))**2))
         if(native_mapping.or.softtest.or.colltest)then
           stiny=0d0
           ctiny=0d0

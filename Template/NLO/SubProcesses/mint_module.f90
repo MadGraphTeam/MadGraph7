@@ -307,11 +307,9 @@ module mint_module
   ! (18) deltar_run_hard, (19) deltar_screen, (20:21) deltar_pt0 as two
   ! words, (22) deltar_project, (23) deltar_dipoles, (24) deltar_pdf,
   ! (25) deltar_ordering, (26:27) deltar_shared as two words,
-  ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words. A new
-  ! layout needs a new version number. Rows of version 1 (fields 1 to 15),
-  ! version 2 (fields 1 to 18) and version 3 (fields 1 to 25) predate the
-  ! later fields and are refused.
-  integer, parameter, public :: deltar3_marker_len=30, deltar3_schema_version=4
+  ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
+  ! (31) deltar_isr_cover. Older schemas omit physical settings.
+  integer, parameter, public :: deltar3_marker_len=31, deltar3_schema_version=5
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2815,7 +2813,7 @@ contains
     double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
     double precision :: deltar_shared,deltar_fsr_ptmin
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
-    logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered
+    logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2834,6 +2832,7 @@ contains
     common /c_deltar_shared/ deltar_shared
     common /c_deltar_ordered/ deltar_ordered
     common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
+    common /c_deltar_isr_cover/ deltar_isr_cover
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2861,6 +2860,7 @@ contains
     values(26:27)=transfer(merge(0d0,deltar_shared,deltar_shared==0d0),words)
     values(28)=merge(1,0,deltar_ordered)
     values(29:30)=transfer(merge(0d0,deltar_fsr_ptmin,deltar_fsr_ptmin==0d0),words)
+    values(31)=merge(1,0,deltar_isr_cover)
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2906,7 +2906,7 @@ contains
     elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
          any(values(17:18)<0).or.any(values(17:18)>1).or. &
          any(values(22:24)<0).or.any(values(22:24)>1).or. &
-         values(28)<0.or.values(28)>1) then
+         values(28)<0.or.values(28)>1.or.values(31)<0.or.values(31)>1) then
        problem='a logical field is not 0 or 1'
     elseif (values(16)<0.or.values(16)>2) then
        problem='deltar_kernel is not 0, 1 or 2'
@@ -2976,6 +2976,8 @@ contains
             ' deltar_dipoles, deltar_pdf and deltar_ordering.'
        if (version>=1.and.version<=3) write(*,'(1x,a,i0,a)') 'Version ',version, &
             ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin.'
+       if (version>=1.and.version<=4) write(*,'(1x,a,i0,a)') 'Version ',version, &
+            ' grids do not record deltar_isr_cover.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -3042,6 +3044,7 @@ contains
     write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
     write(*,'(a,i0)',advance='no') ' ordered=',values(28)
     write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
+    write(*,'(a,i0)') ' isr_cover=',values(31)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)

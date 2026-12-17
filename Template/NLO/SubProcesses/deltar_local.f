@@ -19,6 +19,7 @@
       type(proposal),allocatable :: law(:)
       contains
       subroutine local_setup(capacity,split)
+      use fks_radiation_maps, only: set_isr_resolution
       use FKSParams,only: MCExplicitKLSum,FKSExplicitSum,MCVirtualInS,
      $     MCSubtractionAtFixedFlow,MCSFoldCopies,separate_flavour_configs
       implicit none
@@ -49,6 +50,7 @@
      $    (deltar_fsr_ptmin.gt.0d0.and.deltar_ordering.eq.0))
      $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
       enabled=imode.ge.1
+      call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
       if (.not.allocated(law)) allocate(law(nexternal-1))
       naux=product(ifold(1:ndim))
       if (naux.ge.max_fold) error stop 'DeltaR mode 3 needs space for radiation proposals'
@@ -59,6 +61,7 @@
       write(*,*) 'MG7_DR3 screen pt0 project dipoles pdf ordering:',
      $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
       write(*,*) 'MG7_DR3 shared ordered fsr_ptmin:',deltar_shared,deltar_ordered,deltar_fsr_ptmin
+      write(*,*) 'MG7_DR3 isr_cover:',deltar_isr_cover
       end subroutine
 
       subroutine local_reset()
@@ -83,7 +86,7 @@
 ! type-2 sum per flavour is Z_X b_j. Both multichannel enhancement
 ! and luminosity multiply b_j later. Do this BEFORE channel enhancement.
       subroutine local_born(born,sector,f)
-      use fks_radiation_maps, only: isr_stiny,isr_ctiny,fsr_stiny,fsr_ctiny
+      use fks_radiation_maps, only: isr_stiny,isr_ctiny,fsr_stiny,fsr_ctiny,isr_angle_floor
       use fks_phase_space, only: fks_born_point,plain_born_measure
       implicit none
       include 'nexternal.inc'
@@ -134,7 +137,8 @@
          if (i.le.nincoming) law(i)%beam_log=max(tiny(1d0),-log(born%xbjrk(i)))
          if (i.le.nincoming.and.deltar_running) law(i)%beam_band=5d0/born%sqrtshat
          law(i)%xi_min=merge(isr_stiny,fsr_stiny,i.le.nincoming)
-         law(i)%angle_min=merge(isr_ctiny,fsr_ctiny,i.le.nincoming)
+         law(i)%angle_min=fsr_ctiny
+         if (i.le.nincoming) law(i)%angle_min=isr_angle_floor(born%shat,born%xbjrk(i))
          law(i)%coefficient=deltar_density*4d0*c*0.4d0/pi
          if (i.gt.nincoming.and.born%mass(i).eq.0d0) then
             pt=norm2(born%p(1:2,i))

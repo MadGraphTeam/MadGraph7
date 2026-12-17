@@ -6455,7 +6455,7 @@ class RunCardNLO(RunCard):
         # deltar_running, deltar_kernel, deltar_sudakov_remnant,
         # deltar_run_hard, deltar_screen, deltar_pt0, deltar_project,
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
-        # deltar_ordered and deltar_fsr_ptmin, which modes 0, 1 and 2 ignore
+        # deltar_ordered, deltar_fsr_ptmin and deltar_isr_cover, which modes 0, 1 and 2 ignore
         # in turn. In mode 3, deltar_ordered needs deltar_sudakov_remnant
         # and a positive deltar_fsr_ptmin needs deltar_ordering = 1 or 2. The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
@@ -6473,7 +6473,7 @@ class RunCardNLO(RunCard):
                                'deltar_run_hard, deltar_screen, deltar_pt0, '
                                'deltar_project, deltar_dipoles, deltar_pdf, '
                                'deltar_ordering, deltar_shared, '
-                               'deltar_ordered, deltar_fsr_ptmin)')
+                               'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6594,6 +6594,10 @@ class RunCardNLO(RunCard):
                                'is projected onto a passing Born (a '
                                'resolution power variation). Needs '
                                'deltar_ordering = 1 or 2')
+        self.add_param('deltar_isr_cover', False,
+                       comment='MC@NLO-Delta-r mode 3: extend the asymmetric '
+                               'ISR angular range to cover resolved emissions '
+                               'at each Born point. False keeps the fixed cutoff.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6970,7 +6974,8 @@ class RunCardNLO(RunCard):
                              ('deltar_ordering', 0),
                              ('deltar_shared', 0.0),
                              ('deltar_ordered', False),
-                             ('deltar_fsr_ptmin', 0.0))
+                             ('deltar_fsr_ptmin', 0.0),
+                             ('deltar_isr_cover', False))
     # Entries (setting, its inactive value, required setting, required
     # value):
     # in mode 3, a setting away from its inactive value needs the required
@@ -7135,7 +7140,7 @@ class RunCardNLO(RunCard):
                                  "0: off) must be finite and non-negative")
         for name in ('deltar_running', 'deltar_sudakov_remnant',
                      'deltar_run_hard', 'deltar_project', 'deltar_dipoles',
-                     'deltar_pdf', 'deltar_ordered'):
+                     'deltar_pdf', 'deltar_ordered', 'deltar_isr_cover'):
             if not isinstance(self[name], bool):
                 raise InvalidRunCard("'%s' must be True or False" % name)
 

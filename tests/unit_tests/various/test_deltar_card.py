@@ -54,7 +54,8 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_ordering': ('integer', 0),
             'deltar_shared': ('double precision', 0.0),
             'deltar_ordered': ('logical', False),
-            'deltar_fsr_ptmin': ('double precision', 0.0)}
+            'deltar_fsr_ptmin': ('double precision', 0.0),
+            'deltar_isr_cover': ('logical', False)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
@@ -71,7 +72,8 @@ MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_screen': 2, 'deltar_pt0': 3.5, 'deltar_project': True,
          'deltar_dipoles': False, 'deltar_pdf': False,
          'deltar_ordering': 1, 'deltar_shared': 0.75,
-         'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0}
+         'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0,
+         'deltar_isr_cover': True}
 # the settings added for the next variant of deltar_mode = 3. Their
 # defaults are the benchmarked mode 3 (anchored kernel, survival on the
 # explicit real complement, hard difference at fixed scales); the earlier
@@ -1034,6 +1036,8 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_shared', 'x'),
                           ('deltar_ordered', 1), ('deltar_ordered', 'T'),
                           ('deltar_ordered', None),
+                          ('deltar_isr_cover', 1), ('deltar_isr_cover', 'T'),
+                          ('deltar_isr_cover', None),
                           ('deltar_fsr_ptmin', -0.1),
                           ('deltar_fsr_ptmin', -1e-12),
                           ('deltar_fsr_ptmin', float('inf')),
@@ -1272,6 +1276,22 @@ class TestDeltarRunCard(unittest.TestCase):
         with self.assertRaises(bannermod.InvalidRunCard):
             enabled_card().check_deltar_run('aMC@NLO', charac)
 
+
+    def test_resolved_isr_card(self):
+        """The new floor is opt-in and older cards keep the fixed cutoff."""
+        key = 'deltar_isr_cover'
+        card = enabled_card(3)
+        self.assertIs(card[key], False)
+        card[key] = True
+        output = io.StringIO()
+        card.write(output)
+        current = output.getvalue()
+        old = '\n'.join(line for line in current.splitlines() if '= ' + key not in line)
+        for source, expected in ((current, True), (old, False)):
+            parsed = bannermod.RunCardNLO(source, consistency=False)
+            parsed.check_validity()
+            self.assertIs(parsed[key], expected)
+            self.assertIs(fortran_value("logical", include_lines(parsed)[key]), expected)
 
     def test_v4_defaults_off(self):
         """deltar_shared, deltar_ordered and deltar_fsr_ptmin are mode 3

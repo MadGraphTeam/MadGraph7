@@ -111,7 +111,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_fsr_ptmin lines
+                    ! reads only the deltar_qcut to deltar_isr_cover lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -194,6 +194,9 @@ $ion_pdf
                     ! final colour triplets with shower mass-corrected
                     ! pTorig below it is projected onto a passing Born (a
                     ! resolution power variation). Needs deltar_ordering 1 or 2
+ %(deltar_isr_cover)s = deltar_isr_cover ! mode 3 only: extend the angular
+                    ! range of the asymmetric ISR map to cover all
+                    ! resolved angles. False keeps the fixed cutoff.
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

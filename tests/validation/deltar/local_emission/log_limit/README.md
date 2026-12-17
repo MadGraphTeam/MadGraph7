@@ -192,9 +192,10 @@ nice -n 18 g++ -std=c++17 -shared -fPIC -O2 -I"$PYTHIA8/include" \
     -Wl,-rpath,"$PYTHIA8/lib" -lpythia8 -ldl
 set -- --run dy dy "$W/llbig" --run dy4 dy "$W/llhalf"
 nice -n 18 python3 -I "$T/angular.py" "$W/angle" --lib "$W/edge.so" "$@" \
-    --run dyfine dy "$W/llfloor"
+    --run dyfine dy "$W/llfloor" --run cover dy "$W/llcover"
 set -- "$@" --run higgs higgs "$W/llbig" --run higgs4 higgs "$W/llhalf"
-nice -n 18 python3 -I "$T/curvature.py" "$W/curvature" "$@"
+nice -n 18 python3 -I "$T/curvature.py" "$W/curvature" "$@" \
+    --run dyfine dy "$W/llfloor" --run cover dy "$W/llcover"
 nice -n 18 python3 -I "$T/endpoint.py" "$W/edge" --lib "$W/edge.so" "$@" \
     --replicate higgs "$W/llrep"
 ```
@@ -230,6 +231,35 @@ shared library.
   fit uses its own covariance, so the curvature of a difference can
   differ slightly from the difference of two fitted curvatures.
 
+## Resolved angular coverage
+
 A fixed numerical angular cutoff can remove resolved radiation at
-large ratios of Born mass to restart scale. The region is separate
-from proposal saturation and from the continuation below the cutoff.
+large ratios of Born mass to restart scale. This loss occurs before
+proposal saturation or shower continuation. For an asymmetric ISR map
+write y = (1 − cos θ)/2 and x for the Born momentum fraction of that
+beam. The real fraction x/z is at most one. Consequently
+
+    t² = Q² (1 − z)² y/z ≤ Q² (1 − x)² y/x,     Q² = ŝ_B.
+
+The optional mode 3 setting `deltar_isr_cover = True` takes the smaller
+of 5 × 10⁻⁷ and q₀² x / (Q² (1 − x)²) for the angular endpoint. At
+any smaller y the evolution scale and the beam transverse momentum
+are both below q₀. The same endpoint enters the real map, its inverse,
+the counterevent coordinates and the list density. The auxiliary Born
+integration keeps its original endpoint. The option needs the asymmetric
+map and stops if the angular interval would require precision below
+128 times double-precision machine epsilon. It leaves soft-energy and
+final-state endpoints unchanged. Regenerate grids after changing it.
+
+For the independent adaptive check run these two commands from the
+workspace root after defining W as above. The private export uses the
+actual run-card switch, without a numerical edit to the map. Use the
+`cover` rows in the fit commands above.
+
+```sh
+T=tests/validation/deltar/local_emission/log_limit
+(cd MadGraph7 && nice -n 18 python3 -I "$T/scale_probe.py" "$W/llcover" \
+    dy --events 8000 --factor 200 --level 3 --seed 767843 --isr-cover)
+nice -n 18 python3 -I "MadGraph7/$T/scale_shower.py" "$W/llcover" dy \
+    --seed 81101 --replicas 384
+```
