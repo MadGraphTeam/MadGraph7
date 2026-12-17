@@ -2,6 +2,7 @@
 
 #include "madspace/phasespace/matrix_element.hpp"
 
+#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <sstream>
@@ -19,14 +20,33 @@ std::string trim(const std::string_view& str) {
     };
 }
 
-std::vector<double> read_doubles(const std::string& str) {
-    std::istringstream sstream(str);
-    return {std::istream_iterator<double>(sstream), std::istream_iterator<double>{}};
-}
-
-std::vector<int> read_ints(const std::string& str) {
-    std::istringstream sstream(str);
-    return {std::istream_iterator<int>(sstream), std::istream_iterator<int>{}};
+// from_chars instead of istream: same values, several times faster on big grids
+template <typename T>
+std::vector<T> read_numbers(std::string_view str) {
+    std::vector<T> values;
+    const char* pos = str.data();
+    const char* end = pos + str.size();
+    while (true) {
+        while (pos != end && std::isspace(static_cast<unsigned char>(*pos))) {
+            ++pos;
+        }
+        if (pos == end) {
+            return values;
+        }
+        // istream accepted a leading '+', from_chars does not
+        if (*pos == '+') {
+            ++pos;
+        }
+        T value;
+        auto [next, error] = std::from_chars(pos, end, value);
+        if (error != std::errc{}) {
+            throw std::invalid_argument(
+                std::format("invalid number in grid line '{}'", str)
+            );
+        }
+        values.push_back(value);
+        pos = next;
+    }
 }
 
 double grid_value(
@@ -166,7 +186,7 @@ PdfGrid::PdfGrid(const std::string& file) {
             }
             break;
         case 1: {
-            std::vector<double> new_x = read_doubles(line);
+            std::vector<double> new_x = read_numbers<double>(line);
             if (logx.size() == 0) {
                 x = new_x;
             } else if (x != new_x) {
@@ -178,7 +198,7 @@ PdfGrid::PdfGrid(const std::string& file) {
             break;
         }
         case 2: {
-            std::vector<double> new_q = read_doubles(line);
+            std::vector<double> new_q = read_numbers<double>(line);
             if (q.size() != 0 && q.back() != new_q.at(0)) {
                 throw std::invalid_argument("q regions must connect seamlessly");
             }
@@ -189,7 +209,7 @@ PdfGrid::PdfGrid(const std::string& file) {
             break;
         }
         case 3: {
-            std::vector<int> new_pids = read_ints(line);
+            std::vector<int> new_pids = read_numbers<int>(line);
             if (pids.size() == 0) {
                 pids = new_pids;
             } else if (pids != new_pids) {
@@ -212,7 +232,7 @@ PdfGrid::PdfGrid(const std::string& file) {
                     throw std::invalid_argument("expected end of file or next section");
                 }
             } else {
-                std::vector<double> new_values = read_doubles(line);
+                std::vector<double> new_values = read_numbers<double>(line);
                 if (new_values.size() != pids.size()) {
                     throw std::invalid_argument(
                         "exactly one grid value must be given for every PID"
@@ -320,36 +340,64 @@ std::vector<std::size_t> PdfGrid::logq2_shape(bool batch_dim) const {
     }
 }
 
+namespace {
+
+std::array<Tensor, 3>
+define_pdf_globals(const PdfGrid& grid, ContextPtr context, const std::string& prefix) {
+    return {
+        context->define_global(
+            prefixed_name(prefix, "pdf_logx"), DataType::dt_float64, grid.logx_shape()
+        ),
+        context->define_global(
+            prefixed_name(prefix, "pdf_logq2"), DataType::dt_float64, grid.logq2_shape()
+        ),
+        context->define_global(
+            prefixed_name(prefix, "pdf_coefficients"),
+            DataType::dt_float64,
+            grid.coefficients_shape()
+        ),
+    };
+}
+
+} // namespace
+
 void PdfGrid::initialize_globals(ContextPtr context, const std::string& prefix) const {
-    auto logx_tensor_global = context->define_global(
-        prefixed_name(prefix, "pdf_logx"), DataType::dt_float64, logx_shape()
-    );
-    auto q2_tensor_global = context->define_global(
-        prefixed_name(prefix, "pdf_logq2"), DataType::dt_float64, logq2_shape()
-    );
-    auto coeffs_tensor_global = context->define_global(
-        prefixed_name(prefix, "pdf_coefficients"),
-        DataType::dt_float64,
-        coefficients_shape()
-    );
-    bool is_cpu = context->device() == cpu_device();
-    Tensor logx_tensor, q2_tensor, coeffs_tensor;
-    if (is_cpu) {
-        logx_tensor = logx_tensor_global;
-        q2_tensor = q2_tensor_global;
-        coeffs_tensor = coeffs_tensor_global;
-    } else {
-        logx_tensor = Tensor(DataType::dt_float64, logx_shape(true));
-        q2_tensor = Tensor(DataType::dt_float64, logq2_shape(true));
-        coeffs_tensor = Tensor(DataType::dt_float64, coefficients_shape(true));
+    if (context->device() != cpu_device()) {
+        upload_globals(context, prefix, host_tensors());
+        return;
     }
+    auto [logx_tensor, q2_tensor, coeffs_tensor] =
+        define_pdf_globals(*this, context, prefix);
     initialize_logx(logx_tensor);
     initialize_logq2(q2_tensor);
     initialize_coefficients(coeffs_tensor);
-    if (!is_cpu) {
-        logx_tensor_global.copy_from(logx_tensor);
-        q2_tensor_global.copy_from(q2_tensor);
-        coeffs_tensor_global.copy_from(coeffs_tensor);
+}
+
+std::array<Tensor, 3> PdfGrid::host_tensors() const {
+    std::array<Tensor, 3> host{
+        Tensor(DataType::dt_float64, logx_shape(true)),
+        Tensor(DataType::dt_float64, logq2_shape(true)),
+        Tensor(DataType::dt_float64, coefficients_shape(true)),
+    };
+    initialize_logx(host[0]);
+    initialize_logq2(host[1]);
+    initialize_coefficients(host[2]);
+    return host;
+}
+
+void PdfGrid::upload_globals(
+    ContextPtr context, const std::string& prefix, const std::array<Tensor, 3>& host
+) const {
+    // a CPU context keeps the host tensors: no zeroing and copying of fresh pages
+    if (context->device() == cpu_device()) {
+        context->adopt_global(prefixed_name(prefix, "pdf_logx"), host[0]);
+        context->adopt_global(prefixed_name(prefix, "pdf_logq2"), host[1]);
+        context->adopt_global(prefixed_name(prefix, "pdf_coefficients"), host[2]);
+        return;
+    }
+    auto globals = define_pdf_globals(*this, context, prefix);
+    for (std::size_t i = 0; i < globals.size(); ++i) {
+        globals[i].copy_from(host[i]);
     }
 }
 
