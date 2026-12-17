@@ -2241,7 +2241,7 @@ c terms (see compute_soft_collinear_counter_term)
 
       
       subroutine add_wgt(type,orders,wgt1,wgt2,wgt3)
-      use mc_born_types, only: born_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data,only: p_born,p_ev,ybst_til_tolab,p1_cnt
 c Adds a contribution to the list in weight_lines. 'type' sets the type
 c of the contribution and wgt1..wgt3 are the coefficients multiplying
@@ -2440,9 +2440,9 @@ C Secondly, the more advanced filter
       
 c Report invalid weights to the NLOPS driver, which rejects all folds
 c after restoring the native state. A partial subtraction is not valid.
-      if (.not.born_is_finite(wgt1).or.
-     $     .not.born_is_finite(wgt2).or.
-     $     .not.born_is_finite(wgt3)) then
+      if (.not.is_finite(wgt1).or.
+     $     .not.is_finite(wgt2).or.
+     $     .not.is_finite(wgt3)) then
          if (.not.nonfinite_contribution) then
             nonfinite_type=type
             nonfinite_sector=nFKSprocess
@@ -3972,7 +3972,7 @@ c instead.
 
 
       subroutine fill_mint_function_NLOPS(f,n1body_wgt)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
 c Fills the function that is returned to the MINT integrator. Depending
 c on the imode we should or should not include the virtual corrections.
       use weight_lines
@@ -4010,7 +4010,7 @@ c on the imode we should or should not include the virtual corrections.
          enddo
 ! Check before the consistency test: overflow is a rejected numerical
 ! point, not evidence of an inconsistent subtraction prescription.
-         if (.not.all(ieee_is_finite([sigint,sigint1,sigint_ABS])))
+         if (.not.all(is_finite([sigint,sigint1,sigint_ABS])))
      $        goto 900
 c check the consistency of the results up to machine precision (10^-10 here)
          if (imode.ne.1 .or. only_virt) then
@@ -4029,7 +4029,7 @@ c check the consistency of the results up to machine precision (10^-10 here)
             endif
          else
             sigint1=sigint1+virt_wgt_mint(0)
-            if (.not.ieee_is_finite(sigint1)) goto 900
+            if (.not.is_finite(sigint1)) goto 900
             if (abs((sigint-sigint1)/max_weight).gt.1d-10) then
                write (*,*) 'ERROR: inconsistent integrals #1',sigint
      $              ,sigint1,max_weight,abs((sigint-sigint1)/max_weight)
@@ -4078,8 +4078,8 @@ c n1body_wgt is used for the importance sampling over FKS directories
          endif
       enddo
 ! Reject before the Born-spreading observations as well as before MINT.
-      if (.not.all(ieee_is_finite(f)).or.
-     $    .not.ieee_is_finite(n1body_wgt)) goto 900
+      if (.not.all(is_finite(f)).or.
+     $    .not.is_finite(n1body_wgt)) goto 900
       if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
          found_s_sample=.false.
          do i=1,icontr
@@ -8632,7 +8632,7 @@ c     reset the default dynamical_scale_choice
       subroutine get_born_flow_weights(flow_weights,sumborn)
 ! Shared validation for sampled and explicitly summed Born flows.
 ! Return unnormalised weights; sumborn=0 rejects the entire point.
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data, only: p_born
       use weight_lines, only: rejected_born_flow_points
       implicit none
@@ -8647,13 +8647,13 @@ c     reset the default dynamical_scale_choice
       do i=1,max_bcol
          if(is_leading_cflow(i))flow_weights(i)=mc_born_flow_weight(i)
       enddo
-      if(.not.all(ieee_is_finite(flow_weights)))goto 900
+      if(.not.all(is_finite(flow_weights)))goto 900
       if(any(flow_weights.lt.0d0))goto 900
       sumborn=0.d0
       do i=1,max_bcol
          if(is_leading_cflow(i)) sumborn=sumborn+flow_weights(i)
       enddo
-      if(.not.ieee_is_finite(sumborn))goto 900
+      if(.not.is_finite(sumborn))goto 900
       if(sumborn.le.0d0)goto 900
       return
  900  continue

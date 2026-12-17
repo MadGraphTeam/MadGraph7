@@ -35,7 +35,7 @@ contains
 
   pure subroutine build_pythia8_qed_dipoles(p,pdg,charge,mass,nincoming, &
        dipoles,ierr,allow_beam_recoil)
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    use mc_finite, only: is_finite
     double precision, intent(in) :: p(0:,:),charge(:),mass(:)
     integer, intent(in) :: pdg(:),nincoming
     logical, intent(out) :: dipoles(:,:)
@@ -57,9 +57,9 @@ contains
          size(mass).ne.n.or.size(dipoles,1).ne.n.or. &
          size(dipoles,2).ne.n) return
     ierr=2
-    if (.not.all(ieee_is_finite(p)).or. &
-         .not.all(ieee_is_finite(charge)).or. &
-         .not.all(ieee_is_finite(mass))) return
+    if (.not.all(is_finite(p)).or. &
+         .not.all(is_finite(charge)).or. &
+         .not.all(is_finite(mass))) return
     if (any(mass.lt.0d0).or.any(p(0,:).lt.0d0)) return
 
     beam_recoil=.true.

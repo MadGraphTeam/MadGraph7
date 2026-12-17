@@ -15,7 +15,7 @@ c (P_a.p_j) before changing the Born-axis angle to the FKS opening angle.
 c The flux, PDFs and full-process incoming invariant are caller-owned.
       use fks_radiation_maps, only: generate_momenta_massless_final,
      $     generate_momenta_massive_final
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use mc_native_context, only: native_mapping
       implicit none
       include 'nexternal.inc'
@@ -39,9 +39,9 @@ c The flux, PDFs and full-process incoming invariant are caller-owned.
       if(i_fks.le.nincoming.or.j_fks.le.nincoming.or.
      $     i_fks.gt.nexternal.or.j_fks.gt.nexternal.or.
      $     i_fks.eq.j_fks)goto 900
-      if(.not.ieee_is_finite(xbar).or.xbar.le.0d0.or.
+      if(.not.is_finite(xbar).or.xbar.le.0d0.or.
      $     xbar.ge.1d0.or.m_j_fks.lt.0d0)goto 900
-      if(.not.all(ieee_is_finite(xp)))goto 900
+      if(.not.all(is_finite(xp)))goto 900
       if(xp(0,irec).le.0d0.or.
      $     abs(dot(xp(:,irec),xp(:,irec))).gt.
      $     1d-10*xp(0,irec)**2)goto 900
@@ -91,7 +91,7 @@ c spatial norm, keeping the native antiparallel angular coordinate.
          alpha=sqrt((ei+u*y_ij_fks)**2+
      $        (u*sintheta)**2)/uborn
       endif
-      if(.not.ieee_is_finite(alpha).or.alpha.le.0d0.or.
+      if(.not.is_finite(alpha).or.alpha.le.0d0.or.
      $     alpha.gt.1d0+1d-10.or.delta.lt.-1d-10.or.
      $     delta.gt.1d0+1d-10)goto 900
       beam_ratio=1d0+max(0d0,min(1d0,delta))*
@@ -104,7 +104,7 @@ c spatial norm, keeping the native antiparallel angular coordinate.
       call boostm(phat,q,mass,p_i_fks)
       xp(:,irec)=beam_ratio*xp(:,irec)
       xpswgt=xpswgt/alpha
-      pass=all(ieee_is_finite(xp)).and.ieee_is_finite(xpswgt)
+      pass=all(is_finite(xp)).and.is_finite(xpswgt)
       if(pass)return
  900  continue
       pass=.false.
@@ -124,7 +124,7 @@ c for the measure, including the massive second solution/native map.
       use fks_radiation_maps, only: native_fsr_angle
       use fks_phase_space_helpers, only: getangles,
      $     get_massive_fsr_bounds
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use mc_native_context, only: native_mapping
       implicit none
       include 'nexternal.inc'
@@ -151,9 +151,9 @@ c for the measure, including the massive second solution/native map.
       if(i_fks.le.nincoming.or.j_fks.le.nincoming.or.
      $     i_fks.gt.nexternal.or.j_fks.gt.nexternal.or.
      $     i_fks.eq.j_fks)goto 900
-      if(.not.ieee_is_finite(xreal).or.xreal.le.0d0.or.
+      if(.not.is_finite(xreal).or.xreal.le.0d0.or.
      $     xreal.ge.1d0.or.m_j_fks.lt.0d0)goto 900
-      if(.not.all(ieee_is_finite(p)))goto 900
+      if(.not.all(is_finite(p)))goto 900
       if(p(0,irec).le.0d0.or.
      $     abs(dot(p(:,irec),p(:,irec))).gt.
      $     1d-10*p(0,irec)**2)goto 900
@@ -263,9 +263,9 @@ c momentum loses all Born precision for a large borrowed energy.
          ib=ib+1
          pborn(:,ib)=pb(:,i)
       enddo
-      pass=all(ieee_is_finite(pborn)).and.
-     $     ieee_is_finite(xjac).and.xjac.gt.0d0.and.
-     $     ieee_is_finite(xpswgt).and.xpswgt.gt.0d0
+      pass=all(is_finite(pborn)).and.
+     $     is_finite(xjac).and.xjac.gt.0d0.and.
+     $     is_finite(xpswgt).and.xpswgt.gt.0d0
       if(pass)return
  900  continue
       pass=.false.

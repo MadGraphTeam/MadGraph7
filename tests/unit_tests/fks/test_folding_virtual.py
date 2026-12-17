@@ -216,7 +216,7 @@ end program
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
                 '-ffpe-trap=invalid,zero,overflow', '-ffixed-line-length-none',
-                str(TEMPLATE / 'virtual_surrogate.f90'), str(work / 'context.f90'),
+                str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'), str(TEMPLATE / 'virtual_surrogate.f90'), str(work / 'context.f90'),
                 str(work / 'cache.f'), str(work / 'check.f90'), '-o', str(work / 'check')],
                 cwd=work, text=True, capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

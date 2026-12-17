@@ -546,7 +546,7 @@ c must end up in the native FKS slots i and j, respectively.
       end subroutine flip_momenta
 
       subroutine apply_momentum_permutation(perm,p,p_permuted,valid)
-        use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+        use mc_finite, only: is_finite
         implicit none
         integer,intent(in) :: perm(nexternal)
         double precision,intent(in) :: p(0:3,nexternal)
@@ -573,7 +573,7 @@ c Check the integer map BEFORE using it as a vector subscript.
            endif
         enddo
         p_permuted=p(:,perm)
-        if (.not.all(ieee_is_finite(p))) then
+        if (.not.all(is_finite(p))) then
            if(present(valid))return
            write (*,*) 'Nonfinite momenta in MC momentum permutation'
            stop 1
@@ -591,7 +591,7 @@ c Also check their on-shell invariants at the actual phase-space point.
         do k=nincoming+1,nexternal
            mass2_delta=dot(p_permuted(:,k),p_permuted(:,k))
      $          -dot(p(:,k),p(:,k))
-           if (.not.ieee_is_finite(mass2_delta).or.abs(mass2_delta).gt.tolerance) then
+           if (.not.is_finite(mass2_delta).or.abs(mass2_delta).gt.tolerance) then
               if(present(valid))return
               write (*,*) 'MC momentum permutation changes a leg mass',k,perm(k)
               stop 1
