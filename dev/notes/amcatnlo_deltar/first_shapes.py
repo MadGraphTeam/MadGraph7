@@ -402,6 +402,85 @@ def excess():
         b.set_xlabel(r'Coupling scale  $\lambda$',fontsize=8.3,labelpad=2)
     save(fig, 'extra_limit')
 
+
+def survival_data(p, subset='all'):
+    data = [r for r in get('survival') if r['process'] == p and r['subset'] == subset]
+    return {k: np.asarray([float(r[k]) for r in data]) for k in list(data[0])[2:]}
+
+
+def paired():
+    fig, axs = plt.subplots(2, 3, figsize=(8.1, 4.46), sharex=True,
+                            gridspec_kw={'height_ratios': [1.5, 1]})
+    fig.subplots_adjust(left=.079, right=.984, wspace=.29, hspace=.13, top=.818, bottom=.117)
+    curves = [('py_t', 'Pythia  ·  Born start', NAVY, '-'),
+              ('t', 'MG  ·  no ISR damping', RUST, (0, (3., 1.8))),
+              ('damp', 'MG  ·  damped', PURPLE, (0, (1.5, 1.25))),
+              ('shower_damp', 'Damped + continuation', TEAL, '-')]
+    for j, p in enumerate(PROC[:3]):
+        d = survival_data(p)
+        a, b = axs[:, j]
+        a.set_title(f"{NAMES[j]}   ·   {int(d['n'][0]):,}", fontsize=9.8)
+        a.set_yscale('log')
+        a.set_ylim((.011, 2e-6, 1.5e-4)[j], 1.20)
+        for ax in (a, b):
+            ax.set_xscale('symlog', linthresh=1, linscale=.65)
+            ax.set_xlim(0, 110.)
+            ax.set_xticks([0, 1, 2, 5, 10, 30, 100], ['0', '1', '2', '5', '10', '30', '100'])
+            ax.xaxis.set_minor_locator(NullLocator())
+            ax.yaxis.set_minor_locator(NullLocator())
+            ax.axvspan(0., 1., color='#eef2f5', ec='none', zorder=-5)
+            ax.axvline(1., color=GRAY, lw=.7, ls=':')
+            ax.tick_params(labelsize=8.1, pad=2.5)
+            ax.grid(axis='y')
+        x = d['t_GeV']
+        for key, _, col, style in curves:
+            ax = a
+            y, e = d[key], d[key+'_se']
+            ax.plot(x, y, color=col, lw=1.4, ls=style, zorder=4 if key=='py_t' else 3,
+                    marker='o' if key=='py_t' else None, ms=2.6, mew=.35, mfc='white')
+            ax.fill_between(x, y-e, y+e, color=col, alpha=.13, lw=0)
+        b.axhline(0., color=NAVY, lw=.7)
+        y, e = 100*d['change_damp'], 100*d['change_damp_se']
+        b.errorbar(x, y, yerr=e, color=TEAL, fmt='o-', ms=2.8, lw=1., capsize=1.7)
+        b.set_ylim(*[(-.45, 2.5), (-1.65, .95), (-.85, 6.4)][j])
+        b.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
+        b.set_xlabel(r'Evolution $p_T$  [GeV]')
+    axs[0, 0].set_ylabel('No emission above scale')
+    axs[1, 0].set_ylabel('Difference  [pp]')
+    fig.legend([Line2D([], [], color=c, lw=1.6, linestyle=style) for _, _, c, style in curves],
+               [s for _, s, _, _ in curves], loc='upper center', ncol=4, columnspacing=1.6,
+               handlelength=2.25, bbox_to_anchor=(.52, 1.), fontsize=8.3)
+    save(fig, 'paired')
+
+
+def restart():
+    fig, axs = plt.subplots(1, 3, figsize=(8.1, 2.5))
+    fig.subplots_adjust(left=.082, right=.984, wspace=.36, top=.745, bottom=.196)
+    lines = [('rate_part', 'Survival to the boundary', RUST, 's'),
+             ('restart_part', 'Conditional restart', BLUE, 'o'),
+             ('change_damp', 'Sum', TEAL, 'D')]
+    for j, (ax, p) in enumerate(zip(axs, PROC)):
+        d = survival_data(p)
+        mask = d['t_GeV'] <= 1.
+        x = d['t_GeV'][mask]
+        ax.set_title(NAMES[j], fontsize=9.8, pad=5)
+        ax.grid(axis='y')
+        ax.axhline(0., color=NAVY, lw=.75, label='_zero')
+        for k, (key, name, col, marker) in enumerate(lines):
+            ax.errorbar(x+.011*(k-1), 100*d[key][mask], yerr=100*d[key+'_se'][mask],
+                        color=col, ecolor=col, ms=3., marker=marker,
+                        mfc=col if k==2 else 'white', lw=1.1, elinewidth=.85, capsize=1.6,
+                        label=name)
+        ax.set_xlabel(r'Evolution $p_T$  [GeV]')
+        ax.set_xlim(-.045, 1.045)
+        ax.set_xticks([0, .25, .5, .75, 1], ['0', '0.25', '0.5', '0.75', '1'])
+        ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
+        ax.tick_params(labelsize=8.2, pad=2.5)
+    axs[0].set_ylabel('Difference  [pp]')
+    fig.legend(*axs[0].get_legend_handles_labels(), loc='upper center', ncol=3,
+               bbox_to_anchor=(.52, 1.025), fontsize=8.5)
+    save(fig, 'restart')
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -411,3 +490,5 @@ if __name__ == '__main__':
     jets(1)
     jets(2)
     excess()
+    paired()
+    restart()

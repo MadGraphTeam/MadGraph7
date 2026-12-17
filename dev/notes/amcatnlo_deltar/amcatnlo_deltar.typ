@@ -1141,3 +1141,92 @@ freedom. For top pairs the one-jet difference has a clear nonzero
 intercept. The reference shower and subtraction must be tested separately.
 
 #fine[#link(data+"first_weak_extra.csv")[Coupling scan]   ·   #link(data+"first_weak_extra_tests.csv")[Extrapolations]   ·   #link(tests+"weak_extra.py")[Eventwise subtraction]]
+
+#pagebreak()
+#chapter("25","Validation   /   Paired Born showers", [The probability of no emission],
+[Repeat the Pythia shower on the exact momenta and colours used by the two MG lists. An empty trial contributes to survival at every scale.]) <bornpair>
+
+#image("first_paired.svg",width:100%)
+#fine[Above, survival averaged over the indicated number of Born events. Below,
+the damped result with continuation minus Pythia, in percentage points.
+The horizontal scale is linear up to 1 GeV and logarithmic above it.]
+
+#headingline[What is being compared?]
+Unweight positive Born terms alone and keep the directed S starting
+scales for the selected Born carrier. The two lists still run on each
+draw. Their survival enters the analysis, never the selection. This
+isolates the radiation law from the hard difference, the complement and
+the virtual term. In a full Δ event the other S terms can affect which
+sector supplies the starting scale.
+
+The dashed curve orders the marks in evolution $p_T$ without ISR damping. For the dotted
+curve, also multiply the ISR hazard by $t^2/(t^2+p_(T 0)^2)$ and evaluate
+the running coupling at $sqrt(t^2+p_(T 0)^2)$, subject to the 2 GeV freeze.
+Use $p_(T 0)=2$ GeV from the shower. Both curves are constant below the
+Born-dependent cutoff. The green curve includes further showering of the
+empty state. The optional massive-leg cut is off in MG. Pythia applies its own threshold.
+
+#let psdata=tabledata("survival")
+#let psrec(p,t,group:"all")=psdata.find(r=>r.process==p and r.subset==group and float(r.t_GeV)==t)
+#let psval(r,k)=pct(100*float(r.at(k)))
+#let psone(c) = {
+  let r = psrec(c.first(),1)
+  (c.at(1),..("q","t","damp","shower_damp","py_t").map(k=>psval(r,k)))
+}
+#table(columns:(1.1fr,1fr,1fr,1fr,1.1fr,1fr),align:(left,right,right,right,right,right),inset:4pt,
+ [At 1 GeV], [MG, $q$], [MG, $t$], [Damped], [With shower], [Pythia, $t$],
+ ..wc.map(psone).flatten())
+#fine[Only the first column of probabilities uses the benchmark beam-$k_T$
+or Durham variable $q$. It is a separate diagnostic. The four $t$ columns
+use the same ordering. These probabilities do not predict the vector recoil directly.]
+
+#v(4pt)
+#fine[#link(data+"first_survival.csv")[All scales and flavours]   ·   #link(data+"first_survival_runs.csv")[Input checks]   ·   #link(tests+"sudakov/README.md")[Paired protocol]]
+
+#pagebreak()
+#chapter("26","Validation   /   Small-scale limit", [Would a different restart fix the deficit?],
+[At each Born point, separate the probability of arriving at the infrared boundary from the conditional evolution after reaching it.]) <restart>
+
+#let prs=tabledata("survival_runs")
+#let pn(k)=int(prs.at(0).at(k))
+Write $t_c$ for the effective cutoff on this row. Let $G(t)$ be the
+damped MG survival, $P(t)$ the Pythia survival from the original Born
+start and $C(t)$ the Pythia survival from the capped empty state.
+For $z=max(t,t_c)$, $G(t)=G(z)$, and
+$ G(t) C(t) - P(t)
+   = underbrace((G(z)-P(z)) C(t), "rate above the boundary")
+    + underbrace(P(z) C(t) - P(t), "restart") . $
+The second term is identically zero above the cutoff. Below it, this
+tests whether restarting a surviving Born event gives the same result
+as evolving from its original scale. Form the products before averaging.
+
+#image("first_restart.svg",width:100%)
+#fine[The points use #pn("nref") independent Pythia showers from each Born
+start and #pn("ncont") from each capped start. One Born event with all its
+replicas is one independent observation. Offsets separate coincident points.]
+
+#let psdiff(r,k) = {
+ let x=100*float(r.at(k))
+ let y=100*float(r.at(k+"_se"))
+ [#if x < 0 {[−]} else {[#sym.plus]}#fixed(x,3) ± #fixed(y,3)]
+}
+#let pszero(c)={
+ let r=psrec(c.first(),0)
+ (c.at(1),psval(r,"py_t"),psval(r,"shower_damp"),psdiff(r,"rate_part"),psdiff(r,"restart_part"))
+}
+#table(columns:(1.02fr,.87fr,.91fr,1.26fr,1.26fr),align:(left,right,right,right,right),inset:4pt,
+ [At zero], [Pythia], [MG + shower], [Rate (pp)], [Restart (pp)],
+ ..wc.map(pszero).flatten())
+
+#headingline[Which part is sensitive to the cutoff?]
+Incoming charm and bottom raise $t_c$ to 2.12 and 6.79 GeV. For Drell–Yan
+both heavy flavours have a nonzero MG plateau. After the forced backward
+splitting, neither sample has an empty shower at 1 GeV. In the light-quark
+sample the difference there is #psdiff(psrec("dy",1,group:"light"),"change_damp") pp.
+
+#panel[*Above the cutoff.* At 50 GeV the top-pair survival difference is
+#psdiff(psrec("top",50),"change_damp") pp. The generator emits less often
+above this scale. A change restricted to the infrared continuation leaves
+this difference intact. The test gives no reason to remove the plateau.]
+
+#fine[#link(<smallq>)[Single-line interpolation]   ·   #link(tests+"sudakov/survival.py")[Eventwise decomposition]   ·   #link(data+"first_survival.csv")[Measurements and paired errors]]
