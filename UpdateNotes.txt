@@ -5,6 +5,9 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: pyamplicol: a MadGraph release no longer ships a pre-compiled pyamplicol for Intel Macs
+       (macOS x86_64): `install pyamplicol` builds it from source there, as for madspace.
+       Apple silicon and Linux x86_64 keep their wheels.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the
