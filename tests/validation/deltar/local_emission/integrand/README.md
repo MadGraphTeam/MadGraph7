@@ -88,3 +88,83 @@ Each level has its seed, grid, card and source hashes in
 draws each. Large raw MG exports are unnecessary for the archived
 analysis. The coupling test at fixed cuts does not establish the
 resummation at small recoil.
+
+## Pair the upper-bound and infrared choices on the same MINT points
+
+The samples used by sections “How much real radiation is projected?”,
+“What lifting the MC bound can change” and “A threshold can spoil the expansion”
+were evaluated using three mode-3 exports from MG7 revision `247c05f295`.
+`paired.py` checks all four pinned Fortran files, the settings and the input
+channels. Use the exact pre-training grid snapshot from the step-0 worker.
+The later grids in the finished export have already been adapted. Each
+probe starts in an independent directory. No input export is changed.
+
+From the workspace root, with the validation environment active, the
+commands below recreate the two integrations and the support test.
+Choose an empty location for `W`.
+
+```sh
+P=MadGraph7/tests/validation/deltar/local_emission/integrand
+R=local_radiation
+W=$R/paired_bound_rerun
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+mkdir -p "$W"
+paired_measure() {
+    process=$1
+    result=$2
+    shift 2
+    nice -n 18 python3 -I "$P/paired.py" "$R/runs/${process}_rawmc" \
+        "$R"/workers/lr_${process}_rawmc_mint0_*/real/SubProcesses "$W/$result" "$@"
+}
+paired_measure top top --seed 60471 --workers 2
+paired_measure dy dy --seed 60631 --workers 2
+paired_measure higgs higgs --seed 60851 --workers 2
+paired_measure dy guard_dy --seed 60631 --support --trace
+paired_measure top projection_top --seed 91407 --points 7500 --projection --workers 2
+paired_measure dy projection_dy --seed 91448 --projection --workers 2
+paired_measure higgs projection_higgs --seed 91489 --points 12000 --iterations 5 --projection
+for opt in '' '--projection'; do
+    nice -n 18 python3 -I "$P/paired_analysis.py" "$W" "$W/report" dy higgs top $opt
+done
+nice -n 18 python3 -I "$P/paired_analysis.py" "$W" "$W/report" dy --support
+paired_measure dy origin_dy --seed 60632 --select P0_ddx_emep/GF2.0 --trace
+cmp "$W"/{origin_dy,dy}/SubProcesses/P0_ddx_emep/GF2.0/integrands.dat
+```
+
+By default each channel uses 6,000 draws per iteration and four iterations.
+The trace records marks with site coefficient above 100,000, at most
+15,000 per channel. In the traced channel, each kernel had 2,778 marks above
+that value. Every one came from a bottom-antibottom Born row. The control
+removes the normalized hazard on an incoming heavy-flavour row whose Born
+factorization scale is at or below the top of the shower's forced-conversion
+region. It transfers the same resolved real target to the complement. Neither
+a small fractional sign cost nor agreement of the finite-coupling rates by
+itself establishes a uniform expansion near a tiny Born density.
+
+The derivative integration holds the Born coupling powers and PDFs fixed,
+scales R, M and N−B by λ, and takes L to 1+λ(L−1). The actual finite-λ
+weight uses the generator's screen. The Taylor coefficient uses the
+pointwise λ→0 limit. This distinction exposes the counterexample. The code
+sums signed weights and stores their full cross-products before combining
+iterations. Each channel is integrated independently. `first_shift` compares
+the projected first coefficient to **all** real radiation, including the
+loss at the cutoff. `defect` measures the leading coefficient difference
+between the two kernels with the **same** projection. `rich128` is
+2 D(1/256) − D(1/128) − D(0). Its null tests resolve ordinary curvature.
+A nonzero value at one finite λ is compatible with a quadratic falloff.
+
+The projection probe accumulates the exact R, the technical floor, discarded
+massive FSR and the smooth ISR loss separately. The numerator of each
+`*_pct` is a signed integral in pb. Its uncertainty uses the covariance with
+R. `proj_defect` and `keep_defect` are local absolute differences on X.
+`proj_test` and `keep_test` compare the fluctuating Y estimate with X.
+`sample_test` subtracts the independently computed loss from their paired
+difference. Above 30 GeV in the top sample its error is sensitive to rare
+boosted emissions. Do not interpret the small nominal error on this
+difference as an error on the full projected rate.
+
+For a direct noninterference check, run `paired_measure top plain --plain`
+and `paired_measure top instrumented` with the same `--select P0_gg_ttx/GF1.0
+--points 200 --iterations 2 --seed 28017`. Compare `res_1`, `mint_grids`
+and `grid.MC_integer` in the channel directories. All three agreed byte
+for byte in this control, also with `--projection`.
