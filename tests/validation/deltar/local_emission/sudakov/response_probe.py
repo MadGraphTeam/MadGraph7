@@ -156,8 +156,8 @@ def records(path):
     return labels, [re.sub(r" DRP \d+-\d+-\d+", " DRP id", e) for e in events]
 
 
-def run(src, dest, off=False, pattern="*"):
-    copy(src, dest)
+def run(src, dest, off=False, pattern="*", prepare=copy):
+    prepare(src, dest)
     sp = dest/"SubProcesses"
     cfg = []
     jobs = sorted((src/"SubProcesses").glob("P*/GF*/events.lhe"))

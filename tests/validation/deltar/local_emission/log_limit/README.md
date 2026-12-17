@@ -263,3 +263,43 @@ T=tests/validation/deltar/local_emission/log_limit
 nice -n 18 python3 -I "MadGraph7/$T/scale_shower.py" "$W/llcover" dy \
     --seed 81101 --replicas 384
 ```
+
+## Forward radiation at the physical beam energy
+
+The integrated angular check uses positive Born rows and two independent
+Poisson lists per row. Thin the common list by removing each ISR mark
+with y below the fixed angular cut. This isolates the omitted angular
+region at fixed density on the overlap. The statistics use independent
+Born draws. `strip.py` checks the invariant ordering variable and the
+longitudinal bound on every ISR mark. It reconstructs the full survival
+and integrated rate for kernel 1 before comparing the two boundaries
+for kernels 1 and 2. The column `shift` is adaptive minus fixed. The note
+plots its negative. Hard cross sections and the shower after the first
+emission are outside this test.
+
+Use the workspace root and a new output directory. The three leading-order
+Born samples have the same parameters as in the other 13 TeV probes.
+
+```sh
+W="$PWD/local_radiation/forward_rerun"
+T=tests/validation/deltar/local_emission/log_limit
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+(
+    cd MadGraph7
+    nice -n 18 python3 -I "$T/strip_probe.py" "$W" dy --events 18000 --seed 81126
+    nice -n 18 python3 -I "$T/strip_probe.py" "$W" higgs --events 10000 --seed 81127 \
+        --model ../baseline/src/MG7/models/HC_NLO_X0_UFO-heft
+    nice -n 18 python3 -I "$T/strip_probe.py" "$W" top --events 12000 --seed 81128
+)
+nice -n 18 python3 -I "MadGraph7/$T/strip.py" "$W" "$W/summary" dy higgs top
+```
+
+For the two samples generated before the stable light-cone formula, use
+`strip_replay.py OLD NEW PROCESS` on the original draws before analysing
+NEW. This checks the numerical change without resampling the Born states.
+At large rapidity the direct dot product can subtract two energies that
+agree to nearly machine precision. The massless FKS leg obeys
+`(E−pz)(E+pz)=pT²`. The implementation uses the large light-cone component
+and pT to form the small component. In the archived three samples the
+maximum relative disagreement with the independent chart expression
+is below 1.0e−9.

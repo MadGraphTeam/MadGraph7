@@ -377,6 +377,21 @@ contains
     ! parent virtuality above its mass shell = 600. Compare an
     ! independent expression using the rest-frame energy fractions.
     call show('isr',abs(resolution(p,3,1,1)-sqrt(40._dp))+abs(resolution(p,3,2,1)-sqrt(360._dp)))
+    ! Forward configurations where E - |pz| rounds to zero. Include
+    ! a longitudinal boost and cover both beam directions.
+    b=p
+    b(:,1)=[5000._dp,0._dp,0._dp,5000._dp]
+    b(:,2)=[50._dp,0._dp,0._dp,-50._dp]
+    b(:,3)=[4000._dp,1.e-5_dp,0._dp,4000._dp]
+    call show('forward',abs(resolution(b,3,1,1)/1.e-5_dp-1))
+    call show('far_beam',abs(resolution(b,3,2,1)/800._dp-1))
+    b(:,3)=[40._dp,1.e-7_dp,0._dp,-40._dp]
+    call show('backward',abs(resolution(b,3,2,1)/1.e-7_dp-1))
+    b(:,3)=0
+    call show('null_isr',resolution(b,3,1,1))
+    b(:,3)=[10._dp,0._dp,0._dp,-10._dp]
+    call show('aligned',resolution(b,3,2,1))
+    call show('opposite',abs(resolution(b,3,1,1)-200._dp))
     ! Mode 2 changes only the F handoff, never the ordering or W scale.
     call show('f_beam',abs(continuation_pt(p,3,2,2,.true.,resolution(p,3,2,2))-6._dp))
     call show('w_evol',abs(continuation_pt(p,3,2,2,.false.,resolution(p,3,2,2))-sqrt(360._dp)))

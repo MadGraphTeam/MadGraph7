@@ -190,8 +190,24 @@ contains
   pure function evolution_pt(p,i,j) result(q)
     real(dp), intent(in) :: p(0:,:)
     integer, intent(in) :: i,j
-    real(dp) :: q, t(0:3), s, di, dj, mij, mj2, z, omz
+    real(dp) :: q, t(0:3), s, di, dj, mij, mj2, z, omz, pt, pl, lc
     q = 0
+    if (j <= 2) then
+       ! For two massless collinear beams, 2 P.pi (2 pj.pi)/s
+       ! equals pt**2 + (E_j/E_other)*(E_i-sign(pz_j)*pz_i)**2.
+       ! The FKS parton i is massless. Use its transverse momentum
+       ! for the small light-cone component in the forward limit.
+       if (all(p(1:2,1:2) == 0).and.p(3,1)*p(3,2) < 0.and.minval(p(0,1:2)) > 0.and. &
+           all(abs(abs(p(3,1:2))-p(0,1:2)) <= 1.e-10_dp*p(0,1:2))) then
+          if (p(0,i) <= 0) return
+          pt = norm2(p(1:2,i))
+          pl = sign(1._dp,p(3,j))*p(3,i)
+          lc = p(0,i)-pl
+          if (pl > 0) lc = pt*(pt/(p(0,i)+pl))
+          q = hypot(pt, sqrt(p(0,j)/p(0,3-j))*lc)
+          return
+       end if
+    end if
     t = p(0:3,1)+p(0:3,2)
     s = t(0)**2-sum(t(1:3)**2)
     di = t(0)*p(0,i)-dot_product(t(1:3),p(1:3,i))

@@ -360,6 +360,7 @@ def test_signed_thinning_projection_and_evolution_order(driver):
     assert result.pop('evolution_in') > 0
     expected = {'kept', 'regulator', 'kept_hard', 'projected', 'isr', 'massive',
                 'ptorig', 'boost', 'massless', 'ptorig_light', 'durham_out',
+                'forward', 'far_beam', 'backward', 'null_isr', 'aligned', 'opposite',
                 'f_beam', 'w_evol', 'f_evol', 'f_lower', 'f_final'}
     expected.update(f'{k}_{cap}' for k in ('cap', 'screen_identity', 'survival', 'unit', 'signed_loss')
                     for cap in (0, 1, 2))
