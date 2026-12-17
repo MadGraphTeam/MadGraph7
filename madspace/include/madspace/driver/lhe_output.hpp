@@ -5,6 +5,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <string>
 #include <string_view>
@@ -437,8 +438,11 @@ private:
 
     std::ofstream _file_stream;
     std::unique_ptr<GzipCompressor> _compressor;
-    std::string _pending;
-    std::string _in_flight;
+    // Compressor-owned blocks, so the text needs no staging copy to the device.
+    std::span<char> _pending;
+    std::span<char> _in_flight;
+    std::size_t _pending_bytes = 0;
+    std::size_t _in_flight_bytes = 0;
     std::string _compressed;
     // Last member: its destructor waits for the batch that uses the others.
     std::future<void> _compression;
