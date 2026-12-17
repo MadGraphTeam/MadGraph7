@@ -37,10 +37,12 @@ runs:
     # (the same set as the build_pyamplicol install key): broader than what
     # the packs depend on, which costs only misses. A wrong hit cannot slip
     # through: a restored archive is validated like a downloaded one.
+    # The packs themselves are left out of the key: an earlier step may have
+    # unpacked them into pyamplicol/src.
     - name: Prepared-model cache key
       id: key
       shell: bash
-      run: echo "key=pyamplicol-prepared-models-${{ hashFiles('pyamplicol/src/**', 'pyamplicol/rust/**', 'pyamplicol/build_backend/**', 'pyamplicol/Cargo.*', 'pyamplicol/pyproject.toml', 'pyamplicol/rust-toolchain.toml', 'pyamplicol/dependencies/*.toml') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=pyamplicol-prepared-models-${{ hashFiles('pyamplicol/src/**', 'pyamplicol/rust/**', 'pyamplicol/build_backend/**', 'pyamplicol/Cargo.*', 'pyamplicol/pyproject.toml', 'pyamplicol/rust-toolchain.toml', 'pyamplicol/dependencies/*.toml', '!pyamplicol/src/pyamplicol/assets/prepared_models/*.metadata.json', '!pyamplicol/src/pyamplicol/assets/prepared_models/*.pyamplicol-model') }}" >> "$GITHUB_OUTPUT"
 
     - name: Restore the prepared-model archive (saved by warm_cache.yml)
       id: cache
