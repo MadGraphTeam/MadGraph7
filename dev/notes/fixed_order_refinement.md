@@ -26,22 +26,22 @@ The only synchronization points are between complete batches.
    weights move the integral and its error together.
 
 For signed pilot uncertainty \(e_g\) and effective sample count \(n_g\),
-estimate the variance per draw as \(V_g=n_g e_g^2\). Estimate the relative
-cost \(C_g\) per draw by counting one unit for the draw, one for passing
-cuts, one per Born or real evaluation and 20 per loop evaluation. These
-are scheduling heuristics. The allocation minimizing projected total
-work at target relative error \(r\) on the signed total \(S\) is
+estimate the variance per draw as \(V_g=n_g e_g^2\). Treat each draw as
+one unit of work. For a requested relative error \(r\) on the signed total
+\(S\), minimizing the total point count at fixed projected variance gives
 
 \[
-  N_g = \sqrt{V_g/C_g}\,
-        \frac{\sum_h\sqrt{V_h C_h}}{(r |S|)^2}.
+  N_g = \sqrt{V_g}\,\frac{\sum_h\sqrt{V_h}}{(r |S|)^2}.
 \]
 
 The scheduler limits extrapolation from noisy measurements to 100 times
 the pilot work per replica per available slot. It aims for about four
-production jobs per slot across the batch on parallel systems. It submits
-expensive jobs first, leaving stream assignment and summation order fixed.
-The Fortran loop counter can require additional jobs.
+production jobs per slot across the batch on parallel systems, dividing
+them among groups in proportion to their point budgets. It submits jobs
+in descending order of total points (points per iteration times iteration
+count), leaving stream assignment and summation order fixed. Workers
+may sit idle when subprocesses differ greatly in time per draw. The
+Fortran loop counter can require additional jobs.
 
 All replicas of a group have equal size, with a cross-section multiplier
 of one over their count. Round the per-replica request up to a whole
@@ -137,11 +137,18 @@ not enter the schedule.
 
 ## Local validation with pp_wbb
 
-For pp → W⁺ b b̄ at 13 TeV, use the four-flavour NNPDF40 NLO set and
-seed 1734. Two local runs at four cores, `real_channels_x0 = 0.02` and
-`req_acc_fo = 0.016` gave byte-identical result tables, summaries and HwU
-files. A six-core run at 0.0045 exercised refinement and the one-time
-merge. Its 28 production jobs used 18,187,092 draws and gave
+For pp → W⁺ b b̄ at 13 TeV, two runs with the four-flavour NNPDF40 NLO
+set, seed 1734, four cores, `real_channels_x0 = 0.02` and
+`req_acc_fo = 0.016` gave byte-identical result tables, summaries and
+HwU files. With equal cost per point, the ten production jobs used
+1,076,204 draws and gave 475.2766 ± 4.3269 pb. The central scale sum
+agreed within \(3\times10^{-13}\) pb.
+
+The following measurements used the earlier scheduler in commit
+`4b4729d4e2`. Changing the number or size of replicas changes the
+sample even at the same seed. A six-core run at 0.0045 exercised
+refinement and the one-time merge. Its 28 production jobs used
+18,187,092 draws and gave
 484.5911 ± 1.6637 pb. The sum of the central scale entries differed by
 less than \(10^{-12}\) pb. An interrupted six-job production batch
 resumed with just its missing job.

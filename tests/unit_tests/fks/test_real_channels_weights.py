@@ -247,7 +247,7 @@ end module
 module mint_module
 logical :: pass_cuts_check=.false.,fo_bad_point=.false.
 double precision :: virt_wgt_mint(0:2)=0d0,born_wgt_mint(0:2)=0d0
-integer(8) :: fo_real_calls=0,fo_points=0,fo_checked=0,fo_rescued=0,fo_unstable=0
+integer(8) :: fo_points=0,fo_checked=0,fo_rescued=0,fo_unstable=0
 end module
 
 module test_state

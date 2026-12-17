@@ -283,9 +283,8 @@ c
          write (12,*)ans(1,kchan),unc(1,kchan),ans(2,kchan),unc(2,kchan)
      $        ,itmax,ncalls0,tTot
       enddo
-      write(12,*) 'FO_STATS',ndim,fo_points,fo_passes,fo_born_calls,
-     $     fo_real_calls,ntot,neps,fo_effective,fo_peak,fo_peak_residual,
-     $     fo_m2,fo_checked,fo_rescued,fo_unstable
+      write(12,*) 'FO_STATS_V2',ndim,fo_points,neps,fo_effective,fo_peak,
+     $     fo_peak_residual,fo_m2,fo_checked,fo_rescued,fo_unstable
       close(12)
 
 
@@ -543,7 +542,6 @@ c Evaluate each physical Born class once without a topology correction.
                   if (passcuts_nbody) then
                      pass_cuts_check=.true.
                      call set_alphaS(p1_cnt(0,1,0))
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
@@ -623,7 +621,6 @@ c associated to the initial state. Do not extend this to event generation.
                      pass_cuts_check=.true.
                      call set_cms_stuff(izero)
                      call set_alphaS(p1_cnt(0,1,0))
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,real_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
@@ -640,14 +637,12 @@ c associated to the initial state. Do not extend this to event generation.
      $                     ret_amp_split,fx_s)
                       call set_cms_stuff(itwo)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
 
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born_coll,coll_amp2,
      $                     coll_jamp2,coll_amp_split,
      $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
@@ -667,13 +662,11 @@ c Ordinary sreal_deg_buffered consumes copies of these Born arrays. An extra
 c counterterm hook may modify model/cache state, so retain its refresh.
                       if (iextra_cnt.gt.0) then
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born_coll,coll_amp2,
      $                     coll_jamp2,coll_amp_split,
      $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
@@ -698,13 +691,11 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                      call set_cms_stuff(ione)
                       storeCalculatedBorn=calculatedBorn
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born_coll,coll_amp2,
      $                     coll_jamp2,coll_amp_split,
      $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
@@ -724,13 +715,11 @@ c Ordinary sreal_deg_buffered consumes copies of these Born arrays. An extra
 c counterterm hook may modify model/cache state, so retain its refresh.
                       if (iextra_cnt.gt.0) then
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
      $                     born_saveamp)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born_coll,coll_amp2,
      $                     coll_jamp2,coll_amp_split,
      $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
@@ -756,7 +745,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       call set_cms_stuff(mohdr)
                       call set_alphaS(p)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born,born_amp2,
      $                     born_jamp2,born_amp_split,
      $                     born_amp_split_cnt,wgt_born,born_ans_cnt,
@@ -768,7 +756,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       projection_scale=0d0
                       projection_scale(:,1:nexternal-1)=p_born_ev
                       call set_alphaS(projection_scale)
-                         fo_born_calls=fo_born_calls+1
                          call sborn_amp_frame(p_born_ev,ev_amp2,
      $                        coll_jamp2,coll_amp_split,
      $                        coll_amp_split_cnt,wgt_coll,
@@ -780,7 +767,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       projection_scale=0d0
                       projection_scale(:,1:nexternal-1)=p_born_norad
                       call set_alphaS(projection_scale)
-                         fo_born_calls=fo_born_calls+1
                          call sborn_amp_frame(p_born_norad,norad_amp2,
      $                        coll_jamp2,coll_amp_split,
      $                        coll_amp_split_cnt,wgt_coll,
@@ -792,7 +778,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       storeCalculatedBorn=calculatedBorn
                       p_born_used(:,:)=p_born(:,:)
                       call refresh_born_cache()
-                      fo_born_calls=fo_born_calls+1
                       call sborn_amp_frame(p_born_coll,coll_amp2,
      $                     coll_jamp2,coll_amp_split,
      $                     coll_amp_split_cnt,wgt_coll,coll_ans_cnt,
@@ -864,7 +849,6 @@ c The nbody contributions
       if (passcuts_nbody) then
          pass_cuts_check=.true.
          call set_alphaS(p1_cnt(0,1,0))
-         fo_born_calls=fo_born_calls+1
          call sborn_amp_frame(p_born,born_amp2,born_jamp2,
      $        born_amp_split,born_amp_split_cnt,wgt_born,
      $        born_ans_cnt,born_saveamp)
@@ -938,7 +922,6 @@ c Clustering the real event above overwrites the active FxFx scales.
 c Counterevents keep the scales of their underlying Born state.
             if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
             call set_alphaS(p1_cnt(0,1,0))
-            fo_born_calls=fo_born_calls+1
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,real_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
 c The multi-channel enhancement factor multiplies the prefactors of all
@@ -957,11 +940,9 @@ c rapidity cuts), so it must be included also in that case.
             call compute_soft_counter_term_buffered(0d0,ret_amp_split,fx_s)
             call set_cms_stuff(itwo)
             call refresh_born_cache()
-            fo_born_calls=fo_born_calls+1
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
             call refresh_born_cache()
-            fo_born_calls=fo_born_calls+1
             call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
      $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
             call sreal_deg_buffered(p1_cnt(0,1,2),zero,one, deg_xi_sc,deg_lxi_sc,
@@ -973,11 +954,9 @@ c Ordinary sreal_deg_buffered consumes copies of these Born arrays. An extra
 c counterterm hook may modify model/cache state, so retain its refresh.
                if (iextra_cnt.gt.0) then
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
      $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
                endif
@@ -997,11 +976,9 @@ c counterterm hook may modify model/cache state, so retain its refresh.
            call set_cms_stuff(ione)
                storeCalculatedBorn=calculatedBorn
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
      $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
                call sreal_deg_buffered(p1_cnt(0,1,1),xi_i_fks_cnt(1),one,deg_xi_c,deg_lxi_c,
@@ -1013,11 +990,9 @@ c Ordinary sreal_deg_buffered consumes copies of these Born arrays. An extra
 c counterterm hook may modify model/cache state, so retain its refresh.
                if (iextra_cnt.gt.0) then
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
      $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
                endif
@@ -1037,7 +1012,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
             if (ickkw.eq.3) call set_FxFx_scale(-3,p)
             call set_alphaS(p)
             call refresh_born_cache()
-            fo_born_calls=fo_born_calls+1
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,
      $           born_amp_split,born_amp_split_cnt,wgt_born,
      $           born_ans_cnt,born_saveamp)
@@ -1054,7 +1028,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       projection_scale=0d0
                       projection_scale(:,1:nexternal-1)=p_born_ev
                       call set_alphaS(projection_scale)
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_ev,ev_amp2,coll_jamp2,
      $              coll_amp_split,coll_amp_split_cnt,wgt_coll,
      $              coll_ans_cnt,coll_saveamp)
@@ -1065,7 +1038,6 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                       projection_scale=0d0
                       projection_scale(:,1:nexternal-1)=p_born_norad
                       call set_alphaS(projection_scale)
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_norad,norad_amp2,
      $              coll_jamp2,coll_amp_split,coll_amp_split_cnt,
      $              wgt_coll,coll_ans_cnt,coll_saveamp)
@@ -1076,11 +1048,9 @@ c counterterm hook may modify model/cache state, so retain its refresh.
                storeCalculatedBorn=calculatedBorn
                p_born_used(:,:) = p_born(:,:)
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born_coll,coll_amp2,coll_jamp2,coll_amp_split
      $                    ,coll_amp_split_cnt,wgt_coll,coll_ans_cnt,coll_saveamp)
                call refresh_born_cache()
-               fo_born_calls=fo_born_calls+1
                call sborn_amp_frame(p_born,born_amp2,born_jamp2,born_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
 c sreal_store_buffered takes the real matrix element as an input: evaluate it.
@@ -1692,7 +1662,7 @@ c Keep the calling convention of the MC wrapper, which selects a Born flow.
 c Check ill-conditioned tree amplitudes using azimuthal invariance.
 c The kinematics used by the cuts, subtraction and plots never change.
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-      use mint_module, only: fo_bad_point,fo_real_calls,fo_points,
+      use mint_module, only: fo_bad_point,fo_points,
      $     fo_checked,fo_rescued,fo_unstable
       implicit none
       include 'nexternal.inc'
@@ -1722,7 +1692,6 @@ c The kinematics used by the cuts, subtraction and plots never change.
             q(1,:)=c(t)*p(1,:)-s(t)*p(2,:)
             q(2,:)=s(t)*p(1,:)+c(t)*p(2,:)
          endif
-         fo_real_calls=fo_real_calls+1
          call smatrix_real_amp_frame(q,split,wgt)
          values(:,t)=[wgt,split]
          diagrams(:,t)=real_amp2

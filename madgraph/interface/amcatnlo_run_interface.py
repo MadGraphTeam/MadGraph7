@@ -62,8 +62,7 @@ __maxint__ = 2**31 - 1
 FO_STREAM_COUNT = 31329 * 30082
 # Optional trailing record in driver_mintFO.f. All but the dimension and
 # the two maxima are additive across equal-sized split jobs.
-FO_STATS = ('fo_ndim', 'fo_points', 'fo_passes', 'fo_born_calls', 'fo_real_calls',
-            'fo_virtual_calls', 'fo_loop_unstable', 'fo_effective', 'fo_peak',
+FO_STATS = ('fo_ndim', 'fo_points', 'fo_loop_unstable', 'fo_effective', 'fo_peak',
             'fo_peak_residual', 'fo_m2', 'fo_checked', 'fo_rescued', 'fo_unstable')
 
 # useful shortcut
@@ -2605,6 +2604,21 @@ RESTART = %(mint_mode)s
         self.write_job_checkpoint('fo_pending.pkl',
             (self.fo_batch_identity(mode, jobs), step, jobs, collect))
 
+    @staticmethod
+    def read_fo_stats(stream):
+        """Read the optional statistics after the per-channel results."""
+        for line in stream:
+            fields = line.split()
+            if not fields:
+                continue
+            if fields[0] == 'FO_STATS_V2':
+                return fields[1:]
+            if fields[0] == 'FO_STATS':
+                # Older results included four scheduling counters after
+                # the dimension and point count. Ignore them on restart.
+                return fields[1:3] + fields[7:]
+        return None
+
     def resume_fo_batch(self, mode):
         with open(pjoin(self.me_dir, 'SubProcesses', 'fo_pending.pkl'), 'rb') as f:
             identity, step, jobs, collect = pickle.load(f)
@@ -2626,9 +2640,7 @@ RESTART = %(mint_mode)s
                 continue
             with open(pjoin(job['dirname'], required[0])) as f:
                 # A transfer may have been interrupted after creating the file.
-                if len(f.readline().split()) < 7 or not any(
-                        len(line.split()) == 1 + len(FO_STATS) and line.lstrip().startswith('FO_STATS')
-                        for line in f):
+                if len(f.readline().split()) < 7 or len(self.read_fo_stats(f) or ()) != len(FO_STATS):
                     missing.append(job)
         logger.info('Resuming fixed-order batch %d with %d of %d jobs remaining',
                     step, len(missing), len(jobs))
@@ -2653,7 +2665,7 @@ RESTART = %(mint_mode)s
             run_type="Fixed order integration step %s" % integration_step
             # Stream assignment and reduction keep their canonical order.
             jobs_to_run = sorted(jobs_to_run, key=lambda j: (
-                -j['npoints'] * j['niters'] * self.fo_cost(j), self.fo_job_key(j)))
+                -j['npoints'] * j['niters'], self.fo_job_key(j)))
         else:
             run_type="MINT step %s" % integration_step
         self.njobs=len(jobs_to_run)            
@@ -3022,15 +3034,6 @@ RESTART = %(mint_mode)s
         return min(((requested + cubes - 1) // cubes) * cubes,
                    2 * (divisions + 1)**ndim)
 
-    @staticmethod
-    def fo_cost(job):
-        """Relative work per draw, independent of hardware and timing."""
-        points = job.get('fo_points', 0)
-        if not points:
-            return 1.
-        return 1. + (job['fo_passes'] + job['fo_born_calls'] +
-                     job['fo_real_calls'] + 20 * job['fo_virtual_calls']) / points
-
     def split_jobs_fixed_order(self, jobs_to_run, jobs_to_collect):
         """Keep all adaptive iterations local and size equal replicas."""
         capacity = self.fixed_order_capacity()
@@ -3040,7 +3043,7 @@ RESTART = %(mint_mode)s
                     and self.fixed_order_job_identity(j) not in replacing]
         work = []
         ordered = sorted(jobs_to_run, key=self.fo_job_key)
-        total_work = math.fsum(j['npoints'] * self.fo_cost(j) for j in ordered)
+        total_points = sum(j['npoints'] for j in ordered)
         for job in ordered:
             points = job['npoints']
             minimum = max(1, job.get('setup_points', job['npoints_done']))
@@ -3048,9 +3051,8 @@ RESTART = %(mint_mode)s
             if job.get('fo_phase') == 'refine':
                 minimum *= 2
             elif job.get('fo_phase') == 'production' and capacity > 1:
-                # Aim for four jobs per slot across the batch. Small groups
-                # stay intact, expensive groups can fill gaps at the tail.
-                limit = max(1, math.ceil(4 * capacity * points * self.fo_cost(job) / total_work))
+                # Apportion four jobs per slot by each group's point count.
+                limit = (4 * capacity * points + total_points - 1) // total_points
             count = min(limit, max(1, points // minimum))
             # Reserve the terminating increment of the Fortran loop.
             ndim = job.get('fo_ndim')
@@ -3084,7 +3086,8 @@ RESTART = %(mint_mode)s
         if not total:
             raise aMCatNLOError('Cannot target a relative accuracy for a zero '
                                 'signed cross section. Use req_acc_FO = -1.')
-        # Minimize sum(C_g N_g) at fixed total variance sum(V_g / N_g).
+        # With equal cost per point, minimize sum(N_g) at fixed total
+        # variance sum(V_g / N_g) by allocating in proportion to sqrt(V_g).
         # Scale the standard deviations by the requested absolute error.
         estimates = []
         for job in sorted(jobs, key=self.fo_job_key):
@@ -3092,13 +3095,13 @@ RESTART = %(mint_mode)s
                 continue
             samples = job.get('fo_effective') or job['niters_done'] * job['npoints_done']
             noise = math.sqrt(samples) * job['error'] / (req_acc * total)
-            estimates.append((job, samples, noise, math.sqrt(self.fo_cost(job))))
-        normalization = math.fsum(noise * cost for _, _, noise, cost in estimates)
+            estimates.append((job, samples, noise))
+        normalization = math.fsum(noise for _, _, noise in estimates)
         refine, produce = [], []
-        for job, samples, noise, cost in estimates:
+        for job, samples, noise in estimates:
             pilot = job.get('setup_points', job['npoints_done'])
             growth = 100 * max(1., self.fixed_order_capacity() / job.get('combined', 1))
-            target = math.ceil(min(samples * growth, noise * normalization / cost))
+            target = math.ceil(min(samples * growth, noise * normalization))
             common = dict(job, mint_mode=-1, accuracy=0., setup_points=pilot)
             iterations = 5
             points = (15 * target) // (100 * iterations)
@@ -3237,16 +3240,14 @@ RESTART = %(mint_mode)s
                     if 'fo_phase' in job:
                         for field in FO_STATS + ('fo_replica_error',):
                             job.pop(field, None)
-                        for line in res_file:
-                            if line.lstrip().startswith('FO_STATS'):
-                                data = line.split()[1:]
-                                if len(data) != len(FO_STATS):
-                                    raise aMCatNLOError('Invalid FO statistics in %s' % job['dirname'])
-                                job.update(zip(FO_STATS, map(float, data)))
-                                if not all(math.isfinite(job[k]) for k in FO_STATS):
-                                    raise aMCatNLOError('Nonfinite FO statistics in %s' % job['dirname'])
-                                job['fo_ndim'] = int(job['fo_ndim'])
-                                break
+                        data = self.read_fo_stats(res_file)
+                        if data is not None:
+                            if len(data) != len(FO_STATS):
+                                raise aMCatNLOError('Invalid FO statistics in %s' % job['dirname'])
+                            job.update(zip(FO_STATS, map(float, data)))
+                            if not all(math.isfinite(job[k]) for k in FO_STATS):
+                                raise aMCatNLOError('Nonfinite FO statistics in %s' % job['dirname'])
+                            job['fo_ndim'] = int(job['fo_ndim'])
                         if len(results) < 7 or not all(math.isfinite(float(x)) for x in results[:4]):
                             raise aMCatNLOError('Invalid FO result in %s' % job['dirname'])
             except IOError:

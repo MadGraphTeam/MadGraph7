@@ -204,7 +204,7 @@ module mint_module
   logical, public :: fo_frozen=.false.
   integer, public :: fo_min_points=0
   double precision, public :: fo_weight_sum=0d0,fo_effective=0d0
-  integer(8), public :: fo_points=0,fo_passes=0,fo_real_calls=0,fo_born_calls=0
+  integer(8), public :: fo_points=0
   integer(8), public :: fo_checked=0,fo_rescued=0,fo_unstable=0
   logical, public :: fo_bad_point=.false.
   double precision, public :: fo_peak=0d0,fo_peak_residual=0d0,fo_m2=0d0
@@ -2080,7 +2080,6 @@ contains
     double precision, dimension(ndimmax) :: x
     if (fixed_order) then
        fo_points=fo_points+1
-       if (pass_cuts_check) fo_passes=fo_passes+1
        if (fo_frozen) call record_cube_point(f(1:2))
     endif
     if (fixed_order.and.nchans.gt.1.and..not.fo_frozen) then

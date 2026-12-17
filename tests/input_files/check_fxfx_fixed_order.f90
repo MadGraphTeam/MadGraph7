@@ -67,7 +67,6 @@ module mint_module
   integer :: iconfig=1,ichan=1
   logical :: new_point=.true.,pass_cuts_check=.false.
   logical :: fo_bad_point=.false.
-  integer(8) :: fo_born_calls=0
   logical :: fo_frozen=.false.,vs_vcomp=.false.,vs_ratio_set=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
 end module

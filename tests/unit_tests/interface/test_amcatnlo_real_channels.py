@@ -408,17 +408,20 @@ class TestRealChannelJobs(unittest.TestCase):
                 self.assertGreaterEqual(size, target)
                 self.assertEqual(points(size, dim), size)
 
-    def test_cost_and_replica_diagnostics(self):
+    def test_equal_variance_gets_equal_points_and_replicas(self):
         self.command.options = {'run_mode': 2, 'nb_core': 4}
         jobs = self.setup_results()
-        for i, j in enumerate(jobs):
-            j.update(fo_points=1000, fo_ndim=3, fo_passes=0, fo_effective=1000,
-                     fo_born_calls=0, fo_real_calls=0, fo_virtual_calls=i*150,
+        for j in jobs:
+            j.update(fo_points=1000, fo_ndim=3, fo_effective=1000,
                      error=4., fo_peak=12., fo_peak_residual=3., fo_m2=10.)
+        # A saved checkpoint may still contain the old scheduling counters.
+        jobs[0].update(fo_passes=1000, fo_born_calls=10000, fo_real_calls=1000,
+                       fo_virtual_calls=150)
         plan = self.command.plan_fixed_order(.01, 0, jobs)
-        self.assertEqual([j['npoints'] for j in plan], [52800, 26400])
+        # For both groups V = 1000 * 4**2. Include the 10% margin.
+        self.assertEqual([j['npoints'] for j in plan], [35200, 35200])
         work, _ = self.command.split_jobs_fixed_order(plan, jobs)
-        self.assertGreater(len(work), 4)
+        self.assertEqual([j['channel_type'] for j in work], [0]*8 + [1]*8)
         self.assertTrue(all(j['npoints'] == j['fo_min_points'] for j in work))
         group = work[:2]
         group[0].update(result=6., fo_unstable=0, fo_checked=1)
@@ -432,6 +435,30 @@ class TestRealChannelJobs(unittest.TestCase):
         self.assertIn('excluded contributions 1', report)
         self.assertIn('Numerical failures can bias', report)
         self.assertIn('precision was not reached', report)
+
+    def test_job_submission_uses_total_points_and_preserves_stream_order(self):
+        jobs = self.setup_results()
+        jobs[0].update(npoints=4000, niters=1)
+        jobs[1].update(npoints=1000, niters=5)
+        before = copy.deepcopy(jobs)
+        with mock.patch.object(self.command, 'update_status'), \
+                mock.patch.object(self.command, 'wait_for_complete'), \
+                mock.patch.object(self.command, 'run_exe') as run:
+            self.command.run_all_jobs(jobs, 1)
+        self.assertEqual([call.args[1][0] for call in run.call_args_list],
+                         [jobs[1]['channel'], jobs[0]['channel']])
+        self.assertEqual(jobs, before)
+
+    def test_statistics_formats_keep_numerical_diagnostics(self):
+        legacy = 'FO_STATS 4 200 50 60 4 1 3 170 12 9 20 2 1 0'
+        current = 'FO_STATS_V2 4 200 3 170 12 9 20 2 1 0'
+        for record in (legacy, current):
+            fields = self.command.read_fo_stats(io.StringIO(record))
+            self.assertEqual(len(fields), len(amcatnlo.FO_STATS))
+            self.assertEqual(fields, current.split()[1:])
+        # A truncated old record cannot masquerade as a complete new one.
+        short = self.command.read_fo_stats(io.StringIO(legacy.rsplit(' ', 4)[0]))
+        self.assertLess(len(short), len(amcatnlo.FO_STATS))
 
     def test_restart_partial_batch_keeps_finished_results_and_streams(self):
         self.command.options = {'run_mode': 2, 'nb_core': 4}
@@ -455,7 +482,7 @@ class TestRealChannelJobs(unittest.TestCase):
             with open(os.path.join(jobs[0]['dirname'], name), 'w') as f:
                 f.write('done')
         with open(os.path.join(jobs[0]['dirname'], 'res_0.dat'), 'w') as f:
-            f.write('1 .1 1 .1 2 100 1.0\nFO_STATS 4 200 50 60 4 1 0 170 0 0 0 2 1 0\n')
+            f.write('1 .1 1 .1 2 100 1.0\nFO_STATS_V2 4 200 0 170 0 0 0 2 1 0\n')
         with mock.patch.object(self.command, 'prepare_directories') as prepare:
             active, collect, step, missing = self.command.resume_fo_batch('NLO')
             prepare.assert_called_once_with([jobs[1]], 'NLO')
