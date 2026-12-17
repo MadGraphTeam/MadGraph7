@@ -394,6 +394,12 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
         nb_src = 'argument'
     mass = {f: max(HEAVY_MIN[f], mc.get(f, HEAVY_MIN[f])) for f in (4, 5)}
     mode3 = any(e['dr3'] >= 0 for e in rows)
+    # Ordinary MC@NLO supplies a single positive SCALUP. Keep requiring
+    # directed scales when Delta is on or when the header is ambiguous.
+    delta_flags = [s['mcatnlo_delta'].lower().strip('.')
+                   for s in (run, contract) if 'mcatnlo_delta' in s]
+    ordinary = (not mode3 and run.get('deltar_mode', '0') == '0' and bool(delta_flags)
+                and all(v in ('f', 'false', '0') for v in delta_flags))
     ebeam = []
     for k in ('ebeam1', 'ebeam2'):
         try:
@@ -408,6 +414,8 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
             {1: 'S', 2: 'H'}.get(e['isorh'], '?')
         r['cls'] = cls
         per, proc = pythia_scales(e)
+        if ordinary and proc < 0:
+            proc = e['scalup']
         r['proc_scale'] = proc
         # Ceiling: DR3 in mode 3; else SCALUP, or Pythia's process scale
         # from the directed scales when SCALUP <= 0 (MC@NLO H events).
@@ -448,7 +456,10 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
                         flags.append('q0')
         vals = [v for k, v in e['scales'].items() if k.startswith('scalup_')]
         r['n_scales'] = len(vals)
-        if not e['has_scales'] or not vals:
+        if ordinary:
+            if not (math.isfinite(e['scalup']) and e['scalup'] > 0.):
+                flags.append('scalup')
+        elif not e['has_scales'] or not vals:
             flags.append('noscales')
         if any(not v > 0. for v in vals):
             flags.append('scales_nonpositive')

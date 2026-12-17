@@ -558,6 +558,9 @@ struct Obs {
   // Non-QCD system: all final-state particles that are not jet inputs.
   double xM = NaN, xPt = NaN, xY = NaN;
   int nJets = 0;
+  // Optional observables. Use exactly the same selected jets as in j1Pt.
+  double llj1Pt = NaN, llj1Dphi = NaN, j3Pt = NaN, jetHt = 0.;
+  int nJet20 = 0, nJet30 = 0, nJet50 = 0, nJet100 = 0;
   double j1Pt = NaN, j1Y = NaN, j1Phi = NaN, j1M = NaN;
   double j2Pt = NaN, j2Y = NaN, j2Phi = NaN, j2M = NaN;
   double tTM = NaN, tTPt = NaN, tTY = NaN, tPt = NaN, tbPt = NaN;
@@ -608,6 +611,7 @@ static void collinsSoper(const Vec4& lm, const Vec4& lp, double eBeam,
 
 struct AnalysisConfig {
   double jetR = 0.4, jetPtMin = 10., jetYMax = 5.;
+  bool jetDetails = false;
 };
 
 static bool isLepton(int id) { int a = std::abs(id); return a >= 11 && a <= 16; }
@@ -662,6 +666,24 @@ static Obs analyse(const Event& ev, const AnalysisConfig& cfg, double eBeam) {
     for (const auto& j : jets)
       if (cfg.jetYMax <= 0. || std::fabs(j.rap()) < cfg.jetYMax) sel.push_back(j);
     o.nJets = int(sel.size());
+    if (cfg.jetDetails) {
+      for (const auto& j : sel) {
+        o.jetHt += j.pt();
+        o.nJet20 += (j.pt() > 20.);
+        o.nJet30 += (j.pt() > 30.);
+        o.nJet50 += (j.pt() > 50.);
+        o.nJet100 += (j.pt() > 100.);
+      }
+      if (sel.size() >= 3) o.j3Pt = sel[2].pt();
+      if (!sel.empty() && iLm >= 0 && iLp >= 0) {
+        Vec4 q = ev[iLm].p() + ev[iLp].p();
+        const auto& j = sel.front();
+        o.llj1Pt = std::hypot(q.px() + j.px(), q.py() + j.py());
+        if (q.pT() > 1e-9)
+          o.llj1Dphi = std::atan2(std::fabs(q.px()*j.py() - q.py()*j.px()),
+            q.px()*j.px() + q.py()*j.py());
+      }
+    }
     if (sel.size() > 0) { o.j1Pt = sel[0].pt(); o.j1Y = sel[0].rap();
       o.j1Phi = sel[0].phi(); o.j1M = sel[0].m(); }
     if (sel.size() > 1) { o.j2Pt = sel[1].pt(); o.j2Y = sel[1].rap();
@@ -689,6 +711,8 @@ static void usage(const char* exe) {
   "                     6,23,24,25; antiparticles follow)\n"
   "  --decay-mec on|off|auto  TimeShower:MEcorrections (default auto: off if\n"
   "                     the contract lists NLO-corrected decays, else on)\n"
+  "  --jet-details      append dilepton + j1 recoil, azimuth, j3 pT, jet HT\n"
+  "                     and counts above 20/30/50/100 GeV to each CSV row\n"
   "  --jet-r R          anti-kT radius (default 0.4)\n"
   "  --jet-ptmin X      jet pT threshold in GeV (default 10)\n"
   "  --jet-ymax Y       jet |rapidity| cut, <= 0 for none (default 5)\n"
@@ -740,6 +764,7 @@ int main(int argc, char* argv[]) {
     else if (a == "--pdf") pdf = next();
     else if (a == "--stable") stableList = next();
     else if (a == "--decay-mec") decayMec = lower(next());
+    else if (a == "--jet-details") acfg.jetDetails = true;
     else if (a == "--jet-r") acfg.jetR = std::atof(next().c_str());
     else if (a == "--jet-ptmin") acfg.jetPtMin = std::atof(next().c_str());
     else if (a == "--jet-ymax") acfg.jetYMax = std::atof(next().c_str());
@@ -767,6 +792,10 @@ int main(int argc, char* argv[]) {
   if (ceilingMode != "off" && ceilingMode != "audit" && ceilingMode != "clamp"
       && ceilingMode != "veto")
     { std::cerr << "Error: bad --ceiling\n"; return 1; }
+  if (acfg.jetDetails && !(acfg.jetPtMin > 0. && acfg.jetPtMin <= 20.)) {
+    std::cerr << "Error: --jet-details requires 0 < --jet-ptmin <= 20 GeV\n";
+    return 1;
+  }
   if (!(ceilingFactor > 0.)) { std::cerr << "Error: bad --ceiling-factor\n";
     return 1; }
   const bool optIn = ceilingMode != "off" || !hGlobalRecoil;
@@ -1113,7 +1142,10 @@ int main(int argc, char* argv[]) {
   // ---- event loop --------------------------------------------------------
   std::ofstream csv((out + ".csv").c_str());
   if (!csv) { std::cerr << "Error: cannot write " << out << ".csv\n"; return 1; }
-  csv << CSV_HEADER << "\n";
+  csv << CSV_HEADER;
+  if (acfg.jetDetails)
+    csv << ",llj1_pt,llj1_dphi,j3_pt,jet_ht,nj20,nj30,nj50,nj100";
+  csv << "\n";
   double eBeam = std::max(1., 0.5 * (lhe.eA + lhe.eB));
 
   long nOk = 0, nFailed = 0, nLost = 0, nSignMismatch = 0, nNonFinite = 0;
@@ -1140,7 +1172,9 @@ int main(int argc, char* argv[]) {
       o = &empty;
       csv << "," << "nan,nan,nan,nan,nan,nan,nan,nan,0,"
           << "nan,nan,nan,nan,nan,nan,nan,nan,0,0,nan,nan,nan,nan,nan,0,"
-          << "nan,nan,nan,nan\n";
+          << "nan,nan,nan,nan";
+      if (acfg.jetDetails) csv << ",nan,nan,nan,nan,0,0,0,0";
+      csv << "\n";
       return;
     }
     csv << "," << fmt(o->llM) << "," << fmt(o->llPt) << "," << fmt(o->llY)
@@ -1152,7 +1186,12 @@ int main(int argc, char* argv[]) {
         << o->nAntiTop << "," << fmt(o->tTM) << "," << fmt(o->tTPt) << ","
         << fmt(o->tTY) << "," << fmt(o->tPt) << "," << fmt(o->tbPt) << ","
         << o->nHiggs << "," << fmt(o->hPt) << "," << fmt(o->hY) << ","
-        << fmt(o->hM) << "," << fmt(o->sumPtCheck) << "\n";
+        << fmt(o->hM) << "," << fmt(o->sumPtCheck);
+    if (acfg.jetDetails)
+      csv << "," << fmt(o->llj1Pt) << "," << fmt(o->llj1Dphi) << ","
+          << fmt(o->j3Pt) << "," << fmt(o->jetHt) << "," << o->nJet20 << ","
+          << o->nJet30 << "," << o->nJet50 << "," << o->nJet100;
+    csv << "\n";
   };
 
   // Status codes: 0 ok; 1 Pythia failed on this event; 2 skipped by Pythia

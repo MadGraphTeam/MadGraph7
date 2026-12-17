@@ -193,6 +193,24 @@ def test_global_fsr_scale_and_boost():
         15 * math.sqrt(2.) * 40 / 55)
 
 
+@pytest.mark.parametrize("card,contract,scale,flag", [
+    ("False", "F", 25., ""), ("False", "F", -1., "scalup"),
+    ("True", "T", 25., "noscales"), ("False", "T", 25., "noscales"),
+])
+def test_ordinary_scalup_and_mandatory_delta_scales(tmp_path, card, contract, scale, flag):
+    record = event(real_event(25.), 1, 25., 2, scalup=scale)
+    record = record[:record.index(' DR3 ')] + '\n</event>\n'
+    path = tmp_path / 'ordinary.lhe'
+    text = header(1.).replace('3\t= deltar_mode', '0\t= deltar_mode')
+    text = text.replace('</MGRunCard>', f'{card} = mcatnlo_delta\n</MGRunCard>')
+    text = text.replace('</MCatNLOMatching>', f'mcatnlo_delta = {contract}\n</MCatNLOMatching>')
+    path.write_text(text + record + '</LesHouchesEvents>\n')
+    _, rows = lhe_audit.audit(path)
+    assert rows[0]['flags'] == flag
+    if not flag:
+        assert rows[0]['proc_scale'] == rows[0]['q'] == scale
+
+
 def test_native_directed_scales_have_no_common_ceiling(tmp_path):
     # In mode 0, SCALUP=-1 allows a gluon's two directed scales to
     # straddle the largest of the individual particle starts.
