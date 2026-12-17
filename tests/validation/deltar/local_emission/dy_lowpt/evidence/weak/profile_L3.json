@@ -1,0 +1,121 @@
+{
+  "input": "dy_shape2",
+  "card": {
+    "mode": 3,
+    "qcut": 1.0,
+    "ratio": 1.5,
+    "density": 1.0,
+    "running": true,
+    "kernel": 2,
+    "sudakov_remnant": true,
+    "run_hard": false,
+    "screen": 1,
+    "pt0": 2.0,
+    "project": false,
+    "dipoles": false,
+    "pdf": true,
+    "ordering": 2,
+    "shared": 0.0,
+    "ordered": false,
+    "fsr_ptmin": 0.0,
+    "isr_cover": true,
+    "evolution": 3,
+    "isr_shape": 2,
+    "isr_restore": true,
+    "hf_guard": true,
+    "born_scales": false
+  },
+  "points": 5700,
+  "iterations": 4,
+  "records": [
+    {
+      "channel": "P0_ddx_emep/GF1.0",
+      "n": 22800,
+      "seed": 1750650,
+      "file": "c0.dat.gz",
+      "grid": "8c3efa3c0d18614c18e61b3ba98ad615bdc5628d0496317f4a0e529933771aec",
+      "training": "6cc736aedf3b93b1c9f40ac6d43bbb91baa4c28d131f758217a677fc5fcf739c",
+      "sha256": "9c1faea0bfa5ffb38e5b21ec520b59df116eab7e215dcbe387d64404aa1ec1dc"
+    },
+    {
+      "channel": "P0_ddx_emep/GF2.0",
+      "n": 22800,
+      "seed": 1750651,
+      "file": "c1.dat.gz",
+      "grid": "23801d9e7200f80442087696df2c6147a3823ed33105d44ac58b229d8f62881c",
+      "training": "43ca251c69625694908c56b8724eeea9d70e7728bb6d3e2be15cb4563acbd25d",
+      "sha256": "4c5645b98fe3d6be55c151aee9dce1dedf5b1a28aa27441122e54b3978b5584a"
+    },
+    {
+      "channel": "P0_dxd_emep/GF1.0",
+      "n": 22800,
+      "seed": 1750652,
+      "file": "c2.dat.gz",
+      "grid": "a1aa447a00163ce84a0329582a7ead21d016a5388b8baa22ce42dbc17eb9885d",
+      "training": "1dede8567afc50ec2d01590c94ac58752055756c7b2ed03e066f7abd612857bb",
+      "sha256": "d8951a35c7cde56f0281df161905223ee19bf6d5aa21b6c892fe3a0b4d03bd34"
+    },
+    {
+      "channel": "P0_dxd_emep/GF2.0",
+      "n": 22800,
+      "seed": 1750653,
+      "file": "c3.dat.gz",
+      "grid": "6ba839e8b3efaae64bf6be5a522436a0757c9fd89fbbf48d30273e1971ba9a14",
+      "training": "e47fe265b55a59077e66c3cf317642ec32179c2fb6d432cf717af9ba13a8c3dd",
+      "sha256": "cd4d819f4a0a5606de650f7f67e6199e949d206ac34417dd1312b994362c717a"
+    },
+    {
+      "channel": "P0_uux_emep/GF1.0",
+      "n": 22800,
+      "seed": 1750654,
+      "file": "c4.dat.gz",
+      "grid": "4af78f5559ced46e0a754f1ea0b51e2673bc0c210427a2684889f01e3d5b1b86",
+      "training": "e69948471159acb68ebd84e496d3e29078d7a744fca32c3e16ec84e99989bfd0",
+      "sha256": "cbfe38a7b399b65566b7c5bada9e0019da71a3e5c6a883f6f40b80091a19b832"
+    },
+    {
+      "channel": "P0_uux_emep/GF2.0",
+      "n": 22800,
+      "seed": 1750655,
+      "file": "c5.dat.gz",
+      "grid": "c352063453309b553764e5489d0082133c9b18a6d4e1977dc9eda1e1f176c3b2",
+      "training": "791d11b43ce56252e783624263cb361aaa7e44be011b086b07248de9443543f0",
+      "sha256": "c426d22b859137c776040fc4c440069238f3104f13bd731cc181e4eb8dd766bb"
+    },
+    {
+      "channel": "P0_uxu_emep/GF1.0",
+      "n": 22800,
+      "seed": 1750656,
+      "file": "c6.dat.gz",
+      "grid": "85ce668cd6db85d11359323321538371f5b39c89cdb30743c117be26f0aa2c61",
+      "training": "065621261de4cdd5c5d0749c3be1d20cd2af2d7d5bb93675b7d9a87f35a32e84",
+      "sha256": "f0c7a2926982a671f173008a6766012ed25e623f50dc79639f86218ef1470668"
+    },
+    {
+      "channel": "P0_uxu_emep/GF2.0",
+      "n": 22800,
+      "seed": 1750657,
+      "file": "c7.dat.gz",
+      "grid": "6b3646c7649d651877875dc47f3fa04a222be556f835ade64e079da0918cb678",
+      "training": "f42190b44d41911cae55d80209103dfe0ca43c907155c799c78be7c4859d9186",
+      "sha256": "ae15c865deaea34d7060c6db59bf93d915f8efa4edd9f9c28533b2457e855dd4"
+    }
+  ],
+  "fixed": {
+    "level": 3,
+    "coupling": "6a0736255af463bf178e342321400f822bbfdf686b5fb40f91998ffe5dcf7dff",
+    "card": "ca55824ec926c35c8d72b815396d447273de182a5ab8c072211b02cd50f07ca9"
+  },
+  "sources": {
+    "native": {
+      "deltar_local.f": "cb45d16b93cc62ae99c7da1b69f5c6c4e7f7e688b2a0ab1e93b29c2211557d40",
+      "deltar_first.f90": "f41b88033ac9ca04c98373edec227faada97a0010ae0e5a3cfe88448762affdf",
+      "mint_module.f90": "dc362c2757a3cb181d5ca8e4b32ccdc05bdc3f50f99976917d44d8038b5d9433",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f"
+    },
+    "observer": "03b0d6ca8daccb3b7e91c0a255234aadc6a83a7526e2875d66cbccfafccd2426",
+    "procedure": "73f8d33034083ba05e0b1a5660923a4d458506d7ccf671cf4e10d70d070aa01c",
+    "measurement": "8c7bdec0b12dc35c0292910e39ebcb8e97a6c9608955f429bf869245441df6ad",
+    "driver": "a6d4cf28c669aaa2be2b7258ec088979dc370dc685b7c93aa07264348e2786a9"
+  }
+}

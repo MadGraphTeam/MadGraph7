@@ -1,0 +1,124 @@
+{
+  "input": "dy_shape2",
+  "card": {
+    "mode": 3,
+    "qcut": 1.0,
+    "ratio": 1.5,
+    "density": 1.0,
+    "running": true,
+    "kernel": 2,
+    "sudakov_remnant": true,
+    "run_hard": false,
+    "screen": 1,
+    "pt0": 2.0,
+    "project": false,
+    "dipoles": false,
+    "pdf": true,
+    "ordering": 2,
+    "shared": 0.0,
+    "ordered": false,
+    "fsr_ptmin": 0.0,
+    "isr_cover": true,
+    "evolution": 3,
+    "isr_shape": 2,
+    "isr_restore": true,
+    "hf_guard": true,
+    "born_scales": false
+  },
+  "points": 4500,
+  "iterations": 5,
+  "records": [
+    {
+      "channel": "P0_ddx_emep/GF1.0",
+      "n": 22500,
+      "seed": 2112200,
+      "file": "c0.dat.gz",
+      "grid": "8c3efa3c0d18614c18e61b3ba98ad615bdc5628d0496317f4a0e529933771aec",
+      "training": "73b8e9ea6d39c78d754d49880b6c4b075c437de6514cafc4a1618bb23970e767",
+      "sha256": "d888b98a3d71f4b84f22344a69490022834818aea4866ce0cf67c8c228b4cf41"
+    },
+    {
+      "channel": "P0_ddx_emep/GF2.0",
+      "n": 22500,
+      "seed": 2112201,
+      "file": "c1.dat.gz",
+      "grid": "23801d9e7200f80442087696df2c6147a3823ed33105d44ac58b229d8f62881c",
+      "training": "6c5fc7cb63cc63798d5695da39e16fb8dc9800fe34003ceedd81d1c7a09d24e3",
+      "sha256": "e7f5a8989caf9f83b0fe8f3b640faa9d8738f5db539887cfceb16502a0601fc3"
+    },
+    {
+      "channel": "P0_dxd_emep/GF1.0",
+      "n": 22500,
+      "seed": 2112202,
+      "file": "c2.dat.gz",
+      "grid": "a1aa447a00163ce84a0329582a7ead21d016a5388b8baa22ce42dbc17eb9885d",
+      "training": "fe7a40d5ac4a9b5322a075c570ad620fef057683d676373e4eeeb8760c75232e",
+      "sha256": "b5ae8ea5002a71ffc22ae5fe75b68b83c9d5c5da23e876b51a6818fa6939c6c3"
+    },
+    {
+      "channel": "P0_dxd_emep/GF2.0",
+      "n": 22500,
+      "seed": 2112203,
+      "file": "c3.dat.gz",
+      "grid": "6ba839e8b3efaae64bf6be5a522436a0757c9fd89fbbf48d30273e1971ba9a14",
+      "training": "831cb3d287860598aa95e04959194cfd521f1df94f8bd30cddcd79a6bb30e515",
+      "sha256": "cfa9de523065448d200ef3cb8c1ac9879ebb68d8cdc7a5d3747392cd9f6eba73"
+    },
+    {
+      "channel": "P0_uux_emep/GF1.0",
+      "n": 22500,
+      "seed": 2112204,
+      "file": "c4.dat.gz",
+      "grid": "4af78f5559ced46e0a754f1ea0b51e2673bc0c210427a2684889f01e3d5b1b86",
+      "training": "2fc61aa3a4091537ebdf0f0d99a026dbca6ab1a28e008badaa2a577103a65b3c",
+      "sha256": "6d1807e10d5c45cd1cb77d4016811687266cec5269230046359d3a4fe922f8b4"
+    },
+    {
+      "channel": "P0_uux_emep/GF2.0",
+      "n": 22500,
+      "seed": 2112205,
+      "file": "c5.dat.gz",
+      "grid": "c352063453309b553764e5489d0082133c9b18a6d4e1977dc9eda1e1f176c3b2",
+      "training": "10a20ec9af97294dd2f95437cecbde11b1a6df5eedf39a0d009769f755a100bf",
+      "sha256": "e90fe6bf34be1386c47db11c23c89f341cc64ddcf2a571dd666b5081a8c9e381"
+    },
+    {
+      "channel": "P0_uxu_emep/GF1.0",
+      "n": 22500,
+      "seed": 2112206,
+      "file": "c6.dat.gz",
+      "grid": "85ce668cd6db85d11359323321538371f5b39c89cdb30743c117be26f0aa2c61",
+      "training": "5b5e7c0b033a9048067472e94ab737eb1c55c86478675fa2622b826939ed276b",
+      "sha256": "4a732393dbaf273513cf55ae328b9b5455ac9f1642d2a4803027b0c842b713f6"
+    },
+    {
+      "channel": "P0_uxu_emep/GF2.0",
+      "n": 22500,
+      "seed": 2112207,
+      "file": "c7.dat.gz",
+      "grid": "6b3646c7649d651877875dc47f3fa04a222be556f835ade64e079da0918cb678",
+      "training": "f98886ee2eeeecaf71fb9ed75865899b63a5437d5d4aae59bef8bd105c1a50b6",
+      "sha256": "ce3a2b725fc56cf3adcb9333d4989b58a15d874a9c94f79baee3062c6c13d5ce"
+    }
+  ],
+  "sources": {
+    "native": {
+      "deltar_local.f": "cb45d16b93cc62ae99c7da1b69f5c6c4e7f7e688b2a0ab1e93b29c2211557d40",
+      "deltar_first.f90": "f41b88033ac9ca04c98373edec227faada97a0010ae0e5a3cfe88448762affdf",
+      "mint_module.f90": "dc362c2757a3cb181d5ca8e4b32ccdc05bdc3f50f99976917d44d8038b5d9433",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f"
+    },
+    "input": {
+      "deltar_local.f": "cb45d16b93cc62ae99c7da1b69f5c6c4e7f7e688b2a0ab1e93b29c2211557d40",
+      "deltar_first.f90": "f41b88033ac9ca04c98373edec227faada97a0010ae0e5a3cfe88448762affdf",
+      "mint_module.f90": "dc362c2757a3cb181d5ca8e4b32ccdc05bdc3f50f99976917d44d8038b5d9433",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f"
+    },
+    "observer": "8dc4cc4871cecda61d6e1a435b132ec09e4766b7c73344037bdf0c97a0caf46e",
+    "delta": "57485a1d823f6d49baa5d7243a84984c8fb9688c111462d90552951aaf850867",
+    "procedure": "73f8d33034083ba05e0b1a5660923a4d458506d7ccf671cf4e10d70d070aa01c",
+    "script": "8e1aab4f5baba5dee40a0c6e3ef6b97b7938c53a372411935fb5ea6be4c1c8c0",
+    "soft": "b13faff06a82574734b66869d6fa1f90ec0389ada77bf9a763ffeea94ee902bf",
+    "disable": true
+  }
+}

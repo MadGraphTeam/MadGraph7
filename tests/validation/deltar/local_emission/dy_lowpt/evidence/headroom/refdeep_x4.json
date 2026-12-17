@@ -1,0 +1,26 @@
+{
+  "run": "refdeep",
+  "n": 900000,
+  "check_n": 12000,
+  "counters": [
+    {
+      "factor": 1,
+      "calls": 342444,
+      "tested": 206131,
+      "above": 8,
+      "below2": 7
+    },
+    {
+      "factor": 4,
+      "calls": 25762341,
+      "tested": 61655218,
+      "above": 0,
+      "below2": 0
+    }
+  ],
+  "driver": "e45c9e016aaf479617f5503f6b349fa15a5d960b8ed31914429289e651552af7",
+  "changes": "36d4511ea9cb4920267dbe7a24101fe5a17a1b4d5a436c466e171f8513de0c70",
+  "lhe": "de4d0afff88f61f14fd532bf0d47bf9f4425faa93f3afb330eae26c460a0247d",
+  "original": "d406d256d5143157351e7ce8fe01c52f296c0664637706b16b54af9711bff6bf",
+  "after": "f569c627bec84959b8065a32196396df837befd98c0c40ca7e0398bfe329ccd4"
+}

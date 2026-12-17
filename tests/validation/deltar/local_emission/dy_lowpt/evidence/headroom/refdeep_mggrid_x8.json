@@ -1,0 +1,26 @@
+{
+  "run": "refdeep_mggrid",
+  "n": 900000,
+  "check_n": 12000,
+  "counters": [
+    {
+      "factor": 1,
+      "calls": 333685,
+      "tested": 186376,
+      "above": 294,
+      "below2": 293
+    },
+    {
+      "factor": 8,
+      "calls": 25129115,
+      "tested": 111059664,
+      "above": 0,
+      "below2": 0
+    }
+  ],
+  "driver": "39641bacdcede4e1f2bcae2c3f81650840dc75c573d71f806d8f0e0ac159c785",
+  "changes": "f8ee8d16f7cbcc82485b192ded73005d8cbd6cbc4ee92c2036fabdd2f220f8ae",
+  "lhe": "de4d0afff88f61f14fd532bf0d47bf9f4425faa93f3afb330eae26c460a0247d",
+  "original": "62d6ee9f19fe629bb25591a9d6c663dfbb4936b4f1ce72ee8fe84bdb2adfa0a6",
+  "after": "7a06ec15c26231b178341b1c44328ed383bf026845ac1cfe4fdd5b88cc3c2cdd"
+}

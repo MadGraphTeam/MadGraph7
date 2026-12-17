@@ -1,0 +1,26 @@
+{
+  "run": "shape2",
+  "n": 900000,
+  "check_n": 12000,
+  "counters": [
+    {
+      "factor": 1,
+      "calls": 319396,
+      "tested": 154420,
+      "above": 12,
+      "below2": 12
+    },
+    {
+      "factor": 4,
+      "calls": 23903323,
+      "tested": 46186850,
+      "above": 0,
+      "below2": 0
+    }
+  ],
+  "driver": "e45c9e016aaf479617f5503f6b349fa15a5d960b8ed31914429289e651552af7",
+  "changes": "ff1dc3a5c459d1b2cc391a05c45ddb48e423fed204d5da2348ae6e6881223acf",
+  "lhe": "4bb14206e47057f0c2ae191075b68f6ca22e99511ab2772bb6c231386b987c6e",
+  "original": "b06a8c8df83cc8f34b903297054a9d610a3f0af95f2931e1298772a75c6e7ab5",
+  "after": "2e4de21a891449c929567efb63376dd32ea0ced5a3c9e6cc8c0b89a7f0f4b419"
+}

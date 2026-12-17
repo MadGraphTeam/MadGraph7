@@ -1,0 +1,116 @@
+{
+  "input": "dy_shape1",
+  "card": {
+    "mode": 3,
+    "qcut": 1.0,
+    "ratio": 1.5,
+    "density": 1.0,
+    "running": true,
+    "kernel": 2,
+    "sudakov_remnant": true,
+    "run_hard": false,
+    "screen": 1,
+    "pt0": 2.0,
+    "project": false,
+    "dipoles": false,
+    "pdf": true,
+    "ordering": 2,
+    "shared": 0.0,
+    "ordered": false,
+    "fsr_ptmin": 0.0,
+    "isr_cover": true,
+    "evolution": 3,
+    "isr_shape": 1,
+    "isr_restore": true,
+    "hf_guard": true,
+    "born_scales": false
+  },
+  "points": 6700,
+  "iterations": 4,
+  "records": [
+    {
+      "channel": "P0_ddx_emep/GF1.0",
+      "n": 26800,
+      "seed": 2012810,
+      "file": "c0.dat.gz",
+      "grid": "759724387060fd5113dc542ca6bb5eea6476f42bdd25bce7efce8e24f92d7a6b",
+      "training": "504483bb27976c1663c2c2b57ffc5ceec2c5f6a29a9686ec33e9f4658eefafd1",
+      "sha256": "9db052eefb96f10e38fb954dc6d944c3f2d67aed29ef97af664bb39b4c78120d"
+    },
+    {
+      "channel": "P0_ddx_emep/GF2.0",
+      "n": 26800,
+      "seed": 2012811,
+      "file": "c1.dat.gz",
+      "grid": "cdb92d8ff4e161d5b7a2ca6a81cd3a6d9d2edc66164c6f63f9dd299e3199bd75",
+      "training": "bf5c548a7693380c4c8fae96dc23479cda64bf406e929656462ac13215197368",
+      "sha256": "a6e18ff30de5996ec4ecb6298786cb8deb439a3716ef6bbd5da44c3947e9fa50"
+    },
+    {
+      "channel": "P0_dxd_emep/GF1.0",
+      "n": 26800,
+      "seed": 2012812,
+      "file": "c2.dat.gz",
+      "grid": "9503570e0c0ae32442023de92f7461d10da1d1dd7d75445e9f9c9f9ee2ab5e25",
+      "training": "22cb8c092ba5768a9827a8b7238087f931a0bfef2a7f5e02f20814c04c7dd630",
+      "sha256": "8c169f512736fe66da6e4041681603c76f0d1b946fccf37e42a601b871b0dfc9"
+    },
+    {
+      "channel": "P0_dxd_emep/GF2.0",
+      "n": 26800,
+      "seed": 2012813,
+      "file": "c3.dat.gz",
+      "grid": "623b9c42754b09ad051791b4cfb86a6b3184d811e0280648cf5b6d42b7e551af",
+      "training": "da1e8933d0ca9b03cf0c6af6ce54e95b1aafb32bb2a2b053a68e56ddf0b92983",
+      "sha256": "8fcde46033ba4d32d7d1990aa7ef7e950c8f2edf07db274582e7f0c646861d70"
+    },
+    {
+      "channel": "P0_uux_emep/GF1.0",
+      "n": 26800,
+      "seed": 2012814,
+      "file": "c4.dat.gz",
+      "grid": "910463d4e3c954f728b175db97115720c62580c24ecefd3eec14d2ae0c078648",
+      "training": "93dd9194cb4ab5993185fe937d1c896c485c2cb6ec2f4c7eb4e7acb4abe177e9",
+      "sha256": "8da336d4ac065a0a97839e2a08d448c922f3086da5af2ab2218795ea3ec2e296"
+    },
+    {
+      "channel": "P0_uux_emep/GF2.0",
+      "n": 26800,
+      "seed": 2012815,
+      "file": "c5.dat.gz",
+      "grid": "f780907dbb594601757fcf2bac65ba1bffc7822d061cef2ac50e93079c542d8d",
+      "training": "05f51d42ee6457c5af5e296d618b0bbd40659053de0785749314591f2fed03d4",
+      "sha256": "dba9066a1632c406eec291f0c2e4c5545f029a8955b05ce35c15141011b07006"
+    },
+    {
+      "channel": "P0_uxu_emep/GF1.0",
+      "n": 26800,
+      "seed": 2012816,
+      "file": "c6.dat.gz",
+      "grid": "fbb98fc25f41d7b9b713eda7ef1fb2a5e32a5cfd1a5e387d4cf4a6a3a8da9e04",
+      "training": "dd6901db3226f624a5de1b0a0abbf2d663e8982d9ba454708c2fc6bf9b1eb3ce",
+      "sha256": "e2066a4b94741c14b7e8120256052127ff0a6b2e5aabb68ba41af035fc2fcd00"
+    },
+    {
+      "channel": "P0_uxu_emep/GF2.0",
+      "n": 26800,
+      "seed": 2012817,
+      "file": "c7.dat.gz",
+      "grid": "a347cfbce15d41ce79bf14022fe800442d53bab97e2bd242d7fc420f66d4d456",
+      "training": "292f7db99c719a1769f8ee3b3a0949141d49aa1f5e924814d7ef5bad029f608c",
+      "sha256": "37d7b758877d097f8841ce1de15fd82d7af61e2729bf74c24c3e54b092ac009a"
+    }
+  ],
+  "sources": {
+    "native": {
+      "deltar_local.f": "cb45d16b93cc62ae99c7da1b69f5c6c4e7f7e688b2a0ab1e93b29c2211557d40",
+      "deltar_first.f90": "f41b88033ac9ca04c98373edec227faada97a0010ae0e5a3cfe88448762affdf",
+      "mint_module.f90": "dc362c2757a3cb181d5ca8e4b32ccdc05bdc3f50f99976917d44d8038b5d9433",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f"
+    },
+    "observer": "21292bf45655a07864f996f2b99efbad1dd7cc4795be8ef27cc63bd87a8373a5",
+    "procedure": "73f8d33034083ba05e0b1a5660923a4d458506d7ccf671cf4e10d70d070aa01c",
+    "measurement": "8c7bdec0b12dc35c0292910e39ebcb8e97a6c9608955f429bf869245441df6ad",
+    "driver": "a6d4cf28c669aaa2be2b7258ec088979dc370dc685b7c93aa07264348e2786a9"
+  }
+}

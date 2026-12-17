@@ -1,0 +1,19 @@
+{
+  "events": 900000,
+  "scale": 1.0,
+  "floor": 1.0,
+  "mode": 3,
+  "tag": "dy_shape2",
+  "build": {
+    "boundary.cc": "448dcf4372067283dad2bd0c545bdeff153788aaa6be3bc0402145726c80ad83",
+    "shower_boundary": "b1ffb0211379089d30e1796b924525e63923c9392fa867c6278c2b0f868bbb59",
+    "fjcore.cc": "2cb8cd85efdf3e86f4bd4924bb37d8899b0b8e9e93b84825e02435e5e31a3069",
+    "shower.cc": "889bcd3f83e5604436e3e5ec91d5e9cca3b6abe3fdab0d76263ed40413df6db8",
+    "libpythia8.so": "0d509c3719d7b1c73958b191b3da2cd04031c0369213b6a11c56c00118ff09d6"
+  },
+  "sha256": "4bb14206e47057f0c2ae191075b68f6ca22e99511ab2772bb6c231386b987c6e",
+  "obs": "b06a8c8df83cc8f34b903297054a9d610a3f0af95f2931e1298772a75c6e7ab5",
+  "shower": "2ed99a8b5924d007d71ff1397d2a2889b9c9e42fe4b0a20bb252451b0c8ce950",
+  "audit": "identical archived fields and zero additional vetoes",
+  "cuts": "bec93005ecf4447de951418b8af6280b36e892e631244c2195c517a21b4c1e6f"
+}

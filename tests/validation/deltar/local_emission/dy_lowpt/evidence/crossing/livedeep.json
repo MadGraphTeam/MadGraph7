@@ -1,0 +1,19 @@
+{
+  "events": 770000,
+  "scale": 1.0,
+  "floor": 1.0,
+  "mode": 3,
+  "tag": "dy_livedeep",
+  "build": {
+    "boundary.cc": "448dcf4372067283dad2bd0c545bdeff153788aaa6be3bc0402145726c80ad83",
+    "shower_boundary": "b1ffb0211379089d30e1796b924525e63923c9392fa867c6278c2b0f868bbb59",
+    "fjcore.cc": "2cb8cd85efdf3e86f4bd4924bb37d8899b0b8e9e93b84825e02435e5e31a3069",
+    "shower.cc": "889bcd3f83e5604436e3e5ec91d5e9cca3b6abe3fdab0d76263ed40413df6db8",
+    "libpythia8.so": "0d509c3719d7b1c73958b191b3da2cd04031c0369213b6a11c56c00118ff09d6"
+  },
+  "sha256": "9065025cdeb285c63d22603816b335011b2bd7c3de31ae3e9f89ce36a36a2804",
+  "obs": "3f524653d862e892fd03e9205311aabafbbb5dff20f9dbb63b931a7ac459ea16",
+  "shower": "fbed2e97d18742d2fcec821b0230ff45e701ab1687806af5c6c46dc88ce0d63c",
+  "audit": "identical archived fields and zero additional vetoes",
+  "cuts": "651f8547ff7cb5b773e42417e425f6e6c232fab93815b1ece43aab1aaa8da8ae"
+}

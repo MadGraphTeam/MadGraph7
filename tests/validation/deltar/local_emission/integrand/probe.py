@@ -62,8 +62,8 @@ def replace(body, anchor, value):
     return body.replace(anchor, value)
 
 
-def instrument(proc):
-    for name, expected in PIN.items():
+def instrument(proc, *, pins=PIN, restored=False):
+    for name, expected in pins.items():
         file = proc / name
         if file.is_symlink() or digest(file) != expected:
             raise ValueError(f"unexpected export at {file}")
@@ -72,7 +72,13 @@ def instrument(proc):
     marker = "      if (icontr.eq.0) return"
     src = replace(src, marker, DECLARE + marker)
     marker = "! Integrate F in the native MINT measure."
-    src = replace(src, marker, X + marker)
+    x_probe = X
+    if restored:
+        # The recovered ISR part enters the undressed first-order
+        # complement at its original real kinematics, with both
+        # no-emission factors set to unity.
+        x_probe = replace(X, "+fin(a)", "+fin(a)+projected(a)")
+    src = replace(src, marker, x_probe + marker)
     marker = "                  unwgt(row(a),i)=fin(a)"
     src = replace(src, marker, marker + F)
     marker = "               if (radiative(a,p).eq.0d0) cycle"

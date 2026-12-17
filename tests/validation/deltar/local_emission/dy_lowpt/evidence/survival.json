@@ -1,0 +1,33 @@
+{
+  "sha": "890f6f4ed00d10d7b7e8b426d9644eebebea5f2cb23c094101378f2eb922827d",
+  "events": 15000,
+  "prob_error": 6.661338147750939e-16,
+  "rate_error": 1.0658141036401503e-14,
+  "profile": {
+    "first_profile.txt": "245784f27d704f9ce18558b44ce7fba5f9ce2790d649a84101180661f115bd21",
+    "libpythia8.a": "010940289195f39223852e5520cb72add957ffac02a6504abf5ce228927239d5",
+    "transport_pdf.cc": "28413a9339aae1e02ccf700d5b036a69267d89afeb1fccbad3bbfd8c8ce40e3a",
+    "deltar_local.f": "ad7a56330d14f293ebda262fdd80cc26fd5c2ad5cb5123caf2036ed982f6261a",
+    "NNPDF23_lo_as_0119_qed_0000.dat": "9303fa5d639cae20c08ba26d6dacb8419be5c8ff4ce7eb450000d21f3dc9334e",
+    "NNPDF23_nlo_as_0119_qed_0000.dat": "8315541674b604fe82ba900436255551fda350c98fdd4d1190b398ed2423accc",
+    "NNPDF23_nnlo_as_0119_qed_0000.dat": "a6d23361a7292c4a14312d96c0ac5d6bf0543577ab2b4bc42d0d12de48aed753",
+    "NNPDF23_lo_as_0130_qed_0000.dat": "5ac9499dcf7f6fe0a363f89f9320782f412eb91732725f7c435f0e2c119e2bf0"
+  },
+  "born": "f2afb1041e09a8cabb873c2f741b6b40a918ca80662ddb13e58574898db0a59a",
+  "ref": {
+    "sha": "2b78f116c92aa071ef54cc71d634999c2ab4881f59eb22a4089322bf3a5db0b3",
+    "replicas": 120
+  },
+  "cont_common": {
+    "sha": "23c7f6115512077545c813b6dd047a9428c7bf18b199c5f495b60bc5a758b268",
+    "replicas": 60
+  },
+  "p05": {
+    "sha": "16ee2ef5283ba420f9ef414c8c7f30612a8ccf60ff82cb571c12e42358a813f4",
+    "replicas": 48
+  },
+  "cont_min": {
+    "sha": "30bff99c883ab60eb37bbf2d9d7bf34ca62597c21947c54ed7213d3291ad69ba",
+    "replicas": 60
+  }
+}
