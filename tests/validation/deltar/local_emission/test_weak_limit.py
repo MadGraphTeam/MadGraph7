@@ -57,6 +57,26 @@ class TestScan(TestCase):
     def scan(self):
         return list(limit.compare(self.c, self.s, self.r, self.ref))
 
+    def test_restored_settings_required(self):
+        for row in self.c:
+            row.update({k: str(v) for k, v in limit.PRESCRIPTIONS["restored"].items()})
+        def read():
+            return list(limit.compare(self.c, self.s, self.r, self.ref, "restored"))
+        self.assertEqual(len(read()), 4)
+        with self.assertRaisesRegex(ValueError, "unexpected matching"):
+            self.scan()
+        for key in limit.PRESCRIPTIONS["restored"]:
+            old = self.c[0].pop(key)
+            with self.assertRaisesRegex(ValueError, "unexpected matching"):
+                read()
+            self.c[0][key] = old
+        for key in ("isr_cover", "isr_restore", "hf_guard", "born_scales"):
+            old = self.c[0][key]
+            self.c[0][key] = str(old != "True")
+            with self.assertRaisesRegex(ValueError, "unexpected matching"):
+                read()
+            self.c[0][key] = old
+
     def test_both_stages(self):
         fits = self.scan()
         self.assertEqual(len(fits), 4)
@@ -105,7 +125,9 @@ class TestScan(TestCase):
                            ('screen', 0), ('ratio', 1.), ('density', 2),
                            ('project', 'True'), ('ordering', 1), ('common_ceiling', 'True'),
                            ('shared', 4), ('ordered', 'True'), ('fsr_ptmin', .5),
-                           ('no_pdf', 'True'), ('start', 2),
+                           ('no_pdf', 'True'), ('start', 2), ('isr_cover', 'True'),
+                           ('isr_restore', 'True'), ('hf_guard', 'True'),
+                           ('born_scales', 'True'),
                            ('fixed_hard', 'False'), ('sudakov_remnant', 'False')]:
             before = self.c[0].get(field)
             self.c[0][field] = bad

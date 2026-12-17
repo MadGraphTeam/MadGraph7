@@ -96,10 +96,10 @@ def fit(samples, tree, tree_cov, degree):
     return info, bins, cov[:n, :n]
 
 
-def analyse(inputs, summaries, resolved, benchmarks):
+def analyse(inputs, summaries, resolved, benchmarks, prescription='benchmark'):
     # Perform the same settings, power, sample identity and seed checks as
     # the cumulative measurement before interpreting an extrapolation.
-    list(weak.compare(inputs, summaries, resolved, benchmarks))
+    list(weak.compare(inputs, summaries, resolved, benchmarks, prescription))
     tree = {(r["proc"], int(r["cut_GeV"])): r for r in benchmarks}
     meta = {r["tag"]: r for r in summaries}
     group = defaultdict(lambda: defaultdict(list))
@@ -140,11 +140,12 @@ def main():
     parser.add_argument("data", type=Path, help="archive.py output directory")
     parser.add_argument("--name", default="first_weak")
     parser.add_argument("--benchmark", action="append", type=Path, default=[])
+    parser.add_argument('--prescription', choices=weak.PRESCRIPTIONS, default='benchmark')
     args = parser.parse_args()
     tables = [list(weak.read(args.data/f"{args.name}_{k}.csv"))
               for k in ("inputs", "summary", "resolved")]
     files = [HERE/"real_control/results_prod.csv", *args.benchmark]
-    out = analyse(*tables, [r for f in files for r in weak.read(f)])
+    out = analyse(*tables, [r for f in files for r in weak.read(f)], args.prescription)
     if not out[0]:
         parser.error("at least three coupling levels are needed")
     for part, rows in zip(("shape_tests", "shape_bins", "shape_cov"), out):

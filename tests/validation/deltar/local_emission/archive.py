@@ -20,12 +20,41 @@ TABLES = dict(summary=('tag',), classes=('tag', 'cls'), bins=('tag', 'stage', 'v
 KNOBS = ('process', 'mode', 'seed', 'events', 'split', 'folds', 'envelope', 'start', 'ptj',
          'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level',
          'screen', 'pt0', 'project', 'common_ceiling', 'no_pdf', 'ordering', 'standard', 'separate_loop',
-         'shared', 'ordered', 'fsr_ptmin')
+         'shared', 'ordered', 'fsr_ptmin', 'isr_cover', 'isr_restore', 'hf_guard', 'born_scales')
+
+
+def verify_restored(tag, cfg, settings):
+    """Refuse an archived configuration different from the run-time cards."""
+    if not cfg.get("isr_restore") and settings.get("deltar_isr_restore") != "True":
+        return
+    expected = {"deltar_" + key: cfg[key] for key in
+                ("mode", "kernel", "pt0", "sudakov_remnant", "ratio", "density",
+                 "project", "screen", "ordering", "shared", "ordered", "fsr_ptmin",
+                 "isr_cover", "isr_restore", "hf_guard", "born_scales")}
+    expected.update(deltar_qcut=cfg["cut"], deltar_dipoles=not cfg["common_ceiling"],
+                    deltar_run_hard=not cfg["fixed_hard"], deltar_pdf=not cfg["no_pdf"],
+                    deltar_running=not cfg["fixed_scales"] and cfg["level"] is None,
+                    mcatnlo_delta=True, parton_shower="PYTHIA8", pdlabel="nn23nlo",
+                    folding=f'{cfg["folds"]} {cfg["folds"]} 1', nevents=cfg["events"],
+                    shower_scale_factor=cfg["start"], settings_source="RunMaterial")
+    if cfg["process"] == "jet":
+        expected["ptj"] = cfg["ptj"]
+    for key, target in expected.items():
+        val = settings.get(key)
+        if (val is None or (str(target) != val if isinstance(target, (bool, str))
+                            else float(val) != target)):
+            raise ValueError(f"{tag}: recorded {key}={val} differs from {target}")
 
 
 def fetch(path):
     with path.open() as src:
         yield from csv.DictReader(src)
+
+
+def columns(rows):
+    # A pure reference output has no per-list diagnostics. Keep the
+    # additional columns when a mode-3 sample is appended later.
+    return list(dict.fromkeys(k for row in rows for k in row))
 
 
 def archive(root, out, name, spectra, signs):
@@ -48,7 +77,14 @@ def archive(root, out, name, spectra, signs):
         for t in tables:
             for rec in samples if t == 'summary' else fetch(directory/f'{t}.csv'):
                 add(t, rec)
+    stamped = {}
     for group in signs:
+        cards = root/'measurements'/group/'settings.csv'
+        if cards.exists():
+            for r in fetch(cards):
+                values = stamped.setdefault(r['export'], {})
+                if values.setdefault(r['key'], r['value']) != r['value']:
+                    raise ValueError(f'{group}: conflicting run settings')
         for rec in fetch(root/'measurements'/group/'compare.csv'):
             rec.setdefault('zero_count_upper95', '')
             add('signs', {k: v for k, v in rec.items() if not k.startswith(('ref_', 'negfrac_ratio_', 'dnegfrac_ratio_', 'cost_ratio_'))})
@@ -63,6 +99,7 @@ def archive(root, out, name, spectra, signs):
     for (tag,), rec in rows['summary'].items():
         sg = rows['signs'][tag,]
         cfg = json.loads((root/'runs'/f'{tag}_run.json').read_text())
+        verify_restored(tag, cfg, stamped.get(tag, {}))
         report = json.loads((root/'observables'/f'{tag}.report.json').read_text())
         bad = [r['check'] for r in report['checks'] if not r['ok']]
         if bad:
@@ -104,7 +141,7 @@ def archive(root, out, name, spectra, signs):
         if not d:
             continue
         with (out/f'{name}_{t}.csv').open('w', newline='') as dest:
-            w = csv.DictWriter(dest, fieldnames=next(iter(d.values())).keys(), lineterminator='\n')
+            w = csv.DictWriter(dest, fieldnames=columns(d.values()), lineterminator='\n')
             w.writeheader()
             w.writerows(d.values())
         print(t, len(d))

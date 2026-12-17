@@ -156,3 +156,19 @@ the S integration, summed virtual helicities, explicit FKS summation,
 fixed-flow MC subtraction, no Born spreading and nominal weights only.
 The generation script records the exact commands and settings beside each
 export. Preserve these files and all per-channel audit files.
+
+## Fixed-coupling tests after restoring the real coefficient
+
+In an independent series use `--level K` with `--mode 3 --folds 2
+--kernel 2 --ordering 2 --common-ceiling --pt0 2 --isr-cover
+--isr-restore --hf-guard`. Choose different generation and shower
+seeds at each level and keep the fixed-order cuts. The level fixes
+all coupling powers and disables scale evolution in the hazard.
+Use the same fixed coupling in the shower. After running `spectra.py`,
+`signs.py` and `archive.py`, run both `weak_limit.py` and `weak_shapes.py`
+with `--prescription restored`, the archive name and the independent
+real controls. The default `--prescription benchmark` retains the
+page-one settings. The two configurations cannot enter the same fit.
+For the restored scan the archive cross-checks the generator settings
+against RunMaterial from the sign audit. The original benchmark archives
+can omit the switches introduced after they were produced.

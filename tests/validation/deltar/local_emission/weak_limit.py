@@ -20,22 +20,31 @@ RESOLVED = {'dy': 'll_pt', 'top': 'tt_pt', 'higgs': 'h_pt', 'jet': 'j2_pt'}
 POWER = {'dy': 1, 'top': 3, 'higgs': 3, 'jet': 2}
 
 
-# A blank column in an older archive denotes the behaviour before that
-# option was introduced. An explicit zero can be a non-default setting.
+# A missing switch in an older export can only mean its original value.
+# In particular it cannot stand in for a new prescription.
 DEFAULT_SCAN = dict(pt0=0, ratio=1.5, density=1, screen=1, ordering=0,
                     common_ceiling=False, no_pdf=False, project=False,
-                    shared=0, ordered=False, fsr_ptmin=0, start=1)
+                    shared=0, ordered=False, fsr_ptmin=0, start=1,
+                    isr_cover=False, isr_restore=False, hf_guard=False,
+                    born_scales=False, standard=False, separate_loop=False,
+                    kl=False, kernel=1)
+PRESCRIPTIONS = dict(benchmark=DEFAULT_SCAN,
+                     restored=dict(DEFAULT_SCAN, kernel=2, ordering=2,
+                                   common_ceiling=True, pt0=2, isr_cover=True,
+                                   isr_restore=True, hf_guard=True))
 
 
-def variation(cfg):
-    for name, default in DEFAULT_SCAN.items():
+def variation(cfg, prescription="benchmark"):
+    for name, target in PRESCRIPTIONS[prescription].items():
         value = cfg.get(name)
         if value in (None, ''):
-            continue
-        if isinstance(default, bool):
-            if str(value) != str(default):
+            if name == 'kernel' or prescription != "benchmark":
                 return name
-        elif float(value) != default:
+            value = DEFAULT_SCAN[name]
+        if isinstance(target, bool):
+            if str(value) != str(target):
+                return name
+        elif float(value) != target:
             return name
     return None
 
@@ -67,7 +76,9 @@ def fit(points, real, real_error, degree=1):
                 pull=pull, chi2=chi2, dof=len(samples)-rank, slope_pb=a[1])
 
 
-def compare(inputs, summaries, resolved, benchmark):
+def compare(inputs, summaries, resolved, benchmark, prescription='benchmark'):
+    if prescription not in PRESCRIPTIONS:
+        raise ValueError('unknown matching prescription')
     configs = {r['tag']: r for r in inputs}
     summary = {r['tag']: r for r in summaries}
     real = {}
@@ -90,9 +101,9 @@ def compare(inputs, summaries, resolved, benchmark):
                 or int(summary[tag]['level']) != level or int(summary[tag]['mode']) != int(cfg['mode'])):
             raise ValueError(f'{tag}: inconsistent fixed-coupling settings')
         if int(cfg['mode']) == 3:
-            if (int(cfg['kernel']) != 1 or cfg['fixed_hard'] != 'True'
+            if (cfg['fixed_hard'] != 'True'
                     or cfg['sudakov_remnant'] != 'True'
-                    or variation(cfg) is not None
+                    or variation(cfg, prescription) is not None
                     or float(cfg['cut']) != 1 or int(cfg['folds']) != 2):
                 raise ValueError(f'{tag}: unexpected matching prescription')
         elif int(cfg['mode']) != 0 or cfg.get('standard') == 'True':
@@ -143,12 +154,13 @@ def main():
     p.add_argument('--name', default='weak')
     p.add_argument('--benchmark', action='append', type=Path, default=[],
                    help='additional real-control CSV with the results_prod.csv schema')
+    p.add_argument('--prescription', choices=PRESCRIPTIONS, default='benchmark')
     args = p.parse_args()
     def records(kind):
         return read(args.data/f'{args.name}_{kind}.csv')
     files = [HERE/'real_control/results_prod.csv', *args.benchmark]
     rows = list(compare(records('inputs'), records('summary'), records('resolved'),
-                        (r for f in files for r in read(f))))
+                        (r for f in files for r in read(f)), args.prescription))
     if not rows:
         raise ValueError('need three or more coupling levels for a free linear fit')
     with (args.data/f'{args.name}_limits.csv').open('w', newline='') as out:
