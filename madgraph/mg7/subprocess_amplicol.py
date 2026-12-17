@@ -562,8 +562,7 @@ class AmplicolSubprocess(MadgraphSubprocess):
             # a per-diagram history draws one planar diagram of the event's
             # colour flow by its propagators (ClusteringDiagramWeight.propagator)
             clustering_history=getattr(
-                ms.MLMClustering.ClusteringHistory,
-                mlm_clustering_history(self.process.run_card)),
+                ms.MLMClustering.ClusteringHistory, self.mlm_history),
             **options,
         )
 

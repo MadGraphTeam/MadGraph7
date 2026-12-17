@@ -2485,6 +2485,23 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
         .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
+            "line_conflicts",
+            [](const MLMClustering& clustering) {
+                std::vector<std::tuple<int, int, int>> conflicts;
+                for (auto& conflict : clustering.line_conflicts()) {
+                    conflicts.push_back(
+                        {conflict.mask, conflict.pdg_id1, conflict.pdg_id2}
+                    );
+                }
+                return conflicts;
+            },
+            "(mask, pdg_id1, pdg_id2) of every internal line on which the "
+            "diagrams put propagators the history over every diagram cannot "
+            "tell apart (a gluon against a W, Z, photon or Higgs, a jet against "
+            "a non-jet, two different resonances); bit i of mask is external "
+            "leg i, pdg_id1 the propagator met first"
+        )
+        .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )
         .def_property_readonly(
