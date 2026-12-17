@@ -26,12 +26,12 @@ def sha(f):
     return digest.hexdigest()
 
 
-def read_trials(root, kind, n, first_seed, nrep, require_record=True):
+def read_trials(root, kind, n, first_seed, nrep, require_record=True, with_kind=False):
     """Read deterministic replica set, rejecting truncated and failed showers."""
     paths = [root / f'{kind}_{first_seed+i}.csv' for i in range(nrep)]
     if nrep < 1 or set(paths) != set(root.glob(kind + '_*.csv')):
         raise ValueError(f'{root}: unexpected replica set for {kind}')
-    tt, qq, forced = [], [], []
+    tt, qq, forced, branches = [], [], [], []
     digest = hashlib.sha256()
     variant = {'ref': 'base', 'cont_min': 'base', 'cont_common': 'base'}.get(kind, kind)
     src = kind if variant == 'base' else 'ref'
@@ -56,15 +56,20 @@ def read_trials(root, kind, n, first_seed, nrep, require_record=True):
                 or not np.array_equal(t > 0., have)
                 or not np.array_equal(q >= 0., have)
                 or not np.array_equal(branch != 0, have)
+                or not np.isin(branch, [0., 1., 2.]).all()
+                or np.any((branch == 1.) & (isr == 0.)) or np.any((branch == 2.) & (fsr == 0.))
                 or np.any(tmax < t) or np.any((forced1 != 0.) & (branch != 1.))):
             raise ValueError(f'{file}: invalid first emission')
         tt.append(np.where(have, t, 0.))
         qq.append(np.where(have, q, 0.))
         forced.append(forced1)
-    return np.stack(tt, axis=1), np.stack(qq, axis=1), np.stack(forced, axis=1), digest.hexdigest()
+        if with_kind:
+            branches.append(branch.astype("u1"))
+    result = np.stack(tt, axis=1), np.stack(qq, axis=1), np.stack(forced, axis=1), digest.hexdigest()
+    return result + (np.stack(branches, axis=1),) if with_kind else result
 
 
-def validate(checks, sv, q0, empty, t, ids):
+def validate(checks, sv, q0, empty, t, ids, *, endpoint=6500.):
     n = len(q0)
     vprod = checks['production_variant']
     if (len(set(ids)) != n or checks['n_lhe'] != n or checks['n_records'] != n
@@ -75,7 +80,7 @@ def validate(checks, sv, q0, empty, t, ids):
             or not checks['max_exponent_recompute_relerr'] <= 1.e-12
             or not checks['max_t0_vs_empty_err'] <= 1.e-14):
         raise ValueError('incomplete or inconsistent Born probe')
-    if (not np.array_equal(t, TGRID) or sv.shape != (n, 3, 2, len(t))
+    if (not np.array_equal(t, [*TGRID[:-1], endpoint]) or sv.shape != (n, 3, 2, len(t))
             or not np.isfinite(sv).all() or np.min(sv) < -1.e-14
             or np.max(sv) > 1.+1.e-14 or np.min(np.diff(sv, axis=-1)) < -1.e-14
             or not np.all(sv[:, :, :, -1] == 1.)

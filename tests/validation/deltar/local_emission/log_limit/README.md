@@ -139,3 +139,94 @@ in [first_probe_sources.json](../../../../../dev/notes/amcatnlo_deltar/data/firs
   `vs_soft` compares to the soft-collinear coefficient on the same active
   sites. Its domain can still include hard or finite-angle corrections.
   It is not an independent measurement of missing phase space.
+
+## The resolved Sudakov exponent on the same Born events
+
+The high-mass samples open a wide logarithmic interval. They are
+fixed-coupling tests, with no interpretation as phenomenological cross
+sections. The beams each carry 100 TeV. The Drell–Yan mass cut is
+20 TeV and the mass of the effective scalar is 25 TeV. The reference
+scale and PDF scale are both 100 GeV. Select only light DY Born rows
+(u, d, s and antiparticles) to avoid forced heavy conversions.
+The two gluon legs give the complementary colour check.
+
+### Build the samples
+
+Use the workspace shell environment, including `PYTHIA8` and
+`PYTHIA8DATA`. The generator commands need the MadGraph7 directory
+as the working directory. Use a new directory for each work root.
+Each sample below is independent except the deliberate shower repeat.
+For an example the DY row at level 3 can be rebuilt as follows.
+
+```sh
+source env.sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+T=tests/validation/deltar/local_emission/log_limit
+W="$PWD/local_radiation"
+(cd MadGraph7 && nice -n 18 python3 -I "$T/scale_probe.py" "$W/llbig" \
+    dy --events 6000 --factor 200 --level 3 --seed 762027)
+T="MadGraph7/$T"
+nice -n 18 python3 -I "$T/scale_shower.py" "$W/llbig" dy --seed 72101 --replicas 384
+```
+
+Use the values in `first_curvature_inputs.csv` for the other rows. For
+the scalar also give the generator its model path using `--model`.
+The optional `--ctiny N` replaces the common ISR angular endpoint
+by 5 times 10 to the power −N in the private export. Its default, 7,
+leaves the code unchanged. To repeat an existing shower in a fresh
+work root, copy its `data/` records, the source files for the validation
+of the generator card, and its banner with the same relative paths.
+Then invoke only `scale_shower.py` with the new seed and replica count.
+The scalar repeat uses seed 77101 and 900 replicas after the first
+384 starting at 73101. The sets are disjoint and share the same hard
+events. Each repetition is a full pass through the Born LHE file.
+The counter reads the first accepted ISR branching or an empty shower.
+
+### Integrate the endpoints and fit the curvature
+
+```sh
+nice -n 18 g++ -std=c++17 -shared -fPIC -O2 -I"$PYTHIA8/include" \
+    "$T/edge_pdf.cc" -o "$W/edge.so" -L"$PYTHIA8/lib" \
+    -Wl,-rpath,"$PYTHIA8/lib" -lpythia8 -ldl
+set -- --run dy dy "$W/llbig" --run dy4 dy "$W/llhalf"
+nice -n 18 python3 -I "$T/angular.py" "$W/angle" --lib "$W/edge.so" "$@"
+set -- "$@" --run higgs higgs "$W/llbig" --run higgs4 higgs "$W/llhalf"
+nice -n 18 python3 -I "$T/curvature.py" "$W/curvature" "$@"
+nice -n 18 python3 -I "$T/endpoint.py" "$W/edge" --lib "$W/edge.so" "$@" \
+    --replicate higgs "$W/llrep"
+```
+
+To reproduce the fits from the compact archived means and covariance
+matrices, copy the `first_angle_*`, `first_curvature_*` and `first_edge_*`
+CSV files to a scratch directory. Give each script the scratch directory
+as its only argument. This operation needs neither event files nor the
+shared library.
+
+- `curvature.py` measures the mean of the integrated intensity, the
+  negative logarithm of the **mean survival** for each generator, and
+  paired differences. The free terms are a constant and a single log.
+  Only the quadratic coefficient is reported relative to the sum of
+  the two incoming Casimirs times the coupling over π. All thresholds
+  exceed the applicable restart. The extended window down to about
+  1.5 GeV applies to light DY only.
+- `endpoint.py` instead needs the mean of the **conditional exponent**.
+  With n survivors in R independent showers, H(R) − H(n) estimates
+  the first R terms of the logarithm series, with H the harmonic sum.
+  It remains finite when a sample has zero survivors. The minimum
+  observed survivor count is archived to diagnose truncation. Rows
+  with vanishing external shower PDF are excluded only from the
+  analytic PDF-ratio tests. The library uses the actual set 15 at the
+  frozen scale. The finite-z integral is exact for the specified
+  massless splitting model. Its accuracy for the shower is measured.
+  The pooled test recomputes H after adding survivor counts by Born row.
+- `angular.py` compares the difference of conditional exponents to
+  the lost collinear integral below the FKS angular floor. It computes
+  the lower z boundary independently of the generator. Each derivative
+  is an interval average. Tests use the covariance of the full
+  difference, including correlations with the predicted term. Each
+  fit uses its own covariance, so the curvature of a difference can
+  differ slightly from the difference of two fitted curvatures.
+
+A fixed numerical angular cutoff can remove resolved radiation at
+large ratios of Born mass to restart scale. The region is separate
+from proposal saturation and from the continuation below the cutoff.
