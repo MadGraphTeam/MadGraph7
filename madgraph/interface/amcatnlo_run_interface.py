@@ -60,6 +60,11 @@ sys.path.insert(0, os.path.join(root_path,'bin'))
 __maxint__ = 2**31 - 1
 # RANMAR takes a pair of integers in [0,31328] x [0,30081].
 FO_STREAM_COUNT = 31329 * 30082
+# Optional trailing record in driver_mintFO.f. All but the dimension and
+# the two maxima are additive across equal-sized split jobs.
+FO_STATS = ('fo_ndim', 'fo_points', 'fo_passes', 'fo_born_calls', 'fo_real_calls',
+            'fo_virtual_calls', 'fo_loop_unstable', 'fo_effective', 'fo_peak',
+            'fo_peak_residual', 'fo_m2', 'fo_checked', 'fo_rescued', 'fo_unstable')
 
 # useful shortcut
 pjoin = os.path.join
@@ -2002,20 +2007,31 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
 
             # create a list of dictionaries "jobs_to_run" with all the
             # jobs that need to be run
-            integration_step=-1
-            jobs_to_run,jobs_to_collect,integration_step = self.create_jobs_to_run(options,p_dirs, \
-                                req_acc,mode_dict[mode],integration_step,mode,fixed_order=True)
-            self.prepare_directories(jobs_to_run,mode)
+            pending = pjoin(self.me_dir, 'SubProcesses', 'fo_pending.pkl')
+            resume = options['only_generation'] and os.path.isfile(pending)
+            if resume:
+                jobs_to_run, jobs_to_collect, integration_step, missing = self.resume_fo_batch(mode)
+            else:
+                if os.path.isfile(pending):
+                    os.unlink(pending)
+                jobs_to_run,jobs_to_collect,integration_step = self.create_jobs_to_run(
+                    options,p_dirs,req_acc,mode_dict[mode],-1,mode,fixed_order=True)
+                self.prepare_directories(jobs_to_run,mode)
+                integration_step += 1
 
-            # loop over the integration steps. After every step, check
-            # if we have the required accuracy. If this is the case,
-            # stop running, else do another step.
+            # Setup, optional refinement and one independent production batch.
             while True:
-                integration_step=integration_step+1
-                self.run_all_jobs(jobs_to_run,integration_step)
+                if not resume:
+                    missing = jobs_to_run
+                    if req_acc > 0:
+                        self.start_fo_batch(mode, integration_step, jobs_to_run, jobs_to_collect)
+                if missing:
+                    self.run_all_jobs(missing,integration_step)
+                resume = False
                 self.collect_log_files(jobs_to_run,integration_step)
                 jobs_to_run,jobs_to_collect=self.collect_the_results(options,req_acc,jobs_to_run, \
                                   jobs_to_collect,integration_step,mode,mode_dict[mode])
+                integration_step += 1
                 if not jobs_to_run:
                     # there are no more jobs to run (jobs_to_run is empty)
                     break
@@ -2535,6 +2551,90 @@ RESTART = %(mint_mode)s
             input_file.write(content)
 
 
+    def write_job_checkpoint(self, name, data):
+        """Keep the previous checkpoint intact until the new one is complete."""
+        target = pjoin(self.me_dir, 'SubProcesses', name)
+        with tempfile.NamedTemporaryFile(dir=os.path.dirname(target), delete=False) as f:
+            try:
+                pickle.dump(data, f)
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(f.name, target)
+            finally:
+                if os.path.exists(f.name):
+                    os.unlink(f.name)
+
+    def fo_batch_identity(self, mode, jobs):
+        """Prevent mixing results from different inputs on a partial restart."""
+        inputs = {}
+        root = pjoin(self.me_dir, 'SubProcesses')
+        paths = {pjoin(self.me_dir, 'Cards', name) for name in
+                 ('param_card.dat', 'FKS_params.dat', 'MadLoopParams.dat')}
+        for job in jobs:
+            paths.add(pjoin(root, job['p_dir'], 'madevent_mintFO'))
+            if job['mint_mode'] == -1:
+                master = pjoin(root, job['p_dir'], job['run_mode'] + '_G' + job['channel'])
+                paths.update(pjoin(master, name) for name in ('mint_grids', 'grid.MC_integer'))
+        for path in sorted(paths):
+            name = os.path.relpath(path, self.me_dir)
+            if not os.path.isfile(path):
+                inputs[name] = None
+                continue
+            with open(path, 'rb') as f:
+                digest = hashlib.sha256()
+                if os.path.basename(path) == 'param_card.dat':
+                    # The card writer can add whitespace to SLHA comments
+                    # on each launch. Hash the input tokens consumed by MG.
+                    for line in f:
+                        tokens = line.partition(b'#')[0].split()
+                        if tokens:
+                            digest.update(b' '.join(tokens) + b'\n')
+                else:
+                    for block in iter(lambda: f.read(1 << 20), b''):
+                        digest.update(block)
+                inputs[name] = digest.hexdigest()
+        card = {k: v for k, v in self.run_card.items() if k.lower() not in ('iseed', 'run_tag')}
+        return (mode, self.get_randinit_seed(), self.fixed_order_capacity(), card, inputs)
+
+    def start_fo_batch(self, mode, step, jobs, collect):
+        # res_STEP.dat is the success marker, published last by ajob.
+        for job in jobs:
+            marker = pjoin(job['dirname'], 'res_%d.dat' % step)
+            if os.path.exists(marker):
+                os.unlink(marker)
+        self.write_job_checkpoint('fo_pending.pkl',
+            (self.fo_batch_identity(mode, jobs), step, jobs, collect))
+
+    def resume_fo_batch(self, mode):
+        with open(pjoin(self.me_dir, 'SubProcesses', 'fo_pending.pkl'), 'rb') as f:
+            identity, step, jobs, collect = pickle.load(f)
+        if identity != self.fo_batch_identity(mode, jobs):
+            raise aMCatNLOError('Unfinished fixed-order batch. Resume with seed %d, %d workers, '
+                                'the same cards and executable, or launch a fresh integration.'
+                                % identity[1:3])
+        for job in collect:
+            job['dirname'] = pjoin(self.me_dir, 'SubProcesses', job['p_dir'],
+                                   os.path.basename(job['dirname']))
+        missing = []
+        for job in jobs:
+            required = ['res_%d.dat' % step, 'log_MINT%d.txt' % step,
+                        'results.dat', 'mint_grids', 'grid.MC_integer']
+            if step:
+                required.append('scale_pdf_dependence.dat')
+            if not all(os.path.isfile(pjoin(job['dirname'], name)) for name in required):
+                missing.append(job)
+                continue
+            with open(pjoin(job['dirname'], required[0])) as f:
+                # A transfer may have been interrupted after creating the file.
+                if len(f.readline().split()) < 7 or not any(
+                        len(line.split()) == 1 + len(FO_STATS) and line.lstrip().startswith('FO_STATS')
+                        for line in f):
+                    missing.append(job)
+        logger.info('Resuming fixed-order batch %d with %d of %d jobs remaining',
+                    step, len(missing), len(jobs))
+        self.prepare_directories(missing, mode)
+        return jobs, collect, step, missing
+
     def run_all_jobs(self,jobs_to_run,integration_step,fixed_order=True):
         """Loops over the jobs_to_run and executes them using the function 'run_exe'"""
         if fixed_order:
@@ -2551,6 +2651,9 @@ RESTART = %(mint_mode)s
         name_suffix={'born' :'B', 'all':'F'}
         if fixed_order:
             run_type="Fixed order integration step %s" % integration_step
+            # Stream assignment and reduction keep their canonical order.
+            jobs_to_run = sorted(jobs_to_run, key=lambda j: (
+                -j['npoints'] * j['niters'] * self.fo_cost(j), self.fo_job_key(j)))
         else:
             run_type="MINT step %s" % integration_step
         self.njobs=len(jobs_to_run)            
@@ -2609,11 +2712,17 @@ RESTART = %(mint_mode)s
         if fixed_order:
             # Write the jobs_to_collect directory to file so that we
             # can restart them later (with only-generation option)
-            with open(pjoin(self.me_dir,"SubProcesses","job_status.pkl"),'wb') as f:
-                pickle.dump(jobs_to_collect,f)
+            self.write_job_checkpoint('job_status.pkl', jobs_to_collect)
+            pending = pjoin(self.me_dir, 'SubProcesses', 'fo_pending.pkl')
+            if os.path.isfile(pending):
+                os.unlink(pending)
+            if jobs_to_run_new and any(j.get('fo_unstable') or j.get('fo_loop_unstable')
+                                       for j in jobs_to_run):
+                logger.warning('Numerical failures in FO pilot. Inspect the job logs.')
 # Print summary
         if (not jobs_to_run_new) and fixed_order:
             # print final summary of results (for fixed order)
+            self.cross_sect_dict['fo_diagnostics'] = self.fixed_order_diagnostics(jobs_to_run, req_acc)
             scale_pdf_info=self.collect_scale_pdf_info(options,jobs_to_collect)
             self.print_summary(options,integration_step,mode,scale_pdf_info,done=True)
             return jobs_to_run_new,jobs_to_collect
@@ -2631,16 +2740,7 @@ RESTART = %(mint_mode)s
             # Write the jobs_to_collect directory to file so that we
             # can restart them later (with only-generation option)
             self.bind_native_mint_checkpoint(jobs_to_collect)
-            target = pjoin(self.me_dir,'SubProcesses','job_status.pkl')
-            with tempfile.NamedTemporaryFile(dir=os.path.dirname(target), delete=False) as f:
-                try:
-                    pickle.dump(jobs_to_collect,f)
-                    f.flush()
-                    os.fsync(f.fileno())
-                    os.replace(f.name, target)
-                finally:
-                    if os.path.exists(f.name):
-                        os.unlink(f.name)
+            self.write_job_checkpoint('job_status.pkl', jobs_to_collect)
             # next step is event generation (mint_step 2)
             jobs_to_run_new,jobs_to_collect_new= \
                     self.check_the_need_to_split(jobs_to_run_new,jobs_to_collect)
@@ -2662,8 +2762,7 @@ RESTART = %(mint_mode)s
             # error. Mainly for debugging only. Normally this file
             # should not be used. (Rather, use 'job_status.pkl' which
             # is only written if all jobs are finished correctly)
-            with open(pjoin(self.me_dir,"SubProcesses","job_status2.pkl"),'wb') as f:
-                pickle.dump(jobs_to_collect_new,f)
+            self.write_job_checkpoint('job_status2.pkl', jobs_to_collect_new)
         return jobs_to_run_new,jobs_to_collect_new
 
 
@@ -2739,6 +2838,17 @@ RESTART = %(mint_mode)s
             sum_job[key]=math.sqrt(sum_job[key])
         sum_job['err_percABS'] = sum_job['errorABS']/sum_job['resultABS']*100. if sum_job['resultABS'] else 0.
         sum_job['err_perc'] = sum_job['error']/sum_job['result']*100. if sum_job['result'] else 0.
+        for name in FO_STATS[1:]:
+            if all(name in j for j in job_group):
+                reduce = max if name in ('fo_peak', 'fo_peak_residual') else sum
+                sum_job[name] = reduce(j[name] for j in job_group)
+        count = len(job_group)
+        if count > 1:
+            # Results already contain 1/count. Estimate the error on their
+            # sum independently from the scatter between frozen replicas.
+            mean = sum_job['result'] / count
+            sum_job['fo_replica_error'] = math.sqrt(count / (count-1) *
+                math.fsum((j['result'] - mean)**2 for j in job_group))
         sum_job['niters']=int(sum_job['niters_done']/len(job_group))
         sum_job['niters_done']=int(sum_job['niters_done']/len(job_group))
         return sum_job
@@ -2777,7 +2887,18 @@ RESTART = %(mint_mode)s
                 raise aMCatNLOError('Split grid files have different numbers of rows.')
             to_write=[]
             surrogate_rows=[]
-            for rowgrp in zip(*linesoffiles):
+            # Each channel ends with SPE and one virtual-fraction AVE.
+            # Give an untrained copy no vote if other replicas have data.
+            weights = {}
+            start = 0
+            if fs is files_mint_grids:
+                for index, rows in enumerate(zip(*linesoffiles)):
+                    if all(row.split()[0] == 'SPE' and len(row.split()) >= 4 for row in rows):
+                        hits = [int(row.split()[3]) for row in rows]
+                        if sum(hits):
+                            weights.update(dict.fromkeys(range(start, index + 2), hits))
+                        start = index + 2
+            for index, rowgrp in enumerate(zip(*linesoffiles)):
                 action=misc.make_unique([row.strip().split()[0] for row in rowgrp]) 
                 floatsbyfile = [[float(a) for a in row.strip().split()[1:]] for row in rowgrp]
                 # A legacy SPE record has three fields; new records append
@@ -2793,8 +2914,9 @@ RESTART = %(mint_mode)s
                     raise aMCatNLOError('"mint_grids" files not in correct format. '+\
                                         'Cannot combine them.')
                 if 'AVE' in action:
-                    # average
-                    write_string = [sum(floatgrp)/len(floatgrp) for floatgrp in floatgrps]
+                    hits = weights.get(index, [1] * len(rowgrp))
+                    write_string = [math.fsum(x*h for x,h in zip(group, hits))/sum(hits)
+                                    for group in floatgrps]
                 elif 'SUM' in action:
                     # sum
                     write_string = [sum(floatgrp) for floatgrp in floatgrps]
@@ -2881,89 +3003,110 @@ RESTART = %(mint_mode)s
             return max(1, int(self.options['cluster_size']))
         return 1
 
-    def split_jobs_fixed_order(self, jobs_to_run, jobs_to_collect):
-        """Split equal-sized replicas of a planned fixed-order batch.
+    @staticmethod
+    def fo_cube_points(requested, ndim, round_up=True):
+        """Round a MINT budget to a complete set of hypercubes."""
+        if not ndim:  # Older checkpoints predate the optional statistics.
+            return requested
+        requested = max(2, requested)
+        divisions = max(1, int((requested // 2)**(1. / ndim)))
+        while (divisions + 1)**ndim <= requested // 2:
+            divisions += 1
+        while divisions**ndim > requested // 2:
+            divisions -= 1
+        cubes = divisions**ndim
+        if not round_up:
+            return (requested // cubes) * cubes
+        # The next division count may be reached before a whole extra
+        # sample per cube would fit at the current resolution.
+        return min(((requested + cubes - 1) // cubes) * cubes,
+                   2 * (divisions + 1)**ndim)
 
-        Keep all adaptive iterations on each replica. Only the point budget,
-        pilot statistics and configured capacity enter the decision.
-        """
+    @staticmethod
+    def fo_cost(job):
+        """Relative work per draw, independent of hardware and timing."""
+        points = job.get('fo_points', 0)
+        if not points:
+            return 1.
+        return 1. + (job['fo_passes'] + job['fo_born_calls'] +
+                     job['fo_real_calls'] + 20 * job['fo_virtual_calls']) / points
+
+    def split_jobs_fixed_order(self, jobs_to_run, jobs_to_collect):
+        """Keep all adaptive iterations local and size equal replicas."""
         capacity = self.fixed_order_capacity()
         replacing = {self.fixed_order_job_identity(j) for j in jobs_to_run}
         retained = [j for j in jobs_to_collect
-                    if (j['resultABS'] or j.get('fo_phase') == 'production')
+                    if (j['resultABS'] or j.get('fo_points') or j.get('fo_phase') == 'production')
                     and self.fixed_order_job_identity(j) not in replacing]
         work = []
-        for job in sorted(jobs_to_run, key=self.fo_job_key):
-            points = job['npoints']  # per iteration across all replicas
-            minimum = job.get('setup_points', job['npoints_done'])
+        ordered = sorted(jobs_to_run, key=self.fo_job_key)
+        total_work = math.fsum(j['npoints'] * self.fo_cost(j) for j in ordered)
+        for job in ordered:
+            points = job['npoints']
+            minimum = max(1, job.get('setup_points', job['npoints_done']))
+            limit = capacity
             if job.get('fo_phase') == 'refine':
                 minimum *= 2
-            count = min(capacity, max(1, points // max(1, minimum)))
-            # The Fortran loop counter and its terminating increment must fit.
-            count = max(count, (points + __maxint__ - 2) // (__maxint__ - 1))
+            elif job.get('fo_phase') == 'production' and capacity > 1:
+                # Aim for four jobs per slot across the batch. Small groups
+                # stay intact, expensive groups can fill gaps at the tail.
+                limit = max(1, math.ceil(4 * capacity * points * self.fo_cost(job) / total_work))
+            count = min(limit, max(1, points // minimum))
+            # Reserve the terminating increment of the Fortran loop.
+            ndim = job.get('fo_ndim')
+            maximum = self.fo_cube_points(__maxint__ - 1, ndim, round_up=False)
+            count = max(count, (points + maximum - 1) // maximum)
+            size = self.fo_cube_points((points + count - 1) // count, ndim)
             if count > FO_STREAM_COUNT:
                 raise aMCatNLOError('Requested precision exceeds the RANMAR seed space.')
             for index in range(count):
                 replica = job.copy()
-                replica['split'] = index+1 if count > 1 else 0
+                # Keep the master grid immutable until every adaptive
+                # replica succeeds, even for one-worker refinement.
+                replica['split'] = index+1 if count > 1 or job.get('fo_phase') == 'refine' else 0
                 replica['wgt_mult'] = 1. / count
-                replica['npoints'] = (points + count - 1) // count
-                replica['fo_min_points'] = minimum
-                if count > 1:
+                replica['npoints'] = size
+                replica['fo_min_points'] = size if job.get('fo_ndim') else minimum
+                if replica['split']:
                     replica['dirname'] += '_%d' % (index+1)
                 work.append(replica)
         return work, retained + work
 
     def plan_fixed_order(self, req_acc, step, jobs):
-        """Plan one complete batch after the cheap, unsplit setup.
-
-        Groups too small to train wait for production. Refinement is a pilot:
-        once its replicas have merged their grids, every group gets fresh
-        production samples. Accuracy is tested only at batch boundaries.
-        """
+        """Choose the production budget exclusively from independent pilots."""
+        # Never select or replace a production estimate based on its error.
+        # An explicit restart (step -1) requests a new independent batch.
+        if step > 0 and all(j.get('fo_phase') == 'production' for j in jobs):
+            return []
         total = abs(self.cross_sect_dict['xsect'])
-        absolute = self.cross_sect_dict['xseca']
-        if not absolute:
+        if not self.cross_sect_dict['xseca']:
             return []
         if not total:
             raise aMCatNLOError('Cannot target a relative accuracy for a zero '
                                 'signed cross section. Use req_acc_FO = -1.')
-        # A restart (step -1) always requests fresh samples from saved grids.
-        production = step > 0 and all(j.get('fo_phase') == 'production' for j in jobs)
-        if production and self.cross_sect_dict['errt'] <= 1.2*req_acc*total:
-            return []
-
+        # Minimize sum(C_g N_g) at fixed total variance sum(V_g / N_g).
+        # Scale the standard deviations by the requested absolute error.
+        estimates = []
+        for job in sorted(jobs, key=self.fo_job_key):
+            if not job['resultABS'] and not job.get('fo_points'):
+                continue
+            samples = job.get('fo_effective') or job['niters_done'] * job['npoints_done']
+            noise = math.sqrt(samples) * job['error'] / (req_acc * total)
+            estimates.append((job, samples, noise, math.sqrt(self.fo_cost(job))))
+        normalization = math.fsum(noise * cost for _, _, noise, cost in estimates)
         refine, produce = [], []
-        for job in jobs:
-            if not job['resultABS']:
-                continue
-            # Allocate an absolute variance budget proportional to each
-            # group's ABS rate, even for near-cancelling signed estimates.
-            goal = req_acc * total * math.sqrt(job['resultABS'] / absolute)
-            if production and job['error'] <= goal:
-                continue
+        for job, samples, noise, cost in estimates:
             pilot = job.get('setup_points', job['npoints_done'])
-            samples = job['niters_done'] * job['npoints_done']
-            # Bound extrapolation from noisy estimates to a factor of 100
-            # per available slot. Later batches can grow again if needed.
             growth = 100 * max(1., self.fixed_order_capacity() / job.get('combined', 1))
-            target = math.ceil(samples * min(job['error'] / goal, math.sqrt(growth))**2)
+            target = math.ceil(min(samples * growth, noise * normalization / cost))
             common = dict(job, mint_mode=-1, accuracy=0., setup_points=pilot)
-            # Five local iterations, spending about 15% of the projected
-            # work, with at least twice the pilot's last count per iteration.
             iterations = 5
             points = (15 * target) // (100 * iterations)
             if step == 0 and points >= 2 * pilot:
                 refine.append(dict(common, fo_phase='refine', niters=iterations,
                                    npoints=points))
-
-            # A fresh frozen batch replaces a group if its error was too
-            # large. Reproject from the measured error with a safety margin.
-            points = max(pilot, (11 * target + 9) // 10)
-            if production:
-                points = max(points, 2 * samples)
             produce.append(dict(common, fo_phase='production', niters=1,
-                                npoints=points))
+                                npoints=max(pilot, (11 * target + 9) // 10)))
         return refine or produce
 
     def check_the_need_to_split(self,jobs_to_run,jobs_to_collect):
@@ -3012,8 +3155,7 @@ RESTART = %(mint_mode)s
         """
         For (N)LO+PS:    determines the number of events and/or the required
                          accuracy per job.
-        For fixed order: determines which jobs need higher precision and
-                         returns those with the newly requested precision.
+        For fixed order: plan the next pilot or frozen production batch.
         """
         jobs_new=[]
         if fixed_order:
@@ -3085,15 +3227,28 @@ RESTART = %(mint_mode)s
         """Appends the results for each of the jobs in the job list"""
         error_found=False
         for job in jobs:
+            if integration_step < 0 and 'fo_phase' in job and 'result' in job:
+                # A partially completed newer batch can have overwritten res.dat.
+                continue
             try:
-                if integration_step >= 0 :
-                    with open(pjoin(job['dirname'],'res_%s.dat' % integration_step)) as res_file:
-                        results=res_file.readline().split()
-                else:
-                # should only be here when doing fixed order with the 'only_generation'
-                # option equal to True. Take the results from the final run done.
-                    with open(pjoin(job['dirname'],'res.dat')) as res_file:
-                        results=res_file.readline().split()
+                name = 'res_%s.dat' % integration_step if integration_step >= 0 else 'res.dat'
+                with open(pjoin(job['dirname'], name)) as res_file:
+                    results = res_file.readline().split()
+                    if 'fo_phase' in job:
+                        for field in FO_STATS + ('fo_replica_error',):
+                            job.pop(field, None)
+                        for line in res_file:
+                            if line.lstrip().startswith('FO_STATS'):
+                                data = line.split()[1:]
+                                if len(data) != len(FO_STATS):
+                                    raise aMCatNLOError('Invalid FO statistics in %s' % job['dirname'])
+                                job.update(zip(FO_STATS, map(float, data)))
+                                if not all(math.isfinite(job[k]) for k in FO_STATS):
+                                    raise aMCatNLOError('Nonfinite FO statistics in %s' % job['dirname'])
+                                job['fo_ndim'] = int(job['fo_ndim'])
+                                break
+                        if len(results) < 7 or not all(math.isfinite(float(x)) for x in results[:4]):
+                            raise aMCatNLOError('Invalid FO result in %s' % job['dirname'])
             except IOError:
                 if not error_found:
                     error_found=True
@@ -3589,6 +3744,48 @@ RESTART = %(mint_mode)s
         return
 
 
+    def fixed_order_diagnostics(self, jobs, req_acc):
+        """Production checks are descriptive and never change the sample."""
+        lines = []
+        if req_acc > 0:
+            total = abs(self.cross_sect_dict['xsect'])
+            error = self.cross_sect_dict['errt']
+            achieved = 'undefined' if not total else '%.3g%%' % (100 * error / total)
+            lines.append('Requested precision %.3g%%, achieved %s' % (100 * req_acc, achieved))
+            if not total or error > req_acc * total:
+                lines.append('WARNING Requested precision was not reached.')
+        checked, rescued, unstable, loop = (sum(j.get(k, 0) for j in jobs) for k in
+            ('fo_checked', 'fo_rescued', 'fo_unstable', 'fo_loop_unstable'))
+        if checked or unstable or loop:
+            lines.append('Real ME checks %d, rescued %d, excluded contributions %d, '
+                         'exceptional loop evaluations %d' % (checked, rescued, unstable, loop))
+        if unstable or loop:
+            lines.append('WARNING Numerical failures can bias the result. The statistical '
+                         'error excludes this effect. Inspect the job logs.')
+        for j in jobs:
+            if j.get('fo_phase') != 'production' or not j.get('fo_points'):
+                continue
+            replicas = j.get('combined', 1)
+            label = '%s/%s_G%s' % (j['p_dir'], j['run_mode'], j['channel'])
+            peak = j['fo_peak'] * replicas / j['fo_points']
+            share = j['fo_peak_residual']**2 / j['fo_m2'] if j['fo_m2'] else 0.
+            error = self.cross_sect_dict['errt']
+            total_share = share * (j['error']/error)**2 if error else 0.
+            line = ('%s (%d %s) largest absolute contribution %.3g %s, '
+                    'largest variance share %.2f%% of group, %.2f%% of total' %
+                    (label, replicas, 'replica' if replicas == 1 else 'replicas',
+                     peak, 'GeV' if getattr(self, 'ninitial', 2) == 1 else 'pb',
+                     100*share, 100*total_share))
+            if replicas > 1:
+                line += ', replica error %.3g vs MINT %.3g' % (j['fo_replica_error'], j['error'])
+            lines.append(line)
+            if total_share > .1:
+                lines.append('WARNING One point in %s accounts for over 10%% of the total '
+                             'variance. Check independent seeds.' % label)
+            if replicas >= 4 and j['fo_replica_error'] > 2 * j['error']:
+                lines.append('WARNING Large scatter among independent replicas in %s.' % label)
+        return '\n'.join('      ' + line for line in lines)
+
     def print_summary(self, options, step, mode, scale_pdf_info=[], done=True):
         """print a summary of the results contained in self.cross_sect_dict.
         step corresponds to the mintMC step, if =2 (i.e. after event generation)
@@ -3728,6 +3925,8 @@ RESTART = %(mint_mode)s
             debug_msg += 'Please report this backtrace to a MadGraph7 developer:\n%s'\
                                                           %err_string.getvalue()
 
+        if mode in ('LO', 'NLO') and self.cross_sect_dict.get('fo_diagnostics'):
+            message += '\n' + self.cross_sect_dict['fo_diagnostics']
         logger.debug(debug_msg+'\n')
         logger.info(message+'\n')
         

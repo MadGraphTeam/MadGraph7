@@ -110,7 +110,16 @@ TAGTAGTAGTAGTAGTAGTAG for i in 1 ; do
     T="$(($(date +%s)-T))"
     echo "Time in seconds: ${T}" >>log.txt
     cp -f log.txt log_MINT$integration_step.txt  >/dev/null 2>&1
-    cp -f res.dat res_$integration_step.dat  >/dev/null 2>&1
+    if [[ $run_mode == 'all' || $run_mode == 'born' ]]; then
+        if [[ $status == 0 && -s res.dat ]]; then
+            cp res.dat "res_$integration_step.dat.tmp" &&
+                mv -f "res_$integration_step.dat.tmp" "res_$integration_step.dat" || exit 1
+        else
+            exit 1
+        fi
+    else
+        cp -f res.dat res_$integration_step.dat  >/dev/null 2>&1
+    fi
     exit $status
     if [[ $LEVEL_UP == 1 ]] ; then
         cd ..

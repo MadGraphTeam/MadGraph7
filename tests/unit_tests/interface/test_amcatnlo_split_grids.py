@@ -40,7 +40,7 @@ class TestSplitOrderGrids(unittest.TestCase):
 
     def assert_combined_numbers(self, content):
         self.assertEqual(content, (
-            b"AVE 2.0 4.0\nSUM 8.0 12.0\nMAX 7.0 9.0\nQSM 5.0 5.0\n"
+            b"AVE 2.2 4.2\nSUM 8.0 12.0\nMAX 7.0 9.0\nQSM 5.0 5.0\n"
             b"IDE 2 3\nSPE 15 8 5\nPOL 3\nPOL 1.0 2.0\nPOL 3.0 4.0\n"
             b"POL 5.0 6.0\n"))
         self.assertEqual((self.base / "grid.MC_integer").read_bytes(),

@@ -203,7 +203,13 @@ module mint_module
   ! the grids), without any updates to the sampling distributions.
   logical, public :: fo_frozen=.false.
   integer, public :: fo_min_points=0
-  double precision, public :: fo_weight_sum=0d0
+  double precision, public :: fo_weight_sum=0d0,fo_effective=0d0
+  integer(8), public :: fo_points=0,fo_passes=0,fo_real_calls=0,fo_born_calls=0
+  integer(8), public :: fo_checked=0,fo_rescued=0,fo_unstable=0
+  logical, public :: fo_bad_point=.false.
+  double precision, public :: fo_peak=0d0,fo_peak_residual=0d0,fo_m2=0d0
+  double precision, private :: fo_squared_weights=0d0,cell_mean(2),within_m2(2),cell_low,cell_high
+  integer, private :: cell_count
   ! In FO these are effective counts including the per-point factor.
   double precision, dimension(nintegrals), private :: iteration_points, &
        included_points,special_loop_points
@@ -1563,6 +1569,7 @@ contains
           error_virt=error_virt+etot(2*k_ord_virt+5,kchan)**2
        enddo
        error_virt=sqrt(error_virt)
+       if (etot(1,kchan).eq.0d0) cycle
        virtual_fraction(kchan)=max(min(virtual_fraction(kchan) &
             *max(min(2d0*error_virt/etot(1,kchan),2d0),0.25d0),1d0) &
             ,Min_virt_fraction_mint)
@@ -1592,8 +1599,10 @@ contains
     integer i,kchan
     double precision :: old_weight,new_weight
     if (fixed_order) then
+       fo_squared_weights=fo_squared_weights+iteration_points(1)*fo_point_weight()**2
        iteration_points(:)=iteration_points(1)*fo_point_weight()
        fo_weight_sum=included_points(1)+iteration_points(1)
+       if (fo_squared_weights.gt.0d0) fo_effective=fo_weight_sum**2/fo_squared_weights
        HwU_values(1)=iteration_points(1)/fo_weight_sum
        HwU_values(2)=included_points(1)/fo_weight_sum
     else
@@ -1774,6 +1783,13 @@ contains
        etot(1:nintegrals,kchan)=sqrt(abs(etot(1:nintegrals,kchan)-vtot(1:nintegrals,kchan)**2)  &
                                 /dble(ntotcalls(1:nintegrals)))
     enddo
+! Equal allocation to each cube. Only the within-cube fluctuations
+! contribute to the variance of the mean. Channel selection is random
+! inside each cube, so include zero draws and sum channels first.
+    if (fo_frozen) then
+       etot(1:2,0)=sqrt(max(0d0,within_m2)/(dble(ntotcalls(1))*k*(npg-1)))
+       fo_m2=within_m2(2)
+    endif
   end subroutine combine_results_channels
   
   subroutine check_for_special_channels_loop(channel_loop_done)
@@ -1901,10 +1917,12 @@ contains
     implicit none
     integer :: kdim,k_ord_virt,ithree,isix
     double precision, dimension(ndimmax) :: x
-    double precision :: virtual,born,ratio
+    double precision :: virtual,born,ratio,score
+    score=f(1)
+    if (fixed_order) score=score**2
 ! accumulate the function in xacc(icell(kdim),kdim) to adjust the grid later
     do kdim=1,ndim
-       xacc(icell(kdim),kdim,ichan) = xacc(icell(kdim),kdim,ichan) + f(1)
+       xacc(icell(kdim),kdim,ichan) = xacc(icell(kdim),kdim,ichan) + score
     enddo
 ! Set the Born contribution (to compute the average_virtual) to zero if
 ! the virtual was not computed for this phase-space point. Compensate by
@@ -2031,12 +2049,41 @@ contains
     enddo
   end subroutine bootstrap_virtual_envelopes
 
+  subroutine record_cube_point(values)
+! Streaming Welford updates. The two extreme values suffice to recover
+! the largest single squared residual about the final cell mean.
+    implicit none
+    double precision, intent(in) :: values(2)
+    double precision :: delta(2)
+    if (cell_count.eq.0) then
+       cell_mean=values
+       cell_low=values(2)
+       cell_high=values(2)
+    endif
+    cell_count=cell_count+1
+    delta=values-cell_mean
+    cell_mean=cell_mean+delta/cell_count
+    within_m2=within_m2+delta*(values-cell_mean)
+    cell_low=min(cell_low,values(2))
+    cell_high=max(cell_high,values(2))
+    fo_peak=max(fo_peak,abs(values(2)))
+    if (cell_count.eq.npg) then
+       fo_peak_residual=max(fo_peak_residual,cell_high-cell_mean(2),cell_mean(2)-cell_low)
+       cell_count=0
+    endif
+  end subroutine record_cube_point
+
   subroutine accumulate_the_point(x)
     implicit none
     integer :: i
     double precision :: channel_weight
     double precision, dimension(ndimmax) :: x
-    if (fixed_order.and.nchans.gt.1) then
+    if (fixed_order) then
+       fo_points=fo_points+1
+       if (pass_cuts_check) fo_passes=fo_passes+1
+       if (fo_frozen) call record_cube_point(f(1:2))
+    endif
+    if (fixed_order.and.nchans.gt.1.and..not.fo_frozen) then
 ! Remove the channel-selection compensation and split-job normalization.
 ! The second moment of this conditional weight determines the optimal
 ! random-channel probabilities. Count rejected/zero points as well.
@@ -2057,7 +2104,8 @@ contains
     vtot(1:nintegrals,ichan)=vtot(1:nintegrals,ichan)+f(1:nintegrals)
     etot(1:nintegrals,ichan)=etot(1:nintegrals,ichan)+f(1:nintegrals)**2
 ! Accumulate the points in the HwU histograms    
-    if (f(1).ne.0d0) call HwU_add_points
+! An exact cancellation of the total can still populate different bins.
+    if (fixed_order.or.f(1).ne.0d0) call HwU_add_points
   end subroutine accumulate_the_point
 
   
@@ -2241,6 +2289,10 @@ contains
     kpoint_iter=0
     non_zero_point(1:nintegrals)=0
     pass_cuts_point=0
+    cell_count=0
+    within_m2=0d0
+    fo_peak=0d0
+    fo_peak_residual=0d0
     channel_squares=0d0
     channel_calls=0
   end subroutine start_iteration
@@ -2447,6 +2499,8 @@ contains
     nit=0
     nit_included=0
     fo_weight_sum=0d0
+    fo_squared_weights=0d0
+    fo_effective=0d0
     ans(1:nintegrals,0:nchans)=0d0
     unc(1:nintegrals,0:nchans)=0d0
     iteration_weight_unc=0d0
@@ -2638,6 +2692,7 @@ contains
     do kint=1,nint_used
        if (nhits(kint,kdim,kchan).ne.0) then
           xacc(kint,kdim,kchan)=abs(xacc(kint,kdim,kchan))/nhits(kint,kdim,kchan)
+          if (fixed_order) xacc(kint,kdim,kchan)=sqrt(xacc(kint,kdim,kchan))
        else
           xacc(kint,kdim,kchan)=0d0
        endif
@@ -2646,8 +2701,14 @@ contains
 ! successive interval.  It already contains a factor equal to the
 ! interval size. Thus the integral of rho is performed by summing up
     total=sum(xacc(1:nint_used,kdim,kchan),dim=1)
+    if (total.eq.0d0) then
+! xgrid_new is shared by channels. Never install a previous channel's
+! scratch grid when this channel had no nonzero weights.
+       xgrid_new(1:nint_used,kdim)=xgrid(1:nint_used,kdim,kchan)
+       return
+    endif
     do kint=1,nint_used
-       if(nhits(kint,kdim,kchan).ne.0) then
+       if(nhits(kint,kdim,kchan).ne.0.and.xacc(kint,kdim,kchan).gt.0d0) then
 !     take logarithm to help convergence (taken from LO dsample.f)
           if (xacc(kint,kdim,kchan).ne.total) then
              xacc(kint,kdim,kchan)=((xacc(kint,kdim,kchan)/total-1d0)/log(xacc(kint,kdim,kchan)/total))**1.5
@@ -2659,8 +2720,6 @@ contains
           xacc(kint,kdim,kchan)=xacc(kint-1,kdim,kchan)
        endif
     enddo
-! No valid points. Simply return
-    if (xacc(nint_used,kdim,kchan).eq.0d0) return
 ! normalise xacc so that it goes from 0 to 1.
     xacc(1:nint_used,kdim,kchan)=xacc(1:nint_used,kdim,kchan)/xacc(nint_used,kdim,kchan)
 ! Check that we have a reasonable result and update the accumulated results if need be
@@ -2741,7 +2800,7 @@ contains
 ! 9         2           2           2       0
 ! 10        2           3           1       0
 ! 11        2           3           2       0
-! 12        2           3           2       1
+! 12        1           1           1       1
     implicit none
     integer :: k,iret
     integer,dimension(ndimmax) :: kkk,iii
@@ -2867,13 +2926,18 @@ contains
 
   subroutine update_channel_sampling
     implicit none
+    integer(8) :: prior
     integer :: kchan
     if (.not.fixed_order.or.nchans.le.1) return
     do kchan=1,nchans
 ! An unvisited channel has no new estimate; do not replace its history
 ! with a spurious zero integral and zero error.
        if (channel_calls(kchan).eq.0) cycle
-       channel_moment(kchan)=channel_squares(kchan)/dble(channel_calls(kchan))
+! Discount prior observations. A short noisy iteration never has to
+! overwrite all the history. Store local counts for split grid merging.
+       prior=min(channel_moment_calls(kchan),channel_calls(kchan))
+       channel_moment(kchan)=(channel_squares(kchan)+prior*channel_moment(kchan))/ &
+            dble(channel_calls(kchan)+prior)
        channel_moment_calls(kchan)=channel_calls(kchan)
     enddo
     call set_channel_probabilities
@@ -2994,10 +3058,12 @@ contains
 ! Make sure that hypercubes are newly initialized
     firsttime=.true.
 ! Number of elements in which we can split one dimension
-    ng=max(1,int((ncalls0/2.)**(1./ndim)))
+    ng=max(1,int((ncalls0/2d0)**(1d0/ndim)))
+! Correct downward rounding at an exact power (also used by the planner).
+    if (dble(ng+1)**ndim.le.ncalls0/2) ng=ng+1
 ! Total number of hypercubes
     k=ng**ndim
-! Single precision can round the count up at a cube boundary, making
+! Floating point can round the count up at a cube boundary, making
 ! even two samples per cube overflow the loop counter near its limit.
     if (ng.gt.1.and.k.gt.ncalls0/2) then
        ng=ng-1
@@ -3021,12 +3087,13 @@ contains
     double precision, save :: dng
     double precision, external ::  ran2
     integer, dimension(ndimmax), save ::  iii,kkk
-    integer, save :: current_dim
+    integer, save :: current_dim,in_cube
     integer :: i,iret
     if (firsttime) then
 ! initialise the hypercubes
        dng=1d0/dble(ng)
        current_dim=0
+       in_cube=0
        do i=1,ndim
           iii(i)=ng
           kkk(i)=1
@@ -3038,10 +3105,14 @@ contains
     get_ran=dng*(ran2()+dble(kkk(current_dim)-1))
 ! Got random numbers for all dimensions, update kkk() for the next call
     if (current_dim.eq.ndim) then
-       call nextlexi(iii,kkk,iret)
-       if (iret.eq.1) then
-          call nextlexi(iii,kkk,iret)
+! nextlexi already wraps to the first cube. In frozen production,
+! finish one cube at a time to keep variance storage constant.
+       if (fo_frozen) then
+          in_cube=in_cube+1
+          if (in_cube.lt.npg) return
+          in_cube=0
        endif
+       call nextlexi(iii,kkk,iret)
     endif
   end function get_ran
 

@@ -3612,7 +3612,9 @@ c Fills the function that is returned to the MINT integrator
       include 'nexternal.inc'
       include 'orders.inc'
       integer i,iamp,ithree,isix
-      double precision f(nintegrals),sigint
+      double precision f(nintegrals)
+c Preserve small remainders between large real and subtraction terms.
+      real(kind=selected_real_kind(30)) sigint
       double precision virtual_over_born
       common /c_vob/   virtual_over_born
       integer ifold_picked

@@ -65,9 +65,29 @@ class TestMintChannels(unittest.TestCase):
         mean, error = map(float, integral)
         self.assertLess(abs(mean - (2 + 1.e-9)), 5 * error)
 
+    def test_zero_weight_channel_keeps_its_own_grid(self):
+        self.run_case('zero_grid')
+
+    def test_equal_cube_visits_and_within_cube_variance(self):
+        for mode in ('cubes', 'cubes_frozen'):
+            hits, stats = self.run_case(mode)
+            self.assertEqual(list(map(int, hits)), [3]*8)
+            if mode == 'cubes_frozen':
+                # Each cell sees a different offset and fluctuations -1,0,1.
+                self.assertAlmostEqual(float(stats[0]), 1/24**.5)
+                self.assertEqual(list(map(float, stats[1:])), [16., 1., 701.])
+
+    def test_stratified_linear_integral_across_independent_draws(self):
+        (average, scatter, reported), = self.run_case('cube_noise')
+        # 64 strata with two points each. x has width 1/4 in every stratum.
+        exact = 1. / (12 * 16 * 128)**.5
+        self.assertAlmostEqual(float(average), 1.5, delta=4*exact/16)
+        self.assertAlmostEqual(float(scatter), exact, delta=.2*exact)
+        self.assertAlmostEqual(float(reported), exact, delta=.03*exact)
+
     def test_unvisited_channel_keeps_its_previous_moment(self):
         moment, calls = self.run_case('history')
-        self.assertEqual(list(map(float, moment)), [4., 9.])
+        self.assertEqual(list(map(float, moment)), [4., 54.5])
         self.assertEqual(list(map(int, calls)), [17, 5])
 
     def test_first_automatic_iteration_still_probes_each_channel(self):
@@ -170,7 +190,7 @@ use mint_module
 use integrand_state
 implicit none
 character(len=16) :: mode
-integer :: i,j,nseed,counts(3)
+integer :: i,j,nseed,counts(3),visits(8),h
 integer :: unit,width,label,events
 type(mint_draw) :: trials(3)
 logical :: hits(3)
@@ -303,6 +323,63 @@ case('rms')
  estimate=total/200000d0
  error=sqrt((total2/200000d0-estimate**2)/200000d0)
  write(*,*) 'CHECK ',estimate,error
+case('zero_grid')
+ nint_used=4
+ xgrid(1:4,1,2)=[.1d0,.4d0,.9d0,1d0]
+ xgrid_new(1:4,1)=-1d0
+ nhits_in_grids(2)=1
+ nhits(1:4,1,2)=7
+ xacc(0:4,1,2)=0d0
+ call regrid(1,2)
+ if(any(xgrid_new(1:4,1)/=xgrid(1:4,1,2))) error stop 3
+case('cube_noise')
+ fo_frozen=.true.
+ ndim=3
+ ncalls0=128
+ even_rn=.true.
+ total=0d0
+ total2=0d0
+ error=0d0
+ do j=1,256
+    call initialize_even_random_numbers
+    call start_iteration
+    do i=1,ncalls
+       point=1d0+get_ran()
+       u=get_ran()
+       u=get_ran()
+       call record_cube_point([point,point])
+       vtot(2,1)=vtot(2,1)+point
+       etot(2,1)=etot(2,1)+point**2
+    enddo
+    ntotcalls=ncalls
+    call combine_results_channels
+    total=total+vtot(2,0)
+    total2=total2+vtot(2,0)**2
+    error=error+etot(2,0)**2
+ enddo
+ write(*,*) 'CHECK ',total/256,sqrt((total2-total**2/256)/255),sqrt(error/256)
+case('cubes','cubes_frozen')
+ fo_frozen=mode.eq.'cubes_frozen'
+ ndim=3
+ ncalls0=24
+ even_rn=.true.
+ visits=0
+ call initialize_even_random_numbers
+ call start_iteration
+ do i=1,ncalls
+    h=0
+    do j=1,ndim
+       u=get_ran()
+       h=h*ng+int(ng*u)
+    enddo
+    visits(h+1)=visits(h+1)+1
+    point=100*h+visits(h+1)-2
+    if(fo_frozen) call record_cube_point([abs(point),point])
+ enddo
+ ntotcalls=ncalls
+ call combine_results_channels
+ write(*,*) 'CHECK ',visits
+ write(*,*) 'CHECK ',etot(2,0),fo_m2,fo_peak_residual,fo_peak
 case('history')
  channel_moment(1:2)=[4d0,100d0]
  channel_moment_calls(1:2)=[17,17]

@@ -8,7 +8,7 @@ c Wrapper routines for the fixed order analyses
       character(len=50),allocatable :: weights_info(:),ctemp(:)
       character*13 temp
       integer ii,jj,n,kk,nn
-      double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
+      real(kind=selected_real_kind(30)) xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
       logical pineappl
@@ -143,7 +143,7 @@ c To keep track of the accumulated results:
       logical useitmax
       common/cuseitmax/useitmax
       real*8 xnorm
-      double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
+      real(kind=selected_real_kind(30)) xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
       logical pineappl
@@ -157,6 +157,8 @@ c Normalization factor for the PineAPPL grids
       call analysis_end(xnorm)
 c Write the accumulated results to a file
       open (unit=34,file='scale_pdf_dependence.dat',status='unknown')
+c Accumulate cancelling contributions in higher precision, then write
+c the usual double precision records.
 c Match the MINT and HwU iteration weights for every scale and PDF.
       if (fo_weight_sum.gt.0d0) xnorm=1d0/fo_weight_sum
       if (do_rwgt_scale) then
@@ -165,11 +167,11 @@ c Match the MINT and HwU iteration weights for every scale and PDF.
             if (lscalevar(kk)) then
                write (34,*) dyn_scale(kk),nint(scalevarR(0))
      $              ,nint(scalevarF(0))
-               write (34,*) ((xsecScale_acc(jj,ii,kk)*xnorm,jj=1
+               write (34,*) ((dble(xsecScale_acc(jj,ii,kk)*xnorm),jj=1
      $              ,nint(scalevarR(0))),ii=1,nint(scalevarF(0)))
             else
                write (34,*) dyn_scale(kk),1,1
-               write (34,*) xsecScale_acc(1,1,kk)*xnorm
+               write (34,*) dble(xsecScale_acc(1,1,kk)*xnorm)
             endif
          enddo
       endif
@@ -179,10 +181,10 @@ c Match the MINT and HwU iteration weights for every scale and PDF.
             if (lpdfvar(nn)) then
                write (34,*) trim(adjustl(lhaPDFsetname(nn))),
      $              nmemPDF(nn)+1
-               write (34,*) (xsecPDFr_acc(n,nn)*xnorm,n=0,nmemPDF(nn))
+               write (34,*) (dble(xsecPDFr_acc(n,nn)*xnorm),n=0,nmemPDF(nn))
             else
                write(34,*) lhaPDFsetname(nn),nmemPDF(nn) + 1
-               write (34,*) xsecPDFr_acc(0,nn)*xnorm
+               write (34,*) dble(xsecPDFr_acc(0,nn)*xnorm)
             endif
          enddo
       endif
@@ -227,8 +229,9 @@ C *WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING**WARNING*
       integer istatus(nexternal),iPDG(nexternal)
       double precision pmass(nexternal)
       common/to_mass/pmass
-      double precision www(*),point_weight
-      double precision xsecScale_acc(maxscales,maxscales,maxdynscales)
+      double precision www(*)
+      real(kind=selected_real_kind(30)) point_weight
+      real(kind=selected_real_kind(30)) xsecScale_acc(maxscales,maxscales,maxdynscales)
      $     ,xsecPDFr_acc(0:maxPDFs,maxPDFsets)
       common /scale_pdf_print/xsecScale_acc,xsecPDFr_acc
       integer amp_pos_plot

@@ -340,18 +340,18 @@ class TestRealChannelJobs(unittest.TestCase):
         self.assertEqual([j['fo_stream'] for j in jobs], [1, 2])
         self.assertTrue(all(j['fo_phase'] == 'setup' and j['split'] == 0 for j in jobs))
         plan = self.command.plan_fixed_order(.01, 0, jobs)
-        # 2000 * (8 / sqrt(.8))**2 = 160000 projected points.
-        # 15% buys five iterations of 4800 points, enough for two replicas.
+        # 2000 * 8 * (8 + .5) = 136000 projected points.
+        # 15% buys five iterations of 4080 points, enough for two replicas.
         work, collect = self.command.split_jobs_fixed_order(plan, jobs)
         self.command.assign_fo_streams(work, 2)
         self.assertEqual(len(work), 2)
         self.assertEqual([j['fo_stream'] for j in work], [3, 4])
         self.assertTrue(all(j['fo_phase'] == 'refine' and j['niters'] == 5
-                            and j['npoints'] == 2400 and j['wgt_mult'] == .5
+                            and j['npoints'] == 2040 and j['wgt_mult'] == .5
                             and j['fo_min_points'] == 2000 for j in work))
         self.assertEqual(collect, [jobs[1]] + work)
         for j in work:
-            j.update(result=40., resultABS=50., error=1., niters_done=5, npoints_done=2400)
+            j.update(result=40., resultABS=50., error=1., niters_done=5, npoints_done=2040)
         with mock.patch.object(self.command, 'combine_split_order_grids') as merge:
             combined = self.command.combine_split_order_run(collect)
             merge.assert_called_once_with(work)
@@ -383,7 +383,7 @@ class TestRealChannelJobs(unittest.TestCase):
         self.command.assign_fo_streams(jobs, 0)
         self.assertEqual([j['fo_stream'] for j in jobs], [2, 1])
 
-    def test_small_pilot_skips_refinement_and_retries_only_after_production(self):
+    def test_small_pilot_skips_refinement_and_never_selects_on_production_error(self):
         self.command.options = {'run_mode': 2, 'nb_core': 4}
         jobs = self.setup_results()
         self.command.cross_sect_dict['errt'] = .01
@@ -392,12 +392,86 @@ class TestRealChannelJobs(unittest.TestCase):
         self.assertTrue(all(j['fo_phase'] == 'production' for j in prod))
         self.assertEqual(self.command.plan_fixed_order(.1, 1, prod), [])
         self.command.cross_sect_dict['errt'] = 10.
-        retry = self.command.plan_fixed_order(.01, 1, prod)
-        self.assertEqual([j['fo_phase'] for j in retry], ['production', 'production'])
+        self.assertEqual(self.command.plan_fixed_order(.01, 1, prod), [])
         prod[1]['error'] = .001
-        retry = self.command.plan_fixed_order(.01, 1, prod)
-        self.assertEqual([j['channel'] for j in retry], [jobs[0]['channel']])
-        self.assertGreaterEqual(retry[0]['npoints'], 4000)
+        self.assertEqual(self.command.plan_fixed_order(.01, 1, prod), [])
+        self.command.cross_sect_dict['xsect'] = 0.
+        self.assertEqual(self.command.plan_fixed_order(.01, 1, prod), [])
+
+    def test_rounding_at_hypercube_boundaries(self):
+        points = self.command.fo_cube_points
+        self.assertEqual(points(161361, 10), 3 * 3**10)
+        self.assertEqual(points(53, 3), 54)
+        for dim in (1, 3, 10, 30):
+            for target in (2, 15, 16, 17, 1000, 30629, 161361, 10**8):
+                size = points(target, dim)
+                self.assertGreaterEqual(size, target)
+                self.assertEqual(points(size, dim), size)
+
+    def test_cost_and_replica_diagnostics(self):
+        self.command.options = {'run_mode': 2, 'nb_core': 4}
+        jobs = self.setup_results()
+        for i, j in enumerate(jobs):
+            j.update(fo_points=1000, fo_ndim=3, fo_passes=0, fo_effective=1000,
+                     fo_born_calls=0, fo_real_calls=0, fo_virtual_calls=i*150,
+                     error=4., fo_peak=12., fo_peak_residual=3., fo_m2=10.)
+        plan = self.command.plan_fixed_order(.01, 0, jobs)
+        self.assertEqual([j['npoints'] for j in plan], [52800, 26400])
+        work, _ = self.command.split_jobs_fixed_order(plan, jobs)
+        self.assertGreater(len(work), 4)
+        self.assertTrue(all(j['npoints'] == j['fo_min_points'] for j in work))
+        group = work[:2]
+        group[0].update(result=6., fo_unstable=0, fo_checked=1)
+        group[1].update(result=4., fo_unstable=1, fo_checked=1)
+        combined = self.command.combine_split_order_jobs(group)
+        self.assertAlmostEqual(combined['fo_replica_error'], 2.)
+        self.assertEqual(combined['fo_peak'], 12.)
+        self.assertEqual(combined['fo_m2'], 20.)
+        report = self.command.fixed_order_diagnostics([combined], .01)
+        self.assertIn('45.00%', report)
+        self.assertIn('excluded contributions 1', report)
+        self.assertIn('Numerical failures can bias', report)
+        self.assertIn('precision was not reached', report)
+
+    def test_restart_partial_batch_keeps_finished_results_and_streams(self):
+        self.command.options = {'run_mode': 2, 'nb_core': 4}
+        jobs = self.setup_results()
+        root = os.path.join(self.directory.name, 'SubProcesses')
+        os.makedirs(os.path.join(self.directory.name, 'Cards'))
+        for path in ('Cards/param_card.dat', 'SubProcesses/P0_test/madevent_mintFO',
+                     'SubProcesses/randinit'):
+            with open(os.path.join(self.directory.name, path), 'w') as stream:
+                stream.write('r=77')
+        for job in jobs:
+            os.makedirs(job['dirname'])
+            with open(os.path.join(job['dirname'], 'res_0.dat'), 'w') as f:
+                f.write('previous run')
+        self.command.start_fo_batch('NLO', 0, jobs, jobs.copy())
+        with open(os.path.join(self.directory.name, 'Cards/param_card.dat'), 'a') as f:
+            f.write('   # reformatted comment')
+        for job in jobs:
+            self.assertFalse(os.path.exists(os.path.join(job['dirname'], 'res_0.dat')))
+        for name in ('log_MINT0.txt', 'results.dat', 'mint_grids', 'grid.MC_integer'):
+            with open(os.path.join(jobs[0]['dirname'], name), 'w') as f:
+                f.write('done')
+        with open(os.path.join(jobs[0]['dirname'], 'res_0.dat'), 'w') as f:
+            f.write('1 .1 1 .1 2 100 1.0\nFO_STATS 4 200 50 60 4 1 0 170 0 0 0 2 1 0\n')
+        with mock.patch.object(self.command, 'prepare_directories') as prepare:
+            active, collect, step, missing = self.command.resume_fo_batch('NLO')
+            prepare.assert_called_once_with([jobs[1]], 'NLO')
+            self.assertEqual((step, missing), (0, jobs[1:]))
+            self.assertIs(active[0], collect[0])
+            self.command.append_the_results(active[:1], 0)
+            self.assertEqual(collect[0]['fo_rescued'], 1)
+            self.assertEqual(collect[0]['fo_effective'], 170)
+            self.command.options['nb_core'] = 2
+            with self.assertRaisesRegex(amcatnlo.aMCatNLOError, 'seed 77'):
+                self.command.resume_fo_batch('NLO')
+        with mock.patch.object(pickle, 'dump', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.command.write_job_checkpoint('fo_pending.pkl', [])
+        with open(os.path.join(root, 'fo_pending.pkl'), 'rb') as f:
+            self.assertEqual(pickle.load(f)[2], jobs)
 
     def test_restart_generates_fresh_points_even_if_precision_was_met(self):
         self.command.options = {'run_mode': 0}
@@ -424,6 +498,15 @@ class TestRealChannelJobs(unittest.TestCase):
         work, _ = self.command.split_jobs_fixed_order(jobs[:1], jobs)
         self.assertEqual(len(work), 2)
         self.assertTrue(all(j['npoints'] < amcatnlo.__maxint__ for j in work))
+
+    def test_whole_cube_rounding_cannot_overflow_fortran_counter(self):
+        self.command.options = {'run_mode': 0}
+        jobs = self.setup_results()
+        jobs[0].update(npoints=amcatnlo.__maxint__-1, fo_phase='production', fo_ndim=10)
+        work, _ = self.command.split_jobs_fixed_order(jobs[:1], jobs)
+        self.assertEqual(len(work), 2)
+        self.assertTrue(all(j['npoints'] < amcatnlo.__maxint__ for j in work))
+        self.assertGreaterEqual(sum(j['npoints'] for j in work), jobs[0]['npoints'])
 
     def test_mixed_grid_group_rejected_before_files_are_read(self):
         common = dict(p_dir='P0_test', channel='1', configs='1', real_channels_x0=0.1)

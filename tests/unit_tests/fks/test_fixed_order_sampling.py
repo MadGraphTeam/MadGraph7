@@ -60,7 +60,9 @@ pineappl=.false.
 call HwU_inithist(2,['central','shifted'])
 call HwU_book(1,'bin',1,0d0,1d0)
 call HwU_accum_iter(.true.,2,[1d0,0d0])
+call HwU_fill(1,.5d0,[1d20,-1d20])
 call HwU_fill(1,.5d0,[8d0,-4d0])
+call HwU_fill(1,.5d0,[-1d20,1d20])
 call HwU_add_points
 call HwU_accum_iter(.true.,2,[.75d0,.25d0])
 call HwU_accum_iter(.true.,2,[.5d0,.5d0])

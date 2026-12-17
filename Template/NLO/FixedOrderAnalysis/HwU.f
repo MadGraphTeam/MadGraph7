@@ -35,7 +35,9 @@ c variables (something not possible in old fortran version)
          character(len=wgts_info_len), allocatable :: wgts_info(:)
          double precision, allocatable :: histy(:,:,:),histy_acc(:,:,:)
      $        ,histy2(:,:),histy_err(:,:),histxl(:,:),histxm(:,:)
-     $        ,step(:),p_wgts(:,:)
+     $        ,step(:)
+c Event and counterevent contributions cancel before binning the point.
+         real(kind=selected_real_kind(30)), allocatable :: p_wgts(:,:)
          save
       end module HwU_variables
 
@@ -526,7 +528,7 @@ c Clean all the allocatable variables:
       use HwU_variables
       implicit none
       integer,allocatable :: itemp1(:)
-      double precision, allocatable :: temp2(:,:)
+      real(kind=selected_real_kind(30)), allocatable :: temp2(:,:)
       if (.not. allocated(p_bin)) then
          allocate(p_bin(max_plots))
          allocate(p_label(max_plots))

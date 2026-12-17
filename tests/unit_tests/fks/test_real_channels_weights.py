@@ -56,6 +56,8 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         singular = (ROOT / 'Template/NLO/SubProcesses/fks_singular.f').read_text()
         kin = (ROOT / 'Template/NLO/Source/kin_functions.f').read_text()
         production = fortran_routine(driver, 'compute_hard_real_channels')
+        production += fortran_routine(driver, 'fo_real_matrix')
+        production += fortran_routine(driver, 'fo_check_weights')
         production += fortran_routine(singular, 'real_channel_soft_fraction')
         production += fortran_routine(singular, 'real_channel_invariant')
         production += fortran_routine(kin, 'dot')
@@ -91,9 +93,23 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
         soft = {int(row[1]): float(row[2]) for row in rows if row[0] == 'soft'}
         return [int(value) for value in summary[1:]], records, soft
 
+    def test_numerical_rescue_preserves_large_weights_and_rejects_no_consensus(self):
+        _, expected, _ = self.weights(1)
+        for sample in ('spike', 'nan'):
+            summary, records, _ = self.weights(1, sample)
+            self.assertEqual(summary, [3, 4, 0, 1])
+            self.assertEqual(records, expected)
+        _, large, _ = self.weights(1, 'huge')
+        self.assertAlmostEqual(large[0][1][0]/1.e40, expected[0][1][0])
+        summary, records, _ = self.weights(1, 'unstable')
+        self.assertEqual(summary, [3, 0, 0, 1])
+        self.assertEqual(records, [])
+        self.run_case('bad_weights')
+        self.run_case('warm_guard')
+
     def test_owned_sectors_and_cached_coupling_records(self):
         summary, records, _ = self.weights(1)
-        self.assertEqual(summary, [1, 4, 0, 1])  # one raw ME call, four records, flag reset
+        self.assertEqual(summary, [2, 4, 0, 1])  # initial rotation check, four records, flag reset
         self.assertEqual([item[0] for item in records],
                          [[1, 1, 2, 3, 1, 32], [1, 1, 4, 5, 2, 54],
                           [1, 3, 2, 3, 1, 32], [1, 3, 4, 5, 2, 54]])
@@ -102,14 +118,14 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
             self.assertAlmostEqual(weights[0], expected, places=11)
             self.assertEqual(weights[1:], [0.0, 0.0])
         summary, records, _ = self.weights(2)
-        self.assertEqual(summary[0:2], [1, 2])
+        self.assertEqual(summary[0:2], [2, 2])
         self.assertEqual([record[0][1] for record in records], [2, 2])
 
     def test_sector_with_another_me_frame_reevaluates_the_real(self):
         # As sreal does through smatrix_real_frame: a sector whose me_frame
         # mask differs gets the ME in its own frame; the others reuse it.
         summary, records, _ = self.weights(1, 'frames')
-        self.assertEqual(summary, [2, 4, 0, 1])
+        self.assertEqual(summary, [4, 4, 0, 1])
         self.assertEqual([item[0][1] for item in records], [1, 1, 3, 3])
         for (tags, weights), expected in zip(records, [12.32, 18.48, 277.2, 415.8]):
             self.assertAlmostEqual(weights[0], expected, places=10)
@@ -152,7 +168,7 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
 
     def test_zero_selected_diagram_does_not_create_weight_records(self):
         summary, records, _ = self.weights(1, 'one_zero')
-        self.assertEqual(summary[0], 1)
+        self.assertEqual(summary[0], 2)
         self.assertEqual(records, [])
         _, records, _ = self.weights(3, 'one_zero')
         self.assertAlmostEqual(sum(weights[0] for tags, weights in records), 400.4, places=10)
@@ -175,7 +191,7 @@ common /c_get_real_diagram_weights/ get_real_diagram_weights''',
             self.assertEqual(old_dot, 0.)
             self.assertAlmostEqual(invariant / (5 * theta**2), 1., delta=1.e-7)
             summary, records, _ = self.weights(1, 'tiny', theta)
-            self.assertEqual(summary[0:2], [1, 4])
+            self.assertEqual(summary[0:2], [2, 4])
             first_sector_weight = records[0][1][0]
             self.assertGreater(first_sector_weight, 0.)
             self.assertAlmostEqual(first_sector_weight / (15.4 * theta**4), 1., delta=1.e-7)
@@ -223,8 +239,15 @@ integer :: QCD_power,orders_tag,amp_pos
 double precision :: wgtcpower
 end module
 
+module weight_lines
+logical :: nonfinite_contribution=.false.
+integer :: icontr=2,iwgt=2
+double precision :: wgts(2,2)=1d0
+end module
 module mint_module
-logical :: pass_cuts_check=.false.
+logical :: pass_cuts_check=.false.,fo_bad_point=.false.
+double precision :: virt_wgt_mint(0:2)=0d0,born_wgt_mint(0:2)=0d0
+integer(8) :: fo_real_calls=0,fo_points=0,fo_checked=0,fo_rescued=0,fo_unstable=0
 end module
 
 module test_state
@@ -265,6 +288,9 @@ implicit none
 include 'orders.inc'
 integer sector,fks_j_from_i(5,0:5),particle_type(5),pdg_type(5)
 common /c_fks_inc/ fks_j_from_i,particle_type,pdg_type
+integer nfksprocess
+common/c_nFKSprocess/nfksprocess
+nfksprocess=sector
 sector_now=sector
 i_fks=5
 j_fks=1
@@ -330,14 +356,22 @@ ids=0
 if(sample=='frames'.and.iFKS==3) ids(3)=1
 end subroutine
 
-subroutine smatrix_real_frame(p,total)
+subroutine smatrix_real_amp_frame(p,split,total)
 use test_state
+use ieee_arithmetic
 implicit none
 include 'orders.inc'
-double precision p(0:3,5),total
+double precision p(0:3,5),total,split(2)
 call smatrix_real(p,total)
 ! the polarised ME depends on the frame it is evaluated in
 if(sample=='frames'.and.sector_now==3) amp_split=10d0*amp_split
+if(sample=='spike'.and.me_calls==1) amp_split=1d40
+if(sample=='huge') amp_split=amp_split*1d40
+if(sample=='nan'.and.me_calls==1) amp_split=ieee_value(0d0,ieee_quiet_nan)
+if(sample=='unstable') amp_split=amp_split*me_calls
+if(sample=='cancel'.and.me_calls==4) amp_split=amp_split*2d0
+split=amp_split
+total=sum(split)
 end subroutine
 
 subroutine smatrix_real(p,total)
@@ -356,6 +390,7 @@ real_amp2=[1d0,3d0,10000d0]
 if(sector_now>=4) real_amp2=[3d0,1d0,10000d0]
 if(sample=='zero_diagrams') real_amp2=0d0
 if(sample=='one_zero') real_amp2(1)=0d0
+if(sample=='cancel') real_amp2=real_amp2*1d18
 end subroutine
 
 double precision function fks_Sij(p,i,j,xi,y)
@@ -397,6 +432,8 @@ end subroutine
 
 PROGRAM = r'''
 program check_real_weights
+use ieee_arithmetic
+use weight_lines
 use test_state
 use mint_module
 implicit none
@@ -404,7 +441,7 @@ include 'run.inc'
 include 'coupl.inc'
 include 'real_matrix_weights.inc'
 integer id,i
-double precision x(99),p(0:3,5),value,old,soft
+double precision x(99),p(0:3,5),value,old,soft,split(2),saved(0:3,5)
 double precision real_channel_invariant,real_channel_soft_fraction,dot
 external real_channel_invariant,real_channel_soft_fraction,dot
 character(len=32) action,arg
@@ -416,13 +453,40 @@ get_real_diagram_weights=.false.
 shat=100d0
 sqrtshat=10d0
 x=.5d0
-if(action=='weights') then
+if(action=='warm_guard') then
+ sample='normal'
+ call point(p)
+ saved=p
+ call update_fks_dir_FO(1)
+ call fo_real_matrix(p,split,value,.false.)
+ call fo_real_matrix(p,split,value,.false.)
+ if (me_calls/=3.or.fo_checked/=1) error stop 5
+ ! A small finite remainder of huge diagrams is corrupt. Only the
+ ! diagram condition number triggers the two additional evaluations.
+ sample='cancel'
+ call fo_real_matrix(p,split,value,.false.)
+ if (me_calls/=6.or.fo_checked/=2.or.fo_rescued/=1) error stop 6
+ if (value/=56d0.or.any(split/=[8d0,48d0]).or.any(p/=saved)) error stop 7
+ sample='huge'
+ call fo_real_matrix(p,split,value,.false.)
+ if (me_calls/=8.or.fo_checked/=3.or.fo_rescued/=1.or.value<1d40) error stop 8
+elseif(action=='bad_weights') then
+ wgts(2,2)=ieee_value(0d0,ieee_quiet_nan)
+ call fo_check_weights
+ if (.not.fo_bad_point.or.icontr/=0.or.fo_unstable/=1) error stop 3
+ ! The invalid line was omitted upstream, leaving a finite counterevent.
+ icontr=1
+ nonfinite_contribution=.true.
+ call fo_check_weights
+ if (.not.fo_bad_point.or.icontr/=0.or.fo_unstable/=2) error stop 4
+elseif(action=='weights') then
  call get_command_argument(2,arg)
  read(arg,*) id
  call get_command_argument(3,sample)
  call get_command_argument(4,arg)
  read(arg,*) theta
  call compute_hard_real_channels(5,id,x,p,11d0)
+ write(*,*) 'guard',fo_checked,fo_rescued,fo_unstable
  write(*,*) 'summary',me_calls,nrecords,merge(1,0,get_real_diagram_weights), &
                        merge(1,0,pass_cuts_check)
  do i=1,nrecords
