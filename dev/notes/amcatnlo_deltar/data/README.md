@@ -37,6 +37,8 @@ are separate experiments. They do not enter the event counts on page one.
 | [Bound derivative](first_derivative.csv), [tests](first_derivative_tests.csv), [inputs](first_derivative.json) | Paired kernel difference and its derivative on common MINT draws. The analytic Drell–Yan coefficient is unstable on bottom Born states. |
 | [Threshold control](first_support.csv), [tests](first_support_tests.csv), [inputs](first_support.json) | Same Drell–Yan seeds, with the ordinary hazard removed for heavy incoming Born states below the forced branching threshold. |
 | [Projection](first_projection.csv), [tests](first_projection_tests.csv), [inputs](first_projection.json) | [Direct real integrals](../../../../tests/validation/deltar/local_emission/integrand/README.md). Low edges in GeV, rates in pb. Cumulative cuts overlap. |
+| [Density dependence](first_density.csv), [provenance](first_density.json) | [Paired estimates](../../../../tests/validation/deltar/local_emission/sudakov/README.md) of missing integrated intensity and bounds on the increase in survival. The bounds are probabilities, before conversion to percentage points. |
+| [Shower input tests](first_transport.csv), [checks](first_transport.json) | On common Born events, `sv` gives no emission, `isr` and `fsr` give the competing probabilities and `iisr` and `ifsr` the integrated intensities. A row ending in `_py13` subtracts the nominal Pythia estimate. |
 
 ## Earlier studies
 

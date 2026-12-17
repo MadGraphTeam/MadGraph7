@@ -1103,6 +1103,74 @@ def bound_derivative():
     axes[1].text(.010,.000105,'λ²', ha='center', size=8.6)
     save(fig, 'bound_derivative')
 
+def density_limit():
+    """Upper limit on the density dependence of survival, fixed Born samples."""
+    src = [r for r in get("density") if r["kernel"] == "2"]
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.62))
+    fig.subplots_adjust(left=.098, right=.975, bottom=.19, top=.79, wspace=.33)
+    for ax, sample, title, ceiling, digits in zip(
+            axes, ("all", "bottom"), ("All Drell–Yan", "Bottom-initiated Drell–Yan"),
+            (.047, 2.06), (3, 1)):
+        rows = [r for r in src if r["process"] == "dy" and r["sample"] == sample
+                and float(r["cut"]) <= 15.]
+        t, val, err = np.array([[float(r[k]) for r in rows]
+                                for k in ("cut", "limit1", "limit1_se")])
+        ax.set_title(title, loc="left", size=9.6, pad=6)
+        ax.grid(axis="y")
+        ax.set(xlim=(-.2, 15.15), ylim=(0, ceiling), xticks=(0, 2, 5, 8, 10, 12, 15))
+        ax.set_xlabel("Minimum scale  [GeV]", size=8.55)
+        ax.set_ylabel("Upper bound  [pp]", size=8.55)
+        ax.yaxis.set_major_locator(MaxNLocator(5, steps=[1, 2, 5, 10]))
+        ax.yaxis.set_major_formatter(FuncFormatter(
+            lambda x, _, d=digits: f"{x:.{d}f}" if x else "0"))
+        ax.tick_params(labelsize=7.9)
+        ax.axvspan(-.2, 6.788225099390856, color="#eef4f7", lw=0)
+        ax.axvline(6.788225099390856, color=GRAY, ls=(0,(3,3)), lw=.9)
+        ax.fill_between(t, 100*np.maximum(0, val-err), 100*(val+err), lw=0,
+                        color=TEAL, alpha=.17)
+        ax.plot(t, 100*val, marker="o", markersize=2.45, color=TEAL, lw=1.25)
+        ax.text(.97, .94, f"{int(rows[0]['n']):,} states", ha="right", va="top",
+                transform=ax.transAxes, color=NAVY, size=8.05)
+    save(fig, "density_limit")
+
+
+def transport_control():
+    """Effect of changing the first-emission inputs on paired no-branching rates."""
+    src = get("transport")
+    labels = (("unbound", "Hard inputs", BLUE, "o"),
+              ("one_loop", "Shower coupling", RUST, "s"),
+              ("transport13", "Also shower PDF evolution", TEAL, "^"),
+              ("born13", "Full ratio and Born scales", PURPLE, "D"))
+    fig, axes = plt.subplots(3, 1, figsize=(7.2, 4.95))
+    fig.subplots_adjust(left=.097, right=.975, top=.863, bottom=.094, hspace=.52)
+    handles = [Line2D([], [], lw=1.2, marker=m, ms=3., color=c, label=title,
+                      ls="--" if j == 3 else "-") for j, (_,title,c,m) in enumerate(labels)]
+    fig.legend(handles=handles, ncol=2, loc="upper center", columnspacing=4.6,
+               bbox_to_anchor=(.50,1.014), fontsize=8.5)
+    for ax, proc, title in zip(axes, PROC, NAMES):
+        ax.set_xscale("log")
+        ticks = [.5, 1, 2, 5, 10, 20, 50, 100]
+        ax.set_xticks(ticks, [f"{x:g}" for x in ticks])
+        ax.set_xlim(.47, 106)
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_ylabel("MG − PS  [pp]", size=8.2, labelpad=3)
+        ax.tick_params(axis="both", labelsize=7.65, pad=2)
+        ax.grid(axis="y")
+        ax.axhline(0, lw=.9, color=GRAY)
+        ax.set_title(title, loc="left", size=9.4, pad=3.3)
+        for j, (law, _, color, mark) in enumerate(labels):
+            rows = [r for r in src if r["process"] == proc and r["sample"] == "all"
+                    and r["test"] == law+"_py13" and .5 <= float(r["t"]) <= 100.]
+            x, y, er = np.array([[float(r[k]) for r in rows] for k in ("t", "sv", "sv_se")])
+            ax.plot(x, 100*y, lw=1.15, color=color, ls=(0,(3,2)) if j == 3 else "-",
+                    zorder=3 if j != 2 else 6)
+            selected = np.isin(x, ticks)
+            ax.errorbar(x[selected]*(1. + .026*(j-1.5)), 100*y[selected], 100*er[selected],
+                        marker=mark, ls="none", ms=2.55, color=color, lw=.85, capsize=1.55)
+        ax.yaxis.set_major_locator(MaxNLocator(4, steps=[1, 2, 5, 10]))
+    axes[-1].set_xlabel("Minimum scale  [GeV]", size=8.5, labelpad=4)
+    save(fig, "transport_control")
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -1131,3 +1199,5 @@ if __name__ == '__main__':
     phys_strip()
     projection_test()
     bound_derivative()
+    density_limit()
+    transport_control()

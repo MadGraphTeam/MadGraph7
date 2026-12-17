@@ -170,7 +170,7 @@ MINT takes an absolute value. The combined event continues from the scale of tha
   $ underbrace(Pi_i (T_i-B K_i), "hard") + underbrace(Pi_i K_i A, "first emission of S")
       = Pi_i T_i + Pi_i K_i (A-B) . $
   $A$ starts with the Born density $B$. The term $Pi_i B K_i$ moves at
-  first order in $alpha_s$ relative to $B$. The remainder $Pi_i K_i(A-B)$
+  first order in $alpha_s$ relative to $B$. The remainder $Pi_i K_i (A-B)$
   starts at second order. Adding the hard complement recovers the full
   resolved real matrix element at first order.
 ]
@@ -224,7 +224,8 @@ passes a separate test of its perturbative order.]
  refbody("31–32", <betascan>, [Shower and threshold effects]),
  refbody("33–35", <offset>, [Reference at first order]),
  refbody("36–39", <large>, [Sudakov curvature and PDFs]),
- refbody("40–46", <compete>, [Recoil and perturbative checks]))
+ refbody("40–46", <compete>, [Recoil and perturbative checks]),
+ refbody("47–48", <screening>, [Screening and shower inputs]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -232,10 +233,10 @@ passes a separate test of its perturbative order.]
 
 #headingline[The toy identity]
 For a photon of energy $z$, let $x$ be the auxiliary S coordinate and
-$S^Delta(x)=B+a s_1(x)$. The first-emission density is
+$S^Delta (x)=B+a s_1 (x)$. The first-emission density is
 $Delta(z,1) a Q(z)/z$. Equations (43)–(49) of the model give
-$ W(z,x) &= a/z Delta(z,1) [R(z)-B Q(z)] + a/z Delta(z,1) Q(z) S^Delta(x) \
-         &= a/z Delta(z,1) R(z) + a^2/z Delta(z,1) Q(z) s_1(x) . $
+$ W(z,x) &= a/z Delta(z,1) [R(z)-B Q(z)] + a/z Delta(z,1) Q(z) S^Delta (x) \
+         &= a/z Delta(z,1) R(z) + a^2/z Delta(z,1) Q(z) s_1 (x) . $
 Equation (48) groups the real and counterterms into the finite S correction.
 The cancellation above occurs at fixed $z,x$, without integrating over $x$.
 It explains why a negative hard weight can lead to a positive combined event.
@@ -243,8 +244,8 @@ It explains why a negative hard weight can lead to a positive combined event.
 #headingline[The first step in a QCD Born configuration]
 Fix the underlying Born state, its flavour and the discrete sampling labels.
 Write $z$ for the radiation coordinates, $i$ for a real flavour and FKS map,
-and $⟨ f ⟩ = sum_i integral dif z f_i(z)$. The positive rate
-$K_i(z)$ has support above the resolution floor. All eligible maps compete,
+and $⟨ f ⟩ = sum_i integral dif z f_i (z)$. The positive rate
+$K_i (z)$ has support above the resolution floor. All eligible maps compete,
 $ Pi(t) = exp(-⟨ K_i 1_(q_i > t) ⟩), quad
    Pi_i = Pi(q_i), quad Pi_0 + ⟨ Pi_i K_i ⟩ = 1 . $
 Here $Pi_0$ is the no-resolved-emission probability. The generator defines
@@ -254,13 +255,13 @@ Sudakov is the integral of its differential subtraction.
 #headingline[Keep the whole signed measure]
 Let $N$ be the projected NLO weight, and $F_i$ the separate real complement.
 For the showered real target $T_i$, define
-$ H_i^* = Pi_i(T_i-B K_i), quad A = N - ⟨ H_i^* + F_i ⟩ . $
+$ H_i^* = Pi_i (T_i-B K_i), quad A = N - ⟨ H_i^* + F_i ⟩ . $
 Thus any change to the hard weight also changes the S weight. In particular,
 $A=B+O(alpha_s^(b+1))$ for Born power $b$. With $W_i=H_i^*+Pi_i K_i A$,
 the all-multiplicity version of Eq. (54) is
 #panel[
-  $ sigma[O] = Pi_0 A cal(U)_0[O] +
-    ⟨ W_i cal(U)_i[O] + F_i cal(U)_i^F[O] ⟩ . $
+  $ sigma[O] = Pi_0 A cal(U)_0 [O] +
+    ⟨ W_i cal(U)_i [O] + F_i cal(U)_i^F [O] ⟩ . $
   Both terms inside $W_i$ use the *same continuation* $cal(U)_i$. All
   continuations include the possibility of no further radiation. Setting
   $O=1$ gives $Pi_0 A+⟨ W_i+F_i ⟩=N$ exactly.
@@ -340,7 +341,7 @@ The hard difference is therefore $H_i^*=Pi_i d (R_i^s-m_i)$.
 The hard complement has its own record and uses the same survival law.
 #panel[
   #kicker[RESOLVED DENSITY INCLUDING THE COMPLEMENT]
-  $ W_i+F_i = Pi_i [ R_i + d(L_i-1)m_i + K_i(A-B) ] . $
+  $ W_i+F_i = Pi_i [ R_i + d(L_i-1)m_i + K_i (A-B) ] . $
   The subtraction cancels locally in $W_i$. The displayed sum is a
   density at common physical kinematics. The two records are sampled by
   separate estimators and remain separate in the absolute integral.
@@ -721,7 +722,7 @@ are resolved.
 Write $a=alpha_s$, $B=a^b B_0$, $R_i=a^(b+1) R_(1 i)$,
 $K_i=a k_(1 i)+O(a^2)$ and $A=B+a^(b+1) A_1+O(a^(b+2))$.
 Let $T_i=a^(b+1) T_(1 i)+dots$. For the common survival law,
-$ H_i^* &= a^(b+1)(T_(1 i) - B_0 k_(1 i))+O(a^(b+2)), \
+$ H_i^* &= a^(b+1) (T_(1 i) - B_0 k_(1 i))+O(a^(b+2)), \
   Pi_i K_i A &= a^(b+1) B_0 k_(1 i)+O(a^(b+2)), \
   W_i+F_i &= a^(b+1) R_(1 i)+O(a^(b+2)) . $
 The same cancellation holds at fixed sampled coordinates after including
@@ -1035,9 +1036,9 @@ The table below also includes the high-momentum overflow.]
 #headingline[Negative weight reaching each cut]
 #table(columns:(1.65fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4pt,
  [Absolute mass (pb)], [Δ input], [Δ shower], [Δr input], [Δr shower],
- [$p_T(ell^+ ell^-) > 10$ GeV], [13.265],[21.585],[1.081],[1.210],
- [$p_T(j_2)>10$ GeV], [30.819],[33.827],[5.964],[5.143],
- [$p_T(j_2)>30$ GeV], [2.861],[2.773],[0.065],[0.091])
+ [$p_T (ell^+ ell^-) > 10$ GeV], [13.265],[21.585],[1.081],[1.210],
+ [$p_T (j_2)>10$ GeV], [30.819],[33.827],[5.964],[5.143],
+ [$p_T (j_2)>30$ GeV], [2.861],[2.773],[0.065],[0.091])
 
 Most of the remaining negative jet weight lies outside these bins.
 Of 1,555 negative Δr records, 458 have a second jet above 10 GeV before the
@@ -1288,7 +1289,7 @@ This effect extends above the lower cutoff. Changing the curve below 1 GeV canno
 #table(columns:(1.14fr,.93fr,.93fr,.93fr,1fr,1.5fr),align:(left,right,right,right,right,right),inset:4pt,
  [At 1 GeV], [Nominal], [NLO PDF], [Both], [MG + PS], [MG − both (pp)],
  ..wc.map(variantone).flatten())
-#fine[Nominal uses Pythia set 13 and one-loop running with $alpha_s(m_Z)=0.118$.
+#fine[Nominal uses Pythia set 13 and one-loop running with $alpha_s (m_Z)=0.118$.
 The PDF control uses set 15. “Both” also uses two-loop running at 0.119.
 All four columns keep $p_(T 0)=2$ GeV.]
 
@@ -1455,7 +1456,7 @@ $dif t^2/t^2$ over $m_Q^2 <= t^2 <= 2m_Q^2$. With a fixed coupling,
 the branching probability conditional on supplying that quark has no
 overall factor of $alpha_s$. In the global ISR recoil map the branch
 transverse momentum satisfies
-$ p_(T,"corr")^2=t^2-m_Q^2-z (Q^2(Q^2+m_Q^2))/m_"dip"^2 <= m_Q^2 . $
+$ p_(T,"corr")^2=t^2-m_Q^2-z (Q^2 (Q^2+m_Q^2))/m_"dip"^2 <= m_Q^2 . $
 Here $Q^2$ is the spacelike virtuality in magnitude. The last column tests
 the observed hard-system displacement separately.
 
@@ -1625,14 +1626,14 @@ of angular phase space towards the right of the Drell–Yan plot.]
 [Keep the full massless splitting functions and the backward PDF ratios. Their effect on the curvature is calculable even when the constant and the single logarithm are unknown.]) <endpoints>
 
 #headingline[Differentiate the available phase space]
-Let $x_j$ be a Born momentum fraction and $F_i(x)=x f_i(x,100 "GeV")$.
+Let $x_j$ be a Born momentum fraction and $F_i (x)=x f_i (x,100 "GeV")$.
 For a backward splitting from parent $i$ to daughter $j$, write
 $t^2/Q^2=y(1-z)^2/z$, with $0<y<1$. The upper endpoint $z_+$ obeys
 $ (1-z_+)^2=z_+ e^(-2L), quad (dif z_+)/(dif L)=(2 z_+ (1-z_+))/(1+z_+). $
 At fixed Born kinematics the first derivative of the integrated intensity
 $I$ integrates the splitting density up to that endpoint. A second derivative
 leaves the integrand on the moving boundary,
-$ I''(L)=alpha_s/pi (dif z_+)/(dif L) sum_(j,i) P_(j i)(z_+) F_i(x_j/z_+)/F_j(x_j). $
+$ I''(L)=alpha_s/pi (dif z_+)/(dif L) sum_(j,i) P_(j i) (z_+) (F_i (x_j/z_+))/(F_j (x_j)). $
 The sum runs over both beams and all allowed parents. Set the PDF to zero
 outside its support. The diagonal pole gives $2 C_j$ after multiplication
 by the derivative. The other channels and the finite part of that pole
@@ -1684,7 +1685,7 @@ The asymmetric ISR map requires $y=(1-cos theta)/2 >= epsilon$, with
 $epsilon=5 times 10^(-7)$. At fixed $t$, this excludes low $z$ even though
 the emission is resolved. The missing integral obeys the same endpoint
 equation as on the preceding page, evaluated at
-$ z_-(L)=z_+ (L+1/2 ln epsilon). $
+$ z_- (L)=z_+ (L+1/2 ln epsilon). $
 Use the measured Born fractions and the splitting functions for each beam.
 No coefficient is adjusted to the observed deficit.
 
@@ -1719,7 +1720,7 @@ $ t = Q (1-z) sqrt(y/z), quad z >= x
   space ==> space t_"strip" <= sqrt(epsilon) Q (1-x)/sqrt(x) . $
 The global limit $sqrt(epsilon s)=9.19$ GeV follows from $Q^2=x_1 x_2 s$.
 The adaptive boundary uses the smaller of $epsilon$ and
-$x q_0^2/(Q^2(1-x)^2)$. It retains the resolved strip. The paired difference
+$x q_0^2/(Q^2 (1-x)^2)$. It retains the resolved strip. The paired difference
 isolates the missing region at fixed proposal density on the overlap.
 
 #image("first_strip.svg",width:100%)
@@ -1828,7 +1829,7 @@ estimates for Higgs are $0.000010$% and $0.000327$%.]
 
 #pagebreak()
 #chapter("43","Validation   /   Paired shower variations",[Why the low-recoil gap changes sign],
-[Keep each hard event and its shower seed. Change Pythia’s PDF from set 13 to 15, then also change $alpha_s(m_Z)$ from 0.118 at one loop to 0.119 at two loops in ISR and FSR.]) <input_response>
+[Keep each hard event and its shower seed. Change Pythia’s PDF from set 13 to 15, then also change $alpha_s (m_Z)$ from 0.118 at one loop to 0.119 at two loops in ISR and FSR.]) <input_response>
 
 #image("first_input_response.svg",width:100%)
 #fine[The #link(<boundTop>)[infrared variation] has no upper bound on the positive MC term. The same
@@ -1836,7 +1837,7 @@ Pythia inputs enter both samples. The three tests of signed cross sections follo
 order and include overflow. Bars show one standard error. The curves are correlated.]
 
 #headingline[Gluon fusion isolates the effect on the reference]
-For $p_T(H) < 5$ GeV, the Δ rate changes from 2.292 to 1.951 to 1.825 pb.
+For $p_T (H) < 5$ GeV, the Δ rate changes from 2.292 to 1.951 to 1.825 pb.
 Δr gives 2.008, 1.991 and 2.007 pb. Even in the single 2–4 GeV bin, changing
 only the PDF raises the signed difference $sigma_(Delta r) - sigma_Delta$
 by $0.198 plus.minus 0.029$ pb. The paired error includes migration of the
@@ -1972,3 +1973,74 @@ on these points. A finite sample cannot prove a uniform bound near every
 Born zero. The scan holds the PDFs fixed and excludes later showering.
 
 #fine[#link(data+"first_derivative_tests.csv")[Bin tests]   ·   #link(data+"first_support_tests.csv")[Tests with the control]   ·   #link(tests+"integrand/support.inc")[Heavy-flavour prescription]   ·   #link(tests+"integrand/paired_analysis.py")[Covariances]]
+
+#pagebreak()
+#chapter("47","Validation   /   Low-scale Sudakov",[How much can the rate cap change survival?],
+[A rate above the proposal density $g$ is screened. How much can this raise the probability of no emission?]) <screening>
+
+#headingline[Compare the same Born states at three proposal densities]
+Write $k_i$ for the positive rate of mark $i$ before screening and
+$s=sum_i k_i$ for the total at that site. Increasing the proposal to
+$D g$ replaces $k_i$ by $k_i min(1,D g/s)$, with zero rate if $s=0$.
+Apply the screen before testing the individual mark scales. The missing
+exponent above $t$ is
+$ delta_D (t) = integral dif z sum_(i:q_i>t) k_i (1-D g/s)_+ . $
+At fixed Born state, $Pi_D=Pi_infinity exp(delta_D)$. Thus for $D>=1$,
+$ 0 <= Pi_D-Pi_infinity=Pi_D (1-exp(-delta_D))<= Pi_1 delta_D . $
+Estimate $Pi_1$ and $delta_D$ on opposite lists, swap the lists and
+average. Multiplying estimates from the same list would bias the bound.
+
+#image("first_density_limit.svg",width:100%)
+#fine[Estimated bound at $D=1$ in percentage points, with one standard error.
+The grey region lies below the 6.79 GeV bottom floor. An event's cutoff
+also applies when the plotted minimum is smaller. The two samples overlap.]
+
+#headingline[The bottom threshold dominates Drell–Yan]
+#table(columns:(1.3fr,.66fr,.79fr,1.28fr,.96fr),align:(left,right,right,right,right),inset:4.5pt,
+ [At 1 GeV], [States], [$⟨delta_1⟩$], [Bound, $D=1$ (pp)], [$D=2$ (pp)],
+ [Drell–Yan], [15,000], [0.00332], [0.0329 ± 0.0058], [0.000015],
+ [Bottom subset], [339], [0.147], [1.45 ± 0.24], [0.00066],
+ [Gluon fusion], [8,000], [0 observed], [0 observed], [0 observed],
+ [Top pair], [10,000], [0.00781], [0.00020 ± 0.00012], [0.000014])
+#fine[Kernel 2 with evolution ordering, ISR damping at 2 GeV, hard inputs
+and no massive projection. The last two columns vary $D$ at fixed
+$t=1$ GeV. At $D=4$ no excess was observed. The estimate at $D=2$ in
+Drell–Yan comes from a single independent Born draw.]
+
+#panel[*Why the two measures differ.* In top production, a low-scale
+emission rarely wins against a harder competitor. A visible change in the
+exponent then has little effect on survival. Finite samples can miss rare
+configurations. This bound applies before matching and shower continuation.]
+
+#fine[#link(data+"first_density.csv")[Both kernels and all scales]   ·   #link(tests+"sudakov/density_probe.py")[Rate probe]   ·   #link(tests+"sudakov/density_analysis.py")[Two-list bound]]
+
+#pagebreak()
+#chapter("48","Validation   /   Shower inputs",[Which inputs set the first emission?],
+[Hold the Pythia reference and the Born events fixed. Vary the inputs to MG radiation.]) <transport>
+
+For ISR let $a,x_R$ denote the backward parent and $b,x_B$ the
+underlying daughter. Use a single set $P$ for the evolution,
+$ L_"PDF"^P (t)=
+  (f_a^P (x_R,t))/(f_a^P (x_R,mu_(F,R)))
+  (f_b^P (x_B,mu_(F,B)))/(f_b^P (x_B,t)) . $
+This multiplies the native counterterm. The shower coupling uses the
+profile's one-loop running at $sqrt(t^2+p_(T 0)^2)$ for ISR and $t$ for
+FSR. Use $p_(T 0)=2$ GeV and kernel 2 throughout.
+
+#align(center,image("first_transport_control.svg",width:96%))
+#fine[No-emission probability in MG minus the Pythia trial frequency, in
+percentage points. Each Born event imposes its own lower limit. Curves
+share the same two lists and 120 shower trials per event. Bars give one
+standard error at selected scales. No later evolution or massive projection.]
+
+#headingline[Quark and gluon responses differ]
+At 5 GeV, using the shower coupling and PDF evolution moves the gluon-fusion
+gap from $-1.24$ to $-0.23 plus.minus 0.05$ points. In Drell–Yan it grows
+from $+1.39$ to $+1.83 plus.minus 0.13$ points. The shower uses set 13. The hard sample keeps its NLO luminosity.
+
+#panel(warn:true)[*Dashed diagnostic.* Use the full shower PDF ratio at $t$, with
+spectator PDFs and Born couplings at the Born scales. This nearly closes
+Drell–Yan at 5 GeV. A change of hard PDF set can shift the first real
+coefficient in a fixed-PDF scan. We test only the probability here.]
+
+#fine[#link(data+"first_transport.csv")[All variations and paired changes]   ·   #link(tests+"sudakov/transport.inc")[Evolution factors]   ·   #link(tests+"sudakov/transport_analysis.py")[Estimator]]
