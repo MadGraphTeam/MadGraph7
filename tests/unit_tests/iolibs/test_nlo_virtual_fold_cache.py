@@ -22,8 +22,8 @@ class TestVirtualFoldCache(unittest.TestCase):
         probe = '''module probe_state
 implicit none
 integer, parameter :: ndimmax=4,ndim=4,n_ord_virt=1,ichan=1
-integer ivec,icell(4),mode
-logical use_poly_virtual,pass_cuts_check,pass_cuts_check_vec(2)
+integer ivec,icell(4),mode,training_mode
+logical fixed_order,use_poly_virtual,pass_cuts_check,pass_cuts_check_vec(2)
 double precision x(4),x_mint_vec(4,2),f(8),f_vec(8,2),xacc(1,4,1)
 double precision virt_wgt_mint(0:1),born_wgt_mint(0:1)
 double precision virt_wgt_vec(0:1,2),born_wgt_vec(0:1,2)
@@ -66,10 +66,13 @@ average_virtual_vec(:,1)=2d0
 average_virtual_vec(:,2)=5d0
 polyfit_vec=average_virtual_vec
 f_vec=0d0
+f_vec(1,:)=[2d0,3d0]
 f_vec(6,:)=3d0
 f_vec(8,:)=7d0
 f_vec(3,:)=(12d0-average_virtual_vec(0,:)*f_vec(6,:))/.5d0
 f_vec(7,:)=(28d0-average_virtual_vec(1,:)*f_vec(8,:))/.5d0
+do training_mode=0,1
+fixed_order=training_mode.eq.1
 do mode=0,1
 use_poly_virtual=mode.eq.1
 average_virtual(:,1)=average_virtual_vec(:,2)
@@ -80,6 +83,9 @@ do ivec=1,2
 ''' + restore + '''enddo
 if (any(observed(0,:) /= 12d0)) stop 1
 if (any(observed(1,:) /= 28d0)) stop 2
+! Fixed order trains on squared weights. Matched runs use absolute weights.
+if (any(xacc /= merge(13d0,5d0,fixed_order))) stop 3
+enddo
 enddo
 end program
 '''
