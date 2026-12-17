@@ -64,7 +64,7 @@ LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnan
             'project', 'dipoles', 'pdf', 'ordered')
 KERNELS = (0, 1, 2)
 SCREENS = (0, 1, 2)
-ORDERINGS = (0, 1)
+ORDERINGS = (0, 1, 2)
 # Allowed values of the integer choices.
 CHOICES = {'kernel': KERNELS, 'screen': SCREENS, 'ordering': ORDERINGS}
 # Settings each version adds to the previous one.
@@ -214,13 +214,15 @@ def problem(values, current=False):
     if any(values[POSITIONS[name]] not in (0, 1) for name in LOGICALS if name in fields):
         return 'logical field'
     for name, allowed in CHOICES.items():
+        if name == 'ordering' and version == 3:
+            allowed = (0, 1)
         if name in fields and values[POSITIONS[name]] not in allowed:
             return f'{name} not ' + ', '.join(map(str, allowed[:-1])) + f' or {allowed[-1]}'
     if version >= 4:
         if s['ordered'] and not s['sudakov_remnant']:
             return 'ordered requires sudakov_remnant'
-        if s['fsr_ptmin'] > 0 and s['ordering'] != 1:
-            return 'fsr_ptmin > 0 requires ordering=1'
+        if s['fsr_ptmin'] > 0 and s['ordering'] == 0:
+            return 'fsr_ptmin > 0 requires ordering=1 or 2'
     for name, required in REQUIRED.items():
         if s[name] != required:
             return f'deltar_mode=3 requires {name}={required}'

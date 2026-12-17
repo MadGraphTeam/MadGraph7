@@ -27,6 +27,7 @@ Checks per event (nothing is ever written to the input):
             one candidate splitting. Read deltar_ordering from the run card.
             Mode 0 uses ISR kT and FSR min(Ei,Ej) sqrt(2(1-cos)).
             Mode 1 uses the ISR or global-FSR evolution momentum.
+            Mode 2 also caps the ISR complement start at beam kT.
             --mass-replay checks the original scale and the post-adjustment
             LHE kinematics separately, using mass_replay.py on the export.
   heavy     incoming c/b legs: regime of Pythia's start scale t of that leg
@@ -281,9 +282,9 @@ def evolution_pt(frame, pi, pj, mj=None):
     return math.sqrt(max(0., z * omz * mij))
 
 
-def resolution_candidates(e, ordering=0):
+def resolution_candidates(e, ordering=0, cls=None):
     """Return each possible FKS history in the specified ordering variable."""
-    if ordering not in (0, 1):
+    if ordering not in (0, 1, 2):
         raise ValueError(f'unknown deltar_ordering {ordering}')
     parts = e['parts']
     inc = [q for q in parts if q['st'] == -1]
@@ -298,7 +299,10 @@ def resolution_candidates(e, ordering=0):
         if q['m'] < LIGHT:
             if ordering:
                 for j, beam in enumerate(inc, 1):
-                    out.append(('isr', i, j, evolution_pt(frame, q['p'], beam['p'])))
+                    pt = evolution_pt(frame, q['p'], beam['p'])
+                    if ordering == 2 and cls == 'F':
+                        pt = min(pt, math.hypot(q['p'][0], q['p'][1]))
+                    out.append(('isr', i, j, pt))
             else:
                 out.append(('isr', i, 0, math.hypot(q['p'][0], q['p'][1])))
     for a in range(len(fin)):
@@ -361,7 +365,7 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
     head, _ = next(gen)
     run, contract, mc = parse_header(head)
     ordering = int(run.get('deltar_ordering', 0))
-    if ordering not in (0, 1):
+    if ordering not in (0, 1, 2):
         raise ValueError(f'unknown deltar_ordering {ordering}')
     rows = []
     for n, (_, e) in enumerate(gen):
@@ -518,7 +522,7 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
         r['heavy'] = '|'.join(heavy)
         # MG7 resolution of the explicit emission.
         if cls in ('W', 'F') and q > 0. and q0 is not None:
-            cand = resolution_candidates(e, ordering)
+            cand = resolution_candidates(e, ordering, cls)
             best = None
             for kind, i, j, qq in cand:
                 d = abs(max(q0, qq) / q - 1.)
@@ -552,7 +556,9 @@ def audit(path, q0=None, nborn=None, limit=None, mass_replay=None):
                     inc = [p['p'] for p in e['parts'] if p['st'] == -1]
                     pc = e['parts'][best[2] - 1]['p']
                     ev = [isr_pt_evol(inc[0], inc[1], pc), isr_pt_evol(inc[1], inc[0], pc)]
-                    r['isr_ptevol_over_q'] = (ev[best[3]-1] if ordering else min(ev)) / q
+                    # For kT starts the ceiling need not identify the beam.
+                    inferred = ordering == 1 or (ordering == 2 and cls == 'W')
+                    r['isr_ptevol_over_q'] = (ev[best[3]-1] if inferred else min(ev)) / q
             else:
                 flags.append('resol')
         r['flags'] = ' '.join(sorted(set(flags)))

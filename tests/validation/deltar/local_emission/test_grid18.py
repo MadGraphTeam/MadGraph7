@@ -10,7 +10,7 @@ deltar_sudakov_remnant and deltar_run_hard to the version 1 layout, version 3
 appended deltar_screen, deltar_pt0, deltar_project, deltar_dipoles, deltar_pdf
 and deltar_ordering, version 4 appends deltar_shared, deltar_ordered and
 deltar_fsr_ptmin (all off by default; deltar_ordered needs
-deltar_sudakov_remnant, deltar_fsr_ptmin > 0 needs deltar_ordering=1). Grids
+deltar_sudakov_remnant, deltar_fsr_ptmin > 0 needs deltar_ordering=1 or 2). Grids
 of an older version, written before some of these settings existed, must
 never generate with this build, in either direction: this reader refuses
 version 1 to 3 rows, and the version 1 to 3 readers (built from COMMITS when
@@ -77,7 +77,7 @@ V3_SETTINGS = [dict(screen=sc, pt0=pt0, project=pr, dipoles=d, pdf=pdf, ordering
 def consistent(s):
     """The cross-setting rules of version 4."""
     return ((not s['ordered'] or s['sudakov_remnant'])
-            and (s['fsr_ptmin'] == 0 or s['ordering'] == 1))
+            and (s['fsr_ptmin'] == 0 or s['ordering'] in (1, 2)))
 
 
 # Every valid combination of the version 4 settings with the two they depend
@@ -167,7 +167,7 @@ def rejected_with(result, message):
 def test_python_encoding_round_trip_is_exact():
     assert (g.VERSION, g.LENGTH) == (4, 30)
     assert all(consistent(s) for s in (g.SETTINGS, ODD, ODD_ORDERED))
-    assert len(V4_SETTINGS) == 18
+    assert len(V4_SETTINGS) == 30
     for s in (g.SETTINGS, ODD, ODD_ORDERED):
         values = g.encode(s)
         assert len(values) == g.LENGTH and values[0] == g.VERSION
@@ -199,7 +199,7 @@ def test_python_encoding_round_trip_is_exact():
     assert g.problem(g.encode({**g.SETTINGS, 'ordered': True, 'sudakov_remnant': False})) == \
         'ordered requires sudakov_remnant'
     assert g.problem(g.encode({**g.SETTINGS, 'fsr_ptmin': 5e-324})) == \
-        'fsr_ptmin > 0 requires ordering=1'
+        'fsr_ptmin > 0 requires ordering=1 or 2'
     for n in itertools.product((False, True), (False, True), (0.0, FSR), g.ORDERINGS):
         s = {**g.SETTINGS, **dict(zip(('ordered', 'sudakov_remnant', 'fsr_ptmin', 'ordering'), n))}
         assert (g.problem(g.encode(s), current=True) == '') is consistent(s)
@@ -293,7 +293,7 @@ def test_older_rows_remain_readable_offline(tmp_path):
     assert g.problem(v3[:24] + [2]) == 'ordering not 0 or 1'
     assert g.problem(v3[:21] + [2] + v3[22:]) == 'logical field'
     assert g.problem(v4[:27] + [2] + v4[28:]) == 'logical field'
-    assert g.problem(v4[:24] + [2] + v4[25:]) == 'ordering not 0 or 1'
+    assert g.problem(v4[:24] + [3] + v4[25:]) == 'ordering not 0, 1 or 2'
 
 
 def written_grid_text():
@@ -386,7 +386,7 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
                                     {'ratio': 0.5}, {'qcut': -1.0}, {'qcut': 0.0},
                                     {'density': 0.5}, {'density': float('inf')},
                                     {'kernel': 3}, {'kernel': -1}, {'screen': 3},
-                                    {'screen': -1}, {'ordering': 2}, {'ordering': -1},
+                                    {'screen': -1}, {'ordering': 3}, {'ordering': -1},
                                     {'pt0': -1.0}, {'pt0': -5e-324}, {'pt0': float('inf')},
                                     {'pt0': float('nan')}, {'shared': -1.0},
                                     {'shared': -5e-324}, {'shared': float('inf')},
@@ -405,7 +405,7 @@ def test_writer_refuses_invalid_settings_and_keeps_old_grid(harness, tmp_path, c
 
 def test_invalid_settings_ignored_outside_mode3(harness, tmp_path):
     grid = written(harness, tmp_path, mode=0, settings={**g.SETTINGS, 'ratio': 0.5, 'copies': 2,
-                                                         'screen': 3, 'pt0': -1.0, 'ordering': 2,
+                                                         'screen': 3, 'pt0': -1.0, 'ordering': 3,
                                                          'shared': -1.0, 'fsr_ptmin': FSR,
                                                          'ordered': True,
                                                          'sudakov_remnant': False})
@@ -649,7 +649,7 @@ def guard_cases(grid):
         ('project 2', row(v[:21] + [2] + v[22:]), 3, s, g.INVALID),
         ('dipoles -1', row(v[:22] + [-1] + v[23:]), 3, s, g.INVALID),
         ('pdf 2', row(v[:23] + [2] + v[24:]), 3, s, g.INVALID),
-        ('ordering 2', row(v[:24] + [2] + v[25:]), 3, s, g.INVALID),
+        ('ordering 3', row(v[:24] + [3] + v[25:]), 3, s, g.INVALID),
         ('ordering -1', row(v[:24] + [-1] + v[25:]), 3, s, g.INVALID),
         ('NaN shared', row(v[:25] + g.words(math.nan) + v[27:]), 3, s, g.INVALID),
         ('Inf shared', row(v[:25] + g.words(math.inf) + v[27:]), 3, s, g.INVALID),
@@ -663,7 +663,7 @@ def guard_cases(grid):
         ('Inf fsr_ptmin', row(v[:28] + g.words(math.inf)), 3, s, g.INVALID),
         ('negative zero fsr_ptmin', row(v[:28] + g.words(-0.0)), 3, s, g.INVALID),
         ('negative fsr_ptmin', row(v[:24] + [1] + v[25:28] + g.words(-FSR)), 3, s, g.INVALID),
-        ('fsr_ptmin without ordering 1', row(v[:28] + g.words(5e-324)), 3, s, g.INVALID),
+        ('fsr_ptmin without evolution ordering', row(v[:28] + g.words(5e-324)), 3, s, g.INVALID),
         ('fsr_ptmin with ordering 1', row(v[:24] + [1] + v[25:28] + g.words(FSR)), 3, s,
          g.DIFFERENT),
         # Only one word of a version 4 double changed (the other kept).
@@ -714,8 +714,8 @@ def test_python_validator_matches_fortran(harness, tmp_path):
 
 @pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 5', 'copies 2',
                                   'version 1 row', 'version 2 row', 'version 3 row', 'kernel 3',
-                                  'screen 3', 'NaN pt0', 'ordering 2', 'NaN shared', 'ordered 2',
-                                  'ordered without remnant', 'fsr_ptmin without ordering 1',
+                                  'screen 3', 'NaN pt0', 'ordering 3', 'NaN shared', 'ordered 2',
+                                  'ordered without remnant', 'fsr_ptmin without evolution ordering',
                                   'version 3 row with version 4'])
 def test_rows_are_validated_at_step1_too(harness, tmp_path, name):
     grid = written(harness, tmp_path / 'w')
@@ -821,7 +821,7 @@ def test_new_settings_change_is_caught_both_ways(harness, tmp_path):
 
 
 def neighbours(new):
-    """Version 3 setting combinations that differ from new in one setting."""
+    """Fields introduced by v3, including today's ordering values."""
     result = []
     for name, values in (('screen', g.SCREENS), ('pt0', (0.0, PT0)), ('project', (False, True)),
                          ('dipoles', (True, False)), ('pdf', (True, False)),
@@ -842,7 +842,7 @@ def test_version3_settings_change_is_caught_both_ways(harness, tmp_path):
     failures = []
     for k, new in enumerate(V3_SETTINGS):
         others = neighbours(new)
-        assert len(others) == 7 and all(o in V3_SETTINGS for o in others)
+        assert len(others) == 8 and all(o in V3_SETTINGS for o in others)
         for j, current in enumerate([new] + others):
             result = read(harness, tmp_path / f'r{k}_{j}', grids[k], settings={**ODD, **current})
             ok = accepted(result) if j == 0 else rejected_with(result, g.DIFFERENT)
@@ -1033,9 +1033,9 @@ def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, n
         for version in OLD:
             assert f'version {version} row: rejected ({g.VERSIONED})' in out
         for name in ('kernel 3', 'screen 3', 'NaN pt0', 'negative pt0', 'project 2',
-                     'ordering 2', 'NaN shared', 'negative shared', 'ordered 2',
+                     'ordering 3', 'NaN shared', 'negative shared', 'ordered 2',
                      'ordered without remnant', 'Inf fsr_ptmin', 'negative fsr_ptmin',
-                     'fsr_ptmin without ordering 1'):
+                     'fsr_ptmin without evolution ordering'):
             assert f'{name}: rejected ({g.INVALID})' in out
         for field in g.FIELDS[1:]:
             assert f'grid {field}: rejected' in out
@@ -1083,7 +1083,7 @@ def test_card_parser_reads_every_setting():
     ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
      "    if (saved.and.any(values(1:18)/=saved_values(1:18))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
     ("    elseif (values(19)<0.or.values(19)>2) then\n       problem='deltar_screen is not 0, 1 or 2'\n", ''),
-    ("    elseif (values(25)<0.or.values(25)>1) then\n       problem='deltar_ordering is not 0 or 1'\n", ''),
+    ("    elseif (values(25)<0.or.values(25)>2) then\n       problem='deltar_ordering is not 0, 1 or 2'\n", ''),
     ('    do k=1,6\n', '    do k=1,3\n'),
     ('    if (version/=deltar3_schema_version) then\n',
      '    if (version/=deltar3_schema_version.and.version/=2) then\n'),
@@ -1094,7 +1094,7 @@ def test_card_parser_reads_every_setting():
      "    if (saved.and.any(values(1:25)/=saved_values(1:25))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
     ('    do k=1,6\n', '    do k=1,4\n'),
     ("    elseif (values(28)==1.and.values(17)/=1) then\n       problem='deltar_ordered requires deltar_sudakov_remnant'\n", ''),
-    ("    elseif (x(6)>0d0.and.values(25)/=1) then\n       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1'\n", ''),
+    ("    elseif (x(6)>0d0.and.values(25)==0) then\n       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'\n", ''),
     ('    values(28)=merge(1,0,deltar_ordered)\n', '    values(28)=0\n'),
     ('    values(29:30)=transfer(merge(0d0,deltar_fsr_ptmin,deltar_fsr_ptmin==0d0),words)\n',
      '    values(29:30)=0\n'),

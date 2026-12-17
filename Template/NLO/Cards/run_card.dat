@@ -177,7 +177,8 @@ $ion_pdf
  %(deltar_ordering)s = deltar_ordering ! mode 3 only: ordering of the
                     ! first step, 0 beam pT and mass-aware Durham
                     ! (default), 1 virtuality and momentum-sharing
-                    ! evolution pT
+                    ! evolution pT, 2 as 1 with the ISR hard complement
+                    ! start also bounded by the emitted parton's beam pT
  %(deltar_shared)s = deltar_shared ! mode 3 only: sharing rho (>=0, 0
                     ! disables). rho>0 shares the subtracted real integral,
                     ! without the bare hard complement, between ordinary
@@ -192,7 +193,7 @@ $ion_pdf
                     ! in GeV (>=0, 0 disables). Gluon radiation of massive
                     ! final colour triplets with shower mass-corrected
                     ! pTorig below it is projected onto a passing Born (a
-                    ! resolution power variation). Needs deltar_ordering 1
+                    ! resolution power variation). Needs deltar_ordering 1 or 2
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

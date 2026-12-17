@@ -1,5 +1,40 @@
 # Shower continuation of deltar_mode 3 LHE files
 
+## ISR complement restart
+
+Both `deltar_ordering=1` and `2` use the reconstructed evolution
+momentum t for the resolution, ordering, hazard, survival and weights.
+Only 2 restricts the start for an initial-state F history. For a real
+emission assigned to the opposite beam, t can substantially exceed
+its transverse momentum. Use max(qcut, min(t, kT)) as the ceiling for
+these F records. W, S0 and final-state F records retain their starts.
+Optional directed limits still apply. Use `--common-ceiling` to remove
+those limits independently. This variation acts after matching. Its
+first effect on a hard observable requires a further shower emission.
+It can change a second-jet spectrum at its first nonzero order.
+
+From the workspace root, after sourcing `env.sh`, set `C` to this
+directory. Use a mode-3 export with version-4 grids, its matching
+step-0 worker tree and a fresh scratch directory.
+
+```sh
+python3 -I "$C/cap_replay.py" "$export_path" "$worker/real" \
+  P0_uux_emep/GF2.0 "$scratch/dy" --seed 531701
+python3 -I "$C/cap_check.py" "$scratch/dy.csv" "$scratch/dy"
+```
+
+Each arm repeats step 1 and generates 500 events with the same seed.
+The checker compares the adapted grids except for the ordering word,
+the step-1 integral, the two trial logs and every LHE record. It masks
+only scale fields on ISR F records and requires a non-increasing start
+before and after the mass adjustment. [Four single-channel checks](cap_replay.csv)
+gave 83, 44, 22 and 129 lowered starts in Drell–Yan, Higgs, top and
+Drell–Yan plus jet. The other 1,722 records matched byte for byte.
+This checks where the switch acts. A change in a showered jet rate
+requires an independent physics test.
+
+## Event audit
+
 Validation only. These scripts shower a standard, unmodified MG7 `events.lhe.gz`
 at parton level with the locked MG7 Pythia 8.318 configuration of
 `tests/validation/deltar/shower.cc`. They audit the continuation

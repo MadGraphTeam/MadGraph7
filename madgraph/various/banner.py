@@ -6457,7 +6457,7 @@ class RunCardNLO(RunCard):
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered and deltar_fsr_ptmin, which modes 0, 1 and 2 ignore
         # in turn. In mode 3, deltar_ordered needs deltar_sudakov_remnant
-        # and a positive deltar_fsr_ptmin needs deltar_ordering = 1. The defaults of deltar_kernel (1),
+        # and a positive deltar_fsr_ptmin needs deltar_ordering = 1 or 2. The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
         # benchmarked mode 3; the earlier experimental mode 3 (0, False,
         # True) must be given explicitly.
@@ -6567,10 +6567,12 @@ class RunCardNLO(RunCard):
                        comment='MC@NLO-Delta-r mode 3: with deltar_running, '
                                'also evolve the incoming PDF ratios with the '
                                'emission scale')
-        self.add_param('deltar_ordering', 0, allowed=[0, 1],
+        self.add_param('deltar_ordering', 0, allowed=[0, 1, 2],
                        comment='MC@NLO-Delta-r mode 3: ordering of the first '
                                'step. 0 beam pT and mass-aware Durham, 1 '
-                               'virtuality and momentum-sharing evolution pT')
+                               'virtuality and momentum-sharing evolution pT, '
+                               '2 same as 1 with the ISR hard complement start '
+                               'also bounded by beam pT')
         self.add_param('deltar_shared', 0.0,
                        comment='MC@NLO-Delta-r mode 3: finite, non-negative '
                                'sharing rho (0: off). rho > 0 shares the '
@@ -6591,7 +6593,7 @@ class RunCardNLO(RunCard):
                                'with shower mass-corrected pTorig below it '
                                'is projected onto a passing Born (a '
                                'resolution power variation). Needs '
-                               'deltar_ordering = 1')
+                               'deltar_ordering = 1 or 2')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6976,10 +6978,10 @@ class RunCardNLO(RunCard):
     # complement against the survival on the explicit real complement
     # (deltar_sudakov_remnant); deltar_fsr_ptmin is defined with the
     # shower mass-corrected pTorig of the virtuality ordering
-    # (deltar_ordering = 1). Modes 0, 1 and 2 ignore both.
+    # (deltar_ordering = 1 or 2). Modes 0, 1 and 2 ignore both.
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
-                           'deltar_sudakov_remnant', True),
-                          ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', 1))
+                           'deltar_sudakov_remnant', (True,)),
+                          ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)))
     # The earlier experimental mode 3: guided kernel, no survival on the
     # explicit real complement, running coupling and PDF factor on the
     # whole radiative weight.
@@ -6996,8 +6998,9 @@ class RunCardNLO(RunCard):
     # 2 also signed factors down to -1.
     DELTAR_SCREENS = (0, 1, 2)
     # deltar_ordering of the first step: 0 beam pT and mass-aware Durham,
-    # 1 virtuality and momentum-sharing evolution pT.
-    DELTAR_ORDERINGS = (0, 1)
+    # 1 virtuality and momentum-sharing evolution pT, 2 the same ordering
+    # with an additional beam-pT ceiling for the ISR complement only.
+    DELTAR_ORDERINGS = (0, 1, 2)
     # Choices whose value outside the allowed ones is refused when a card
     # is read or edited, instead of keeping the previous value: that would
     # silently run another prescription or variant (see __setitem__).
@@ -7151,15 +7154,16 @@ class RunCardNLO(RunCard):
                                  "2 (signed factors down to -1)")
         if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
             raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
-                                 "mass-aware Durham) or 1 (virtuality and "
-                                 "momentum-sharing evolution pT)")
+                                 "mass-aware Durham), 1 (evolution pT) or 2 "
+                                 "(evolution pT with an additional beam-pT "
+                                 "ceiling for the ISR complement)")
 
     def check_deltar_mode3(self):
         """deltar_mode = 3: a prescription of its own, which must not be
         combined with the forward-trial settings of modes 1 and 2 nor,
         for now, with born_spreading. deltar_ordered and a positive
         deltar_fsr_ptmin need deltar_sudakov_remnant and deltar_ordering =
-        1 respectively (DELTAR_MODE3_NEEDS)."""
+        1 or 2 respectively (DELTAR_MODE3_NEEDS)."""
         changed = [name for name, inactive in self.DELTAR_FORWARD_SETTINGS
                    if self[name] != inactive]
         if changed:
@@ -7176,8 +7180,9 @@ class RunCardNLO(RunCard):
                 'MC@NLO-Delta-r (deltar_mode = 3) does not support '
                 'born_spreading yet: set born_spreading = False. '
                 'Set deltar_mode = 0 otherwise.')
-        for name, inactive, needed, value in self.DELTAR_MODE3_NEEDS:
-            if self[name] != inactive and self[needed] != value:
+        for name, inactive, needed, allowed in self.DELTAR_MODE3_NEEDS:
+            if self[name] != inactive and self[needed] not in allowed:
+                value = ' or '.join(map(str, allowed))
                 raise InvalidRunCard(
                     'MC@NLO-Delta-r (deltar_mode = 3): %s = %s needs '
                     '%s = %s. Reset %s to %s otherwise.'

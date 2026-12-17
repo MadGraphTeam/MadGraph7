@@ -6,7 +6,7 @@
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use mint_module, only: max_fold,ndim,ifold,imode,first_norms
       use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
-     $     ordered_debit,shower_ptorig
+     $     ordered_debit,shower_ptorig,continuation_pt
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
@@ -38,7 +38,7 @@
      $    error stop 'DeltaR mode 3 requires forward-trial parameters at their defaults'
       if (deltar_kernel.lt.0.or.deltar_kernel.gt.2)
      $    error stop 'DeltaR mode 3: invalid first-emission kernel'
-      if (deltar_screen.lt.0.or.deltar_screen.gt.2.or.deltar_ordering.lt.0.or.deltar_ordering.gt.1.or.
+      if (deltar_screen.lt.0.or.deltar_screen.gt.2.or.deltar_ordering.lt.0.or.deltar_ordering.gt.2.or.
      $    .not.ieee_is_finite(deltar_pt0).or.deltar_pt0.lt.0d0)
      $    error stop 'DeltaR mode 3: invalid screen, ordering or pt0'
       if (.not.ieee_is_finite(deltar_shared).or.deltar_shared.lt.0d0)
@@ -46,7 +46,7 @@
       if (deltar_ordered.and..not.deltar_sudakov_remnant)
      $    error stop 'DeltaR mode 3: ordered debit requires survival on the complement'
       if (.not.ieee_is_finite(deltar_fsr_ptmin).or.deltar_fsr_ptmin.lt.0d0.or.
-     $    (deltar_fsr_ptmin.gt.0d0.and.deltar_ordering.ne.1))
+     $    (deltar_fsr_ptmin.gt.0d0.and.deltar_ordering.eq.0))
      $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
       enabled=imode.ge.1
       if (.not.allocated(law)) allocate(law(nexternal-1))
@@ -129,7 +129,7 @@
 ! flavour changes and FKS partitions of one leg compete at a single
 ! site. The marks of all legs compete for the same hardest emission.
          law(i)%length=log(born%sqrtshat/deltar_qcut)
-         law(i)%evolution_order=deltar_ordering.eq.1
+         law(i)%evolution_order=deltar_ordering.ne.0
          law(i)%beam_log=tiny(1d0)
          if (i.le.nincoming) law(i)%beam_log=max(tiny(1d0),-log(born%xbjrk(i)))
          if (i.le.nincoming.and.deltar_running) law(i)%beam_band=5d0/born%sqrtshat
@@ -304,7 +304,10 @@
                leader(s,f)=i
                local_q=resolution(momenta(:,:,i),fks_i_d(s),fks_j_d(s),deltar_ordering)
                q(s,f)=local_q
-               first_scale(i)=max(deltar_qcut,local_q)
+! Only X folds carry F. Marks on either Poisson list carry W.
+! Keep q(s,f) and local_q unchanged in every integrand below.
+               first_scale(i)=max(deltar_qcut,continuation_pt(momenta(:,:,i),fks_i_d(s),fks_j_d(s),
+     $              deltar_ordering,f.le.naux,local_q))
                if (deltar_running.and.local_q.gt.deltar_qcut) then
                   alpha=g_strong(i)**2/(4d0*pi)
                   if (alpha.le.0d0) error stop 'DeltaR: invalid coupling'

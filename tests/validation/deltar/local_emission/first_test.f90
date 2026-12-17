@@ -377,6 +377,12 @@ contains
     ! parent virtuality above its mass shell = 600. Compare an
     ! independent expression using the rest-frame energy fractions.
     call show('isr',abs(resolution(p,3,1,1)-sqrt(40._dp))+abs(resolution(p,3,2,1)-sqrt(360._dp)))
+    ! Mode 2 changes only the F handoff, never the ordering or W scale.
+    call show('f_beam',abs(continuation_pt(p,3,2,2,.true.,resolution(p,3,2,2))-6._dp))
+    call show('w_evol',abs(continuation_pt(p,3,2,2,.false.,resolution(p,3,2,2))-sqrt(360._dp)))
+    call show('f_evol',abs(continuation_pt(p,3,2,1,.true.,resolution(p,3,2,1))-sqrt(360._dp)))
+    call show('f_lower',abs(continuation_pt(p,3,2,2,.true.,4._dp)-4._dp))
+    call show('f_final',abs(continuation_pt(p,3,4,2,.true.,resolution(p,3,4,2))-resolution(p,3,4,1)))
     z=(.75_dp-324._dp/924)/(1-324._dp/924)
     qpy=sqrt(z*(1-z)*600)
     call show('massive',abs(resolution(p,3,4,1)-qpy))

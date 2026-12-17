@@ -66,11 +66,29 @@ def instrument(source):
     text = source.read_text()
     card = (source.parent.parent / 'Source/run_card.inc').read_text()
     settings = re.findall(r'(?im)^\s*deltar_ordering\s*=\s*([^\s!]+)', card)
-    if len(settings) > 1 or (settings and settings[0] not in ('0', '1')):
+    if len(settings) > 1 or (settings and settings[0] not in ('0', '1', '2')):
         raise ValueError(f'unknown deltar_ordering in run_card.inc: {settings}')
     for before, after in EDITS:
-        if settings == ['1']:
+        if settings in (['1'], ['2']):
             after = after.replace(',ii,jj)', ',ii,jj,1)').replace(',orig_i,orig_j)', ',orig_i,orig_j,1)')
+        if settings == ['2']:
+            # Recompute the complement cap independently at each mass stage.
+            # W and F share the same evolution ordering in the integrand.
+            after = after.replace('first_scale,icontr_picked,momenta',
+                                  'first_scale,icontr_picked,momenta,first_aux,ifold_cnt')
+            after = after.replace('      integer ii,jj,orig_i,orig_j',
+                                  '      logical cap_isr\n      integer ii,jj,orig_i,orig_j')
+            after = after.replace('      orig_i=ii', """      cap_isr=.false.
+      if (Hevents.and.jj.le.2) cap_isr=ifold_cnt(icontr_picked).le.first_aux
+      orig_i=ii""")
+            after = after.replace('         pdiff=maxval', """         if (cap_isr) then
+            qm=min(qm,norm2(momenta(1:2,ii,icontr_picked)))
+            qbefore=min(qbefore,norm2(p(1:2,ii)))
+         endif
+         pdiff=maxval""")
+            after = after.replace('      if (mr_unit.eq.0)',
+                                  '      if (cap_isr) qafter=min(qafter,norm2(p(1:2,orig_i)))\n'
+                                  '      if (mr_unit.eq.0)')
         if text.count(before) != 1:
             raise ValueError(f'missing or repeated anchor {before!r}')
         text = text.replace(before, after)

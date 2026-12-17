@@ -63,8 +63,8 @@ def configure(args):
             if getattr(args, name) is None:
                 setattr(args, name, 0.)
         return
-    if args.mode != 3 or args.ordering != 1:
-        raise ValueError("--ir-profile requires --mode 3 --ordering 1")
+    if args.mode != 3 or args.ordering not in (1, 2):
+        raise ValueError("--ir-profile requires --mode 3 --ordering 1 or 2")
     info = scales(args.ir_profile.read_bytes())
     for key in ("pt0", "fsr_ptmin"):
         value = getattr(args, key)

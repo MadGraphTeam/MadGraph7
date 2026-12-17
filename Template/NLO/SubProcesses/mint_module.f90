@@ -2912,12 +2912,12 @@ contains
        problem='deltar_kernel is not 0, 1 or 2'
     elseif (values(19)<0.or.values(19)>2) then
        problem='deltar_screen is not 0, 1 or 2'
-    elseif (values(25)<0.or.values(25)>1) then
-       problem='deltar_ordering is not 0 or 1'
+    elseif (values(25)<0.or.values(25)>2) then
+       problem='deltar_ordering is not 0, 1 or 2'
     elseif (values(28)==1.and.values(17)/=1) then
        problem='deltar_ordered requires deltar_sudakov_remnant'
-    elseif (x(6)>0d0.and.values(25)/=1) then
-       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1'
+    elseif (x(6)>0d0.and.values(25)==0) then
+       problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then

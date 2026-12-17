@@ -107,7 +107,8 @@ def main():
     p.add_argument("--project", action="store_true", help="project the regulated tail onto its Born")
     p.add_argument("--common-ceiling", action="store_true", help="start each active dipole at the event ceiling")
     p.add_argument("--no-pdf", action="store_true", help="keep factorization scales in the first step")
-    p.add_argument("--ordering", type=int, choices=(0, 1), default=0, help="0 beam/Durham, 1 evolution pT")
+    p.add_argument("--ordering", type=int, choices=(0, 1, 2), default=0,
+                   help="0 beam/Durham, 1 evolution pT, 2 also cap the ISR complement at beam pT")
     p.add_argument("--shared", type=float, default=0., help="density for shared integration (0 disables)")
     p.add_argument("--ordered", action="store_true", help="debit F only from softer or empty outcomes")
     p.add_argument("--fsr-ptmin", type=float, help="massive Q to Qg gluon threshold in GeV (default 0)")

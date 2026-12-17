@@ -7,7 +7,7 @@ module deltar_first
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   private
-  public :: proposal, compete, split_real, combine_first, resolution, survival_above, shower_ptorig
+  public :: proposal, compete, split_real, combine_first, resolution, survival_above, shower_ptorig, continuation_pt
 
   ! Optional debit of a hard complement only from outcomes at or
   ! below its scale. Offsets are relative to the mean F already in base.
@@ -153,7 +153,7 @@ contains
     integer, intent(in), optional :: ordering
     real(dp) :: q, ei, ej, angle
     if (present(ordering)) then
-       if (ordering == 1) then
+       if (ordering == 1 .or. ordering == 2) then
           q = evolution_pt(p,i,j)
           return
        end if
@@ -166,6 +166,20 @@ contains
     if (min(ei,ej) <= 0) return
     angle = 1-dot_product(p(1:3,i),p(1:3,j))/(ei*ej)
     q = min(ei,ej)*sqrt(max(0._dp, 2*angle))
+  end function
+
+  ! A pure continuation variation. Keep the first-step ordering, matching
+  ! subtraction and survival at t. An explicit ISR complement need not
+  ! have a shower history on its assigned FKS beam. Bound its next
+  ! emission also by the beam transverse momentum of the resolved parton.
+  ! Use the real momenta before the optional LHE mass adjustment.
+  pure function continuation_pt(p, i, j, ordering, complement, t) result(q)
+    real(dp), intent(in) :: p(0:,:), t
+    integer, intent(in) :: i, j, ordering
+    logical, intent(in) :: complement
+    real(dp) :: q
+    q = t
+    if (ordering == 2 .and. complement .and. j <= 2) q = min(t, norm2(p(1:2,i)))
   end function
 
   ! PYTHIA 8 SimpleShower first step, non-dipole ISR or global FSR.

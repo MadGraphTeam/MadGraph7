@@ -86,7 +86,7 @@ MODE3_EARLIER = {'deltar_kernel': 0, 'deltar_sudakov_remnant': False,
 STRICT = {'deltar_mode': (4, 5, -1, 10),
           'deltar_kernel': (3, -1, 7),
           'deltar_screen': (3, -1),
-          'deltar_ordering': (2, -1)}
+          'deltar_ordering': (3, -1)}
 # the settings added afterwards for the Eq. 49 controls of deltar_mode = 3
 MODE3_EQ49 = ('deltar_screen', 'deltar_pt0', 'deltar_project',
               'deltar_dipoles', 'deltar_pdf', 'deltar_ordering')
@@ -96,7 +96,7 @@ EQ49_VALUES = {'deltar_screen': (0, 1, 2),
                'deltar_project': (False, True),
                'deltar_dipoles': (False, True),
                'deltar_pdf': (False, True),
-               'deltar_ordering': (0, 1)}
+               'deltar_ordering': (0, 1, 2)}
 # the settings added after the version 3 grid marker (IDE 18): sharing
 # of the subtracted real integral with the other list, ordered debit of
 # the hard complement, FSR resolution of massive final colour triplets.
@@ -108,8 +108,8 @@ V4_VALUES = {'deltar_shared': (0.0, 1e-9, 0.5, 1.0, 40.0),
              'deltar_fsr_ptmin': (0.0, 1e-6, 0.5, 5.0, 200.0)}
 # the requirements of mode 3 alone: setting -> (value that is off,
 # required setting, required value)
-MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', True),
-               'deltar_fsr_ptmin': (0.0, 'deltar_ordering', 1)}
+MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', (True,)),
+               'deltar_fsr_ptmin': (0.0, 'deltar_ordering', (1, 2))}
 # substrings that the banner readers of the Fortran code react to
 BANNER_KEYS = ('mcatnlo_delta', 'MCatNLO_DELTA', 'parton_shower',
                'event_norm', '= nevents', '</header>', 'montecarlomasses',
@@ -499,7 +499,7 @@ class TestDeltarRunCard(unittest.TestCase):
         # a card value outside the allowed integers is refused, as for
         # deltar_kernel (test_invalid_choices_refused)
         for name, bad in (('deltar_screen', 3), ('deltar_screen', -1),
-                          ('deltar_ordering', 2), ('deltar_ordering', -1)):
+                          ('deltar_ordering', 3), ('deltar_ordering', -1)):
             with self.subTest(name=name, bad=bad):
                 output = io.StringIO()
                 enabled_card(3).write(output)
@@ -1020,7 +1020,7 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_dipoles', None),
                           ('deltar_pdf', 1), ('deltar_pdf', 'T'),
                           ('deltar_pdf', None),
-                          ('deltar_ordering', 2), ('deltar_ordering', -1),
+                          ('deltar_ordering', 3), ('deltar_ordering', -1),
                           ('deltar_ordering', 1.0), ('deltar_ordering', 0.0),
                           ('deltar_ordering', True),
                           ('deltar_ordering', False),
@@ -1295,7 +1295,7 @@ class TestDeltarRunCard(unittest.TestCase):
                                  SETTINGS[name][1], name)
             card.check_validity()
         # the default mode 3 needs neither requirement of MODE3_NEEDS
-        for needed, value in ((n, v) for _, n, v in MODE3_NEEDS.values()):
+        for needed, value in ((n, v[0]) for _, n, v in MODE3_NEEDS.values()):
             card = enabled_card(3)
             card[needed] = (not value) if isinstance(value, bool) else 0
             card.check_validity()
@@ -1349,7 +1349,7 @@ class TestDeltarRunCard(unittest.TestCase):
 
     def test_mode3_v4_needs(self):
         """In mode 3, deltar_ordered needs deltar_sudakov_remnant = True
-        and a positive deltar_fsr_ptmin needs deltar_ordering = 1; at
+        and a positive deltar_fsr_ptmin needs deltar_ordering = 1 or 2; at
         their off values both are free, and deltar_shared is never
         constrained. A violation is refused by check_validity and again
         at run time, and names both settings. Modes 0, 1 and 2 accept
@@ -1357,7 +1357,7 @@ class TestDeltarRunCard(unittest.TestCase):
         logger = bannermod.logger
         for shared, ordered, fsr, remnant, ordering, kernel in \
                 itertools.product((0.0, 0.5, 40.0), (False, True),
-                                  (0.0, 1e-6, 5.0), (False, True), (0, 1),
+                                  (0.0, 1e-6, 5.0), (False, True), (0, 1, 2),
                                   (0, 1, 2)):
             setting = dict(deltar_shared=shared, deltar_ordered=ordered,
                            deltar_fsr_ptmin=fsr,
@@ -1365,7 +1365,7 @@ class TestDeltarRunCard(unittest.TestCase):
                            deltar_ordering=ordering, deltar_kernel=kernel)
             broken = [name for name, (off, needed, value) in
                       MODE3_NEEDS.items()
-                      if setting[name] != off and setting[needed] != value]
+                      if setting[name] != off and setting[needed] not in value]
             with self.subTest(**setting):
                 card = enabled_card(3)
                 card.update(setting)
@@ -1385,7 +1385,7 @@ class TestDeltarRunCard(unittest.TestCase):
                         card.check_deltar_run('aMC@NLO', ProcCharac())
                     # fixing the requirement, or switching the setting
                     # off, is enough
-                    for fix in ([MODE3_NEEDS[n][1:] for n in broken],
+                    for fix in ([(MODE3_NEEDS[n][1], MODE3_NEEDS[n][2][0]) for n in broken],
                                 [(n, MODE3_NEEDS[n][0]) for n in broken]):
                         card = enabled_card(3)
                         card.update(setting)

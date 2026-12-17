@@ -67,7 +67,8 @@ a separate aspect of this definition.
 | `--fixed-scales`, `--no-pdf`, `--no-fixed-hard` | Turn off first-step running, freeze only the PDF ratio, or multiply the hard difference by the running factor. |
 | `--no-sudakov-remnant` | Leave F undamped and subtract exactly that contribution from the projected weight. |
 | `--ordering 1`, `--common-ceiling` | Order in the reconstructed shower evolution variable, or start all active dipoles at the ceiling. |
-| `--ir-profile FILE` | With `--ordering 1`, take the ISR regularisation and massive-gluon threshold from an initialised Pythia profile. The file hash and scales are recorded with the run. |
+| `--ordering 2` | Same first emission as 1. Limit the shower restart of the ISR complement to the emitted parton’s beam transverse momentum, subject to the floor. See the [paired test](continuation/README.md#isr-complement-restart). |
+| `--ir-profile FILE` | With `--ordering 1` or `2`, take the ISR regularisation and massive-gluon threshold from an initialised Pythia profile. The file hash and scales are recorded with the run. |
 | `--pt0`, `--project` | Suppress the ISR hazard by q²/(q² + pT0²) and use the corresponding coupling scale. Return the removed target in F, or project it onto the Born if requested. Projection changes the first-order distribution by a resolution term. |
 | `--fsr-ptmin` | With evolution ordering, project a massive Q → Qg branching below the mass-reduced shower threshold. |
 | `--ordered` | Charge the raw complement to softer and empty outcomes only. Requires survival on F. |
@@ -127,6 +128,10 @@ scales of the primary benchmark.
   positive support. This prescription cannot restore a zero or certify
   the reference kernel. The second-jet test uses anti-kT R = 0.4 and
   |y| < 5 with the same definition on both sides of showering.
+* [Weighted Higgs integration](integrand/README.md) checks a hard recoil
+  spectrum before the absolute value and repeats the event measurement with
+  independent seeds. The [reference response](born_response/COMPARISON.md)
+  resolves the first-order hard and shower components of Δ.
 * [Logarithmic and finite-scale tests](log_limit/README.md) separate
   the massless singular coefficient from the effect of the rate bound
   with the actual running and PDF evolution. [The table probe](infrared/table.py)

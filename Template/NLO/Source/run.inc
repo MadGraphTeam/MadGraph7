@@ -104,7 +104,7 @@ c only the sixteen settings below (modes 0 to 2 ignore them) and needs
 c the forward-trial settings above at their defaults. Any combination
 c of the sixteen is accepted, except that deltar_ordered needs
 c deltar_sudakov_remnant and a positive deltar_fsr_ptmin needs
-c deltar_ordering 1. The defaults of deltar_kernel (1),
+c deltar_ordering 1 or 2. The defaults of deltar_kernel (1),
 c deltar_sudakov_remnant and deltar_run_hard are the benchmarked
 c mode 3. The earlier experimental mode 3 needs kernel 0, no remnant
 c survival and running on the hard difference, set explicitly.
@@ -164,6 +164,8 @@ c emission scale (default).
       common /c_deltar_pdf/ deltar_pdf
 c Ordering variable of the first step: 0 beam pT and mass-aware Durham
 c (default), 1 virtuality and momentum-sharing evolution pT.
+c 2 keeps that ordering and additionally bounds the ISR hard
+c complement start by the emitted parton's beam pT.
       integer                   deltar_ordering
       common /c_deltar_ordering/ deltar_ordering
 c Sharing rho (at least 0, 0 = off): rho > 0 shares the subtracted
@@ -179,7 +181,7 @@ c its scale and from the empty event. Needs deltar_sudakov_remnant.
 c FSR resolution in GeV (at least 0, 0 = off): a positive value
 c projects gluon radiation of massive final colour triplets with
 c shower mass-corrected pTorig below it onto a passing Born (a
-c resolution power variation). Needs deltar_ordering 1.
+c resolution power variation). Needs deltar_ordering 1 or 2.
       double precision          deltar_fsr_ptmin
       common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
 

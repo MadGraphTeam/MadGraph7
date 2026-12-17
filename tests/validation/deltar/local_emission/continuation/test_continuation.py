@@ -175,6 +175,12 @@ def test_evolution_scale_and_wrong_ordering(tmp_path, beam):
     path.write_text(card(0) + end)
     assert lhe_audit.audit(path)[1][0]['flags'] == 'resol'
     path.write_text(card(2) + end)
+    assert lhe_audit.audit(path)[1][0]['flags'] == ''
+    path.write_text(card(2) + event(parts, 2, 25., 2) + '</LesHouchesEvents>\n')
+    assert lhe_audit.audit(path)[1][0]['flags'] == ''
+    path.write_text(card(2) + event(parts, 2, pt, 2) + '</LesHouchesEvents>\n')
+    assert lhe_audit.audit(path)[1][0]['flags'] == 'resol'
+    path.write_text(card(3) + end)
     with pytest.raises(ValueError, match='deltar_ordering'):
         lhe_audit.audit(path)
 
