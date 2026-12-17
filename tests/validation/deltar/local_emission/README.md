@@ -67,6 +67,7 @@ a separate aspect of this definition.
 | `--fixed-scales`, `--no-pdf`, `--no-fixed-hard` | Turn off first-step running, freeze only the PDF ratio, or multiply the hard difference by the running factor. |
 | `--no-sudakov-remnant` | Leave F undamped and subtract exactly that contribution from the projected weight. |
 | `--ordering 1`, `--common-ceiling` | Order in the reconstructed shower evolution variable, or start all active dipoles at the ceiling. |
+| `--ir-profile FILE` | With `--ordering 1`, take the ISR regularisation and massive-gluon threshold from an initialised Pythia profile. The file hash and scales are recorded with the run. |
 | `--pt0`, `--project` | Suppress the ISR hazard by q²/(q² + pT0²) and use the corresponding coupling scale. Return the removed target in F, or project it onto the Born if requested. Projection changes the first-order distribution by a resolution term. |
 | `--fsr-ptmin` | With evolution ordering, project a massive Q → Qg branching below the mass-reduced shower threshold. |
 | `--ordered` | Charge the raw complement to softer and empty outcomes only. Requires survival on F. |
@@ -85,6 +86,27 @@ the fraction g/(g + ρ) of its X integral by a sum of u/(g + ρ) on the
 opposite Poisson list, with the same Born deposit. Independence from the
 list selecting the emission is essential. The difference has zero mean.
 On individual trials the signed closure includes this recorded difference.
+
+## Shower scales at the interface
+
+The [Pythia example](https://github.com/ValentinHirschi/pythia8/blob/mcatnlo_deltar/examples/README-DeltaRProfile.md)
+exports the scales of the initialised Simple shower. The following options
+select the [13 TeV profile](../../../../dev/notes/amcatnlo_deltar/data/first_profile.txt)
+from the repository root.
+
+```sh
+--mode 3 --folds 2 --ordering 1 --common-ceiling \
+  --ir-profile dev/notes/amcatnlo_deltar/data/first_profile.txt
+```
+
+This imports `isr.pT0` and `fsr.pTmin`, checks the beams, radiation and recoil
+configuration, masses and forced heavy-flavour bounds, and leaves the
+`--project` and `--common-ceiling` switches independent. MG7 still evaluates
+the running coupling and PDF ratio. Neither the full shower support nor its
+PDF and coupling choices are transferred. `isr.pTmin` is recorded separately
+from the generator resolution floor. Give the same physics settings to the
+subsequent shower. A profile is optional. Omission preserves the two zero
+scales of the primary benchmark.
 
 ## Checks and limitations
 
@@ -105,6 +127,14 @@ On individual trials the signed closure includes this recorded difference.
   positive support. This prescription cannot restore a zero or certify
   the reference kernel. The second-jet test uses anti-kT R = 0.4 and
   |y| < 5 with the same definition on both sides of showering.
+* [Logarithmic and finite-scale tests](log_limit/README.md) separate
+  the massless singular coefficient from the effect of the rate bound
+  with the actual running and PDF evolution. [The table probe](infrared/table.py)
+  evaluates the reference interpolation near its lower endpoint.
+* [Differential fits](weak_shapes.py) compute simultaneous weak-coupling
+  intercepts in disjoint bins above 30, 50, 75 and 100 GeV. See
+  [the fit prescription](WEAK_SHAPES.md) for the covariance, lower-bin
+  checks and interpretation of the Δ control.
 * `spectra.py` saves signed cross sections in pb, including bin
   covariances from fixed-size samples and a common uncertainty in the
   absolute integral. The MINT correction is diagnostic. The archive

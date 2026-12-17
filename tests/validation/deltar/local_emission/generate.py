@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import campaign
 from sources import Case, edit_fks
+from local_emission.ir_profile import configure as configure_ir
 from joint_scan.generate import private_edit
 
 
@@ -101,14 +102,15 @@ def main():
     p.add_argument("--fixed-scales", action="store_true", help="turn off the first-step scale change")
     p.add_argument("--screen", type=int, choices=(0, 1, 2), default=1,
                    help="1 positive, 2 bounded signed thinning, 0 unbounded diagnostic")
-    p.add_argument("--pt0", type=float, default=0., help="ISR infrared scale in GeV")
+    p.add_argument("--ir-profile", type=Path, help="read ISR pT0 and FSR pTmin from a Pythia profile")
+    p.add_argument("--pt0", type=float, help="ISR infrared scale in GeV (default 0)")
     p.add_argument("--project", action="store_true", help="project the regulated tail onto its Born")
     p.add_argument("--common-ceiling", action="store_true", help="start each active dipole at the event ceiling")
     p.add_argument("--no-pdf", action="store_true", help="keep factorization scales in the first step")
     p.add_argument("--ordering", type=int, choices=(0, 1), default=0, help="0 beam/Durham, 1 evolution pT")
     p.add_argument("--shared", type=float, default=0., help="density for shared integration (0 disables)")
     p.add_argument("--ordered", action="store_true", help="debit F only from softer or empty outcomes")
-    p.add_argument("--fsr-ptmin", type=float, default=0., help="massive Q to Qg gluon threshold in GeV")
+    p.add_argument("--fsr-ptmin", type=float, help="massive Q to Qg gluon threshold in GeV (default 0)")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
     p.add_argument("--model", type=Path, help="local path to the Higgs EFT model")
     p.add_argument("--level", type=int, choices=range(9),
@@ -130,8 +132,12 @@ def main():
         p.error('--model applies to the Higgs EFT benchmark')
     if args.ptj != 30. and args.process != 'jet':
         p.error('--ptj applies to the jet benchmark')
-    if not all(math.isfinite(v) and v >= 0 for v in (args.shared, args.fsr_ptmin)):
-        p.error('shared and fsr-ptmin must be finite and nonnegative')
+    try:
+        configure_ir(args)
+    except (OSError, ValueError) as error:
+        p.error(str(error))
+    if not all(math.isfinite(v) and v >= 0 for v in (args.shared, args.fsr_ptmin, args.pt0)):
+        p.error('shared, pt0 and fsr-ptmin must be finite and nonnegative')
     if args.ordered and not args.sudakov_remnant:
         p.error('ordered debit requires a Sudakov remnant')
     if args.fsr_ptmin and not args.ordering:
