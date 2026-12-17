@@ -94,6 +94,7 @@ jobs:
             command -v gfortran
             python3 -m unittest discover -s tests/unit_tests/loop -p 'test_ninjars*.py'
             python3 -m unittest discover -s tests/unit_tests/various -p 'test_ninjars*.py'
+            python3 -m unittest discover -s vendor/ninjars/tests -p 'test_preflight.py'
             python3 -m unittest tests.unit_tests.various.test_cargo_build tests.unit_tests.various.test_tirust_install tests.unit_tests.various.test_tirust_capture
             python3 -m unittest tests.unit_tests.loop.test_loop_poles tests.unit_tests.interface.test_madevent_loop_warnings
 
