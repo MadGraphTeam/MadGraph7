@@ -12,7 +12,7 @@
 #let code = branch + "Template/NLO/SubProcesses/"
 #let tests = branch + "tests/validation/deltar/local_emission/"
 #let data = branch + "dev/notes/amcatnlo_deltar/data/"
-#let updated = datetime(year: 2026, month: 12, day: 16, hour: 22, minute: 51, second: 0)
+#let updated = datetime(year: 2026, month: 12, day: 17, hour: 0, minute: 0, second: 0)
 #let mast = [MC\@NLO–Δr]
 #let fine(body) = text(font: sans, size: 9.0pt, fill: muted, body)
 #let kicker(body) = text(font: sans, size: 8.9pt, weight: "bold", fill: teal, tracking: 0.65pt, body)
@@ -58,6 +58,7 @@
 #text(font: sans, size: 10.4pt, fill: muted)[Unweighted events before showering  ·  $p p$ at 13 TeV  ·  Independent samples]
 #v(5pt)
 #let front = tabledata("benchmarks")
+#assert(front.len() == 20 and front.all(r=>int(r.V_events)==0))
 #let nm(x) = if x == "" { "—" } else { nfmt(int(x)) }
 #let fixed(x, places) = {
   let f = calc.pow(10, places)
@@ -89,14 +90,14 @@
   let p = if nn == 0 { "—" } else if neg == 0 { "0%" } else {
     pct(rate, places: if nn < 500 {1} else if float(rate) >= 1 {2} else {3})
   }
-  (lines(pct(share), nfmt(nn)), lines(p, nfmt(neg) + " neg.", bold: true),
+  (lines(pct(share), nfmt(nn)), lines(p, if nn>0 {nfmt(neg) + " neg."} else {[]}, bold: true),
    text(size: 8.6pt, fill: muted, pct(100 * neg / all)))
 }
 #let frontblock(key, title, subtitle) = {
   let rs = front.filter(x => x.process == key)
   let rate(m) = {
     let r = rs.find(x => x.method == m)
-    if r == none { return "" }
+    assert(r != none)
     r.all_vs_equally_folded_Delta_pp
   }
   let out = (table.cell(colspan: 9, align:left, inset:(x: 4.6pt, y: 4.9pt), fill: rgb("#dcebed"),
@@ -104,19 +105,16 @@
   for (i,method) in ("MC@NLO","Delta","Delta_fold","DeltaR","DeltaR_fold").enumerate() {
     let lab = ("MC@NLO","MC@NLO–Δ","Δ + folding","MC@NLO–Δr","Δr + folding").at(i)
     let r = rs.find(r => r.method == method)
-    let col = lines(lab, if i == 2 or i == 4 { "2 × 2 × 1" } else { "1 × 1 × 1" }, bold: i >= 3)
+    assert(r != none and r.folding == (if i == 2 or i == 4 {"2 2 1"} else {"1 1 1"}))
+    let col = lines(lab, r.folding.replace(" "," × "), bold: i >= 3)
     if i==3 { out += (table.hline(stroke: .6pt + rgb("#aac4c9")),) }
-    if r == none {
-      out += (col,table.cell(colspan: 8, align: center)[#fine[Awaiting a checked sample]])
-    } else {
-      let change = r.all_change_pp
-      let label = ("","vs MC@NLO","vs Δ","vs Δ","vs Δr").at(i)
-      let diff = if i == 0 { [—] } else {
-        [#step(change) \ #text(size:7.2pt, fill:muted, label)]
-      }
-      out += (col,) + classcols(r, "H") + classcols(r, "S") + (
-        lines(pct(r.all_rate_pct), nm(r.all_neg) + " / " + nm(r.all_events), bold:true), diff)
+    let change = r.all_change_pp
+    let label = ("","vs MC@NLO","vs Δ","vs Δ","vs Δr").at(i)
+    let diff = if i == 0 { [—] } else {
+      [#step(change) \ #text(size:7.2pt, fill:muted, label)]
     }
+    out += (col,) + classcols(r, "H") + classcols(r, "S") + (
+      lines(pct(r.all_rate_pct), nm(r.all_neg) + " / " + nm(r.all_events), bold:true), diff)
   }
   out
 }
@@ -128,8 +126,8 @@
    align:(left+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon, right+horizon),
    inset:(x:2.9pt,y:3.65pt), stroke:none,
    fill:(x,y)=> if y==0 {navy} else if x >= 7 {if calc.even(y) {tint} else {rgb("#f3faf8")}} else if calc.even(y) {rgb("#f3f6f8")},
-   hd("Method","Folding"),hd("H share","H count"),hd("Neg. H","% of H"),hd("H− / N","% of all"),
-   hd("S share","S count"),hd("Neg. S","% of S"),hd("S− / N","% of all"),hd("All negative","Count / N"),hd("Change","pp"),
+   hd("Method","Folding"),hd("H share","H count"),hd("Neg. H","% of H"),hd("H⁻ / N","% of all"),
+   hd("S share","S count"),hd("Neg. S","% of S"),hd("S⁻ / N","% of all"),hd("All negative","Count / N"),hd("Change","pp"),
    ..frontblock("dy", [Drell–Yan], [Dilepton mass above 60 GeV]),
    ..frontblock("higgs", [Higgs production], [Heavy-top limit]),
    ..frontblock("top", [Top pair], [Stable tops]),
@@ -143,13 +141,13 @@
   S becomes $S_0$ with no resolved emission above the floor (nominally 1 GeV). *Separate virtual records
   are zero throughout.* The loop enters S, or the projected weight feeding $W$ and $S_0$ in Δr.
   #v(3pt)
-  *Reading the rates.* H−/$N$ and S−/$N$ add to the total before rounding. In folded Δr for Drell–Yan + jet,
+  *Reading the rates.* H⁻/$N$ and S⁻/$N$ add to the total before rounding. In folded Δr for Drell–Yan + jet,
   37 of 122 S events are negative (30.3%), just 0.123% of $N$. A dash means no events or no comparison.
   Each change uses the named baseline. The bands compare Δr and Δ at equal folding in $(xi,y,phi)$.
   #v(3pt)
-  *Raw counts.* #link(<integrals>)[Correcting for unweighting bounds] raises folded jet rates from 14.79% to 14.94% (Δ) and
-  5.18% to 5.44% (Δr). All rows sum FKS sectors and loop helicities with Born spreading off.
-  Zero of 100,000 gives a 95% upper limit of 0.003%. #link(<recoil>)[Shower discrepancies remain open.]
+  *Raw counts.* #link(<integrals>)[Accounting for unweighting bounds] raises the jet rates by 0.10–0.30 percentage points (pp).
+  Shifts elsewhere are below 0.002 pp. All rows sum FKS sectors and loop helicities with Born spreading off.
+  Zero of 100,000 gives a 95% upper limit of 0.003%. #link(<recoil>)[Shower checks follow.]
 ]
 #v(3pt)
 #fine[#link(data+"first_benchmarks.csv")[All counts and changes]   ·   #link(tests+"benchmark_signs.py")[Event audit]   ·   #link(<identity>)[Local cancellation]   ·   #link(<signs>)[$W$ and $F$ counts]   ·   #link(<integrals>)[Absolute integrals]]
@@ -191,7 +189,6 @@ MC counterterms.
   let delta = bench(key, if folded {"Delta_fold"} else {"Delta"})
   let local = bench(key, if folded {"DeltaR_fold"} else {"DeltaR"})
   let f = row => float(row.all_rate_pct) / 100
-  if delta == none or local == none {return [—]}
   pct(100*(1-((1-2*f(delta))/(1-2*f(local))) * ((1-2*f(delta))/(1-2*f(local)))), places:1)
 }
 #let groups = (("dy","Drell–Yan"),("higgs","Higgs"),("top","Top pair"),("jet","Drell–Yan + jet"))
@@ -200,7 +197,7 @@ MC counterterms.
  ..groups.map(p => {
    let a = bench(p.first(), "Delta")
    let b = bench(p.first(), "DeltaR")
-   (p.last(),if a==none {"—"} else {pct(a.all_rate_pct)}, if b==none {"—"} else {pct(b.all_rate_pct)},
+   (p.last(),pct(a.all_rate_pct), pct(b.all_rate_pct),
      gain(p.first(),false), gain(p.first(),true))
  }).flatten())
 #fine[The first two rates count all negative records. For equal absolute event weights,
@@ -218,7 +215,7 @@ and the accuracy of the shower handoff require separate tests.]
  refbody("01–03", <identity>, [Derivation and QCD measure]),
  refbody("04–05", <sample>, [Sampling and shower interface]),
  refbody("06–07", <signs>, [Contributions and sign checks]),
- refbody("08", <recoil>, [Absolute showered spectra]))
+ refbody("10–15", <points>, [Tests of the weight and the spectra]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -439,6 +436,14 @@ events. It checks the scale at selection, before the mass adjustment
 used to write the file. This distinction matters when reconstructing
 the evolution scale from the final momenta.]
 
+#headingline[Read the shower's scales]
+The #link("https://github.com/ValentinHirschi/pythia8/blob/64df91be2111ff89a096d13fa120dbdc669309e0/examples/README-DeltaRProfile.md")[Pythia interface]
+#raw("deltaRProfile(pythia)") reads both initialized Simple showers without
+drawing an event. The #link(data+"first_profile.txt")[13 TeV record] gives ISR
+$p_(T 0)=2$ GeV and ISR/FSR minima 0.2/0.5 GeV. The optional profile
+run imports $p_(T 0)$ and the FSR minimum. MG7 retains its own coupling
+and PDFs. A scale query alone cannot reproduce the shower kernel.
+
 #fine[#link(code + "write_event.f")[Event writer]  ·  #link(tests + "continuation/run.py")[Shower audit]  ·  #link(tests + "continuation/mass_replay.py")[Mass replay]   ·   #link(tests+"continuation/production/README.md")[Recoil comparison]]
 
 #pagebreak()
@@ -560,82 +565,85 @@ not isolate a significant loop effect.
 #fine[#link(data+"first_benchmarks.csv")[Integrals and counts]   ·   #link(data+"first_signs.csv")[Proposal estimates]   ·   #link(tests+"signs.py")[Sign and bound analysis]]
 
 #pagebreak()
-#chapter("08", "Absolute signed predictions", [Recoil after the shower],
-[Each bin is a signed cross section in pb. The two Δr runs differ in the technical floor. Neither prediction is rescaled to the Δ integral.]) <recoil>
+#chapter("08", "Reproduction", [Run the local construction],
+[The following choices define the quoted benchmark. Regenerate the integration grids after changing the first-emission law.]) <reproduce>
 
-#image("first_recoil.svg", width: 100%)
-#fine[Markers correspond to bin integrals on a categorical horizontal axis.
-The lower panels show the change divided by the central Δ value. The
-bars use the error of the signed difference, including independent event
-statistics and absolute normalization errors. Adjacent bins are correlated.]
+#headingline[Run card]
+#table(columns: (1.7fr,.70fr,2.18fr),
+ [Parameter], [Setting], [Role],
+ [#raw("deltar_mode")], [3], [Local first emission. Set 0 for the Δ control.],
+ [#raw("deltar_kernel")], [1], [Positive native subtraction bounded by $r R_i$. Value 2 lifts the upper bound.],
+ [#raw("deltar_ratio")], [1.5], [Limits $m_i/R_i$ and $R_i^s/m_i$ where defined.],
+ [#raw("deltar_qcut")], [1 GeV], [Resolution floor. Also measured at 5 GeV.],
+ [#raw("deltar_density")], [1], [Scales the Poisson proposal. Can affect $d$.],
+ [#raw("deltar_running")], [True], [Use coupling and PDF evolution in $K$.],
+ [#raw("deltar_run_hard")], [False], [True also multiplies $H^*$ by $L_i$.],
+ [#raw("deltar_sudakov_remnant")], [True], [False removes survival from $F$ and its matching subtraction.])
 
-#headingline[The first bin is sensitive to the handoff]
-#table(columns: (1.28fr,1.07fr,.85fr,1.53fr,1.53fr), align: (left,right,right,right,right),
- [Process], [Bin (GeV)], [Δ (pb)], [Δr − Δ, 1 GeV], [Δr − Δ, 5 GeV],
- [Drell–Yan], [0–2], [241.34], [−78.37 ± 2.64], [+10.68 ± 2.88],
- [Higgs], [0–5], [2.292], [−0.539 ± 0.036], [−0.419 ± 0.036],
- [Top pair], [0–5], [24.84], [+3.87 ± 0.65], [+4.53 ± 0.65])
+Use #raw("mcatnlo_delta = True"), #raw("parton_shower = PYTHIA8"),
+#raw("ickkw = 0") and nominal weights only. The Born is sampled without
+spreading. The two beams have 6.5 TeV each. The hard process uses
+#raw("nn23nlo") and five light flavours. The Drell–Yan sample requires
+$m_(e^+ e^-) > 60$ GeV. The Higgs benchmark uses the heavy-top effective
+interaction. The top pair is stable.
 
-In Drell–Yan the direction of the change reverses. The generator's
-first ISR step lacks Pythia's suppression at small transverse momentum.
-Raising the floor lets Pythia handle a larger part of that region.
-In Higgs production a deficit remains. In top production the excess
-persists up to 20 GeV, with a compensating deficit at larger recoil.
+#headingline[Integration and event generation]
+Use #raw("FKSExplicitSum"), #raw("MCVirtualInS") and
+#raw("MCSubtractionAtFixedFlow"). Set #raw("MCExplicitKLSum") off.
+Integrate ISR and FSR together with a single S copy, scalar event
+generation and #raw("MCSumVirtualHelicities") enabled. The five samples per process
+use a factor of two for the generation envelope. Each change to the
+first-emission settings or folds requires new integration grids.
 
-#panel(warn:true)[*A change of floor cannot explain every difference.*
-For top pairs at 100–150 GeV the 1 GeV prescription gives
-54.31 pb against 62.22 pb for Δ, a difference of $-7.91 plus.minus
-0.97$ pb. The finite parts of the matching and the subsequent
-radiation both matter.]
+In #link(tests+"generate.py")[the validation driver], select
+#raw("--mode 0 --standard") for MC\@NLO, #raw("--mode 0") for Δ or
+#raw("--mode 3") for Δr. Set #raw("--folds 1") for $(1,1,1)$ and
+#raw("--folds 2") for $(2,2,1)$. For the jet benchmark also require
+a $k_T$ jet with radius 0.7 and $p_T$ above 30 GeV. The complete
+generation settings and input event hashes accompany the tables.
 
-#fine[#link(data+"first_bins.csv")[Signed bin contents]  ·  #link(data+"first_shifts.csv")[Changes and bound corrections]  ·  #link(data+"first_comparisons.csv")[Covariance tests]  ·  #link(data+"first_resolved.csv")[Integrated tails]]
+#headingline[Trace a result back to the calculation]
+#grid(columns: (1fr,1fr), gutter: 6pt,
+  refbody("01",tests+"generate.py",[Build the process and cards]),
+  refbody("02",tests+"test_first.py",[Check the emission integrals]),
+  refbody("03",tests+"signs.py",[Count signs and measure saturation]),
+  refbody("04",tests+"continuation/run.py",[Shower each record once]),
+  refbody("05",tests+"spectra.py",[Compute signed distributions]),
+  refbody("06",tests+"archive.py",[Validate and archive the tables]))
+#v(4pt)
+#fine[#link(data+"first_inputs.csv")[Seeds, run settings and event hashes]   ·   #link(data+"first_summary.csv")[Generator and shower totals]   ·   #link(data+"first_signs.csv")[All-class sign accounting]]
 
 #pagebreak()
-#chapter("09", "Perturbative tests", [Testing the order of the change],
-[The order of the transfer is a statement about the weight before unweighting. The accuracy of a measured distribution is a separate question.]) <accuracy>
+#chapter("09", "Choices in the first step", [Separating physics from sampling],
+[These settings are independent tests of the law on page one. All variations require fresh grids. For a direct Pythia setting, #link(tests+"ir_profile.py")[import the initialized shower profile] with #raw("--ir-profile") and #raw("--ordering 1").]) <options>
 
-#headingline[Expand at a fixed resolved point]
-Write $a=alpha_s$, $B=a^b B_0$, $R_i=a^(b+1) R_(1 i)$,
-$K_i=a k_(1 i)+O(a^2)$ and $A=B+a^(b+1) A_1+O(a^(b+2))$.
-Let $T_i=a^(b+1) T_(1 i)+dots$. For the common survival law,
-$ H_i^* &= a^(b+1)(T_(1 i) - B_0 k_(1 i))+O(a^(b+2)), \
-  Pi_i K_i A &= a^(b+1) B_0 k_(1 i)+O(a^(b+2)), \
-  W_i+F_i &= a^(b+1) R_(1 i)+O(a^(b+2)) . $
-The same cancellation holds at fixed sampled coordinates after including
-$Z_X$ and $1/g$. Relative to the original $D_i R_i-C_i^Delta$, the
-leading transfer is $+C_i^Delta$ on the support where $D_i=1+O(a)$.
-A reference table entry fixed to zero requires separate support accounting.
+#headingline[Ordering and infrared treatment]
+The table gives the suffix after #raw("deltar_") and the value used for
+the five-method comparison wherever Δr is active.
 
-#headingline[An infrared-safe measurement]
-A further emission on a resolved record costs one extra power. Using the
-empty weight fixed by unitarity, the first two orders of the prediction
-are the projected weight $N O_B$ plus
-$⟨ R_i (O_(R,i)-O_B) ⟩$ over the resolved region. Unresolved
-projection and sub-floor showering give cutoff power terms for sufficiently
-smooth measurements. This argument requires consistent real and Born
-selections. It need not hold uniformly at a generation-cut boundary.
+#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
+ [Suffix], [Value], [Change when varied],
+ [#raw("ordering")], [0], [1 orders and starts radiation with the reconstructed Pythia evolution momentum.],
+ [#raw("dipoles")], [True], [False releases tighter directed limits. All active lines start at the same event ceiling.],
+ [#raw("pdf")], [True], [False retains the real and Born PDF scales in the hazard. The coupling can still run.],
+ [#raw("pt0")], [0 GeV], [Use $rho=q^2/(q^2+p_(T 0)^2)$ for ISR and evaluate the running coupling at $sqrt(q^2+p_(T 0)^2)$ subject to the low-scale freeze.],
+ [#raw("project")], [False], [True leaves the unresolved part $(1-rho)R_i^s$ on the Born. False returns this part to the explicit real complement.],
+ [#raw("fsr_ptmin")], [0 GeV], [With ordering 1, project massive quark radiation below the shower's gluon threshold.])
 
-#headingline[A direct check against the real matrix element]
-For Drell–Yan with $alpha_s=0.118 lambda$ and fixed PDF grids,
-fit the absolute cross section above a recoil cut divided by $lambda$.
-The four independent folded samples use $lambda=1/4,1/8,1/16,1/32$.
-The fitted intercept is compared to the tree-level real cross section
-at $lambda=1$. Each entry is in pb.
+#headingline[Integration and subtraction]
+#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
+ [Suffix], [Value], [Change when varied],
+ [#raw("screen")], [1], [2 allows a summed site rate up to two. 0 removes the bound. Both allow negative survival factors.],
+ [#raw("ordered")], [False], [True charges a complement at $q_F$ only to outcomes with $q <= q_F$, including the empty one. Requires the Sudakov remnant.],
+ [#raw("shared")], [0], [A positive $c$ integrates a fraction $g/(g+c)$ of the projected real minus counterterm and raw complement on the opposite list. This changes the estimator.])
 
-#table(columns:(.9fr,1.22fr,1.16fr,1.14fr,1.12fr), align:(left,right,right,right,right),
- [Cut], [Real only], [LHE linear], [LHE quadratic], [Shower linear],
- [30 GeV], [238.72 ± 0.05], [241.9 ± 4.4], [235.7 ± 8.5], [243.7 ± 4.4],
- [50 GeV], [106.51 ± 0.02], [107.1 ± 2.9], [103.0 ± 5.7], [107.1 ± 2.9])
-#fine[The two fits use the same samples. Showering uses the same events as the
-LHE test. The quoted statistical errors therefore share fluctuations.
-#link(tests+"real_control/RESULTS.md")[Tree-level setup]   ·   #link(data+"first_weak_limits.csv")[All cuts and fits]   ·   #link(tests+"weak_limit.py")[Fit code]]
+#panel(warn:true)[*Accuracy of the variations.* Projection changes the
+resolved real density already at first order. Its suppression at large
+$q$ is a power in $p_(T 0)/q$, independent of the coupling expansion.
+A signed, unbounded estimator can have enormous variance. The nominal
+results use neither projection nor negative survival factors.]
 
-#panel(warn:true)[*Logarithmic accuracy remains conditional.* A common
-Sudakov exponentiates the chosen rate. The rate must also have the
-correct singular coefficients. In particular, the bound $d$, the
-$M_i/R_i$ limit, running and PDF evolution, and the ordering at the shower
-handoff require scrutiny. A fixed-cut expansion alone cannot establish
-leading-logarithmic accuracy.]
+#fine[#link(branch+"Template/NLO/Cards/run_card.dat")[Card template]   ·   #link(code+"deltar_first.f90")[Rate and ordering]   ·   #link(code+"deltar_local.f")[Transfer between integrals]   ·   #link(tests+"grid18_check.py")[Grid compatibility]]
 
 #pagebreak()
 #chapter("10", "Local test", [Does the subtraction actually cancel?],
@@ -685,53 +693,228 @@ test uses a private integration grid. Its sign rate has no role in the
 #link(<start>)[benchmark table]. At physical coupling, 99.4% of its negative $W$
 mass sits on rows with $A_l<0$. There is no general positivity theorem.
 
+#headingline[Checks on the optional controls]
+A #link(tests+"pointwise/README_v9.md")[second replay] changes sharing,
+the ordered subtraction and the massive gluon threshold. All nine
+configurations pass the local cancellation test on their resolved
+support. Sharing can lower fluctuations in the jet process and increase
+them in top pairs. Projecting a massive gluon changes which real points
+are resolved.
+
 #fine[#link(tests+"pointwise/README.md")[Audit and normalization]   ·   #link(tests+"pointwise/pointwise.py")[Independent replay]   ·   #link(tests+"pointwise/test_pointwise.py")[Numerical checks]]
 
 #pagebreak()
-#chapter("11", "Reproduction", [Run the local construction],
-[The following choices define the quoted benchmark. Regenerate the integration grids after changing the first-emission law.]) <reproduce>
+#chapter("11", "Perturbative tests", [Testing the order of the change],
+[The order of the transfer is a statement about the weight before unweighting. The accuracy of a measured distribution is a separate question.]) <accuracy>
 
-#headingline[Run card]
-#table(columns: (1.7fr,.70fr,2.18fr),
- [Parameter], [Setting], [Role],
- [#raw("deltar_mode")], [3], [Local first emission. Set 0 for the Δ control.],
- [#raw("deltar_kernel")], [1], [Positive native subtraction bounded by $r R_i$. Value 2 lifts the upper bound.],
- [#raw("deltar_ratio")], [1.5], [Limits $m_i/R_i$ and $R_i^s/m_i$ where defined.],
- [#raw("deltar_qcut")], [1 GeV], [Resolution floor. Also measured at 5 GeV.],
- [#raw("deltar_density")], [1], [Scales the Poisson proposal. Can affect $d$.],
- [#raw("deltar_running")], [True], [Use coupling and PDF evolution in $K$.],
- [#raw("deltar_run_hard")], [False], [True also multiplies $H^*$ by $L_i$.],
- [#raw("deltar_sudakov_remnant")], [True], [False removes survival from $F$ and its matching subtraction.])
+#headingline[Expand at a fixed resolved point]
+Write $a=alpha_s$, $B=a^b B_0$, $R_i=a^(b+1) R_(1 i)$,
+$K_i=a k_(1 i)+O(a^2)$ and $A=B+a^(b+1) A_1+O(a^(b+2))$.
+Let $T_i=a^(b+1) T_(1 i)+dots$. For the common survival law,
+$ H_i^* &= a^(b+1)(T_(1 i) - B_0 k_(1 i))+O(a^(b+2)), \
+  Pi_i K_i A &= a^(b+1) B_0 k_(1 i)+O(a^(b+2)), \
+  W_i+F_i &= a^(b+1) R_(1 i)+O(a^(b+2)) . $
+The same cancellation holds at fixed sampled coordinates after including
+$Z_X$ and $1/g$. Relative to the original $D_i R_i-C_i^Delta$, the
+leading transfer is $+C_i^Delta$ on the support where $D_i=1+O(a)$.
+A reference table entry fixed to zero requires separate support accounting.
 
-Use #raw("mcatnlo_delta = True"), #raw("parton_shower = PYTHIA8"),
-#raw("ickkw = 0") and nominal weights only. The Born is sampled without
-spreading. The two beams have 6.5 TeV each. The hard process uses
-#raw("nn23nlo") and five light flavours. The Drell–Yan sample requires
-$m_(e^+ e^-) > 60$ GeV. The Higgs benchmark uses the heavy-top effective
-interaction. The top pair is stable.
+#headingline[An infrared-safe measurement]
+A further emission on a resolved record costs one extra power. Using the
+empty weight fixed by unitarity, the first two orders of the prediction
+are the projected weight $N O_B$ plus
+$⟨ R_i (O_(R,i)-O_B) ⟩$ over the resolved region. Unresolved
+projection and sub-floor showering give cutoff power terms for sufficiently
+smooth measurements. This argument requires consistent real and Born
+selections. It need not hold uniformly at a generation-cut boundary.
 
-#headingline[Integration and event generation]
-Use #raw("FKSExplicitSum"), #raw("MCVirtualInS") and
-#raw("MCSubtractionAtFixedFlow"). Set #raw("MCExplicitKLSum") off.
-Integrate ISR and FSR together with a single S copy, scalar event
-generation and #raw("MCSumVirtualHelicities") enabled. The five samples per process
-use a factor of two for the generation envelope. Each change to the
-first-emission settings or folds requires new integration grids.
+#headingline[A direct measurement of the leading real term]
+Set $alpha_s=0.118 lambda$ throughout the matrix elements and the
+shower. Keep the hard PDF grids, disable the additional first-step
+evolution factors and use independent samples at $lambda=2^(-k)$.
+At $p_T>30$ GeV, fit a line to $sigma/lambda^(b+1)$. Its intercept
+should equal the real-only cross section at $lambda=1$. All entries
+are in pb. The last two columns use the same events.
 
-In #link(tests+"generate.py")[the validation driver], select
-#raw("--mode 0 --standard") for MC\@NLO, #raw("--mode 0") for Δ or
-#raw("--mode 3") for Δr. Set #raw("--folds 1") for $(1,1,1)$ and
-#raw("--folds 2") for $(2,2,1)$. For the jet benchmark also require
-a $k_T$ jet with radius 0.7 and $p_T$ above 30 GeV. The complete
-generation settings and input event hashes accompany the tables.
+#let limits = tabledata("weak_limits")
+#let wc = (("dy",[Drell–Yan],0),("higgs",[Higgs],2),("top",[Top pair],2))
+#let at30(c,st,mode:"3") = limits.find(r=>r.process==c and r.mode==mode and r.stage==st and r.cut_GeV=="30" and r.degree=="1")
+#let central(r) = [#fixed(float(r.intercept_pb),2) ± #fixed(float(r.error_pb),2)]
+#let wrow(c) = {
+ let r = at30(c.first(),"PS")
+ let d = if c.first()=="higgs" {3} else {2}
+ (c.at(1), str(c.last()), [2–#(int(r.n)+1)],fixed(float(r.real_pb),d),central(at30(c.first(),"LHE")),central(r))
+}
+#table(columns:(1.2fr,.36fr,.55fr,.92fr,1.25fr,1.25fr),align:(left,right,right,right,right,right),
+ [Process], [$b$], [$k$], [Real only], [Δr at LHE], [Δr showered],
+ ..wc.map(wrow).flatten())
+#fine[Higgs production includes the coupling in the effective vertex.
+The hard scale is $max(2 "GeV",H_T/2)$ on the real kinematics. Below
+and throughout, errors refer to integration or sample statistics.]
 
-#headingline[Trace a result back to the calculation]
-#grid(columns: (1fr,1fr), gutter: 6pt,
-  refbody("01",tests+"generate.py",[Build the process and cards]),
-  refbody("02",tests+"test_first.py",[Check the emission integrals]),
-  refbody("03",tests+"signs.py",[Count signs and measure saturation]),
-  refbody("04",tests+"continuation/run.py",[Shower each record once]),
-  refbody("05",tests+"spectra.py",[Compute signed distributions]),
-  refbody("06",tests+"archive.py",[Validate and archive the tables]))
-#v(4pt)
-#fine[#link(data+"first_inputs.csv")[Seeds, run settings and event hashes]   ·   #link(data+"first_summary.csv")[Generator and shower totals]   ·   #link(data+"first_signs.csv")[All-class sign accounting]]
+#panel[*Higgs channel definition.* Both benchmark exports contain
+$g g -> H g$ and the crossed quark–gluon channels. The independent
+calculation also includes a finite $q overline(q) -> H g$ contribution.
+It raises the 30 GeV coefficient from 8.887 to 8.905 pb and the 200 GeV
+coefficient by 1.0%. The table compares identical channel sets.]
+
+#fine[#link(tests+"real_control/RESULTS.md")[Tree cross sections]   ·   #link(tests+"real_control/higgs/RESULTS.md")[Higgs cross-checks]   ·   #link(data+"first_weak_limits.csv")[All cuts and fits]   ·   #link(tests+"weak_limit.py")[Fit code]]
+
+#pagebreak()
+#chapter("12", "Validation   /   Weak-coupling limit", [Does the differential shape approach the real?],
+[Fit each recoil interval independently of the expected cross section. A common normalization error and the fixed-size sample correlate the resulting intercepts.]) <weak>
+
+#image("first_weak.svg", width:100%)
+#fine[Above, the signed showered rate above 30 GeV divided by $lambda^(b+1)$
+and by the corresponding real coefficient. Open points are free linear
+intercepts. Below, a joint fit in four disjoint bins. The last bin has
+no upper cut. The dashed line is the independent prediction.]
+
+#let shape = tabledata("weak_shape_tests").filter(r=>r.start=="30" and r.highest=="0.25")
+#let tested(c,m,st,d) = {
+ let r = shape.find(r=>r.process==c and r.mode==m and r.stage==st and r.degree==d)
+ if r==none {return [—]}
+ [#fixed(float(r.test_chi2),2)]
+}
+#let sfit(c) = {
+ let stat(m,st:"PS",d:"1")=tested(c.first(),m,st,d)
+ (c.at(1),stat("3",st:"LHE"),stat("3"),stat("3",d:"2"),stat("0"))
+}
+#table(columns:(1.25fr,1fr,1fr,1.15fr,1fr),align:(left,right,right,right,right),inset:(x:4pt,y:4pt),
+ [Test $chi^2$], [Δr LHE], [Δr shower], [Δr quadratic], [Δ shower],
+ ..wc.map(sfit).flatten())
+#fine[Each test has four degrees of freedom. The quadratic column
+refits the showered samples. Dashes mark unavailable comparisons.
+The jet benchmark requires a separate second-jet observable.]
+
+#headingline[The reference has a separate first-order test]
+In the Δ sample the residual at first order contains
+$B K_"PS"-M$ when the table tends to unity. For the scan we take positive
+table weights to the power $lambda$ and preserve exact zeros. PDF
+evolution in the shower is not scaled. A change in PDF set, PDF scale or
+the first-emission map can then survive the extrapolation.
+
+#panel(warn:true)[*A measurable exception.* Above 30 GeV the top-pair Δ
+intercept is #central(at30("top","PS",mode:"0")) pb, versus 488.91 pb
+for the real. The Δr intercept is consistent with the real. Calling
+the entire Δr–Δ difference higher order would miss this offset.]
+
+#fine[#link(data+"first_weak_shape_tests.csv")[Fit quality and lower cuts]   ·   #link(data+"first_weak_shape_bins.csv")[Bin tests]   ·   #link(data+"first_weak_shape_cov.csv")[Covariance]   ·   #link(tests+"WEAK_SHAPES.md")[Statistical method]]
+
+#pagebreak()
+#chapter("13", "Validation   /   Singular radiation", [Two tests of the Sudakov exponent],
+[The soft-collinear coefficient can be tested far into the singular limit. The fraction actually exponentiated at a few GeV is a different measurement.]) <loglimit>
+
+#headingline[Does the coefficient approach the QCD value?]
+Use $X=-ln x$ and $Y=-ln sqrt(y)$ in the regulated radiation chart.
+For offsets $u,v>0$ from a point in this plane, integrate the triangle
+$u+v<3$. In the double limit the density per massless leg is
+$2 alpha_s C_i / pi$. Divide the integral by $9 alpha_s sum_i C_i / pi$
+at $alpha_s=0.118$. The entries are ratios. The window number increases
+toward the singular limit.
+
+#let llrows = tabledata("loglimit").filter(r=>r.emitter=="all" and r.profile=="both" and float(r.width)==3)
+#let channels = (("dy",[Drell–Yan]),("higgs",[Higgs]),("top",[Top beams]),("jetq",[$g u -> u ell^+ ell^-$]),("jetg",[$u overline(u) -> g ell^+ ell^-$]))
+#let llrow(c) = {
+ let arr = llrows.filter(r=>r.channel==c.first())
+ assert(arr.len()==4)
+ let deep = arr.at(3)
+ (c.last(),..arr.map(r=>fixed(float(r.capped),5)),fixed(float(deep.real),5),fixed(float(deep.native),5))
+}
+#table(columns:(1.49fr,1fr,1fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right,right,right), inset:(x:3pt,y:4.6pt),
+  [Channel], [$K_1$], [$K_2$], [$K_3$], [$K_4$], [Real 4], [MC 4],
+  ..channels.map(llrow).flatten())
+#fine[240 sampled Born points per channel. $K_j$ is the bounded rate in
+window $j$. The last two columns evaluate the real and native subtraction
+separately. The diagnostic removes the floor. Window 4 lies below the
+physical cutoff and tests the limiting coefficient only.]
+
+#headingline[How much of the running rate does the bound remove?]
+#image("first_screen.svg", width:100%)
+#fine[Fraction of the rate above the flavour floor moved out of the
+exponent, with one standard error. The same sites test both intensities.
+The reference rate uses the running coupling and evolved PDF ratio.]
+
+Two independent sets of 460 Born coordinates per channel probe the full
+radiation cube. In the $g u$ channel the final quark loses
+$6.02 plus.minus 0.37$% at 1–2 GeV, falling to $0.29 plus.minus 0.11$%
+at twice the density. The charm beam loses $6.13 plus.minus 0.43$%
+in the Drell–Yan bin ending at 2.5 GeV. The resolved real remains in
+$W+F$. The exponent changes in these bins.
+
+Across all resolved scales and legs the losses are 0.17% in Drell–Yan,
+0.004% in Higgs production, 0.08% for top pairs and 0.99% and 0.31% for the
+two jet channels in table order. These rates describe sampled Born
+coordinates, with flavours weighted locally. They cannot establish
+logarithmic accuracy of a showered cross section.
+
+#fine[#link(tests+"log_limit/README.md")[Regions, weighting and seeds]   ·   #link(data+"first_loglimit.csv")[Limiting coefficients]   ·   #link(data+"first_physical.csv")[Rates by scale and emitter]]
+
+#pagebreak()
+#chapter("14", "Validation   /   Infrared boundary", [What happens at very small scales?],
+[The reference matching factor, the generator's no-emission probability and the subsequent shower have distinct infrared boundaries.]) <smallq>
+
+#headingline[The reference matching table for a single colour line]
+#image("first_lines.svg",width:100%)
+#fine[The vertical axis is the table value at $q$ divided by its value at
+the starting scale. I and F denote initial and final ends. Dipole mass
+and start in GeV are (91.188, 45) for II quarks, (125, 62.5) for II gluons,
+(110, 55) for light FI and (450, 150) for top. The shaded bands mark the
+zero and interpolation regions.]
+
+The reference implementation already has an analytic continuation.
+Write $D(q)$ for the ratio above. It is zero for $q<=0.5$ GeV and
+uses the tabulated function above 1.01 GeV. Between them it uses
+$ D(q) = D(1.01) u^4/(u^4+(1-u)^4), quad
+  u=(q-0.5)/(1.01-0.5) $
+with scales in GeV. The light II quark therefore has $D=0.0590$ at
+0.755 GeV, $0.1181$ at 1.01 GeV and $0.3021$ at 2 GeV. A zero at the
+upper join keeps the entire interpolation at zero. The eight scanned
+lines are bounded and monotone. These individual curves omit the other
+lines, phase-space constraints and luminosity factors of an event.
+
+#headingline[The combined no-emission probability in Δr]
+At a fixed Born state, $K$ has no support below its effective floor.
+Consequently $Pi(t)=Pi(q_0)$ for $t<=q_0$. Its plateau is the probability
+of handing an empty state to the shower. Continuing that state below
+$q_0$ multiplies the plateau by a *conditional* shower survival, evaluated
+for the same state and start scales. Only then can one average over Born
+configurations.
+
+#panel[*A continuation must conserve probability.* Setting the plateau to
+zero while keeping the resolved density fixed would discard $Pi_0 A$.
+An analytic change below the floor belongs to the conditional shower.
+It cannot repair a discrepancy already present above that floor.]
+
+#fine[#link(tests+"infrared/table.py")[Direct table probe]   ·   #link(data+"first_infrared.csv")[All scale points]   ·   #link(code+"montecarlocounter.f")[Reference boundary function]]
+
+#pagebreak()
+#chapter("15", "Absolute signed predictions", [Recoil after the shower],
+[Each bin is a signed cross section in pb. The two Δr runs differ in the technical floor. Neither prediction is rescaled to the Δ integral.]) <recoil>
+
+#image("first_recoil.svg", width: 100%)
+#fine[Markers correspond to bin integrals on a categorical horizontal axis.
+The lower panels show the change divided by the central Δ value. The
+bars use the error of the signed difference, including independent event
+statistics and absolute normalization errors. Adjacent bins are correlated.]
+
+#headingline[The first bin is sensitive to the handoff]
+#table(columns: (1.28fr,1.07fr,.85fr,1.53fr,1.53fr), align: (left,right,right,right,right),
+ [Process], [Bin (GeV)], [Δ (pb)], [Δr − Δ, 1 GeV], [Δr − Δ, 5 GeV],
+ [Drell–Yan], [0–2], [241.34], [−78.37 ± 2.64], [+10.68 ± 2.88],
+ [Higgs], [0–5], [2.292], [−0.539 ± 0.036], [−0.419 ± 0.036],
+ [Top pair], [0–5], [24.84], [+3.87 ± 0.65], [+4.53 ± 0.65])
+
+In Drell–Yan the direction of the change reverses. The generator's
+first ISR step lacks Pythia's suppression at small transverse momentum.
+Raising the floor lets Pythia handle a larger part of that region.
+In Higgs production a deficit remains. In top production the excess
+persists up to 20 GeV, with a compensating deficit at larger recoil.
+
+#panel(warn:true)[*A change of floor cannot explain every difference.*
+For top pairs at 100–150 GeV the 1 GeV prescription gives
+54.31 pb against 62.22 pb for Δ, a difference of $-7.91 plus.minus
+0.97$ pb. The finite parts of the matching and the subsequent
+radiation both matter.]
+
+#fine[#link(data+"first_bins.csv")[Signed bin contents]  ·  #link(data+"first_shifts.csv")[Changes and bound corrections]  ·  #link(data+"first_comparisons.csv")[Covariance tests]  ·  #link(data+"first_resolved.csv")[Integrated tails]]
