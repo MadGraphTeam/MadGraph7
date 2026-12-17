@@ -1,0 +1,10 @@
+--- a/Source/alfas_functions.f
++++ b/Source/alfas_functions.f
+@@ -150,6 +150,6 @@
+       T=2D0*DLOG(Q/ZMASS)
+       CALL NEWTON1(T,asmz,AS_OUT,NLOOP,NF5)
+       ENDIF
+-      ALPHAS=AS_OUT
++      ALPHAS=0.118D0 ! jet_real: fixed alpha_s in every power (was AS_OUT)
+       RETURN
+       END

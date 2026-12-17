@@ -1,0 +1,8 @@
+madevent channels: 175  MG7 real channels: 175
+only madevent: [] 0
+only MG7     : [] 0
+initial-state kinds (madevent): {'qq': 150, 'qg': 10, 'gq': 10, 'gg': 5}
+madevent channels: 175  MG7 real channels: 175
+only madevent: [] 0
+only MG7     : [] 0
+initial-state kinds (madevent): {'qq': 150, 'qg': 10, 'gq': 10, 'gg': 5}

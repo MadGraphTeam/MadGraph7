@@ -1,0 +1,31 @@
+{
+ "points": 200,
+ "channels": 175,
+ "max_rel_diff": 8.487039950514386e-13,
+ "median_rel_diff": 1.2756655817554132e-15,
+ "worst_channel": {
+  "ini": [
+   2,
+   1
+  ],
+  "fin": [
+   -11,
+   1,
+   2,
+   11
+  ],
+  "k": 13,
+  "mirror": false,
+  "order": [
+   2,
+   1,
+   -11,
+   11,
+   2,
+   1
+  ],
+  "call": 39,
+  "kind": "qq"
+ },
+ "zero_values": 0
+}
