@@ -205,11 +205,7 @@ the sign penalty is $1/(1-2f_-)^2$. The last columns estimate the fraction of ev
 saved relative to Δ at the same folding for an inclusive count. The estimate excludes
 generation cost. Gains for individual analysis bins can differ.]
 
-#panel(warn: true)[*Physics status.* Negative weights fall, but the first
-recoil bin changes by −32% in Drell–Yan, −24% in Higgs production and
-+16% in top production for the folded benchmark. The weak-coupling tests identify a
-first-order offset in the top-pair reference. The additional jet yield
-passes a separate test of its perturbative order.]
+#panel(warn: true)[*Physics status.* With the folded benchmark the rate changes by −32% below 2 GeV in Drell–Yan and by −24% and +16% below 5 GeV in Higgs and top production. With shower ordering, smooth ISR and the #link(<restoreplots>)[restored real term], these shifts are +2%, −13% and +2%. Shape differences persist. The #link(<offset>)[weak-coupling tests] identify a first-order offset in the top-pair reference.]
 
 #v(3pt)
 #grid(columns: (1fr,1fr), gutter: 6pt,
@@ -225,7 +221,8 @@ passes a separate test of its perturbative order.]
  refbody("33–35", <offset>, [Reference at first order]),
  refbody("36–39", <large>, [Sudakov curvature and PDFs]),
  refbody("40–46", <compete>, [Recoil and perturbative checks]),
- refbody("47–48", <screening>, [Screening and shower inputs]))
+ refbody("47–49", <screening>, [Screening and shower inputs]),
+ refbody("50–52", <restore>, [Restoration and independent repeats]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -631,17 +628,20 @@ generation settings and input event hashes accompany the tables.
 The table gives the suffix after #raw("deltar_") and the value used for
 the five-method comparison wherever Δr is active.
 
-#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
+#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.3pt,y:3.8pt),
  [Suffix], [Value], [Change when varied],
  [#raw("ordering")], [0], [1 uses Pythia's evolution momentum. 2 also limits the ISR complement restart to the emitted parton's beam $k_T$, subject to the floor.],
  [#raw("dipoles")], [True], [False releases tighter directed limits. All active lines start at the same event ceiling.],
  [#raw("pdf")], [True], [False retains the real and Born PDF scales in the hazard. The coupling can still run.],
  [#raw("pt0")], [0 GeV], [Use $rho=q^2/(q^2+p_(T 0)^2)$ for ISR and evaluate the running coupling at $sqrt(q^2+p_(T 0)^2)$ subject to the low-scale freeze.],
  [#raw("project")], [False], [True leaves the unresolved part $(1-rho)R_i^s$ on the Born. False returns this part to the explicit real complement.],
+ [#raw("isr_restore")], [False], [Restore the smooth tail at the real momenta using two survival factors. Requires positive #raw("pt0"), #raw("project") off and survival on the complement.],
+ [#raw("hf_guard")], [False], [Exclude ordinary histories below heavy-flavour thresholds. Keep resolved reals in the complement.],
+ [#raw("born_scales")], [False], [In the running factor evaluate the Born powers of the coupling and spectator PDFs at Born scales.],
  [#raw("fsr_ptmin")], [0 GeV], [With ordering 1 or 2, project massive quark radiation below the shower's gluon threshold.])
 
 #headingline[Integration and subtraction]
-#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
+#table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.3pt,y:3.8pt),
  [Suffix], [Value], [Change when varied],
  [#raw("isr_cover")], [False], [True extends the asymmetric ISR angular range if the numerical floor would cut into resolved radiation.],
  [#raw("screen")], [1], [2 allows a summed site rate up to two. 0 removes the bound. Both allow negative survival factors.],
@@ -1879,7 +1879,7 @@ evolution variable. The heavy-flavour floor can exceed 1 GeV.]
  [Top pair],[12.56%],[0.808%],[0.109%],[0.042%])
 #fine[Left-panel values. At 2 GeV the errors are 0.08, 0.12 and 0.12 percentage
 points. Massive FSR accounts for 1.39 points in top production, falling to
-$4.2 times 10^(-6)$ points at 30 GeV.]
+$4.2 times 10^(-6)$ points at 30 GeV in this run. #link(<masscheck>)[§49 repeats the tail test.]]
 
 #panel[*Direct check.* Switch off these two projections and keep the ISR
 regulator in the hazard. On the native folds the leading contributions
@@ -2044,3 +2044,176 @@ Drell–Yan at 5 GeV. A change of hard PDF set can shift the first real
 coefficient in a fixed-PDF scan. We test only the probability here.]
 
 #fine[#link(data+"first_transport.csv")[All variations and paired changes]   ·   #link(tests+"sudakov/transport.inc")[Evolution factors]   ·   #link(tests+"sudakov/transport_analysis.py")[Estimator]]
+
+#pagebreak()
+#chapter("49","Validation   /   Massive final states",[Which top emissions pass the shower cut?],
+[The evolution variable can be large for a soft gluon radiated by a massive quark. We test how the shower’s extra gluon cutoff affects both the competing histories and the real recoil.]) <masscheck>
+
+#headingline[There are two transverse momenta]
+Write $s_(t g)=2p_t dot p_g$ and $t^2=z(1-z)s_(t g)$ for this branching.
+The shower also tests $p_"orig"=t s_(t g)/(s_(t g)+m_t^2)>0.5$ GeV.
+Since $s_(t g)>=4t^2$, a rejected gluon must satisfy
+$4t^3 < (0.5 "GeV")(4t^2+m_t^2)$. For $m_t=173$ GeV the band ends at
+$t=15.69$ GeV. A large boost can still give such a gluon appreciable
+transverse momentum relative to the beam.
+
+#image("first_top_gluon_threshold.svg",width:100%)
+#fine[Left, use shower evolution inputs as in #link(<transport>)[the preceding test].
+Repeat the same two lists on 10,000 Born events. Right, integrate the
+massive contribution alone to the projected real term in #link(<projection_cost>)[§44],
+with the hard calculation's running inputs. Bars show one standard error.
+The two abscissae select different regions.]
+
+#headingline[The competition redistributes weight]
+At 1 GeV the cut reduces the chance of FSR winning by
+$3.00 plus.minus 0.03$ percentage points. ISR gains $2.71 plus.minus 0.03$
+points with its intensity held fixed. The remaining $0.297 plus.minus 0.009$
+points go to no emission. This is comparable to the entire Pythia
+no-emission probability there, $0.301 plus.minus 0.009$%.
+
+#table(columns:(1.45fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4pt,
+ [No emission],[1 GeV],[5 GeV],[10 GeV],[20 GeV],
+ [Pythia trials],[0.301%],[2.18%],[6.95%],[20.2%],
+ [MG without cut],[0.236%],[2.01%],[6.63%],[20.5%],
+ [MG with cut],[0.533%],[2.93%],[7.72%],[20.5%])
+#fine[Above 15.69 GeV the two MG probabilities agree exactly in this test.]
+
+#panel(warn:true)[*Sparse tail.* Above 30 GeV of pair recoil the independent
+repeat finds $0.00018 plus.minus 0.00006$ pb removed from about 321 pb.
+The two integrals differ by more than a factor of ten. The test of
+sampled versus integrated projection loss in disjoint bins there gives
+$chi^2=12.51$ and $0.25$ for two degrees of freedom. The size of the
+loss is poorly determined. Neither sample suggests a percent-level
+change in this hard real coefficient.]
+
+#fine[#link(data+"first_transport_mass.csv")[Paired histories]   ·   #link(data+"first_repeat_mass.csv")[Real integrals]   ·   #link(data+"first_repeat_mass_tests.csv")[Closure tests]   ·   #link(tests+"integrand/projection_repeat.py")[Independent repeat]]
+
+#pagebreak()
+#chapter("50","Validation   /   Restoring the resolved term",[Keep the real coefficient with smooth ISR],
+[The shower regulator suppresses the emission rate where the transverse momentum is small. We can keep that regulator and still write the full first-order resolved real contribution at its original momenta.]) <restore>
+
+#headingline[Use both independent no-emission factors]
+Start with the smooth ISR projection of #link(<projection_cost>)[§44].
+At a resolved integration point of scale $t$, set
+$ C=(1-rho) R^s, quad rho=t^2/(t^2+p_(T 0)^2), quad
+  R^s=min(R,r max(M,0)) . $
+Here $R>0$, the Born passes its cuts and we use kernel 2. The split
+precedes the proposal bound. Keep the same hazard and the same hard
+difference. Add $C E_1 (t) E_2 (t)$ to $F$ at the *real* momenta, with
+$E_l (t)$ the estimated survival against all strictly harder marks on
+list $l$. On each list take the following amount from the weight that
+multiplies its outcome probability, before the factor of one half.
+
+#table(columns:(1.6fr,1fr,1fr),align:(left,center,center),inset:5pt,
+ [Outcome on that list], [Debit on list 1], [Debit on list 2],
+ [Harder than $t$], [0], [0],
+ [At or below $t$, or empty], [$C E_2 (t)$], [$C E_1 (t)$])
+
+The eligible outcomes on list 1 have total probability $E_1 (t)$, also
+when a mark ties the real point. Both lists therefore pay precisely the
+credit after averaging. Signed survival obeys the same identity.
+There is no change in the sum of the signed weights on any draw.
+
+#headingline[Why square the survival?]
+Charging $C$ to every outcome can transfer infrared sensitivity into
+the hard spectrum. Charging only softer outcomes the full $C$ avoids
+that transfer but can give a large debit at the bottom of the shower.
+The second list supplies an independent suppression for this debit.
+This is a choice of higher orders in the resolved law.
+
+#headingline[What changes above a cut?]
+Fix the Born state. Relative to the projected law, the mean change in the
+weight with first-emission scale above $v$ is
+$ delta Sigma_(>v) =
+  1/2 integral_(t>v) C(t) ⟨ E_1 (v) E_2 (t)+E_2 (v) E_1 (t) ⟩ d Phi_"rad"
+  = Pi(v) integral_(t>v) C(t) Pi(t) d Phi_"rad" . $
+A softer credit cannot change this cumulant. Independence gives the
+second equality. The test concerns the first scale. Recoil after
+showering can move across the cut in either direction.
+
+#panel[*Power counting.* The real credit starts at $C$. Its debit
+on another emission needs one more branching. Hence $W+F$ contains
+$rho R^s+(R-R^s)+C=R$ at first order above the floor. The difference
+between $C Pi^2$ and $C Pi$ starts one power later. For $t >> p_(T 0)$,
+the affected fraction falls as $p_(T 0)^2/t^2$. This argument gives
+no small numerical bound at $t$ of order $p_(T 0)$.]
+
+#fine[*Generator replay.* #link(tests+"integrand/restoration_replay.json")[Eight comparisons] on four channels with the option on and off reproduce 2,400 events and 24,672 trials from the original instrument and its control. \
+Select #raw("deltar_isr_restore") with positive #raw("deltar_pt0"), remnant survival on and
+#raw("deltar_project") off. Keep #raw("deltar_fsr_ptmin") at zero to avoid removing a separate FSR term. \
+#link(code+"deltar_first.f90")[Ordered payments]   ·   #link(tests+"integrand/test_recover.py")[Enumeration and cumulants]   ·   #link(tests+"integrand/restoration_replay.py")[Build comparison]]
+
+#pagebreak()
+#chapter("51","Validation   /   Recoil after showering",[Where does the restored weight go?],
+[The same leading real coefficient can produce very different spectra near the shower cutoff. A fully showered comparison resolves the change across the 1 GeV matching floor.]) <restoreplots>
+
+#image("first_restore_recoil.svg",width:100%)
+#fine[Signed absolute rates after the parton shower. Points show the ratio to the same folded Δ sample, displaced inside each bin for visibility. Bars give one standard error including the integration uncertainty. The vertical ranges differ.]
+
+#headingline[Three ways to keep the resolved real term]
+All three use shower ordering, a common ceiling, the forward ISR extension,
+kernel 2, the hard calculation's evolution inputs and $p_(T 0)=2$ GeV.
+*Global* writes the complementary real with one survival and subtracts its
+weight from the whole Born sample. *Ordered* charges only the outcomes
+that it beats, including ties. *Restored* applies #link(<restore>)[§50] to
+$C$ and the global prescription to the rest. The grey *projection* control
+omits $C$, uses the shorter ISR proposal and imposes the additional
+massive FSR cutoff. These last two changes also enter comparisons to grey.
+
+#table(columns:(1.25fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4.3pt,
+ [Recoil bin], [Projection], [Global], [Ordered], [Restored],
+ [DY below 2],[+6.4 ± 1.2],[+22.1 ± 1.3],[−12.6 ± 1.1],[+1.8 ± 1.1],
+ [Higgs below 5],[−12.4 ± 1.4],[−8.0 ± 1.4],[−15.1 ± 1.4],[−13.1 ± 1.4],
+ [Top below 5],[+3.0 ± 2.5],[+7.2 ± 2.4],[−1.7 ± 2.3],[+2.4 ± 2.3],
+ [DY above 30],[+0.2 ± 1.0],[−2.4 ± 1.0],[+0.2 ± 1.0],[+0.6 ± 1.0],
+ [Higgs above 30],[+1.9 ± 0.6],[+0.5 ± 0.6],[+1.1 ± 0.6],[+0.9 ± 0.6],
+ [Top above 30],[−0.3 ± 0.6],[−0.4 ± 0.5],[0.0 ± 0.5],[−0.9 ± 0.5])
+#fine[Relative shifts from Δ in percent. Thresholds in GeV. The uncertainties on different columns share a reference. The samples use $2 times 2 times 1$ folding.]
+
+#panel(warn:true)[*The integrated Drell–Yan result hides a change of shape.*
+Restoration gives $-4.0 plus.minus 1.4$% below 1 GeV and
+$+11.8 plus.minus 2.0$% from 1 to 2 GeV. The recoil test gives
+$chi^2=78.2$ for 19 bins, down from 1134 and 1554 in the global and
+ordered variants. The Higgs deficit remains. The top recoil test gives
+$21.4$ for 19 bins, with two jets above 30 GeV down by $2.7 plus.minus 0.9$%.]
+
+#fine[#link(data+"first_restore_bins.csv")[Spectra in pb]   ·   #link(data+"first_restore_tests.csv")[Covariance tests]   ·   #link(data+"first_restore_samples.json")[Samples and options]   ·   #link(tests+"continuation/scale_spectra.py")[Analysis]]
+
+#pagebreak()
+#chapter("52","Validation   /   Independent samples",[Which changes repeat with new events?],
+[Repeat both sides with new hard and shower seeds. This checks whether a feature appears in the same bin when the reference also changes.]) <repeats>
+
+Use the projection control with kernel 2. For Higgs production use the
+shower coupling and PDF evolution of #link(<transport>)[§48]. For top pairs use
+the hard inputs. The first Δ samples contain 100,000 events each and Δr
+has 160,000 and 120,000. The repeats have 310,000 and 240,000 per method,
+respectively. The codes differ in revision. The active settings agree.
+
+#image("first_repeat_spectra.svg",width:100%)
+#fine[Signed rates per bin divided by the corresponding Δ rate. The two pairs
+are independent. The upper axes are linear to 10 GeV and logarithmic thereafter.
+The lower plots omit events without a second jet. Tests include overflow.]
+
+#headingline[Separate fluctuations from recurring shifts]
+#table(columns:(1.5fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4.4pt,
+ [Recoil, 19 bins],[Δ repeat],[Δr repeat],[Shift repeat],[Pooled Δr vs Δ],
+ [Higgs],[39.5],[12.8],[38.6],[67.7],
+ [Top pair],[12.1],[13.8],[16.0],[61.4])
+#fine[Each entry is a $chi^2$ with the full bin covariance. The third test compares
+the two estimates of $d sigma_(Delta r)-d sigma_Delta$ in pb. The last combines
+each method with weights proportional to its event counts, including independent
+normalisation errors.]
+
+In the 20–25 GeV Higgs bin, the excess drops from $6.1 plus.minus 1.4$%
+to $1.8 plus.minus 0.9$%. Δ alone moves up $3.2 plus.minus 1.3$%.
+For top pairs at 200–250 GeV the second deficit reaches $9.4 plus.minus 2.1$%.
+Here Δ moves up $8.0 plus.minus 3.6$% and Δr changes by less than 0.1%.
+Both bins were selected after inspecting the spectra.
+
+#panel[*Second jets.* After pooling, two jets above 30 GeV are down by
+$1.95 plus.minus 0.73$% for Higgs and $2.16 plus.minus 0.52$% for top.
+Their leading term needs two branchings relative to the Born.
+The corresponding recoil shifts above 30 GeV are $-1.04 plus.minus 0.32$%
+and $-0.57 plus.minus 0.32$%. Recoil starts one order earlier.]
+
+#fine[#link(data+"first_repeat_bins.csv")[All rate comparisons]   ·   #link(data+"first_repeat_tests.csv")[Tests]   ·   #link(data+"first_repeat_samples.json")[Events and seeds]   ·   #link(tests+"continuation/scale_repeat.py")[Estimator]]

@@ -1171,6 +1171,120 @@ def transport_control():
     axes[-1].set_xlabel("Minimum scale  [GeV]", size=8.5, labelpad=4)
     save(fig, "transport_control")
 
+def top_gluon_threshold():
+    """Two distinct scales. First-winning probabilities and integrated real loss."""
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.88))
+    fig.subplots_adjust(left=.083, right=.985, bottom=.18, top=.80, wspace=.31)
+    left, right = axes
+    for ax, title in zip(axes, ("Which history wins?", "Real term sent to the Born")):
+        ax.set_xscale("log")
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_title(title, fontsize=9.5, loc="left", pad=21.)
+        ax.tick_params(axis="both", labelsize=7.9, pad=2)
+        ax.grid(axis="y", zorder=0)
+    sample = [r for r in get("transport_mass") if r["test"] == "mass_transport13"
+              and r["sample"] == "all" and 1 <= float(r["t"]) <= 20]
+    for label, key, mark, color in (("ISR", "isr", "s", RUST), ("FSR", "fsr", "^", BLUE),
+                                     ("Empty", "sv", "o", TEAL)):
+        x, y, err = np.array([[float(d[k]) for d in sample] for k in ("t",key,key+"_se")])
+        left.errorbar(x, y*100, err*100, marker=mark, ms=3, lw=1.2, capsize=1.4,
+                      color=color, label=label)
+    left.axhline(0, color=GRAY, linewidth=.8, zorder=0)
+    left.set_xticks([1, 2, 3, 5, 10, 15, 20], ["1", "2", "3", "5", "10", "15", "20"])
+    left.set_xlabel("Evolution threshold  [GeV]", fontsize=8.4)
+    left.set_ylabel("Effect of the veto  [pp]", fontsize=8.4, labelpad=2.7)
+    for run, color, mark in (("1", BLUE, "o"), ("2", RUST, "^")):
+        rows = [r for r in get("repeat_mass") if r["run"] == run and int(r["cumulative"])
+                and float(r["low"]) <= 50]
+        x, y, err = np.array([[float(d[k]) for d in rows] for k in ("low","mass_pct","mass_pct_se")])
+        right.errorbar(x*(.969 if run == "1" else 1.031), y, err, color=color, marker=mark,
+                       ls="--" if run == "1" else "-", lw=1.1, ms=3.2, capsize=1.8,
+                       label=f"{int(rows[0]['n']):,} points")
+    right.set_yscale("log")
+    right.set_yticks([1e-6,1e-4,1e-2,1])
+    right.set_xticks([2, 5, 10, 20, 30, 50], ["2","5","10","20","30","50"])
+    right.set_xlabel(r"Minimum $p_{\rm T}(t\bar t)$  [GeV]", fontsize=8.4)
+    right.set_ylabel("Share of the real term  [%]", fontsize=8.4, labelpad=2)
+    for ax in axes:
+        ax.legend(loc="lower left", bbox_to_anchor=(-.02, 1), ncol=3, fontsize=7.4,
+                  handlelength=1.35, columnspacing=1.3, borderpad=.15, handletextpad=.51)
+    save(fig, "top_gluon_threshold")
+
+def restore_recoil():
+    """Four ways of handling the unassigned real term under smooth ISR."""
+    inputs = get("restore_bins")
+    plots = (("dy", "ll_pt", 20., (.44, 1.70, [.5, 1., 1.5])),
+             ("higgs", "h_pt", 30., (.64, 1.12, [.7, .85, 1.])),
+             ("top", "tt_pt", 60., (.78, 1.22, [.85, 1., 1.15])))
+    choices = (("rawmc", "Projection", GRAY, "v"),
+               ("retain", "Global", RUST, "s"),
+               ("keepord", "Ordered", PURPLE, "^"),
+               ("restore", "Restored", TEAL, "o"))
+    fig = plt.figure(figsize=(7.22, 3.28))
+    grid = fig.add_gridspec(1, 3, left=.084, right=.986, top=.791, bottom=.148, wspace=.31)
+    legend = [Line2D([], [], color=BLUE, lw=2., label="Δ")]
+    for j, (p, v, end, limits) in enumerate(plots):
+        for i, (suffix, label, color, sym) in enumerate(choices):
+            tag = p + "_" + suffix
+            rows = [r for r in inputs if r["tag"] == tag and r["var"] == v
+                    and float(r["high"]) <= end]
+            x = np.r_[0., [float(r["high"]) for r in rows]]
+            ref, y, ratio_, err = np.array([[float(r[k]) for r in rows]
+                                           for k in ("ref", "cand", "ratio", "ratio_se")])
+            if not i:
+                ax, bot = axis_pair(fig, grid[j], NAMES[j], j, r"Recoil $p_T$  [GeV]",
+                                    x, logx=False, logy=False, ratios=limits,
+                                    density="pb / GeV", ticks=np.linspace(0., end, 5 if j == 0 else 4))
+                step(ax, x, ref/np.diff(x), BLUE, lw=2.3)
+            if not j:
+                legend.append(Line2D([], [], color=color, marker=sym, ms=3., label=label, lw=1.2))
+            step(ax, x, y/np.diff(x), color, lw=1.25 if i == 3 else .97, ls="--" if i == 0 else "-")
+            bars(bot, x, ratio_, err, color, sym, offset=.22+.18*i, logx=False)
+            if np.any((ratio_ < limits[0]) | (ratio_ > limits[1])):
+                raise ValueError(f"central value cropped in {tag}")
+        ax.set_ylim(bottom=0., top=ax.get_ylim()[1]*1.04)
+    fig.legend(handles=legend, ncol=5, loc="upper center", columnspacing=1.55,
+               bbox_to_anchor=(.51,1.006), fontsize=8.55, handlelength=2.)
+    save(fig, "restore_recoil")
+
+
+def repeat_spectra():
+    """Independent repeats of two representative prescriptions."""
+    inputs = get("repeat_bins")
+    choices = (("first", "First pair", RUST, "s"), ("second", "Independent repeat", TEAL, "o"))
+    legend = [Line2D([], [], color=c, label=t, marker=m, ms=3.3, lw=0)
+              for _,t,c,m in choices]
+    fig, panels = plt.subplots(2, 2, figsize=(7.18, 4.27))
+    fig.subplots_adjust(left=.082, right=.98, top=.812, bottom=.112, wspace=.235, hspace=.56)
+    plots = (("higgs", "h_pt", "Higgs recoil", 220.), ("top", "tt_pt", "Top-pair recoil", 400.),
+             ("higgs", "j2_pt", "Higgs · second jet", 130.), ("top", "j2_pt", "Top pair · second jet", 170.))
+    for j, (ax, (proc, var, name, extent)) in enumerate(zip(panels.flat, plots)):
+        cut = 10. if j > 1 else 0.
+        ax.set_title(name, loc="left", size=9.25, pad=4)
+        ax.axhline(1., lw=1., color=BLUE)
+        ax.grid(axis="y")
+        ax.set_xlabel(r"$p_T$  [GeV]", size=8.5, labelpad=1)
+        if j % 2 == 0:
+            ax.set_ylabel("Ratio to Δ", size=8.5, labelpad=2)
+        ax.set_xscale("log" if cut else "symlog", **({} if cut else dict(linthresh=10., linscale=.48)))
+        ticks = ([0, 5, 10, 20, 50, 100, 200] if not cut else [10, 15, 20, 30, 50, 80, 120])
+        ax.set_xticks(ticks, [str(t) for t in ticks])
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_xlim(cut, extent)
+        ax.tick_params(labelsize=7.9, pad=2)
+        for i, (which, title, color, sym) in enumerate(choices):
+            rows = [r for r in inputs if r["process"] == proc and r["var"] == var
+                    and r["test"] == which and cut <= float(r["low"]) < extent]
+            x = np.r_[cut, [float(r["high"]) for r in rows]]
+            assert x[-1] == extent
+            yy, ee = np.array([[float(r[k]) for r in rows] for k in ("ratio", "ratio_se")])
+            bars(ax, x, yy, ee, color, sym, .35+.3*i, logx=bool(cut))
+        ax.yaxis.set_major_locator(MaxNLocator(4, steps=(1, 2, 2.5, 5, 10)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.2f}"))
+    fig.legend(handles=legend, ncol=2, loc="upper center", columnspacing=3.,
+               bbox_to_anchor=(.5, 1.01), fontsize=8.7, handlelength=1.3)
+    save(fig, "repeat_spectra")
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -1201,3 +1315,6 @@ if __name__ == '__main__':
     bound_derivative()
     density_limit()
     transport_control()
+    top_gluon_threshold()
+    restore_recoil()
+    repeat_spectra()

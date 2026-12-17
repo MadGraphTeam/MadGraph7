@@ -1,0 +1,218 @@
+[
+  {
+    "tag": "higgs_match",
+    "seed": 2916098,
+    "n": 100000,
+    "lhe": "002833cb72b861da50e15cb54f775f3d77834950c0fc46676b4129e3c3ca2128",
+    "nominal": "2f576df86c944e269df56b4031b75254681deef066f54a382f8af703a0f44ca1",
+    "options": {
+      "mode": 0
+    },
+    "source": "2fbe11851274a69a34f0928055dc1f0602f076a67f347bff3a1d8d95b365e30d",
+    "manifest": "",
+    "generation_seed": 7622
+  },
+  {
+    "tag": "higgs_pscale",
+    "seed": 1319717,
+    "n": 160000,
+    "lhe": "f2a64b81099c62118cbd03990107580cf36faa5a847d5789caefec26c5c083ab",
+    "nominal": "fd86e9681be658e8022ba117a93a03c7921e91b37540b3f012070f5b3864ad63",
+    "options": {
+      "mode": 3,
+      "qcut": 1.0,
+      "ratio": 1.5,
+      "density": 1.0,
+      "running": true,
+      "kernel": 2,
+      "sudakov_remnant": true,
+      "run_hard": false,
+      "screen": 1,
+      "pt0": 2.0,
+      "project": true,
+      "dipoles": false,
+      "pdf": true,
+      "ordering": 2,
+      "shared": 0.0,
+      "ordered": false,
+      "fsr_ptmin": 0.5,
+      "isr_cover": false,
+      "isr_restore": false,
+      "hf_guard": false,
+      "born_scales": false,
+      "control": {
+        "born": false,
+        "alpha": true,
+        "pdf": 13,
+        "native": "0ce0bda18e1895c64973f1b731b08540bb7293af8c65a64e9f3c16edd9a83988",
+        "files": {
+          "first_profile.txt": "245784f27d704f9ce18558b44ce7fba5f9ce2790d649a84101180661f115bd21",
+          "NNPDF23_lo_as_0130_qed_0000.dat": "5ac9499dcf7f6fe0a363f89f9320782f412eb91732725f7c435f0e2c119e2bf0",
+          "NNPDF23_nlo_as_0119_qed_0000.dat": "8315541674b604fe82ba900436255551fda350c98fdd4d1190b398ed2423accc",
+          "transport_pdf.cc": "47308d5bfa261c5ff9a02130617e8ce5376fd97a5f65015ce88a6be05a3ebef5",
+          "libpythia8.a": "010940289195f39223852e5520cb72add957ffac02a6504abf5ce228927239d5",
+          "transport_pdf.o": "60c202270b3ff9dfd1c45a86022b334f7b289e64dd57cafc0600599edfcd450a",
+          "makefile_fks_dir": "12ab1264cca2d6b3e7a42df681a6246deed0bf2410761dbc3a7388840c880d16",
+          "deltar_local.f": "279b7fd80a5dfee513e101db8051b8605ec0b4d769bb44a4cc90a39957907594"
+        }
+      }
+    },
+    "source": "279b7fd80a5dfee513e101db8051b8605ec0b4d769bb44a4cc90a39957907594",
+    "manifest": "500b4be75fa3ac6b5fa06810fc63387936b4a3493495c5fc921371834849538b",
+    "generation_seed": 10302
+  },
+  {
+    "tag": "higgs_refcheck",
+    "seed": 2597488,
+    "n": 310000,
+    "lhe": "1ed9d9f137147f199faad5f0f9bc37c01e21ed3881b1c9877bfde5fe94fdcae5",
+    "nominal": "ef4281ef02f2adb22ea0dcdda2a07f3d024b5474f1559d25d42e6dba8bca1d40",
+    "options": {
+      "mode": 0
+    },
+    "source": "0ce0bda18e1895c64973f1b731b08540bb7293af8c65a64e9f3c16edd9a83988",
+    "manifest": "",
+    "generation_seed": 10441
+  },
+  {
+    "tag": "higgs_psrep",
+    "seed": 3041023,
+    "n": 310000,
+    "lhe": "b31fbb6e2b5fe1b499a29559f7743093b969c4adc86513052e48fdf994818fbd",
+    "nominal": "25487404106eb3896da835b3b963e56b48993546ae0ea1de5d2fde4a19350f16",
+    "options": {
+      "mode": 3,
+      "qcut": 1.0,
+      "ratio": 1.5,
+      "density": 1.0,
+      "running": true,
+      "kernel": 2,
+      "sudakov_remnant": true,
+      "run_hard": false,
+      "screen": 1,
+      "pt0": 2.0,
+      "project": true,
+      "dipoles": false,
+      "pdf": true,
+      "ordering": 2,
+      "shared": 0.0,
+      "ordered": false,
+      "fsr_ptmin": 0.5,
+      "isr_cover": false,
+      "isr_restore": false,
+      "hf_guard": false,
+      "born_scales": false,
+      "control": {
+        "born": false,
+        "alpha": true,
+        "pdf": 13,
+        "native": "0ce0bda18e1895c64973f1b731b08540bb7293af8c65a64e9f3c16edd9a83988",
+        "files": {
+          "first_profile.txt": "245784f27d704f9ce18558b44ce7fba5f9ce2790d649a84101180661f115bd21",
+          "NNPDF23_lo_as_0130_qed_0000.dat": "5ac9499dcf7f6fe0a363f89f9320782f412eb91732725f7c435f0e2c119e2bf0",
+          "NNPDF23_nlo_as_0119_qed_0000.dat": "8315541674b604fe82ba900436255551fda350c98fdd4d1190b398ed2423accc",
+          "transport_pdf.cc": "47308d5bfa261c5ff9a02130617e8ce5376fd97a5f65015ce88a6be05a3ebef5",
+          "libpythia8.a": "010940289195f39223852e5520cb72add957ffac02a6504abf5ce228927239d5",
+          "transport_pdf.o": "60c202270b3ff9dfd1c45a86022b334f7b289e64dd57cafc0600599edfcd450a",
+          "makefile_fks_dir": "12ab1264cca2d6b3e7a42df681a6246deed0bf2410761dbc3a7388840c880d16",
+          "deltar_local.f": "279b7fd80a5dfee513e101db8051b8605ec0b4d769bb44a4cc90a39957907594"
+        }
+      }
+    },
+    "source": "279b7fd80a5dfee513e101db8051b8605ec0b4d769bb44a4cc90a39957907594",
+    "manifest": "500b4be75fa3ac6b5fa06810fc63387936b4a3493495c5fc921371834849538b",
+    "generation_seed": 10442
+  },
+  {
+    "tag": "top_match",
+    "seed": 4336719,
+    "n": 100000,
+    "lhe": "a52ddd84e00e8ba68fd735b9c3406eb1a348d03d21326762f4ca7965e867d787",
+    "nominal": "9a9ef9eb58e61c174cd4cff4bef84469d81f5d3a546f2d7cf219dff86b0b70fe",
+    "options": {
+      "mode": 0
+    },
+    "source": "2fbe11851274a69a34f0928055dc1f0602f076a67f347bff3a1d8d95b365e30d",
+    "manifest": "",
+    "generation_seed": 7623
+  },
+  {
+    "tag": "top_rawmc",
+    "seed": 4480156,
+    "n": 120000,
+    "lhe": "35d61d4542e85e63d4b0de8d814c7ad3b1c266c6c28151dae5ed491e34f3b258",
+    "nominal": "cd56e22dcf3145e993fa599e46da2472fedd9ef0413ded76059be08d7d208bab",
+    "options": {
+      "mode": 3,
+      "qcut": 1.0,
+      "ratio": 1.5,
+      "density": 1.0,
+      "running": true,
+      "kernel": 2,
+      "sudakov_remnant": true,
+      "run_hard": false,
+      "screen": 1,
+      "pt0": 2.0,
+      "project": true,
+      "dipoles": false,
+      "pdf": true,
+      "ordering": 2,
+      "shared": 0.0,
+      "ordered": false,
+      "fsr_ptmin": 0.5,
+      "isr_cover": false,
+      "isr_restore": false,
+      "hf_guard": false,
+      "born_scales": false
+    },
+    "source": "5fa553e7c99cbba238e91934dcb1b54835ef6f12ef1147ec25e85a825a9105a4",
+    "manifest": "",
+    "generation_seed": 9941
+  },
+  {
+    "tag": "top_refcheck",
+    "seed": 3701825,
+    "n": 240000,
+    "lhe": "7c5332de477ea23089b0b714d79523c972013c100383a1816c40576553fbce80",
+    "nominal": "bc179f5135d1923903dad6179b4237e04725108e86e4a7d1975f9f42a6f7769f",
+    "options": {
+      "mode": 0
+    },
+    "source": "0ce0bda18e1895c64973f1b731b08540bb7293af8c65a64e9f3c16edd9a83988",
+    "manifest": "",
+    "generation_seed": 9961
+  },
+  {
+    "tag": "top_check",
+    "seed": 4063956,
+    "n": 240000,
+    "lhe": "4fb3acb498ad10a2acfbbb3d2e132ea78cff3e7b44e7c1f95872de56e29410f4",
+    "nominal": "b85f6702a67e9adde0832111c7d7d2f55fdc1d1387dcb0e199d58c1a5f8ff055",
+    "options": {
+      "mode": 3,
+      "qcut": 1.0,
+      "ratio": 1.5,
+      "density": 1.0,
+      "running": true,
+      "kernel": 2,
+      "sudakov_remnant": true,
+      "run_hard": false,
+      "screen": 1,
+      "pt0": 2.0,
+      "project": true,
+      "dipoles": false,
+      "pdf": true,
+      "ordering": 2,
+      "shared": 0.0,
+      "ordered": false,
+      "fsr_ptmin": 0.5,
+      "isr_cover": false,
+      "isr_restore": false,
+      "hf_guard": false,
+      "born_scales": false
+    },
+    "source": "0ce0bda18e1895c64973f1b731b08540bb7293af8c65a64e9f3c16edd9a83988",
+    "manifest": "",
+    "generation_seed": 9962
+  }
+]

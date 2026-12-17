@@ -39,6 +39,10 @@ are separate experiments. They do not enter the event counts on page one.
 | [Projection](first_projection.csv), [tests](first_projection_tests.csv), [inputs](first_projection.json) | [Direct real integrals](../../../../tests/validation/deltar/local_emission/integrand/README.md). Low edges in GeV, rates in pb. Cumulative cuts overlap. |
 | [Density dependence](first_density.csv), [provenance](first_density.json) | [Paired estimates](../../../../tests/validation/deltar/local_emission/sudakov/README.md) of missing integrated intensity and bounds on the increase in survival. The bounds are probabilities, before conversion to percentage points. |
 | [Shower input tests](first_transport.csv), [checks](first_transport.json) | On common Born events, `sv` gives no emission, `isr` and `fsr` give the competing probabilities and `iisr` and `ifsr` the integrated intensities. A row ending in `_py13` subtracts the nominal Pythia estimate. |
+| [Massive shower support](first_transport_mass.csv), [checks](first_transport_mass.json) | Paired top shower study. Rows prefixed `mass_` give the difference when imposing the 0.5 GeV gluon veto minus omitting it, in probability units. |
+| [Top projection repeat](first_repeat_mass.csv), [tests](first_repeat_mass_tests.csv), [inputs](first_repeat_mass.json) | Two independent integrations. The `mass` column is the projected real coefficient in pb. The test of `sample_loss` against `loss` uses disjoint recoil bins. |
+| [Restoration](first_restore_bins.csv), [tests](first_restore_tests.csv), [runs](first_restore_samples.json) | Signed rates in pb after showering. Each process shares one reference across its four alternatives. The last rapidity bin is inclusive. The rapidity selection uses only low recoil. |
+| [Independently generated pairs](first_repeat_bins.csv), [tests](first_repeat_tests.csv), [runs](first_repeat_samples.json) | `change` compares the two absolute shifts in pb. `pooled` combines independent inputs using event counts within each method. For `below` the single threshold denotes the upper bound. |
 
 ## Earlier studies
 

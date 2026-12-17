@@ -1,0 +1,41 @@
+[
+  {
+    "sha": "ee8cdc29bc1c962c9c88795a78fb8986399ac5a68740f64e2f456ff0fb2de011",
+    "events": 10000,
+    "prob_error": 8.881784197001252e-16,
+    "rate_error": 4.973799150320701e-14,
+    "process": "top",
+    "nref": 120,
+    "ncontrol": 48,
+    "sample": "9a57d32db6f7bb41a130b9104c6fac60afdfc9e9742bcb41af5b6ae44c6dc047",
+    "profile": {
+      "first_profile.txt": "245784f27d704f9ce18558b44ce7fba5f9ce2790d649a84101180661f115bd21",
+      "libpythia8.a": "010940289195f39223852e5520cb72add957ffac02a6504abf5ce228927239d5",
+      "transport_pdf.cc": "28413a9339aae1e02ccf700d5b036a69267d89afeb1fccbad3bbfd8c8ce40e3a",
+      "deltar_local.f": "b3b143bf1fb7611f24df1c056bcf940c25341c773367a03d50c571d4fa475bb3",
+      "NNPDF23_lo_as_0119_qed_0000.dat": "9303fa5d639cae20c08ba26d6dacb8419be5c8ff4ce7eb450000d21f3dc9334e",
+      "NNPDF23_nlo_as_0119_qed_0000.dat": "8315541674b604fe82ba900436255551fda350c98fdd4d1190b398ed2423accc",
+      "NNPDF23_nnlo_as_0119_qed_0000.dat": "a6d23361a7292c4a14312d96c0ac5d6bf0543577ab2b4bc42d0d12de48aed753",
+      "NNPDF23_lo_as_0130_qed_0000.dat": "5ac9499dcf7f6fe0a363f89f9320782f412eb91732725f7c435f0e2c119e2bf0"
+    },
+    "ref": "c86dac693dd383179a3de9b6fdd658de1cf2181f5488884c565be58d7c2202ac",
+    "pdf15": "82c104d29ffecd6db7af7df2875acee0afc1110a2ed2ef459a09032fb4ace8a9",
+    "nlo": "2ee6faf8a8297041f4c8db2953bfe6a0ec6f589cb028fdf46dcaa2bb45a8798e",
+    "baseline": {
+      "sha": "9652cd97e79eedcb5298aad2eda7b27b373e844f8685fff8e02c857925d49a11",
+      "events": 10000,
+      "prob_error": 8.881784197001252e-16,
+      "rate_error": 4.973799150320701e-14
+    },
+    "baseline_profile": {
+      "first_profile.txt": "245784f27d704f9ce18558b44ce7fba5f9ce2790d649a84101180661f115bd21",
+      "libpythia8.a": "010940289195f39223852e5520cb72add957ffac02a6504abf5ce228927239d5",
+      "transport_pdf.cc": "28413a9339aae1e02ccf700d5b036a69267d89afeb1fccbad3bbfd8c8ce40e3a",
+      "deltar_local.f": "ad7a56330d14f293ebda262fdd80cc26fd5c2ad5cb5123caf2036ed982f6261a",
+      "NNPDF23_lo_as_0119_qed_0000.dat": "9303fa5d639cae20c08ba26d6dacb8419be5c8ff4ce7eb450000d21f3dc9334e",
+      "NNPDF23_nlo_as_0119_qed_0000.dat": "8315541674b604fe82ba900436255551fda350c98fdd4d1190b398ed2423accc",
+      "NNPDF23_nnlo_as_0119_qed_0000.dat": "a6d23361a7292c4a14312d96c0ac5d6bf0543577ab2b4bc42d0d12de48aed753",
+      "NNPDF23_lo_as_0130_qed_0000.dat": "5ac9499dcf7f6fe0a363f89f9320782f412eb91732725f7c435f0e2c119e2bf0"
+    }
+  }
+]
