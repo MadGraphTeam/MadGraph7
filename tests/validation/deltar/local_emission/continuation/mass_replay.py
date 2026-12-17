@@ -24,6 +24,24 @@ import lhe_audit
 from analyse_histories import records
 from signs import read_lhe
 
+# Use the invariant definition after converting to shower masses. The
+# production ISR shortcut assumes a massless emitted FKS parton. A large
+# longitudinal boost can hide a nonzero beam mass in a relative tolerance
+# on E - |pz|. The audit needs the actual on-shell four-vectors, including
+# those mass terms. Keep generation and both pre-conversion checks intact.
+POST_ISR = """      if (Hevents.and.orig_j.le.2) then
+         block
+         double precision total(0:3),ss,di,mij
+         total=p(:,1)+p(:,2)
+         ss=total(0)**2-sum(total(1:3)**2)
+         di=total(0)*p(0,orig_i)-dot_product(total(1:3),p(1:3,orig_i))
+         mij=2d0*(p(0,orig_i)*p(0,orig_j)-dot_product(p(1:3,orig_i),p(1:3,orig_j)))
+         if (ss.le.0d0) error stop 'mass replay: nonpositive invariant'
+         qafter=sqrt(max(0d0,2d0*di/ss*mij))
+         end block
+      endif
+"""
+
 EDITS = (
     ("      use mint_module\n      use process_module\n",
      """      use mint_module
@@ -71,6 +89,7 @@ def instrument(source):
     for before, after in EDITS:
         if settings in (['1'], ['2']):
             after = after.replace(',ii,jj)', ',ii,jj,1)').replace(',orig_i,orig_j)', ',orig_i,orig_j,1)')
+            after = after.replace('      if (mr_unit.eq.0)', POST_ISR+'      if (mr_unit.eq.0)')
         if settings == ['2']:
             # Recompute the complement cap independently at each mass stage.
             # W and F share the same evolution ordering in the integrand.

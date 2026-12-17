@@ -239,6 +239,11 @@ selection, after regenerating the point, and after the mass adjustment. It
 works in a private copy, compares the event records and both generation
 audits with the originals, then joins the records by particle digest. The
 LHE audit checks both the original ceiling and the shifted kinematics.
+For ISR ordered in the evolution variable, evaluate the post-conversion
+invariants with all four components, including the small light-cone
+component of the incoming massive quark. The massless shortcut can change
+the audit result under a longitudinal boost. The generation formula and
+the ceiling written before the mass adjustment are unchanged.
 The optional `run.py --mass-replay` takes the same CSV. A failed replay or
 an unexplained discrepancy means the ceiling check is unresolved.
 
