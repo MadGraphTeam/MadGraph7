@@ -1285,6 +1285,61 @@ def repeat_spectra():
                bbox_to_anchor=(.5, 1.01), fontsize=8.7, handlelength=1.3)
     save(fig, "repeat_spectra")
 
+def input_shifts():
+    """One pair of hard samples per panel, with a shared Delta denominator."""
+    rows = get("transport_bins")
+    panels = (("dy", "ll_pt", "Drell–Yan", 2),
+              ("higgs", "h_pt", "Higgs", 5), ("top", "tt_pt", "Top pair", 5))
+    variants = [("restore", "Hard coupling and PDFs", RUST, "s"),
+                ("psrestore", "Shower coupling and PDF evolution", TEAL, "o")]
+    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.37))
+    fig.subplots_adjust(left=.078, right=.978, top=.82, bottom=.113, wspace=.295, hspace=.56)
+    for k, ax in enumerate(axes.flat):
+        i = k % 3
+        proc, var, name, cut = panels[i]
+        upper = k < 3
+        if upper:
+            extent = (100., 130., 200.)[i]
+            ax.set_title(name + "  ·  recoil", loc="left", fontsize=9.2, pad=4)
+            ax.set_xscale("symlog", linthresh=10, linscale=.54)
+            ticks = [0, 5, 10, 20, 50, 100] + ([200] if i == 2 else [])
+            xlabel = r"$p_T$   [GeV]"
+        else:
+            var = "absy"
+            extent = 4. if i < 2 else 2.5
+            ticks = [0, 1, 2, 3, 4] if i < 2 else [0, 1, 2]
+            ax.set_title(name + rf"  ·  $p_T<{cut}$ GeV", loc="left", fontsize=9.2, pad=4)
+            xlabel = r"$|y|$"
+        ax.axhline(1., lw=1., color=BLUE)
+        ax.grid(axis="y")
+        if i == 0:
+            ax.set_ylabel("Ratio to Δ", size=8.5, labelpad=2)
+        ax.set_xlabel(xlabel, size=8.6, labelpad=1)
+        ax.set_xticks(ticks, [str(v) for v in ticks])
+        ax.set_xlim(0, extent)
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.tick_params(labelsize=7.8, pad=2)
+        ref = None
+        for j, (suffix, label, col, mark) in enumerate(variants):
+            r = [row for row in rows if row["tag"] == proc + "_" + suffix and
+                 row["var"] == var and float(row["low"]) < extent]
+            x = np.r_[[float(a["low"]) for a in r], extent]
+            assert x[0] == 0. and np.all(np.diff(x) > 0)
+            assert all(min(float(a["high"]), extent) == b for a, b in zip(r, x[1:]))
+            r0 = [a["ref"] for a in r]
+            if ref is not None:
+                assert r0 == ref
+            ref = r0
+            y, e = np.array([[float(a[t]) for a in r] for t in ("ratio", "ratio_se")])
+            bars(ax, x, y, e, col, mark, .34+.32*j, logx=False)
+        ax.yaxis.set_major_locator(MaxNLocator(4, steps=(1, 2, 2.5, 5, 10)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.2f}"))
+    handles = [Line2D([], [], color=c, label=s, marker=m, ms=3.4, lw=0)
+               for _,s,c,m in variants]
+    fig.legend(handles=handles, loc="upper center", ncol=2, columnspacing=2,
+               bbox_to_anchor=(.5, 1.01), fontsize=8.9, handlelength=1.25)
+    save(fig, "input_shifts")
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -1318,3 +1373,4 @@ if __name__ == '__main__':
     top_gluon_threshold()
     restore_recoil()
     repeat_spectra()
+    input_shifts()

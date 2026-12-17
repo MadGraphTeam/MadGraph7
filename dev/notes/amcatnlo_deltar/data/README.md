@@ -43,6 +43,9 @@ are separate experiments. They do not enter the event counts on page one.
 | [Top projection repeat](first_repeat_mass.csv), [tests](first_repeat_mass_tests.csv), [inputs](first_repeat_mass.json) | Two independent integrations. The `mass` column is the projected real coefficient in pb. The test of `sample_loss` against `loss` uses disjoint recoil bins. |
 | [Restoration](first_restore_bins.csv), [tests](first_restore_tests.csv), [runs](first_restore_samples.json) | Signed rates in pb after showering. Each process shares one reference across its four alternatives. The last rapidity bin is inclusive. The rapidity selection uses only low recoil. |
 | [Independently generated pairs](first_repeat_bins.csv), [tests](first_repeat_tests.csv), [runs](first_repeat_samples.json) | `change` compares the two absolute shifts in pb. `pooled` combines independent inputs using event counts within each method. For `below` the single threshold denotes the upper bound. |
+| [First-emission inputs](first_transport_bins.csv), [tests](first_transport_tests.csv), [samples](first_transport_samples.json) | The restored samples use hard or shower evolution. The projection controls use the same two input choices. Each absolute spectrum shares its process-specific Δ denominator. |
+| [Evolution replay](first_evolution_replay.json) and [Drell–Yan spectra](first_live_dy_bins.csv), [tests](first_live_dy_tests.csv), [samples](first_live_dy_samples.json) | The replay uses one fixed training grid and seed with four input choices. The spectra use separate full exports, a common 420,000-event Δ reference and the nominal shower. |
+| [Drell–Yan events](first_live_dy_events.csv) and [signed audit](first_live_dy_signed.csv) | Raw merged counts by class and sign, extracted from `events.csv` and `compare.csv` of the `dy_live` audit. |
 
 ## Earlier studies
 

@@ -1,0 +1,11 @@
+export,scope,source,cls,sign,observed,pred_trigger,err_trigger,z_trigger,pred_proposal,err_proposal,z_proposal
+dy_live,total,merged,S0,pos,17322,,,,,,
+dy_live,total,merged,S0,neg,195,,,,,,
+dy_live,total,merged,W,pos,175458,,,,,,
+dy_live,total,merged,W,neg,277,,,,,,
+dy_live,total,merged,F,pos,26748,,,,,,
+dy_live,total,merged,F,neg,0,,,,,,
+dy_live,total,merged,H,pos,202206,,,,,,
+dy_live,total,merged,H,neg,277,,,,,,
+dy_live,total,merged,all,pos,219528,,,,,,
+dy_live,total,merged,all,neg,472,,,,,,

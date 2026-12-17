@@ -222,7 +222,8 @@ generation cost. Gains for individual analysis bins can differ.]
  refbody("36–39", <large>, [Sudakov curvature and PDFs]),
  refbody("40–46", <compete>, [Recoil and perturbative checks]),
  refbody("47–49", <screening>, [Screening and shower inputs]),
- refbody("50–52", <restore>, [Restoration and independent repeats]))
+ refbody("50–52", <restore>, [Restoration and independent repeats]),
+ refbody("53–54", <inputmoves>, [Sensitivity to the shower inputs]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -2217,3 +2218,90 @@ The corresponding recoil shifts above 30 GeV are $-1.04 plus.minus 0.32$%
 and $-0.57 plus.minus 0.32$%. Recoil starts one order earlier.]
 
 #fine[#link(data+"first_repeat_bins.csv")[All rate comparisons]   ·   #link(data+"first_repeat_tests.csv")[Tests]   ·   #link(data+"first_repeat_samples.json")[Events and seeds]   ·   #link(tests+"continuation/scale_repeat.py")[Estimator]]
+
+#pagebreak()
+#chapter("53","Validation   /   First-emission inputs",[Why a small inclusive shift can mislead],
+[Compare the restored real term with the same Δ shower in each panel. Change the coupling and the incoming parton evolution in the Δr first step together.]) <inputmoves>
+
+#image("first_input_shifts.svg",width:100%)
+#fine[Absolute signed spectra divided by Δ. One standard error per bin. The two
+series share the Δ denominator. Above, the axis is linear up to 10 GeV, then
+logarithmic. Below, the final Drell–Yan and Higgs points include $abs(y)>=3.5$.
+The top plots stop at $abs(y)=2.5$ because very few pairs reach larger rapidities.]
+
+#headingline[Difference from Δ in the low-recoil selection]
+#table(columns:(1.5fr,1fr,1fr,1fr),align:(left,right,right,right),inset:4.5pt,
+ [Inputs for Δr],[Drell–Yan],[Higgs],[Top pair],
+ [Hard calculation],[$+1.8 plus.minus 1.1$%],[$-13.1 plus.minus 1.4$%],[$+2.4 plus.minus 2.3$%],
+ [Shower evolution],[$+4.4 plus.minus 1.1$%],[$-1.9 plus.minus 1.4$%],[$+8.5 plus.minus 2.4$%],
+ [Recoil $chi^2$, hard],[78.2],[173.3],[21.4],
+ [Recoil $chi^2$, shower],[75.7],[48.1],[45.5])
+#fine[The $chi^2$ uses all 19 recoil bins with their covariance, including overflow.
+The first two rows integrate the selections in the lower panels. Kernel 2,
+#link(<restore>)[restoration], common shower ceiling, 2 × 2 × 1 folding.
+The hard difference and hard luminosities are unchanged. Inputs follow #link(<transport>)[§48].]
+
+*Drell–Yan.* Below 2 GeV, the hard-input result moves from $-13.9 plus.minus 2.8$%
+at $abs(y)<0.5$ to $+28.6 plus.minus 4.0$% at $abs(y)>=3.5$. Changing the
+evolution closes the central bin, leaving $+18.6 plus.minus 3.5$% forward.
+At larger rapidity one incoming momentum fraction becomes small. The
+relative gluon and sea-quark densities there enter backward evolution.
+Changing the PDFs and coupling together fails to remove the full trend.
+
+*Higgs and top.* The same change brings the Higgs spectrum closer to Δ
+and moves top pairs further away. Above 30 GeV, the resulting differences
+are $+0.14 plus.minus 0.55$% and $-1.39 plus.minus 0.52$%. Agreement in
+that region places little constraint on the first few GeV.
+
+#fine[#link(data+"first_transport_bins.csv")[Rates and errors]   ·   #link(data+"first_transport_tests.csv")[Tests]   ·   #link(data+"first_transport_samples.json")[Samples]   ·   #link(tests+"continuation/scale_spectra.py")[Analysis]]
+
+#pagebreak()
+#chapter("54","Validation   /   Shower interface",[Which part of the shower did we change?],
+[MG generates the first emission. Pythia can now supply its coupling and incoming parton evolution independently. This tests how much of the recoil difference comes from those two inputs.]) <evoimpl>
+
+#headingline[The four settings of #raw("deltar_evolution")]
+A separate instance reads the nominal proton-beam shower settings at generation.
+For option 3, the initial-state rate uses
+$ L(t)= (alpha_s^"PS"(sqrt(t^2+p_(T 0)^2)))/(alpha_s^"hard"(mu_(R,R))) thin L_"PDF"^"PS"(t) . $
+Both ends of each PDF ratio in #link(<transport>)[§48] use set 13.
+This choice keeps the hard luminosities, the native subtraction and the
+fixed-scale hard difference. Final-state radiation uses $alpha_s^"PS"(t)$
+and no PDF factor. The shower runs at one loop with $alpha_s(m_Z)=0.118$.
+If any of the four PDF values is nonpositive the evolution factor is
+set to one. This convention needs special scrutiny at flavour thresholds.
+
+#table(columns:(1fr,1.45fr,1.55fr,1.28fr,1.28fr,1fr),align:(left,left,left,right,right,right),inset:4pt,
+ [Option],[Coupling],[PDF evolution],[$I$ (pb)],[$J$ (pb)],[Trials],
+ [0],[Hard],[Hard],[23.24204],[23.34039],[1,222],
+ [1],[Shower],[Hard],[23.24204],[23.36175],[1,202],
+ [2],[Hard],[Shower],[23.24204],[23.31623],[1,236],
+ [3],[Shower],[Shower],[23.24204],[23.33375],[1,236])
+#fine[One $u overline(u)$ channel, 900 draws per iteration, two iterations and 200 events per run.
+$I$ is the signed integral, $J$ the integral of absolute weights.
+Digits show agreement at the same random points. The statistical error on $I$ is 0.47 pb.]
+
+The signed sum is unchanged on each draw. The absolute integral and event
+selection can move. At option 0 the event file and both audit files reproduce
+the earlier binary byte for byte. On the same channel the grid reader refused
+65 altered inputs and generated events with the original grid.
+
+#headingline[Drell–Yan below 2 GeV with independent full samples]
+#table(columns:(1fr,1.14fr,1.2fr,1.12fr,1.08fr),align:(left,right,right,right,right),inset:4pt,
+ [Sample],[Events],[$sigma$ (pb)],[$abs(y)<0.5$],[$abs(y)>=3.5$],
+ [Δ],[420,000],[$243.0 plus.minus 1.0$],[Reference],[Reference],
+ [Δr, 0],[195,000],[$244.9 plus.minus 1.5$],[$-10.8 plus.minus 2.0$%],[$+20.8 plus.minus 2.5$%],
+ [Δr, 3],[220,000],[$249.9 plus.minus 1.4$],[$-4.3 plus.minus 2.0$%],[$+17.4 plus.minus 2.3$%])
+#fine[Last two columns give differences relative to Δ. Both Δr runs include the heavy-flavour guard, restored real term, kernel 2, shower ordering and a common ceiling. All three use 2 × 2 × 1 folding.]
+
+With option 3, 472 of 220,000 events are negative (0.215%). There are
+195 in $S_0$, 277 in $W$ and none in $F$. The #link(data+"first_live_dy_signed.csv")[bound audit]
+finds 21 events above their unweighting limit, costing about 0.002% of the
+absolute integral.
+
+#panel(warn:true)[*The forward excess persists.* The eight-bin rapidity $chi^2$ drops
+from 213 to 126. Above 30 GeV the rate changes relative to Δ by
+$+0.3 plus.minus 0.7$% and $+0.2 plus.minus 0.6$%, respectively.
+Agreement at high recoil leaves the first-emission kernel, its support
+and the recoil map to be tested at small scales.]
+
+#fine[#link("https://github.com/ValentinHirschi/pythia8/blob/8a2dd2c089eaedf77683eeaf5232cae76537ffc5/include/Pythia8Plugins/DeltaREvolution.h")[Shower inputs]   ·   #link(code+"deltar_shower.cc")[C interface]   ·   #link(data+"first_evolution_replay.json")[Channel replay]   ·   #link(data+"first_live_dy_events.csv")[Counts]   ·   #link(data+"first_live_dy_bins.csv")[Spectra]   ·   #link(data+"first_live_dy_tests.csv")[Tests]   ·   #link(data+"first_live_dy_samples.json")[Samples]]
