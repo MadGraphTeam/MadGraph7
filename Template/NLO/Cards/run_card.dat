@@ -111,7 +111,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_isr_cover lines
+                    ! reads only the deltar_qcut to deltar_born_scales lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
                     ! merging, two protons, pure [QCD], nominal weight only
@@ -197,6 +197,16 @@ $ion_pdf
  %(deltar_isr_cover)s = deltar_isr_cover ! mode 3 only: extend the angular
                     ! range of the asymmetric ISR map to cover all
                     ! resolved angles. False keeps the fixed cutoff.
+ %(deltar_isr_restore)s = deltar_isr_restore ! mode 3 only. Restore the
+                    ! smooth ISR tail on the real momenta with two
+                    ! survival factors. Needs positive deltar_pt0,
+                    ! deltar_project off and deltar_sudakov_remnant on.
+ %(deltar_hf_guard)s = deltar_hf_guard ! mode 3 only. Send resolved
+                    ! emissions outside ordinary heavy-flavour shower
+                    ! support to the explicit real complement.
+ %(deltar_born_scales)s = deltar_born_scales ! mode 3 only. In the
+                    ! evolution factor use Born scales for the Born
+                    ! coupling powers and spectator parton densities.
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

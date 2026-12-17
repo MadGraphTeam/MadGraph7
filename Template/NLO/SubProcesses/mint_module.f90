@@ -308,8 +308,9 @@ module mint_module
   ! words, (22) deltar_project, (23) deltar_dipoles, (24) deltar_pdf,
   ! (25) deltar_ordering, (26:27) deltar_shared as two words,
   ! (28) deltar_ordered, (29:30) deltar_fsr_ptmin as two words,
-  ! (31) deltar_isr_cover. Older schemas omit physical settings.
-  integer, parameter, public :: deltar3_marker_len=31, deltar3_schema_version=5
+  ! (31) deltar_isr_cover, (32) deltar_isr_restore, (33) deltar_hf_guard,
+  ! (34) deltar_born_scales. Older schemas omit physical settings.
+  integer, parameter, public :: deltar3_marker_len=34, deltar3_schema_version=6
 contains
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
@@ -2814,6 +2815,7 @@ contains
     double precision :: deltar_shared,deltar_fsr_ptmin
     logical :: deltar_running,deltar_sudakov_remnant,deltar_run_hard
     logical :: deltar_project,deltar_dipoles,deltar_pdf,deltar_ordered,deltar_isr_cover
+    logical :: deltar_isr_restore,deltar_hf_guard,deltar_born_scales
     integer(int32) :: words(2)
     common /c_deltar_mode/ deltar_mode
     common /c_deltar_qcut/ deltar_qcut
@@ -2833,6 +2835,9 @@ contains
     common /c_deltar_ordered/ deltar_ordered
     common /c_deltar_fsr_ptmin/ deltar_fsr_ptmin
     common /c_deltar_isr_cover/ deltar_isr_cover
+    common /c_deltar_isr_restore/ deltar_isr_restore
+    common /c_deltar_hf_guard/ deltar_hf_guard
+    common /c_deltar_born_scales/ deltar_born_scales
     active=deltar_mode==3
     values(1)=deltar3_schema_version
     ! One encoding for zero: a signed zero would otherwise compare unequal.
@@ -2861,6 +2866,9 @@ contains
     values(28)=merge(1,0,deltar_ordered)
     values(29:30)=transfer(merge(0d0,deltar_fsr_ptmin,deltar_fsr_ptmin==0d0),words)
     values(31)=merge(1,0,deltar_isr_cover)
+    values(32)=merge(1,0,deltar_isr_restore)
+    values(33)=merge(1,0,deltar_hf_guard)
+    values(34)=merge(1,0,deltar_born_scales)
   end subroutine deltar3_grid_marker
 
   function deltar3_marker_problem(values) result(problem)
@@ -2906,7 +2914,7 @@ contains
     elseif (any(values(8:11)<0).or.any(values(8:11)>1).or. &
          any(values(17:18)<0).or.any(values(17:18)>1).or. &
          any(values(22:24)<0).or.any(values(22:24)>1).or. &
-         values(28)<0.or.values(28)>1.or.values(31)<0.or.values(31)>1) then
+         values(28)<0.or.values(28)>1.or.any(values(31:34)<0).or.any(values(31:34)>1)) then
        problem='a logical field is not 0 or 1'
     elseif (values(16)<0.or.values(16)>2) then
        problem='deltar_kernel is not 0, 1 or 2'
@@ -2918,6 +2926,8 @@ contains
        problem='deltar_ordered requires deltar_sudakov_remnant'
     elseif (x(6)>0d0.and.values(25)==0) then
        problem='deltar_fsr_ptmin > 0 requires deltar_ordering=1 or 2'
+    elseif (values(32)==1.and.(x(4)<=0d0.or.values(22)==1.or.values(17)==0)) then
+       problem='invalid deltar_isr_restore combination'
     elseif (values(9)/=1) then
        problem='deltar_mode=3 requires MCVirtualInS=.true.'
     elseif (values(10)/=1) then
@@ -2978,6 +2988,8 @@ contains
             ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin.'
        if (version>=1.and.version<=4) write(*,'(1x,a,i0,a)') 'Version ',version, &
             ' grids do not record deltar_isr_cover.'
+       if (version>=1.and.version<=5) write(*,'(1x,a,i0,a)') 'Version ',version, &
+            ' grids do not record deltar_isr_restore, deltar_hf_guard and deltar_born_scales.'
        error stop 'Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration'
     endif
     read(text,*,iostat=ios) values
@@ -3044,7 +3056,8 @@ contains
     write(*,'(a,es24.16)',advance='no') '   shared=',transfer(int(values(26:27),int32),x)
     write(*,'(a,i0)',advance='no') ' ordered=',values(28)
     write(*,'(a,es24.16)') ' fsr_ptmin=',transfer(int(values(29:30),int32),x)
-    write(*,'(a,i0)') ' isr_cover=',values(31)
+    write(*,'(4(a,i0))') ' isr_cover=',values(31),' isr_restore=',values(32), &
+         ' hf_guard=',values(33),' born_scales=',values(34)
   end subroutine print_deltar3_marker
 
   subroutine double_grid(kdim,kchan)

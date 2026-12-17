@@ -17,6 +17,7 @@ module deltar_first
    contains
      procedure :: reset => reset_debit
      procedure :: add => add_debit
+     procedure :: restore => restore_debit
   end type
 
   type proposal
@@ -258,13 +259,14 @@ contains
   ! requested, return ALL removed real weight in the hard complement.
   ! screen = 0 (unbounded) and 2 (bounded signed) allow signed survival.
   subroutine split_real(born, real_w, mc, q, q0, hard, ratio, running, g, prob, target, remnant, kernel, run_hard, &
-       screen, pt0, project, shortfall)
+       screen, pt0, project, shortfall, unavailable, projected)
     real(dp), intent(in) :: born, real_w(:), mc(:), q(:), q0, hard, ratio, running(:), g
     real(dp), intent(out) :: prob(:), target(:), remnant(:)
     integer, intent(in), optional :: kernel, screen
     logical, intent(in), optional :: run_hard, project
     real(dp), intent(in), optional :: pt0
-    real(dp), intent(out), optional :: shortfall
+    real(dp), intent(out), optional :: shortfall, projected(size(q))
+    logical, intent(in), optional :: unavailable(size(q))
     real(dp) :: mass, scale, profile, m, native, subtraction(size(q)), regulator, rho, norm
     integer :: i, choice, cap
     logical :: dress, smooth
@@ -272,6 +274,7 @@ contains
     if (present(screen)) cap = screen
     if (cap < 0.or.cap > 2) error stop 'DeltaR: invalid hazard screen'
     if (present(shortfall)) shortfall = 0
+    if (present(projected)) projected = 0
     regulator = 0
     if (present(pt0)) regulator = pt0
     if (.not.ieee_is_finite(regulator).or.regulator < 0) error stop 'DeltaR: invalid ISR regulator'
@@ -293,7 +296,6 @@ contains
     if (g <= 0) return
     do i = 1,size(q)
        if (real_w(i) <= 0 .or. q(i) <= q0) cycle
-       if (.not.(running(i) > 0.and.ieee_is_finite(running(i)))) error stop 'DeltaR: invalid evolution factor'
        if (choice == 0) then
           profile = 1/(1+(q(i)/hard)**2)
           native = min(1._dp, sqrt(q(i)/hard))
@@ -310,10 +312,25 @@ contains
        end if
        if (regulator > 0) then
           rho = (q(i)/hypot(q(i),regulator))**2
-          if (smooth) remnant(i) = (remnant(i)-target(i)) + rho*target(i)
+          if (smooth) then
+             remnant(i) = (remnant(i)-target(i)) + rho*target(i)
+             ! Evaluate 1-rho without cancellation. This removes the
+             ! projection before the rate cap, independently of K.
+             if (present(projected)) projected(i) = (regulator/hypot(q(i),regulator))**2*target(i)
+          end if
           target(i) = rho*target(i)
           subtraction(i) = rho*subtraction(i)
        end if
+       ! An unavailable history has no first-emission probability. Leave
+       ! the full resolved real in F and omit it from the common screen.
+       if (present(unavailable)) then
+          if (unavailable(i)) then
+             target(i) = 0
+             subtraction(i) = 0
+             cycle
+          end if
+       end if
+       if (.not.(running(i) > 0.and.ieee_is_finite(running(i)))) error stop 'DeltaR: invalid evolution factor'
        prob(i) = subtraction(i)*running(i)
     end do
     mass = sum(prob)
@@ -369,6 +386,27 @@ contains
     real(dp), intent(in) :: q(:,:), cut, raw, credited
     self%no_emission = self%no_emission+(credited-raw)
     self%emission = self%emission+merge(credited-raw,credited,q<=cut)
+  end subroutine
+
+  ! Restore a resolved ISR term C at the original real point. Conditional
+  ! on the other list, debit C times its survival from the empty outcome
+  ! and each outcome no harder than cut. P(q <= cut) = E on each list.
+  ! Thus both lists pay the same C*E1*E2 before the factor of one half.
+  subroutine restore_debit(self, q, edge, cut, raw, e1, e2, credit, half_diff)
+    class(ordered_debit), intent(inout) :: self
+    real(dp), intent(in) :: q(:,:), cut, raw, e1, e2
+    integer, intent(in) :: edge
+    real(dp), intent(out) :: credit
+    real(dp), intent(inout) :: half_diff
+    real(dp) :: diff
+    credit = raw*e1*e2
+    diff = 0.5_dp*raw*(e1-e2)
+    call self%add(q,cut,0.5_dp*raw*(e1+e2),credit)
+    ! half_diff supplies opposite shifts for the two lists. Cancel
+    ! them for all outcomes harder than the restored real point.
+    half_diff = half_diff+diff
+    where (q(:,:edge) > cut) self%emission(:,:edge) = self%emission(:,:edge)-diff
+    where (q(:,edge+1:) > cut) self%emission(:,edge+1:) = self%emission(:,edge+1:)+diff
   end subroutine
 
   ! Conditional survival against every OTHER site in the same list.

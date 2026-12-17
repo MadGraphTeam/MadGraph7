@@ -48,7 +48,8 @@ def run_card_settings(text):
             'pdf': logical('pdf', '.TRUE.'), 'ordering': int(found.get('ordering', '0')),
             'shared': real('shared', '0'), 'ordered': logical('ordered', '.FALSE.'),
             'fsr_ptmin': real('fsr_ptmin', '0'),
-            'isr_cover': logical('isr_cover', '.FALSE.')}
+            'isr_cover': logical('isr_cover', '.FALSE.'),
+            **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
 CARD_KEYS = g.CARD
@@ -109,7 +110,13 @@ def cases(grid, request, mode):
                 g.INVALID),
                ('negative shared', row(saved[:25] + g.words(-1.0) + saved[27:]), request,
                 g.INVALID),
-               ('isr_cover 2', row(saved[:30] + [2]), request, g.INVALID),
+               ('isr_cover 2', row(saved[:30] + [2] + saved[31:]), request, g.INVALID),
+               ('isr_restore 2', row(saved[:31] + [2] + saved[32:]), request, g.INVALID),
+               ('hf_guard 2', row(saved[:32] + [2] + saved[33:]), request, g.INVALID),
+               ('born_scales 2', row(saved[:33] + [2]), request, g.INVALID),
+               ('isr_restore and project', row(g.encode({**g.decode(saved), 'isr_restore': True,
+                                                        'pt0': 2., 'project': True, 'sudakov_remnant': True})),
+                request, g.INVALID),
                ('ordered 2', row(saved[:27] + [2] + saved[28:]), request, g.INVALID),
                ('ordered without remnant', row(saved[:16] + [0] + saved[17:27] + [1] + saved[28:]),
                 request, g.INVALID),

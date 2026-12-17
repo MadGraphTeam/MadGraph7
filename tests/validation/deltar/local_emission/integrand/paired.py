@@ -46,7 +46,7 @@ def instrument(proc):
     ]:
         src = replace(src, mark, part[name] + (mark if keep else ""))
     src = replace(src, "fin(lo:hi),deltar_kernel,deltar_run_hard,", "fin(lo:hi),dr_kernel,deltar_run_hard,")
-    src = replace(src, "deltar_screen,pt0,deltar_project,shortfall)", "dr_screen,pt0,deltar_project,shortfall)")
+    src = replace(src, "deltar_screen,pt0,deltar_project", "dr_screen,pt0,deltar_project")
     src = replace(src, "               if (deltar_sudakov_remnant) then\n                  do a=1,na",
                   "               if (deltar_sudakov_remnant.and..not.dr_analytic) then\n                  do a=1,na")
     src = replace(src, "            unwgt(ib,is)=w0", "            if (dr_prod) unwgt(ib,is)=w0")

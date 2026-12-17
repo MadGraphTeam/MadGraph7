@@ -78,7 +78,7 @@ def test_independent_scales(born, alpha, pdf):
     assert ("function profile_alpha(" in text) == alpha
     if pdf:
         assert f"res(a),i,j,is,jb,{8 if pdf == 13 else 6})" in text
-    for anchor in ("call split_real(", "call combine_first(", "pt0,deltar_project,shortfall)"):
+    for anchor in ("call split_real(", "call combine_first(", "deltar_screen,pt0,deltar_project"):
         assert text.count(anchor) == native.count(anchor) == 1
     assert max(map(len, text.splitlines())) <= 132
 

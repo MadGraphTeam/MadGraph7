@@ -100,11 +100,10 @@ c Require the mark to clear the shower's forced-branching bound.
       common /c_deltar_guard/ deltar_guard
 c deltar_mode 3 is another prescription: MG7 makes the first emission
 c from two independent lists with a common matching Sudakov. It reads
-c only the seventeen settings below (modes 0 to 2 ignore them) and needs
-c the forward-trial settings above at their defaults. Any combination
-c of the seventeen is accepted, except that deltar_ordered needs
-c deltar_sudakov_remnant and a positive deltar_fsr_ptmin needs
-c deltar_ordering 1 or 2. The defaults of deltar_kernel (1),
+c only the settings below (modes 0 to 2 ignore them) and needs
+c the forward-trial settings above at their defaults. The checks
+c on combined settings are documented next to the affected switches.
+c The defaults of deltar_kernel (1),
 c deltar_sudakov_remnant and deltar_run_hard are the benchmarked
 c mode 3. The earlier experimental mode 3 needs kernel 0, no remnant
 c survival and running on the hard difference, set explicitly.
@@ -188,6 +187,18 @@ c Extend the asymmetric ISR angular range if the technical cutoff
 c would remove radiation above the selected first-emission scale.
       logical                   deltar_isr_cover
       common /c_deltar_isr_cover/ deltar_isr_cover
+c Keep the regulated ISR term at the real point with two survival
+c factors. Needs pt0 > 0, survival on F and no ISR projection.
+      logical                   deltar_isr_restore
+      common /c_deltar_isr_restore/ deltar_isr_restore
+c Keep resolved reals in F when a Born PDF is in the forced
+c heavy-flavour region or the backward parent is below threshold.
+      logical                   deltar_hf_guard
+      common /c_deltar_hf_guard/ deltar_hf_guard
+c With running on, use Born scales for the Born coupling powers
+c and (with PDF evolution) spectator luminosities in the hazard.
+      logical                   deltar_born_scales
+      common /c_deltar_born_scales/ deltar_born_scales
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

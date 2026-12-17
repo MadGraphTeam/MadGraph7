@@ -45,7 +45,7 @@ The jet benchmark uses a 30 GeV generation cut. An event-file adjustment
 of heavy-parton momenta sometimes changes the reconstructed ordering scale.
 Use [the selection replay](continuation/README.md) to verify such samples
 before comparing distributions. Rebuild the integration grids for every
-changed prescription. Version 5 of the IDE 18 grid record checks all 17
+changed prescription. Version 6 of the IDE 18 grid record checks all 20
 first-emission parameters and the folds. Historical grids are still readable
 for offline analysis. Integrate again before generating with a new schema.
 
@@ -73,6 +73,9 @@ a separate aspect of this definition.
 | `--pt0`, `--project` | Suppress the ISR hazard by q²/(q² + pT0²) and use the corresponding coupling scale. Return the removed target in F, or project it onto the Born if requested. Projection changes the first-order distribution by a resolution term. |
 | `--fsr-ptmin` | With evolution ordering, project a massive Q → Qg branching below the mass-reduced shower threshold. |
 | `--isr-cover` | Reduce the angular cutoff of the asymmetric ISR map if the fixed FKS endpoint removes resolved radiation. See the [coverage check](log_limit/README.md#resolved-angular-coverage). |
+| `--isr-restore` | Restore the smooth tail on the real configuration using [two survival factors](integrand/README.md#restore-the-smooth-isr-projection-at-the-real-point). Requires positive `--pt0`, survival on F and `--project` off. |
+| `--hf-guard` | Omit an ordinary history if the heavy backward parent is below threshold, or the hard Born PDF scale is in the forced region of either incoming leg. Resolved real weight goes to F. |
+| `--born-scales` | In the running factor, evaluate the Born coupling powers and spectator luminosities at the Born scales. `--no-pdf` disables the luminosity change. The fixed-scale hard difference is unchanged. |
 | `--ordered` | Charge the raw complement to softer and empty outcomes only. Requires survival on F. |
 | `--shared` | Use existing independent radiation sites to estimate part of the subtracted integral. Zero disables reuse. |
 

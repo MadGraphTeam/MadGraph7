@@ -342,7 +342,7 @@ contains
   subroutine controls()
     real(dp) :: q(2), r(2), m(2), l(2), pr(2), y(2), f(2), x, rho(2), capdiff
     real(dp) :: t(1,3), k(1,3), w(1,3), h(1,3), empty(2), debit(2), w0, neg, c
-    real(dp) :: p(0:3,4), b(0:3,4), a, z, qpy
+    real(dp) :: p(0:3,4), b(0:3,4), a, z, qpy, restored(2)
     integer :: cap
     type(proposal) :: g
     q=[2,4]
@@ -356,6 +356,25 @@ contains
     call show('kept_hard',maxval(abs(5*(y-pr)-rho*(r-m))))
     call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,l,1._dp,pr,y,f,1,.false.,1,2._dp,.true.)
     call show('projected',maxval(abs(f+5*y-r*rho)))
+    ! The excluded history cannot set the cap for the other one.
+    ! Its transport factor may be undefined at the flavour threshold.
+    call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,[1._dp,0._dp],.2_dp,pr,y,f,2,.false., &
+         1,2._dp,.true.,capdiff,[.false.,.true.],restored)
+    call show('masked_hazard',abs(pr(1)-m(1)*rho(1))+abs(pr(2))+abs(y(2))+abs(capdiff))
+    call show('masked_restore',maxval(abs(f+y+restored-r))+maxval(abs(restored-(1-rho)*r)))
+    call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,l,.2_dp,pr,y,f,2,.false., &
+         1,2._dp,.false.,capdiff,[.true.,.true.],restored)
+    call show('blocked',sum(abs(pr)+abs(y)+abs(f-r)+abs(restored))+abs(capdiff))
+    call split_real(5._dp,r,m,q,1._dp,100._dp,1.5_dp,l,.2_dp,pr,y,f,2,.false., &
+         1,2._dp,.true.,capdiff,projected=restored)
+    call show('restore_before_cap',abs(sum(pr)-1)+abs(capdiff-(sum(rho*m)-1)) &
+         +maxval(abs(f+y+restored-r))+maxval(abs(restored-(1-rho)*r)))
+    call split_real(0._dp,r,m,q,1._dp,100._dp,1.5_dp,l,.2_dp,pr,y,f,2,.false., &
+         1,2._dp,.true.,capdiff,projected=restored)
+    call show('restore_no_born',sum(abs(pr)+abs(y)+abs(f-r)+abs(restored))+abs(capdiff))
+    call split_real(5._dp,r,m,q,5._dp,100._dp,1.5_dp,l,.2_dp,pr,y,f,2,.false., &
+         1,2._dp,.true.,capdiff,projected=restored)
+    call show('restore_subcut',sum(abs(pr)+abs(y)+abs(f)+abs(restored))+abs(capdiff))
     t(1,:) = [2,4,8]
     do cap=0,2
        call split_real(1._dp,r,m,q,1._dp,100._dp,1.5_dp,l,1._dp,pr,y,f,1,.false.,cap,0._dp,.false.,capdiff)

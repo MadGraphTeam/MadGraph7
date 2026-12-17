@@ -49,6 +49,8 @@
       if (.not.ieee_is_finite(deltar_fsr_ptmin).or.deltar_fsr_ptmin.lt.0d0.or.
      $    (deltar_fsr_ptmin.gt.0d0.and.deltar_ordering.eq.0))
      $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
+      if (deltar_isr_restore.and.(deltar_pt0.le.0d0.or.deltar_project.or..not.deltar_sudakov_remnant))
+     $    error stop 'DeltaR mode 3: ISR restoration needs positive pt0, no projection and remnant survival'
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
       if (.not.allocated(law)) allocate(law(nexternal-1))
@@ -62,6 +64,7 @@
      $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
       write(*,*) 'MG7_DR3 shared ordered fsr_ptmin:',deltar_shared,deltar_ordered,deltar_fsr_ptmin
       write(*,*) 'MG7_DR3 isr_cover:',deltar_isr_cover
+      write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
 
       subroutine local_reset()
@@ -167,14 +170,19 @@
 ! The next shower owns any non-perturbative forced branching.
 ! This is the PYTHIA8 SimpleSpaceShower::forcedBranchingPTmax
 ! implementation for the masses written in the LHE header.
-      double precision function shower_floor(incoming)
-      integer,intent(in) :: incoming(2)
+      double precision function backward_threshold(id)
+      integer,intent(in) :: id
       double precision mcmass(21)
       mcmass=0d0
       include 'MCmasses_PYTHIA8.inc'
-      shower_floor=0d0
-      if (any(abs(incoming).eq.4)) shower_floor=sqrt(2d0)*max(1.2d0,mcmass(4))
-      if (any(abs(incoming).eq.5)) shower_floor=max(shower_floor,sqrt(2d0)*max(4d0,mcmass(5)))
+      backward_threshold=0d0
+      if (abs(id).eq.4) backward_threshold=max(1.2d0,mcmass(4))
+      if (abs(id).eq.5) backward_threshold=max(4d0,mcmass(5))
+      end function
+
+      double precision function shower_floor(incoming)
+      integer,intent(in) :: incoming(2)
+      shower_floor=sqrt(2d0)*max(backward_threshold(incoming(1)),backward_threshold(incoming(2)))
       end function
 
 ! On the backward-evolution leg replace f_R(mu_F,R)/f_B(mu_F,B)
@@ -206,6 +214,32 @@
       if (.not.ieee_is_finite(evolution)) error stop 'DeltaR: invalid PDF evolution'
       end function
 
+! Shift only the non-emitting luminosity to the underlying Born
+! factorization scale. In FSR both beams are spectators. Keep the real
+! momentum fraction and the native hard difference on their own lines.
+      double precision function spectator_factor(beam,ir,jr,ib)
+      use weight_lines, only: bjx,parton_pdg,scales2
+      implicit none
+      include 'run.inc'
+      integer,intent(in) :: beam,ir,jr,ib
+      integer k,id
+      double precision mur,mub,x,fr,fb
+      double precision,external :: pdg2pdf
+      spectator_factor=1d0
+      mur=sqrt(scales2(3,ir))
+      mub=sqrt(scales2(3,ib))
+      if (mur.eq.mub) return
+      do k=1,2
+         if (k.eq.beam) cycle
+         id=parton_pdg(k,jr,ir)
+         if (id.eq.21) id=0
+         x=bjx(k,ir)
+         fr=pdg2pdf(lpp(k),id,k,x,mur)
+         fb=pdg2pdf(lpp(k),id,k,x,mub)
+         if (min(fr,fb).gt.0d0) spectator_factor=spectator_factor*fb/fr
+      enddo
+      end function
+
       subroutine local_combine()
       use weight_lines
       implicit none
@@ -221,6 +255,10 @@
       integer jb,nrow,idx,emitter,radiated
       type(ordered_debit) :: ordered
       double precision fx1,fx2,half_diff,pt0,shortfall,neg_survival
+      double precision v1,v2,credit
+      logical no_history
+      logical,allocatable :: unavailable(:)
+      double precision,allocatable :: projected(:)
       integer,allocatable :: leader(:,:),sec(:),row(:)
       double precision,allocatable :: rw(:,:,:),mc(:,:,:),q(:,:),ratio(:,:),born(:),nlo(:)
       double precision,allocatable :: radiative(:,:),hazard(:,:),strength(:,:),t(:,:),h(:,:)
@@ -361,6 +399,7 @@
             na=na+count(eto(1:iproc_save(s),s).eq.ib)
          enddo
          allocate(sec(na),row(na),r(na),m(na),res(na),fac(na),k(na),y(na),fin(na))
+         allocate(unavailable(na),projected(na))
          allocate(radiative(na,ny),hazard(na,ny),strength(na,ny),t(na,ny),h(na,ny))
          a=0
          edge(0)=0
@@ -378,18 +417,21 @@
          enddo
          if (a.ne.na) error stop 'DeltaR: unassigned FKS map'
          q0=deltar_qcut
+         no_history=.false.
          if (is.ne.0) then
             q0=deltar_ceiling(ib)
             jb=etoi(ib,s0)
+            if (deltar_hf_guard) no_history=sqrt(scales2(3,is)).le.shower_floor(parton_pdg_uborn(1:2,jb,is))
          endif
          base=nlo(ib)
          half_diff=0d0
-         if (deltar_ordered) call ordered%reset(na,ny)
+         if (deltar_ordered.or.deltar_isr_restore) call ordered%reset(na,ny)
          do idx=1,nfold
 ! For a damped complement, prepare both independent Y lists before
 ! processing the ordinary X folds. All physical records stay in place.
             f=idx
             if (deltar_sudakov_remnant) f=mod(idx+naux-1,nfold)+1
+            unavailable=.false.
             do a=1,na
                s=sec(a)
                j=row(a)
@@ -415,6 +457,23 @@
                      endif
                   endif
                endif
+! Reject only the ordinary history. A positive Born row whose hard
+! PDF lies in the forced region cannot normalize an ordinary hazard.
+! A heavy backward parent must also exist at the branching scale.
+! The resolved real weight is carried in full by the complement.
+               if (is.eq.0) error stop 'DeltaR: positive Born without carrier'
+               if (deltar_hf_guard) then
+                  unavailable(a)=no_history
+                  if (fks_j_d(s).le.nincoming) then
+                     unavailable(a)=no_history.or.res(a).lt.backward_threshold(parton_pdg(fks_j_d(s),j,i))
+                  endif
+                  if (unavailable(a)) cycle
+               endif
+               if (deltar_running.and.deltar_born_scales) then
+                  if (QCDpower(i).ne.QCDpower(is)+2) error stop 'DeltaR: inconsistent power of the coupling'
+                  fac(a)=fac(a)*(g_strong(is)/g_strong(i))**QCDpower(is)
+                  if (deltar_pdf) fac(a)=fac(a)*spectator_factor(fks_j_d(s),i,j,is)
+               endif
 ! Only the underlying Born sets the first-step cutoff. A flavour
 ! change may leave a heavy incoming real leg below its threshold.
 ! Keep that real point. The continuation may freeze that leg, but
@@ -437,7 +496,8 @@
                call split_real(flat,r(lo:hi),m(lo:hi),res(lo:hi),q0,
      $              hard,deltar_ratio,fac(lo:hi),law(leg)%density(sites(:,f)),
      $              k(lo:hi),y(lo:hi),fin(lo:hi),deltar_kernel,deltar_run_hard,
-     $              deltar_screen,pt0,deltar_project,shortfall)
+     $              deltar_screen,pt0,deltar_project.or.deltar_isr_restore,shortfall,
+     $              unavailable(lo:hi),projected(lo:hi))
 ! In X units, the hazard removed by the cap. Save the mass before
 ! any survival factor is attached. This diagnostic is never an event.
                if (f.le.naux) first_norms(15)=first_norms(15)+shortfall
@@ -455,15 +515,21 @@
 ! times the raw F, averaged over the two lists.
                if (deltar_sudakov_remnant) then
                   do a=1,na
-                     if (fin(a).eq.0d0) cycle
-                     fx1=fin(a)*survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
-                     fx2=fin(a)*survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
+                     if (fin(a).eq.0d0.and.(.not.deltar_isr_restore.or.projected(a).eq.0d0)) cycle
+                     v1=survival_above(res(a),t(:,:ends(1)),hazard(:,:ends(1)),deltar_screen)
+                     v2=survival_above(res(a),t(:,ends(1)+1:),hazard(:,ends(1)+1:),deltar_screen)
+                     fx1=fin(a)*v1
+                     fx2=fin(a)*v2
                      if (deltar_ordered) then
                         call ordered%add(t,res(a),fin(a),0.5d0*(fx1+fx2))
                      else
                         half_diff=half_diff+0.5d0*(fx1-fx2)
                      endif
                      fin(a)=0.5d0*(fx1+fx2)
+                     if (deltar_isr_restore.and.projected(a).ne.0d0) then
+                        call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)
+                        fin(a)=fin(a)+credit
+                     endif
                   enddo
                endif
                base=base-sum(fin)
@@ -527,7 +593,8 @@
          endif
          call combine_first(born(ib),base,ends,t,hazard,strength,radiative,w0,h,empty,debit,
      $                      half_diff,deltar_screen,neg_survival,ordered)
-         if (deltar_ordered) first_norms(21)=first_norms(21)+0.5d0*sum(empty)*ordered%no_emission
+         if (deltar_ordered.or.deltar_isr_restore)
+     $      first_norms(21)=first_norms(21)+0.5d0*sum(empty)*ordered%no_emission
          first_norms(16)=first_norms(16)+neg_survival
          first_norms(17)=first_norms(17)+0.5d0*sum(abs(empty))*abs(born(ib))
          if (w0.ne.0d0) then
@@ -550,6 +617,7 @@
          first_norms(12)=first_norms(12)+sum(max(-radiative,0d0),mask=h.lt.0d0)
          first_norms(13)=first_norms(13)+0.5d0*sum(empty)*born(ib)
          first_norms(14)=first_norms(14)+0.5d0*sum(h)
+         deallocate(unavailable,projected)
          deallocate(sec,row,r,m,res,fac,k,y,fin,radiative,hazard,strength,t,h)
       enddo
       do i=1,icontr

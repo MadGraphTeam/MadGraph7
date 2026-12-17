@@ -58,14 +58,14 @@ def test_patch_is_isolated_and_checks_integrand(tmp_path):
         ex.prepare(tmp_path)
     f.unlink()
     shutil.copy(SP/f.name, f)
-    ex.prepare(tmp_path)
-    with pytest.raises(ValueError, match="fresh"):
+    with pytest.raises(ValueError, match="deltar_isr_restore directly"):
         ex.prepare(tmp_path)
     text = f.read_text()
-    assert text.count("call recover_double(") == 1
+    assert text == (SP/f.name).read_text()
+    assert not (tmp_path/"recovery.json").exists()
+    assert text.count("call ordered%restore(") == 1
     assert text.count("call split_real(") == text.count("call combine_first(") == 1
-    assert text.index("call recover_double(") < text.index("base=base-sum(fin)")
-    assert "deltar_kernel.eq.0" in text
+    assert text.index("call ordered%restore(") < text.index("base=base-sum(fin)")
 
 
 def reference(q, k, edge, cuts, raw):
@@ -90,10 +90,37 @@ def reference(q, k, edge, cuts, raw):
     return output
 
 
+def test_scale_cumulant_cannot_receive_a_softer_debit():
+    """Compute the net change above v by enumeration and by conditional survival."""
+    rng = np.random.default_rng(87064)
+    for n in range(5):
+        for edge in range(n+1):
+            q = rng.integers(1, 6, size=(n, 2))
+            for factor in (0., .5, 1., 2.):
+                k = rng.dirichlet(np.ones(3), size=n)[:, :2]*factor
+                def survival(t):
+                    terms = 1. - (k*(q > t)).sum(axis=1)
+                    return np.array([terms[:edge].prod(), terms[edge:].prod()])
+                for t in range(6):
+                    c = rng.uniform(.01, 3.)
+                    cuts = np.array([t])
+                    change = (reference(q, k, edge, cuts, np.array([c]))
+                              - reference(q, k, edge, cuts, np.zeros(1)))
+                    for v in range(6):
+                        actual = change[0]*(t > v) + change[2:][q.ravel() > v].sum()
+                        predicted = c*.5*survival(v) @ survival(t)[::-1] if t > v else 0.
+                        assert actual == pytest.approx(predicted, abs=1e-13, rel=1e-13)
+
+
 @pytest.mark.skipif(not shutil.which("gfortran"), reason="gfortran needed")
-def test_all_winners_and_both_empty_outcomes(tmp_path):
+@pytest.mark.parametrize("production", [True, False], ids=["native", "validation"])
+def test_all_winners_and_both_empty_outcomes(tmp_path, production):
     src = tmp_path/"test.f"
-    src.write_text(DRIVER)
+    driver = DRIVER
+    if production:
+        driver = driver.split("      contains", 1)[0] + "      end program\n"
+        driver = driver.replace("call recover_double(state,", "call state%restore(")
+    src.write_text(driver)
     subprocess.run(["gfortran", "-fcheck=all", "-ffixed-line-length-132",
                     str(SP/"deltar_first.f90"), str(src), "-o", "test"], cwd=tmp_path, check=True)
     cases, expected = [], []

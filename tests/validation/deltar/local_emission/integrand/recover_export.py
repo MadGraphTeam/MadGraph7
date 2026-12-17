@@ -68,6 +68,8 @@ def prepare(root):
             or manifest.exists() or any(root.glob("SubProcesses/P*/GF*/mint_grids"))):
         raise ValueError("need a fresh export")
     text = f.read_text()
+    if 'deltar_isr_restore' in text:
+        raise ValueError('this export supports deltar_isr_restore directly, regenerate with --isr-restore')
     changed = patch(text)
     with manifest.open("x") as out:
         json.dump({"source": sha(text), "restored": sha(changed)}, out, indent=2)

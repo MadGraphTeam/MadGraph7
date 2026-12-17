@@ -359,6 +359,8 @@ def test_signed_thinning_projection_and_evolution_order(driver):
     result = {k: v for k, (v, _) in run(driver, 'controls').items()}
     assert result.pop('evolution_in') > 0
     expected = {'kept', 'regulator', 'kept_hard', 'projected', 'isr', 'massive',
+                'masked_hazard', 'masked_restore', 'blocked', 'restore_before_cap',
+                'restore_no_born', 'restore_subcut',
                 'ptorig', 'boost', 'massless', 'ptorig_light', 'durham_out',
                 'forward', 'far_beam', 'backward', 'null_isr', 'aligned', 'opposite',
                 'f_beam', 'w_evol', 'f_evol', 'f_lower', 'f_final'}

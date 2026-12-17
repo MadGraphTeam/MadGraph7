@@ -64,7 +64,8 @@ def cards(args):
                         deltar_dipoles=not args.common_ceiling, deltar_pdf=not args.no_pdf,
                         deltar_ordering=args.ordering, deltar_shared=args.shared,
                         deltar_ordered=args.ordered, deltar_fsr_ptmin=args.fsr_ptmin,
-                        deltar_isr_cover=args.isr_cover,
+                        deltar_isr_cover=args.isr_cover, deltar_isr_restore=args.isr_restore,
+                        deltar_hf_guard=args.hf_guard, deltar_born_scales=args.born_scales,
                         deltar_running=not args.fixed_scales and args.level is None)
     for key, value in settings.items():
         item = f'set run_card {key} '
@@ -113,6 +114,9 @@ def main():
     p.add_argument("--shared", type=float, default=0., help="density for shared integration (0 disables)")
     p.add_argument("--ordered", action="store_true", help="debit F only from softer or empty outcomes")
     p.add_argument("--isr-cover", action="store_true", help="cover resolved angles in the asymmetric ISR map")
+    p.add_argument("--isr-restore", action="store_true", help="restore the ISR tail with two survival factors")
+    p.add_argument("--hf-guard", action="store_true", help="restrict ordinary histories at heavy thresholds")
+    p.add_argument("--born-scales", action="store_true", help="transport Born coupling powers and spectator PDFs")
     p.add_argument("--fsr-ptmin", type=float, help="massive Q to Qg gluon threshold in GeV (default 0)")
     p.add_argument("--kl", action="store_true", help="history sum for a separate mode 0 control")
     p.add_argument("--model", type=Path, help="local path to the Higgs EFT model")
@@ -143,13 +147,17 @@ def main():
         p.error('shared, pt0 and fsr-ptmin must be finite and nonnegative')
     if args.ordered and not args.sudakov_remnant:
         p.error('ordered debit requires a Sudakov remnant')
+    if args.isr_restore and (args.pt0 <= 0 or args.project or not args.sudakov_remnant):
+        p.error('isr-restore needs positive pt0, no projection and a Sudakov remnant')
     if args.fsr_ptmin and not args.ordering:
         p.error('fsr-ptmin requires evolution ordering')
     if args.mode == 0 and (args.cut, args.ratio, args.density, args.fixed_scales, args.kernel,
                            args.sudakov_remnant, args.fixed_hard, args.screen, args.pt0, args.project,
                            args.common_ceiling, args.no_pdf, args.ordering, args.shared,
-                           args.ordered, args.fsr_ptmin, args.isr_cover) != (
-             1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0, 0., False, 0., False):
+                           args.ordered, args.fsr_ptmin, args.isr_cover, args.isr_restore,
+                           args.hf_guard, args.born_scales) != (
+             1., 1.5, 1., False, 1, True, True, 1, 0., False, False, False, 0, 0., False, 0., False,
+             False, False, False):
         p.error('first-emission settings only apply to mode 3')
     os.environ.update(MG7_MINT_AUDIT='1', OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1')
     out.parent.mkdir(parents=True, exist_ok=True)

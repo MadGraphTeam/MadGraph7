@@ -171,13 +171,19 @@ for byte in this control, also with `--projection`.
 
 ## Restore the smooth ISR projection at the real point
 
-The validation patch `recover_export.py` operates on a fresh local
-`generate.py --prepare-only` export. Use an independent export per
-configuration. For the restoration sample use `--mode 3 --kernel 2
---ordering 2 --pt0 2 --project --isr-cover --common-ceiling --folds 2`.
-Leave the massive-FSR projection off and the complement survival on.
-For the combined variation, apply the [shower input change](../sudakov/README.md)
-before the restoration. Then run the following from MadGraph7.
+For the native calculation use `--mode 3 --kernel 2 --ordering 2
+--pt0 2 --isr-restore --isr-cover --common-ceiling --folds 2`. Leave
+`--project` off. This preserves the resolved first real coefficient
+above the technical floor. An independent option `--hf-guard` confines
+heavy-flavour evolution to ordinary histories. Keep the massive FSR
+projection off to isolate the ISR term.
+
+The archived comparison used an instrumented export at revision
+`6b99a80a85` or an equivalent generator with version 5 grids. To repeat
+that control only, replace `--isr-restore` by `--project`, add
+`--prepare-only` and apply `recover_export.py` before integration.
+For the combined variation apply the [shower input change](../sudakov/README.md)
+first. The instrument refuses a generator which already has the switch.
 
 ```sh
 python3 -I tests/validation/deltar/local_emission/integrand/recover_export.py ../local_radiation/runs/dy_restore
@@ -196,8 +202,46 @@ It restores C in the first real coefficient at fixed resolved scale.
 It vanishes like the regulator squared over t squared far above the
 infrared region. No extra events have a separate normalization.
 
-`test_recover.py` compares the Fortran implementation with enumeration
+`test_recover.py` compares both Fortran implementations with enumeration
 over all mark choices for small lists, including signed weights,
 saturation, exact ties, empty lists and multiple restored terms.
 The comparison with a single survival factor and the undamped target
 is a test of the higher orders, with no change to the integrated rate.
+
+### Compare the switch with the original implementation
+
+Use the output of integration step zero as the shared input. Each build
+then constructs a fresh envelope and generates its own events. The replay
+uses the supplied channel and copies the export into a new directory.
+Run from the workspace root. For example, with `TRAIN` pointing to
+the original step-zero export, use
+
+```sh
+D=MadGraph7/tests/validation/deltar/local_emission/integrand
+W=local_radiation
+python3 -I "$D/restoration_replay.py" "$W/runs/dy_restore" "$TRAIN/SubProcesses" \
+    P0_uux_emep/GF1.0 "$W/build/replayv6/dy_restore" --seed 301652
+```
+
+The [recorded comparisons](restoration_replay.json) use consecutive
+seeds starting at 301652 in file order. The controls ending in `_restore`
+include the original instrument. Those ending in `_retain` keep the
+undeformed complement. In each channel the current build reads its own
+version 6 marker, while the control reads version 5. The comparison
+excludes that marker and the final diagnostic column in `first_audit.dat`.
+It requires identical signed and absolute integrals, the other envelope
+records, trial weights, selected signs and unweighted event files.
+It checks one channel per process, without the optional heavy-flavour
+and Born-scale changes.
+
+### Sparse high-recoil projection
+
+`projection_repeat.py` recomputes the top comparison on two independent
+copies of the projection measurement. The input directories are
+`projection_top` and `projection_top_2` inside the supplied root. The
+source, input cards and channels must agree. Overlapping seed intervals
+and duplicate moment files invalidate the repeat.
+
+```sh
+python3 -I "$D/projection_repeat.py" "$W/paired_bound" "$W/build/rep_mass"
+```
