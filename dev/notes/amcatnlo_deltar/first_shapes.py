@@ -481,6 +481,139 @@ def restart():
                bbox_to_anchor=(.52, 1.025), fontsize=8.5)
     save(fig, 'restart')
 
+
+def selectrows(rows, **kw):
+    return [r for r in rows if all(r[key] == str(val) for key, val in kw.items())]
+
+
+def arr(rows, k):
+    return np.array([float(r[k]) for r in rows])
+
+
+def power_test():
+    rows = get('weighted_bins')
+    fig, (a, b) = plt.subplots(1, 2, figsize=(7.5, 2.91))
+    fig.subplots_adjust(left=.109, right=.98, wspace=.35, bottom=.224, top=.795)
+    a.set_title('Matching correction by recoil bin', loc='left', fontsize=9.4)
+    b.set_title('One extra power removed', loc='left', fontsize=9.4)
+    for ax in a, b:
+        ax.set_xscale('log', base=2)
+        ax.set_xticks(2.**-np.arange(2, 7), ['1/4', '1/8', '1/16', '1/32', '1/64'])
+        ax.set_xlim(.013, .294)
+        ax.set_xlabel('Coupling multiplier  λ', labelpad=3.)
+        ax.grid(axis='y')
+        ax.tick_params(labelsize=8)
+    a.set_yscale('log')
+    for t, label, col, shape in zip([30, 50, 75, 100], ['30–50', '50–75', '75–100', '≥100 GeV'],
+                                    [TEAL, BLUE, PURPLE, RUST], 'os^D'):
+        vals = selectrows(rows, spectrum='hard', low=t)
+        x = arr(vals, 'lam')
+        y = arr(vals, 'rem') / arr(vals, 'tree')
+        e = arr(vals, 'rem_se') / arr(vals, 'tree')
+        a.plot(x, x*y[-1]/x[-1], ls=(0, (3, 2)), color=col, lw=1.1)
+        a.errorbar(x, y, yerr=e, fmt=shape, ms=3.7, color=col, lw=1, label=label)
+    a.set_ylabel('Correction / tree coefficient')
+    a.yaxis.set_minor_locator(NullLocator())
+    a.set_ylim(2.0e-5, .245)
+    vals = selectrows(rows, spectrum='cuts', low=30)
+    b.errorbar(arr(vals, 'lam'), arr(vals, 'coef'), yerr=arr(vals, 'coef_se'),
+               fmt='o-', ms=4., color=NAVY, capsize=2.6, lw=1.32)
+    b.set_ylim(2.81, 2.99)
+    b.set_ylabel('Correction / λ  [pb]')
+    b.text(.96, .89, r'$p_\mathrm{T}(H)>30$ GeV', transform=b.transAxes, color=NAVY, ha='right')
+    fig.legend(*a.get_legend_handles_labels(), ncol=4, loc='upper center',
+               bbox_to_anchor=(.52, 1.02), columnspacing=1.3, handletextpad=.05)
+    save(fig, 'weighted')
+
+
+def repeat_test():
+    rows = get('replica_bins')
+    fig, axs = plt.subplots(1, 3, figsize=(7.4, 2.55), sharey=True)
+    fig.subplots_adjust(left=.09, right=.985, wspace=.12, top=.76, bottom=.206)
+    for i, (ax, k) in enumerate(zip(axs, [4, 5, 6])):
+        ax.axhspan(-1., 1., color='#eaf2f4', lw=0)
+        ax.axhline(0, lw=.9, color=NAVY)
+        ax.axhline(-2, lw=.8, ls=':', color=GRAY)
+        ax.axhline(2, lw=.8, ls=':', color=GRAY)
+        ax.set_title('λ = 1/'+str(2**k), loc='left', fontsize=9.5)
+        for j, (sample, color, label, marker) in enumerate(
+                [('first', BLUE, 'Initial sample', 's'), ('replacement', RUST, 'Independent repeat', '^'),
+                 ('both', TEAL, 'Pooled at fixed event counts', 'o')]):
+            rs = selectrows(rows, sample=sample, stage='LHE', level=k)
+            y = (arr(rs, 'pb')-arr(rs, 'control'))/np.hypot(arr(rs, 'se_pb'), arr(rs, 'control_se'))
+            ax.scatter(np.arange(4)+.17*(j-1), y, s=19, color=color, label=label, marker=marker,
+                       edgecolors='white', linewidths=.4, zorder=4)
+        if not i:
+            ax.set_ylabel('LHE − prediction  [s.d.]')
+        ax.set_xlim(-.5, 3.5)
+        ax.set_ylim(-3.4, 3.4)
+        ax.set_xticks(range(4), ['30–50', '50–75', '75–100', '≥100'])
+        ax.tick_params(labelsize=7.3)
+    fig.text(.53, .024, 'Higgs transverse momentum  [GeV]', ha='center')
+    fig.legend(*axs[0].get_legend_handles_labels(), ncol=3, loc='upper center',
+               bbox_to_anchor=(.52, 1.015), columnspacing=1.3, handletextpad=.35)
+    save(fig, 'replica')
+
+
+def difference_test():
+    fig, axes = plt.subplots(1, 3, figsize=(7.5, 2.98))
+    fig.subplots_adjust(left=.087, right=.985, bottom=.19, top=.779, wspace=.31)
+    rows = selectrows(get('response_bins'), start=30, mode='3-0', highest=.25, target='diff')
+    for a, name, proc in zip(axes, NAMES, PROC):
+        a.axhline(0, color=GRAY, ls=(0, (4, 2)), lw=.85)
+        a.set_title(name, loc='left', fontsize=9.5)
+        x = np.arange(4)
+        vals = selectrows(rows, process=proc, degree=1)
+        for j, (y, e) in enumerate(zip(arr(vals, 'prediction'), arr(vals, 'error'))):
+            a.fill_between([j-.39, j+.39], y-e, y+e, color=RUST, lw=0, alpha=.25)
+            a.plot([j-.39, j+.39], [y, y], lw=1.45, color=RUST)
+        for deg, off, mark, col, label in ((1, -.088, 'o', TEAL, 'Linear fit'), (2, .088, 's', BLUE, 'Quadratic fit')):
+            vals = selectrows(rows, process=proc, degree=deg)
+            a.errorbar(x+off, arr(vals, 'intercept'), yerr=arr(vals, 'se'), fmt=mark, color=col,
+                       ms=3.6, mfc=col if deg==1 else 'white', capsize=2, lw=1.05, label=label)
+        a.set_xticks(range(4), ['30–50', '50–75', '75–100', '≥100'])
+        a.set_xlim(-.55, 3.55)
+        a.grid(axis='y')
+        a.tick_params(axis='both', labelsize=7.4)
+        a.yaxis.set_major_locator(MaxNLocator(5))
+    axes[0].set_ylabel('Δr − Δ  at  λ → 0  [pb]')
+    fig.text(.54, .026, 'Recoil interval  [GeV]', ha='center')
+    handles, labels = axes[0].get_legend_handles_labels()
+    handles.append(Line2D([], [], color=RUST, lw=1.8))
+    fig.legend(handles, labels+[r'Independent  $R-(H_1+B\,K_{\rm PS})$'], loc='upper center',
+               ncol=3, bbox_to_anchor=(.53, 1.), columnspacing=1.55, handletextpad=.44)
+    save(fig, 'response')
+
+
+def convention_test():
+    fig, axes = plt.subplots(1, 3, figsize=(7.58, 3.17))
+    fig.subplots_adjust(left=.083, right=.982, top=.78, bottom=.20, wspace=.22)
+    steps = [('p13', 'Production scan', RUST, 'o'), ('p15', 'Matched PDF set', PURPLE, '^'),
+             ('p15fz', 'Frozen shower PDF', BLUE, 's'), ('common', 'Same scale in M', TEAL, 'd'),
+             ('uniform', 'Uniform start', NAVY, 'x')]
+    for a, name, proc in zip(axes, NAMES, PROC):
+        vals = selectrows(get('response_cuts'), process=proc)
+        x = arr(vals, 'cut')
+        a.set_title(name, loc='left', pad=4., fontsize=9.5)
+        a.axhspan(-.5, .5, lw=0, color='#eaf2f4')
+        a.axhline(0, lw=.85, color=GRAY)
+        for j, (key, label, col, marker) in enumerate(steps):
+            a.errorbar(x*(1+.017*(j-2)), arr(vals, key+'_gap'), yerr=arr(vals, key+'_gap_se'),
+                       fmt=marker+'-', color=col, capsize=1.2, lw=1.07, elinewidth=.72,
+                       ms=3.45, mfc=col if j==0 else 'white', label=label)
+        a.set_xscale('log')
+        a.set_xlim(8, 246)
+        a.set_xticks([10, 20, 30, 50, 100, 200], ['10','20','30','50','100','200'])
+        a.xaxis.set_minor_locator(NullLocator())
+        a.yaxis.set_major_locator(MaxNLocator(5))
+        a.grid(axis='y')
+        a.tick_params(labelsize=7.5)
+    axes[0].set_ylabel(r'$(B K_{\rm PS}-M)/R$  [%]')
+    fig.text(.52, .031, 'Minimum recoil  [GeV]', ha='center')
+    fig.legend(*axes[0].get_legend_handles_labels(), ncol=3, loc='upper center',
+               bbox_to_anchor=(.52, 1.026), columnspacing=1.7, handletextpad=.45, labelspacing=.35)
+    save(fig, 'conventions')
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -492,3 +625,7 @@ if __name__ == '__main__':
     excess()
     paired()
     restart()
+    power_test()
+    repeat_test()
+    difference_test()
+    convention_test()

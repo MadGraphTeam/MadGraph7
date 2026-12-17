@@ -218,7 +218,9 @@ passes a separate test of its perturbative order.]
  refbody("06–07", <signs>, [Contributions and sign checks]),
  refbody("10–15", <points>, [Perturbative and infrared tests]),
  refbody("16–20", <dists>, [Differential cross sections]),
- refbody("21–24", <scale1>, [Shower scales and extra jets]))
+ refbody("21–24", <scale1>, [Shower scales and extra jets]),
+ refbody("25–26", <bornpair>, [Sudakov and shower restart]),
+ refbody("27–30", <direct>, [Power tests and reference offset]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -618,7 +620,7 @@ generation settings and input event hashes accompany the tables.
 
 #pagebreak()
 #chapter("09", "Choices in the first step", [Separating physics from sampling],
-[These settings are independent tests of the law on page one. All variations require fresh grids. For a direct Pythia setting, #link(tests+"ir_profile.py")[import the initialized shower profile] with #raw("--ir-profile") and #raw("--ordering 1").]) <options>
+[These settings are independent tests of the law on page one. All variations require fresh grids. For a direct Pythia setting, #link(tests+"ir_profile.py")[import the initialized shower profile] with #raw("--ir-profile") and ordering 1 or 2.]) <options>
 
 #headingline[Ordering and infrared treatment]
 The table gives the suffix after #raw("deltar_") and the value used for
@@ -626,12 +628,12 @@ the five-method comparison wherever Δr is active.
 
 #table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
  [Suffix], [Value], [Change when varied],
- [#raw("ordering")], [0], [1 orders and starts radiation with the reconstructed Pythia evolution momentum.],
+ [#raw("ordering")], [0], [1 uses Pythia's evolution momentum. 2 also limits the ISR complement restart to the emitted parton's beam $k_T$, subject to the floor.],
  [#raw("dipoles")], [True], [False releases tighter directed limits. All active lines start at the same event ceiling.],
  [#raw("pdf")], [True], [False retains the real and Born PDF scales in the hazard. The coupling can still run.],
  [#raw("pt0")], [0 GeV], [Use $rho=q^2/(q^2+p_(T 0)^2)$ for ISR and evaluate the running coupling at $sqrt(q^2+p_(T 0)^2)$ subject to the low-scale freeze.],
  [#raw("project")], [False], [True leaves the unresolved part $(1-rho)R_i^s$ on the Born. False returns this part to the explicit real complement.],
- [#raw("fsr_ptmin")], [0 GeV], [With ordering 1, project massive quark radiation below the shower's gluon threshold.])
+ [#raw("fsr_ptmin")], [0 GeV], [With ordering 1 or 2, project massive quark radiation below the shower's gluon threshold.])
 
 #headingline[Integration and subtraction]
 #table(columns:(.92fr,.48fr,3.20fr),inset:(x:4.5pt,y:4.7pt),
@@ -787,9 +789,9 @@ no upper cut. The dashed line is the independent prediction.]
  [Test $chi^2$], [Δr LHE], [Δr shower], [Δr quadratic], [Δ shower],
  ..wc.map(sfit).flatten())
 #fine[Each intercept test has four degrees of freedom. For Higgs Δr,
-the linear fit itself gives $chi^2=18.7$ for eight degrees of freedom.
-Allowing curvature changes the intercept test from 1.39 to 13.96.
-This extrapolation needs a smaller coupling or a repeat sample.]
+the linear fit gives $chi^2=21.0$ for twelve degrees of freedom.
+The quadratic intercept is sensitive to the sample. See the
+#link(<direct>)[direct integrand test] and #link(<replication>)[independent repeats].]
 
 #headingline[The reference has a separate first-order test]
 In the Δ sample the residual at first order contains
@@ -1136,7 +1138,7 @@ Diamonds show their intercepts with statistical errors.]
 
 The linear and quadratic fits to the *difference* in $X$ are compatible
 with zero at first order. Higgs production shows curvature in the
-individual rates. The linear Δr fit gives $chi^2=6.7$ for two degrees of
+individual rates. The linear Δr fit gives $chi^2=14.0$ for three degrees of
 freedom. For top pairs the one-jet difference has a clear nonzero
 intercept. The reference shower and subtraction must be tested separately.
 
@@ -1230,3 +1232,156 @@ above this scale. A change restricted to the infrared continuation leaves
 this difference intact. The test gives no reason to remove the plateau.]
 
 #fine[#link(<smallq>)[Single-line interpolation]   ·   #link(tests+"sudakov/survival.py")[Eventwise decomposition]   ·   #link(data+"first_survival.csv")[Measurements and paired errors]]
+
+#pagebreak()
+#chapter("27","Validation   /   Higgs recoil", [A direct test of the extra power],
+[Subtract the leading term inside each integration draw. The difference keeps its precision as the coupling shrinks.]) <direct>
+
+#image("first_weighted.svg",width:100%)
+#fine[Each point uses 200,000 new MINT draws. The dashed lines are proportional to
+$lambda$ and pass through the smallest-coupling points. The right panel gives the
+sum above 30 GeV. It remains finite as the coupling decreases.]
+
+#headingline[What the integration measures]
+Let $Y$ denote the leading real estimate on the two lists, formed from
+the Born weight and the real part assigned to the first emission. Let
+$F_0$ be the real complement on the ordinary folds before survival, and
+$R_X$ the resolved real on those folds. All terms include the bin selection.
+With fixed couplings and evolution factors set to one, form
+$ C = (Y+F_0-R_X)/lambda^3, quad
+  D = ((W-Y)+(F-F_0))/lambda^3 . $
+The two integrations of the same real should give $⟨ C ⟩=0$.
+The four-bin tests of this condition range from $chi^2=0.94$ to 5.66 for
+four degrees of freedom. A first-order mismatch in the resolved sum
+could leave a constant in $D$. The data instead give a stable $D/lambda$.
+
+#let wdrows=tabledata("weighted_bins").filter(r=>r.spectrum=="cuts" and r.low=="30")
+#let wcell(r,k,n)=[#fixed(float(r.at(k)),n) ± #fixed(float(r.at(k+"_se")),n)]
+#table(columns:(.50fr,1fr,1fr,1fr), align:(left,right,right,right), inset:3.6pt,
+ [$lambda$], [$R_X/lambda^3$], [$(Y+F_0)/lambda^3$], [$D/lambda$],
+ ..wdrows.map(r=>([1/#calc.pow(2,int(r.level))],wcell(r,"rx",3),wcell(r,"first",3),wcell(r,"coef",3))).flatten())
+#fine[All rates in pb above 30 GeV. The independent real coefficient is
+8.88737 ± 0.00052 pb. At $lambda=1/64$, the two pieces in $D$ are
++0.04662 and −0.00059 pb. The covariance includes their common Born point,
+folds and both radiation lists.]
+
+#fine[#link(tests+"integrand/README.md")[MINT measurement]   ·   #link(data+"first_weighted_bins.csv")[Rates]   ·   #link(data+"first_weighted_cov.csv")[Covariance]   ·   #link(data+"first_weighted_tests.csv")[Independent tests]]
+
+#pagebreak()
+#chapter("28","Validation   /   Statistical stability",[Repeating the Higgs measurement],
+[The first Higgs sample gave a poor quadratic extrapolation. New hard events and independent showers test whether the same discrepancy recurs.]) <replication>
+
+#image("first_replica.svg",width:100%)
+#fine[For each recoil bin, compare the signed event rate divided by
+$lambda^3$ with $R_"independent"+⟨ D ⟩$. This prediction
+uses separate integration draws at the same coupling. The vertical axis
+is the difference in units of the combined statistical error. The pooled
+point shares both inputs.]
+
+#headingline[Separate a sampling fluctuation from a shift in the mean]
+At $lambda=1/16,1/32,1/64$, the second runs contribute 260,000,
+325,000 and 550,000 new events. The three comparisons of showered
+shapes between seeds give a combined $chi^2=16.83$ for twelve degrees
+of freedom. Pooling each pair by its number of generated events gives
+$chi^2=20.63$ for twenty degrees of freedom against the finite-coupling
+prediction *before* showering. This accounts for the same independent
+tree integral appearing in all five predictions.
+
+#let reread=tabledata("replica_fits").filter(r=>r.highest=="0.25")
+#let retest(key,st,d) = {
+ let r=reread.find(r=>r.sample==key and r.stage==st and r.degree==d)
+ [#fixed(float(r.test_chi2),2)]
+}
+#let variants=(("first",[Initial]),("replacement",[New small-$lambda$ runs]),("both",[Pooled]))
+#table(columns:(1.62fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4pt,
+ [Input], [LHE linear], [LHE quad.], [PS linear], [PS quad.],
+ ..variants.map(v=>(v.last(),retest(v.first(),"LHE","1"),retest(v.first(),"LHE","2"),retest(v.first(),"PS","1"),retest(v.first(),"PS","2"))).flatten())
+
+#fine[Each entry tests four extrapolated bins against the real coefficient.
+The two largest couplings are common. The three rows are correlated.
+The pooled linear and quadratic shower fits themselves give
+$chi^2=17.14\/12$ and $10.80\/8$.]
+
+#panel[*Interpretation.* The large quadratic discrepancy does not recur.
+The direct integration on the preceding page tests the power without
+choosing a polynomial. These tests cover hard recoil. They leave
+the small-recoil Sudakov behaviour as a separate question.]
+
+#fine[#link(data+"first_replica_inputs.csv")[Repeat samples]   ·   #link(data+"first_replica_tests.csv")[Finite-coupling tests]   ·   #link(data+"first_replica_fits.csv")[Extrapolations]   ·   #link(tests+"integrand/repeats.py")[Pooling and fit code]]
+
+#pagebreak()
+#chapter("29","Validation   /   A first-order prediction for Δ", [Why the reference can miss the real],
+[At fixed recoil above the cutoff, the reference contains the shower's first emission on the Born sample. Measure this term separately from the subtraction.]) <offset>
+
+#headingline[Two measurements before the extrapolation]
+Set $H_1$ to the Δ hard coefficient with the table replaced by one on
+its nonzero support. Integrate $R$ and $M$ directly in the native
+channels. The discarded zero-support term is negligible for these cuts.
+Separately, take 400,000 Born events per process. Record and veto
+each would-be Pythia emission, restoring the recoil state on every veto.
+Integrating the first-emission rate over the measured S start distribution
+gives $B K_"PS"$. The prediction in the fixed-PDF scan is
+$ lim_(lambda -> 0) (sigma_Delta)/(lambda^(b+1)) = H_1 + B K_"PS",
+  quad H_1 = R-M . $
+
+#let resp=tabledata("response_cuts")
+#let rc(p,cut:"30")=resp.find(r=>r.process==p and r.cut==cut)
+#table(columns:(1.04fr,.72fr,.69fr,.72fr,1.18fr,1.18fr),align:(left,right,right,right,right,right),inset:3.6pt,
+ [Above 30 GeV], [$R$], [$M$], [$H_1$], [$B K_"PS"$], [Predicted Δ],
+ ..wc.map(v=>{
+  let r=rc(v.first())
+  let n=if v.first()=="higgs" {3} else {2}
+  (v.at(1),fixed(float(r.tree),n),fixed(float(r.M),n),fixed(float(r.H),n),
+    wcell(r,"p13",n),wcell(r,"ref",n))
+ }).flatten())
+#fine[Units of pb. The independent $R$ and the real component in $H_1$
+have different Monte Carlo errors. Only the latter is used to construct $H_1$.]
+
+#image("first_response.svg",width:100%)
+#fine[Each point is a free intercept of the signed Δr minus Δ cross section
+divided by $lambda^(b+1)$ in that interval. Orange bands predict the difference
+from the measured coefficients, including the uncertainty on the S start law.]
+
+#panel[*Top pairs.* For four bins the linear intercept of Δ relative to
+the tree gives $chi^2=79.7$. Relative to $H_1+B K_"PS"$ it gives 6.2.
+For the Δr minus Δ difference the test improves from 46.0 against zero
+to 2.7 against the prediction. The quadratic fits have larger errors.]
+
+#fine[#link(data+"first_response_bins.csv")[Bin coefficients]   ·   #link(data+"first_response_tests.csv")[Correlated tests]   ·   #link(tests+"hard_limit/README.md")[Hard measurement]   ·   #link(tests+"born_response/COMPARISON.md")[Born response]]
+
+#pagebreak()
+#chapter("30","Validation   /   Reference conventions", [Which choices survive the scan?],
+[Holding a PDF grid fixed while shrinking the coupling decouples the PDF scale dependence from its usual perturbative counting. Test each convention in turn.]) <scaleoffset>
+
+#image("first_conventions.svg",width:100%)
+#fine[Successive controls for the first-order mismatch above each recoil cut.
+All use the same Born kinematics. The curves share events. Bars are marginal
+errors. The shaded strip spans half a percentage point either side of zero.]
+
+#headingline[PDF set and scale]
+#enum(
+  [The reference shower uses PDF set 13. Change it to set 15, the NNPDF2.3
+    NLO set used for the matrix element.],
+  [Hold the shower PDF scale at the Born factorization scale. The
+    subtraction still uses $H_T/2$ of the real configuration.],
+  [Evaluate the subtraction luminosities at the same Born scale, retaining
+    the real momentum fractions and flavours. This is a diagnostic variation.]
+)
+For top pairs above 30 GeV the mismatch falls from
+$+6.90 plus.minus 0.24$% to $+0.01 plus.minus 0.24$%.
+The same sequence in Higgs production leaves $+0.93 plus.minus 0.18$%.
+
+#headingline[Starting-scale selection]
+Each sector draws a damping variate. The S event chooses an owner with
+a probability that depends on that sector's weight and hence on its
+variate. Even as the coupling shrinks the *ratio* of selection weights
+can change the distribution. Four Legendre moments describe the
+observed tilt at $lambda=1\/256$. The last curve restores a uniform
+variate in the Born measurement, as used for the subtraction integral.
+
+#panel[Above 50 GeV the Higgs residual falls from $+1.16$% to
+$+0.03 plus.minus 0.12$%. These changes identify mechanisms in the
+coupling test. The physical runs and the signs on page one all retain their
+stated settings.]
+
+#fine[#link(data+"first_response_cuts.csv")[All scale choices]   ·   #link(data+"first_response_moments.csv")[Cross-cut covariance]   ·   #link(code+"fks_singular.f")[Scale owner]   ·   #link(tests+"born_response/measure.py")[Reconstruction]]
