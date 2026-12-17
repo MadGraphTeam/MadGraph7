@@ -380,3 +380,34 @@ integration error on the absolute rate. Integral tails and adjacent
 observables share events. Comparisons sharing a reference are correlated.
 No fit or area rescaling is applied. The cumulative cuts use the lower
 edge as inclusive and the overflow is retained.
+
+### Restoring the first coefficient and repeating the spectrum tests
+
+Use the same processed samples and workspace as above. To regenerate the
+restoration and repeat tables, run
+
+```sh
+python3 -I "$P/scale_spectra.py" "$W" "$W/build/restored" dy higgs top \
+    --variants rawmc retain keepord restore --stem restore
+python3 -I "$P/scale_repeat.py" "$W" "$W/build/pairrepeat"
+```
+
+`scale_repeat.py` compares two independently generated pairs. Each
+reference uses `match` in the first pair and `refcheck` in the second.
+The candidates are `pscale` and `psrep` in Higgs production, `rawmc`
+and `check` in top production. The input manifests retain source hashes
+because the two generations span software revisions. For the signed
+difference of differences, add all four covariance matrices. For the
+combined rates, weight each sample by its share of that method's event
+count and its covariance by the square of the share. Comparisons include
+the integrated absolute normalisation uncertainty. Tests on different
+observables are correlated. Counts and ratios use the event files as
+written, so an overflow of the unweighting envelope can bias both.
+
+On a current export, use the `plainrest` suffix for the integrated switch
+without other changes. `native` also enables the heavy-flavour guard.
+`bornnative` additionally evaluates the Born coupling powers and the
+spectator luminosities at Born scales. `nativex2` and `nativex4` vary
+only the intensity of proposals, relative to `native`. The analysis
+uses the generation-time settings from RunMaterial, and requires
+distinct generator and shower seeds.

@@ -125,7 +125,7 @@ def run(work, out, processes, candidates=("anchor", "cap", "rawmc")):
         names = [PT[proc][0], "j1_pt", "j2_pt", "nj"]
         if proc == "top":
             names += ["tt_m", "t_pt"]
-        if proc == "dy":
+        if proc in ("dy", "jet"):
             names += ["ll_m"]
         for suffix in ("match", *candidates):
             tag = f"{proc}_{suffix}"
@@ -159,7 +159,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("work", type=Path)
     ap.add_argument("out", type=Path)
-    ap.add_argument("--processes", nargs="+", choices=["dy", "higgs", "top"], default=["dy", "higgs", "top"])
+    ap.add_argument("--processes", nargs="+", choices=["dy", "higgs", "top", "jet"], default=["dy", "higgs", "top"])
     ap.add_argument("--candidates", nargs="+", default=["anchor", "cap", "rawmc"],
                     help="run suffixes, each compared with the folded Delta reference")
     a = ap.parse_args()

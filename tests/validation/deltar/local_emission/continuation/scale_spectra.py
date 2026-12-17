@@ -24,12 +24,18 @@ from signs import run_settings
 BASE = dict(mode=3, qcut=1., ratio=1.5, density=1., running=True,
             kernel=2, sudakov_remnant=True, run_hard=False, screen=1, pt0=2.,
             project=True, dipoles=False, pdf=True, ordering=2, shared=0.,
-            ordered=False, fsr_ptmin=.5, isr_cover=False)
+            ordered=False, fsr_ptmin=.5, isr_cover=False, isr_restore=False,
+            hf_guard=False, born_scales=False)
+RESTORED = dict(isr_cover=True, project=False, fsr_ptmin=0., isr_restore=True)
 CONTROL = dict(rawmc={}, cap=dict(kernel=1), bscale={}, pscale={}, psrep={},
                retain=dict(isr_cover=True, project=False, fsr_ptmin=0.),
                keepord=dict(isr_cover=True, project=False, fsr_ptmin=0., ordered=True),
                restore=dict(isr_cover=True, fsr_ptmin=0.),
-               psrestore=dict(isr_cover=True, fsr_ptmin=0.), check={})
+               psrestore=dict(isr_cover=True, fsr_ptmin=0.), check={},
+               plainrest=RESTORED, native=dict(RESTORED, hf_guard=True),
+               bornnative=dict(RESTORED, hf_guard=True, born_scales=True),
+               nativex2=dict(RESTORED, hf_guard=True, density=2.),
+               nativex4=dict(RESTORED, hf_guard=True, density=4.))
 TRANSPORT = dict(bscale=(True, False, 0), pscale=(False, True, 13), psrep=(False, True, 13),
                  psrestore=(False, True, 13))
 
@@ -52,7 +58,8 @@ def settings(run, suffix):
     ref = suffix in ("match", "refcheck")
     expected = dict(mode=0) if ref else dict(BASE, **CONTROL[suffix])
     for k, val in expected.items():
-        raw = info.get("deltar_"+k, "False" if k == "isr_cover" else None)
+        legacy_off = k in ("isr_cover", "isr_restore", "hf_guard", "born_scales")
+        raw = info.get("deltar_"+k, "False" if legacy_off else None)
         if raw is None or (str(val) != raw if isinstance(val, bool) else float(raw) != val):
             raise ValueError(f"{run}: {k}={raw}, expected {val}")
     source = run/"SubProcesses"/"deltar_local.f"
@@ -127,7 +134,7 @@ def spectra(data, pt, rap, edges, rel, low):
         yield name, [cut], moments(sub["w"][:, None], rel)
 
 
-def analyse(work, proc, suffixes, base="match"):
+def samples(work, proc, suffixes):
     names = [PT[proc][0], "j1_pt", "j2_pt", "nj"]
     if proc == "top":
         names += ["tt_m", "t_pt"]
@@ -138,9 +145,9 @@ def analyse(work, proc, suffixes, base="match"):
     low = dict(dy=2., top=5., higgs=5., jet=30.)[proc]
     edges = {key: axes(proc, False)[key] for key in names}
     edges["absy"] = [0., .5, 1., 1.5, 2., 2.5, 3., 3.5]
-    logs, output, tests = [], [], []
+    logs = []
     mg_seeds = set()
-    for suffix in [base, *suffixes]:
+    for suffix in suffixes:
         tag = f"{proc}_{suffix}"
         manifest = settings(work/"runs"/tag, suffix)
         tables, rel, info = load(work, tag, names+[rap], ("nominal",))
@@ -151,7 +158,17 @@ def analyse(work, proc, suffixes, base="match"):
         mg_seeds.add(manifest["generation_seed"])
         logs.append(dict(info, **manifest))
         values = {key: (bins, est) for key, bins, est in spectra(tables[0], pt, rap, edges, rel, low)}
-        if suffix == base:
+        del tables
+        print(tag, info["n"], "events checked", flush=True)
+        yield logs[-1], values
+
+
+def analyse(work, proc, suffixes, base="match"):
+    logs, output, tests = [], [], []
+    for stamp, values in samples(work, proc, [base, *suffixes]):
+        tag = stamp["tag"]
+        logs.append(stamp)
+        if tag == proc+"_"+base:
             ref = values
             continue
         for name, (bins, est) in values.items():
@@ -161,7 +178,6 @@ def analyse(work, proc, suffixes, base="match"):
             for i, x in enumerate(bins):
                 output.append(dict(meta, low=x, high=bins[i+1] if i+1 < len(bins) else "inf",
                                    **{k: v[i] for k, v in cols.items()}))
-        print(tag, info["n"], "events checked", flush=True)
     return logs, output, tests
 
 
@@ -172,7 +188,7 @@ def main():
     ap.add_argument("processes", nargs="+", choices=("dy", "higgs", "top", "jet"))
     ap.add_argument("--variants", nargs="+", choices=CONTROL, required=True)
     ap.add_argument("--reference", choices=("match","refcheck"), default="match")
-    ap.add_argument("--stem", choices=("transport", "restore", "replica", "scales"), required=True)
+    ap.add_argument("--stem", choices=("transport", "restore", "replica", "scales", "native"), required=True)
     a = ap.parse_args()
     books, rows, tests = [], [], []
     for proc in a.processes:
