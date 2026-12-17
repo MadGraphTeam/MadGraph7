@@ -241,3 +241,52 @@ audits with the originals, then joins the records by particle digest. The
 LHE audit checks both the original ceiling and the shifted kinematics.
 The optional `run.py --mass-replay` takes the same CSV. A failed replay or
 an unexplained discrepancy means the ceiling check is unresolved.
+
+### Transfer across a hard recoil cut
+
+Hold the LHE coupling at 0.118/4 and vary the continuation independently.
+The following example recreates the common hard samples used for the
+two shower-scan figures in the developer note. It needs the audited
+single-shower files in `obs` and the same fixed-coupling driver as the
+original run. The environment file and the command paths below are
+relative to the workspace root.
+
+```sh
+source env.sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+W=local_radiation
+C=MadGraph7/tests/validation/deltar/local_emission/continuation
+for spec in dy_w2a:10:117470000 higgs_w2f:10:117480000 top_w2a:11:117400000
+do
+    IFS=: read -r tag count seed <<<"$spec"
+    nice -n 18 python3 -I "$C/reco_repeat.py" "$W" "$tag" \
+        --seed "$seed" --replicas "$count" --out "$W/migration_replays" \
+        --levels 2 3 4 5 6 8 15
+    nice -n 18 python3 -I "$C/reco_repeat.py" "$W" "$tag" \
+        --seed "$seed" --replicas "$count" --out "$W/migration_details" \
+        --levels 15 --details
+done
+nice -n 18 python3 -I "$C/reco_statistics.py" "$W/migration_replays" "$W/transfer" \
+    dy_w2a:10:2,3,4,5,6,8,15 higgs_w2f:10:2,3,4,5,6,8,15 top_w2a:11:2,3,4,5,6,8,15
+nice -n 18 python3 -I "$C/threshold_motion.py" "$W" "$W/transfer" \
+    dy_w2a:10 higgs_w2f:10 top_w2a:11
+```
+
+For the joint scan also replay the other hard samples listed in
+`data/first_replay_rates.csv` at their own levels, using the seed,
+replica count and tag in the same row. Add one `TAG:COUNT:LEVEL` argument
+per sample to the statistics command. The driver takes a separate
+seed per event. The stream check includes the original shower and wrap
+around of the allowed seed interval.
+
+One independent observation consists of the hard event with the mean
+of all its replicas. Each replica uses the same seed at every shower
+coupling. The fit includes these correlations and the common uncertainty
+of the absolute integral. The nominal single-shower result only enters
+the paired comparison. The "absolute" measurement is the sum of absolute
+weights of crossing events in both directions, divided by the number
+of replicas and the hard coupling power. The net measurement uses the
+signs of both the weight and the displacement. `threshold_motion.py`
+compares the detailed and standard replays at level 15 field by field
+and requires all emissions of a pure threshold history to be accounted
+for by the tagged incoming charm or bottom legs.

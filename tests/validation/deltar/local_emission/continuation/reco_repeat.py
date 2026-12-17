@@ -37,7 +37,7 @@ def validate(data, ceilings, weights):
         raise ValueError("ceiling violation or changed weights")
 
 
-def run(work, tag, driver, dest, replicas, seed, targets):
+def run(work, tag, driver, dest, replicas, seed, targets, details=False):
     src, old, meta, mode, _, params, header = inputs(work, tag)
     if mode != 3:
         raise ValueError("need a mode-3 weak-coupling run")
@@ -64,20 +64,29 @@ def run(work, tag, driver, dest, replicas, seed, targets):
         labels, _ = class_labels(old, mode, obs)
         sh = Path(folder)/"replay"
         cols = ["ievt", "status", "n_viol", "n_forced", "n_isr", "n_fsr"]
+        if details:
+            cols.extend(("n_other", "tmax", "heavy1", "heavy2", "forced1_a", "forced1_b"))
         def arrays(prefix):
             a = load_table(prefix.with_suffix(".csv"), read)
             b = load_table(prefix.with_suffix(".ceiling.csv"), cols)
             validate(a, b, w)
             if proc != "jet" and not np.isfinite(a[name]).all():
                 raise ValueError("lost hard system")
-            return dict(bin=classify(a[name]), forced=b["n_forced"]>0,
-                        isr=b["n_isr"]>0, fsr=b["n_fsr"]>0)
+            result = dict(bin=classify(a[name]), forced=b["n_forced"]>0,
+                          isr=b["n_isr"]>0, fsr=b["n_fsr"]>0)
+            if details:
+                result.update({c: b[c] for c in cols[3:]})
+                result.update(pt=a[name])
+            return result
         base = arrays(old)
         key = dict(lhe=meta["input_sha256"], driver=sha(driver), hard=k,
                    proc=proc, tag=tag, n=len(w), seed=seed, cuts=list(CUTS),
                    j=info["J"], dj=info["dJ"], params=params.copy())
         if not np.allclose(np.abs(w), info["J"], rtol=1.e-6):
             raise ValueError("expected uniform absolute weights")
+        if details:
+            key["details"] = True
+            base["before_pt"] = x0
         if root.exists():
             if json.loads((root/"settings.json").read_text()) != key:
                 raise ValueError("cannot mix incompatible series")
@@ -118,6 +127,7 @@ if __name__ == "__main__":
     p.add_argument("--replicas", type=int, required=True)
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--levels", nargs="+", type=int)
+    p.add_argument("--details", action="store_true", help="retain per-leg threshold and recoil data")
     args = p.parse_args()
     run(args.work, args.tag, args.driver or args.work/"build/shower_fixed",
-        args.out, args.replicas, args.seed, args.levels)
+        args.out, args.replicas, args.seed, args.levels, args.details)
