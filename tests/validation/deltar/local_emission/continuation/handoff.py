@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Paired changes to shower starting conditions on *fixed* signed records.
 
-Keep the original files untouched. The H recoil run is a control of the
-reference. The other interventions modify only radiative Delta-r records.
-They cannot change the first-emission law, event selection or normalization.
+All controls keep the selected, signed LHE sample fixed. The H recoil
+control acts on the reference. Starting-scale changes act on radiative
+Delta-r records. The PDF and coupling controls act on every shower,
+including S and S0, leaving the MG7 first-emission law unchanged.
 """
 import argparse
 import csv
@@ -59,6 +60,8 @@ def change(lines, row, variant, floor):
         raise ValueError(f"failed LHE audit at event {row['ievt']}")
     if variant == 'identity':
         return lines, False
+    if variant in ('pdf15', 'nlo15'):
+        return lines, True
     if variant == 'recoil':
         return lines, row['cls'] == 'H'
     if row['cls'] == 'S0':
@@ -215,6 +218,39 @@ def inputs(work, tag):
     return src, old, meta, mode, floor, params, header
 
 
+def coupling_control(variant):
+    if variant not in ('pdf15', 'nlo15'):
+        raise ValueError('unknown shower input control')
+    args = ['--pdf', '15']
+    if variant == 'nlo15':
+        args.append('--allow-unsafe')
+        for sh in ('SpaceShower', 'TimeShower'):
+            for setting in ('alphaSvalue = 0.119', 'alphaSorder = 2'):
+                args.extend(['--set', sh+':'+setting])
+    return args
+
+
+def check_inputs(header, variant):
+    """Check the values after init of each Pythia instance."""
+    target = variant == 'nlo15'
+    labels = {'PDF:pSet': '15' if variant in ('pdf15', 'nlo15') else '13'}
+    for sh in ('SpaceShower', 'TimeShower'):
+        labels[sh+':alphaSvalue'] = '0.119' if target else '0.118'
+        labels[sh+':alphaSorder'] = '2' if target else '1'
+    # The second instance lists changed or mismatched settings only.
+    blocks = header.split('optin_h_instance_settings (')
+    if len(blocks) > 2:
+        raise ValueError('duplicate H instance')
+    for index, block in enumerate(blocks):
+        for key, value in labels.items():
+            rx = r'^[ \t]*'+re.escape(key)+r'[ \t]*=.*?(?:ok|OVERRIDDEN) \(([^)]+)\)'
+            got = re.findall(rx, block, re.M)
+            required = index == 0 or (target and key != 'PDF:pSet')
+            if got != ([value] if required else []):
+                raise ValueError(f'unexpected {key} in {variant} instance {index}: {got}')
+    return len(blocks)
+
+
 def run(work, tag, variant, out, driver):
     src, old, meta, mode, floor, params, header = inputs(work, tag)
     end = out/f"{tag}_{variant}"
@@ -225,6 +261,9 @@ def run(work, tag, variant, out, driver):
         raise ValueError('wrong class of event file')
     if variant == 'recoil':
         params[params.index('--h-global-recoil')+1] = 'off'
+    if variant in ('pdf15', 'nlo15'):
+        instances = check_inputs(header, 'nominal')
+        params.extend(coupling_control(variant))
     out.mkdir(parents=True, exist_ok=True)
     info = integration(src.parent)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
@@ -239,6 +278,10 @@ def run(work, tag, variant, out, driver):
                 subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
         if 'exit_status = 0' not in end.with_suffix('.summary.txt').read_text():
             raise ValueError('shower run failed')
+        if variant in ('pdf15', 'nlo15'):
+            record = end.with_suffix('.summary.txt').read_text()
+            if check_inputs(record, variant) != instances:
+                raise ValueError('shower instance count changed')
         rows = list(paired_rows(tag, variant, old, end, mask, info['dJ']/info['J'], mode))
         if sha(src) != meta['input_sha256']:
             raise ValueError('input changed during test')
@@ -256,7 +299,7 @@ def run(work, tag, variant, out, driver):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path)
-    parser.add_argument('variant', choices=('identity', 'recoil', 'beam', 'lines'))
+    parser.add_argument('variant', choices=('identity', 'recoil', 'beam', 'lines', 'pdf15', 'nlo15'))
     parser.add_argument('tags', nargs='+')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--driver', type=Path, required=True)

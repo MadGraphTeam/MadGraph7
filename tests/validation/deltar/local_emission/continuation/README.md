@@ -290,3 +290,45 @@ signs of both the weight and the displacement. `threshold_motion.py`
 compares the detailed and standard replays at level 15 field by field
 and requires all emissions of a pure threshold history to be accounted
 for by the tagged incoming charm or bottom legs.
+
+## Paired shower input variations
+
+The comparison keeps each signed LHE event and its shower seed fixed.
+The nominal shower uses PDF:pSet 13 and one-loop running at 0.118.
+The `pdf15` run switches to set 15. The `nlo15` run also uses two-loop
+running at 0.119 for both ISR and FSR. These two variations override only
+the validation driver's input settings. The script checks the effective
+values for every initialized shower. Neither the hard samples nor their
+production shower contracts are modified.
+
+From the workspace root with the initial event-seeded showers in place,
+run the following commands.
+
+```sh
+source env.sh
+C=MadGraph7/tests/validation/deltar/local_emission/continuation
+W=local_radiation
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+for variant in pdf15 nlo15
+do
+    nice -n 18 python3 -I "$C/handoff.py" "$W" "$variant" \
+        higgs_{match,cap,rawmc,anchor} dy_{match,cap,rawmc,anchor} \
+        top_{match,cap,rawmc,anchor} --out "$W/handoff" --driver "$W/build/shower_deltar"
+done
+nice -n 18 python3 -I "$C/response_inputs.py" "$W" "$W/build/inputfinal"
+```
+
+The default output compares each of the three Δr samples with the folded
+Δ sample for each process. The event vectors carry the signs and MINT
+normalization. Covariances include the migration among bins of the same
+events and the common normalization uncertainty of each hard export.
+The independent Δ and Δr covariance matrices add. In
+`first_input_bins.csv`, `ref` and `cand` are signed pb per bin and
+`delta` means candidate minus reference. In the three rows with names
+ending in `_change`, all three quantities are paired changes in pb.
+Their differences therefore use the covariance across shower settings.
+The tests in `first_input_tests.csv` use the covariance rank including
+the no-jet bin where relevant and the overflow. No parameter was fitted.
+Hashes in `first_input_samples.csv` identify the inputs. A comparison
+with altered Pythia settings measures the response to later radiation
+in Δr. The first resolved radiation is already encoded in the hard file.
