@@ -5,18 +5,19 @@ stub harness (grid18_tools.build_harness) and drive write_grids_to_file and
 read_grids_from_file. The split-grid combination uses the real
 amcatnlo_run_interface.combine_split_order_grids.
 
-Schema 6 adds ISR restoration, heavy-flavour support and Born scales.
+Schema 8 adds deltar_isr_shape for the restored ISR complement. Schema 7
+added deltar_evolution for shower inputs. Schema 6 added ISR restoration,
+heavy-flavour support and Born scales.
 Schema 5 added deltar_isr_cover. Version 2 appended deltar_kernel,
 deltar_sudakov_remnant and deltar_run_hard to the version 1 layout, version 3
 appended deltar_screen, deltar_pt0, deltar_project, deltar_dipoles, deltar_pdf
 and deltar_ordering, version 4 appended deltar_shared, deltar_ordered and
 deltar_fsr_ptmin (all off by default; deltar_ordered needs
 deltar_sudakov_remnant, deltar_fsr_ptmin > 0 needs deltar_ordering=1 or 2). Grids
-of an older version, written before some of these settings existed, must
-never generate with this build, in either direction: this reader refuses
-version 1 to 5 rows, and the version 1 to 5 readers (built from COMMITS when
-the git history is available) refuse version 7 rows. The Python helpers
-still read version 1 to 5 rows for offline analysis (signs.py).
+of different versions cannot be used together. This reader refuses versions
+1 to 7, and the corresponding readers (built from COMMITS when the git
+history is available) refuse version 8. The Python helpers still read
+versions 1 to 7 for offline analysis (signs.py).
 
 The split-grid tests run the real combiner of this checkout (madgraph is
 imported from it), so a row length the combiner mishandles fails them rather
@@ -52,7 +53,8 @@ ODD = {**g.SETTINGS, 'qcut': math.nextafter(0.1, 1.0), 'ratio': 1 + 2.0**-52,
        'hf_guard': True, 'born_scales': True}
 ODD_ORDERED = {**ODD, 'sudakov_remnant': True, 'ordered': True}
 # Commits whose mint_module.f90 writes and reads the rows of each older version.
-COMMITS = {1: '9709044fd8', 2: '09e7045f0d', 3: 'c83353e304', 4: '13463185c0', 5: '6b99a80a85', 6: '3de909a9da'}
+COMMITS = {1: '9709044fd8', 2: '09e7045f0d', 3: 'c83353e304', 4: '13463185c0',
+           5: '6b99a80a85', 6: '3de909a9da', 7: '1862b14c31'}
 V4_NOTE = ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin'
 # What this reader says about a row of each older version.
 NOTES = {1: ['Version 1 grids do not record deltar_kernel',
@@ -62,8 +64,9 @@ NOTES = {1: ['Version 1 grids do not record deltar_kernel',
          3: ['Version 3' + V4_NOTE],
          4: ['Version 4 grids do not record deltar_isr_cover'],
          5: ['Version 5 grids do not record deltar_isr_restore'],
-         6: ['Version 6 grids do not record deltar_evolution']}
-OLD = (1, 2, 3, 4, 5, 6)
+         6: ['Version 6 grids do not record deltar_evolution'],
+         7: ['Version 7 grids do not record deltar_isr_shape']}
+OLD = tuple(range(1, g.VERSION))
 V1_NOTE = NOTES[1][0]
 PT0 = 1.75
 SHARED = 0.25
@@ -83,6 +86,7 @@ def consistent(s):
     """Cross-setting rules through the current schema."""
     return ((not s['ordered'] or s['sudakov_remnant'])
             and (s['fsr_ptmin'] == 0 or s['ordering'] in (1, 2))
+            and (not s.get('isr_shape') or s.get('isr_restore'))
             and (not s.get('isr_restore') or
                  (s['pt0'] > 0 and not s['project'] and s['sudakov_remnant'])))
 
@@ -101,7 +105,11 @@ V6_SETTINGS = [dict(pt0=PT0, project=False, sudakov_remnant=True,
                for r, h, b in itertools.product((False, True), repeat=3)]
 V7_SETTINGS = [dict(evolution=e, running=True, pdf=True, ordering=o)
                for e, o in itertools.product(range(4), (1, 2))]
-ALL_NEW = NEW_SETTINGS + V3_SETTINGS + V4_SETTINGS + V5_SETTINGS + V6_SETTINGS + V7_SETTINGS
+V8_SETTINGS = [dict(pt0=PT0, project=False, sudakov_remnant=True,
+                    isr_restore=True, isr_shape=shape)
+               for shape in g.CHOICES['isr_shape']]
+ALL_NEW = (NEW_SETTINGS + V3_SETTINGS + V4_SETTINGS + V5_SETTINGS + V6_SETTINGS
+           + V7_SETTINGS + V8_SETTINGS)
 
 
 @pytest.fixture(scope='module')
@@ -127,41 +135,10 @@ def old_build(version, tmp_path_factory):
     return g.build_harness(directory, directory / 'mint_module.f90')
 
 
-@pytest.fixture(scope='module')
-def v1_harness(harness, tmp_path_factory):
-    return old_build(1, tmp_path_factory)
-
-
-@pytest.fixture(scope='module')
-def v2_harness(harness, tmp_path_factory):
-    return old_build(2, tmp_path_factory)
-
-
-@pytest.fixture(scope='module')
-def v3_harness(harness, tmp_path_factory):
-    return old_build(3, tmp_path_factory)
-
-
-@pytest.fixture(scope='module')
-def v4_harness(harness, tmp_path_factory):
-    return old_build(4, tmp_path_factory)
-
-
-@pytest.fixture(scope='module')
-def v5_harness(harness, tmp_path_factory):
-    return old_build(5, tmp_path_factory)
-
-
-@pytest.fixture(scope='module')
-def v6_harness(harness, tmp_path_factory):
-    return old_build(6, tmp_path_factory)
-
-
 @pytest.fixture(scope='module', params=OLD, ids=[f'v{v}' for v in OLD])
-def old_harness(request, v1_harness, v2_harness, v3_harness, v4_harness, v5_harness, v6_harness):
-    """(version, harness) of each older version."""
-    return request.param, {1: v1_harness, 2: v2_harness, 3: v3_harness, 4: v4_harness,
-                           5: v5_harness, 6: v6_harness}[request.param]
+def old_harness(request, harness, tmp_path_factory):
+    """(version, harness) of each available older version."""
+    return request.param, old_build(request.param, tmp_path_factory)
 
 
 def kept(s, version):
@@ -194,7 +171,7 @@ def rejected_with(result, message):
 # --------------------------------------------------------------- format ---
 
 def test_python_encoding_round_trip_is_exact():
-    assert (g.VERSION, g.LENGTH) == (7, 35)
+    assert (g.VERSION, g.LENGTH) == (8, 36)
     assert all(consistent(s) for s in (g.SETTINGS, ODD, ODD_ORDERED))
     assert len(V4_SETTINGS) == 30
     for s in (g.SETTINGS, ODD, ODD_ORDERED):
@@ -235,7 +212,7 @@ def test_python_encoding_round_trip_is_exact():
 
 
 def test_field_positions_cover_the_row():
-    """Every integer of a version 3 row belongs to exactly one field, in the
+    """Every integer of a current row belongs to exactly one field, in the
     order of FIELDS, and the fields of each version form a prefix."""
     covered = []
     for name in g.FIELDS:
@@ -267,12 +244,15 @@ def test_each_version_appends_to_the_previous_layout():
         assert v5 == [5, *v4[1:], int(s['isr_cover'])]
         v6 = g.encode(s, version=6)
         assert v6 == [6, *v5[1:], *(int(s[k]) for k in g.ADDED[6])]
-        assert g.encode(s) == [7, *v6[1:], s['evolution']]
-    # Run card defaults of versions 4 and 5 are all off.
-    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        v7 = g.encode(s, version=7)
+        assert v7 == [7, *v6[1:], s['evolution']]
+        assert g.encode(s) == [8, *v7[1:], s['isr_shape']]
+    # Run card defaults from version 4 onwards are all off.
+    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0] + [0] * 11
     assert {k: g.SETTINGS[k] for k in g.ADDED[4]} == {'shared': 0.0, 'ordered': False,
                                                        'fsr_ptmin': 0.0}
-    for new in (NEW_SETTINGS, V3_SETTINGS, V4_SETTINGS, V5_SETTINGS, V6_SETTINGS):
+    for new in (NEW_SETTINGS, V3_SETTINGS, V4_SETTINGS, V5_SETTINGS, V6_SETTINGS,
+                V7_SETTINGS, V8_SETTINGS):
         assert len({tuple(g.encode({**g.SETTINGS, **n})) for n in new}) == len(new)
 
 
@@ -290,7 +270,7 @@ def written_old_row_cases():
 
 def test_older_rows_remain_readable_offline(tmp_path):
     """Historical grids keep their analysis: read_marker, decode and problem
-    accept version 1 to 5 rows; only the current-build mirror refuses them.
+    accept version 1 to 7 rows. The current-build mirror refuses them.
     A version 3 row stands for the version 4 settings off (implied)."""
     base = written_grid_text()
     for version, s in written_old_row_cases():
@@ -308,6 +288,15 @@ def test_older_rows_remain_readable_offline(tmp_path):
             assert g.encode(g.implied(values)) == g.encode(off)
         else:
             assert g.implied(values) == g.decode(values)
+    # Even a restored v7 grid with shower inputs implies shape 0.
+    restored = {**V7_SETTINGS[-1], **V8_SETTINGS[-1]}
+    v7 = g.encode(restored, version=7)
+    assert g.problem(v7) == '' and 'isr_shape' not in g.decode(v7)
+    assert g.implied(v7) == {**g.SETTINGS, **restored, 'version': 7, 'isr_shape': 0}
+    for wrong in (v7 + [0], [8, *v7[1:]]):
+        with pytest.raises(ValueError):
+            g.read_marker(g.with_row(base, wrong))
+        assert g.problem(wrong)
     # A version 3 row of settings that version 4 forbids together with
     # deltar_ordered or fsr_ptmin is still valid (those were off then).
     assert g.problem(g.encode({**ODD, 'ordering': 0}, version=3)) == ''
@@ -341,7 +330,7 @@ def test_signs_analyses_grids_of_every_version(tmp_path):
     pytest.importorskip('scipy')
     import signs
     base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
-    for version, s in itertools.product(OLD, (g.SETTINGS, ODD, ODD_ORDERED)):
+    for version, s in itertools.product(g.LENGTHS, (g.SETTINGS, ODD, ODD_ORDERED)):
         values = g.encode(s, version=version)
         path = tmp_path / f'v{version}_{len(list(tmp_path.iterdir()))}'
         path.write_text(base + 'IDE 18 ' + ' '.join(map(str, values)) + '\n')
@@ -431,6 +420,9 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
                                     {'fsr_ptmin': 5e-324}, {'fsr_ptmin': FSR},
                                     {'ordered': True, 'sudakov_remnant': False},
                                     {'isr_restore': True},
+                                    {**V8_SETTINGS[0], 'isr_shape': -1},
+                                    {**V8_SETTINGS[0], 'isr_shape': 3},
+                                    {'isr_shape': 1}, {'isr_shape': 2, 'qcut': 10.0},
                                     {'isr_restore': True, 'pt0': PT0, 'project': True},
                                     {'isr_restore': True, 'pt0': PT0, 'sudakov_remnant': False}])
 def test_writer_refuses_invalid_settings_and_keeps_old_grid(harness, tmp_path, change):
@@ -522,6 +514,7 @@ def away(field):
     an unprojected, regulated ISR target."""
     odd = {'ordered': ODD_ORDERED, 'ordering': {**ODD, 'fsr_ptmin': 0.0},
            'evolution': {**ODD, 'running': True, 'pdf': True, 'evolution': 3},
+           'isr_shape': {**ODD, **V8_SETTINGS[-1]},
            'isr_restore': {**ODD, 'sudakov_remnant': True, 'project': False,
                            'isr_restore': True}}.get(field, ODD)
     default = {**odd, field: g.SETTINGS[field]}
@@ -531,7 +524,7 @@ def away(field):
 
 def test_split_combination_of_every_new_setting(harness, tmp_path):
     """Fortran writer -> combiner -> Fortran reader for every combination of
-    the version 2, 3 and 4 settings."""
+    settings introduced in versions 2 to 8."""
     failures = []
     for k, new in enumerate(ALL_NEW):
         s = {**ODD, **new}
@@ -544,8 +537,7 @@ def test_split_combination_of_every_new_setting(harness, tmp_path):
 
 
 def test_combiner_refuses_splits_of_different_versions(harness, old_harness, tmp_path):
-    """A split of an older version (15, 18, 25, 30, 31 or 34 against 35 integers)
-    cannot be combined with a version 7 grid, even at the defaults."""
+    """An older split cannot be combined with a version 8 grid, even at the defaults."""
     g.combiner()
     from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
     version, old = old_harness
@@ -628,6 +620,15 @@ def guard_cases(grid):
                          ('ordering', 1), ('shared', 5e-324), ('shared', SHARED),
                          ('ordered', True), ('fsr_ptmin', FSR), ('isr_cover', True)):
         cases.append((f'current {field}={value}', grid, 3, {**s, field: value}, g.DIFFERENT))
+    # Reject older schemas even at the current length, and truncated current
+    # rows even if they have the correct length for an older version.
+    for version in OLD:
+        old = g.encode(s, version=version)
+        cases += [(f'version {version} row', row(old), 3, s, g.VERSIONED),
+                  (f'version {version} row, {g.LENGTH} fields', row([version, *v[1:]]),
+                   3, s, g.VERSIONED),
+                  (f'version {version} row with version {g.VERSION}', row([g.VERSION, *old[1:]]),
+                   3, s, g.MALFORMED)]
     # Grid rows that must not parse or validate.
     for field in g.FIELDS[1:]:
         values = g.altered(v, field)
@@ -651,27 +652,9 @@ def guard_cases(grid):
         ('repeat count', row([1, '2*0'] + v[3:]), 3, s, g.MALFORMED),
         ('real field', row(v[:-1] + ['1.0']), 3, s, g.MALFORMED),
         ('overflow', row(v[:-1] + ['99999999999']), 3, s, g.MALFORMED),
-        ('version 8', row([8] + v[1:]), 3, s, g.VERSIONED),
-        ('version 8 short', row([8]), 3, s, g.VERSIONED),
+        ('version 9', row([9] + v[1:]), 3, s, g.VERSIONED),
+        ('version 9 short', row([9]), 3, s, g.VERSIONED),
         ('version 0', row([0] + v[1:]), 3, s, g.VERSIONED),
-        # Version 1 to 4 rows of the very same settings, as older builds
-        # wrote them (the later fields omitted, which is what these
-        # rows mean), and with the length of the current version.
-        ('version 1 row', row(g.encode(s, version=1)), 3, s, g.VERSIONED),
-        ('version 1 row, 35 fields', row([1] + v[1:]), 3, s, g.VERSIONED),
-        ('version 2 row', row(g.encode(s, version=2)), 3, s, g.VERSIONED),
-        ('version 2 row, 35 fields', row([2] + v[1:]), 3, s, g.VERSIONED),
-        ('version 3 row', row(g.encode(s, version=3)), 3, s, g.VERSIONED),
-        ('version 3 row, 35 fields', row([3] + v[1:]), 3, s, g.VERSIONED),
-        ('version 4 row', row(g.encode(s, version=4)), 3, s, g.VERSIONED),
-        ('version 5 row', row(g.encode(s, version=5)), 3, s, g.VERSIONED),
-        ('version 6 row', row(g.encode(s, version=6)), 3, s, g.VERSIONED),
-        ('version 5 row, 35 fields', row([5] + v[1:]), 3, s, g.VERSIONED),
-        ('version 4 row, 35 fields', row([4] + v[1:]), 3, s, g.VERSIONED),
-        ('version 2 row with version 7', row([7] + g.encode(s, version=2)[1:]), 3, s,
-         g.MALFORMED),
-        ('version 3 row with version 7', row([7] + g.encode(s, version=3)[1:]), 3, s,
-         g.MALFORMED),
         ('NaN qcut', row(v[:1] + g.words(math.nan) + v[3:]), 3, s, g.INVALID),
         ('Inf density', row(v[:5] + g.words(math.inf) + v[7:]), 3, s, g.INVALID),
         ('negative zero qcut', row(v[:1] + g.words(-0.0) + v[3:]), 3, s, g.INVALID),
@@ -706,8 +689,11 @@ def guard_cases(grid):
         ('isr_restore 2', row(v[:31] + [2] + v[32:]), 3, s, g.INVALID),
         ('hf_guard 2', row(v[:32] + [2] + v[33:]), 3, s, g.INVALID),
         ('born_scales 2', row(v[:33] + [2] + v[34:]), 3, s, g.INVALID),
-        ('evolution 4', row(v[:34] + [4]), 3, s, g.INVALID),
-        ('evolution -1', row(v[:34] + [-1]), 3, s, g.INVALID),
+        ('isr_shape -1', row(g.encode(dict(V8_SETTINGS[0], isr_shape=-1))), 3, s, g.INVALID),
+        ('isr_shape 3', row(g.encode(dict(V8_SETTINGS[0], isr_shape=3))), 3, s, g.INVALID),
+        ('isr_shape without restoration', row(g.encode(dict(s, isr_shape=2))), 3, s, g.INVALID),
+        ('evolution 4', row(v[:34] + [4] + v[35:]), 3, s, g.INVALID),
+        ('evolution -1', row(v[:34] + [-1] + v[35:]), 3, s, g.INVALID),
         ('evolution and fixed scales', row(g.encode(dict(s, evolution=1, running=False, ordering=2))),
          3, s, g.INVALID),
         ('evolution and beam ordering', row(g.encode(dict(s, evolution=1, running=True, ordering=0))),
@@ -771,11 +757,13 @@ def test_python_validator_matches_fortran(harness, tmp_path):
         assert bool(g.problem(g.read_marker(trial), current=True)) is (expected == g.INVALID), name
 
 
-@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 8', 'copies 2',
+@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 9', 'copies 2',
                                   'version 1 row', 'version 2 row', 'version 3 row', 'kernel 3',
                                   'screen 3', 'NaN pt0', 'ordering 3', 'NaN shared', 'ordered 2',
                                   'ordered without remnant', 'fsr_ptmin without evolution ordering',
-                                  'version 3 row with version 7', 'version 4 row', 'version 5 row',
+                                  'version 3 row with version 8', 'version 4 row', 'version 5 row',
+                                  'version 6 row', 'version 7 row', 'version 7 row with version 8',
+                                  'isr_shape -1', 'isr_shape 3', 'isr_shape without restoration',
                                   'isr_cover 2', 'isr_restore 2', 'hf_guard 2', 'born_scales 2'])
 def test_rows_are_validated_at_step1_too(harness, tmp_path, name):
     grid = written(harness, tmp_path / 'w')
@@ -803,11 +791,11 @@ def test_old_modes_unchanged(harness, tmp_path):
     assert accepted(read(harness, tmp_path / 'r1', grid0, mode=1))
 
 
-# ------------------------- version 1 to 5 grids (v1, v2, v3, v4, v5 -> v6) ---
+# ----------------------------------------------------- older schemas ---
 
 @pytest.mark.parametrize('version', OLD)
 def test_older_rows_never_generate(harness, tmp_path, version):
-    """A version 1, 2, 3 or 4 row of otherwise identical settings is refused at
+    """A historical row of otherwise identical settings is refused at
     imode=2 whatever the new settings, including the defaults that reproduce
     the earlier mode 3 (for version 3: shared, ordered and fsr_ptmin off), and
     also at imode=1 and outside mode 3."""
@@ -826,9 +814,8 @@ def test_older_rows_never_generate(harness, tmp_path, version):
 
 
 def test_older_writer_grids_are_refused(harness, old_harness, tmp_path):
-    """Grids written by the version 1 to 3 procedures generate with their own
-    reader but not with this one, also when this build's version 4 settings
-    are off (the meaning of the old rows)."""
+    """Older grids generate with their own reader and are refused by this one,
+    even when the newer settings are at their defaults."""
     version, old = old_harness
     off = {k: g.SETTINGS[k] for k in g.ADDED[4]}
     for k, s in enumerate((g.SETTINGS, ODD, {**ODD, **off}, EARLIER_DEFAULTS,
@@ -850,9 +837,7 @@ def test_older_writer_grids_are_refused(harness, old_harness, tmp_path):
 
 
 def test_current_grids_are_refused_by_older_readers(harness, old_harness, tmp_path):
-    """The other direction: an older binary does not generate from a version 5
-    grid, whatever the new settings were (the defaults included), nor does it
-    take the grid at step 1."""
+    """An older reader must reject every current grid at steps 1 and 2."""
     version, old = old_harness
     failures = []
     for k, new in enumerate([{}, {'shared': 0.0, 'fsr_ptmin': 0.0}] + ALL_NEW):
@@ -951,6 +936,29 @@ def test_version4_settings_change_is_caught_both_ways(harness, tmp_path):
     assert not failures, failures
 
 
+@pytest.mark.parametrize('qcut', [0.5, 1.0, 10.0])
+def test_isr_shape_changes_are_caught_both_ways(harness, tmp_path, qcut):
+    """Only identical shapes can generate, even above the shaping interval."""
+    for saved in V8_SETTINGS:
+        s = dict(saved, qcut=qcut)
+        grid = written(harness, tmp_path / 'w', settings=s)
+        assert g.read_marker(grid) == g.encode(s)
+        for shape in (0, 1, 2):
+            result = read(harness, tmp_path / 'r', grid, settings=dict(s, isr_shape=shape))
+            if saved['isr_shape'] == shape:
+                assert accepted(result)
+            else:
+                assert rejected_with(result, g.DIFFERENT)
+                assert f"isr_shape={saved['isr_shape']}" in result.stdout
+                assert f'isr_shape={shape}' in result.stdout
+        if s['isr_shape']:
+            invalid = dict(s, isr_restore=False)
+            assert g.problem(g.encode(invalid), current=True) == 'isr_shape requires isr_restore'
+            result = read(harness, tmp_path / 'r', g.with_marker(grid, g.encode(invalid)), settings=s)
+            assert rejected_with(result, g.INVALID)
+            assert 'deltar_isr_shape requires deltar_isr_restore' in result.stdout
+
+
 def test_partially_changed_split_grids_are_refused(harness, tmp_path):
     """Splits that agree but for one version 4 setting (or one word of it)
     are not combined, whichever split comes first."""
@@ -1025,7 +1033,8 @@ settings.update(shared=real('shared') if 'shared' in card else 0.0,
                 fsr_ptmin=real('fsr_ptmin') if 'fsr_ptmin' in card else 0.0,
                 isr_cover=logical('isr_cover') if 'isr_cover' in card else False)
 settings.update({{k: logical(k) for k in g.ADDED[6] if k in card}})
-settings.update(evolution=int(card.get('evolution', '0')))
+settings.update(evolution=int(card.get('evolution', '0')),
+                isr_shape=int(card.get('isr_shape', '0')))
 result = g.run_harness({binary!r}, '.', 'read', imode, int(card['mode']), settings)
 print(result.stdout + result.stderr)
 sys.exit(result.returncode)
@@ -1080,9 +1089,10 @@ CARD_ORDERED = {k: ODD_ORDERED[k] for k in g.CARD}
 
 @pytest.mark.parametrize('mode,new', [(3, {}), (3, NEW_SETTINGS[-1]), (3, V3_SETTINGS[-1]),
                                       (3, V4_SETTINGS[-1]), (3, CARD_ODD), (3, CARD_ORDERED),
-                                      (0, {})],
+                                      (3, V8_SETTINGS[1]), (3, V8_SETTINGS[2]), (0, {})],
                          ids=['mode3', 'mode3-v2-settings', 'mode3-v3-settings',
-                              'mode3-v4-settings', 'mode3-odd', 'mode3-ordered', 'mode0'])
+                              'mode3-v4-settings', 'mode3-odd', 'mode3-ordered',
+                              'mode3-shape1', 'mode3-shape2', 'mode0'])
 def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new):
     import grid18_check
     channel = fake_channel(tmp_path, harness, mode, new=new)
@@ -1091,14 +1101,15 @@ def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, n
     assert snapshot(tmp_path / 'export') == before
     out = capsys.readouterr().out
     assert 'unchanged: generated' in out
-    assert out.count(': rejected') == (len(g.FIELDS) + 36 if mode == 3 else 1)
+    assert out.count(': rejected') == (len(g.FIELDS) + 40 if mode == 3 else 1)
     if mode == 3:
         for version in OLD:
             assert f'version {version} row: rejected ({g.VERSIONED})' in out
         for name in ('kernel 3', 'screen 3', 'NaN pt0', 'negative pt0', 'project 2',
                      'ordering 3', 'NaN shared', 'negative shared', 'ordered 2', 'isr_cover 2',
                      'ordered without remnant', 'Inf fsr_ptmin', 'negative fsr_ptmin',
-                     'fsr_ptmin without evolution ordering'):
+                     'fsr_ptmin without evolution ordering', 'evolution 4', 'isr_shape -1',
+                     'isr_shape 3', 'isr_shape without restoration'):
             assert f'{name}: rejected ({g.INVALID})' in out
         for field in g.FIELDS[1:]:
             assert f'grid {field}: rejected' in out
@@ -1108,9 +1119,9 @@ def test_card_parser_reads_every_setting():
     """grid18_check.run_card_settings on a run_card.inc as banner.py writes it,
     with every setting away from its default (the parser does not check the
     cross-setting rules), and its defaults for a card written before the
-    version 3, 4 or 5 settings existed."""
+    version 3 to 8 settings existed."""
     import grid18_check
-    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3}
+    every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'isr_shape': 2}
     card = ''.join(f'      DELTAR_{k.upper()} = {card_value(v)}\n' for k, v in every.items())
     parsed = grid18_check.run_card_settings('      DELTAR_MODE = 3\n' + card)
     expected = {k: float(card_value(v).replace('D', 'E')) if isinstance(v, float) else v
@@ -1119,7 +1130,8 @@ def test_card_parser_reads_every_setting():
         'mode': 3, **{k: g.SETTINGS[k] for k in g.CARD}}
     assert parsed == {'mode': 3, **expected}
     assert all(parsed[k] != g.SETTINGS[k] for k in g.CARD)
-    for versions in (range(start, 8) for start in (7, 6, 5, 4, 3)):
+    for start in range(g.VERSION, 2, -1):
+        versions = range(start, g.VERSION + 1)
         missing = [k for v in versions for k in g.ADDED[v]]
         old = ''.join(line + '\n' for line in card.splitlines()
                       if not any(f'DELTAR_{k.upper()} ' in line for k in missing))
@@ -1166,6 +1178,13 @@ def test_card_parser_reads_every_setting():
     ('    values(31)=merge(1,0,deltar_isr_cover)\n', '    values(31)=0\n'),
     ('    if (version/=deltar3_schema_version) then\n',
      '    if (version/=deltar3_schema_version.and.version/=4) then\n'),
+    ('    if (version/=deltar3_schema_version) then\n',
+     '    if (version/=deltar3_schema_version.and.version/=7) then\n'),
+    ('    values(36)=deltar_isr_shape\n', '    values(36)=0\n'),
+    ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
+     "    if (saved.and.any(values(1:35)/=saved_values(1:35))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
+    ("    elseif (values(36)<0.or.values(36)>2) then\n       problem='deltar_isr_shape is not 0, 1 or 2'\n", ''),
+    ("    elseif (values(36)/=0.and.values(32)/=1) then\n       problem='deltar_isr_shape requires deltar_isr_restore'\n", ''),
 ], ids=['no stage-2 check', 'no trailing check', 'no duplicate check', 'phi fold ignored',
         'only doubles compared', 'version 2 fields not compared', 'kernel range unchecked',
         'version 1 let through', 'version 3 fields not compared', 'screen range unchecked',
@@ -1174,7 +1193,8 @@ def test_card_parser_reads_every_setting():
         'shared and fsr_ptmin validity unchecked', 'ordered remnant rule unchecked',
         'fsr_ptmin ordering rule unchecked', 'ordered not written', 'fsr_ptmin not written',
         'ordered range unchecked', 'isr_cover unchecked', 'isr_cover ignored',
-        'version 4 let through'])
+        'version 4 let through', 'version 7 let through', 'isr_shape not written',
+        'isr_shape not compared', 'isr_shape range unchecked', 'isr_shape restoration unchecked'])
 def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
     import grid18_check
     source = g.MINT.read_text()
@@ -1189,6 +1209,8 @@ def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
     # fsr_ptmin needs ordering 1, so a writer that drops the ordering refuses
     # CARD_ODD before the driver runs: drop fsr_ptmin there.
     card = {'ordered not written': CARD_ORDERED,
+            'isr_shape not written': V8_SETTINGS[2],
+            'isr_shape not compared': V8_SETTINGS[1],
             'ordering not written': {**CARD_ODD, 'fsr_ptmin': 0.0}}.get(
                 request.node.callspec.id, CARD_ODD)
     channel = fake_channel(tmp_path, binary, new=card)
@@ -1210,7 +1232,7 @@ def test_check_driver_needs_a_consistent_channel(harness, tmp_path):
     v1 = g.with_marker(good, g.encode(g.decode(g.read_marker(good)), version=1))
     with pytest.raises(ValueError, match='version 1'):  # grids of an older build
         grid18_check.verify(fake_channel(tmp_path / 'c', harness, grid=v1), timeout=60)
-    for version in (2, 3, 4, 5, 6):
+    for version in OLD[1:]:
         old = g.with_marker(good, g.encode(g.decode(g.read_marker(good)), version=version))
         with pytest.raises(ValueError, match=f'version {version}'):
             grid18_check.verify(fake_channel(tmp_path / f'c{version}', harness, grid=old),

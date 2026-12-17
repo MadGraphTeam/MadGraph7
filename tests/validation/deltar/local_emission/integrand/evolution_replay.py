@@ -2,7 +2,7 @@
 """Validate the shower-input switches on a private copy of a real channel.
 
 From identical training grids, rerun a native v6 sample with its original
-sources and with the v7 template, then rebuild and generate with each input
+sources and with the current template, then rebuild and generate with each input
 separately and together. No input samples or saved grids are modified.
 """
 import argparse
@@ -49,7 +49,7 @@ def replay(a, key, mode):
     if mode is None:
         if marker[0] != '6' or len(marker) != 34:
             raise ValueError('need a native schema-6 grid')
-    elif marker[0] != '7' or len(marker) != 35 or marker[-1] != str(mode):
+    elif marker[0] != '8' or len(marker) != 36 or marker[34:] != [str(mode), '0']:
         raise ValueError('wrong evolution setting in grid')
     stats = (gf/"res.dat").read_text().split()
     lines[7] = "2"

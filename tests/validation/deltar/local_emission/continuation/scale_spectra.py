@@ -25,7 +25,7 @@ BASE = dict(mode=3, qcut=1., ratio=1.5, density=1., running=True,
             kernel=2, sudakov_remnant=True, run_hard=False, screen=1, pt0=2.,
             project=True, dipoles=False, pdf=True, ordering=2, shared=0.,
             ordered=False, fsr_ptmin=.5, isr_cover=False, isr_restore=False,
-            hf_guard=False, born_scales=False, evolution=0)
+            hf_guard=False, born_scales=False, evolution=0, isr_shape=0)
 RESTORED = dict(isr_cover=True, project=False, fsr_ptmin=0., isr_restore=True)
 CONTROL = dict(rawmc={}, cap=dict(kernel=1), bscale={}, pscale={}, psrep={},
                retain=dict(isr_cover=True, project=False, fsr_ptmin=0.),
@@ -37,6 +37,8 @@ CONTROL = dict(rawmc={}, cap=dict(kernel=1), bscale={}, pscale={}, psrep={},
                nativex2=dict(RESTORED, hf_guard=True, density=2.),
                nativex4=dict(RESTORED, hf_guard=True, density=4.),
                live=dict(RESTORED, hf_guard=True, evolution=3),
+               shape1=dict(RESTORED, hf_guard=True, evolution=3, isr_shape=1),
+               shape2=dict(RESTORED, hf_guard=True, evolution=3, isr_shape=2),
                coupling=dict(RESTORED, hf_guard=True, evolution=1),
                partons=dict(RESTORED, hf_guard=True, evolution=2),
                fullborn=dict(RESTORED, hf_guard=True, evolution=3, born_scales=True),
@@ -65,7 +67,7 @@ def settings(run, suffix):
     expected = dict(mode=0) if ref else dict(BASE, **CONTROL[suffix])
     for k, val in expected.items():
         legacy_off = k in ("isr_cover", "isr_restore", "hf_guard", "born_scales")
-        fallback = "0" if k == "evolution" else ("False" if legacy_off else None)
+        fallback = "0" if k in ("evolution", "isr_shape") else ("False" if legacy_off else None)
         raw = info.get("deltar_"+k, fallback)
         if raw is None or (str(val) != raw if isinstance(val, bool) else float(raw) != val):
             raise ValueError(f"{run}: {k}={raw}, expected {val}")

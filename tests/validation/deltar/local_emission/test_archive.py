@@ -30,6 +30,13 @@ def test_archive_flags():
                   mcatnlo_delta="True", settings_source="RunMaterial",
                   parton_shower="PYTHIA8", pdlabel="nn23nlo")
     archive.verify_restored("jet_w2n", cfg, stamps)
+    for value in (1, 2):
+        v8 = dict(cfg, isr_shape=value)
+        stamp = dict(stamps, deltar_isr_shape=str(value))
+        archive.verify_restored('jet_shaped', v8, stamp)
+        for a, b in [(v8, stamps), (cfg, stamp), (dict(v8, isr_restore=False), stamp)]:
+            with pytest.raises(ValueError, match='deltar_isr_shape'):
+                archive.verify_restored('jet_shaped', a, b)
     for value in (1, 2, 3):
         v7 = dict(cfg, evolution=value, level=None)
         stamp = dict(stamps, deltar_evolution=str(value), deltar_running="True")

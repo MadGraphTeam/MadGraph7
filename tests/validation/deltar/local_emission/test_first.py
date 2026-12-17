@@ -97,6 +97,65 @@ def test_ordered_complement_preserves_harder_emissions_and_signed_rate(driver):
     agree(out, 'no_mark', 0)
 
 
+@pytest.mark.parametrize("shape", [1, 2])
+@pytest.mark.parametrize("beams,colour", [
+    ((2, -2), 8 / 3), ((-1, 21), 13 / 3), ((21, 4), 13 / 3),
+    ((21, 21), 6), ((22, -5), 4 / 3)])
+def test_profile_integral_and_limits(driver, shape, beams, colour):
+    q, p0, alpha = 1.0, 2.0, .23920589
+
+    def profile(t, b=beams, cut=q, hard=90., choice=shape):
+        return run(driver, 'profile', t, cut, p0, alpha, *b, hard, choice)['profile'][0]
+
+    assert profile(q - .1) == profile(q) == 0
+    assert profile(p0) == profile(2.01) == profile(25.) == 1
+    assert profile(q, cut=p0) == profile(1.7, cut=2.1213) == 1
+    assert profile(q, choice=0) == profile(1.1, choice=0) == 1
+    # Direct quadrature of the positive rate, independently of its primitive.
+    for cut, hard in ((q, 90.), (.5, 600.), (1.85, .1)):
+        h = max(0., math.log(hard / (p0 - cut))) if shape == 2 else 0.
+        def rate(t):
+            u = (t - cut) / (p0 - cut)
+            return 2 * alpha * colour / math.pi * (-np.log(u) + h * (1-u)) / (t - cut)
+        last = 0
+        for x in (.02, .25, .7, .95):
+            t = cut + x * (p0 - cut)
+            result = profile(t, cut=cut, hard=hard)
+            assert last < result < 1
+            assert result == profile(t, beams[::-1], cut=cut, hard=hard)
+            assert result == pytest.approx(math.exp(-integral(rate, t, p0, 64)), abs=1e-12)
+            last = result
+    # For positive coloured incoming legs both end slopes are zero.
+    assert profile(q + 1e-8) / 1e-8 < 1e-6
+    assert (1 - profile(p0 - 1e-7)) / 1e-7 < 1e-6
+
+
+@pytest.mark.parametrize("screen", [0, 1, 2])
+def test_restoration_opposite_list_debit_at_ties(driver, screen):
+    trials = [run(driver, 'restore', d, screen, 1.) for d in (0, 1, 2)]
+    for v in trials:
+        for key in ('higher', 'local', 'sum'):
+            agree(v, key, 0.)
+    # Only the hard marks strictly above the real veto it in each list.
+    agree(trials[0], 'credit', .35 * .85 * .75 * (.7 if screen == 1 else -.3))
+    if screen == 1:
+        for key in ('credit', 'absolute'):
+            assert trials[0][key][0] > trials[1][key][0] > trials[2][key][0]
+
+
+@pytest.mark.parametrize("shape", [1, 2])
+def test_profile_coupling_power(driver, shape):
+    # The removed credit is second order. Its redistribution to a W
+    # needs a further emission, so starts one power later.
+    def diff(scale):
+        v = run(driver, 'restore', shape, 1, scale)
+        u = run(driver, 'restore', 0, 1, scale)
+        return np.array([v[key][0] - u[key][0] for key in ('credit', 'empty', 'marks')])
+    x, y = diff(1 / 512), diff(1 / 1024)
+    assert x[0] < 0 < min(x[1:])
+    np.testing.assert_allclose(x/y, [4, 4, 8], rtol=.008)
+
+
 def test_native_split_and_crossed_complement(driver):
     out = run(driver, 'native')
     for choice in (1, 2):

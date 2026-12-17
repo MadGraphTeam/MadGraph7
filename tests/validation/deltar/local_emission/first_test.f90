@@ -119,6 +119,8 @@ program first_test
   case ('limits'); call limits()
   case ('native'); call native_case()
   case ('debit'); call debit_case()
+  case ('profile'); call profile_case()
+  case ('restore'); call restore_case()
   case ('controls'); call controls()
   case ('stop_folds', 'stop_negative', 'stop_infinite', 'stop_rate', 'stop_chart', 'stop_lists'); call guards()
   case default; error stop 'first_test: unknown case'
@@ -434,6 +436,60 @@ contains
     call show('durham_out',g%density([.012_dp,.04_dp,.1_dp]))
     g%evolution_order=.true.
     call show('evolution_in',g%density([.012_dp,.04_dp,.1_dp]))
+  end subroutine
+
+  subroutine profile_case()
+    ! Expose the production function directly, including exact endpoints.
+    call show('profile',restoration_profile(arg(2),arg(3),arg(4),arg(5), &
+         [int(arg(6)),int(arg(7))],arg(8),int(arg(9))))
+  end subroutine
+
+  subroutine restore_case()
+    ! Cross two different survivals. Marks tie at the resolution of
+    ! the X real, other marks in the same site lie on either side.
+    real(dp), parameter :: b=2._dp, cut=1.35_dp, n=0.215_dp
+    real(dp) :: t(2,4), k(2,4), y(2,4), w(2,4), h(2,4), debit(2), empty(2), w0
+    real(dp) :: d, raw, e(2), delta, credit, wref(2,4), w0ref, surv(2,4), zero
+    real(dp) :: expected(2,4), expected0, absnorm, lambda
+    integer :: cap, shape, l, i, j
+    type(ordered_debit) :: adjust
+    shape=int(arg(2))
+    cap=int(arg(3))
+    lambda=arg(4)
+    t = reshape([1.1_dp,1.6_dp,cut,1.8_dp,cut,4._dp,1.2_dp,1.1_dp],[2,4])
+    k = reshape([.2_dp,.15_dp,.5_dp,.25_dp,.1_dp,.3_dp,.4_dp,.5_dp],[2,4])
+    if (cap/=1) k(2,3)=1.3_dp
+    k = lambda*k
+    y = .75_dp*k
+    d = restoration_profile(cut,1._dp,2._dp,lambda*.24_dp,[2,-2],90._dp,shape)
+    raw = lambda*.35_dp*d
+    call combine_first(b,n,[0,2,4],t,k,y,wref,w0ref,h,empty,debit,screen=cap)
+    do l=1,2
+       i=2*l-1
+       j=2*l
+       e(l)=survival_above(cut,t(:,i:j),k(:,i:j),cap)
+       call compete(t(:,i:j),k(:,i:j),surv(:,i:j),zero,cap)
+    end do
+    call adjust%reset(2,4)
+    delta=0
+    call adjust%restore(t,2,cut,raw,e(1),e(2),credit,delta)
+    call combine_first(b,n-credit,[0,2,4],t,k,y,w,w0,h,empty,debit,delta,cap,ordered=adjust)
+    expected=wref
+    expected0=w0ref
+    do l=1,2
+       i=2*l-1
+       j=2*l
+       where (t(:,i:j)<=cut) expected(:,i:j)=expected(:,i:j)-.5_dp*raw*e(3-l)*surv(:,i:j)*k(:,i:j)
+       expected0=expected0-.5_dp*raw*e(3-l)*empty(l)
+    end do
+    absnorm=abs(w0)+sum(abs(w))+abs(credit)
+    call show('credit',credit)
+    call show('empty',w0)
+    call show('marks',sum(w))
+    call show('absolute',absnorm)
+    call show('higher',maxval(abs(w-wref),mask=t>cut))
+    call show('local',maxval(abs(w-expected))+abs(w0-expected0))
+    call show('sum',abs(w0+sum(w)+credit-n))
   end subroutine
 
   subroutine debit_case()

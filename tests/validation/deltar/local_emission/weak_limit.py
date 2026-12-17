@@ -26,19 +26,21 @@ DEFAULT_SCAN = dict(pt0=0, ratio=1.5, density=1, screen=1, ordering=0,
                     common_ceiling=False, no_pdf=False, project=False,
                     shared=0, ordered=False, fsr_ptmin=0, start=1,
                     isr_cover=False, isr_restore=False, hf_guard=False,
-                    born_scales=False, evolution=0, standard=False, separate_loop=False,
+                    born_scales=False, evolution=0, isr_shape=0, standard=False, separate_loop=False,
                     kl=False, kernel=1)
 PRESCRIPTIONS = dict(benchmark=DEFAULT_SCAN,
                      restored=dict(DEFAULT_SCAN, kernel=2, ordering=2,
                                    common_ceiling=True, pt0=2, isr_cover=True,
                                    isr_restore=True, hf_guard=True))
+for shape in (1, 2):
+    PRESCRIPTIONS[f"shape{shape}"] = dict(PRESCRIPTIONS["restored"], isr_shape=shape)
 
 
 def variation(cfg, prescription="benchmark"):
     for name, target in PRESCRIPTIONS[prescription].items():
         value = cfg.get(name)
         if value in (None, ''):
-            if name == 'kernel' or prescription != "benchmark":
+            if name == "kernel" or (prescription != "benchmark" and name != "isr_shape"):
                 return name
             value = DEFAULT_SCAN[name]
         if isinstance(target, bool):

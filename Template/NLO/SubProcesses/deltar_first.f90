@@ -9,6 +9,8 @@ module deltar_first
   private
   public :: proposal, compete, split_real, combine_first, resolution, survival_above, shower_ptorig, continuation_pt
 
+  public :: restoration_profile
+
   ! Optional debit of a hard complement only from outcomes at or
   ! below its scale. Offsets are relative to the mean F already in base.
   type, public :: ordered_debit
@@ -32,6 +34,40 @@ module deltar_first
      procedure :: draw
   end type
 contains
+  ! Optional endpoint profile for the ISR restoration C only. The
+  ! proposal, competing marks and both ordinary survival factors stay
+  ! unchanged. Integrate 2[log(1/u)+H(1-u)] du/u from x to 1. H=0
+  ! for shape 1. The exponent and its slope vanish at t = pt0.
+  pure function restoration_profile(t, q0, pt0, alpha, incoming, energy, shape) result(d)
+    real(dp), intent(in) :: t, q0, pt0, alpha, energy
+    integer, intent(in) :: incoming(:), shape
+    real(dp) :: d, colour, x, ell, area, h
+    integer :: j
+    d = 1
+    if (shape == 0 .or. q0 >= pt0 .or. t >= pt0) return
+    if (t <= q0) then
+       d = 0
+       return
+    end if
+    colour = 0
+    do j = 1,size(incoming)
+       select case (abs(incoming(j)))
+       case (1:6)
+          colour = colour+4._dp/3
+       case (21)
+          colour = colour+3
+       end select
+    end do
+    x = (t-q0)/(pt0-q0)
+    ell = -log(x)
+    area = ell**2
+    if (shape == 2) then
+       h = max(0._dp,log(energy/(pt0-q0)))
+       area = area+2*h*max(0._dp,ell-(1-x))
+    end if
+    d = exp(-alpha*colour*area/acos(-1._dp))
+  end function
+
   ! u,v are the generator's radiation random numbers before the FKS map.
   ! On the triangle 2 log(1/u) + log(1/v) < L the density is c/(u v)
   ! per du dv dphi (phi uniform on [0,1]). Its integral is c L^2 / 4.

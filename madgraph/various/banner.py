@@ -6456,10 +6456,10 @@ class RunCardNLO(RunCard):
         # deltar_run_hard, deltar_screen, deltar_pt0, deltar_project,
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, deltar_isr_restore,
-        # deltar_hf_guard, deltar_born_scales and deltar_evolution,
-        # which modes 0, 1 and 2 ignore
-        # in turn. In mode 3, deltar_ordered needs deltar_sudakov_remnant
-        # and a positive deltar_fsr_ptmin needs deltar_ordering = 1 or 2. The defaults of deltar_kernel (1),
+        # deltar_hf_guard, deltar_born_scales, deltar_evolution and
+        # deltar_isr_shape, which modes 0, 1 and 2 ignore in turn.
+        # See check_deltar_mode3 for dependencies between settings.
+        # The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
         # benchmarked mode 3; the earlier experimental mode 3 (0, False,
         # True) must be given explicitly.
@@ -6477,7 +6477,7 @@ class RunCardNLO(RunCard):
                                'deltar_ordering, deltar_shared, '
                                'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, '
                                'deltar_isr_restore, deltar_hf_guard, deltar_born_scales, '
-                               'deltar_evolution)')
+                               'deltar_evolution, deltar_isr_shape)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6622,6 +6622,15 @@ class RunCardNLO(RunCard):
                                'DeltaREvolution, proton beams, running and '
                                'evolution-pT ordering. Match deltar_pt0 to the '
                                'shower when using its coupling.')
+        self.add_param('deltar_isr_shape', 0, allowed=[0, 1, 2],
+                       comment='In MC@NLO-Delta-r mode 3, shape only the restored '
+                               'ISR weight C and its ordered debit. 0 leaves C '
+                               'unchanged. 1 uses a local double logarithm of the '
+                               'distance to the Born floor. 2 also uses the available '
+                               'Born rapidity range. Both profiles require '
+                               'deltar_isr_restore = True and equal one at and above '
+                               'deltar_pt0. They have no effect if the Born floor '
+                               'is at or above deltar_pt0.')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -6736,9 +6745,8 @@ class RunCardNLO(RunCard):
         lower_name = name.strip().lower()
         if lower_name == 'ickkw':
             raiseerror = InvalidRunCard
-        # Nor may an unknown MC@NLO-Delta-r mode, first-emission kernel,
-        # screen or ordering keep the previous value, i.e. another
-        # prescription or variant. The set command of the card editor still
+        # Unknown MC@NLO-Delta-r choices must not silently keep the
+        # previous setting. The set command of the card editor still
         # turns the error into a warning, or stops a scripted run.
         elif lower_name in self.DELTAR_STRICT_CHOICES:
             raiseerror = InvalidRunCard
@@ -7003,7 +7011,8 @@ class RunCardNLO(RunCard):
                              ('deltar_isr_restore', False),
                              ('deltar_hf_guard', False),
                              ('deltar_born_scales', False),
-                             ('deltar_evolution', 0))
+                             ('deltar_evolution', 0),
+                             ('deltar_isr_shape', 0))
     # Entries (setting, its inactive value, required setting, required
     # value):
     # in mode 3, a setting away from its inactive value needs the required
@@ -7011,10 +7020,12 @@ class RunCardNLO(RunCard):
     # complement against the survival on the explicit real complement
     # (deltar_sudakov_remnant); deltar_fsr_ptmin is defined with the
     # shower mass-corrected pTorig of the virtuality ordering
-    # (deltar_ordering = 1 or 2). Modes 0, 1 and 2 ignore both.
+    # (deltar_ordering = 1 or 2). Only a restored ISR weight can
+    # be shaped. Modes 0, 1 and 2 ignore these dependencies.
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
-                          ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)))
+                          ('deltar_fsr_ptmin', 0.0, 'deltar_ordering', (1, 2)),
+                          ('deltar_isr_shape', 0, 'deltar_isr_restore', (True,)))
     # The earlier experimental mode 3: guided kernel, no survival on the
     # explicit real complement, running coupling and PDF factor on the
     # whole radiative weight.
@@ -7038,7 +7049,8 @@ class RunCardNLO(RunCard):
     # is read or edited, instead of keeping the previous value: that would
     # silently run another prescription or variant (see __setitem__).
     DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
-                             'deltar_screen', 'deltar_ordering', 'deltar_evolution')
+                             'deltar_screen', 'deltar_ordering', 'deltar_evolution',
+                             'deltar_isr_shape')
 
     def check_deltar(self):
         """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
@@ -7190,6 +7202,10 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_evolution' must be 0 (hard inputs), "
                                  "1 (shower coupling), 2 (ISR PDF evolution) "
                                  "or 3 (both)")
+        if not choice('deltar_isr_shape', (0, 1, 2)):
+            raise InvalidRunCard("'deltar_isr_shape' must be 0 (unchanged), "
+                                 "1 (local double logarithm) or 2 (also use "
+                                 "the available Born rapidity range)")
         if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
             raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
                                  "mass-aware Durham), 1 (evolution pT) or 2 "
@@ -7201,7 +7217,8 @@ class RunCardNLO(RunCard):
         combined with the forward-trial settings of modes 1 and 2 nor,
         for now, with born_spreading. deltar_ordered and a positive
         deltar_fsr_ptmin need deltar_sudakov_remnant and deltar_ordering =
-        1 or 2 respectively (DELTAR_MODE3_NEEDS)."""
+        1 or 2 respectively. A nonzero deltar_isr_shape requires
+        deltar_isr_restore (DELTAR_MODE3_NEEDS)."""
         changed = [name for name, inactive in self.DELTAR_FORWARD_SETTINGS
                    if self[name] != inactive]
         if changed:

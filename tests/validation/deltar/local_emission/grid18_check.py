@@ -9,8 +9,8 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1, 2 and
-3 rows of the same settings (as older builds wrote them) and changed
+For deltar_mode=3 every row alteration, a missing row, the version 1 to 7
+rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
 generation. With --integrate, steps 0 and 1 are first rerun in a temporary
@@ -50,6 +50,7 @@ def run_card_settings(text):
             'fsr_ptmin': real('fsr_ptmin', '0'),
             'isr_cover': logical('isr_cover', '.FALSE.'),
             'evolution': int(found.get('evolution', '0')),
+            'isr_shape': int(found.get('isr_shape', '0')),
             **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
@@ -92,6 +93,8 @@ def cases(grid, request, mode):
         changed[k] = 2 if folds[k] == 1 else 1
         result.append((f'card fold {name}', grid,
                        base.set_input(request, fold=' '.join(map(str, changed))), g.DIFFERENT))
+    # Use a valid restoration setup to isolate the shape range check.
+    restored = dict(g.decode(saved), isr_restore=True, pt0=2., project=False, sudakov_remnant=True)
     result += [('duplicate row', grid + 'IDE 18 ' + ' '.join(map(str, saved)) + '\n',
                 request, g.DUPLICATE),
                ('trailing token', row(saved + [0]), request, g.MALFORMED),
@@ -115,7 +118,11 @@ def cases(grid, request, mode):
                ('isr_restore 2', row(saved[:31] + [2] + saved[32:]), request, g.INVALID),
                ('hf_guard 2', row(saved[:32] + [2] + saved[33:]), request, g.INVALID),
                ('born_scales 2', row(saved[:33] + [2] + saved[34:]), request, g.INVALID),
-               ('evolution 4', row(saved[:34] + [4]), request, g.INVALID),
+               ('isr_shape -1', row(g.encode(dict(restored, isr_shape=-1))), request, g.INVALID),
+               ('isr_shape 3', row(g.encode(dict(restored, isr_shape=3))), request, g.INVALID),
+               ('isr_shape without restoration', row(g.encode(dict(restored, isr_restore=False,
+                                                                  isr_shape=1))), request, g.INVALID),
+               ('evolution 4', row(saved[:34] + [4] + saved[35:]), request, g.INVALID),
                ('evolution without running', row(g.encode({**g.decode(saved),
                      'evolution': 1, 'ordering': 1, 'running': False})), request, g.INVALID),
                ('evolution without pdf', row(g.encode({**g.decode(saved),

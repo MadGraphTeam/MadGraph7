@@ -20,13 +20,18 @@ TABLES = dict(summary=('tag',), classes=('tag', 'cls'), bins=('tag', 'stage', 'v
 KNOBS = ('process', 'mode', 'seed', 'events', 'split', 'folds', 'envelope', 'start', 'ptj',
          'cut', 'ratio', 'density', 'kernel', 'sudakov_remnant', 'fixed_hard', 'fixed_scales', 'kl', 'level',
          'screen', 'pt0', 'project', 'common_ceiling', 'no_pdf', 'ordering', 'standard', 'separate_loop',
-         'shared', 'ordered', 'fsr_ptmin', 'isr_cover', 'isr_restore', 'hf_guard', 'born_scales', 'evolution')
+         'shared', 'ordered', 'fsr_ptmin', 'isr_cover', 'isr_restore', 'hf_guard', 'born_scales', 'evolution',
+         'isr_shape')
 
 
 def verify_restored(tag, cfg, settings):
     """Refuse an archived configuration different from the run-time cards."""
     if int(cfg.get("evolution") or 0) != int(settings.get("deltar_evolution", "0")):
         raise ValueError(f"{tag}: inconsistent deltar_evolution")
+    shape = int(cfg.get('isr_shape') or 0)
+    if (shape not in (0, 1, 2) or shape != int(settings.get('deltar_isr_shape', '0'))
+            or (shape and not cfg.get('isr_restore'))):
+        raise ValueError(f'{tag}: inconsistent deltar_isr_shape')
     if not cfg.get("isr_restore") and settings.get("deltar_isr_restore") != "True":
         return
     expected = {"deltar_" + key: cfg[key] for key in
@@ -113,6 +118,8 @@ def archive(root, out, name, spectra, signs):
             raise ValueError(f'{tag}: showered a different file')
         # Before v7 the only available input evolution was native.
         cfg.setdefault('evolution', 0)
+        # Before v8 the restoration had no endpoint profile.
+        cfg.setdefault('isr_shape', 0)
         add('inputs', dict(tag=tag, lhe=source, driver=report['driver_source_sha256'],
                            **{k: cfg.get(k) for k in KNOBS}))
         parts = [v for (label, c), v in rows['classes'].items() if label == tag]

@@ -67,9 +67,21 @@ class TestScan(TestCase):
             self.scan()
         for key in limit.PRESCRIPTIONS["restored"]:
             old = self.c[0].pop(key)
+            if key == "isr_shape":
+                self.assertEqual(len(read()), 4)  # v7 had no profile
+                self.c[0][key] = old
+                continue
             with self.assertRaisesRegex(ValueError, "unexpected matching"):
                 read()
             self.c[0][key] = old
+        for shape in (1, 2):
+            for row in self.c:
+                row["isr_shape"] = str(shape)
+            with self.assertRaisesRegex(ValueError, "unexpected matching"):
+                read()
+            self.assertEqual(len(list(limit.compare(self.c, self.s, self.r, self.ref, f"shape{shape}"))), 4)
+        for row in self.c:
+            row["isr_shape"] = "0"
         for value in (1, 2, 3):
             self.c[0]["evolution"] = str(value)
             with self.assertRaisesRegex(ValueError, "unexpected matching"):

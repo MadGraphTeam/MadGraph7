@@ -195,6 +195,17 @@ def test_integrity_checks_pass(good):
         assert name in checks(t, 'ok'), name
 
 
+def test_no_overweight_gives_exact_zero_shift(tmp_path):
+    root = make_export(tmp_path / 'no_clip', model=dict(MODEL, p_c=0.))
+    _, t = run(tmp_path, f'unclipped={root}')
+    assert 'saturation_impact' not in checks(t, 'alert')
+    for mix in ('fixed', 'realized'):
+        kw = dict(scope='total', mixture=mix)
+        assert value(t['diagnostics'], quantity='saturation_mass_frac', **kw) == (0., 0.)
+        for cls in signs.GROUPS:
+            assert value(t['classes'], cls=cls, quantity='saturation_shift_neg_share', **kw) == (0., 0.)
+
+
 def test_step2_recovers_true_composition(good):
     _, t, _ = good
     for mix in ('fixed', 'realized'):

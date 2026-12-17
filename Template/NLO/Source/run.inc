@@ -204,6 +204,13 @@ c alpha_s, bit 1 the ISR PDF evolution between hard and shower
 c scales. The hard cross section always uses the original PDFs.
       integer                   deltar_evolution
       common /c_deltar_evolution/ deltar_evolution
+c Shape only the restored ISR weight C and its ordered debit.
+c 0 leaves C unchanged. 1 uses a local double logarithm of the
+c distance to the Born floor. 2 also uses the available Born rapidity
+c range. Both require deltar_isr_restore and equal one at and above
+c deltar_pt0. Neither acts if the floor is at or above deltar_pt0.
+      integer                   deltar_isr_shape
+      common /c_deltar_isr_shape/ deltar_isr_shape
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

@@ -91,9 +91,9 @@ def generate(a, current):
     execute(gf, cmd, "step1.log", "\n".join(lines)+"\n")
     envelope = (gf/"mint_grids").read_text().splitlines()
     marker, = [r.split()[2:] for r in envelope if r.startswith("IDE 18 ")]
-    if marker[0] != ("7" if current else "5"):
+    if marker[0] != ("8" if current else "5"):
         raise ValueError("unexpected grid schema")
-    if current and marker[31:] != [str(int(restored)), "0", "0", "0"]:
+    if current and marker[31:] != [str(int(restored)), "0", "0", "0", "0"]:
         raise ValueError("wrong native settings")
     stats = (gf/"res.dat").read_text().split()
     lines[7] = "2"

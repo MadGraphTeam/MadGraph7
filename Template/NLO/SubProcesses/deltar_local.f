@@ -6,7 +6,7 @@
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use mint_module, only: max_fold,ndim,ifold,imode,first_norms
       use deltar_first, only: proposal,split_real,combine_first,resolution,survival_above,
-     $     ordered_debit,shower_ptorig,continuation_pt
+     $     ordered_debit,shower_ptorig,continuation_pt,restoration_profile
       implicit none
       private
       public local_setup,local_reset,local_site,local_born,local_draw,local_combine,
@@ -113,6 +113,9 @@
      $    error stop 'DeltaR mode 3: invalid FSR threshold or ordering'
       if (deltar_isr_restore.and.(deltar_pt0.le.0d0.or.deltar_project.or..not.deltar_sudakov_remnant))
      $    error stop 'DeltaR mode 3: ISR restoration needs positive pt0, no projection and remnant survival'
+      if (deltar_isr_shape.lt.0.or.deltar_isr_shape.gt.2.or.
+     $    (deltar_isr_shape.ne.0.and..not.deltar_isr_restore))
+     $    error stop 'DeltaR mode 3: invalid ISR restoration profile'
       if (deltar_evolution.ne.0) call initialize_inputs()
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
@@ -127,6 +130,7 @@
      $           deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering
       write(*,*) 'MG7_DR3 shared ordered fsr_ptmin:',deltar_shared,deltar_ordered,deltar_fsr_ptmin
       write(*,*) 'MG7_DR3 isr_cover:',deltar_isr_cover
+      if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
 
@@ -603,6 +607,22 @@
                      endif
                      fin(a)=0.5d0*(fx1+fx2)
                      if (deltar_isr_restore.and.projected(a).ne.0d0) then
+! Shape C on X only. Freeze the profile coupling at the upper
+! endpoint to avoid introducing flavour thresholds in the window.
+! Apply the same factor to the credit and the opposite-list debit.
+                        if (deltar_isr_shape.ne.0.and.res(a).lt.deltar_pt0) then
+                           if (is.le.0) error stop 'DeltaR: ISR restoration without Born carrier'
+                           if (.not.deltar_running) then
+                              i=leader(sec(a),f)
+                              alpha=g_strong(i)**2/(4d0*pi)
+                           else if (btest(deltar_evolution,0)) then
+                              alpha=shower_alpha(.true.,deltar_pt0)
+                           else
+                              alpha=alphas(max(2d0,hypot(deltar_pt0,deltar_pt0)))
+                           endif
+                           projected(a)=projected(a)*restoration_profile(res(a),q0,deltar_pt0,alpha,
+     $                          parton_pdg_uborn(1:2,jb,is),2d0*sqrt(momenta(0,1,is)*momenta(0,2,is)),deltar_isr_shape)
+                        endif
                         call ordered%restore(t,ends(1),res(a),projected(a),v1,v2,credit,half_diff)
                         fin(a)=fin(a)+credit
                      endif

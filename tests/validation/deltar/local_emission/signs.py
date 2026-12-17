@@ -71,7 +71,7 @@ RUN_KEYS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'del
             'deltar_kernel', 'deltar_sudakov_remnant', 'deltar_run_hard',
             'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf', 'deltar_ordering',
             'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin', 'deltar_isr_cover',
-            'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution',
+            'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution', 'deltar_isr_shape',
             'mcatnlo_delta', 'parton_shower', 'folding', 'pdlabel', 'lhaid', 'ebeam1', 'ebeam2',
             'mll_sf', 'ptj', 'shower_scale_factor', 'born_spreading', 'nevents', 'nevt_job')
 FKS_KEYS = ('MCVirtualInS', 'FKSExplicitSum', 'MCExplicitKLSum', 'MCSumVirtualHelicities',
@@ -85,7 +85,8 @@ EXPECTED_DIFFERENCES = {'deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_de
                         'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles',
                         'deltar_pdf', 'deltar_ordering', 'deltar_shared', 'deltar_ordered',
                         'deltar_fsr_ptmin', 'deltar_isr_cover', 'deltar_isr_restore',
-                        'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution', 'nevents', 'nevt_job'}
+                        'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution', 'deltar_isr_shape',
+                        'nevents', 'nevt_job'}
 
 
 # ----------------------------------------------------------------------------
@@ -707,6 +708,17 @@ DIAGNOSTICS = [
     ('saturated_trial_mass_frac', 'A:sat', 'A:y')]
 
 
+def saturation_shift(t, group):
+    # With no clipped trials the two estimators are identical. Subtracting
+    # their separately accumulated moments can give a residual at roundoff
+    # with exactly zero variance and hence an infinite pull.
+    if t.linear('A:excess')[0] == 0:
+        return 0., 0.
+    shift = {**{k: -v for k, v in class_spec('A', group, 'neg').items()},
+             **class_spec('B', group, 'neg')}
+    return t.ratio(shift, 'A:y')
+
+
 def class_rows(t):
     for group in GROUPS:
         for prefix, tag in (('A', ''), ('B', '_accepted')):
@@ -715,9 +727,7 @@ def class_rows(t):
                 yield (q + tag, group) + t.ratio(class_spec(prefix, group, kind), 'A:y')
             yield ('neg_frac_in_class' + tag, group) + t.ratio(
                 class_spec(prefix, group, 'neg'), class_spec(prefix, group, 'abs'))
-        shift = {**{k: -v for k, v in class_spec('A', group, 'neg').items()},
-                 **class_spec('B', group, 'neg')}
-        yield ('saturation_shift_neg_share', group) + t.ratio(shift, 'A:y')
+        yield ('saturation_shift_neg_share', group) + saturation_shift(t, group)
         for kind in ('abs', 'signed', 'neg'):
             yield (kind + '_pb', group) + t.linear(class_spec('A', group, kind))
 
@@ -867,9 +877,7 @@ def step2(ex, opt, tables, summary, lhe_by_job):
         ex.check('classes', 'negative_base', 'alert', f'{share:.3f} ± {err:.3f}',
                  'most negative mass sits on trials with N_X - F_X < 0 (F cancelled by W/S0)')
     sat, dsat = main.ratio('A:excess', 'A:y')
-    shift = {**{k: -v for k, v in class_spec('A', 'all', 'neg').items()},
-             **class_spec('B', 'all', 'neg')}
-    d, dd = main.ratio(shift, 'A:y')
+    d, dd = saturation_shift(main, 'all')
     if sat > 0.01 or abs(zscore(d, 0, dd ** 2)) > 3:
         ex.check('classes', 'saturation_impact', 'alert', f'mass {sat:.4f} ± {dsat:.4f}',
                  f'accepted-sample minus integrand negative share {d:+.4f} ± {dd:.4f}')
@@ -1107,7 +1115,7 @@ def grid_checks(ex):
                               if k in ('qcut', 'ratio', 'density', 'running', 'folds', 'kernel',
                                        'sudakov_remnant', 'run_hard', 'screen', 'pt0', 'project',
                                        'dipoles', 'pdf', 'ordering', 'shared', 'ordered', 'fsr_ptmin', 'isr_cover',
-                                       'isr_restore', 'hf_guard', 'born_scales', 'evolution')), problem)
+                                       'isr_restore', 'hf_guard', 'born_scales', 'evolution', 'isr_shape')), problem)
 
 
 def analyse(ex, opt, tables):
