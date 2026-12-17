@@ -1,0 +1,22 @@
+code: MadGraph7 HEAD e5d753a9ea040de5fb8dd0dfac627f4a32a25435 plus the live uncommitted Template of
+      2026-12-16 22:46 UTC (snapshot local_radiation/pointwise9/snap, SHA256SUMS there);
+      instrument9.py accepts only deltar_local.f/deltar_first.f90 with KNOWN_V9
+source export: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/runs/top_anchor
+copied: 2026-12-16T22:54:35Z
+ported from snapshot /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/snap (live Template 2026-12-16 22:46 UTC, HEAD e5d753a9ea040de5fb8dd0dfac627f4a32a25435)
+338557099f907f80a03119fa75fbede74e67cbbeb5c3090ea6204bbccae37acb  SubProcesses/deltar_local.f
+a7c402bdb69dabb0d13ecedbcf87533e0f97b6d5f637ce3da7780382741a79de  SubProcesses/deltar_first.f90
+05c24c517ead8c76e560c462e96049faad66dd21225ad7bc43bdabd4326c3767  SubProcesses/fks_singular.f
+cb78ec7d553e94e3b3067aa73cb48048a612b4fee5a49bea275b52cd7a148324  SubProcesses/mint_module.f90
+9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f  SubProcesses/driver_mintMC.f
+3533172a2da63b3be6e9e00bae76903969dc2874db6fda5556bc81727f3ee6b2  SubProcesses/write_event.f
+f49382dae6ad9daa81698159d6e247bb15781cf4c6593489bd8c2d5d4fbf8971  Source/run.inc
+6377fea0af30e4066ada0217c4404d91f37bf74ebf3614a8020a8b524c97f7c2  Source/setrun.f
+instrumented /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/deltar_local.f (v9)
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx  cfg: c0  imode-1 points: 1500  imode-0 grids: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx/GF_mint0/mint0 (6f40c97e693fe10c)
+head point: 615
+settings printed by the binary (run_card.inc of the export plus the v9 lines of cfg_lines):
+   MG7_DR3 qcut ratio density running:   1.0000000000000000        1.5000000000000000        1.0000000000000000      T
+   MG7_DR3 kernel sudakov_remnant run_hard:           1 T F
+   MG7_DR3 screen pt0 project dipoles pdf ordering:           1   0.0000000000000000      F T T           0
+   MG7_DR3 shared ordered fsr_ptmin:   0.0000000000000000      F   0.0000000000000000

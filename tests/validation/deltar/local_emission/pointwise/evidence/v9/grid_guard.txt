@@ -1,0 +1,17 @@
+IDE-18 (schema 4) grid guard of the v9 code, top private copy (P0_gg_ttx), imode 2, 10-20 events, nice 18
+
+1. export's trained v6-era grids (top_anchor GF2.0, IDE 18 version 2), c0 binary:
+   IDE 18 2 0 1072693248 0 1073217536 0 1072693248 1 1 1 0 1 2 2 1 1 1 0
+   ERROR STOP Unsupported DeltaR mode 3 (IDE 18) schema version in mint_grids, rerun integration
+    ERROR: mint_grids IDE 18 schema version            2 , this build reads version            4
+    Version 2 grids do not record deltar_screen, deltar_pt0, deltar_project, deltar_dipoles, deltar_pdf and deltar_ordering.
+    Version 2 grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin.
+   rc=1 (refused)
+
+2. schema-4 grids from the private c3 imode-1 run (GF_pw9_c3_ref, 1500 points):
+   IDE 18 4 0 1072693248 0 1073217536 0 1072693248 1 1 1 0 1 2 2 1 1 1 0 1 0 0 0 1 1 0 0 1072693248 1 0 0
+   c3 grids, c3 binary: rc=0, 20 events
+   c3 grids, c0 binary:
+   ERROR STOP DeltaR mode 3 settings differ from mint_grids, rerun integration
+    ERROR: deltar_mode=3 settings differ from those used for mint_grids.
+   rc=1 (refused)

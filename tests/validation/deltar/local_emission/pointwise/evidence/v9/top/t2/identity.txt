@@ -1,0 +1,17 @@
+P dir: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx  cfg: t2  imode-1 points: 1500  imode-0 grids: /shared/vhirschi/t3code/mcatanlo_deltar/local_radiation/pointwise9/top/SubProcesses/P0_gg_ttx/GF_mint0/mint0 (6f40c97e693fe10c)
+mint_grids       ref vs off identical (98 lines)
+mint_grids       ref vs on  identical (98 lines)
+grid.MC_integer  ref vs off identical (50 lines)
+grid.MC_integer  ref vs on  identical (50 lines)
+res_1            ref vs off identical (2 lines)
+res_1            ref vs on  identical (2 lines)
+res.dat          ref vs off identical (1 lines)
+res.dat          ref vs on  identical (1 lines)
+results.dat      ref vs off identical (1 lines)
+results.dat      ref vs on  identical (1 lines)
+ MG7_DR3 qcut ratio density running:   1.0000000000000000        1.5000000000000000        1.0000000000000000      T
+ MG7_DR3 kernel sudakov_remnant run_hard:           1 T F
+ MG7_DR3 screen pt0 project dipoles pdf ordering:           1   0.0000000000000000      F T T           1
+ MG7_DR3 shared ordered fsr_ptmin:   0.0000000000000000      F  0.50000000000000000
+ Final result [ABS]:   269.40177251945636       +/-   4.3952146344752423
+ Final result:   269.40176150715985       +/-   4.3952147857509729

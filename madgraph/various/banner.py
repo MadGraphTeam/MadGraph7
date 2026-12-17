@@ -6577,8 +6577,8 @@ class RunCardNLO(RunCard):
                                'subtracted real integral, without the bare '
                                'hard complement, between ordinary radiation '
                                'folds and the other independent Poisson '
-                               'list, a fraction g/(g+rho) on that list '
-                               '(variance reduction at fixed physics)')
+                               'list, a fraction g/(g+rho) on that list. Check '
+                               'the variance separately for each process.')
         self.add_param('deltar_ordered', False,
                        comment='MC@NLO-Delta-r mode 3: True debits the hard '
                                'complement only from emissions at or below '

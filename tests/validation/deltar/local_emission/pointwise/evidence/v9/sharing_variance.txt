@@ -1,0 +1,4 @@
+python3 diag9_variance.py <dump>  (B and C records only; N = sum of projected NLO of the point, moved = shift + (shared1+shared2)/2)
+../out/jet/c2/pointwise.dat.gz 1405 mean N 0.5302 +- 0.0232 mean N+moved 0.51976 +- 0.0219 var ratio 0.887 corr(N,moved) -0.365
+../out/top/c3/pointwise.dat.gz 1500 mean N 271.75 +- 4.42 mean N+moved 270.5 +- 4.53 var ratio 1.052 corr(N,moved) -0.145
+../out/top/t3/pointwise.dat.gz 1500 mean N 269.4 +- 4.4 mean N+moved 270.58 +- 4.7 var ratio 1.141 corr(N,moved) -0.062
