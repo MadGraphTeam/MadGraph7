@@ -1742,7 +1742,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 bool,
                 std::optional<double>,
-                double>(),
+                double,
+                bool>(),
             py::arg("topology"),
             py::arg("cm_energy"),
             py::arg("leptonic") = false,
@@ -1755,6 +1756,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("mirror_beams") = false,
             py::arg("s_hat_power") = std::nullopt,
             py::arg("lepton_sampling_power") = 0.,
+            py::arg("event_masses") = false,
             pydoc::doc("PhaseSpaceMapping::PhaseSpaceMapping")
         )
         .def(
@@ -1769,7 +1771,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 bool,
                 std::optional<double>,
-                double>(),
+                double,
+                bool>(),
             py::arg("external_masses"),
             py::arg("cm_energy"),
             py::arg("leptonic") = false,
@@ -1781,6 +1784,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("mirror_beams") = false,
             py::arg("s_hat_power") = std::nullopt,
             py::arg("lepton_sampling_power") = 0.,
+            py::arg("event_masses") = false,
             pydoc::doc("PhaseSpaceMapping::PhaseSpaceMapping#2")
         )
         .def(
@@ -1812,6 +1816,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "mirror_beams",
             &PhaseSpaceMapping::mirror_beams,
             pydoc::doc("PhaseSpaceMapping::mirror_beams")
+        )
+        .def(
+            "event_masses",
+            &PhaseSpaceMapping::event_masses,
+            pydoc::doc("PhaseSpaceMapping::event_masses")
         )
         .def("cuts", &PhaseSpaceMapping::cuts, pydoc::doc("PhaseSpaceMapping::cuts"))
         .def(

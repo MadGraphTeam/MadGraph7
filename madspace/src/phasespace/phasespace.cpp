@@ -24,6 +24,8 @@ struct DecayData {
     std::vector<Value> max_mass_caps;
     std::optional<Value> momentum;
     std::optional<Value> computed_mass;
+    // the floor on the mass per event, in place of e_min (event masses)
+    std::optional<Value> floor;
 
     DecayData(const Topology::Decay& decay) : decay(decay) {}
 };
@@ -46,7 +48,9 @@ void update_mass_min_max(
                     child_min_masses.end()
                 );
             }
-            if (data.decay.e_min > 0.) {
+            if (data.floor) {
+                data.min_masses = {fb.max(data.floor.value(), fb.sum(data.min_masses))};
+            } else if (data.decay.e_min > 0.) {
                 data.min_masses = {fb.max(data.decay.e_min, fb.sum(data.min_masses))};
             }
         }
@@ -240,7 +244,8 @@ PhaseSpaceMapping::PhaseSpaceMapping(
     double beam_rapidity,
     bool mirror_beams,
     std::optional<double> s_hat_power,
-    double lepton_sampling_power
+    double lepton_sampling_power,
+    bool event_masses
 ) :
     Mapping(
         "PhaseSpaceMapping",
@@ -295,6 +300,15 @@ PhaseSpaceMapping::PhaseSpaceMapping(
             if (mirror_beams) {
                 conditions.push_back("mirror_index", batch_int);
             }
+            if (event_masses) {
+                conditions.push_back(
+                    "masses",
+                    batch_float_array(
+                        topology.outgoing_masses().size() +
+                        topology.incoming_masses().size()
+                    )
+                );
+            }
             return conditions;
         }()
     ),
@@ -319,6 +333,7 @@ PhaseSpaceMapping::PhaseSpaceMapping(
     ),
     _lepton_power(lepton_sampling_power),
     _two_to_one(topology.outgoing_masses().size() == 1),
+    _event_masses(event_masses),
     _t_mapping(std::monostate{}) {
     // the chain order and settings belong to the color-ordered mode only
     if ((t_channel_mode == PhaseSpaceMapping::color_ordered) !=
@@ -343,7 +358,7 @@ PhaseSpaceMapping::PhaseSpaceMapping(
             "support neither mirrored beams nor a 2 -> 1 process"
         );
     }
-    if (_two_to_one && _topology.outgoing_masses().at(0) <= 0.) {
+    if (_two_to_one && !_event_masses && _topology.outgoing_masses().at(0) <= 0.) {
         // s_hat = m^2 = 0 is outside the luminosity (tau = 0)
         throw std::invalid_argument(
             "a 2 -> 1 process needs a massive final-state particle"
@@ -525,7 +540,8 @@ PhaseSpaceMapping::PhaseSpaceMapping(
                 pair_mass2_sum += pair_min * pair_min;
             }
         }
-        if (any_cut && leaves.size() > 2) {
+        // with event masses this one is built per event (PairFloor)
+        if (any_cut && leaves.size() > 2 && !_event_masses) {
             double n_other = static_cast<double>(leaves.size()) - 2.;
             double mass2 = pair_mass2_sum - n_other * leaf_mass2_sum;
             if (mass2 > 0.) {
@@ -564,6 +580,26 @@ PhaseSpaceMapping::PhaseSpaceMapping(
         }
         return std::max(floor, any_floor);
     };
+    // The floor from the pair masses of the leaves of a node, for the nodes
+    // whose floor is built per event (event masses, see PairFloor).
+    auto add_pair_floor = [&](std::size_t d) {
+        const auto& leaves = node_leaves.at(d);
+        if (!_event_masses || leaves.size() < 3) {
+            return;
+        }
+        PairFloor item{d, leaves, {}};
+        bool any_cut = false;
+        for (std::size_t a = 0; a < leaves.size(); ++a) {
+            for (std::size_t b = a + 1; b < leaves.size(); ++b) {
+                double cut = topo_m_inv_min.at(leaves.at(a)).at(leaves.at(b));
+                any_cut |= cut > 0.;
+                item.pair_cuts.push_back(cut);
+            }
+        }
+        if (any_cut) {
+            _pair_floors.push_back(std::move(item));
+        }
+    };
     // Raise e_min (picked up by update_mass_min_max). A floor at or above e_max
     // leaves nothing to sample and is reported through empty().
     for (std::size_t d = 1; d < node_leaves.size(); ++d) {
@@ -580,6 +616,7 @@ PhaseSpaceMapping::PhaseSpaceMapping(
             continue;
         }
         _topology.raise_decay_e_min(d, floor);
+        add_pair_floor(d);
     }
 
     // A floor on the total final-state mass is a floor on the root, i.e. on
@@ -591,6 +628,7 @@ PhaseSpaceMapping::PhaseSpaceMapping(
     // an empty one; the cut stays a filter in these cases.
     if (_map_luminosity && sqrt_s_hat_min > 0. && sqrt_s_hat_min < _sqrt_s_lab) {
         _topology.raise_decay_e_min(0, sqrt_s_hat_min);
+        add_pair_floor(0);
     }
     // Floor on s_hat from the pt cuts: sqrt(s_hat) >= sum_i sqrt(m_i^2 + pt_i^2),
     // minimised over pt_i >= pt_i,min (min_transverse_mass_sum).
@@ -772,7 +810,8 @@ PhaseSpaceMapping::PhaseSpaceMapping(
     double beam_rapidity,
     bool mirror_beams,
     std::optional<double> s_hat_power,
-    double lepton_sampling_power
+    double lepton_sampling_power,
+    bool event_masses
 ) :
     PhaseSpaceMapping(
         Topology([&] {
@@ -827,7 +866,8 @@ PhaseSpaceMapping::PhaseSpaceMapping(
         beam_rapidity,
         mirror_beams,
         s_hat_power,
-        lepton_sampling_power
+        lepton_sampling_power,
+        event_masses
     ) {}
 
 Mapping::Result PhaseSpaceMapping::build_forward_impl(
@@ -886,13 +926,25 @@ Mapping::Result PhaseSpaceMapping::build_forward_impl(
         return {outputs, ps_weight};
     };
 
+    ValueVec masses = outgoing_masses(fb, conditions);
+    auto square = [&](Value mass, double fixed) {
+        return _event_masses ? fb.square(mass) : Value(fixed * fixed);
+    };
+    // With event masses the particles of an event can be too heavy for the
+    // range of a propagator: the range is empty and the weight 0.
+    auto clamp_s_min = [&](Value s_min, Value s_max) {
+        return _event_masses ? fb.min(s_min, s_max) : s_min;
+    };
     if (_two_to_one) {
         // dPhi_1 = 2 pi delta(s_hat - m^2) (the 2 pi is _pi_factors): s_hat is
         // fixed and the one random number left is the rapidity, through the
         // split of tau = m^2 / s between x1 and x2.
-        double mass = _topology.outgoing_masses().at(0);
-        auto [x1_new, x2_new, det_x] =
-            fb.r_to_x1x2(next_random(), mass * mass, _sqrt_s_lab * _sqrt_s_lab);
+        Value mass = masses.at(0);
+        auto [x1_new, x2_new, det_x] = fb.r_to_x1x2(
+            next_random(),
+            square(mass, _topology.outgoing_masses().at(0)),
+            _sqrt_s_lab * _sqrt_s_lab
+        );
         x1 = x1_new;
         x2 = x2_new;
         dets.push_back(det_x);
@@ -904,11 +956,14 @@ Mapping::Result PhaseSpaceMapping::build_forward_impl(
     std::vector<DecayData> decay_data(
         _topology.decays().begin(), _topology.decays().end()
     );
-    for (auto [decay_index, mass] :
-         zip(_topology.outgoing_indices(), _topology.outgoing_masses())) {
+    for (auto [decay_index, mass, fixed] :
+         zip(_topology.outgoing_indices(), masses, _topology.outgoing_masses())) {
         auto& data = decay_data.at(decay_index);
         data.mass = mass;
-        data.mass2 = mass * mass;
+        data.mass2 = square(mass, fixed);
+    }
+    for (auto& [decay_index, floor] : pair_floor_values(fb, masses)) {
+        decay_data.at(decay_index).floor = floor;
     }
     auto& root_data = decay_data.at(0);
     root_data.max_mass = _sqrt_s_lab;
@@ -935,6 +990,7 @@ Mapping::Result PhaseSpaceMapping::build_forward_impl(
             // the hadronic root sampling barely visits. See @ref lepton_s_hat.
             ++invariant_index;   // keep the remaining decays aligned
             auto s_max = fb.square(sqrt_s_max);
+            s_min = clamp_s_min(s_min, s_max);
             auto root =
                 lepton_s_hat(fb, s_min, s_max, next_random(), _lepton_power);
             data.mass2 = root.s_hat;
@@ -953,6 +1009,7 @@ Mapping::Result PhaseSpaceMapping::build_forward_impl(
             );
         } else if (decay_index != 0 || _map_luminosity) {
             auto s_max = fb.square(sqrt_s_max);
+            s_min = clamp_s_min(s_min, s_max);
             auto invariant =
                 _s_invariants.at(invariant_index++)
                     .build_forward(fb, {next_random()}, {s_min, s_max});
@@ -1132,22 +1189,28 @@ Value PhaseSpaceMapping::to_lab(
     // boost_beam boosts by the rapidity 0.5 ln(x1 / x2). Without a mirror the
     // partonic and beam boosts are one: scaling x1 by exp(y) and x2 by
     // exp(-y) adds the beam rapidity y.
-    Value masses(lab_masses(_topology, _permutations));
     double exp_plus = std::exp(_beam_rapidity), exp_minus = std::exp(-_beam_rapidity);
+    // the masses of the event come in the order of its momenta
+    Value masses = _event_masses
+        ? conditions.at("masses")
+        : Value(lab_masses(_topology, _permutations));
+    auto boost = [&](Value p, Value a, Value b) {
+        return _event_masses
+            ? fb.boost_beam_event_masses(p, masses, a, b)
+            : fb.boost_beam(p, masses, a, b);
+    };
     if (_map_luminosity && !_mirror_beams && _beam_rapidity != 0.) {
-        return fb.boost_beam(
-            momenta, masses, fb.mul(x1, exp_plus), fb.mul(x2, exp_minus)
-        );
+        return boost(momenta, fb.mul(x1, exp_plus), fb.mul(x2, exp_minus));
     }
     if (_map_luminosity) {
-        momenta = fb.boost_beam(momenta, masses, x1, x2);
+        momenta = boost(momenta, x1, x2);
     }
     if (_mirror_beams) {
         // a rotation: the masses of the legs are unchanged by it
         momenta = fb.mirror_momenta(momenta, conditions.at("mirror_index"));
     }
     if (_beam_rapidity != 0.) {
-        momenta = fb.boost_beam(momenta, masses, exp_plus, exp_minus);
+        momenta = boost(momenta, exp_plus, exp_minus);
     }
     return momenta;
 }
@@ -1159,24 +1222,99 @@ Value PhaseSpaceMapping::from_lab(
     Value x2,
     const NamedVector<Value>& conditions
 ) const {
-    Value masses(lab_masses(_topology, _permutations));
     double exp_plus = std::exp(_beam_rapidity), exp_minus = std::exp(-_beam_rapidity);
+    Value masses = _event_masses
+        ? conditions.at("masses")
+        : Value(lab_masses(_topology, _permutations));
+    auto boost = [&](Value p, Value a, Value b) {
+        return _event_masses
+            ? fb.boost_beam_event_masses_inverse(p, masses, a, b)
+            : fb.boost_beam_inverse(p, masses, a, b);
+    };
     if (_map_luminosity && !_mirror_beams && _beam_rapidity != 0.) {
-        return fb.boost_beam_inverse(
-            momenta, masses, fb.mul(x1, exp_plus), fb.mul(x2, exp_minus)
-        );
+        return boost(momenta, fb.mul(x1, exp_plus), fb.mul(x2, exp_minus));
     }
     if (_beam_rapidity != 0.) {
-        momenta = fb.boost_beam_inverse(momenta, masses, exp_plus, exp_minus);
+        momenta = boost(momenta, exp_plus, exp_minus);
     }
     if (_mirror_beams) {
         // a rotation: the masses of the legs are unchanged by it
         momenta = fb.mirror_momenta(momenta, conditions.at("mirror_index"));
     }
     if (_map_luminosity) {
-        momenta = fb.boost_beam_inverse(momenta, masses, x1, x2);
+        momenta = boost(momenta, x1, x2);
     }
     return momenta;
+}
+
+ValueVec PhaseSpaceMapping::outgoing_masses(
+    FunctionBuilder& fb, const NamedVector<Value>& conditions
+) const {
+    const auto& fixed = _topology.outgoing_masses();
+    if (!_event_masses) {
+        return ValueVec(fixed.begin(), fixed.end());
+    }
+    // The masses come in the order of the event: the particle k of the
+    // topology is in the slot i of the event with permutation[i] = k.
+    Value event_masses = conditions.at("masses");
+    auto inverse = invert_permutations(_permutations);
+    std::size_t n_in = _topology.incoming_masses().size();
+    ValueVec masses;
+    if (_permutations.size() > 1) {
+        // the slot per event, from the permutation of the event
+        for (std::size_t k = n_in; k < n_in + fixed.size(); ++k) {
+            std::vector<me_int_t> slot_of;
+            for (const auto& perm : inverse) {
+                slot_of.push_back(perm.at(k));
+            }
+            Value slot = fb.gather_int(conditions.at("permutation_index"), slot_of);
+            masses.push_back(fb.gather(slot, event_masses));
+        }
+        return masses;
+    }
+    ValueVec slots = fb.unstack(event_masses);
+    for (std::size_t k = n_in; k < n_in + fixed.size(); ++k) {
+        masses.push_back(slots.at(inverse.empty() ? k : inverse.at(0).at(k)));
+    }
+    return masses;
+}
+
+std::vector<std::pair<std::size_t, Value>> PhaseSpaceMapping::pair_floor_values(
+    FunctionBuilder& fb, const ValueVec& masses
+) const {
+    // the operations of pair_floor in the constructor, so that the masses of
+    // the topology give its floor
+    std::vector<std::pair<std::size_t, Value>> floors;
+    for (const auto& item : _pair_floors) {
+        const auto& leaves = item.leaves;
+        Value leaf_mass2_sum = fb.square(masses.at(leaves.at(0)));
+        for (std::size_t a = 1; a < leaves.size(); ++a) {
+            leaf_mass2_sum = fb.add(leaf_mass2_sum, fb.square(masses.at(leaves.at(a))));
+        }
+        std::optional<Value> pair_mass2_sum;
+        for (std::size_t a = 0, pair = 0; a < leaves.size(); ++a) {
+            for (std::size_t b = a + 1; b < leaves.size(); ++b, ++pair) {
+                Value pair_min =
+                    fb.add(masses.at(leaves.at(a)), masses.at(leaves.at(b)));
+                double cut = item.pair_cuts.at(pair);
+                if (cut > 0.) {
+                    pair_min = fb.max(pair_min, cut);
+                }
+                Value pair_mass2 = fb.square(pair_min);
+                pair_mass2_sum = pair_mass2_sum
+                    ? fb.add(pair_mass2_sum.value(), pair_mass2)
+                    : pair_mass2;
+            }
+        }
+        double n_other = static_cast<double>(leaves.size()) - 2.;
+        Value mass2 = fb.sub(pair_mass2_sum.value(), fb.mul(leaf_mass2_sum, n_other));
+        Value floor = fb.sqrt(fb.max(mass2, 0.));
+        floors.emplace_back(
+            item.decay_index,
+            fb.max(_topology.decays().at(item.decay_index).e_min, floor)
+        );
+    }
+    return floors;
 }
 
 Mapping::Result PhaseSpaceMapping::build_inverse_impl(
@@ -1224,16 +1362,18 @@ Mapping::Result PhaseSpaceMapping::build_inverse_impl(
     std::vector<DecayData> decay_data(
         _topology.decays().begin(), _topology.decays().end()
     );
-    for (auto [decay_index, mass, momentum] : zip(
-             _topology.outgoing_indices(),
-             _topology.outgoing_masses(),
-             std::span(p_ext.begin() + _topology.incoming_masses().size(), p_ext.end())
-         )) {
-        auto& data = decay_data.at(decay_index);
-        data.mass = mass;
-        data.mass2 = mass * mass;
-        data.computed_mass = mass;
-        data.momentum = momentum;
+    ValueVec masses = outgoing_masses(fb, conditions);
+    std::size_t n_in = _topology.incoming_masses().size();
+    for (std::size_t i = 0; i < masses.size(); ++i) {
+        auto& data = decay_data.at(_topology.outgoing_indices().at(i));
+        double fixed = _topology.outgoing_masses().at(i);
+        data.mass = masses.at(i);
+        data.mass2 = _event_masses ? fb.square(masses.at(i)) : Value(fixed * fixed);
+        data.computed_mass = masses.at(i);
+        data.momentum = p_ext.at(n_in + i);
+    }
+    for (auto& [decay_index, floor] : pair_floor_values(fb, masses)) {
+        decay_data.at(decay_index).floor = floor;
     }
     auto& root_data = decay_data.at(0);
     root_data.max_mass = _sqrt_s_lab;
@@ -1349,6 +1489,9 @@ Mapping::Result PhaseSpaceMapping::build_inverse_impl(
         }
         if (decay_index != 0 || _map_luminosity) {
             auto s_max = fb.square(sqrt_s_max);
+            if (_event_masses) {
+                s_min = fb.min(s_min, s_max);
+            }
             data.mass = data.computed_mass.value();
             data.mass2 = fb.square(data.mass.value());
             auto invariant =

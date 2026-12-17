@@ -37,8 +37,8 @@ namespace madspace {
  * @ref Topology and is used for the topology-free @ref TChannelMode::rambo and
  * @ref TChannelMode::chili modes.
  *
- * `batch` is the leading batch dimension. `n_out` is the number of outgoing
- * particles.
+ * `batch` is the leading batch dimension. `n_in` and `n_out` are the numbers
+ * of incoming and outgoing particles.
  *
  * **Inputs**
  * - `random` – `float`, shape `(batch, random_dim())` – the unit-hypercube
@@ -52,10 +52,13 @@ namespace madspace {
  * - `mirror_index` – `int`, shape `(batch,)` – 1 to take leg 1 from beam 2 and
  *   leg 2 from beam 1. Present only when `mirror_beams` is set; it follows
  *   `permutation_index`.
+ * - `masses` – `float`, shape `(batch, n_in + n_out)` – the masses of the
+ *   particles of `momenta`, in the same order. Present only when
+ *   `event_masses` is set; it comes last.
  *
  * **Outputs**
- * - `momenta` – `float`, shape `(batch, n_out + 2, 4)` – all momenta (incoming
- *   beams first, then outgoing).
+ * - `momenta` – `float`, shape `(batch, n_in + n_out, 4)` – all momenta
+ *   (incoming beams first, then outgoing).
  * - `x1` – `float`, shape `(batch,)` – first parton momentum fraction (1 for
  *   every event if `leptonic` and for a decay).
  * - `x2` – `float`, shape `(batch,)` – second parton momentum fraction (1 for
@@ -131,6 +134,22 @@ public:
      *                         and the inverse map is not available. Not
      *                         compatible with @p mirror_beams or a 2 -> 1
      *                         topology.
+     * @param event_masses     Add the `masses` condition: the masses of the
+     *                         particles per event instead of those of the
+     *                         topology, e.g. masses that follow the flavors of
+     *                         an event or a scan of a mass. The outgoing
+     *                         masses of the topology are lower bounds and must
+     *                         not exceed those of any event (massless ones fit
+     *                         all). The bounds the mapping takes from the cuts
+     *                         are built with them, except the floor of a
+     *                         propagator from the pair masses of three or more
+     *                         of its particles, which falls as their masses
+     *                         rise and is built per event. An event whose
+     *                         masses leave a propagator no range has the
+     *                         weight 0. The incoming entries of `masses` must
+     *                         be the incoming masses of the topology. With the
+     *                         masses of the topology the events are those
+     *                         without the condition, to rounding.
      */
     PhaseSpaceMapping(
         const Topology& topology,
@@ -144,7 +163,8 @@ public:
         double beam_rapidity = 0.,
         bool mirror_beams = false,
         std::optional<double> s_hat_power = std::nullopt,
-        double lepton_sampling_power = 0.
+        double lepton_sampling_power = 0.,
+        bool event_masses = false
     );
 
     /**
@@ -198,6 +218,9 @@ public:
      *                         and the inverse map is not available. Not
      *                         compatible with @p mirror_beams or a 2 -> 1
      *                         topology.
+     * @param event_masses     Add the `masses` condition, with
+     *                         @p external_masses as lower bounds of the
+     *                         outgoing masses. See the first constructor.
      */
     PhaseSpaceMapping(
         const std::vector<double>& external_masses,
@@ -210,7 +233,8 @@ public:
         double beam_rapidity = 0.,
         bool mirror_beams = false,
         std::optional<double> s_hat_power = std::nullopt,
-        double lepton_sampling_power = 0.
+        double lepton_sampling_power = 0.,
+        bool event_masses = false
     );
 
     /**
@@ -259,6 +283,8 @@ public:
     double beam_rapidity() const { return _beam_rapidity; }
     /// Whether the mapping takes the `mirror_index` condition.
     bool mirror_beams() const { return _mirror_beams; }
+    /// Whether the mapping takes the masses per event (`masses` condition).
+    bool event_masses() const { return _event_masses; }
     /// The cuts, applied to the lab-frame momenta.
     const Cuts& cuts() const { return _cuts; }
     /// True when the cuts exclude the whole region this mapping samples: a
@@ -299,6 +325,24 @@ private:
         Value x2,
         const NamedVector<Value>& conditions
     ) const;
+    // the outgoing masses in the order of the topology, per event with
+    // event_masses
+    ValueVec
+    outgoing_masses(FunctionBuilder& fb, const NamedVector<Value>& conditions) const;
+    // the floors per event of the propagators of _pair_floors on their masses,
+    // with the floors of the topology, as (decay index, floor)
+    std::vector<std::pair<std::size_t, Value>>
+    pair_floor_values(FunctionBuilder& fb, const ValueVec& masses) const;
+
+    // The floor of a propagator on its mass from the pair masses of its
+    // particles, sqrt(sum_{i<j} m_ij^2 - (n - 2) sum_k m_k^2) with m_ij >=
+    // max(cut, m_i + m_j). It falls as the masses rise, so with event masses
+    // it is built per event (the other floors hold for larger masses).
+    struct PairFloor {
+        std::size_t decay_index;
+        std::vector<std::size_t> leaves; // outgoing positions of the topology
+        std::vector<double> pair_cuts;   // per pair a < b of leaves, 0 for none
+    };
 
     Topology _topology;
     Cuts _cuts;
@@ -310,6 +354,8 @@ private:
     bool _map_luminosity;
     double _lepton_power;
     bool _two_to_one;
+    bool _event_masses;
+    std::vector<PairFloor> _pair_floors;
     // bound on the absolute rapidity of the partonic system, log(x1 / x2) / 2,
     // implied by the cuts; negative when they imply none
     double _y_max_lab = -1.;
