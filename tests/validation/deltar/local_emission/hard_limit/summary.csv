@@ -1,0 +1,517 @@
+proc,cut,quantity,value,err,note
+top,0,R,20281.9,576,"type 1, all histories"
+top,0,M,20419,576,-(13+8+9+10)
+top,0,MC,3803.14,16,"MC counterterm alone, positive"
+top,0,MG,16615.9,575,"G replacement (FKS terms), positive"
+top,0,H,-137.148,0.35,"H1 = R - M, all histories"
+top,0,H1_sup,-129.541,0.348,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,0,H1_zero,-7.60781,0.0354,H1 from histories with raw probne = 0
+top,0,R_zero,17298,576,R from histories with raw probne = 0
+top,0,H_lam1/16,-105.107,0.331,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,0,H_lam1/8,-85.2385,0.319,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,0,H_lam1/4,-54.7494,0.3,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,0,H_lam1/2,-15.1255,0.275,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,0,H_lam1,26.4194,0.25,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,0,H_ind_run,-129.646,0.659,"separate run, HL_PROBNE=ind"
+top,0,H_native_run,-105.149,0.64,"separate run, unmodified probne^(1/16)"
+top,0,M_noG,21203.9,142,G_soft=G_coll=1: pure MC counterterm
+top,0,H1_noG,-1440.56,2.01,R - M_noG
+top,0,R_noGrun,19763.4,142,R from the no-G runs
+top,0,M_muB,19456.6,494,M with Born-state mu_F PDFs (frozen-shower scale)
+top,0,M_Erun,19443.8,494,M of the same runs (native mu_F)
+top,0,M_muB_minus_M,12.8076,0.0142,correlated blockwise difference
+top,0,H_LHE_d4,-104.177,4.72,H events of the production level-4 LHE
+top,5,R,1594.46,2.18,"type 1, all histories"
+top,5,M,1696.82,2.19,-(13+8+9+10)
+top,5,MC,1514.7,2.18,"MC counterterm alone, positive"
+top,5,MG,182.127,0.229,"G replacement (FKS terms), positive"
+top,5,H,-102.366,0.342,"H1 = R - M, all histories"
+top,5,H1_sup,-102.366,0.342,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,5,H1_zero,-2.549e-10,8.71e-11,H1 from histories with raw probne = 0
+top,5,R_zero,5.70632e-09,2.12e-09,R from histories with raw probne = 0
+top,5,H_lam1/16,-86.086,0.328,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,5,H_lam1/8,-71.7132,0.317,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,5,H_lam1/4,-47.637,0.299,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,5,H_lam1/2,-12.9029,0.275,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,5,H_lam1,26.7302,0.25,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,5,H_ind_run,-102.412,0.643,"separate run, HL_PROBNE=ind"
+top,5,H_native_run,-86.1503,0.63,"separate run, unmodified probne^(1/16)"
+top,5,M_noG,1789.29,6.41,G_soft=G_coll=1: pure MC counterterm
+top,5,H1_noG,-193.384,1.01,R - M_noG
+top,5,R_noGrun,1595.9,6.36,R from the no-G runs
+top,5,M_muB,1709,2.21,M with Born-state mu_F PDFs (frozen-shower scale)
+top,5,M_Erun,1696.98,2.2,M of the same runs (native mu_F)
+top,5,M_muB_minus_M,12.0195,0.0134,correlated blockwise difference
+top,5,H_LHE_d4,-85.9869,4.58,H events of the production level-4 LHE
+top,10,R_indep,1079.99,0.181,"real_control (stock MG5 MEs, own VEGAS)"
+top,10,R,1079.46,1.38,"type 1, all histories"
+top,10,M,1144.57,1.39,-(13+8+9+10)
+top,10,MC,1101.78,1.39,"MC counterterm alone, positive"
+top,10,MG,42.7919,0.0653,"G replacement (FKS terms), positive"
+top,10,H,-65.1087,0.328,"H1 = R - M, all histories"
+top,10,H1_sup,-65.1087,0.328,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,10,H1_zero,-2.18972e-10,7.73e-11,H1 from histories with raw probne = 0
+top,10,R_zero,2.19575e-09,2.35e-10,R from histories with raw probne = 0
+top,10,H_lam1/16,-54.8983,0.318,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,10,H_lam1/8,-45.5491,0.309,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,10,H_lam1/4,-29.1021,0.295,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,10,H_lam1/2,-3.35726,0.274,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,10,H_lam1,29.5337,0.25,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,10,H1_hybrid,-64.5832,1.41,R_indep - M
+top,10,H_ind_run,-65.443,0.614,"separate run, HL_PROBNE=ind"
+top,10,H_native_run,-54.9612,0.606,"separate run, unmodified probne^(1/16)"
+top,10,M_noG,1173.23,4.13,G_soft=G_coll=1: pure MC counterterm
+top,10,H1_noG,-93.56,0.885,R - M_noG
+top,10,R_noGrun,1079.67,4.11,R from the no-G runs
+top,10,M_muB,1156.61,1.41,M with Born-state mu_F PDFs (frozen-shower scale)
+top,10,M_Erun,1145.44,1.4,M of the same runs (native mu_F)
+top,10,M_muB_minus_M,11.1668,0.0129,correlated blockwise difference
+top,10,H_LHE_d4,-52.7151,4.31,H events of the production level-4 LHE
+top,20,R_indep,675.698,0.171,"real_control (stock MG5 MEs, own VEGAS)"
+top,20,R,675.014,0.84,"type 1, all histories"
+top,20,M,674.778,0.836,-(13+8+9+10)
+top,20,MC,671.317,0.836,"MC counterterm alone, positive"
+top,20,MG,3.4601,0.0127,"G replacement (FKS terms), positive"
+top,20,H,0.236385,0.29,"H1 = R - M, all histories"
+top,20,H1_sup,0.236385,0.29,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,20,H1_zero,-5.53301e-11,5.12e-11,H1 from histories with raw probne = 0
+top,20,R_zero,1.07479e-09,1.07e-10,R from histories with raw probne = 0
+top,20,H_lam1/16,4.20964,0.286,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,20,H_lam1/8,7.97069,0.282,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,20,H_lam1/4,14.9077,0.274,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,20,H_lam1/2,26.7545,0.262,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,20,H_lam1,44.2913,0.246,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,20,H1_hybrid,0.920305,0.854,R_indep - M
+top,20,H_ind_run,0.0446213,0.534,"separate run, HL_PROBNE=ind"
+top,20,H_native_run,4.03424,0.537,"separate run, unmodified probne^(1/16)"
+top,20,M_noG,678.069,2.54,G_soft=G_coll=1: pure MC counterterm
+top,20,H1_noG,-2.39325,0.754,R - M_noG
+top,20,R_noGrun,675.675,2.58,R from the no-G runs
+top,20,M_muB,685.123,0.852,M with Born-state mu_F PDFs (frozen-shower scale)
+top,20,M_Erun,675.702,0.84,M of the same runs (native mu_F)
+top,20,M_muB_minus_M,9.42067,0.0123,correlated blockwise difference
+top,20,H_LHE_d4,4.08357,3.74,H events of the production level-4 LHE
+top,30,R_indep,488.913,0.163,"real_control (stock MG5 MEs, own VEGAS)"
+top,30,R,488.739,0.612,"type 1, all histories"
+top,30,M,445.26,0.588,-(13+8+9+10)
+top,30,MC,444.75,0.587,"MC counterterm alone, positive"
+top,30,MG,0.510215,0.00383,"G replacement (FKS terms), positive"
+top,30,H,43.4783,0.261,"H1 = R - M, all histories"
+top,30,H1_sup,43.4783,0.261,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,30,H1_zero,1.27164e-11,4.47e-11,H1 from histories with raw probne = 0
+top,30,R_zero,7.09491e-10,9.41e-11,R from histories with raw probne = 0
+top,30,H_lam1/16,45.0392,0.259,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,30,H_lam1/8,46.5395,0.257,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,30,H_lam1/4,49.3691,0.253,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,30,H_lam1/2,54.4123,0.247,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,30,H_lam1,62.4818,0.237,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,30,H1_hybrid,43.6524,0.61,R_indep - M
+top,30,H_ind_run,43.3882,0.471,"separate run, HL_PROBNE=ind"
+top,30,H_native_run,45.0727,0.48,"separate run, unmodified probne^(1/16)"
+top,30,M_noG,445.893,1.8,G_soft=G_coll=1: pure MC counterterm
+top,30,H1_noG,43.7365,0.678,R - M_noG
+top,30,R_noGrun,489.63,1.9,R from the no-G runs
+top,30,M_muB,452.792,0.6,M with Born-state mu_F PDFs (frozen-shower scale)
+top,30,M_Erun,444.98,0.588,M of the same runs (native mu_F)
+top,30,M_muB_minus_M,7.8122,0.0108,correlated blockwise difference
+top,30,H_LHE_d4,45.5225,3.29,H events of the production level-4 LHE
+top,50,R_indep,302.874,0.0787,"real_control (stock MG5 MEs, own VEGAS)"
+top,50,R,302.825,0.404,"type 1, all histories"
+top,50,M,216.187,0.331,-(13+8+9+10)
+top,50,MC,216.157,0.331,"MC counterterm alone, positive"
+top,50,MG,0.0296705,0.000553,"G replacement (FKS terms), positive"
+top,50,H,86.6376,0.228,"H1 = R - M, all histories"
+top,50,H1_sup,86.6376,0.228,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,50,H1_zero,3.45958e-11,2.62e-11,H1 from histories with raw probne = 0
+top,50,R_zero,3.32962e-10,5.08e-11,R from histories with raw probne = 0
+top,50,H_lam1/16,86.8347,0.227,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,50,H_lam1/8,87.0257,0.227,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,50,H_lam1/4,87.3902,0.226,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,50,H_lam1/2,88.0542,0.224,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,50,H_lam1,89.1567,0.221,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,50,H1_hybrid,86.6874,0.341,R_indep - M
+top,50,H_ind_run,86.7168,0.399,"separate run, HL_PROBNE=ind"
+top,50,H_native_run,87.0012,0.415,"separate run, unmodified probne^(1/16)"
+top,50,M_noG,216.744,1.01,G_soft=G_coll=1: pure MC counterterm
+top,50,H1_noG,87.6827,0.601,R - M_noG
+top,50,R_noGrun,304.427,1.23,R from the no-G runs
+top,50,M_muB,221.24,0.339,M with Born-state mu_F PDFs (frozen-shower scale)
+top,50,M_Erun,216.062,0.33,M of the same runs (native mu_F)
+top,50,M_muB_minus_M,5.17849,0.0084,correlated blockwise difference
+top,50,H_LHE_d4,87.1934,2.73,H events of the production level-4 LHE
+top,75,R_indep,191.968,0.0524,"real_control (stock MG5 MEs, own VEGAS)"
+top,75,R,191.744,0.29,"type 1, all histories"
+top,75,M,91.364,0.168,-(13+8+9+10)
+top,75,MC,91.3621,0.168,"MC counterterm alone, positive"
+top,75,MG,0.00182505,5.42e-05,"G replacement (FKS terms), positive"
+top,75,H,100.38,0.211,"H1 = R - M, all histories"
+top,75,H1_sup,100.38,0.211,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,75,H1_zero,5.59454e-11,1.68e-11,H1 from histories with raw probne = 0
+top,75,R_zero,1.271e-10,2.68e-11,R from histories with raw probne = 0
+top,75,H_lam1/16,100.346,0.211,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,75,H_lam1/8,100.311,0.211,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,75,H_lam1/4,100.24,0.21,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,75,H_lam1/2,100.096,0.21,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,75,H_lam1,99.7991,0.209,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,75,H1_hybrid,100.604,0.176,R_indep - M
+top,75,H_ind_run,100.412,0.363,"separate run, HL_PROBNE=ind"
+top,75,H_native_run,100.498,0.383,"separate run, unmodified probne^(1/16)"
+top,75,M_noG,91.5155,0.546,G_soft=G_coll=1: pure MC counterterm
+top,75,H1_noG,101.492,0.562,R - M_noG
+top,75,R_noGrun,193.007,0.857,R from the no-G runs
+top,75,M_muB,94.3845,0.174,M with Born-state mu_F PDFs (frozen-shower scale)
+top,75,M_Erun,91.5438,0.168,M of the same runs (native mu_F)
+top,75,M_muB_minus_M,2.84072,0.00575,correlated blockwise difference
+top,75,H_LHE_d4,98.4697,2.37,H events of the production level-4 LHE
+top,100,R_indep,131.221,0.036,"real_control (stock MG5 MEs, own VEGAS)"
+top,100,R,131.059,0.234,"type 1, all histories"
+top,100,M,37.8765,0.0829,-(13+8+9+10)
+top,100,MC,37.8764,0.0829,"MC counterterm alone, positive"
+top,100,MG,0.000184773,7.18e-06,"G replacement (FKS terms), positive"
+top,100,H,93.1821,0.2,"H1 = R - M, all histories"
+top,100,H1_sup,93.1821,0.2,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,100,H1_zero,3.54727e-11,1.08e-11,H1 from histories with raw probne = 0
+top,100,R_zero,5.9834e-11,1.86e-11,R from histories with raw probne = 0
+top,100,H_lam1/16,93.15,0.2,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,100,H_lam1/8,93.118,0.2,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,100,H_lam1/4,93.054,0.2,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,100,H_lam1/2,92.9268,0.2,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,100,H_lam1,92.6755,0.2,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,100,H1_hybrid,93.3447,0.0904,R_indep - M
+top,100,H_ind_run,93.1755,0.356,"separate run, HL_PROBNE=ind"
+top,100,H_native_run,93.1752,0.363,"separate run, unmodified probne^(1/16)"
+top,100,M_noG,37.8526,0.256,G_soft=G_coll=1: pure MC counterterm
+top,100,H1_noG,94.1768,0.533,R - M_noG
+top,100,R_noGrun,132.029,0.66,R from the no-G runs
+top,100,M_muB,39.2496,0.0866,M with Born-state mu_F PDFs (frozen-shower scale)
+top,100,M_Erun,37.8662,0.083,M of the same runs (native mu_F)
+top,100,M_muB_minus_M,1.38341,0.00278,correlated blockwise difference
+top,100,H_LHE_d4,91.5554,2.13,H events of the production level-4 LHE
+top,150,R_indep,68.6671,0.0215,"real_control (stock MG5 MEs, own VEGAS)"
+top,150,R,68.5022,0.182,"type 1, all histories"
+top,150,M,6.64962,0.0225,-(13+8+9+10)
+top,150,MC,6.64961,0.0225,"MC counterterm alone, positive"
+top,150,MG,3.14437e-06,1.98e-07,"G replacement (FKS terms), positive"
+top,150,H,61.8526,0.176,"H1 = R - M, all histories"
+top,150,H1_sup,61.8526,0.176,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,150,H1_zero,1.681e-12,1.12e-12,H1 from histories with raw probne = 0
+top,150,R_zero,2.54879e-12,1.73e-12,R from histories with raw probne = 0
+top,150,H_lam1/16,61.8432,0.176,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,150,H_lam1/8,61.8338,0.176,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,150,H_lam1/4,61.8151,0.176,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,150,H_lam1/2,61.778,0.176,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,150,H_lam1,61.7048,0.176,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,150,H1_hybrid,62.0175,0.0311,R_indep - M
+top,150,H_ind_run,61.7226,0.279,"separate run, HL_PROBNE=ind"
+top,150,H_native_run,61.9947,0.316,"separate run, unmodified probne^(1/16)"
+top,150,M_noG,6.62014,0.0666,G_soft=G_coll=1: pure MC counterterm
+top,150,H1_noG,62.7388,0.44,R - M_noG
+top,150,R_noGrun,69.3589,0.462,R from the no-G runs
+top,150,M_muB,6.92587,0.0232,M with Born-state mu_F PDFs (frozen-shower scale)
+top,150,M_Erun,6.66994,0.0221,M of the same runs (native mu_F)
+top,150,M_muB_minus_M,0.255929,0.00116,correlated blockwise difference
+top,150,H_LHE_d4,60.7895,1.69,H events of the production level-4 LHE
+top,200,R_indep,39.0016,0.012,"real_control (stock MG5 MEs, own VEGAS)"
+top,200,R,38.8963,0.156,"type 1, all histories"
+top,200,M,1.68745,0.00862,-(13+8+9+10)
+top,200,MC,1.68745,0.00862,"MC counterterm alone, positive"
+top,200,MG,1.15845e-07,1.82e-08,"G replacement (FKS terms), positive"
+top,200,H,37.2088,0.153,"H1 = R - M, all histories"
+top,200,H1_sup,37.2088,0.153,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,200,H1_zero,0,0,H1 from histories with raw probne = 0
+top,200,R_zero,0,0,R from histories with raw probne = 0
+top,200,H_lam1/16,37.2049,0.153,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,200,H_lam1/8,37.2011,0.153,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,200,H_lam1/4,37.1934,0.153,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,200,H_lam1/2,37.1783,0.153,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,200,H_lam1,37.1484,0.153,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,200,H1_hybrid,37.3141,0.0148,R_indep - M
+top,200,H_ind_run,37.0915,0.237,"separate run, HL_PROBNE=ind"
+top,200,H_native_run,37.2414,0.254,"separate run, unmodified probne^(1/16)"
+top,200,M_noG,1.66421,0.0294,G_soft=G_coll=1: pure MC counterterm
+top,200,H1_noG,37.845,0.358,R - M_noG
+top,200,R_noGrun,39.5092,0.365,R from the no-G runs
+top,200,M_muB,1.73588,0.00876,M with Born-state mu_F PDFs (frozen-shower scale)
+top,200,M_Erun,1.68324,0.00849,M of the same runs (native mu_F)
+top,200,M_muB_minus_M,0.0526433,0.000359,correlated blockwise difference
+top,200,H_LHE_d4,35.9168,1.29,H events of the production level-4 LHE
+top,300,R,14.2615,0.125,"type 1, all histories"
+top,300,M,0.258021,0.00295,-(13+8+9+10)
+top,300,MC,0.258021,0.00295,"MC counterterm alone, positive"
+top,300,MG,2.7227e-10,7.97e-11,"G replacement (FKS terms), positive"
+top,300,H,14.0035,0.124,"H1 = R - M, all histories"
+top,300,H1_sup,14.0035,0.124,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+top,300,H1_zero,0,0,H1 from histories with raw probne = 0
+top,300,R_zero,0,0,R from histories with raw probne = 0
+top,300,H_lam1/16,14.0023,0.124,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,300,H_lam1/8,14.0012,0.124,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,300,H_lam1/4,13.9989,0.124,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,300,H_lam1/2,13.9943,0.124,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,300,H_lam1,13.9853,0.124,"integral of probne^lambda (R-M), per lambda^(b+1)"
+top,300,H_ind_run,13.7022,0.156,"separate run, HL_PROBNE=ind"
+top,300,H_native_run,14.1431,0.184,"separate run, unmodified probne^(1/16)"
+top,300,M_noG,0.261118,0.00722,G_soft=G_coll=1: pure MC counterterm
+top,300,H1_noG,14.1705,0.247,R - M_noG
+top,300,R_noGrun,14.4316,0.249,R from the no-G runs
+top,300,M_muB,0.260963,0.00272,M with Born-state mu_F PDFs (frozen-shower scale)
+top,300,M_Erun,0.256578,0.00269,M of the same runs (native mu_F)
+top,300,M_muB_minus_M,0.00438545,7.32e-05,correlated blockwise difference
+top,300,H_LHE_d4,13.4572,0.79,H events of the production level-4 LHE
+dy,0,R,24073.5,311,"type 1, all histories"
+dy,0,M,23775.6,311,-(13+8+9+10)
+dy,0,MC,5805.77,22.4,"MC counterterm alone, positive"
+dy,0,MG,17969.9,313,"G replacement (FKS terms), positive"
+dy,0,H,297.879,0.149,"H1 = R - M, all histories"
+dy,0,H1_sup,284.936,0.15,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,0,H1_zero,12.9435,0.0358,H1 from histories with raw probne = 0
+dy,0,R_zero,20289.5,310,R from histories with raw probne = 0
+dy,0,H_lam1/16,275.396,0.143,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,0,H_lam1/8,268.397,0.139,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,0,H_lam1/4,258.367,0.134,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,0,H_lam1/2,245.653,0.129,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,0,H_lam1,230.644,0.126,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,0,H_ind_run,285.26,0.29,"separate run, HL_PROBNE=ind"
+dy,0,H_native_run,275.259,0.267,"separate run, unmodified probne^(1/16)"
+dy,0,M_noG,23689.6,130,G_soft=G_coll=1: pure MC counterterm
+dy,0,H1_noG,269.998,1.09,R - M_noG
+dy,0,R_noGrun,23959.6,130,R from the no-G runs
+dy,0,M_muB,24070.7,369,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,0,M_Erun,24134.7,369,M of the same runs (native mu_F)
+dy,0,M_muB_minus_M,-63.9984,0.0735,correlated blockwise difference
+dy,0,H_LHE_d4,268.91,7.02,H events of the production level-4 LHE
+dy,5,R,1229.18,0.78,"type 1, all histories"
+dy,5,M,973.22,0.772,-(13+8+9+10)
+dy,5,MC,973.051,0.772,"MC counterterm alone, positive"
+dy,5,MG,0.169138,0.00341,"G replacement (FKS terms), positive"
+dy,5,H,255.959,0.137,"H1 = R - M, all histories"
+dy,5,H1_sup,255.959,0.137,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,5,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,5,R_zero,0,0,R from histories with raw probne = 0
+dy,5,H_lam1/16,253.788,0.136,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,5,H_lam1/8,251.699,0.135,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,5,H_lam1/4,247.75,0.133,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,5,H_lam1/2,240.661,0.13,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,5,H_lam1,229.051,0.126,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,5,H_ind_run,255.976,0.256,"separate run, HL_PROBNE=ind"
+dy,5,H_native_run,253.613,0.241,"separate run, unmodified probne^(1/16)"
+dy,5,M_noG,972.939,1.66,G_soft=G_coll=1: pure MC counterterm
+dy,5,H1_noG,255.712,0.312,R - M_noG
+dy,5,R_noGrun,1228.65,1.73,R from the no-G runs
+dy,5,M_muB,928.163,0.747,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,5,M_Erun,973.423,0.774,M of the same runs (native mu_F)
+dy,5,M_muB_minus_M,-45.2601,0.0468,correlated blockwise difference
+dy,5,H_LHE_d4,244.705,6.08,H events of the production level-4 LHE
+dy,10,R_indep,747.503,0.219,"real_control (stock MG5 MEs, own VEGAS)"
+dy,10,R,747.308,0.454,"type 1, all histories"
+dy,10,M,505.931,0.424,-(13+8+9+10)
+dy,10,MC,505.917,0.424,"MC counterterm alone, positive"
+dy,10,MG,0.0140105,0.000567,"G replacement (FKS terms), positive"
+dy,10,H,241.377,0.135,"H1 = R - M, all histories"
+dy,10,H1_sup,241.377,0.135,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,10,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,10,R_zero,0,0,R from histories with raw probne = 0
+dy,10,H_lam1/16,240.003,0.135,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,10,H_lam1/8,238.662,0.134,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,10,H_lam1/4,236.073,0.133,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,10,H_lam1/2,231.242,0.13,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,10,H_lam1,222.788,0.127,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,10,H1_hybrid,241.572,0.477,R_indep - M
+dy,10,H_ind_run,241.34,0.253,"separate run, HL_PROBNE=ind"
+dy,10,H_native_run,239.775,0.239,"separate run, unmodified probne^(1/16)"
+dy,10,M_noG,505.459,0.908,G_soft=G_coll=1: pure MC counterterm
+dy,10,H1_noG,241.033,0.305,R - M_noG
+dy,10,R_noGrun,746.492,1.02,R from the no-G runs
+dy,10,M_muB,473.524,0.401,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,10,M_Erun,505.035,0.424,M of the same runs (native mu_F)
+dy,10,M_muB_minus_M,-31.5106,0.04,correlated blockwise difference
+dy,10,H_LHE_d4,233.208,5.63,H events of the production level-4 LHE
+dy,20,R_indep,390.375,0.0752,"real_control (stock MG5 MEs, own VEGAS)"
+dy,20,R,390.427,0.255,"type 1, all histories"
+dy,20,M,183.954,0.192,-(13+8+9+10)
+dy,20,MC,183.953,0.192,"MC counterterm alone, positive"
+dy,20,MG,0.000926035,7.58e-05,"G replacement (FKS terms), positive"
+dy,20,H,206.473,0.132,"H1 = R - M, all histories"
+dy,20,H1_sup,206.473,0.132,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,20,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,20,R_zero,0,0,R from histories with raw probne = 0
+dy,20,H_lam1/16,205.937,0.131,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,20,H_lam1/8,205.406,0.131,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,20,H_lam1/4,204.365,0.13,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,20,H_lam1/2,202.358,0.129,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,20,H_lam1,198.621,0.127,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,20,H1_hybrid,206.422,0.206,R_indep - M
+dy,20,H_ind_run,206.361,0.247,"separate run, HL_PROBNE=ind"
+dy,20,H_native_run,205.664,0.235,"separate run, unmodified probne^(1/16)"
+dy,20,M_noG,183.9,0.401,G_soft=G_coll=1: pure MC counterterm
+dy,20,H1_noG,206.176,0.291,R - M_noG
+dy,20,R_noGrun,390.077,0.567,R from the no-G runs
+dy,20,M_muB,168.635,0.177,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,20,M_Erun,183.498,0.191,M of the same runs (native mu_F)
+dy,20,M_muB_minus_M,-14.8635,0.0195,correlated blockwise difference
+dy,20,H_LHE_d4,197.144,4.97,H events of the production level-4 LHE
+dy,30,R_indep,238.719,0.0456,"real_control (stock MG5 MEs, own VEGAS)"
+dy,30,R,238.857,0.178,"type 1, all histories"
+dy,30,M,70.0211,0.0953,-(13+8+9+10)
+dy,30,MC,70.0209,0.0953,"MC counterterm alone, positive"
+dy,30,MG,0.0001563,1.79e-05,"G replacement (FKS terms), positive"
+dy,30,H,168.836,0.123,"H1 = R - M, all histories"
+dy,30,H1_sup,168.836,0.123,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,30,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,30,R_zero,0,0,R from histories with raw probne = 0
+dy,30,H_lam1/16,168.648,0.123,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,30,H_lam1/8,168.463,0.123,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,30,H_lam1/4,168.095,0.123,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,30,H_lam1/2,167.376,0.122,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,30,H_lam1,166.001,0.121,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,30,H1_hybrid,168.698,0.106,R_indep - M
+dy,30,H_ind_run,168.867,0.233,"separate run, HL_PROBNE=ind"
+dy,30,H_native_run,168.28,0.222,"separate run, unmodified probne^(1/16)"
+dy,30,M_noG,70.0163,0.194,G_soft=G_coll=1: pure MC counterterm
+dy,30,H1_noG,168.525,0.268,R - M_noG
+dy,30,R_noGrun,238.541,0.386,R from the no-G runs
+dy,30,M_muB,63.6473,0.0869,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,30,M_Erun,69.9495,0.095,M of the same runs (native mu_F)
+dy,30,M_muB_minus_M,-6.3022,0.0115,correlated blockwise difference
+dy,30,H_LHE_d4,158.054,4.4,H events of the production level-4 LHE
+dy,50,R_indep,106.514,0.0195,"real_control (stock MG5 MEs, own VEGAS)"
+dy,50,R,106.596,0.104,"type 1, all histories"
+dy,50,M,7.21158,0.0185,-(13+8+9+10)
+dy,50,MC,7.21156,0.0185,"MC counterterm alone, positive"
+dy,50,MG,1.26173e-05,2.76e-06,"G replacement (FKS terms), positive"
+dy,50,H,99.3846,0.0963,"H1 = R - M, all histories"
+dy,50,H1_sup,99.3846,0.0963,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,50,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,50,R_zero,0,0,R from histories with raw probne = 0
+dy,50,H_lam1/16,99.3716,0.0963,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,50,H_lam1/8,99.3587,0.0963,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,50,H_lam1/4,99.3329,0.0963,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,50,H_lam1/2,99.2819,0.0962,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,50,H_lam1,99.1822,0.0961,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,50,H1_hybrid,99.3029,0.0269,R_indep - M
+dy,50,H_ind_run,99.4944,0.184,"separate run, HL_PROBNE=ind"
+dy,50,H_native_run,99.1453,0.175,"separate run, unmodified probne^(1/16)"
+dy,50,M_noG,7.16563,0.037,G_soft=G_coll=1: pure MC counterterm
+dy,50,H1_noG,98.9128,0.204,R - M_noG
+dy,50,R_noGrun,106.078,0.22,R from the no-G runs
+dy,50,M_muB,6.59163,0.0179,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,50,M_Erun,7.22012,0.0191,M of the same runs (native mu_F)
+dy,50,M_muB_minus_M,-0.628487,0.00224,correlated blockwise difference
+dy,50,H_LHE_d4,89.5559,3.29,H events of the production level-4 LHE
+dy,75,R_indep,45.5751,0.0127,"real_control (stock MG5 MEs, own VEGAS)"
+dy,75,R,45.6208,0.0609,"type 1, all histories"
+dy,75,M,0.257385,0.00278,-(13+8+9+10)
+dy,75,MC,0.257383,0.00278,"MC counterterm alone, positive"
+dy,75,MG,1.21282e-06,3.29e-07,"G replacement (FKS terms), positive"
+dy,75,H,45.3634,0.0607,"H1 = R - M, all histories"
+dy,75,H1_sup,45.3634,0.0607,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,75,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,75,R_zero,0,0,R from histories with raw probne = 0
+dy,75,H_lam1/16,45.3631,0.0607,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,75,H_lam1/8,45.3628,0.0607,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,75,H_lam1/4,45.3621,0.0607,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,75,H_lam1/2,45.3609,0.0607,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,75,H_lam1,45.3584,0.0607,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,75,H1_hybrid,45.3177,0.013,R_indep - M
+dy,75,H_ind_run,45.3008,0.115,"separate run, HL_PROBNE=ind"
+dy,75,H_native_run,45.2934,0.111,"separate run, unmodified probne^(1/16)"
+dy,75,M_noG,0.256233,0.0053,G_soft=G_coll=1: pure MC counterterm
+dy,75,H1_noG,45.0674,0.156,R - M_noG
+dy,75,R_noGrun,45.3237,0.157,R from the no-G runs
+dy,75,M_muB,0.25724,0.00265,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,75,M_Erun,0.262693,0.00267,M of the same runs (native mu_F)
+dy,75,M_muB_minus_M,-0.00545326,0.000157,correlated blockwise difference
+dy,75,H_LHE_d4,41.6314,2.24,H events of the production level-4 LHE
+dy,100,R_indep,21.7759,0.00561,"real_control (stock MG5 MEs, own VEGAS)"
+dy,100,R,21.8498,0.0381,"type 1, all histories"
+dy,100,M,0.0627513,0.00117,-(13+8+9+10)
+dy,100,MC,0.0627511,0.00117,"MC counterterm alone, positive"
+dy,100,MG,1.9127e-07,7.19e-08,"G replacement (FKS terms), positive"
+dy,100,H,21.7871,0.038,"H1 = R - M, all histories"
+dy,100,H1_sup,21.7871,0.038,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,100,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,100,R_zero,0,0,R from histories with raw probne = 0
+dy,100,H_lam1/16,21.787,0.038,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,100,H_lam1/8,21.7869,0.038,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,100,H_lam1/4,21.7868,0.038,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,100,H_lam1/2,21.7865,0.038,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,100,H_lam1,21.7859,0.038,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,100,H1_hybrid,21.7131,0.00573,R_indep - M
+dy,100,H_ind_run,21.6503,0.072,"separate run, HL_PROBNE=ind"
+dy,100,H_native_run,21.6772,0.0693,"separate run, unmodified probne^(1/16)"
+dy,100,M_noG,0.0604464,0.00206,G_soft=G_coll=1: pure MC counterterm
+dy,100,H1_noG,21.6116,0.0973,R - M_noG
+dy,100,R_noGrun,21.672,0.0973,R from the no-G runs
+dy,100,M_muB,0.0657888,0.00122,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,100,M_Erun,0.0648724,0.0012,M of the same runs (native mu_F)
+dy,100,M_muB_minus_M,0.0009164,4.59e-05,correlated blockwise difference
+dy,100,H_LHE_d4,18.6373,1.5,H events of the production level-4 LHE
+dy,150,R_indep,6.31385,0.00125,"real_control (stock MG5 MEs, own VEGAS)"
+dy,150,R,6.32665,0.0169,"type 1, all histories"
+dy,150,M,0.0116279,0.000326,-(13+8+9+10)
+dy,150,MC,0.0116279,0.000326,"MC counterterm alone, positive"
+dy,150,MG,2.5415e-09,9.76e-10,"G replacement (FKS terms), positive"
+dy,150,H,6.31502,0.0169,"H1 = R - M, all histories"
+dy,150,H1_sup,6.31502,0.0169,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,150,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,150,R_zero,0,0,R from histories with raw probne = 0
+dy,150,H_lam1/16,6.31501,0.0169,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,150,H_lam1/8,6.315,0.0169,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,150,H_lam1/4,6.31498,0.0169,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,150,H_lam1/2,6.31494,0.0169,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,150,H_lam1,6.31486,0.0169,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,150,H1_hybrid,6.30222,0.00129,R_indep - M
+dy,150,H_ind_run,6.2388,0.0316,"separate run, HL_PROBNE=ind"
+dy,150,H_native_run,6.29022,0.0356,"separate run, unmodified probne^(1/16)"
+dy,150,M_noG,0.0122663,0.000844,G_soft=G_coll=1: pure MC counterterm
+dy,150,H1_noG,6.23229,0.0342,R - M_noG
+dy,150,R_noGrun,6.24456,0.0343,R from the no-G runs
+dy,150,M_muB,0.0129828,0.000391,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,150,M_Erun,0.0124198,0.000364,M of the same runs (native mu_F)
+dy,150,M_muB_minus_M,0.00056302,3.64e-05,correlated blockwise difference
+dy,150,H_LHE_d4,6.7772,0.905,H events of the production level-4 LHE
+dy,200,R_indep,2.29836,0.000461,"real_control (stock MG5 MEs, own VEGAS)"
+dy,200,R,2.30013,0.00863,"type 1, all histories"
+dy,200,M,0.00330336,0.000139,-(13+8+9+10)
+dy,200,MC,0.00330336,0.000139,"MC counterterm alone, positive"
+dy,200,MG,7.57639e-11,4.25e-11,"G replacement (FKS terms), positive"
+dy,200,H,2.29682,0.00863,"H1 = R - M, all histories"
+dy,200,H1_sup,2.29682,0.00863,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,200,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,200,R_zero,0,0,R from histories with raw probne = 0
+dy,200,H_lam1/16,2.29682,0.00863,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,200,H_lam1/8,2.29682,0.00863,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,200,H_lam1/4,2.29681,0.00863,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,200,H_lam1/2,2.2968,0.00863,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,200,H_lam1,2.29678,0.00863,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,200,H1_hybrid,2.29505,0.000481,R_indep - M
+dy,200,H_ind_run,2.2866,0.0161,"separate run, HL_PROBNE=ind"
+dy,200,H_native_run,2.28064,0.0158,"separate run, unmodified probne^(1/16)"
+dy,200,M_noG,0.00303843,0.000219,G_soft=G_coll=1: pure MC counterterm
+dy,200,H1_noG,2.26869,0.0173,R - M_noG
+dy,200,R_noGrun,2.27173,0.0173,R from the no-G runs
+dy,200,M_muB,0.00374143,0.000172,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,200,M_Erun,0.00352902,0.000161,M of the same runs (native mu_F)
+dy,200,M_muB_minus_M,0.000212405,1.17e-05,correlated blockwise difference
+dy,200,H_LHE_d4,2.54145,0.555,H events of the production level-4 LHE
+dy,300,R,0.466062,0.00293,"type 1, all histories"
+dy,300,M,0.000492626,3.09e-05,-(13+8+9+10)
+dy,300,MC,0.000492626,3.09e-05,"MC counterterm alone, positive"
+dy,300,MG,8.4653e-13,6.73e-13,"G replacement (FKS terms), positive"
+dy,300,H,0.465569,0.00293,"H1 = R - M, all histories"
+dy,300,H1_sup,0.465569,0.00293,H1 on the support raw probne > 0 (lambda->0 of probne^lambda)
+dy,300,H1_zero,0,0,H1 from histories with raw probne = 0
+dy,300,R_zero,0,0,R from histories with raw probne = 0
+dy,300,H_lam1/16,0.465569,0.00293,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,300,H_lam1/8,0.465569,0.00293,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,300,H_lam1/4,0.465568,0.00293,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,300,H_lam1/2,0.465567,0.00293,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,300,H_lam1,0.465565,0.00293,"integral of probne^lambda (R-M), per lambda^(b+1)"
+dy,300,H_ind_run,0.468413,0.00551,"separate run, HL_PROBNE=ind"
+dy,300,H_native_run,0.471756,0.00684,"separate run, unmodified probne^(1/16)"
+dy,300,M_noG,0.000332109,3.29e-05,G_soft=G_coll=1: pure MC counterterm
+dy,300,H1_noG,0.473489,0.00605,R - M_noG
+dy,300,R_noGrun,0.473821,0.00605,R from the no-G runs
+dy,300,M_muB,0.00053047,3.7e-05,M with Born-state mu_F PDFs (frozen-shower scale)
+dy,300,M_Erun,0.000488474,3.37e-05,M of the same runs (native mu_F)
+dy,300,M_muB_minus_M,4.19957e-05,3.68e-06,correlated blockwise difference
+dy,300,H_LHE_d4,0.484086,0.242,H events of the production level-4 LHE

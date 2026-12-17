@@ -1,0 +1,129 @@
+proc,check,value,expectation,ok
+top,"per-iteration H total equals MINT ""Integral ="" (4 digits)",4.11e-04 over 480 iterations,< 6e-4,PASS
+top,points where sum of probe lines != f(2),0,0,PASS
+top,lines of a non-H type seen by the probe,0,0 (H-type selection),PASS
+top,"alpha_s on every H line (min,max)","0.007375,0.007375",0.007375 exactly,PASS
+top,g_s power on every H line,[6],[6],PASS
+top,H lines with mu_R/mu_F log coefficients,0,0 (so H is exactly proportional to alpha_s^(b+1)),PASS
+top,rejected nonfinite points (max count in any job),0,reported,PASS
+top,"R(MG7 integrand) vs independent R, pT>10","1079.4630+-1.38 vs 1079.9885+-0.181 (pull -0.38, -0.049%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>10",-2.19e-10+-7.7e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>10",-65.4430+-0.614 vs -65.1087+-0.328 (pull -0.48),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>10",-54.9612+-0.606 vs -54.8983+-0.318 (pull -0.09),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>10",-52.715+-4.31 vs -54.898+-0.318 (pull +0.51),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>10",0.708,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>10",1.28e-13,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>20","675.0139+-0.84 vs 675.6979+-0.171 (pull -0.80, -0.101%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>20",-5.53e-11+-5.1e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>20",0.0446+-0.534 vs 0.2364+-0.29 (pull -0.32),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>20",4.0342+-0.537 vs 4.2096+-0.286 (pull -0.29),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>20",4.084+-3.74 vs 4.210+-0.286 (pull -0.03),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>20",0.741,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>20",-2.31e-14,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>30","488.7388+-0.612 vs 488.9128+-0.163 (pull -0.27, -0.036%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>30",1.27e-11+-4.5e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>30",43.3882+-0.471 vs 43.4783+-0.261 (pull -0.17),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>30",45.0727+-0.48 vs 45.0392+-0.259 (pull +0.06),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>30",45.523+-3.29 vs 45.039+-0.259 (pull +0.15),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>30",0.791,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>30",-2.84e-14,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>50","302.8246+-0.404 vs 302.8744+-0.0787 (pull -0.12, -0.016%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>50",3.46e-11+-2.6e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>50",86.7168+-0.399 vs 86.6376+-0.228 (pull +0.17),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>50",87.0012+-0.415 vs 86.8347+-0.227 (pull +0.35),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>50",87.193+-2.73 vs 86.835+-0.227 (pull +0.13),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>50",0.925,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>50",1.42e-14,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>75","191.7444+-0.29 vs 191.9683+-0.0524 (pull -0.76, -0.117%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>75",5.59e-11+-1.7e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>75",100.4121+-0.363 vs 100.3805+-0.211 (pull +0.08),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>75",100.4980+-0.383 vs 100.3457+-0.211 (pull +0.35),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>75",98.470+-2.37 vs 100.346+-0.211 (pull -0.79),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>75",0.952,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>75",4.26e-14,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>100","131.0587+-0.234 vs 131.2212+-0.036 (pull -0.69, -0.124%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>100",3.55e-11+-1.1e-11,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>100",93.1755+-0.356 vs 93.1821+-0.2 (pull -0.02),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>100",93.1752+-0.363 vs 93.1500+-0.2 (pull +0.06),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>100",91.555+-2.13 vs 93.150+-0.2 (pull -0.75),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>100",0.925,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>100",5.68e-14,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>150","68.5022+-0.182 vs 68.6671+-0.0215 (pull -0.90, -0.240%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>150",1.68e-12+-1.1e-12,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>150",61.7226+-0.279 vs 61.8526+-0.176 (pull -0.39),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>150",61.9947+-0.316 vs 61.8432+-0.176 (pull +0.42),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>150",60.789+-1.69 vs 61.843+-0.176 (pull -0.62),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>150",0.905,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>150",0.00e+00,0,PASS
+top,"R(MG7 integrand) vs independent R, pT>200","38.8963+-0.156 vs 39.0016+-0.012 (pull -0.68, -0.270%)",|pull|<3,PASS
+top,"H1 of probne=0 histories, pT>200",0+-0,|value| < 1e-3 of R,PASS
+top,"ind run H vs H1_sup, pT>200",37.0915+-0.237 vs 37.2088+-0.153 (pull -0.42),|pull|<3,PASS
+top,"native run H vs H_lam1/16, pT>200",37.2414+-0.254 vs 37.2049+-0.153 (pull +0.12),|pull|<3,PASS
+top,"LHE H(level 4) vs integrand H_lam1/16, pT>200",35.917+-1.29 vs 37.205+-0.153 (pull -0.99),|pull|<3,PASS
+top,"block scatter / within-iteration error for H1, pT>200",0.974,<1.6 (quoted error = max of both),PASS
+top,"sum over flavour channels = all (H1), pT>200",-7.11e-15,0,PASS
+top,blocks per channel (A runs),"{""P0_gg_ttx_1"": 24, ""P0_gg_ttx_2"": 24, ""P0_gg_ttx_3"": 24, ""P0_uux_ttx_1"": 24, ""P0_uxu_ttx_1"": 24}",kept iterations x seeds,PASS
+dy,"per-iteration H total equals MINT ""Integral ="" (4 digits)",2.42e-04 over 768 iterations,< 6e-4,PASS
+dy,points where sum of probe lines != f(2),0,0,PASS
+dy,lines of a non-H type seen by the probe,0,0 (H-type selection),PASS
+dy,"alpha_s on every H line (min,max)","0.007375,0.007375",0.007375 exactly,PASS
+dy,g_s power on every H line,[2],[2],PASS
+dy,H lines with mu_R/mu_F log coefficients,0,0 (so H is exactly proportional to alpha_s^(b+1)),PASS
+dy,rejected nonfinite points (max count in any job),0,reported,PASS
+dy,"R(MG7 integrand) vs independent R, pT>10","747.3081+-0.454 vs 747.5028+-0.219 (pull -0.39, -0.026%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>10",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>10",241.3398+-0.253 vs 241.3772+-0.135 (pull -0.13),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>10",239.7751+-0.239 vs 240.0033+-0.135 (pull -0.83),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>10",233.208+-5.63 vs 240.003+-0.135 (pull -1.21),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>10",0.649,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>10",-3.98e-13,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>20","390.4271+-0.255 vs 390.3755+-0.0752 (pull +0.19, +0.013%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>20",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>20",206.3608+-0.247 vs 206.4734+-0.132 (pull -0.40),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>20",205.6641+-0.235 vs 205.9366+-0.131 (pull -1.01),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>20",197.144+-4.97 vs 205.937+-0.131 (pull -1.77),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>20",0.595,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>20",-2.27e-13,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>30","238.8567+-0.178 vs 238.7189+-0.0456 (pull +0.75, +0.058%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>30",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>30",168.8667+-0.233 vs 168.8356+-0.123 (pull +0.12),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>30",168.2801+-0.222 vs 168.6484+-0.123 (pull -1.45),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>30",158.054+-4.4 vs 168.648+-0.123 (pull -2.41),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>30",0.613,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>30",0.00e+00,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>50","106.5962+-0.104 vs 106.5145+-0.0195 (pull +0.77, +0.077%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>50",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>50",99.4944+-0.184 vs 99.3846+-0.0963 (pull +0.53),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>50",99.1453+-0.175 vs 99.3716+-0.0963 (pull -1.13),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>50",89.556+-3.29 vs 99.372+-0.0963 (pull -2.99),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>50",0.792,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>50",4.26e-14,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>75","45.6208+-0.0609 vs 45.5751+-0.0127 (pull +0.73, +0.100%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>75",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>75",45.3008+-0.115 vs 45.3634+-0.0607 (pull -0.48),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>75",45.2934+-0.111 vs 45.3631+-0.0607 (pull -0.55),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>75",41.631+-2.24 vs 45.363+-0.0607 (pull -1.66),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>75",0.893,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>75",0.00e+00,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>100","21.8498+-0.0381 vs 21.7759+-0.00561 (pull +1.92, +0.340%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>100",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>100",21.6503+-0.072 vs 21.7871+-0.038 (pull -1.68),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>100",21.6772+-0.0693 vs 21.7870+-0.038 (pull -1.39),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>100",18.637+-1.5 vs 21.787+-0.038 (pull -2.10),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>100",0.954,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>100",0.00e+00,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>150","6.3266+-0.0169 vs 6.3139+-0.00125 (pull +0.76, +0.203%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>150",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>150",6.2388+-0.0316 vs 6.3150+-0.0169 (pull -2.13),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>150",6.2902+-0.0356 vs 6.3150+-0.0169 (pull -0.63),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>150",6.777+-0.905 vs 6.315+-0.0169 (pull +0.51),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>150",1.004,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>150",3.55e-15,0,PASS
+dy,"R(MG7 integrand) vs independent R, pT>200","2.3001+-0.00863 vs 2.2984+-0.000461 (pull +0.20, +0.077%)",|pull|<3,PASS
+dy,"H1 of probne=0 histories, pT>200",0+-0,|value| < 1e-3 of R,PASS
+dy,"ind run H vs H1_sup, pT>200",2.2866+-0.0161 vs 2.2968+-0.00863 (pull -0.56),|pull|<3,PASS
+dy,"native run H vs H_lam1/16, pT>200",2.2806+-0.0158 vs 2.2968+-0.00863 (pull -0.90),|pull|<3,PASS
+dy,"LHE H(level 4) vs integrand H_lam1/16, pT>200",2.541+-0.555 vs 2.297+-0.00863 (pull +0.44),|pull|<3,PASS
+dy,"block scatter / within-iteration error for H1, pT>200",0.974,<1.6 (quoted error = max of both),PASS
+dy,"sum over flavour channels = all (H1), pT>200",4.44e-16,0,PASS
+dy,blocks per channel (A runs),"{""P0_ddx_emep_1"": 24, ""P0_ddx_emep_2"": 24, ""P0_dxd_emep_1"": 24, ""P0_dxd_emep_2"": 24, ""P0_uux_emep_1"": 24, ""P0_uux_emep_2"": 24, ""P0_uxu_emep_1"": 24, ""P0_uxu_emep_2"": 24}",kept iterations x seeds,PASS

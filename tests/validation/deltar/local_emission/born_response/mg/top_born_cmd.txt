@@ -1,0 +1,31 @@
+set run_mode 2
+set nb_core 2
+launch -n born
+order=LO
+fixed_order=OFF
+shower=OFF
+madspin=OFF
+reweight=OFF
+done
+set run_card nevents 400000
+set run_card iseed 9104
+set run_card ebeam1 6500
+set run_card ebeam2 6500
+set run_card pdlabel nn23nlo
+set run_card parton_shower PYTHIA8
+set run_card mcatnlo_delta True
+set run_card ickkw 0
+set run_card reweight_scale False
+set run_card reweight_pdf False
+set run_card folding 2 2 1
+set run_card deltar_mode 0
+set run_card deltar_strength 1
+set run_card deltar_cap 0
+set run_card deltar_trials 1
+set run_card deltar_damping True
+set run_card deltar_guard True
+set run_card deltar_profile 0
+set run_card deltar_qfactor 1.0
+set run_card born_spreading False
+set run_card nevt_job 6500
+done

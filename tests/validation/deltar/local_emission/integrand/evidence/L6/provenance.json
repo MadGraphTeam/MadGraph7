@@ -1,0 +1,19 @@
+{
+  "seed": 165252,
+  "level": 6,
+  "points": 40000,
+  "iterations": 5,
+  "export": "higgs_w6f",
+  "sha256": {
+    "deltar_local.f": "338557099f907f80a03119fa75fbede74e67cbbeb5c3090ea6204bbccae37acb",
+    "deltar_first.f90": "a7c402bdb69dabb0d13ecedbcf87533e0f97b6d5f637ce3da7780382741a79de",
+    "mint_module.f90": "cb78ec7d553e94e3b3067aa73cb48048a612b4fee5a49bea275b52cd7a148324",
+    "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f",
+    "SubProcesses/P0_gg_x0_no_ta/GF1.0/mint_grids": "82fe900459ea29edab8bd608df19f73e569fcedf690ded368125029e2f418152",
+    "SubProcesses/P0_gg_x0_no_ta/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+    "SubProcesses/P0_gg_x0_no_ta/GF1.0/input_app.txt": "24fc34ae48fe68df0d88f5e8e8c3d27c86ac02c328e438ad2f963e9b86f54cbf",
+    "Cards/run_card.dat": "5f8c05bacf97e50cdd39e26162e78bf3559733f6a9b3584818024b94037ba86d",
+    "Cards/param_card.dat": "e54b3eca1a1f98a4689f66b0771b30cb31a49700cbd4dd493f78287774ec96a6",
+    "Source/alfas_functions.f": "253acf45b0129949adf1c2e78284161612aa17f78ad7201668c0c37ad5709025"
+  }
+}
