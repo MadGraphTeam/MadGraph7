@@ -22,7 +22,7 @@ def read(path):
     return list(stream(path))
 
 
-def table(rows, proc):
+def matrices(rows, proc):
     result = defaultdict(list)
     for r in rows:
         if r["process"] == proc:
@@ -38,6 +38,11 @@ def table(rows, proc):
                 not np.allclose(np.diag(c), se**2) or np.linalg.eigvalsh(c).min() < -1.e-9):
             raise ValueError(f"{key} invalid covariance")
         out[key] = m, c
+    return out
+
+
+def table(rows, proc):
+    out = matrices(rows, proc)
     if not np.allclose(out["H"][0]+out["M"][0]+out["H_zero"][0], out["R"][0],
                        atol=1e-9, rtol=1e-10):
         raise ValueError("H + M does not give the recorded real")

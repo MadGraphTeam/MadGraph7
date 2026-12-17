@@ -18,7 +18,7 @@ def ratio(t, isr, original, new):
     return np.where(isr, (t*t+original**2)/(t*t+new**2), 1.)
 
 
-def study(work, proc, data):
+def study(work, proc, data, moments_out=None):
     base = work/"response_pt0"
     dest = (work/"heft_response" if proc == "higgs" else work/"born_response")/"out"
     tag = ("%s_" % proc if proc != "higgs" else "")+"max_p15fz"
@@ -40,6 +40,10 @@ def study(work, proc, data):
             raise ValueError("changed weights or starts")
         low += eventwise(s, s.omega)/3.
         low_to_zero += eventwise(s, s.omega*ratio(s.rec["t"], s.rec["kind"] == 1, .5, 0.))/3.
+    if moments_out is not None:
+        from measure import matrix_rows
+        moments_out.extend(matrix_rows(proc, "BK_zero", low_to_zero.mean(0),
+                                      np.cov(low_to_zero.T)/len(low_to_zero)))
     moments = data / "first_response_moments.csv"
     coeff = table(read(moments if moments.is_file() else data/(proc+".csv")), proc)
     cuts = {int(r["cut"]): r for r in read(data/"first_response_cuts.csv") if r["process"] == proc}

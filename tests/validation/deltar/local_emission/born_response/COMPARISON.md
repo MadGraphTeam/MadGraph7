@@ -112,3 +112,57 @@ The last column group removes the remaining damping by weighting the
 0.5 GeV recorder. This extrapolation leaves the shower's kinematic
 limits and infrared cutoff in place. It is a test of the hard
 coefficient above 10 GeV, independent of the low-recoil Sudakov plot.
+
+## Isolating the G interpolation
+
+For this diagnostic, keep the Born scale for both luminosities, uniform
+starts and the matched PDF set. The independent shower rate uses the
+three low-damping repeats extrapolated to zero as above. Compare with
+a separate integral of the MC counterterm at the Born PDF scale, with
+the G interpolation switched off. The diagnostic changes no sign
+benchmark or production shower. For the archived joint test use
+
+```sh
+python3 -I "$B/no_g.py" "$D" "$O" dy higgs top
+```
+
+To regenerate, prepare private exports as for the hard probe under
+`$W/common_scale/{dy,higgs,top}`. Use the same level-4 grids and
+the probe that also writes the Born-scale PDF terms. Start with fresh
+run tags. For independent top statistics use the original three seeds
+and nine further seeds. The extension script expects the default
+`W=local_radiation` under the workspace root.
+
+```sh
+(
+  export HL_GSOFT="-1 -0.1" MG7_MINT_AUDIT=0
+  for row in dy:61200 top:62200 higgs:63200
+  do
+    for i in 1 2 3
+    do
+      nice -n 18 bash "$V/hard_limit/campaign.sh" "$W/common_scale/${row%:*}" \
+        "ng$i" "$(( ${row#*:} + 20*i ))" 60000 8 one 1
+    done
+  done
+)
+bash "$B/extend_g.sh"
+python3 -I "$B/no_g.py" "$D" "$O" dy higgs top --work "$W"
+```
+
+Each channel uses six measured iterations after two warm-up iterations.
+The checks cover input seeds, active channels, coupling order, G terms
+and closure of the retained MC term. The three shower replicas are
+averaged within each Born event before forming covariance matrices.
+The common LO normalization error enters as a rank-one covariance.
+Tests use absolute rates in pb so the tree denominator and its error
+do not enter the null test. All eight cumulative cuts use their full
+covariance. Two Higgs thresholds have exactly vanishing support for
+both terms and add no degrees of freedom. The tests starting at 20
+or 30 GeV reuse data from the first test.
+
+`first_response_nog_moments.csv` holds the two independent coefficient
+measurements. `first_response_nog_split.csv` records the two disjoint
+top runs for a separate consistency test. The other files ending in
+`nog.csv` and `nog_tests.csv` give the gaps as percentages of the real
+and the joint tests. The change in the counterterm shares the same
+shower measurement in both gaps, so no shower error enters that change.
