@@ -7,8 +7,14 @@
       "url": "latest/"
     },
     {
+      "name": "v1.0.0",
+      "title": "v1.0.0 (stable)",
+      "url": "v1.0.0/",
+      "prerelease": false
+    },
+    {
       "name": "v0.9.9",
-      "title": "v0.9.9 (stable)",
+      "title": "v0.9.9",
       "url": "v0.9.9/",
       "prerelease": false
     },

@@ -62,7 +62,7 @@ permutations, aliases and process groups are matched is explained on
 
 Momenta come as a batch: one entry per phase-space point, one
 `[E, px, py, pz]` per particle, in GeV, incoming particles first, in the
-order of the loaded process. The metric is $$(+,-,-,-)$$. Components may be
+order of the loaded process. The metric is $(+,-,-,-)$. Components may be
 numbers or `Decimal` values; `Decimal` keeps digits beyond binary64 when you
 evaluate in higher [precision](#precision).
 
@@ -101,8 +101,8 @@ $$
   \left[ \frac{32}{27} \frac{t^2 + u^2}{t u} - \frac{8}{3} \frac{t^2 + u^2}{s^2} \right] ,
 $$
 
-with $$g_s^2 = 4 \pi \alpha_s$$ ($$\alpha_s = 0.118$$ in the built-in Standard
-Model) and the factor $$\tfrac{1}{2}$$ for the two gluons:
+with $g_s^2 = 4 \pi \alpha_s$ ($\alpha_s = 0.118$ in the built-in Standard
+Model) and the factor $\tfrac{1}{2}$ for the two gluons:
 
 ```python
 from math import pi
@@ -143,7 +143,7 @@ print(resolved.total()[0].real, lc.evaluate([point])[0].real)
 ```
 
 The color components are the LC color flows at LC, one contracted component
-at NLC and full color, and one component per power of $$N_c$$ for strict and
+at NLC and full color, and one component per power of $N_c$ for strict and
 graded artifacts ([Color](color.md#what-each-accuracy-returns)). On the
 command line, `--resolved` prints the same table. A one-loop artifact returns
 its own resolved type, described on [One-loop matrix elements](one-loop.md).
@@ -262,7 +262,7 @@ where generation fixed them. `runtime.physics.model_parameters` lists them,
 with their defaults and whether they can change. UFO and JSON models keep
 their UFO names (`aS`, `MT`, `MZ`, ...); the built-in models name them by
 role, such as `particle.6.mass` for the top-quark mass and
-`normalization.alpha_s_me_check` for $$\alpha_s$$ (default 0.118):
+`normalization.alpha_s_me_check` for $\alpha_s$ (default 0.118):
 
 ```python
 # continues "Total and resolved evaluation"
@@ -329,7 +329,7 @@ print(format(lc.evaluate([point], precision=32)[0], ".25g"))
 # 12.32055300241980766058363
 ```
 
-- Model parameters, couplings and constants such as $$\pi$$ are evaluated
+- Model parameters, couplings and constants such as $\pi$ are evaluated
   again in that precision, and so are the color weights.
 - Inputs given as binary64 numbers gain no information from a higher
   precision; give `Decimal` momenta to keep more digits.
@@ -351,7 +351,7 @@ double-double or arbitrary precision
 A one-loop or loop-induced artifact loads with the same `Runtime.load` and
 takes the same momenta, process names, parameters and, at LC, the same
 selectors. Its `evaluate` also needs the squared renormalization scale
-$$\mu_R^2$$ (`mu_r2=`) and returns Laurent coefficients per squared coupling
+$\mu_R^2$ (`mu_r2=`) and returns Laurent coefficients per squared coupling
 order. [One-loop matrix elements](one-loop.md) explains these results and
 [Numerical stability](one-loop-stability.md) their accuracy.
 

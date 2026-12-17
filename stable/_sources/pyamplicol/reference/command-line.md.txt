@@ -6,15 +6,11 @@ description: "Every command of pyamplicol and every option, with the run-card fi
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Command-line options
-{: .no_toc }
 
 This page lists every command of `pyamplicol` and every option, with the
 run-card field the option sets and its default. The workflow, with an
 example per command, is on [Command line](../user/command-line-interface.md);
 the run-card fields are on [Run card](../user/configuration.md).
-
-1. TOC
-{:toc}
 
 ## How a command line is read
 
@@ -144,7 +140,7 @@ A name with `--name` must be given for every process or for none.
 | Option and run-card field | Default | Meaning |
 |---|---|---|
 | `--color-accuracy MODE`<br>`color.accuracy` | `lc` at tree level, `full` at one loop | `lc`, `nlc`, `full`, `strict-lc` or `strict-nlc` ([Color](../user/color.md)); at one loop the strict modes are refused |
-| `--color-graded`<br>`color.graded` | off | split tree-level values by power of $$N_c$$; implied by the strict modes |
+| `--color-graded`<br>`color.graded` | off | split tree-level values by power of $N_c$; implied by the strict modes |
 | `--color-contraction C`<br>`color.contraction` | `auto` | `auto` (FFT where an NLC or full-color recurrence or on-the-fly plan supports it, else direct), `direct` or `symmetric-group-fft` |
 | `--fft BASIS`<br>`color.contraction`, `color.fft_basis` | none | force FFT contraction in the `adjoint` or `trace` basis; needs `nlc` or `full`; not with `--color-contraction` |
 | `--lc-flow-layout L`<br>`color.lc_flow_layout` | `topology-replay` | `topology-replay` or `all-flow-union` (LC only, complete coverage only) |
@@ -184,7 +180,7 @@ A name with `--name` must be given for every process or for none.
 | `--[no-]loop-induced-probes`<br>`generation.loop_induced_probes` | off | run the finiteness, Ward and Goldstone probes of loop-induced processes at generation; a failure refuses the process |
 | `--[no-]allow-failed-probes`<br>`generation.allow_failed_probes` | off | store a process whose probe failed (with `--loop-induced-probes`), recorded in the artifact |
 | `--[no-]loop-induced-folding`<br>`generation.loop_induced_folding` | on | fold the loop chains of a loop-induced process that are exactly proportional |
-| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | `auto`, `model` (the model's UV and $$R_2$$ rules) or `direct` |
+| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | `auto`, `model` (the model's UV and $R_2$ rules) or `direct` |
 | `--loop-reduction B`<br>`loop.reduction` | `auto` | the artifact's default reduction backend: `auto` (TIRust for loop-induced processes, with a NinjaRS fallback per point; NinjaRS for the others), `ninjars` or `tirust` |
 
 What these settings do is on [One-loop matrix elements](../user/one-loop.md)
@@ -235,7 +231,7 @@ Evaluates an artifact at phase-space points. `ARTIFACT` sets
 | `--[no-]orders`<br>`evaluation.orders` | off | the value split by squared coupling order, with the sums in a separate table |
 | `--precision DIGITS`<br>`evaluation.precision` | `16` | another value evaluates in arbitrary precision with that many digits; at one loop, `--arithmetic arbitrary` alone takes `500` |
 | `--pt-min PT`<br>`evaluation.phase_space.pt_min` | no cut | flat points: the least transverse momentum of each massless final-state parton, photon and charged lepton |
-| `--delta-r-min DR`<br>`evaluation.phase_space.delta_r_min` | no cut | flat points: the least $$\Delta R$$ of each pair of them |
+| `--delta-r-min DR`<br>`evaluation.phase_space.delta_r_min` | no cut | flat points: the least $\Delta R$ of each pair of them |
 | `--correlated-requests FILE`<br>`evaluation.correlated_requests` | none | named spin and color correlations ([Spin and color correlations](../user/correlations.md#several-correlations-and-points-at-once)); not with `--resolved` or `--color-flow` |
 
 Without `--momenta`, the points are drawn as `[evaluation.phase_space]` sets
@@ -244,7 +240,7 @@ them (`--set evaluation.phase_space.FIELD=VALUE`):
 | Field | Default | Meaning |
 |---|---|---|
 | `points` | `2` | the number of points |
-| `seed` | `1` | point $$i$$ is drawn from seed $$\mathrm{seed} + i$$ |
+| `seed` | `1` | point $i$ is drawn from seed $\mathrm{seed} + i$ |
 | `sqrt_s` | massless beams: the larger of 1000 and the final-state masses plus 100 | the collision energy ([Flat phase-space points](../user/configuration.md#flat-phase-space-points)) |
 | `cut_attempts` | `100000` | tries per point before the cuts are refused |
 
@@ -257,11 +253,11 @@ nothing there, and `--arithmetic`, which a tree-level correlated request takes
 
 | Option and run-card field | Default | Meaning |
 |---|---|---|
-| `--mu-r2 VALUE`<br>`evaluation.mu_r2` | required with `--momenta`; $$s$$ per flat point | $$\mu_R^2$$, positive, read as exact text |
-| `--mu-r2-file FILE`<br>`evaluation.mu_r2_file` | none | a JSON list of $$\mu_R^2$$, one per point, as numbers or strings |
+| `--mu-r2 VALUE`<br>`evaluation.mu_r2` | required with `--momenta`; $s$ per flat point | $\mu_R^2$, positive, read as exact text |
+| `--mu-r2-file FILE`<br>`evaluation.mu_r2_file` | none | a JSON list of $\mu_R^2$, one per point, as numbers or strings |
 | `--arithmetic A`<br>`evaluation.arithmetic` | `double` | `double`, `double-double` or `arbitrary` |
 | `--poles P`<br>`evaluation.poles` | `all` | `all`, `none` (the finite part only), `uv` (the bare loop's UV poles) or `ir` (the IR poles of the renormalized virtual) |
-| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | an $$R_2$$ strategy stored in the artifact |
+| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | an $R_2$ strategy stored in the artifact |
 | `--loop-reduction B`<br>`evaluation.reduction` | the artifact's | `auto`, `ninjars` or `tirust`; a named backend has no fallback |
 | `--reduction-target X`<br>`evaluation.reduction_target` | `1e-5` | the relative target accuracy per point |
 | `--[no-]reduction-unchecked`<br>`evaluation.reduction_unchecked` | off | reduce without the backends' own acceptance checks: a timing mode without accuracy certificate |
@@ -274,7 +270,7 @@ nothing there, and `--arithmetic`, which a tree-level correlated request takes
 | `--stability-rotation R`<br>`evaluation.stability_checks.rotations` | none | a rotation check, `x:COS:SIN` (axis `x`, `y` or `z`), `AX,AY,AZ:RADIANS` or `euler:ALPHA,BETA,GAMMA`; repeat |
 | `--[no-]stability-reduction-direction`<br>`evaluation.stability_checks.reduction_direction` | off | reduce every loop numerator again, reversed |
 | `--[no-]stability-rescaled`<br>`evaluation.stability_checks.rescaled` | off | run that check at rescaled inputs, with the master integrals evaluated again |
-| `--stability-floor-weight W`<br>`evaluation.stability_checks.floor_weight` | by loop size | loop-induced estimates: the weight of the rounding floor; 1 up to pentagons, $$2^{-6}$$ for hexagons, $$2^{-12}$$ from heptagons on |
+| `--stability-floor-weight W`<br>`evaluation.stability_checks.floor_weight` | by loop size | loop-induced estimates: the weight of the rounding floor; 1 up to pentagons, $2^{-6}$ for hexagons, $2^{-12}$ from heptagons on |
 
 The recommended checks are `--stability-rotations 1
 --stability-reduction-direction --stability-rescaled`. These options can
@@ -331,7 +327,7 @@ Counts given on the command line or in a run card are honored.
 | `--[no-]checked`<br>`benchmark.checked` | off | time the checked mode instead of the unchecked pass |
 | `--reduction-target X`<br>`evaluation.reduction_target` | `1e-5` | as for `evaluate` |
 | `--kinematics-improvement V`, `--[no-]kinematics-improvement-binary64`<br>`evaluation.kinematics_improvement`, `..._binary64` | `z-shift`, off | as for `evaluate` |
-| `--mu-r2 VALUE`<br>`evaluation.mu_r2` | the squared invariant mass of the initial state, per point | $$\mu_R^2$$ |
+| `--mu-r2 VALUE`<br>`evaluation.mu_r2` | the squared invariant mass of the initial state, per point | $\mu_R^2$ |
 
 `profile` has no `--arithmetic`: `--ground-truth` chooses the reference
 precision.

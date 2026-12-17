@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="One-loop QCD+QED (electroweak)" href="electroweak-and-madloop.html"><link rel="prev" title="Numerical stability of one-loop values" href="one-loop-stability.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/loop-sm-and-madloop.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/loop-sm-and-madloop.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>One-loop QCD with loop_sm - MadGraph7 0.9.9 documentation</title>
+        <title>One-loop QCD with loop_sm - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -770,11 +771,11 @@
 <section class="tex2jax_ignore mathjax_ignore" id="one-loop-qcd-with-loop-sm">
 <h1>One-loop QCD with loop_sm<a class="headerlink" href="#one-loop-qcd-with-loop-sm" title="Link to this heading">¶</a></h1>
 <p>pyAmpliCol ships MadGraph’s one-loop Standard Model <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with all its
-restriction cards, unmodified but for two corrections: the $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\(
-counterterm of the \)</span><span class="math notranslate nohighlight">\(g g G^+ G^-\)</span><span class="math notranslate nohighlight">\( vertex was four times too large, and the
-QCD counterterms of the charged-Goldstone vertices \)</span><span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span><span class="math notranslate nohighlight">\( and
-\)</span><span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span><span class="math notranslate nohighlight">\( were missing, while their partners
-\)</span><span class="math notranslate nohighlight">\(\bar d\, c\, G^-\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(\bar d\, t\, G^-\)</span>$ had them
+restriction cards, unmodified but for two corrections: the <span class="math notranslate nohighlight">\(R_2\)</span>
+counterterm of the <span class="math notranslate nohighlight">\(g g G^+ G^-\)</span> vertex was four times too large, and the
+QCD counterterms of the charged-Goldstone vertices <span class="math notranslate nohighlight">\(\bar c\, d\, G^+\)</span> and
+<span class="math notranslate nohighlight">\(\bar t\, d\, G^+\)</span> were missing, while their partners
+<span class="math notranslate nohighlight">\(\bar d\, c\, G^-\)</span> and <span class="math notranslate nohighlight">\(\bar d\, t\, G^-\)</span> had them
 (<a class="reference internal" href="../development/MODEL_ASSET_PROVENANCE.html#shipped-one-loop-models"><span class="std std-ref">Model asset provenance</span></a>).
 Both matter only in Feynman gauge: <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s QCD corrections are compiled
 in unitary gauge, so no value of a <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> request changes.
@@ -817,19 +818,19 @@ pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/dy_j
 <ul class="simple">
 <li><p><strong>Scheme declaration.</strong> A UFO model states its counterterms but not their
 scheme. pyAmpliCol ships <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>’s declaration: QCD corrections, complete
-UV and $<span class="math notranslate nohighlight">\(R_2\)</span><span class="math notranslate nohighlight">\( counterterms, 't Hooft-Veltman, four-dimensional external
-states and \)</span><span class="math notranslate nohighlight">\(\gamma_5\)</span><span class="math notranslate nohighlight">\(, mass-dependent decoupling of heavy quarks, real
-on-shell masses. These are MadLoop's conventions. The declaration applies to
-the shipped copy, to MG5_aMC 3.7.0's own `models/loop_sm` (which keeps
-the uncorrected \)</span><span class="math notranslate nohighlight">\(g g G^+ G^-\)</span>$ coupling and lacks the two Goldstone
+UV and <span class="math notranslate nohighlight">\(R_2\)</span> counterterms, ‘t Hooft-Veltman, four-dimensional external
+states and <span class="math notranslate nohighlight">\(\gamma_5\)</span>, mass-dependent decoupling of heavy quarks, real
+on-shell masses. These are MadLoop’s conventions. The declaration applies to
+the shipped copy, to MG5_aMC 3.7.0’s own <code class="docutils literal notranslate"><span class="pre">models/loop_sm</span></code> (which keeps
+the uncorrected <span class="math notranslate nohighlight">\(g g G^+ G^-\)</span> coupling and lacks the two Goldstone
 counterterms) and to every restriction of either;
 an explicit <code class="docutils literal notranslate"><span class="pre">[loop.model]</span></code> wins. The dry run shows which declaration is
 used.</p></li>
 <li><p><strong>Color.</strong> A one-loop request is full color by default, as in MadLoop.
 Leading and next-to-leading color (<code class="docutils literal notranslate"><span class="pre">color.accuracy</span> <span class="pre">=</span> <span class="pre">&quot;lc&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;nlc&quot;</span></code>) work
-on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with no further setting: pyAmpliCol ships the $<span class="math notranslate nohighlight">\(N_c\)</span>$
+on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> with no further setting: pyAmpliCol ships the <span class="math notranslate nohighlight">\(N_c\)</span>
 dependence of its counterterms.</p></li>
-<li><p><strong>A repaired vertex.</strong> <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> declares its four-$<span class="math notranslate nohighlight">\(G^0\)</span>$ vertex with a
+<li><p><strong>A repaired vertex.</strong> <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code> declares its four-<span class="math notranslate nohighlight">\(G^0\)</span> vertex with a
 three-slot tensor. Model preparation replaces it by the model’s four-slot
 tensor of the same value and records the repair; any other mismatch of
 tensor slots is refused (<code class="docutils literal notranslate"><span class="pre">lorentz-slot-arity</span></code>).</p></li>
@@ -849,7 +850,7 @@ compares it with MadLoop.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>four flavors, with tops (massive b)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_widths&quot;</span></code>: every width zero, $<span class="math notranslate nohighlight">\(m_b = 4.7\)</span>$ GeV</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_widths&quot;</span></code>: every width zero, <span class="math notranslate nohighlight">\(m_b = 4.7\)</span> GeV</p></td>
 </tr>
 <tr class="row-odd"><td><p>five flavors (massless b)</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;no_b_mass&quot;</span></code>, with <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code> whenever a top propagates in a tree current</p></td>
@@ -899,7 +900,7 @@ tree current (<code class="docutils literal notranslate"><span class="pre">colou
 <code class="docutils literal notranslate"><span class="pre">fixed_parameters</span> <span class="pre">=</span> <span class="pre">{</span> <span class="pre">WT</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span> <span class="pre">}</span></code>, also for a decay <code class="docutils literal notranslate"><span class="pre">t</span> <span class="pre">&gt;</span> <span class="pre">b</span> <span class="pre">w+</span> <span class="pre">[virt=QCD]</span></code>.</p></li>
 <li><p>In the complex-mass scheme the W’s width must be fixed to zero, because its
 mass is derived from other parameters (<code class="docutils literal notranslate"><span class="pre">cms-internal-mass</span></code>).</p></li>
-<li><p>A <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request is not the complete order-$<span class="math notranslate nohighlight">\(\alpha_s\)</span>$ correction where
+<li><p>A <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request is not the complete order-<span class="math notranslate nohighlight">\(\alpha_s\)</span> correction where
 the Born joins its quark lines in more than one way
 (<a class="reference internal" href="one-loop.html#what-a-qcd-request-contains"><span class="std std-ref">What a [QCD] request contains</span></a>).</p></li>
 </ul>
@@ -1019,7 +1020,7 @@ on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

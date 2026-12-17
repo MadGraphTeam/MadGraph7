@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Examples" href="examples-gallery.html"><link rel="prev" title="Quick start: tree level" href="quick-start.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/one-loop-quick-start.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/one-loop-quick-start.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Quick start: one loop - MadGraph7 0.9.9 documentation</title>
+        <title>Quick start: one loop - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 current has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" checked="" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -824,11 +825,11 @@ the others.</p>
 </pre></div>
 </div>
 <p>Without a momenta file, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> draws two flat phase-space points at
-$<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span><span class="math notranslate nohighlight">\( TeV and sets the squared renormalization scale \)</span><span class="math notranslate nohighlight">\(\mu_R^2\)</span><span class="math notranslate nohighlight">\( to
-\)</span><span class="math notranslate nohighlight">\(s\)</span><span class="math notranslate nohighlight">\(. For each point you get the Born and the virtual correction, each per
-squared coupling order: `QCD^6` is the power of \)</span><span class="math notranslate nohighlight">\(g_s\)</span><span class="math notranslate nohighlight">\(, so the virtual is of
-order \)</span><span class="math notranslate nohighlight">\(\alpha_s^3\)</span><span class="math notranslate nohighlight">\(. The virtual is a Laurent series in the dimensional regulator
-\)</span><span class="math notranslate nohighlight">\(\epsilon\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span>$: the columns are its finite part, its
+<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span> TeV and sets the squared renormalization scale <span class="math notranslate nohighlight">\(\mu_R^2\)</span> to
+<span class="math notranslate nohighlight">\(s\)</span>. For each point you get the Born and the virtual correction, each per
+squared coupling order: <code class="docutils literal notranslate"><span class="pre">QCD^6</span></code> is the power of <span class="math notranslate nohighlight">\(g_s\)</span>, so the virtual is of
+order <span class="math notranslate nohighlight">\(\alpha_s^3\)</span>. The virtual is a Laurent series in the dimensional regulator
+<span class="math notranslate nohighlight">\(\epsilon\)</span>, with <span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span>: the columns are its finite part, its
 single pole and its double pole.</p>
 <p>The last table says that the value is a <code class="docutils literal notranslate"><span class="pre">success</span></code> but that its accuracy is
 not established: no accuracy estimate was asked for.</p>
@@ -871,7 +872,7 @@ memory and tests it at three phase-space points: the poles against the
 prediction of Catani’s operator, and the Ward identity of every external gluon
 (its polarization replaced by its momentum; <code class="docutils literal notranslate"><span class="pre">leg</span> <span class="pre">1,</span> <span class="pre">c</span> <span class="pre">=</span> <span class="pre">1</span></code> is leg 1 in one
 color structure). <code class="docutils literal notranslate"><span class="pre">R</span> <span class="pre">/</span> <span class="pre">scale</span></code> is the residue relative to the size of what is
-compared, and passes below $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$; <code class="docutils literal notranslate"><span class="pre">carrier</span></code> is the arithmetic used. The exit code is 0 when every check passes. Run it once on a new
+compared, and passes below <span class="math notranslate nohighlight">\(10^{-5}\)</span>; <code class="docutils literal notranslate"><span class="pre">carrier</span></code> is the arithmetic used. The exit code is 0 when every check passes. Run it once on a new
 model, process or setting before you rely on the values;
 <a class="reference internal" href="one-loop.html#check-a-one-loop-request"><span class="std std-ref">One-loop matrix elements</span></a> describes
 the checks and the other exit codes.</p>
@@ -896,7 +897,7 @@ the checks and the other exit codes.</p>
 </pre></div>
 </div>
 <p>Momenta are <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> in GeV, one list per particle, incoming
-particles first. <code class="docutils literal notranslate"><span class="pre">mu_r2</span></code> is $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$, one value for every point or one per
+particles first. <code class="docutils literal notranslate"><span class="pre">mu_r2</span></code> is <span class="math notranslate nohighlight">\(\mu_R^2\)</span>, one value for every point or one per
 point. The result is indexed by point and then by squared coupling order;
 here there is one order, <code class="docutils literal notranslate"><span class="pre">QCD^6</span></code>. The recommended checks are one object:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">checks</span> <span class="o">=</span> <span class="n">VirtualStabilityChecks</span><span class="p">(</span><span class="n">rotations</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">reduction_direction</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
@@ -930,9 +931,9 @@ pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/gg_h
 </pre></div>
 </div>
 <p>The value is the squared one-loop amplitude
-$<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span><span class="math notranslate nohighlight">\(, summed over helicities and colors and
+<span class="math notranslate nohighlight">\(\lvert \mathcal{M}^{(1)} \rvert^2\)</span>, summed over helicities and colors and
 averaged as usual. It is finite: its computed poles vanish up to rounding (the
-single pole of point 0 is \)</span><span class="math notranslate nohighlight">\(6 \times 10^{-21}\)</span>$).
+single pole of point 0 is <span class="math notranslate nohighlight">\(6 \times 10^{-21}\)</span>).
 Loop-induced processes are evaluated in full color. From Python the result has
 the same type as before, with <code class="docutils literal notranslate"><span class="pre">contribution</span></code> set to <code class="docutils literal notranslate"><span class="pre">&quot;loop-induced&quot;</span></code> and no
 Born values:</p>
@@ -952,9 +953,11 @@ Born values:</p>
 scheme and stable external particles. You name the action and the process on
 the command line; <code class="docutils literal notranslate"><span class="pre">--output</span></code> names the artifact, which <code class="docutils literal notranslate"><span class="pre">generate</span></code> writes and
 <code class="docutils literal notranslate"><span class="pre">check</span></code> and <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> read.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
 <p>This generation takes a few minutes and several gigabytes of memory: the
-electroweak model is large.
-{: .warning }</p>
+electroweak model is large.</p>
+</div>
 <p>In the copy of the examples:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>loop_generate.toml<span class="w"> </span>generate<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--process<span class="o">=</span><span class="s2">&quot;u u~ &gt; d d~ QCD^2&lt;=4 QED^2&lt;=6 [QCD QED]&quot;</span><span class="w"> </span>--output<span class="o">=</span>./my_loop_output
@@ -1087,7 +1090,7 @@ models, with the MadLoop syntax mapped.</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

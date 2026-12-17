@@ -15,11 +15,12 @@ so nothing it does needs a personal Symbolica license. This page says what
 uses Symbolica, what happens without a valid key, how to request a personal
 license, and what to do when your own program also uses Symbolica.
 
+:::{note}
 This page describes the technical behavior and is not legal advice. The
 license terms are those of the upstream projects; the complete notices are in
 [`THIRD_PARTY_NOTICES.md`](https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md)
 and the repository's `licenses/` folder.
-{: .note }
+:::
 
 ## Package license at startup
 
@@ -68,7 +69,7 @@ The three exceptions of binary64 one-loop evaluation use Symbolica natively
 under the package key, as double-double does:
 
 - a loop whose squared masses or invariants at a point lie strictly between
-  $$0$$ and $$10^{-9}$$ in the model's units (a keV-scale mass in GeV), which
+  $0$ and $10^{-9}$ in the model's units (a keV-scale mass in GeV), which
   is reduced by an exact engine;
 - a reduction that NinjaRS refused and that the lane rescue (on by default)
   repeats in a higher precision

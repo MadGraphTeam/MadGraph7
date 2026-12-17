@@ -6,13 +6,9 @@ description: "One-line definitions of the terms the pyAmpliCol documentation use
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Glossary
-{: .no_toc }
 
 The terms the guides use, in alphabetical order, each with the page that
 explains it.
-
-1. TOC
-{:toc}
 
 ## A to C
 
@@ -59,12 +55,12 @@ explains it.
 : An artifact that keeps every helicity and color flow of its process, so that any of them can be selected at evaluation; `inspect` shows it as `complete`. [Quick start: tree level](../user/quick-start.md)
 
 **complex-mass scheme**
-: Unstable particles propagate with complex masses $$\sqrt{m^2 - i m \Gamma}$$ and the couplings become complex; needed for resonances at one loop. [One-loop matrix elements](../user/one-loop.md#complex-mass-scheme)
+: Unstable particles propagate with complex masses $\sqrt{m^2 - i m \Gamma}$ and the couplings become complex; needed for resonances at one loop. [One-loop matrix elements](../user/one-loop.md#complex-mass-scheme)
 
 **correlation**
 : A matrix element with color charges inserted between the amplitude and its conjugate (color correlation) or with a polarization replaced by a chosen vector (spin correlation). [Spin and color correlations](../user/correlations.md)
 
-**counterterm (UV, $$R_2$$)**
+**counterterm (UV, $R_2$)**
 : The ultraviolet and rational counterterm vertices a one-loop UFO model provides. [One-loop matrix elements](../user/one-loop.md)
 
 **coupling-order policy**
@@ -73,7 +69,7 @@ explains it.
 ## D to K
 
 **DDM basis**
-: The Del Duca–Dixon–Maltoni basis of $$(n-2)!$$ gluon orderings that the FFT contraction uses for Yang–Mills trees. [Color](../user/color.md#fft-contraction)
+: The Del Duca–Dixon–Maltoni basis of $(n-2)!$ gluon orderings that the FFT contraction uses for Yang–Mills trees. [Color](../user/color.md#fft-contraction)
 
 **double-double**
 : Arithmetic with two binary64 numbers per value, about 32 digits. [Numerical stability](../user/one-loop-stability.md#make-a-value-more-accurate)
@@ -97,7 +93,7 @@ explains it.
 : Generating one representative per class of subprocesses related by a flavor relabeling, and recording the others as members. [Process grouping](../user/process-grouping.md#flavor-blind-generation)
 
 **graded output**
-: A value split by power of $$N_c$$ (`evaluate_graded`): strict accuracies, or full color with `color.graded = true`. [Color](../user/color.md#graded-output)
+: A value split by power of $N_c$ (`evaluate_graded`): strict accuracies, or full color with `color.graded = true`. [Color](../user/color.md#graded-output)
 
 **helicity ID**
 : The name of one helicity configuration, one helicity per particle (`h:-1,+1,...`), or the runtime's short form (`h5`). [Evaluating matrix elements](../user/runtime-and-selectors.md)
@@ -114,22 +110,22 @@ explains it.
 : The reduction of a refused lane again in double-double, then at 500 digits. [Numerical stability](../user/one-loop-stability.md#lane-rescue)
 
 **Laurent coefficients**
-: The finite part, the single pole and the double pole of a one-loop value in the dimensional regulator $$\epsilon$$. [One-loop matrix elements](../user/one-loop.md#what-a-result-contains)
+: The finite part, the single pole and the double pole of a one-loop value in the dimensional regulator $\epsilon$. [One-loop matrix elements](../user/one-loop.md#what-a-result-contains)
 
 **LC flow layout**
 : How a leading-color artifact stores its recursion: fast for one flow summed over helicities (`topology-replay`) or for all flows at one helicity (`all-flow-union`). [Color](../user/color.md#leading-color-flow-layouts)
 
 **leading color (LC)**
-: The color accuracy that keeps the terms of order $$N_c^P$$, $$N_c^P$$ the highest power of the color matrix; at tree level the amplitudes keep their values at $$N_c = 3$$. [Color](../user/color.md)
+: The color accuracy that keeps the terms of order $N_c^P$, $N_c^P$ the highest power of the color matrix; at tree level the amplitudes keep their values at $N_c = 3$. [Color](../user/color.md)
 
 **loop-induced process**
-: A process without a tree-level amplitude; its leading matrix element is $$\lvert \mathcal{M}^{(1)} \rvert^2$$ (`[noborn=QCD]`). [One-loop matrix elements](../user/one-loop.md)
+: A process without a tree-level amplitude; its leading matrix element is $\lvert \mathcal{M}^{(1)} \rvert^2$ (`[noborn=QCD]`). [One-loop matrix elements](../user/one-loop.md)
 
 **multiparticle**
 : A named list of particles (`p`, `j`, `all`), as MadGraph's `define`. [Processes](../user/processes.md#multiparticles)
 
 **next-to-leading color (NLC)**
-: The color accuracy that keeps the powers of $$N_c$$ down to $$N_c^{P-2}$$; with quark lines, the exact coefficient of every color-matrix entry that reaches that order. [Color](../user/color.md)
+: The color accuracy that keeps the powers of $N_c$ down to $N_c^{P-2}$; with quark lines, the exact coefficient of every color-matrix entry that reaches that order. [Color](../user/color.md)
 
 **on-the-fly (OTF)**
 : An execution mode that stores a compact description and builds the evaluation of a selection at its first use (the warm-up). [Execution modes and backends](../user/generation-modes-and-evaluators.md)
@@ -187,7 +183,7 @@ explains it.
 : A model parameter that an artifact holds at its generation value, because generation dropped a term there; changing it is refused. [Evaluating matrix elements](../user/runtime-and-selectors.md#parameter-changes-an-artifact-refuses)
 
 **squared coupling order (sector)**
-: The powers of each coupling in a term of the squared amplitude, e.g. $$\alpha_s^3 \alpha^2$$ (`QCD^6 QED^4` in the output); one-loop results are returned per sector, never summed. [Processes](../user/processes.md#squared-order-sector-selection)
+: The powers of each coupling in a term of the squared amplitude, e.g. $\alpha_s^3 \alpha^2$ (`QCD^6 QED^4` in the output); one-loop results are returned per sector, never summed. [Processes](../user/processes.md#squared-order-sector-selection)
 
 **stability checks**
 : Further evaluations of a point in a rotated frame, with the reduction reversed or rescaled; their deviation is the accuracy estimate. [Numerical stability](../user/one-loop-stability.md#ask-for-an-accuracy-estimate)
@@ -196,13 +192,13 @@ explains it.
 : The fixed name of a stored process (`p_p_to_z_j_j_3`), in its stored particle order; helicities and color flows have IDs of their own (`h:...`, `flow:...`). [Processes](../user/processes.md#process-ids)
 
 **strict LC, strict NLC**
-: The leading degree, or three leading degrees, of the formal $$1/N_c$$ expansion of the whole squared amplitude (tree level). [Correlation and color conventions](correlation-conventions.md#strict-lc-and-nlc)
+: The leading degree, or three leading degrees, of the formal $1/N_c$ expansion of the whole squared amplitude (tree level). [Correlation and color conventions](correlation-conventions.md#strict-lc-and-nlc)
 
 **SymJIT**
 : The just-in-time compiler that turns the kernels of a JIT artifact into machine code when the artifact is loaded. [Execution modes and backends](../user/generation-modes-and-evaluators.md)
 
 **tagged photon**
-: An external photon that couples with $$\alpha(0)$$ (MadGraph's `!a!`). [One-loop matrix elements](../user/one-loop.md#external-photons-alpha0-per-leg)
+: An external photon that couples with $\alpha(0)$ (MadGraph's `!a!`). [One-loop matrix elements](../user/one-loop.md#external-photons-alpha0-per-leg)
 
 **target (artifact)**
 : The platforms an artifact's native code runs on; `portable-64le` loads on any supported 64-bit little-endian host. [Process artifacts and portability](../user/artifacts-and-portability.md)
@@ -217,7 +213,7 @@ explains it.
 : One-loop evaluation without the backends' acceptance checks, for timing only (`reduction_unchecked=True`). [Numerical stability](../user/one-loop-stability.md#unchecked-timing-mode)
 
 **virtual correction**
-: The one-loop amplitude interfered with the tree-level one, $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$$, renormalized. [One-loop matrix elements](../user/one-loop.md)
+: The one-loop amplitude interfered with the tree-level one, $2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$, renormalized. [One-loop matrix elements](../user/one-loop.md)
 
 **warm-up**
 : The first evaluation, or an explicit one-point call, that builds what an on-the-fly artifact needs to evaluate a selection. [Execution modes and backends](../user/generation-modes-and-evaluators.md#explicit-otf-warm-up)

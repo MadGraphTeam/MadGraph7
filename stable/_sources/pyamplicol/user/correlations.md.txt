@@ -13,7 +13,7 @@ A correlation is a matrix element in which color charges are inserted
 between the amplitude and its conjugate, or in which the polarization of an
 external vector boson is replaced by a vector you choose. Subtraction schemes
 and resummation need them in the soft and collinear limits: the dipole
-$$\langle \mathcal{M} \vert \mathbf{T}_i \cdot \mathbf{T}_j \vert \mathcal{M} \rangle$$
+$\langle \mathcal{M} \vert \mathbf{T}_i \cdot \mathbf{T}_j \vert \mathcal{M} \rangle$
 multiplies the eikonal factor of a soft gluon, and a spin correlation
 multiplies the azimuthal part of a collinear gluon splitting.
 
@@ -32,8 +32,8 @@ the color expansions) are on
 
 | Process | Color accuracy | Python result | Arithmetic in Python | C, C++, Fortran, Rust |
 |---|---|---|---|---|
-| Tree level | LC, NLC, full; strict LC and NLC, also split by power of $$N_c$$ | a `CorrelatedValue` per point | arbitrary precision (16 digits by default) or double-double | binary64; Rust also double-double and arbitrary precision |
-| Virtual correction | full; LC and NLC for QCD corrections on `loop_sm` and other models with a symbolic $$N_c$$ | a `VirtualEvaluation` | binary64, double-double, arbitrary precision | the same correlations through the one-loop native interface |
+| Tree level | LC, NLC, full; strict LC and NLC, also split by power of $N_c$ | a `CorrelatedValue` per point | arbitrary precision (16 digits by default) or double-double | binary64; Rust also double-double and arbitrary precision |
+| Virtual correction | full; LC and NLC for QCD corrections on `loop_sm` and other models with a symbolic $N_c$ | a `VirtualEvaluation` | binary64, double-double, arbitrary precision | the same correlations through the one-loop native interface |
 | Loop-induced | full, the only accuracy of loop-induced processes | a `VirtualEvaluation` | binary64, double-double, arbitrary precision | the same correlations through the one-loop native interface |
 
 A correlated artifact also serves the ordinary `evaluate` call: it returns
@@ -42,7 +42,7 @@ the same value as the correlation `"born"` without spin vectors.
 ## Declare, generate, evaluate
 
 Declare the correlations in a `CorrelatorConfig` and pass it to `generate`.
-This prepares the dipole $$\mathbf{T}_1 \cdot \mathbf{T}_3$$ under the name
+This prepares the dipole $\mathbf{T}_1 \cdot \mathbf{T}_3$ under the name
 `"T13"`, and allows spin vectors on leg 3 alone and on legs 3 and 4 together:
 
 ```python
@@ -76,8 +76,8 @@ keep its imaginary part until you form the physical combination.
 
 A declaration file in JSON, here saved as `correlations.json`, holds the same
 content, for the command line and for `CorrelatorConfig.from_json_dict`. A dipole
-$$\mathbf{T}_i \cdot \mathbf{T}_j$$ is one step on each side: leg $$i$$ emits a
-gluon on the left (`"bra"`), leg $$j$$ on the right (`"ket"`), and both emit
+$\mathbf{T}_i \cdot \mathbf{T}_j$ is one step on each side: leg $i$ emits a
+gluon on the left (`"bra"`), leg $j$ on the right (`"ket"`), and both emit
 the same new gluon, labeled `-1` (new partons get negative labels):
 
 ```json
@@ -155,7 +155,7 @@ request file may be numbers, strings, or `[real, imaginary]` pairs.
 
 ## Spin vectors
 
-A spin vector $$v$$ on leg $$i$$ replaces the polarization vector of that leg:
+A spin vector $v$ on leg $i$ replaces the polarization vector of that leg:
 as given in the amplitude, and complex conjugated in the conjugate amplitude,
 for incoming and outgoing legs alike. The result is
 
@@ -164,19 +164,19 @@ $$
 \bigl\lvert v_\mu \, \mathcal{M}^{\mu}_{h} \bigr\rvert^2 ,
 $$
 
-where $$h \setminus h_i$$ runs over the helicities of all other legs, the
-colors are summed, $$\mathcal{N}$$ holds the ordinary averages and symmetry
-factors, and nothing is averaged over $$v$$.
+where $h \setminus h_i$ runs over the helicities of all other legs, the
+colors are summed, $\mathcal{N}$ holds the ordinary averages and symmetry
+factors, and nothing is averaged over $v$.
 
 - Legs are numbered from 1, incoming legs first, in the order of the process
-  as you loaded it. Components are $$(v^0, v^x, v^y, v^z)$$, contravariant,
-  with the metric $$(+,-,-,-)$$; they may be real or complex.
+  as you loaded it. Components are $(v^0, v^x, v^y, v^z)$, contravariant,
+  with the metric $(+,-,-,-)$; they may be real or complex.
 - The set of legs you give must be one of the declared classes, exactly: with
   `((3,), (3, 4))` you may set leg 3, or legs 3 and 4, but not leg 4 alone.
   Only vector bosons qualify.
 - At tree level and for virtual corrections the vector is used as given: it
-  is not normalized and not projected. Scaling it by $$z$$ scales the result
-  by $$\lvert z \rvert^2$$. Choose $$v \cdot p_i = 0$$ for a physical
+  is not normalized and not projected. Scaling it by $z$ scales the result
+  by $\lvert z \rvert^2$. Choose $v \cdot p_i = 0$ for a physical
   polarization.
 - Vectors on several legs act together on one amplitude; the result is not a
   product of one-leg results.
@@ -206,13 +206,14 @@ print(ward["ward"][0].real)
 # 1.014614913752136E-89
 ```
 
+:::{note}
 For a loop-induced process the vector is expanded on the physical
 polarizations of its leg. Its part along the momentum of a massless leg is
-removed, so $$v = p_i$$ gives zero there by construction and does not test the
-Ward identity. A part with $$v \cdot p_i \neq 0$$ is not used either; when
+removed, so $v = p_i$ gives zero there by construction and does not test the
+Ward identity. A part with $v \cdot p_i \neq 0$ is not used either; when
 you request stability checks, its size appears in the estimate as the check
 `spin-transverse`.
-{: .note }
+:::
 
 ## Higher-order color connections
 
@@ -250,7 +251,7 @@ labels only: do not add momenta for them.
 
 To prepare every connection up to an order instead of choosing,
 `CorrelatorConfig.all_color(through_order=k)` registers all compatible pairs
-of connections with $$1, \dots, k$$ steps, plus `"born"`. Read the catalog
+of connections with $1, \dots, k$ steps, plus `"born"`. Read the catalog
 from the runtime:
 
 ```python
@@ -279,7 +280,7 @@ fast with the order and the number of colored legs: four colored legs give
 The same declarations serve a one-loop request. For a virtual correction
 each requested correlation returns the correlated Born and the correlated
 virtual correction, both per squared coupling order, the latter as Laurent
-coefficients in $$\epsilon$$:
+coefficients in $\epsilon$:
 
 ```python
 from math import sqrt
@@ -387,9 +388,9 @@ tree, the amplitudes are always computed in full color; LC and NLC truncate
 the inserted color matrix, so an LC dipole is the leading term of the full
 dipole, and color conservation holds up to the neglected order. With
 `strict-lc` or `strict-nlc` the whole squared amplitude is expanded in
-$$1/N_c$$ and color conservation holds exactly at every order;
+$1/N_c$ and color conservation holds exactly at every order;
 `evaluate_correlated_graded` then returns each correlation split by power of
-$$N_c$$. The expansions, at tree level and at one loop, are defined in
+$N_c$. The expansions, at tree level and at one loop, are defined in
 [Correlation and color conventions](../reference/correlation-conventions.md#color-accuracy).
 
 ## Limits
@@ -409,11 +410,11 @@ $$N_c$$. The expansions, at tree level and at one loop, are defined in
   order; aliases and permuted expressions serve the ordinary evaluation only.
 - Correlated calls take no color-flow selection; one-loop correlated calls
   take no helicity selection either.
-- The split by power of $$N_c$$ (`evaluate_correlated_graded`) exists for
+- The split by power of $N_c$ (`evaluate_correlated_graded`) exists for
   trees only.
 - Spin vectors are rank one: the same vector on both sides. Independent
   vectors for the amplitude and its conjugate, and spin-density tensors, are
-  not available. Spins are four-dimensional; no $$d$$-dimensional
+  not available. Spins are four-dimensional; no $d$-dimensional
   polarization sums are supplied.
 
 ## See also

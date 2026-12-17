@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Python" href="python-api.html"><link rel="prev" title="Interfaces" href="interfaces.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/command-line-interface.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/command-line-interface.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Command line - MadGraph7 0.9.9 documentation</title>
+        <title>Command line - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -1048,7 +1049,7 @@ and the group map, and how <code class="docutils literal notranslate"><span clas
 <p><code class="docutils literal notranslate"><span class="pre">evaluate</span></code> reads points from a JSON file: a list of phase-space points, each
 a list of <code class="docutils literal notranslate"><span class="pre">[E,</span> <span class="pre">px,</span> <span class="pre">py,</span> <span class="pre">pz]</span></code> per particle in GeV, incoming particles first, in
 the order of the process. This <code class="docutils literal notranslate"><span class="pre">point.json</span></code> holds one point at
-$<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span>$ TeV:</p>
+<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span> TeV:</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">[[[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">500</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-500</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">300</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">400</span><span class="p">],</span><span class="w"> </span><span class="p">[</span><span class="mi">500</span><span class="p">,</span><span class="w"> </span><span class="mi">-300</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="mi">-400</span><span class="p">]]]</span>
 </pre></div>
 </div>
@@ -1097,7 +1098,7 @@ shows; <code class="docutils literal notranslate"><span class="pre">--color-flow
 <h3>Evaluate without a momenta file<a class="headerlink" href="#evaluate-without-a-momenta-file" title="Link to this heading">¶</a></h3>
 <p>Without <code class="docutils literal notranslate"><span class="pre">--momenta</span></code> (or <code class="docutils literal notranslate"><span class="pre">evaluation.momenta</span></code>), <code class="docutils literal notranslate"><span class="pre">evaluate</span></code>, <code class="docutils literal notranslate"><span class="pre">profile</span></code> and
 <code class="docutils literal notranslate"><span class="pre">check</span></code> draw flat phase-space points: uniform in Lorentz-invariant phase
-space, beams along the $<span class="math notranslate nohighlight">\(z\)</span>$ axis, with RAMBO on diet
+space, beams along the <span class="math notranslate nohighlight">\(z\)</span> axis, with RAMBO on diet
 (<a class="reference external" href="https://arxiv.org/abs/1308.2922">arXiv:1308.2922</a>). The table
 <code class="docutils literal notranslate"><span class="pre">[evaluation.phase_space]</span></code> sets them:</p>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -1111,7 +1112,7 @@ space, beams along the $<span class="math notranslate nohighlight">\(z\)</span>$
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">points</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">2</span></code></p></td>
-<td><p>number of points; point $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( is drawn from `seed` plus \)</span><span class="math notranslate nohighlight">\(i\)</span>$, reproducibly</p></td>
+<td><p>number of points; point <span class="math notranslate nohighlight">\(i\)</span> is drawn from <code class="docutils literal notranslate"><span class="pre">seed</span></code> plus <span class="math notranslate nohighlight">\(i\)</span>, reproducibly</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seed</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">1</span></code></p></td>
@@ -1119,7 +1120,7 @@ space, beams along the $<span class="math notranslate nohighlight">\(z\)</span>$
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sqrt_s</span></code></p></td>
 <td><p>see below</p></td>
-<td><p>the collision energy of a $<span class="math notranslate nohighlight">\(2 \to n\)</span>$ process</p></td>
+<td><p>the collision energy of a <span class="math notranslate nohighlight">\(2 \to n\)</span> process</p></td>
 </tr>
 </tbody>
 </table>
@@ -1129,7 +1130,7 @@ space, beams along the $<span class="math notranslate nohighlight">\(z\)</span>$
 (GeV for the shipped models), for massless beams; for massive beams it is
 twice the larger of the initial and final thresholds. A decay is drawn in the rest frame of the decaying particle.
 The masses are those of the loaded artifact, with <code class="docutils literal notranslate"><span class="pre">--model-parameters</span></code>
-applied. A one-loop evaluation takes $<span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>$ per point unless
+applied. A one-loop evaluation takes <span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span> per point unless
 <code class="docutils literal notranslate"><span class="pre">--mu-r2</span></code> or <code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code> is given.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/uu_gg<span class="w"> </span>--set<span class="w"> </span>evaluation.phase_space.points<span class="o">=</span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--set<span class="w"> </span>evaluation.phase_space.sqrt_s<span class="o">=</span><span class="m">2000</span>
@@ -1138,7 +1139,7 @@ applied. A one-loop evaluation takes $<span class="math notranslate nohighlight"
 <p><code class="docutils literal notranslate"><span class="pre">--pt-min</span> <span class="pre">PT</span></code> and <code class="docutils literal notranslate"><span class="pre">--delta-r-min</span> <span class="pre">DR</span></code> add cuts, by rejection. They apply to
 the massless final-state partons, photons and charged leptons: each needs a
 transverse momentum above <code class="docutils literal notranslate"><span class="pre">PT</span></code>, each pair a distance
-$<span class="math notranslate nohighlight">\(\Delta R = \sqrt{\Delta\eta^2 + \Delta\phi^2}\)</span>$ above <code class="docutils literal notranslate"><span class="pre">DR</span></code>. Massive legs and
+<span class="math notranslate nohighlight">\(\Delta R = \sqrt{\Delta\eta^2 + \Delta\phi^2}\)</span> above <code class="docutils literal notranslate"><span class="pre">DR</span></code>. Massive legs and
 neutrinos are not cut. A point that passes is the same with and without the
 cuts. A point gets at most <code class="docutils literal notranslate"><span class="pre">cut_attempts</span></code> tries (default 100000) before the
 run stops with an error; a <code class="docutils literal notranslate"><span class="pre">PT</span></code> the energy cannot reach is refused at once,
@@ -1146,7 +1147,7 @@ and a decay refuses cuts.</p>
 </section>
 <section id="evaluate-a-one-loop-artifact">
 <h3>Evaluate a one-loop artifact<a class="headerlink" href="#evaluate-a-one-loop-artifact" title="Link to this heading">¶</a></h3>
-<p>A one-loop artifact needs the squared renormalization scale $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$,
+<p>A one-loop artifact needs the squared renormalization scale <span class="math notranslate nohighlight">\(\mu_R^2\)</span>,
 given as exact text with <code class="docutils literal notranslate"><span class="pre">--mu-r2</span></code>, or one value per point with
 <code class="docutils literal notranslate"><span class="pre">--mu-r2-file</span></code>. Here <code class="docutils literal notranslate"><span class="pre">tt_point.json</span></code> holds the same 1 TeV point for top
 quarks of mass 173 GeV:</p>
@@ -1466,7 +1467,7 @@ tree-level artifact, and so is <code class="docutils literal notranslate"><span 
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

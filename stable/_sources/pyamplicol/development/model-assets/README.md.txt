@@ -94,9 +94,12 @@ parseability, and `importlib.resources` access.
 Raw UFO modules execute Python and must only be loaded from trusted sources.
 The serialized JSON forms are preferred for portable workflows.
 
+## In this section
+
+
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 TRANSFORMATIONS
 ```

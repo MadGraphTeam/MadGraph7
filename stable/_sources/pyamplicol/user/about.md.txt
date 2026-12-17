@@ -15,7 +15,7 @@ Clause License.
 
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 architecture-overview
 symbolica-and-licensing

@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="UFO model coverage" href="../user/ufo-model-coverage.html"><link rel="prev" title="Command-line options" href="command-line.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/reference/correlation-conventions.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/reference/correlation-conventions.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Correlation and color conventions - MadGraph7 0.9.9 documentation</title>
+        <title>Correlation and color conventions - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,13 +770,8 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="correlation-and-color-conventions">
 <h1>Correlation and color conventions<a class="headerlink" href="#correlation-and-color-conventions" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page defines what pyAmpliCol computes when you ask for a spin or color
 correlation, and what the color accuracies LC, NLC and strict LC/NLC keep.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <p>How to declare and evaluate correlations is on
 <a class="reference internal" href="../user/correlations.html"><span class="std std-doc">Spin and color correlations</span></a>; what a one-loop
 result contains (counterterms, poles, renormalization) is on
@@ -790,29 +786,29 @@ result contains (counterterms, poles, renormalization) is on
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(N_c = 3\)</span>$</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(N_c = 3\)</span></p></td>
 <td><p>number of colors</p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(\lvert C_c \rangle\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(c = 1, \dots, N_{\mathrm{basis}}\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(\lvert C_c \rangle\)</span>, <span class="math notranslate nohighlight">\(c = 1, \dots, N_{\mathrm{basis}}\)</span></p></td>
 <td><p>the color tensors of the basis the artifact keeps, with their external color indices</p></td>
 </tr>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(h\)</span>$</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(h\)</span></p></td>
 <td><p>a configuration of external helicities</p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(A_{h,c}\)</span>$</p></td>
-<td><p>the complex partial amplitude of helicity $<span class="math notranslate nohighlight">\(h\)</span><span class="math notranslate nohighlight">\( and color tensor \)</span><span class="math notranslate nohighlight">\(c\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(A_{h,c}\)</span></p></td>
+<td><p>the complex partial amplitude of helicity <span class="math notranslate nohighlight">\(h\)</span> and color tensor <span class="math notranslate nohighlight">\(c\)</span></p></td>
 </tr>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(\lvert \mathcal{M}_h \rangle = \sum_c A_{h,c} \lvert C_c \rangle\)</span>$</p></td>
-<td><p>the amplitude as a vector in color space; $<span class="math notranslate nohighlight">\(\mathcal{M}^{(0)}\)</span><span class="math notranslate nohighlight">\( tree level, \)</span><span class="math notranslate nohighlight">\(\mathcal{M}^{(1)}\)</span>$ renormalized one loop</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(\lvert \mathcal{M}_h \rangle = \sum_c A_{h,c} \lvert C_c \rangle\)</span></p></td>
+<td><p>the amplitude as a vector in color space; <span class="math notranslate nohighlight">\(\mathcal{M}^{(0)}\)</span> tree level, <span class="math notranslate nohighlight">\(\mathcal{M}^{(1)}\)</span> renormalized one loop</p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(S_B\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(S_K\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(S_B\)</span>, <span class="math notranslate nohighlight">\(S_K\)</span></p></td>
 <td><p>the color connections applied on the bra and on the ket side</p></td>
 </tr>
-<tr class="row-even"><td><p>$<span class="math notranslate nohighlight">\(\mathcal{N}\)</span>$</p></td>
+<tr class="row-even"><td><p><span class="math notranslate nohighlight">\(\mathcal{N}\)</span></p></td>
 <td><p>the ordinary normalization: averages over initial-state spins and colors, symmetry factors of identical particles, and any common coupling factor</p></td>
 </tr>
-<tr class="row-odd"><td><p>$<span class="math notranslate nohighlight">\(\mathbf{T}_i\)</span>$</p></td>
-<td><p>the color charge of leg $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\(, with components \)</span><span class="math notranslate nohighlight">\(T_i^a\)</span><span class="math notranslate nohighlight">\( in the adjoint index \)</span><span class="math notranslate nohighlight">\(a\)</span>$</p></td>
+<tr class="row-odd"><td><p><span class="math notranslate nohighlight">\(\mathbf{T}_i\)</span></p></td>
+<td><p>the color charge of leg <span class="math notranslate nohighlight">\(i\)</span>, with components <span class="math notranslate nohighlight">\(T_i^a\)</span> in the adjoint index <span class="math notranslate nohighlight">\(a\)</span></p></td>
 </tr>
 </tbody>
 </table>
@@ -824,7 +820,7 @@ incoming legs first, in the order of the generated process.</p>
 <h2>Correlated matrix elements<a class="headerlink" href="#correlated-matrix-elements" title="Link to this heading">¶</a></h2>
 <section id="tree-level">
 <h3>Tree level<a class="headerlink" href="#tree-level" title="Link to this heading">¶</a></h3>
-<p>For a pair of connections $<span class="math notranslate nohighlight">\((S_B, S_K)\)</span>$ the artifact stores the color matrix</p>
+<p>For a pair of connections <span class="math notranslate nohighlight">\((S_B, S_K)\)</span> the artifact stores the color matrix</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
@@ -843,7 +839,7 @@ R_{BK} &amp;= \mathcal{N} \sum_h \sum_{c,d} A_{h,c}^{*}\, K^{BK}_{cd}\, A_{h,d} 
 \end{split}\]</div>
 </div>
 <p>The correlation <code class="docutils literal notranslate"><span class="pre">&quot;born&quot;</span></code> has empty connections,
-$<span class="math notranslate nohighlight">\(K_{cd} = \langle C_c \vert C_d \rangle\)</span>$, and gives the ordinary matrix element.
+<span class="math notranslate nohighlight">\(K_{cd} = \langle C_c \vert C_d \rangle\)</span>, and gives the ordinary matrix element.
 Colors are combined before the square is taken: squared color flows or
 helicity components alone cannot rebuild a correlation, because their
 relative phases are lost.</p>
@@ -862,8 +858,8 @@ connections give a real number, positive at full color.</p>
 <section id="virtual-corrections">
 <h3>Virtual corrections<a class="headerlink" href="#virtual-corrections" title="Link to this heading">¶</a></h3>
 <p>For a process with a tree-level amplitude, each squared coupling order
-receives the correlated Born $<span class="math notranslate nohighlight">\(R^{(0)}_{BK}\)</span><span class="math notranslate nohighlight">\(, defined as above with
-\)</span><span class="math notranslate nohighlight">\(\mathcal{M}^{(0)}\)</span>$, and the correlated virtual correction</p>
+receives the correlated Born <span class="math notranslate nohighlight">\(R^{(0)}_{BK}\)</span>, defined as above with
+<span class="math notranslate nohighlight">\(\mathcal{M}^{(0)}\)</span>, and the correlated virtual correction</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[\begin{split}
@@ -875,10 +871,10 @@ R^{(1)}_{BK} = \mathcal{N} \sum_h \Bigl(
 \end{split}\]</div>
 </div>
 <p>returned as its Laurent coefficients: the finite part, the single pole and
-the double pole, the coefficients of $<span class="math notranslate nohighlight">\(\epsilon^0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(\epsilon^{-1}\)</span><span class="math notranslate nohighlight">\( and
-\)</span><span class="math notranslate nohighlight">\(\epsilon^{-2}\)</span><span class="math notranslate nohighlight">\( in \)</span><span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span><span class="math notranslate nohighlight">\( dimensions. For `&quot;born&quot;` this is the
+the double pole, the coefficients of <span class="math notranslate nohighlight">\(\epsilon^0\)</span>, <span class="math notranslate nohighlight">\(\epsilon^{-1}\)</span> and
+<span class="math notranslate nohighlight">\(\epsilon^{-2}\)</span> in <span class="math notranslate nohighlight">\(d = 4 - 2\epsilon\)</span> dimensions. For <code class="docutils literal notranslate"><span class="pre">&quot;born&quot;</span></code> this is the
 ordinary virtual correction,
-\)</span><span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>$
+<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>
 summed over helicities; for a dipole the two terms are complex conjugates of
 each other and their sum is real.</p>
 </section>
@@ -907,32 +903,32 @@ R_{BK} = \mathcal{N} \sum_h
 </div>
 <p>Every leg is treated as outgoing: an incoming quark is an outgoing antiquark
 for the color algebra, and the reverse. The charge that emits a gluon of color
-$<span class="math notranslate nohighlight">\(a\)</span>$ acts, with the indices in the order (outgoing, incoming), as</p>
+<span class="math notranslate nohighlight">\(a\)</span> acts, with the indices in the order (outgoing, incoming), as</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p>Leg, as outgoing</p></th>
-<th class="head"><p>Charge $<span class="math notranslate nohighlight">\(T^a\)</span>$</p></th>
+<th class="head"><p>Charge <span class="math notranslate nohighlight">\(T^a\)</span></p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>quark, $<span class="math notranslate nohighlight">\(\mathbf{3}\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(t^a_{\mathrm{out},\,\mathrm{in}}\)</span>$</p></td>
+<tr class="row-even"><td><p>quark, <span class="math notranslate nohighlight">\(\mathbf{3}\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(t^a_{\mathrm{out},\,\mathrm{in}}\)</span></p></td>
 </tr>
-<tr class="row-odd"><td><p>antiquark, $<span class="math notranslate nohighlight">\(\bar{\mathbf{3}}\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(-t^a_{\mathrm{in},\,\mathrm{out}}\)</span>$</p></td>
+<tr class="row-odd"><td><p>antiquark, <span class="math notranslate nohighlight">\(\bar{\mathbf{3}}\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(-t^a_{\mathrm{in},\,\mathrm{out}}\)</span></p></td>
 </tr>
-<tr class="row-even"><td><p>gluon, $<span class="math notranslate nohighlight">\(\mathbf{8}\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(-i f^{a,\,\mathrm{out},\,\mathrm{in}}\)</span>$</p></td>
+<tr class="row-even"><td><p>gluon, <span class="math notranslate nohighlight">\(\mathbf{8}\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(-i f^{a,\,\mathrm{out},\,\mathrm{in}}\)</span></p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>so that $<span class="math notranslate nohighlight">\(\mathbf{T}_i^2 = C_i\)</span><span class="math notranslate nohighlight">\(, with \)</span><span class="math notranslate nohighlight">\(C_F = \tfrac{N_c^2-1}{2N_c} = \tfrac{4}{3}\)</span><span class="math notranslate nohighlight">\(
-for quarks and \)</span><span class="math notranslate nohighlight">\(C_A = N_c = 3\)</span><span class="math notranslate nohighlight">\( for gluons. The leg labels do not change with
+<p>so that <span class="math notranslate nohighlight">\(\mathbf{T}_i^2 = C_i\)</span>, with <span class="math notranslate nohighlight">\(C_F = \tfrac{N_c^2-1}{2N_c} = \tfrac{4}{3}\)</span>
+for quarks and <span class="math notranslate nohighlight">\(C_A = N_c = 3\)</span> for gluons. The leg labels do not change with
 the crossing, and you supply ordinary physical momenta: no crossing sign is
 added by hand. Internal conversions between normalizations of the generators
-are included in the stored matrices; no factor of 2 or \)</span><span class="math notranslate nohighlight">\(\sqrt{2}\)</span>$ is to be
+are included in the stored matrices; no factor of 2 or <span class="math notranslate nohighlight">\(\sqrt{2}\)</span> is to be
 applied at run time.</p>
 <p>The NLO color correlation is the dipole</p>
 <div class="math-wrapper docutils container">
@@ -948,12 +944,12 @@ B_{ij} &amp;= \mathcal{N} \sum_h \langle \mathcal{M}_h \rvert\,
 </div>
 <p>declared as <code class="docutils literal notranslate"><span class="pre">ColorCorrelator.dipole(&quot;Tij&quot;,</span> <span class="pre">i,</span> <span class="pre">j)</span></code>. It is the color factor of
 the soft eikonal current; the eikonal factor, its sign and
-$<span class="math notranslate nohighlight">\(4\pi\alpha_s\)</span><span class="math notranslate nohighlight">\( are not included. The diagonal \)</span><span class="math notranslate nohighlight">\(B_{ii}\)</span>$ is kept: its eikonal
+<span class="math notranslate nohighlight">\(4\pi\alpha_s\)</span> are not included. The diagonal <span class="math notranslate nohighlight">\(B_{ii}\)</span> is kept: its eikonal
 factor vanishes for a massless leg but not for a massive one.</p>
 </section>
 <section id="color-connections">
 <h2>Color connections<a class="headerlink" href="#color-connections" title="Link to this heading">¶</a></h2>
-<p>A connection is an ordered tuple of steps $<span class="math notranslate nohighlight">\((E_1, E_2, \dots, E_m)\)</span>$ acting on
+<p>A connection is an ordered tuple of steps <span class="math notranslate nohighlight">\((E_1, E_2, \dots, E_m)\)</span> acting on
 the ket as</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
@@ -972,10 +968,10 @@ and then adjointed. Steps on the same color line do not commute in general.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">EmitGluon(i,</span> <span class="pre">x)</span></code></p></td>
-<td><p>leg $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( emits a new gluon \)</span><span class="math notranslate nohighlight">\(x\)</span><span class="math notranslate nohighlight">\(: \)</span><span class="math notranslate nohighlight">\(T_i^{a_x}\)</span>$</p></td>
+<td><p>leg <span class="math notranslate nohighlight">\(i\)</span> emits a new gluon <span class="math notranslate nohighlight">\(x\)</span>: <span class="math notranslate nohighlight">\(T_i^{a_x}\)</span></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">SplitGluon(x,</span> <span class="pre">q,</span> <span class="pre">qbar)</span></code></p></td>
-<td><p>gluon $<span class="math notranslate nohighlight">\(x\)</span><span class="math notranslate nohighlight">\( becomes a quark \)</span><span class="math notranslate nohighlight">\(q\)</span><span class="math notranslate nohighlight">\( and an antiquark \)</span><span class="math notranslate nohighlight">\(\bar q\)</span><span class="math notranslate nohighlight">\(: \)</span><span class="math notranslate nohighlight">\(t^{a_x}_{q \bar q}\)</span><span class="math notranslate nohighlight">\(; \)</span><span class="math notranslate nohighlight">\(x\)</span>$ is retired</p></td>
+<td><p>gluon <span class="math notranslate nohighlight">\(x\)</span> becomes a quark <span class="math notranslate nohighlight">\(q\)</span> and an antiquark <span class="math notranslate nohighlight">\(\bar q\)</span>: <span class="math notranslate nohighlight">\(t^{a_x}_{q \bar q}\)</span>; <span class="math notranslate nohighlight">\(x\)</span> is retired</p></td>
 </tr>
 </tbody>
 </table>
@@ -989,7 +985,7 @@ not returned as zero. One, two and three steps give the color structures of
 NLO, NNLO and N3LO soft limits.</p>
 <p>The connection classes of the
 <a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/80aec6f706c409b2f8f6c793dff8d8f04b118f7d/IMPLEMENTATION_DOCS/REFERENCES/ColorCorrelators_MadNkLO.pdf">MadNkLO color-correlator note</a>
-map onto steps as follows ($<span class="math notranslate nohighlight">\(i \ne j\)</span>$ Born legs):</p>
+map onto steps as follows (<span class="math notranslate nohighlight">\(i \ne j\)</span> Born legs):</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1013,27 +1009,27 @@ map onto steps as follows ($<span class="math notranslate nohighlight">\(i \ne j
 </tbody>
 </table>
 </div>
-<p>The note’s emission triple $<span class="math notranslate nohighlight">\((i, x, i)\)</span>$ is <code class="docutils literal notranslate"><span class="pre">EmitGluon(i,</span> <span class="pre">x)</span></code>. A splitting
+<p>The note’s emission triple <span class="math notranslate nohighlight">\((i, x, i)\)</span> is <code class="docutils literal notranslate"><span class="pre">EmitGluon(i,</span> <span class="pre">x)</span></code>. A splitting
 names its two daughters with fresh labels; it does not reuse the parent’s.</p>
 </section>
 <section id="automatic-catalog">
 <h2>Automatic catalog<a class="headerlink" href="#automatic-catalog" title="Link to this heading">¶</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">CorrelatorConfig.all_color(through_order=k)</span></code> registers, for each process,
-every compatible pair of connections with $<span class="math notranslate nohighlight">\(m = 1, \dots, k\)</span><span class="math notranslate nohighlight">\( steps, together
-with `&quot;born&quot;`. The connections of \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\( steps are built from those of
-\)</span><span class="math notranslate nohighlight">\(m - 1\)</span><span class="math notranslate nohighlight">\( steps, starting from the empty connection: append one allowed step
+every compatible pair of connections with <span class="math notranslate nohighlight">\(m = 1, \dots, k\)</span> steps, together
+with <code class="docutils literal notranslate"><span class="pre">&quot;born&quot;</span></code>. The connections of <span class="math notranslate nohighlight">\(m\)</span> steps are built from those of
+<span class="math notranslate nohighlight">\(m - 1\)</span> steps, starting from the empty connection: append one allowed step
 (an emission from any colored parton, Born leg or new parton, or the
 splitting of a new gluon). Each step adds one new parton to the final state,
-so a connection of \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\( steps ends with \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\( new partons, which receive the
-labels \)</span><span class="math notranslate nohighlight">\(-1, \dots, -m\)</span>$ in every possible way. A splitting of a Born gluon is
+so a connection of <span class="math notranslate nohighlight">\(m\)</span> steps ends with <span class="math notranslate nohighlight">\(m\)</span> new partons, which receive the
+labels <span class="math notranslate nohighlight">\(-1, \dots, -m\)</span> in every possible way. A splitting of a Born gluon is
 not generated automatically (it is not a soft configuration) but can be
 declared by hand.</p>
 <p>The catalog spans the color structure of the tree-level soft current. That
 current is a sum of trees rooted on the hard colored legs, whose
 quark-gluon and three-gluon vertices are exactly the two steps (a four-gluon
 vertex resolves into two three-gluon steps). Writing it as
-$<span class="math notranslate nohighlight">\(J_m = \sum_\alpha j_\alpha S_\alpha\)</span><span class="math notranslate nohighlight">\( with kinematic coefficients
-\)</span><span class="math notranslate nohighlight">\(j_\alpha\)</span>$,</p>
+<span class="math notranslate nohighlight">\(J_m = \sum_\alpha j_\alpha S_\alpha\)</span> with kinematic coefficients
+<span class="math notranslate nohighlight">\(j_\alpha\)</span>,</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
@@ -1044,7 +1040,7 @@ $<span class="math notranslate nohighlight">\(J_m = \sum_\alpha j_\alpha S_\alph
 <p>The order of the steps is the order of the color operations, not an ordering
 of soft energies: simultaneous soft emissions, contact terms, flavor factors
 and the signs of identical fermions belong to the coefficients
-$<span class="math notranslate nohighlight">\(j_\alpha\)</span>$, which you supply. Background: the soft current is discussed by
+<span class="math notranslate nohighlight">\(j_\alpha\)</span>, which you supply. Background: the soft current is discussed by
 <a class="reference external" href="https://doi.org/10.1140/epjc/s10052-022-10001-z">Catani and Cieri</a> (section 2),
 color quadrupoles at three soft gluons by
 <a class="reference external" href="https://arxiv.org/abs/1908.01616">Catani, Colferai and Torrini</a>.</p>
@@ -1054,39 +1050,39 @@ every create-before-use dependency are kept, so each stored connection can be
 executed as written. Redundancies from color conservation or the Jacobi
 identity are kept: the catalog is complete, not minimal. All pairs of the
 same order with the same final partons are registered, in both directions and
-with equal sides, without multiplicity factors. With $<span class="math notranslate nohighlight">\(n\)</span><span class="math notranslate nohighlight">\( colored Born legs
-the NNLO part has \)</span><span class="math notranslate nohighlight">\((n^2 + 3n)^2 + 2n^2\)</span>$ entries: 108 for two legs, 816 for
+with equal sides, without multiplicity factors. With <span class="math notranslate nohighlight">\(n\)</span> colored Born legs
+the NNLO part has <span class="math notranslate nohighlight">\((n^2 + 3n)^2 + 2n^2\)</span> entries: 108 for two legs, 816 for
 four; at N3LO four legs give 90,720.</p>
-<p>Entries are named <code class="docutils literal notranslate"><span class="pre">N{r}LO/c{i}/c{j}</span></code>, with $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(j\)</span><span class="math notranslate nohighlight">\( the zero-based
-positions of the two connections in the sorted list of order \)</span><span class="math notranslate nohighlight">\(r\)</span>$. The names
+<p>Entries are named <code class="docutils literal notranslate"><span class="pre">N{r}LO/c{i}/c{j}</span></code>, with <span class="math notranslate nohighlight">\(i\)</span> and <span class="math notranslate nohighlight">\(j\)</span> the zero-based
+positions of the two connections in the sorted list of order <span class="math notranslate nohighlight">\(r\)</span>. The names
 are local to the process; each entry stores its <code class="docutils literal notranslate"><span class="pre">bra</span></code> and <code class="docutils literal notranslate"><span class="pre">ket</span></code> steps, which
 <code class="docutils literal notranslate"><span class="pre">available_color_correlations()</span></code> returns.</p>
 </section>
 <section id="color-accuracy">
 <h2>Color accuracy<a class="headerlink" href="#color-accuracy" title="Link to this heading">¶</a></h2>
-<p>The color accuracy decides which powers of $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( of the color sum are kept.
+<p>The color accuracy decides which powers of <span class="math notranslate nohighlight">\(N_c\)</span> of the color sum are kept.
 It is chosen at generation and applies to ordinary and correlated results
-alike. Let the Born color basis have \)</span><span class="math notranslate nohighlight">\(n_g\)</span><span class="math notranslate nohighlight">\( gluons and \)</span><span class="math notranslate nohighlight">\(n_{q\bar q}\)</span><span class="math notranslate nohighlight">\( quark
-pairs, and let a pair of connections have \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\( steps on each side,
-\)</span><span class="math notranslate nohighlight">\(\sigma\)</span>$ of them splittings. The reference power is</p>
+alike. Let the Born color basis have <span class="math notranslate nohighlight">\(n_g\)</span> gluons and <span class="math notranslate nohighlight">\(n_{q\bar q}\)</span> quark
+pairs, and let a pair of connections have <span class="math notranslate nohighlight">\(m\)</span> steps on each side,
+<span class="math notranslate nohighlight">\(\sigma\)</span> of them splittings. The reference power is</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
 P = n_g + n_{q\bar q} + m - \sigma ,
 \]</div>
 </div>
-<p>the highest power of $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( the color sum can reach (\)</span><span class="math notranslate nohighlight">\(m = \sigma = 0\)</span>$ for
+<p>the highest power of <span class="math notranslate nohighlight">\(N_c\)</span> the color sum can reach (<span class="math notranslate nohighlight">\(m = \sigma = 0\)</span> for
 the ordinary matrix element).</p>
 <section id="lc-and-nlc-at-tree-level">
 <h3>LC and NLC at tree level<a class="headerlink" href="#lc-and-nlc-at-tree-level" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> truncate the color matrix, built with symbolic $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\(, while
-the amplitudes, including the \)</span><span class="math notranslate nohighlight">\(-1/N_c\)</span><span class="math notranslate nohighlight">\( of every \)</span><span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\(
-subtraction in the Fierz identity, keep their values at \)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span>$:</p>
+<p><code class="docutils literal notranslate"><span class="pre">lc</span></code> and <code class="docutils literal notranslate"><span class="pre">nlc</span></code> truncate the color matrix, built with symbolic <span class="math notranslate nohighlight">\(N_c\)</span>, while
+the amplitudes, including the <span class="math notranslate nohighlight">\(-1/N_c\)</span> of every <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span>
+subtraction in the Fierz identity, keep their values at <span class="math notranslate nohighlight">\(N_c = 3\)</span>:</p>
 <ul class="simple">
-<li><p>LC keeps the powers $<span class="math notranslate nohighlight">\(N_c^p\)</span><span class="math notranslate nohighlight">\( with \)</span><span class="math notranslate nohighlight">\(p \ge P\)</span>$.</p></li>
-<li><p>NLC keeps $<span class="math notranslate nohighlight">\(p \ge P - 2\)</span><span class="math notranslate nohighlight">\( for purely gluonic color. With quark lines it
+<li><p>LC keeps the powers <span class="math notranslate nohighlight">\(N_c^p\)</span> with <span class="math notranslate nohighlight">\(p \ge P\)</span>.</p></li>
+<li><p>NLC keeps <span class="math notranslate nohighlight">\(p \ge P - 2\)</span> for purely gluonic color. With quark lines it
 keeps the exact coefficient of every matrix entry whose highest power is at
-least \)</span><span class="math notranslate nohighlight">\(P - 2\)</span>$.</p></li>
+least <span class="math notranslate nohighlight">\(P - 2\)</span>.</p></li>
 <li><p>Full color keeps every power.</p></li>
 </ul>
 <p>The threshold is common to all entries and all connections of a process. The
@@ -1096,25 +1092,25 @@ powers.</p>
 </section>
 <section id="strict-lc-and-nlc">
 <h3>Strict LC and NLC<a class="headerlink" href="#strict-lc-and-nlc" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> expand the whole squared amplitude in $<span class="math notranslate nohighlight">\(1/N_c\)</span><span class="math notranslate nohighlight">\(
-(tree level only). An amplitude contribution with \)</span><span class="math notranslate nohighlight">\(k\)</span><span class="math notranslate nohighlight">\( \)</span><span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\(
-subtractions has the grade \)</span><span class="math notranslate nohighlight">\(g = -k\)</span><span class="math notranslate nohighlight">\(. Every matrix entry is kept as its
-exact Laurent polynomial \)</span><span class="math notranslate nohighlight">\(\sum_p c_p N_c^p\)</span><span class="math notranslate nohighlight">\(. For two amplitude
-contributions \)</span><span class="math notranslate nohighlight">\(a\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(b\)</span><span class="math notranslate nohighlight">\( of grades \)</span><span class="math notranslate nohighlight">\(g_a\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(g_b\)</span><span class="math notranslate nohighlight">\(, the term
-\)</span><span class="math notranslate nohighlight">\(c_p N_c^p\, a^{*} b\)</span>$ has the degree</p>
+<p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> and <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> expand the whole squared amplitude in <span class="math notranslate nohighlight">\(1/N_c\)</span>
+(tree level only). An amplitude contribution with <span class="math notranslate nohighlight">\(k\)</span> <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span>
+subtractions has the grade <span class="math notranslate nohighlight">\(g = -k\)</span>. Every matrix entry is kept as its
+exact Laurent polynomial <span class="math notranslate nohighlight">\(\sum_p c_p N_c^p\)</span>. For two amplitude
+contributions <span class="math notranslate nohighlight">\(a\)</span> and <span class="math notranslate nohighlight">\(b\)</span> of grades <span class="math notranslate nohighlight">\(g_a\)</span> and <span class="math notranslate nohighlight">\(g_b\)</span>, the term
+<span class="math notranslate nohighlight">\(c_p N_c^p\, a^{*} b\)</span> has the degree</p>
 <div class="math-wrapper docutils container">
 <div class="math notranslate nohighlight">
 \[
 d = p + g_a + g_b .
 \]</div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> keeps $<span class="math notranslate nohighlight">\(d = P\)</span><span class="math notranslate nohighlight">\(, `strict-nlc` keeps \)</span><span class="math notranslate nohighlight">\(d = P, P-1, P-2\)</span><span class="math notranslate nohighlight">\(, and
-\)</span><span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\( is inserted after the truncation. Color conservation and the
-Casimirs \)</span><span class="math notranslate nohighlight">\(C_A = N_c\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(C_F = \tfrac{N_c}{2} - \tfrac{1}{2N_c}\)</span><span class="math notranslate nohighlight">\( are
-polynomial identities in \)</span><span class="math notranslate nohighlight">\(N_c\)</span>$, so they hold degree by degree and therefore
+<p><code class="docutils literal notranslate"><span class="pre">strict-lc</span></code> keeps <span class="math notranslate nohighlight">\(d = P\)</span>, <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> keeps <span class="math notranslate nohighlight">\(d = P, P-1, P-2\)</span>, and
+<span class="math notranslate nohighlight">\(N_c = 3\)</span> is inserted after the truncation. Color conservation and the
+Casimirs <span class="math notranslate nohighlight">\(C_A = N_c\)</span> and <span class="math notranslate nohighlight">\(C_F = \tfrac{N_c}{2} - \tfrac{1}{2N_c}\)</span> are
+polynomial identities in <span class="math notranslate nohighlight">\(N_c\)</span>, so they hold degree by degree and therefore
 exactly within each strict truncation.</p>
 <p>Color-summed squared amplitudes, up to a factor that does not depend on
-$<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\(, writing \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( for \)</span><span class="math notranslate nohighlight">\(N_c\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(X = (t^2 + u^2)/s^2\)</span>$:</p>
+<span class="math notranslate nohighlight">\(N_c\)</span>, writing <span class="math notranslate nohighlight">\(N\)</span> for <span class="math notranslate nohighlight">\(N_c\)</span> and <span class="math notranslate nohighlight">\(X = (t^2 + u^2)/s^2\)</span>:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1127,21 +1123,21 @@ $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notr
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">d</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">d</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\tfrac{1}{4}(N^2 - 1)\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\tfrac{1}{4}(N^2 + 1)\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\tfrac{1}{4}N^2\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(\tfrac{1}{4}(N^2 - 1)\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(\tfrac{1}{4}(N^2 + 1)\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(\tfrac{1}{4}N^2\)</span></p></td>
 <td><p>full</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^3 X - N (X + 1) + \tfrac{1}{N}\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^3 X\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^3 X\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\((N^3 - N) X - N\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(N^3 X - N (X + 1) + \tfrac{1}{N}\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(N^3 X\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(N^3 X\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\((N^3 - N) X - N\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code></p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^4 - N^2\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^4\)</span>$</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(N^4\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(N^4 - N^2\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(N^4\)</span></p></td>
+<td><p><span class="math notranslate nohighlight">\(N^4\)</span></p></td>
 <td><p>full</p></td>
 </tr>
 </tbody>
@@ -1150,24 +1146,24 @@ $<span class="math notranslate nohighlight">\(N_c\)</span><span class="math notr
 <p>(<code class="docutils literal notranslate"><span class="pre">nlc</span></code> of <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code> keeps both open-line entries exactly, that is full
 color.)</p>
 <p>A strict artifact reports its result split by degree: one component per
-degree $<span class="math notranslate nohighlight">\(d\)</span>$ (identifier <code class="docutils literal notranslate"><span class="pre">color:nc-degree:&lt;d&gt;</span></code>), summing to the total. Full
+degree <span class="math notranslate nohighlight">\(d\)</span> (identifier <code class="docutils literal notranslate"><span class="pre">color:nc-degree:&lt;d&gt;</span></code>), summing to the total. Full
 color with <code class="docutils literal notranslate"><span class="pre">color.graded</span> <span class="pre">=</span> <span class="pre">true</span></code> reports every degree of the exact sum, so
 that, for example, full color minus LC comes from one evaluation.</p>
 </section>
 <section id="one-loop">
 <h3>One loop<a class="headerlink" href="#one-loop" title="Link to this heading">¶</a></h3>
-<p>For one-loop requests every $<span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span><span class="math notranslate nohighlight">\( subtraction is graded as in the
+<p>For one-loop requests every <span class="math notranslate nohighlight">\(\mathrm{U}(1)\)</span> subtraction is graded as in the
 strict expansion, and each squared coupling order is truncated at its own
-leading degree \)</span><span class="math notranslate nohighlight">\(P\)</span>$ (the largest degree of its nonzero entries, Born grades
+leading degree <span class="math notranslate nohighlight">\(P\)</span> (the largest degree of its nonzero entries, Born grades
 included):</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">lc</span></code> keeps the degree $<span class="math notranslate nohighlight">\(P\)</span>$;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">nlc</span></code> keeps the degrees $<span class="math notranslate nohighlight">\(P\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(P - 1\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(P - 2\)</span>$;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">lc</span></code> keeps the degree <span class="math notranslate nohighlight">\(P\)</span>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">nlc</span></code> keeps the degrees <span class="math notranslate nohighlight">\(P\)</span>, <span class="math notranslate nohighlight">\(P - 1\)</span> and <span class="math notranslate nohighlight">\(P - 2\)</span>;</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">full</span></code> keeps every degree.</p></li>
 </ul>
 <p>A correlation is truncated at the leading degree of all connections of its
-order and final partons. $<span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\( is inserted after the truncation. The
-model must declare its color with a symbolic \)</span><span class="math notranslate nohighlight">\(N_c\)</span>$ (the shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>
+order and final partons. <span class="math notranslate nohighlight">\(N_c = 3\)</span> is inserted after the truncation. The
+model must declare its color with a symbolic <span class="math notranslate nohighlight">\(N_c\)</span> (the shipped <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>
 and its restrictions do). <code class="docutils literal notranslate"><span class="pre">strict-lc</span></code>, <code class="docutils literal notranslate"><span class="pre">strict-nlc</span></code> and graded output are
 refused for one-loop requests.</p>
 </section>
@@ -1176,7 +1172,7 @@ refused for one-loop requests.</p>
 <h2>The MadNkLO note’s convention<a class="headerlink" href="#the-madnklo-note-s-convention" title="Link to this heading">¶</a></h2>
 <p>The MadNkLO note (sections 2.1 and 2.2) keeps orientations in its connection
 labels and does not conjugate the second connection. pyAmpliCol computes
-$<span class="math notranslate nohighlight">\(\langle S_B\, \mathcal{M} \vert S_K\, \mathcal{M} \rangle\)</span>$ instead. NLO dipoles
+<span class="math notranslate nohighlight">\(\langle S_B\, \mathcal{M} \vert S_K\, \mathcal{M} \rangle\)</span> instead. NLO dipoles
 agree once the index directions are matched; beyond NLO, translate the
 adjoint, the order of the charges, the fundamental and antifundamental
 orientations and the final labels together. Copying two connection names from
@@ -1197,30 +1193,30 @@ the note is not a translation.</p>
 R_{\mathrm{pair},\mathrm{pair}} = T_R\, B_{11} ,
 \]</div>
 </div>
-<p>that is $<span class="math notranslate nohighlight">\(\tfrac{1}{2}\cdot\tfrac{4}{3}\,B = \tfrac{2}{3}\,B\)</span><span class="math notranslate nohighlight">\( for a quark on leg 1 and
-\)</span><span class="math notranslate nohighlight">\(\tfrac{1}{2}\cdot 3\,B = \tfrac{3}{2}\,B\)</span><span class="math notranslate nohighlight">\( for a gluon, with \)</span><span class="math notranslate nohighlight">\(B\)</span><span class="math notranslate nohighlight">\( the full-color
-Born. The note's oriented \)</span><span class="math notranslate nohighlight">\((D.1, D.1)\)</span><span class="math notranslate nohighlight">\( pairing, which vanishes, is a
-different contraction. A splitting is one quark flavor: no \)</span><span class="math notranslate nohighlight">\(n_f\)</span><span class="math notranslate nohighlight">\(, no powers of
-\)</span><span class="math notranslate nohighlight">\(g_s\)</span>$, no phase space, no splitting function and no symmetry factor is
+<p>that is <span class="math notranslate nohighlight">\(\tfrac{1}{2}\cdot\tfrac{4}{3}\,B = \tfrac{2}{3}\,B\)</span> for a quark on leg 1 and
+<span class="math notranslate nohighlight">\(\tfrac{1}{2}\cdot 3\,B = \tfrac{3}{2}\,B\)</span> for a gluon, with <span class="math notranslate nohighlight">\(B\)</span> the full-color
+Born. The note’s oriented <span class="math notranslate nohighlight">\((D.1, D.1)\)</span> pairing, which vanishes, is a
+different contraction. A splitting is one quark flavor: no <span class="math notranslate nohighlight">\(n_f\)</span>, no powers of
+<span class="math notranslate nohighlight">\(g_s\)</span>, no phase space, no splitting function and no symmetry factor is
 included.</p>
 </section>
 <section id="products-of-charges-on-a-shared-line">
 <h2>Products of charges on a shared line<a class="headerlink" href="#products-of-charges-on-a-shared-line" title="Link to this heading">¶</a></h2>
 <p>Products of operators are built from connections, not by multiplying stored
 matrices (the basis is not orthonormal and not closed under an insertion).
-The double-soft anticommutator $<span class="math notranslate nohighlight">\(\{A, B\} = AB + BA\)</span><span class="math notranslate nohighlight">\( with
-\)</span><span class="math notranslate nohighlight">\(A = \mathbf{T}_2 \cdot \mathbf{T}_3\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(B = \mathbf{T}_1 \cdot \mathbf{T}_2\)</span>$ is</p>
+The double-soft anticommutator <span class="math notranslate nohighlight">\(\{A, B\} = AB + BA\)</span> with
+<span class="math notranslate nohighlight">\(A = \mathbf{T}_2 \cdot \mathbf{T}_3\)</span> and <span class="math notranslate nohighlight">\(B = \mathbf{T}_1 \cdot \mathbf{T}_2\)</span> is</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">bra</span> <span class="o">=</span> <span class="p">(</span><span class="n">EmitGluon</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="n">EmitGluon</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">))</span>
 <span class="n">ab</span> <span class="o">=</span> <span class="n">ColorCorrelator</span><span class="p">(</span><span class="s2">&quot;AB&quot;</span><span class="p">,</span> <span class="n">bra</span><span class="o">=</span><span class="n">bra</span><span class="p">,</span> <span class="n">ket</span><span class="o">=</span><span class="p">(</span><span class="n">EmitGluon</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">),</span> <span class="n">EmitGluon</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">)))</span>
 <span class="n">ba</span> <span class="o">=</span> <span class="n">ColorCorrelator</span><span class="p">(</span><span class="s2">&quot;BA&quot;</span><span class="p">,</span> <span class="n">bra</span><span class="o">=</span><span class="n">bra</span><span class="p">,</span> <span class="n">ket</span><span class="o">=</span><span class="p">(</span><span class="n">EmitGluon</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">),</span> <span class="n">EmitGluon</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">)))</span>
 </pre></div>
 </div>
-<p>Let gluon <code class="docutils literal notranslate"><span class="pre">-1</span></code> carry the index $<span class="math notranslate nohighlight">\(a\)</span><span class="math notranslate nohighlight">\( and gluon `-2` the index \)</span><span class="math notranslate nohighlight">\(b\)</span><span class="math notranslate nohighlight">\(. For `AB`
-the ket applies \)</span><span class="math notranslate nohighlight">\(S_K = T_2^a T_2^b\)</span><span class="math notranslate nohighlight">\( and the adjointed bra
-\)</span><span class="math notranslate nohighlight">\(S_B^{\dagger} = T_3^a T_1^b\)</span><span class="math notranslate nohighlight">\(. Charges on different legs commute, so
-\)</span><span class="math notranslate nohighlight">\(S_B^{\dagger} S_K = T_2^a T_3^a\, T_1^b T_2^b = AB\)</span><span class="math notranslate nohighlight">\(. Exchanging the two ket
-steps gives \)</span><span class="math notranslate nohighlight">\(BA\)</span><span class="math notranslate nohighlight">\(. The sum of the two results is the anticommutator, with no
-factor \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</span>$.</p>
+<p>Let gluon <code class="docutils literal notranslate"><span class="pre">-1</span></code> carry the index <span class="math notranslate nohighlight">\(a\)</span> and gluon <code class="docutils literal notranslate"><span class="pre">-2</span></code> the index <span class="math notranslate nohighlight">\(b\)</span>. For <code class="docutils literal notranslate"><span class="pre">AB</span></code>
+the ket applies <span class="math notranslate nohighlight">\(S_K = T_2^a T_2^b\)</span> and the adjointed bra
+<span class="math notranslate nohighlight">\(S_B^{\dagger} = T_3^a T_1^b\)</span>. Charges on different legs commute, so
+<span class="math notranslate nohighlight">\(S_B^{\dagger} S_K = T_2^a T_3^a\, T_1^b T_2^b = AB\)</span>. Exchanging the two ket
+steps gives <span class="math notranslate nohighlight">\(BA\)</span>. The sum of the two results is the anticommutator, with no
+factor <span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</span>.</p>
 </section>
 <section id="color-conservation">
 <h2>Color conservation<a class="headerlink" href="#color-conservation" title="Link to this heading">¶</a></h2>
@@ -1232,9 +1228,9 @@ factor \)</span><span class="math notranslate nohighlight">\(\tfrac{1}{2}\)</spa
 \sum_{j \ne i} B_{ij} = -C_i\, B ,
 \]</div>
 </div>
-<p>summed over all colored legs, with $<span class="math notranslate nohighlight">\(B_{ij}\)</span><span class="math notranslate nohighlight">\( the dipole correlation
-\)</span><span class="math notranslate nohighlight">\(\mathbf{T}_i \cdot \mathbf{T}_j\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(B\)</span><span class="math notranslate nohighlight">\( the full-color Born and
-\)</span><span class="math notranslate nohighlight">\(C_i = C_F\)</span><span class="math notranslate nohighlight">\( or \)</span><span class="math notranslate nohighlight">\(C_A\)</span>$.</p>
+<p>summed over all colored legs, with <span class="math notranslate nohighlight">\(B_{ij}\)</span> the dipole correlation
+<span class="math notranslate nohighlight">\(\mathbf{T}_i \cdot \mathbf{T}_j\)</span>, <span class="math notranslate nohighlight">\(B\)</span> the full-color Born and
+<span class="math notranslate nohighlight">\(C_i = C_F\)</span> or <span class="math notranslate nohighlight">\(C_A\)</span>.</p>
 <ul class="simple">
 <li><p>After further emissions the same identity holds with the sum over all
 current colored partons: new ones included, retired gluons excluded.</p></li>
@@ -1242,8 +1238,8 @@ current colored partons: new ones included, retired gluons excluded.</p></li>
 they describe different emission histories.</p></li>
 <li><p>If commuting emissions from Born legs are collapsed into one canonical
 ordering (the note’s “abelian-like” terms), restore the multiplicity
-$<span class="math notranslate nohighlight">\(m! / \prod_i n_i!\)</span><span class="math notranslate nohighlight">\( for \)</span><span class="math notranslate nohighlight">\(m\)</span><span class="math notranslate nohighlight">\( emissions with \)</span><span class="math notranslate nohighlight">\(n_i\)</span><span class="math notranslate nohighlight">\( of them from Born
-leg \)</span><span class="math notranslate nohighlight">\(i\)</span>$: 2 or 1 at NNLO, 6, 3 or 1 at N3LO. pyAmpliCol does not apply
+<span class="math notranslate nohighlight">\(m! / \prod_i n_i!\)</span> for <span class="math notranslate nohighlight">\(m\)</span> emissions with <span class="math notranslate nohighlight">\(n_i\)</span> of them from Born
+leg <span class="math notranslate nohighlight">\(i\)</span>: 2 or 1 at NNLO, 6, 3 or 1 at N3LO. pyAmpliCol does not apply
 these weights to individual correlations.</p></li>
 <li><p>Charges on a shared line never commute, and relabeling a new parton must
 be done consistently on both sides.</p></li>
@@ -1251,27 +1247,27 @@ be done consistently on both sides.</p></li>
 </section>
 <section id="spin-contractions">
 <h2>Spin contractions<a class="headerlink" href="#spin-contractions" title="Link to this heading">¶</a></h2>
-<p>A spin vector $<span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( on leg \)</span><span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( replaces the external polarization in the
-amplitude, written \)</span><span class="math notranslate nohighlight">\(v_\mu \mathcal{M}^\mu\)</span><span class="math notranslate nohighlight">\(, and its complex conjugate in the
+<p>A spin vector <span class="math notranslate nohighlight">\(v\)</span> on leg <span class="math notranslate nohighlight">\(i\)</span> replaces the external polarization in the
+amplitude, written <span class="math notranslate nohighlight">\(v_\mu \mathcal{M}^\mu\)</span>, and its complex conjugate in the
 conjugate amplitude: a rank-one contraction. The vector is contravariant,
-\)</span><span class="math notranslate nohighlight">\((v^0, v^x, v^y, v^z)\)</span><span class="math notranslate nohighlight">\( with the metric \)</span><span class="math notranslate nohighlight">\((+,-,-,-)\)</span><span class="math notranslate nohighlight">\(, and four-dimensional.
+<span class="math notranslate nohighlight">\((v^0, v^x, v^y, v^z)\)</span> with the metric <span class="math notranslate nohighlight">\((+,-,-,-)\)</span>, and four-dimensional.
 Vectors on several legs act jointly on one amplitude. The other helicities
 are summed, the ordinary averages and symmetry factors stay, no average over
-\)</span><span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( is added, and scaling \)</span><span class="math notranslate nohighlight">\(v\)</span><span class="math notranslate nohighlight">\( by \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( scales the result by
-\)</span><span class="math notranslate nohighlight">\(\lvert z\rvert^2\)</span><span class="math notranslate nohighlight">\(. Summing over two physical polarizations of a massless
-vector boson gives back the unpolarized result. No \)</span><span class="math notranslate nohighlight">\(d\)</span>$-dimensional
+<span class="math notranslate nohighlight">\(v\)</span> is added, and scaling <span class="math notranslate nohighlight">\(v\)</span> by <span class="math notranslate nohighlight">\(z\)</span> scales the result by
+<span class="math notranslate nohighlight">\(\lvert z\rvert^2\)</span>. Summing over two physical polarizations of a massless
+vector boson gives back the unpolarized result. No <span class="math notranslate nohighlight">\(d\)</span>-dimensional
 polarization sums are supplied.</p>
 <ul class="simple">
 <li><p>At tree level and for virtual corrections the vector is used as given: not
 normalized, not projected. Replacing the polarization of a massless gauge
-boson by its momentum, $<span class="math notranslate nohighlight">\(v = p_i\)</span>$, with the other gauge bosons physical,
+boson by its momentum, <span class="math notranslate nohighlight">\(v = p_i\)</span>, with the other gauge bosons physical,
 gives zero (the Ward identity); several such replacements in a declared
 class are allowed. A non-transverse vector on another leg spoils the zero,
 and a massive vector boson obeys the Goldstone relation instead.</p></li>
 <li><p>For a loop-induced process the vector is expanded on the physical
 polarizations of the leg. Its part along the momentum of a massless leg is
-removed, so $<span class="math notranslate nohighlight">\(v = p_i\)</span><span class="math notranslate nohighlight">\( gives zero by construction and tests nothing. A
-part with \)</span><span class="math notranslate nohighlight">\(v \cdot p_i \neq 0\)</span>$ is not used either; with stability checks,
+removed, so <span class="math notranslate nohighlight">\(v = p_i\)</span> gives zero by construction and tests nothing. A
+part with <span class="math notranslate nohighlight">\(v \cdot p_i \neq 0\)</span> is not used either; with stability checks,
 its size appears in the estimate as the check <code class="docutils literal notranslate"><span class="pre">spin-transverse</span></code>.</p></li>
 </ul>
 </section>
@@ -1375,7 +1371,7 @@ values.</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

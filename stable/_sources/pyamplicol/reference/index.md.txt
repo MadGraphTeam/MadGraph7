@@ -15,7 +15,7 @@ to the guide that does.
 
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 ../user/configuration
 command-line

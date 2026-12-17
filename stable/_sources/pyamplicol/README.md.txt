@@ -26,7 +26,7 @@ from C, C++, Fortran and Rust through the native SDK.
 - **Trees** at leading, next-to-leading or full color, with helicity
   selection at run time (and color-flow selection at leading color).
 - **One-loop corrections** (`[QCD]`, `[QCD QED]`): the virtual correction
-  $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$$
+  $2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$
   with its poles, split by squared coupling order, in the real on-shell or
   the complex-mass scheme.
 - **Loop-induced processes** (`[noborn=QCD]`) such as `g g > h h`.
@@ -40,7 +40,7 @@ from C, C++, Fortran and Rust through the native SDK.
 
 Install the package from PyPI, then generate a process once and evaluate it.
 Without a momenta file, `evaluate` draws two flat phase-space points at
-$$\sqrt{s} = 1$$ TeV.
+$\sqrt{s} = 1$ TeV.
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
@@ -75,7 +75,7 @@ pyamplicol evaluate artifacts/loop
 
 Both are summed over helicities and colors, averaged over those of the
 incoming particles, with the couplings included; the one-loop values are at
-$$\mu_R^2 = s$$. A tree-level request is generated at leading color unless it
+$\mu_R^2 = s$. A tree-level request is generated at leading color unless it
 asks otherwise, as `--color-accuracy full` does here ([Color](user/color.md)).
 
 ## Where to go next

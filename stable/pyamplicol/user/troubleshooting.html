@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="About" href="about.html"><link rel="prev" title="Glossary" href="../reference/glossary.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/troubleshooting.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/troubleshooting.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Troubleshooting - MadGraph7 0.9.9 documentation</title>
+        <title>Troubleshooting - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -769,7 +770,6 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="troubleshooting">
 <h1>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page starts from what you see: an error at installation, an artifact
 that does not load, an unexpected output, a slow run, a value you do not
 trust. Each entry names the cause in a sentence or two, gives the remedy, and
@@ -777,10 +777,6 @@ links to the page that explains the subject. If you already have a refusal
 key (such as <code class="docutils literal notranslate"><span class="pre">coloured-width</span></code>) or an exception name, look it up in
 <a class="reference internal" href="../reference/refusals-and-errors.html"><span class="std std-doc">Refusals and errors</span></a>; the diagnostic
 codes of UFO models are in <a class="reference internal" href="ufo-model-coverage.html"><span class="std std-doc">UFO model coverage</span></a>.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="first-checks">
 <h2>First checks<a class="headerlink" href="#first-checks" title="Link to this heading">¶</a></h2>
 <p>Two commands narrow most problems down to one part of the installation.
@@ -1057,8 +1053,8 @@ the color sum is already contracted, and only helicities can be selected.
 <h3>Python-API results differ slightly between processes<a class="headerlink" href="#python-api-results-differ-slightly-between-processes" title="Link to this heading">¶</a></h3>
 <p>A value computed through Symbolica from Python (precision other than 16, or a
 tree-level correlation) can depend on what else the same Python process
-generated before, normally at a relative level of about $<span class="math notranslate nohighlight">\(10^{-30}\)</span><span class="math notranslate nohighlight">\(. Near
-degenerate \)</span><span class="math notranslate nohighlight">\(2 \to 2\)</span>$ kinematics (near forward, or at a threshold) amplify
+generated before, normally at a relative level of about <span class="math notranslate nohighlight">\(10^{-30}\)</span>. Near
+degenerate <span class="math notranslate nohighlight">\(2 \to 2\)</span> kinematics (near forward, or at a threshold) amplify
 this. Where it matters, generate each artifact in a fresh process, for
 example one <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">generate</span></code> per artifact. One-loop evaluations of a
 stored artifact, and binary64 evaluations through the native interfaces, do
@@ -1071,7 +1067,7 @@ not depend on the history of the process.</p>
 <h3>A one-loop value is inaccurate although its status is <code class="docutils literal notranslate"><span class="pre">success</span></code><a class="headerlink" href="#a-one-loop-value-is-inaccurate-although-its-status-is-success" title="Link to this heading">¶</a></h3>
 <p>Without stability checks an evaluation makes no statement about its
 accuracy. Binary64 loses digits in strongly forward or backward scattering
-(below about $<span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span>$ in the center-of-mass frame)
+(below about <span class="math notranslate nohighlight">\(\lvert t \rvert / s = 10^{-5}\)</span> in the center-of-mass frame)
 and in frames boosted far from it (a Lorentz factor of 200 or more). Ask for
 the stability checks (<code class="docutils literal notranslate"><span class="pre">[evaluation.stability_checks]</span></code>, or
 <code class="docutils literal notranslate"><span class="pre">--stability-rotations</span> <span class="pre">1</span> <span class="pre">--stability-reduction-direction</span> <span class="pre">--stability-rescaled</span></code>), evaluate events in their center-of-mass frame, and
@@ -1083,7 +1079,7 @@ evaluate a flagged point with <code class="docutils literal notranslate"><span c
 <p>This is information, not an error. A <code class="docutils literal notranslate"><span class="pre">[QCD]</span></code> request has MadLoop’s
 <code class="docutils literal notranslate"><span class="pre">[virt=QCD]</span></code> content: loops of the QCD species only. Where the Born joins
 its quark lines in more than one way, that is not the complete correction of
-order $<span class="math notranslate nohighlight">\(\alpha_s\)</span>$, and the notice says which request is
+order <span class="math notranslate nohighlight">\(\alpha_s\)</span>, and the notice says which request is
 (<a class="reference internal" href="one-loop.html"><span class="std std-doc">One-loop matrix elements</span></a>).</p>
 </section>
 <section id="a-one-loop-request-is-refused-with-a-key">
@@ -1208,7 +1204,7 @@ in the message; each is in
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

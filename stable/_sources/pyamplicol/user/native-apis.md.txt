@@ -182,10 +182,11 @@ RUSTICOL_RUST_SOURCE="$RUSTICOL_RUST_SOURCE" \
 
 The runtime frees its handle when dropped.
 
+:::{warning}
 Compile Rust programs with the Rust release the wheel was built with (the
 `channel` of the repository's `rust-toolchain.toml`). With another release the
 link can fail with `multiple definition of rust_eh_personality`.
-{: .warning }
+:::
 
 ## Evaluate from your program
 
@@ -255,8 +256,8 @@ output, and `rusticol_runtime_evaluate_orders_f64` fills `totals[point]` and
 
 An artifact generated with `strict-lc`, `strict-nlc`, or `--color-graded`
 ([Color](color.md)) has, in the resolved call, one color component per power
-$$d$$ of $$N_c$$, in decreasing order (`color:nc-degree:d`): the term of
-$$N_c^{d}$$ at $$N_c = 3$$. They sum to the total.
+$d$ of $N_c$, in decreasing order (`color:nc-degree:d`): the term of
+$N_c^{d}$ at $N_c = 3$. They sum to the total.
 
 ## Model parameters
 
@@ -326,7 +327,6 @@ JSON adds the connections. Indices are zero-based except in Fortran. A
 request names a correlation and, optionally, spin vectors. From
 `examples/native/correlated.cpp`:
 
-<!-- {% raw %} -->
 ```cpp
 const std::vector<rusticol::SpinCorrelationVector> spins{
     {5, {{{0., 0., 0., 1.}}}}}, physical{};
@@ -340,7 +340,6 @@ const auto inherited =
     runtime.evaluate_correlated(momenta, 2, "cascade-interference");
 runtime.set_spin_correlation_vectors();
 ```
-<!-- {% endraw %} -->
 
 A spin vector names a leg, one-based in the order of the process, with one
 complex four-vector for all points or one per point (in C as interleaved
@@ -384,7 +383,7 @@ leg permutation. The calls return Python's values
 ([One-loop matrix elements](one-loop.md)): per point and squared order, the
 Born, the finite part and the two poles.
 
-A handle evaluates a batch of points, each with its $$\mu_R^2$$. For the
+A handle evaluates a batch of points, each with its $\mu_R^2$. For the
 point of [Python](python-api.md#evaluate-a-one-loop-process), in an artifact
 generated with
 `pyamplicol generate "g g > t t~ [QCD]" artifacts/loop_ggtt --model loop_sm --restriction no_widths`,
@@ -523,7 +522,7 @@ Native calls need no Symbolica license of yours
 ([Symbolica and licensing](symbolica-and-licensing.md)). Tree-level calls and
 binary64 one-loop calls use no Symbolica at all, except in three cases that
 run under pyAmpliCol's own key: squared masses or invariants between 0 and
-$$10^{-9}$$ in model units, a reduction the lane rescue evaluates again, and
+$10^{-9}$ in model units, a reduction the lane rescue evaluates again, and
 an x86-64 CPU without AVX and FMA3. Double-double and arbitrary precision use
 it too. On such a CPU, tree-level JIT artifacts are
 refused with the reason.

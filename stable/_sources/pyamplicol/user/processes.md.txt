@@ -135,7 +135,7 @@ Two settings bound the expansion:
 
 | Setting | Command line | Meaning |
 |---|---|---|
-| `process.max_quark_lines` | `--max-quark-lines N` | drops a concrete process with more than $$N$$ external quark lines (every model, tree level and one loop) |
+| `process.max_quark_lines` | `--max-quark-lines N` | drops a concrete process with more than $N$ external quark lines (every model, tree level and one loop) |
 | `process.flavor_scheme` | `--flavor-scheme N` | the number of active quark flavors of the built-in Standard Model's catalog (default 5) |
 
 A request that a bound leaves empty is refused with an error that names the
@@ -270,27 +270,28 @@ squared_coupling_orders = ["QCD^2<=4", "QED^2<=6"]
 
 A sector is served when its power of every named order passes; an order not
 named has no limit, and a missing order has power 0. Powers count the
-fundamental couplings $$g_s$$ and $$e$$, as MG5_aMC does. pyAmpliCol computes
+fundamental couplings $g_s$ and $e$, as MG5_aMC does. pyAmpliCol computes
 the virtual correction only, so the constraints read the sectors of the
 virtual, as MadLoop's `[virt=...]` does:
 
-- a Born-interfered sector, $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$$,
+- a Born-interfered sector, $2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$,
   has the order of the Born amplitude plus that of the loop amplitude;
-- a loop-induced sector, $$\lvert \mathcal{M}^{(1)} \rvert^2$$, has the order of
+- a loop-induced sector, $\lvert \mathcal{M}^{(1)} \rvert^2$, has the order of
   the two loop amplitudes.
 
 For `u u~ > d d~ QCD^2<=4 QED^2<=6 [QCD QED]` the four sectors
-$$\mathrm{QCD}^6$$, $$\mathrm{QCD}^4\mathrm{QED}^2$$,
-$$\mathrm{QCD}^2\mathrm{QED}^4$$ and $$\mathrm{QED}^6$$ become the last three:
+$\mathrm{QCD}^6$, $\mathrm{QCD}^4\mathrm{QED}^2$,
+$\mathrm{QCD}^2\mathrm{QED}^4$ and $\mathrm{QED}^6$ become the last three:
 the QCD correction to the QCD Born squared is dropped. Only the served
 sectors are generated, reported and summed, in Python, on the command line
 and in the native interfaces. A served sector equals the same sector of the
 unrestricted request. A selection that keeps no sector of a process is
 refused with `squared-order-selection`.
 
+:::{note}
 MG5_aMC's full NLO mode applies squared-order constraints to the Born orders;
 pyAmpliCol follows MadLoop's reading above.
-{: .note }
+:::
 
 ## Tree-level support and omitted candidates
 
@@ -331,7 +332,7 @@ print([particle.name for particle in runtime.physics.external_particles])
 ```
 
 `external_permutation` maps the stored process onto the order you asked for:
-stored leg $$r$$ takes the momentum of your leg $$\pi(r)$$, counted from 0.
+stored leg $r$ takes the momentum of your leg $\pi(r)$, counted from 0.
 
 ### How a selector is resolved
 

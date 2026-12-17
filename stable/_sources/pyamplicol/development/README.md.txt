@@ -270,9 +270,12 @@ native build-input digest matches. Cargo builds into a private target directory
 `CARGO_TARGET_DIR`, never the shared one itself), so concurrent dev builds of
 other checkouts neither block the build nor replace its `release/` outputs.
 
+## In this section
+
+
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 API_CONTRACT
 CONFIG_CONTRACT

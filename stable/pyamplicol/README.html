@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Getting started" href="user/getting-started.html"><link rel="prev" title="Overloaded" href="../madspace/cpp/Overloaded.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/README.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/README.html">
         <link rel="prefetch" href="../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Fast tree-level and one-loop matrix elements - MadGraph7 0.9.9 documentation</title>
+        <title>Fast tree-level and one-loop matrix elements - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="user/quick-start.html">Quick start: tree level</a></li>
@@ -787,7 +788,7 @@ from C, C++, Fortran and Rust through the native SDK.</p>
 <li><p><strong>Trees</strong> at leading, next-to-leading or full color, with helicity
 selection at run time (and color-flow selection at leading color).</p></li>
 <li><p><strong>One-loop corrections</strong> (<code class="docutils literal notranslate"><span class="pre">[QCD]</span></code>, <code class="docutils literal notranslate"><span class="pre">[QCD</span> <span class="pre">QED]</span></code>): the virtual correction
-$<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>$
+<span class="math notranslate nohighlight">\(2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle\)</span>
 with its poles, split by squared coupling order, in the real on-shell or
 the complex-mass scheme.</p></li>
 <li><p><strong>Loop-induced processes</strong> (<code class="docutils literal notranslate"><span class="pre">[noborn=QCD]</span></code>) such as <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>.</p></li>
@@ -801,7 +802,7 @@ and Ward-identity checks.</p></li>
 <h2>Try it<a class="headerlink" href="#try-it" title="Link to this heading">¶</a></h2>
 <p>Install the package from PyPI, then generate a process once and evaluate it.
 Without a momenta file, <code class="docutils literal notranslate"><span class="pre">evaluate</span></code> draws two flat phase-space points at
-$<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span>$ TeV.</p>
+<span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span> TeV.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>.<span class="w"> </span>.venv/bin/activate
 python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>pyamplicol
 
@@ -830,7 +831,7 @@ pyamplicol<span class="w"> </span>evaluate<span class="w"> </span>artifacts/loop
 </div>
 <p>Both are summed over helicities and colors, averaged over those of the
 incoming particles, with the couplings included; the one-loop values are at
-$<span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>$. A tree-level request is generated at leading color unless it
+<span class="math notranslate nohighlight">\(\mu_R^2 = s\)</span>. A tree-level request is generated at leading color unless it
 asks otherwise, as <code class="docutils literal notranslate"><span class="pre">--color-accuracy</span> <span class="pre">full</span></code> does here (<a class="reference internal" href="user/color.html"><span class="std std-doc">Color</span></a>).</p>
 </section>
 <section id="where-to-go-next">
@@ -958,7 +959,7 @@ the one-loop extension is forthcoming. pyAmpliCol is distributed under the
       
     </aside>
   </div>
-</div><script src="../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../_static/documentation_options.js?v=8d563738"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/scripts/furo.js?v=46bd48cc"></script>

@@ -146,13 +146,14 @@ format, with proportionate native tests.
 
 ## Security and artifact trust
 
+:::{warning}
 An artifact is executable input: its JIT code is compiled to native code when
 it is loaded, and C++ and assembly artifacts contain native libraries. The
 validation of a manifest checks that the artifact is consistent and stays
 inside its directory; it does not say who published it. Generate artifacts
 yourself or obtain them through a channel you trust. UFO models execute Python
 code when they are loaded: use only models you trust.
-{: .warning }
+:::
 
 Do not post a suspected security vulnerability in a public issue. Use the
 repository's private security reporting if it is enabled; otherwise contact

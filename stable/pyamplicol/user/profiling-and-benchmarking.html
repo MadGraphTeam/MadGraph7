@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="One-loop matrix elements" href="one-loop.html"><link rel="prev" title="Process artifacts and portability" href="artifacts-and-portability.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/profiling-and-benchmarking.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/profiling-and-benchmarking.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Profiling - MadGraph7 0.9.9 documentation</title>
+        <title>Profiling - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -989,7 +990,7 @@ optimistic baseline: the fastest a point can be served.</p>
 <td><p>makes the binary64 calls of the <code class="docutils literal notranslate"><span class="pre">--stability</span></code> run unchecked too (the timing pass already is); not with <code class="docutils literal notranslate"><span class="pre">--checked</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--mu-r2</span> <span class="pre">VALUE</span></code></p></td>
-<td><p>sets the scale; by default each point’s $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$ is the squared invariant mass of its initial state</p></td>
+<td><p>sets the scale; by default each point’s <span class="math notranslate nohighlight">\(\mu_R^2\)</span> is the squared invariant mass of its initial state</p></td>
 </tr>
 </tbody>
 </table>
@@ -999,14 +1000,14 @@ were served best-effort or by the other backend; a <code class="docutils literal
 whenever points got no value. Under the table, after a <code class="docutils literal notranslate"><span class="pre">---</span></code> line, the
 points that failed or were rescued are counted per backend and cause.</p>
 <p>Each call takes a new batch of distinct points: the flat points from
-<code class="docutils literal notranslate"><span class="pre">--seed</span></code> on (point $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( drawn from the seed plus \)</span><span class="math notranslate nohighlight">\(i\)</span>$, at <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code>), the same
+<code class="docutils literal notranslate"><span class="pre">--seed</span></code> on (point <span class="math notranslate nohighlight">\(i\)</span> drawn from the seed plus <span class="math notranslate nohighlight">\(i\)</span>, at <code class="docutils literal notranslate"><span class="pre">--sqrt-s</span></code>), the same
 points on every backend; with <code class="docutils literal notranslate"><span class="pre">--momenta</span></code>, your points in order, repeated
 when there are fewer.</p>
 </section>
 <section id="the-reference-multiplier">
 <h3>The reference multiplier<a class="headerlink" href="#the-reference-multiplier" title="Link to this heading">¶</a></h3>
 <p>Next to each time, <code class="docutils literal notranslate"><span class="pre">(dd</span> <span class="pre">xN)</span></code> means that the same optimistic pass in
-double-double takes $<span class="math notranslate nohighlight">\(N\)</span>$ times as long per point on that backend and core. It
+double-double takes <span class="math notranslate nohighlight">\(N\)</span> times as long per point on that backend and core. It
 tells you what evaluating a point in higher precision would cost. The
 reference precision is <code class="docutils literal notranslate"><span class="pre">--ground-truth</span></code>: <code class="docutils literal notranslate"><span class="pre">double-double</span></code> (<code class="docutils literal notranslate"><span class="pre">dd</span></code>, the
 default), <code class="docutils literal notranslate"><span class="pre">arbitrary</span></code> (<code class="docutils literal notranslate"><span class="pre">arb</span></code>, 500 digits) or <code class="docutils literal notranslate"><span class="pre">arbitrary:DIGITS</span></code>, which shows
@@ -1053,10 +1054,10 @@ ratio between the two backends per group.</p>
 </section>
 <section id="more-threads-per-call">
 <h3>More threads per call<a class="headerlink" href="#more-threads-per-call" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">--runtime-threads</span> <span class="pre">N</span></code> times each call with $<span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( native threads working
-inside it. The time per point is then that of a call on \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( threads, not
-the cost of one core; a muted `(xS vs 1 thread)` next to it gives the speedup
-\)</span><span class="math notranslate nohighlight">\(S\)</span>$ against a short one-thread timing of the same calls. A Monte Carlo run that
+<p><code class="docutils literal notranslate"><span class="pre">--runtime-threads</span> <span class="pre">N</span></code> times each call with <span class="math notranslate nohighlight">\(N\)</span> native threads working
+inside it. The time per point is then that of a call on <span class="math notranslate nohighlight">\(N\)</span> threads, not
+the cost of one core; a muted <code class="docutils literal notranslate"><span class="pre">(xS</span> <span class="pre">vs</span> <span class="pre">1</span> <span class="pre">thread)</span></code> next to it gives the speedup
+<span class="math notranslate nohighlight">\(S\)</span> against a short one-thread timing of the same calls. A Monte Carlo run that
 gives each worker one core should keep the default, 1.</p>
 </section>
 <section id="peak-memory">
@@ -1304,7 +1305,7 @@ makes a process faster to evaluate.</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

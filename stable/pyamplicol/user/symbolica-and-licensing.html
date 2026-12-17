@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Release notes" href="release-notes.html"><link rel="prev" title="How pyAmpliCol works" href="architecture-overview.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/user/symbolica-and-licensing.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/user/symbolica-and-licensing.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Symbolica and licensing - MadGraph7 0.9.9 documentation</title>
+        <title>Symbolica and licensing - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="quick-start.html">Quick start: tree level</a></li>
@@ -776,11 +777,13 @@ with three exceptions at one loop. pyAmpliCol brings its own Symbolica key,
 so nothing it does needs a personal Symbolica license. This page says what
 uses Symbolica, what happens without a valid key, how to request a personal
 license, and what to do when your own program also uses Symbolica.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
 <p>This page describes the technical behavior and is not legal advice. The
 license terms are those of the upstream projects; the complete notices are in
 <a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md"><code class="docutils literal notranslate"><span class="pre">THIRD_PARTY_NOTICES.md</span></code></a>
-and the repository’s <code class="docutils literal notranslate"><span class="pre">licenses/</span></code> folder.
-{: .note }</p>
+and the repository’s <code class="docutils literal notranslate"><span class="pre">licenses/</span></code> folder.</p>
+</div>
 <section id="package-license-at-startup">
 <h2>Package license at startup<a class="headerlink" href="#package-license-at-startup" title="Link to this heading">¶</a></h2>
 <p>Importing <code class="docutils literal notranslate"><span class="pre">pyamplicol</span></code> imports Symbolica and registers the key issued for the
@@ -860,7 +863,7 @@ Without it only configuration and source tooling work.</p>
 under the package key, as double-double does:</p>
 <ul class="simple">
 <li><p>a loop whose squared masses or invariants at a point lie strictly between
-$<span class="math notranslate nohighlight">\(0\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(10^{-9}\)</span>$ in the model’s units (a keV-scale mass in GeV), which
+<span class="math notranslate nohighlight">\(0\)</span> and <span class="math notranslate nohighlight">\(10^{-9}\)</span> in the model’s units (a keV-scale mass in GeV), which
 is reduced by an exact engine;</p></li>
 <li><p>a reduction that NinjaRS refused and that the lane rescue (on by default)
 repeats in a higher precision
@@ -1154,7 +1157,7 @@ license messages and their remedies.</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

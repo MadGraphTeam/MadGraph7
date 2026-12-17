@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Loop engine v2 — binding user requirements addendum (2026-10-20)" href="loop_v2/REQUIREMENTS_ADDENDUM.html"><link rel="prev" title="On-the-fly Mode Architecture" href="ON_THE_FLY_MODE_ARCHITECTURE.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/development/one-loop-internals.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/development/one-loop-internals.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>One-loop engine internals - MadGraph7 0.9.9 documentation</title>
+        <title>One-loop engine internals - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,7 +770,6 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="one-loop-engine-internals">
 <h1>One-loop engine internals<a class="headerlink" href="#one-loop-engine-internals" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page records how the safeguards of one-loop evaluation work, what each
 one records, and the measurements behind the rules on
 <a class="reference internal" href="../user/one-loop-stability.html"><span class="std std-doc">Numerical stability</span></a>. It is a record for
@@ -777,10 +777,6 @@ maintainers, ordered like the evaluation of a point. The measured numbers
 come from the runs named with them; the per-process benchmark records are in
 <a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/loop/README.md"><code class="docutils literal notranslate"><span class="pre">performance_reports/loop/data/</span></code></a>
 of the upstream repository.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="vocabulary">
 <h2>Vocabulary<a class="headerlink" href="#vocabulary" title="Link to this heading">¶</a></h2>
 <ul class="simple">
@@ -806,7 +802,7 @@ what the previous one left.</p>
 <li><p><strong>Reduction-level checks.</strong> The backend tests each lane and refuses the
 lanes it cannot reduce reliably: TIRust’s acceptance checks, NinjaRS’s
 stability thresholds, and its conditioning bounds (the box
-$<span class="math notranslate nohighlight">\(\mu\)</span>$-expansion bound in binary64, the box-Gram bound in double-double
+<span class="math notranslate nohighlight">\(\mu\)</span>-expansion bound in binary64, the box-Gram bound in double-double
 and arbitrary precision). The refusal text names the cause. On by
 default; <code class="docutils literal notranslate"><span class="pre">reduction_unchecked=True</span></code> drops the thresholds and acceptance
 checks, the conditioning bounds stay. In the checked reduction NinjaRS
@@ -919,13 +915,13 @@ per-point NinjaRS fallback point keeps the NinjaRS set
 (<code class="docutils literal notranslate"><span class="pre">loops.v2.reduction.default_checks</span></code> / <code class="docutils literal notranslate"><span class="pre">backend_checks</span></code>). Why: one rotation
 alone under-states the error of accepted TIRust points. The true error lay
 above the one-rotation estimate on 144 of 200 flat <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points, up to
-$<span class="math notranslate nohighlight">\(1.1 \times 10^{4}\)</span>$ times, and on 24 of 50 <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points; with the
+<span class="math notranslate nohighlight">\(1.1 \times 10^{4}\)</span> times, and on 24 of 50 <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points; with the
 reduction check, on none of them. The SDK has no per-backend default set:
 for TIRust-served evaluations a caller sets the recommended checks.</p>
 <p>The recommended checks are <code class="docutils literal notranslate"><span class="pre">VirtualStabilityChecks(1,</span> <span class="pre">True,</span> <span class="pre">rescaled=True)</span></code>,
 importable as <code class="docutils literal notranslate"><span class="pre">pyamplicol.loops.v2.stability.RECOMMENDED_CHECKS</span></code>.</p>
-<p><strong>Rotation about the beam axis.</strong> A rotation <code class="docutils literal notranslate"><span class="pre">&quot;z:...&quot;</span></code> (beams along $<span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\()
-leaves both incoming momenta and every energy and \)</span><span class="math notranslate nohighlight">\(p_z\)</span>$ bitwise unchanged;
+<p><strong>Rotation about the beam axis.</strong> A rotation <code class="docutils literal notranslate"><span class="pre">&quot;z:...&quot;</span></code> (beams along <span class="math notranslate nohighlight">\(z\)</span>)
+leaves both incoming momenta and every energy and <span class="math notranslate nohighlight">\(p_z\)</span> bitwise unchanged;
 it under-reported a binary64 double pole 23-fold on
 <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">u</span> <span class="pre">u~</span> <span class="pre">e+</span> <span class="pre">e-</span></code>. <strong>Master-integral rounding.</strong> Only the rescaled check
 recomputes the master integrals: without it the estimate of
@@ -983,7 +979,7 @@ of the target (next section). A value that fails this check fails its point.</p>
 </section>
 <section id="target-accuracy-and-its-calibration">
 <h3>Target accuracy and its calibration<a class="headerlink" href="#target-accuracy-and-its-calibration" title="Link to this heading">¶</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">reduction_target</span></code> (default $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$) is the relative accuracy of each
+<p><code class="docutils literal notranslate"><span class="pre">reduction_target</span></code> (default <span class="math notranslate nohighlight">\(10^{-5}\)</span>) is the relative accuracy of each
 point’s result, every squared-order sector against its own size (the rescue’s
 <code class="docutils literal notranslate"><span class="pre">&quot;relative&quot;</span></code> metric). On TIRust it sets the acceptance of the method choice
 and of the verified last resort: a value is kept when its two frames agree
@@ -999,11 +995,11 @@ hundred points of five processes.</p>
 same value at another (the acceptance only admits).</p></li>
 <li><p>The target governs only the values the method choice and the last resort
 admit. Rows that pass the gates carry binary64’s own reduction error,
-measured up to about $<span class="math notranslate nohighlight">\(10^{-7}\)</span>$ relative on the calibration sets, so a
+measured up to about <span class="math notranslate nohighlight">\(10^{-7}\)</span> relative on the calibration sets, so a
 tighter target can be missed by construction.</p></li>
 <li><p>In double-double and arbitrary precision TIRust’s method choice is off, so
 the target acts on TIRust through nothing else; it is there the per-point
-fallback’s guard threshold, never below $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$.</p></li>
+fallback’s guard threshold, never below <span class="math notranslate nohighlight">\(10^{-5}\)</span>.</p></li>
 <li><p>On NinjaRS’s fast engine, in the checked reduction, it sets the lane target
 of the cancellation rescue, <code class="docutils literal notranslate"><span class="pre">reduction_target</span> <span class="pre">/</span> <span class="pre">64</span></code>.</p></li>
 <li><p>A value that is not a finite positive number is refused (<code class="docutils literal notranslate"><span class="pre">ValueError</span></code>;
@@ -1028,7 +1024,7 @@ fallback serves runs a rotation re-test: the evaluated point (the given
 inputs improved in the call’s arithmetic) rotated exactly by the recommended
 checks’ rotation and evaluated again, in the call’s own arithmetic, never a
 higher one. The point fails typed when that check’s relative estimate
-exceeds the limit $<span class="math notranslate nohighlight">\(\max(\text{target}, 10^{-5})\)</span>$, the target being the
+exceeds the limit <span class="math notranslate nohighlight">\(\max(\text{target}, 10^{-5})\)</span>, the target being the
 call’s <code class="docutils literal notranslate"><span class="pre">reduction_target</span></code> or a rescue level’s own. The reason names the
 fallback, TIRust’s failure, the arithmetic, the estimate and the limit, e.g.</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>auto: TIRust refused or failed the point (...); the per-point NinjaRS
@@ -1065,9 +1061,9 @@ not see the double-double near-forward losses of NinjaRS
 rejection was found on the regular double-double points measured.</p></li>
 <li><p>The estimate is sampled, not a proven bound. Strongly suppressed helicity
 rows near exactly forward kinematics can be served beyond their own
-$<span class="math notranslate nohighlight">\(10^{-5}\)</span><span class="math notranslate nohighlight">\(: at `g g &gt; z z`, \)</span><span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span><span class="math notranslate nohighlight">\( in a rotated frame,
-double-double rows \)</span><span class="math notranslate nohighlight">\(5 \times 10^{-11}\)</span><span class="math notranslate nohighlight">\( of the largest were served
-\)</span><span class="math notranslate nohighlight">\(10^{-2}\)</span><span class="math notranslate nohighlight">\( off at a guard estimate of \)</span><span class="math notranslate nohighlight">\(10^{-5}\)</span>$.</p></li>
+<span class="math notranslate nohighlight">\(10^{-5}\)</span>: at <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, <span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span> in a rotated frame,
+double-double rows <span class="math notranslate nohighlight">\(5 \times 10^{-11}\)</span> of the largest were served
+<span class="math notranslate nohighlight">\(10^{-2}\)</span> off at a guard estimate of <span class="math notranslate nohighlight">\(10^{-5}\)</span>.</p></li>
 </ul>
 <p>In the SDKs the fallback is recorded in <code class="docutils literal notranslate"><span class="pre">diagnostics_json</span></code>: <code class="docutils literal notranslate"><span class="pre">&quot;reduction&quot;</span></code>
 holds <code class="docutils literal notranslate"><span class="pre">requested</span></code>, <code class="docutils literal notranslate"><span class="pre">effective</span></code>, <code class="docutils literal notranslate"><span class="pre">reason</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;fallback&quot;</span></code> and
@@ -1076,26 +1072,26 @@ evaluated again to <code class="docutils literal notranslate"><span class="pre">
 null: the point failed on NinjaRS too, or its guard rejected it). The SDK’s
 guard estimates are the Python API’s, bitwise or a few units in the last
 place apart (the SDK forms the color-metric norms of the inclusive
-$<span class="math notranslate nohighlight">\(\lvert\mathcal{M}\rvert^2\)</span>$ in binary64).</p>
+<span class="math notranslate nohighlight">\(\lvert\mathcal{M}\rvert^2\)</span> in binary64).</p>
 </section>
 </section>
 <section id="near-planar-ninjars-hazard">
 <h2>Near-planar NinjaRS hazard<a class="headerlink" href="#near-planar-ninjars-hazard" title="Link to this heading">¶</a></h2>
-<p>At near-planar $<span class="math notranslate nohighlight">\(2 \to 3\)</span><span class="math notranslate nohighlight">\( points (the event plane contains the beam: the
+<p>At near-planar <span class="math notranslate nohighlight">\(2 \to 3\)</span> points (the event plane contains the beam: the
 pentagon Gram determinant nearly vanishes) of pentagon families whose rank
-equals their propagator count (all-vector quark loops), NinjaRS's reduction
+equals their propagator count (all-vector quark loops), NinjaRS’s reduction
 can produce finite, badly wrong values in every arithmetic. Its box
-\)</span><span class="math notranslate nohighlight">\(\mu\)</span><span class="math notranslate nohighlight">\(-expansion's conditioning bound refuses such lanes typed (`Unstable`
-in the fast engine; `CutFailed { SingularParameter }` in the generic engine),
-so under `&quot;auto&quot;` the fallback fails them typed (in double-double the
-measured `g g &gt; z z z` points at tilts \)</span><span class="math notranslate nohighlight">\(0\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(10^{-14}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(10^{-13}\)</span>$ out
+<span class="math notranslate nohighlight">\(\mu\)</span>-expansion’s conditioning bound refuses such lanes typed (<code class="docutils literal notranslate"><span class="pre">Unstable</span></code>
+in the fast engine; <code class="docutils literal notranslate"><span class="pre">CutFailed</span> <span class="pre">{</span> <span class="pre">SingularParameter</span> <span class="pre">}</span></code> in the generic engine),
+so under <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> the fallback fails them typed (in double-double the
+measured <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">z</span></code> points at tilts <span class="math notranslate nohighlight">\(0\)</span>, <span class="math notranslate nohighlight">\(10^{-14}\)</span> and <span class="math notranslate nohighlight">\(10^{-13}\)</span> out
 of the plane). The guard stays as defence in depth.</p>
 <p>Measured without the bound (truth: TIRust at 78 digits): <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">z</span></code>
-tilted by $<span class="math notranslate nohighlight">\(\varepsilon\)</span><span class="math notranslate nohighlight">\( out of its plane was served wrong in binary64 from
-\)</span><span class="math notranslate nohighlight">\(\varepsilon \approx 5 \times 10^{-7}\)</span><span class="math notranslate nohighlight">\( (\)</span><span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span><span class="math notranslate nohighlight">\( off at \)</span><span class="math notranslate nohighlight">\(10^{-7}\)</span><span class="math notranslate nohighlight">\()
-down to at least \)</span><span class="math notranslate nohighlight">\(10^{-12}\)</span><span class="math notranslate nohighlight">\(; in double-double at \)</span><span class="math notranslate nohighlight">\(\varepsilon = 0\)</span><span class="math notranslate nohighlight">\( (up to
-\)</span><span class="math notranslate nohighlight">\(1.3 \times 10^{7}\)</span><span class="math notranslate nohighlight">\( off), \)</span><span class="math notranslate nohighlight">\(3.3 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( off at \)</span><span class="math notranslate nohighlight">\(10^{-14}\)</span><span class="math notranslate nohighlight">\( and
-within \)</span><span class="math notranslate nohighlight">\(2.1 \times 10^{-10}\)</span><span class="math notranslate nohighlight">\( from \)</span><span class="math notranslate nohighlight">\(10^{-13}\)</span>$ up.</p>
+tilted by <span class="math notranslate nohighlight">\(\varepsilon\)</span> out of its plane was served wrong in binary64 from
+<span class="math notranslate nohighlight">\(\varepsilon \approx 5 \times 10^{-7}\)</span> (<span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span> off at <span class="math notranslate nohighlight">\(10^{-7}\)</span>)
+down to at least <span class="math notranslate nohighlight">\(10^{-12}\)</span>; in double-double at <span class="math notranslate nohighlight">\(\varepsilon = 0\)</span> (up to
+<span class="math notranslate nohighlight">\(1.3 \times 10^{7}\)</span> off), <span class="math notranslate nohighlight">\(3.3 \times 10^{-6}\)</span> off at <span class="math notranslate nohighlight">\(10^{-14}\)</span> and
+within <span class="math notranslate nohighlight">\(2.1 \times 10^{-10}\)</span> from <span class="math notranslate nohighlight">\(10^{-13}\)</span> up.</p>
 <ul class="simple">
 <li><p>Measured affected: loop-induced <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">z</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">z</span> <span class="pre">g</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">a</span> <span class="pre">g</span></code>,
 <code class="docutils literal notranslate"><span class="pre">a</span> <span class="pre">g</span> <span class="pre">g</span></code> and <code class="docutils literal notranslate"><span class="pre">W+</span> <span class="pre">W-</span> <span class="pre">g</span></code>.</p></li>
@@ -1111,7 +1107,7 @@ in double-double and arbitrary precision (<code class="docutils literal notransl
 estimate).</p></li>
 </ul>
 <p>The binary64 engine refuses a flagged lane when the first-order rounding
-estimate of its boxes’ $<span class="math notranslate nohighlight">\(\mu\)</span><span class="math notranslate nohighlight">\(-expansion terms exceeds \)</span><span class="math notranslate nohighlight">\(2^{-17}\)</span>$ of the
+estimate of its boxes’ <span class="math notranslate nohighlight">\(\mu\)</span>-expansion terms exceeds <span class="math notranslate nohighlight">\(2^{-17}\)</span> of the
 lane’s value; the generic engine refuses every lane whose predicted loss of
 digits exceeds the carrier’s precision minus 14 bits. Failure texts name the
 test, what was found and what was allowed, for example</p>
@@ -1133,7 +1129,7 @@ uncertainty of its value. Per Laurent coefficient, pyAmpliCol sums that
 uncertainty and the size of each value over all NinjaRS lanes of a point,
 and fails the point (status <code class="docutils literal notranslate"><span class="pre">failed</span></code>, reason “NinjaRS tracked precision: the
 point’s lanes keep … tracked bits …”) when the largest summed
-uncertainty exceeds $<span class="math notranslate nohighlight">\(2^{-r}\)</span><span class="math notranslate nohighlight">\( of the largest summed size. \)</span><span class="math notranslate nohighlight">\(r\)</span>$ is NinjaRS’s
+uncertainty exceeds <span class="math notranslate nohighlight">\(2^{-r}\)</span> of the largest summed size. <span class="math notranslate nohighlight">\(r\)</span> is NinjaRS’s
 own rule for its master integrals at the working precision: 53 bits up to
 212 working bits, a quarter of them above, at most half (53 at 40 digits, 64
 at 57, 66 at 60, 83 at 80). Summed over the point, families that vanish
@@ -1148,21 +1144,21 @@ tests; <code class="docutils literal notranslate"><span class="pre">reduction_un
 double-double point is held to the analogous rule at that point: per
 Laurent coefficient, the tracked uncertainty of its arbitrary-precision
 value, summed over the point’s lanes rescued there, must stay below the
-point carrier’s unit roundoff ($<span class="math notranslate nohighlight">\(2^{-53}\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(2^{-106}\)</span>$) of the point’s
+point carrier’s unit roundoff (<span class="math notranslate nohighlight">\(2^{-53}\)</span>, <span class="math notranslate nohighlight">\(2^{-106}\)</span>) of the point’s
 summed lane sizes; otherwise those lanes count as refused at that last
 carrier and the point fails (“NinjaRS tracked precision: the N lanes
 rescued in arbitrary … keep … tracked bits …”).</p></li>
 <li><p>A rescue stack evaluates a failed point at its next level.</p></li>
 </ul>
 <p>What it catches: NinjaRS’s cut tests miss nearly degenerate box Gram
-determinants (a $<span class="math notranslate nohighlight">\(2 \to 3\)</span><span class="math notranslate nohighlight">\( point with a spatially collinear final state,
+determinants (a <span class="math notranslate nohighlight">\(2 \to 3\)</span> point with a spatially collinear final state,
 NinjaRS issue 15). Measured (truth: NinjaRS at 150 digits) on 200 points of
-HC05 `g g &gt; x0 g g` at \)</span><span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span><span class="math notranslate nohighlight">\( TeV, two such points were served as
-`success`, \)</span><span class="math notranslate nohighlight">\(3.4 \times 10^{18}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(9.4 \times 10^{13}\)</span><span class="math notranslate nohighlight">\( off at 57 digits
-(\)</span><span class="math notranslate nohighlight">\(4.7 \times 10^{34}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(6.7 \times 10^{30}\)</span><span class="math notranslate nohighlight">\( at 40, \)</span><span class="math notranslate nohighlight">\(8.2 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\(
-and \)</span><span class="math notranslate nohighlight">\(4.4 \times 10^{-11}\)</span><span class="math notranslate nohighlight">\( at 80). The test fails exactly these two at 40, 57,
+HC05 <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">g</span> <span class="pre">g</span></code> at <span class="math notranslate nohighlight">\(\sqrt{s} = 1\)</span> TeV, two such points were served as
+<code class="docutils literal notranslate"><span class="pre">success</span></code>, <span class="math notranslate nohighlight">\(3.4 \times 10^{18}\)</span> and <span class="math notranslate nohighlight">\(9.4 \times 10^{13}\)</span> off at 57 digits
+(<span class="math notranslate nohighlight">\(4.7 \times 10^{34}\)</span> and <span class="math notranslate nohighlight">\(6.7 \times 10^{30}\)</span> at 40, <span class="math notranslate nohighlight">\(8.2 \times 10^{-5}\)</span>
+and <span class="math notranslate nohighlight">\(4.4 \times 10^{-11}\)</span> at 80). The test fails exactly these two at 40, 57,
 60 and 80 digits (at 80 the second was right), and no other point; every
-other value is unchanged bitwise, the worst within \)</span><span class="math notranslate nohighlight">\(1.2 \times 10^{-10}\)</span>$
+other value is unchanged bitwise, the worst within <span class="math notranslate nohighlight">\(1.2 \times 10^{-10}\)</span>
 (40 digits). On <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span></code> and
 <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">g</span></code> at 40 and 57 digits it fails no point. The default rescue stack
 takes the two points from its 57-digit to its 500-digit level (a stack with
@@ -1189,41 +1185,41 @@ on-shell and momentum-conservation defect by about the inverse box Gram
 determinant. Neither the reduction-direction check nor a rotation re-test
 sees it (a rotation keeps the defect). Measured at near-forward <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span></code>
 points given as binary64 texts (gluon legs off shell by up to
-$<span class="math notranslate nohighlight">\(5.2 \times 10^{-13}\ \mathrm{GeV}^2\)</span><span class="math notranslate nohighlight">\(, Higgs legs by up to
-\)</span><span class="math notranslate nohighlight">\(2.0 \times 10^{-10}\ \mathrm{GeV}^2\)</span><span class="math notranslate nohighlight">\(): the \)</span><span class="math notranslate nohighlight">\(+-\)</span><span class="math notranslate nohighlight">\( helicity rows of
-`evaluate_resolved` (\)</span><span class="math notranslate nohighlight">\(10^{-13}\)</span><span class="math notranslate nohighlight">\( to \)</span><span class="math notranslate nohighlight">\(10^{-21}\)</span><span class="math notranslate nohighlight">\( of the \)</span><span class="math notranslate nohighlight">\(++\)</span><span class="math notranslate nohighlight">\( rows) moved
-\)</span><span class="math notranslate nohighlight">\(1.1 \times 10^{-4}\)</span><span class="math notranslate nohighlight">\( to \)</span><span class="math notranslate nohighlight">\(9.3 \times 10^{11}\)</span><span class="math notranslate nohighlight">\( from those of the exact point
+<span class="math notranslate nohighlight">\(5.2 \times 10^{-13}\ \mathrm{GeV}^2\)</span>, Higgs legs by up to
+<span class="math notranslate nohighlight">\(2.0 \times 10^{-10}\ \mathrm{GeV}^2\)</span>): the <span class="math notranslate nohighlight">\(+-\)</span> helicity rows of
+<code class="docutils literal notranslate"><span class="pre">evaluate_resolved</span></code> (<span class="math notranslate nohighlight">\(10^{-13}\)</span> to <span class="math notranslate nohighlight">\(10^{-21}\)</span> of the <span class="math notranslate nohighlight">\(++\)</span> rows) moved
+<span class="math notranslate nohighlight">\(1.1 \times 10^{-4}\)</span> to <span class="math notranslate nohighlight">\(9.3 \times 10^{11}\)</span> from those of the exact point
 nearby on NinjaRS, while the summed value stayed within
-\)</span><span class="math notranslate nohighlight">\(1.2 \times 10^{-9}\)</span><span class="math notranslate nohighlight">\(. The kinematics improvement removes that defect. On
-exactly on-shell, momentum-conserving points double-double's own rounding
-remains: there `&quot;auto&quot;` served the \)</span><span class="math notranslate nohighlight">\(+-\)</span><span class="math notranslate nohighlight">\( rows of one point
-\)</span><span class="math notranslate nohighlight">\(1.8 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(2.0 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( off with the guard's estimate
-\)</span><span class="math notranslate nohighlight">\(9.3 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\(, inside its limit. This is the guard's known
+<span class="math notranslate nohighlight">\(1.2 \times 10^{-9}\)</span>. The kinematics improvement removes that defect. On
+exactly on-shell, momentum-conserving points double-double’s own rounding
+remains: there <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> served the <span class="math notranslate nohighlight">\(+-\)</span> rows of one point
+<span class="math notranslate nohighlight">\(1.8 \times 10^{-5}\)</span> and <span class="math notranslate nohighlight">\(2.0 \times 10^{-5}\)</span> off with the guard’s estimate
+<span class="math notranslate nohighlight">\(9.3 \times 10^{-6}\)</span>, inside its limit. This is the guard’s known
 limitation: strongly suppressed helicity rows near exactly forward
-kinematics can be served beyond their own \)</span><span class="math notranslate nohighlight">\(10^{-5}\)</span>$; the summed
+kinematics can be served beyond their own <span class="math notranslate nohighlight">\(10^{-5}\)</span>; the summed
 observables are not affected at that level.</p>
-<p><strong>Near-forward accuracy, measured.</strong> At a nearly degenerate $<span class="math notranslate nohighlight">\(2 \to 2\)</span><span class="math notranslate nohighlight">\(
+<p><strong>Near-forward accuracy, measured.</strong> At a nearly degenerate <span class="math notranslate nohighlight">\(2 \to 2\)</span>
 (sub-)box (a small transverse momentum or a pair near its threshold) a
 binary64 call without stability checks can be far off with no estimate
-(NinjaRS's binary64 engine and oneloop's binary64 box integral): `g g &gt; z z`
-at \)</span><span class="math notranslate nohighlight">\(\sqrt{s} = 500\)</span><span class="math notranslate nohighlight">\( GeV and \)</span><span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span><span class="math notranslate nohighlight">\( is off by a factor
-\)</span><span class="math notranslate nohighlight">\(10^{18}\)</span><span class="math notranslate nohighlight">\(. The recommended checks flag such values and the rescue evaluates
+(NinjaRS’s binary64 engine and oneloop’s binary64 box integral): <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>
+at <span class="math notranslate nohighlight">\(\sqrt{s} = 500\)</span> GeV and <span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span> is off by a factor
+<span class="math notranslate nohighlight">\(10^{18}\)</span>. The recommended checks flag such values and the rescue evaluates
 them in double-double or arbitrary precision on the improved point (within
-\)</span><span class="math notranslate nohighlight">\(10^{-5}\)</span><span class="math notranslate nohighlight">\( on the points measured). An estimate is not a bound: at
-\)</span><span class="math notranslate nohighlight">\(W^+W^-\)</span><span class="math notranslate nohighlight">\( production at 1 TeV with \)</span><span class="math notranslate nohighlight">\(p_T = 4.9\)</span><span class="math notranslate nohighlight">\( GeV the binary64 estimate
-\)</span><span class="math notranslate nohighlight">\(9.2 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( accepts a value \)</span><span class="math notranslate nohighlight">\(4.8 \times 10^{-5}\)</span><span class="math notranslate nohighlight">\( off. Resolved
-outputs far below the point's largest need about
-\)</span><span class="math notranslate nohighlight">\(\log_{10}(\text{largest}/\text{output})\)</span>$ plus the conditioning plus the
+<span class="math notranslate nohighlight">\(10^{-5}\)</span> on the points measured). An estimate is not a bound: at
+<span class="math notranslate nohighlight">\(W^+W^-\)</span> production at 1 TeV with <span class="math notranslate nohighlight">\(p_T = 4.9\)</span> GeV the binary64 estimate
+<span class="math notranslate nohighlight">\(9.2 \times 10^{-6}\)</span> accepts a value <span class="math notranslate nohighlight">\(4.8 \times 10^{-5}\)</span> off. Resolved
+outputs far below the point’s largest need about
+<span class="math notranslate nohighlight">\(\log_{10}(\text{largest}/\text{output})\)</span> plus the conditioning plus the
 target’s digits of working precision: TIRust at 20 to 32 digits can serve
 them badly off, which the recommended checks flag.</p>
 <p><strong>Forward, backward and boosted binary64, measured</strong> (one point each,
 against 60 digits): <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">a</span> <span class="pre">g</span></code> (default reduction) is off by
-$<span class="math notranslate nohighlight">\(2 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( relative at \)</span><span class="math notranslate nohighlight">\(\lvert t\rvert/s = 10^{-5}\)</span><span class="math notranslate nohighlight">\(,
-\)</span><span class="math notranslate nohighlight">\(5 \times 10^{-4}\)</span><span class="math notranslate nohighlight">\( at \)</span><span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span><span class="math notranslate nohighlight">\( at \)</span><span class="math notranslate nohighlight">\(10^{-7}\)</span><span class="math notranslate nohighlight">\(; at
-\)</span><span class="math notranslate nohighlight">\(\lvert t\rvert/s = 0.3\)</span><span class="math notranslate nohighlight">\( it is off by \)</span><span class="math notranslate nohighlight">\(4 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( at a boost
-\)</span><span class="math notranslate nohighlight">\(\gamma = 200\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(3 \times 10^{-4}\)</span><span class="math notranslate nohighlight">\( at 1000. At each point the stability
+<span class="math notranslate nohighlight">\(2 \times 10^{-6}\)</span> relative at <span class="math notranslate nohighlight">\(\lvert t\rvert/s = 10^{-5}\)</span>,
+<span class="math notranslate nohighlight">\(5 \times 10^{-4}\)</span> at <span class="math notranslate nohighlight">\(10^{-6}\)</span> and <span class="math notranslate nohighlight">\(2 \times 10^{-2}\)</span> at <span class="math notranslate nohighlight">\(10^{-7}\)</span>; at
+<span class="math notranslate nohighlight">\(\lvert t\rvert/s = 0.3\)</span> it is off by <span class="math notranslate nohighlight">\(4 \times 10^{-6}\)</span> at a boost
+<span class="math notranslate nohighlight">\(\gamma = 200\)</span> and <span class="math notranslate nohighlight">\(3 \times 10^{-4}\)</span> at 1000. At each point the stability
 estimate is larger than the error (much larger in the boosted frames);
-double-double is right to \)</span><span class="math notranslate nohighlight">\(10^{-15}\)</span>$ at every point quoted.</p>
+double-double is right to <span class="math notranslate nohighlight">\(10^{-15}\)</span> at every point quoted.</p>
 </section>
 <section id="unchecked-reductions">
 <h2>Unchecked reductions<a class="headerlink" href="#unchecked-reductions" title="Link to this heading">¶</a></h2>
@@ -1255,7 +1251,7 @@ affine-relation variants), a non-finite output (TIRust’s “nonfinite
 direct-engine coefficient”, a non-finite numerator, NinjaRS’s
 <code class="docutils literal notranslate"><span class="pre">NonFinite</span></code>), a master failure (<code class="docutils literal notranslate"><span class="pre">MasterFailure</span></code>, <code class="docutils literal notranslate"><span class="pre">MasterFailed</span></code>), TIRust’s
 <code class="docutils literal notranslate"><span class="pre">InvalidInput</span></code>, and a NinjaRS lane refused as <code class="docutils literal notranslate"><span class="pre">Unstable</span></code> (a cut whose two
-momenta span a Euclidean plane, a near-planar box $<span class="math notranslate nohighlight">\(\mu\)</span>$-expansion). A
+momenta span a Euclidean plane, a near-planar box <span class="math notranslate nohighlight">\(\mu\)</span>-expansion). A
 family outside TIRust’s capability stays a call-level <code class="docutils literal notranslate"><span class="pre">ReductionUnavailable</span></code>.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code></strong> keeps its rule, each backend in its unchecked form. Its
 per-point fallback acts only on the residual failures, and in
@@ -1279,12 +1275,12 @@ value that is not a bool is refused (<code class="docutils literal notranslate">
 <p>Record: <code class="docutils literal notranslate"><span class="pre">performance_reports/loop/data/li-unchecked-accuracy.json</span></code>. Binary64
 finite part through the Python API (<code class="docutils literal notranslate"><span class="pre">Runtime.load(artifact,</span> <span class="pre">reduction_unchecked=True)</span></code>, <code class="docutils literal notranslate"><span class="pre">evaluate(points,</span> <span class="pre">mu_r2=...,</span> <span class="pre">poles=&quot;none&quot;,</span> <span class="pre">on_failure=&quot;return&quot;,</span> <span class="pre">reduction=&quot;tirust&quot;</span> <span class="pre">|</span> <span class="pre">&quot;ninjars&quot;)</span></code>) on each row’s first
 stream points against TIRust at 256 bits with supplied invariants: the
-largest relative error over the points, then the points above $<span class="math notranslate nohighlight">\(10^{-5}\)</span><span class="math notranslate nohighlight">\( and
-the points that fail. TIRust's errors above \)</span><span class="math notranslate nohighlight">\(10^{-5}\)</span><span class="math notranslate nohighlight">\( all come from rows its
-last resort serves. NinjaRS's zero thresholds return finite values off by up
-to \)</span><span class="math notranslate nohighlight">\(10^{64}\)</span><span class="math notranslate nohighlight">\( where its checks refuse the point (`g g &gt; h h h`: a box whose
+largest relative error over the points, then the points above <span class="math notranslate nohighlight">\(10^{-5}\)</span> and
+the points that fail. TIRust’s errors above <span class="math notranslate nohighlight">\(10^{-5}\)</span> all come from rows its
+last resort serves. NinjaRS’s zero thresholds return finite values off by up
+to <span class="math notranslate nohighlight">\(10^{64}\)</span> where its checks refuse the point (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span> <span class="pre">h</span> <span class="pre">h</span></code>: a box whose
 three momenta are linearly dependent, which only its noise tests catch), and
-keep its few points off by up to \)</span><span class="math notranslate nohighlight">\(3 \times 10^{-3}\)</span>$ that the checked mode
+keep its few points off by up to <span class="math notranslate nohighlight">\(3 \times 10^{-3}\)</span> that the checked mode
 serves as well (a triangle cut with a small Gram determinant). Its
 conditioning bound refuses the near-planar <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">z</span></code> points in both modes.</p>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -1528,25 +1524,25 @@ reference executor, which refuses it.</p>
 <section id="estimates-absolute-errors-and-the-finiteness-ratio">
 <h2>Estimates, absolute errors and the finiteness ratio<a class="headerlink" href="#estimates-absolute-errors-and-the-finiteness-ratio" title="Link to this heading">¶</a></h2>
 <p>With stability checks every estimate carries, besides the relative
-estimates, the absolute estimate $<span class="math notranslate nohighlight">\(E\)</span><span class="math notranslate nohighlight">\( per sector and Laurent coefficient
-(`absolute`), the scale \)</span><span class="math notranslate nohighlight">\(S\)</span><span class="math notranslate nohighlight">\( it is measured against (`magnitude`, the size of
-the contributions before they cancel) and their largest ratio (`scale`). A
-value with \)</span><span class="math notranslate nohighlight">\(\lvert c\rvert \le E\)</span><span class="math notranslate nohighlight">\( is zero within the estimate. In arbitrary
+estimates, the absolute estimate <span class="math notranslate nohighlight">\(E\)</span> per sector and Laurent coefficient
+(<code class="docutils literal notranslate"><span class="pre">absolute</span></code>), the scale <span class="math notranslate nohighlight">\(S\)</span> it is measured against (<code class="docutils literal notranslate"><span class="pre">magnitude</span></code>, the size of
+the contributions before they cancel) and their largest ratio (<code class="docutils literal notranslate"><span class="pre">scale</span></code>). A
+value with <span class="math notranslate nohighlight">\(\lvert c\rvert \le E\)</span> is zero within the estimate. In arbitrary
 precision the ratios are formed from exponent-safe sizes, so they stay right
-beyond binary64's exponent range (at 500 digits, say); `absolute` and
-`magnitude` are binary64 floats and read 0.0 below it. For a loop-induced
-result the pole estimates are \)</span><span class="math notranslate nohighlight">\(E/S\)</span>$ as well.</p>
+beyond binary64’s exponent range (at 500 digits, say); <code class="docutils literal notranslate"><span class="pre">absolute</span></code> and
+<code class="docutils literal notranslate"><span class="pre">magnitude</span></code> are binary64 floats and read 0.0 below it. For a loop-induced
+result the pole estimates are <span class="math notranslate nohighlight">\(E/S\)</span> as well.</p>
 <p>Each lane’s <code class="docutils literal notranslate"><span class="pre">finiteness</span></code> is the amplitude-level finiteness ratio of a
-loop-induced point: the largest $<span class="math notranslate nohighlight">\(\lVert a_{-k}\rVert_G / S_k(h)\)</span><span class="math notranslate nohighlight">\( over its
-loop orders, helicity rows and poles, of the order of the carrier's unit
+loop-induced point: the largest <span class="math notranslate nohighlight">\(\lVert a_{-k}\rVert_G / S_k(h)\)</span> over its
+loop orders, helicity rows and poles, of the order of the carrier’s unit
 roundoff for a finite amplitude. It exists exactly when the call computes the
-poles and requests stability checks (a bare `VirtualStabilityChecks()`
-enables none), and is `None` otherwise, also for `poles=&quot;none&quot;`. Its scale
-\)</span><span class="math notranslate nohighlight">\(S_k(h)\)</span><span class="math notranslate nohighlight">\( is the row's term floor, the amplitude's size before the
-reduction's own cancellations, which needs every family's tensor moments at
+poles and requests stability checks (a bare <code class="docutils literal notranslate"><span class="pre">VirtualStabilityChecks()</span></code>
+enables none), and is <code class="docutils literal notranslate"><span class="pre">None</span></code> otherwise, also for <code class="docutils literal notranslate"><span class="pre">poles=&quot;none&quot;</span></code>. Its scale
+<span class="math notranslate nohighlight">\(S_k(h)\)</span> is the row’s term floor, the amplitude’s size before the
+reduction’s own cancellations, which needs every family’s tensor moments at
 the point (one unit-numerator reduction per family monomial and point with
-NinjaRS: 1.3 times a plain evaluation on `g g &gt; z z`, 2 times on `g g &gt; h`).
-The checks form it anyway, as the floor of \)</span><span class="math notranslate nohighlight">\(E\)</span>$; a call without checks pays
+NinjaRS: 1.3 times a plain evaluation on <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code>, 2 times on <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">h</span></code>).
+The checks form it anyway, as the floor of <span class="math notranslate nohighlight">\(E\)</span>; a call without checks pays
 nothing for it. Without the ratio the computed poles still vanish against the
 finite part, a necessary-only cross-check.</p>
 <p>An artifact generated with <code class="docutils literal notranslate"><span class="pre">generation.loop_induced_probes</span> <span class="pre">=</span> <span class="pre">true</span></code> (off by
@@ -1555,33 +1551,33 @@ where binary64 failed or was refused, in double-double. A failed probe
 refuses the process unless <code class="docutils literal notranslate"><span class="pre">generation.allow_failed_probes</span></code>, which is
 recorded; without the option the record reads <code class="docutils literal notranslate"><span class="pre">{&quot;status&quot;:</span> <span class="pre">&quot;off&quot;}</span></code>. An exact
 color zero (every color coefficient of the loop amplitude vanishes at
-$<span class="math notranslate nohighlight">\(N_c = 3\)</span><span class="math notranslate nohighlight">\(, as for `h &gt; g a`, \)</span><span class="math notranslate nohighlight">\(\mathrm{Tr}\, T^a = 0\)</span>$) evaluates to an exact
+<span class="math notranslate nohighlight">\(N_c = 3\)</span>, as for <code class="docutils literal notranslate"><span class="pre">h</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">a</span></code>, <span class="math notranslate nohighlight">\(\mathrm{Tr}\, T^a = 0\)</span>) evaluates to an exact
 0 and its lanes say so.</p>
 <section id="the-floor-weight-of-loop-induced-estimates">
 <h3>The floor weight of loop-induced estimates<a class="headerlink" href="#the-floor-weight-of-loop-induced-estimates" title="Link to this heading">¶</a></h3>
-<p>The floor weight $<span class="math notranslate nohighlight">\(w\)</span><span class="math notranslate nohighlight">\( (`stability_checks.floor_weight`,
-`--stability-floor-weight`, `VirtualStabilityChecks(..., floor_weight=)`,
-`VirtualRescueLevel(..., floor_weight=)`, SDK
-`rusticol_virtual_set_stability_floor_weight`) weighs the first-order term of
-a loop-induced estimate's rounding floor, \)</span><span class="math notranslate nohighlight">\(w \cdot 2^{14} u\,(N S' + S N')\)</span><span class="math notranslate nohighlight">\(,
-with \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( the size of the computed amplitude and \)</span><span class="math notranslate nohighlight">\(S\)</span><span class="math notranslate nohighlight">\( the size of what
-cancelled in it, per side of \)</span><span class="math notranslate nohighlight">\(\lvert\mathcal{M}\rvert^2\)</span>$. The floor stands for
+<p>The floor weight <span class="math notranslate nohighlight">\(w\)</span> (<code class="docutils literal notranslate"><span class="pre">stability_checks.floor_weight</span></code>,
+<code class="docutils literal notranslate"><span class="pre">--stability-floor-weight</span></code>, <code class="docutils literal notranslate"><span class="pre">VirtualStabilityChecks(...,</span> <span class="pre">floor_weight=)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">VirtualRescueLevel(...,</span> <span class="pre">floor_weight=)</span></code>, SDK
+<code class="docutils literal notranslate"><span class="pre">rusticol_virtual_set_stability_floor_weight</span></code>) weighs the first-order term of
+a loop-induced estimate’s rounding floor, <span class="math notranslate nohighlight">\(w \cdot 2^{14} u\,(N S' + S N')\)</span>,
+with <span class="math notranslate nohighlight">\(N\)</span> the size of the computed amplitude and <span class="math notranslate nohighlight">\(S\)</span> the size of what
+cancelled in it, per side of <span class="math notranslate nohighlight">\(\lvert\mathcal{M}\rvert^2\)</span>. The floor stands for
 the roundings no stability check samples.</p>
 <ul class="simple">
-<li><p>With $<span class="math notranslate nohighlight">\(w = 1\)</span><span class="math notranslate nohighlight">\( it has its calibrated coverage: on 95,857 binary64 reference
+<li><p>With <span class="math notranslate nohighlight">\(w = 1\)</span> it has its calibrated coverage: on 95,857 binary64 reference
 points of both backends, every point the earlier floor covered stays within
-ten times \)</span><span class="math notranslate nohighlight">\(E\)</span><span class="math notranslate nohighlight">\( and fewer than 1 in \)</span><span class="math notranslate nohighlight">\(10^4\)</span><span class="math notranslate nohighlight">\( exceed \)</span><span class="math notranslate nohighlight">\(E\)</span>$.</p></li>
+ten times <span class="math notranslate nohighlight">\(E\)</span> and fewer than 1 in <span class="math notranslate nohighlight">\(10^4\)</span> exceed <span class="math notranslate nohighlight">\(E\)</span>.</p></li>
 <li><p>Unset, the default depends on the highest-point loop the process reduces,
-in whole floor units ($<span class="math notranslate nohighlight">\(w \cdot 2^{14}\)</span><span class="math notranslate nohighlight">\(): \)</span><span class="math notranslate nohighlight">\(2^{14}\)</span><span class="math notranslate nohighlight">\( units (\)</span><span class="math notranslate nohighlight">\(w = 1\)</span><span class="math notranslate nohighlight">\() up to
-pentagons, \)</span><span class="math notranslate nohighlight">\(2^8\)</span><span class="math notranslate nohighlight">\( (\)</span><span class="math notranslate nohighlight">\(w = 2^{-6}\)</span><span class="math notranslate nohighlight">\() for hexagons, 4 (\)</span><span class="math notranslate nohighlight">\(w = 2^{-12}\)</span>$) for
+in whole floor units (<span class="math notranslate nohighlight">\(w \cdot 2^{14}\)</span>): <span class="math notranslate nohighlight">\(2^{14}\)</span> units (<span class="math notranslate nohighlight">\(w = 1\)</span>) up to
+pentagons, <span class="math notranslate nohighlight">\(2^8\)</span> (<span class="math notranslate nohighlight">\(w = 2^{-6}\)</span>) for hexagons, 4 (<span class="math notranslate nohighlight">\(w = 2^{-12}\)</span>) for
 heptagons and above, not extrapolated beyond. Box and pentagon processes
 have misses below the calibrated count; the hexagon value rests on 2,662
 reference points, the heptagon value on projections of stored estimates
 (693 points), where the full floor overestimates the error by about four
 digits and 4 units leave a typical one-digit overestimate
 (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>).</p></li>
-<li><p>$<span class="math notranslate nohighlight">\(w = 0\)</span><span class="math notranslate nohighlight">\( leaves twice the checks plus the second-order term
-\)</span><span class="math notranslate nohighlight">\((16u)^2 S S'\)</span>$, which keeps an exact zero “zero within its estimate”. A
+<li><p><span class="math notranslate nohighlight">\(w = 0\)</span> leaves twice the checks plus the second-order term
+<span class="math notranslate nohighlight">\((16u)^2 S S'\)</span>, which keeps an exact zero “zero within its estimate”. A
 weight that is set applies to every process.</p></li>
 <li><p>Precedence per call: a rescue level’s own weight, else the call’s checks’,
 else the runtime options’, else the process’s default. A layer that names
@@ -1592,7 +1588,7 @@ best-effort pass, the profile’s default set, the rescue levels).</p></li>
 setting (the last call wins; NaN restores the default), which
 <code class="docutils literal notranslate"><span class="pre">rusticol_virtual_set_stability_checks</span></code> keeps.</p></li>
 <li><p>The weight changes no value and no other estimate (the fallback guard
-keeps deciding with $<span class="math notranslate nohighlight">\(16u\,S\)</span>$); every estimate reports its weight
+keeps deciding with <span class="math notranslate nohighlight">\(16u\,S\)</span>); every estimate reports its weight
 (<code class="docutils literal notranslate"><span class="pre">VirtualStabilityEstimate.floor_weight</span></code>).</p></li>
 </ul>
 </section>
@@ -1619,8 +1615,8 @@ and on-shell external legs in that carrier, with the call’s
 why the rescue cannot live inside the reduction library alone: from its
 binary64 inputs lifted exactly, the shifts and invariants stay
 inconsistent at binary64’s rounding, which the reduction of such a lane
-amplifies (measured on NinjaRS: $<span class="math notranslate nohighlight">\(9 \times 10^{-3}\)</span><span class="math notranslate nohighlight">\( relative at worst on
-`g g &gt; g g g`, \)</span><span class="math notranslate nohighlight">\(9 \times 10^{-10}\)</span>$ from the rebuilt inputs); only
+amplifies (measured on NinjaRS: <span class="math notranslate nohighlight">\(9 \times 10^{-3}\)</span> relative at worst on
+<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, <span class="math notranslate nohighlight">\(9 \times 10^{-10}\)</span> from the rebuilt inputs); only
 pyAmpliCol holds the point’s exact momenta.</p></li>
 <li><p><strong>Result.</strong> The lane’s result, rounded to binary64, takes its place in the
 point’s binary64 sum; every other lane, and every point without a refused
@@ -1632,8 +1628,8 @@ direct reduction or in the reduction-direction check’s re-test frame, and a
 rescued lane is served in both frames. With a reduction-direction check in
 the call’s checks (also the default set on TIRust’s points), a lane accepted
 directly but refused in the re-test frame is rescued, so the point’s value
-can differ, at the rescued lane’s rounding ($<span class="math notranslate nohighlight">\(3 \times 10^{-15}\)</span><span class="math notranslate nohighlight">\( relative on
-one \)</span><span class="math notranslate nohighlight">\(2 \to 6\)</span>$ gluon point; no case on 282 flat <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points), from
+can differ, at the rescued lane’s rounding (<span class="math notranslate nohighlight">\(3 \times 10^{-15}\)</span> relative on
+one <span class="math notranslate nohighlight">\(2 \to 6\)</span> gluon point; no case on 282 flat <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points), from
 the same point evaluated with checks without a reduction check.</p></li>
 <li><p><strong>Accuracy.</strong> The reduction is linear in the coefficients, and the tensor
 integrals they multiply are smooth where a Gram determinant is small: the
@@ -1660,8 +1656,8 @@ output. The re-run costs a whole checked evaluation of the rescued points
 0.22 s for a direct call with the rotation and the rescaled check); a
 best-effort point with rescued lanes is re-run too.</p></li>
 <li><p><strong>Accepted lanes are never rescued</strong>, however inaccurate. On flat
-$<span class="math notranslate nohighlight">\(2 \to 6\)</span><span class="math notranslate nohighlight">\( gluon points (NinjaRS, binary64, one rotation) 23 of 32 points
-are accepted, and 10 of those have an estimate above \)</span><span class="math notranslate nohighlight">\(10^{-5}\)</span>$, 3 of them
+<span class="math notranslate nohighlight">\(2 \to 6\)</span> gluon points (NinjaRS, binary64, one rotation) 23 of 32 points
+are accepted, and 10 of those have an estimate above <span class="math notranslate nohighlight">\(10^{-5}\)</span>, 3 of them
 above 1.</p></li>
 </ul>
 <p><strong>Record.</strong> <code class="docutils literal notranslate"><span class="pre">lane.lane_rescue</span></code> (a <code class="docutils literal notranslate"><span class="pre">VirtualLaneRescue</span></code>, <code class="docutils literal notranslate"><span class="pre">None</span></code> without one)
@@ -1701,7 +1697,7 @@ reduction serves, an error estimate: the unit roundoff times the moduli of the
 terms it summed (each coefficient times its master integral, and the
 rational terms), over the lane’s finite part. A lane whose estimate exceeds
 its target (a nearly degenerate cut, for example a two-mass triangle with
-$<span class="math notranslate nohighlight">\(P^2\)</span><span class="math notranslate nohighlight">\( close to \)</span><span class="math notranslate nohighlight">\(Q^2\)</span>$ in <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, cancels its bubble coefficients by
+<span class="math notranslate nohighlight">\(P^2\)</span> close to <span class="math notranslate nohighlight">\(Q^2\)</span> in <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, cancels its bubble coefficients by
 many orders) is reduced again, within NinjaRS, in double-double: every cut
 level and master at the point improved in double-double (pyAmpliCol’s
 kinematics improvement, the same point the lane rescue and a double-double
@@ -1732,9 +1728,9 @@ improved point reaches. In the SDKs the rescues’ improved points follow
 <p><strong>The lane target.</strong> It is the call’s <code class="docutils literal notranslate"><span class="pre">reduction_target</span></code> divided by a safety
 factor of 64 (<code class="docutils literal notranslate"><span class="pre">reduction_policy::RESCUE_SAFETY</span></code>). A point’s error is at most
 its largest lane error times the cross-lane condition number
-$<span class="math notranslate nohighlight">\(\sum\lvert\ell\rvert / \lvert\sum \ell\rvert\)</span><span class="math notranslate nohighlight">\( (measured 1.5 to 12 on
-`g g &gt; g g g`, growing with the number of lanes), and NinjaRS's estimate bounds
-a lane's error, so a lane target of \)</span><span class="math notranslate nohighlight">\(\text{target}/64\)</span>$ keeps the point within
+<span class="math notranslate nohighlight">\(\sum\lvert\ell\rvert / \lvert\sum \ell\rvert\)</span> (measured 1.5 to 12 on
+<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, growing with the number of lanes), and NinjaRS’s estimate bounds
+a lane’s error, so a lane target of <span class="math notranslate nohighlight">\(\text{target}/64\)</span> keeps the point within
 the target where the lanes cancel by less than 64 (a margin of about 5 over
 five gluons for higher multiplicities). Measured (checked binary64 against
 double-double references on <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code>, <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span></code> and
@@ -1759,8 +1755,8 @@ catastrophic): the rescue removes the loss of all digits, not the
 coefficients’ rounding. The SDKs’ per-point diagnostics do not record which
 lanes NinjaRS rescued; the Python API, the CLI and <code class="docutils literal notranslate"><span class="pre">profile</span></code>’s records do.</p>
 <p><strong>The generic engine’s ladder.</strong> NinjaRS’s generic engine (the binary64
-lanes routed to it, squared masses or invariants between 0 and $<span class="math notranslate nohighlight">\(10^{-9}\)</span><span class="math notranslate nohighlight">\( in
-the model's units or an invariant within \)</span><span class="math notranslate nohighlight">\(10^{-9}\)</span>$ of a real squared mass,
+lanes routed to it, squared masses or invariants between 0 and <span class="math notranslate nohighlight">\(10^{-9}\)</span> in
+the model’s units or an invariant within <span class="math notranslate nohighlight">\(10^{-9}\)</span> of a real squared mass,
 and every double-double and arbitrary-precision evaluation) has the same
 rescue in the checked mode: the same lane target, a lane whose measured loss
 misses it reduced again in a higher precision chosen from the loss
@@ -1771,7 +1767,7 @@ default target a double-double evaluation’s lanes keep about 70 of their 106
 bits even at the worst <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> points measured, so the ladder rarely
 acts there; a smaller target makes it act. The unchecked mode runs neither.</p>
 <p><strong>Limits.</strong> Lane results of subnormal magnitude (below about
-$<span class="math notranslate nohighlight">\(2.2 \times 10^{-308}\)</span>$) from the fast engine are outside the rescue’s
+<span class="math notranslate nohighlight">\(2.2 \times 10^{-308}\)</span>) from the fast engine are outside the rescue’s
 accuracy coverage; the generic engine’s ladder never serves a subnormal value
 as a success. The improved kinematics (pyAmpliCol’s and a caller’s
 higher-accuracy input) feed the fast engine’s rescue only: the generic
@@ -1881,7 +1877,7 @@ points only, whatever checks the call asked for:</p>
 </div>
 <p>Why: one rotation alone under-states the error of an unchecked TIRust value
 of a Born-interfered process. Measured with one default rotation (explicit
-TIRust, binary64, flat points seed 1 at $<span class="math notranslate nohighlight">\(\sqrt{s} = 1000\)</span>$, truth
+TIRust, binary64, flat points seed 1 at <span class="math notranslate nohighlight">\(\sqrt{s} = 1000\)</span>, truth
 double-double): the one-rotation estimate covered the true error of 220 of
 722 <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span> <span class="pre">g</span></code> best-effort points and 39 of 65 <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">e+</span> <span class="pre">e-</span></code>
 ones; with the recommended checks included, 722 of 722 and 65 of 65 (the C
@@ -1936,7 +1932,7 @@ cannot serve the level’s carrier is refused (<code class="docutils literal not
 switched. <code class="docutils literal notranslate"><span class="pre">result.rescue[i].attempts</span></code> shows the backend of every level a
 point reached; <code class="docutils literal notranslate"><span class="pre">result.rescue[i].reduction</span></code> is the returning level’s.</p>
 <p><strong>Default stacks.</strong> <code class="docutils literal notranslate"><span class="pre">VirtualRescuePolicy()</span></code>: binary64, double-double, 57
-digits, 500 digits, each with target $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$ on the relative estimate, one
+digits, 500 digits, each with target <span class="math notranslate nohighlight">\(10^{-5}\)</span> on the relative estimate, one
 rotation <code class="docutils literal notranslate"><span class="pre">&quot;euler:0.1,0.2,0.3&quot;</span></code> and the rescaled reduction check, every level
 <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>. For a loop-induced call requesting <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> it is the loop-induced
 default stack: TIRust in binary64, then NinjaRS in binary64, then the
@@ -1946,21 +1942,21 @@ level. A call naming a backend runs the default ladder on that one backend.
 A stack you build keeps each level’s named backend.</p>
 <p><strong>Rotations.</strong> <code class="docutils literal notranslate"><span class="pre">rotations</span></code> takes a count of default rotations, exact
 <code class="docutils literal notranslate"><span class="pre">Rotation</span></code> records or rotation text, including gammaloop’s Euler rotation
-<code class="docutils literal notranslate"><span class="pre">&quot;euler:&lt;alpha&gt;,&lt;beta&gt;,&lt;gamma&gt;&quot;</span></code> $<span class="math notranslate nohighlight">\(= R_z(\gamma)\,R_y(\beta)\,R_x(\alpha)\)</span>$ in
+<code class="docutils literal notranslate"><span class="pre">&quot;euler:&lt;alpha&gt;,&lt;beta&gt;,&lt;gamma&gt;&quot;</span></code> <span class="math notranslate nohighlight">\(= R_z(\gamma)\,R_y(\beta)\,R_x(\alpha)\)</span> in
 radians, rounded once to an exact rotation.</p>
 <p><strong>The stall rule.</strong> Accepted points are never evaluated again. A point whose
 estimate grew, against the next lower precision (the same backend’s estimate
 there, else the larger where two backends ran), at least by the square root
 of the two levels’ unit-roundoff ratio is not escalated: that is the
-signature of a numerical zero (its value is rounding of size $<span class="math notranslate nohighlight">\(u^2\)</span><span class="math notranslate nohighlight">\( while
-its error falls like \)</span><span class="math notranslate nohighlight">\(u\)</span><span class="math notranslate nohighlight">\(, so its relative estimate grows like \)</span><span class="math notranslate nohighlight">\(1/u\)</span><span class="math notranslate nohighlight">\(). It
-keeps that level's value with the target not met, detail `not escalated`.
-This stops an integrated zero (`g g &gt; z`, Landau-Yang: \)</span><span class="math notranslate nohighlight">\(4.7 \times 10^{15}\)</span><span class="math notranslate nohighlight">\(
-in binary64, \)</span><span class="math notranslate nohighlight">\(8.4 \times 10^{33}\)</span><span class="math notranslate nohighlight">\( in double-double, a growth of
-\)</span><span class="math notranslate nohighlight">\(1.8 \times 10^{18}\)</span><span class="math notranslate nohighlight">\( against the \)</span><span class="math notranslate nohighlight">\(4.7 \times 10^{7}\)</span><span class="math notranslate nohighlight">\( needed) at double-double.
-A real point escalates: its estimate falls with \)</span><span class="math notranslate nohighlight">\(u\)</span><span class="math notranslate nohighlight">\(, or at a ruined point
+signature of a numerical zero (its value is rounding of size <span class="math notranslate nohighlight">\(u^2\)</span> while
+its error falls like <span class="math notranslate nohighlight">\(u\)</span>, so its relative estimate grows like <span class="math notranslate nohighlight">\(1/u\)</span>). It
+keeps that level’s value with the target not met, detail <code class="docutils literal notranslate"><span class="pre">not</span> <span class="pre">escalated</span></code>.
+This stops an integrated zero (<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span></code>, Landau-Yang: <span class="math notranslate nohighlight">\(4.7 \times 10^{15}\)</span>
+in binary64, <span class="math notranslate nohighlight">\(8.4 \times 10^{33}\)</span> in double-double, a growth of
+<span class="math notranslate nohighlight">\(1.8 \times 10^{18}\)</span> against the <span class="math notranslate nohighlight">\(4.7 \times 10^{7}\)</span> needed) at double-double.
+A real point escalates: its estimate falls with <span class="math notranslate nohighlight">\(u\)</span>, or at a ruined point
 stays flat and noisy above 1 (HC05 point 29: 13.96 at 50 digits, 48.8 at 57,
-a growth of 3.5 against the \)</span><span class="math notranslate nohighlight">\(3.2 \times 10^{3}\)</span>$ needed); a failed attempt
+a growth of 3.5 against the <span class="math notranslate nohighlight">\(3.2 \times 10^{3}\)</span> needed); a failed attempt
 never stops a point.</p>
 <p><strong>Statuses and records.</strong> Each lane of the result is the evaluation of the
 level that returned it: its values, pole parts, <code class="docutils literal notranslate"><span class="pre">stability</span></code> estimate and
@@ -2028,7 +2024,7 @@ that accepts it and the last level keeps its result. gammaloop’s
 <code class="docutils literal notranslate"><span class="pre">escalate_if_exact_zero</span></code>, <code class="docutils literal notranslate"><span class="pre">loop_momenta_norm_escalation_factor</span></code> and
 <code class="docutils literal notranslate"><span class="pre">escalate_for_large_weight_threshold</span></code> have no counterpart (a loop-induced
 zero is accepted by the <code class="docutils literal notranslate"><span class="pre">&quot;scale&quot;</span></code> metric). The default ladder differs from
-gammaloop’s defaults (f64, f128, 1000-bit arb, target $<span class="math notranslate nohighlight">\(10^{-5}\)</span>$, the same
+gammaloop’s defaults (f64, f128, 1000-bit arb, target <span class="math notranslate nohighlight">\(10^{-5}\)</span>, the same
 rotation) in three ways:</p>
 <ul class="simple">
 <li><p>the rescaled reduction check is added, because a rotation keeps every
@@ -2054,63 +2050,63 @@ carrier’s arithmetic, MadLoop’s <code class="docutils literal notranslate"><
 improved only with <code class="docutils literal notranslate"><span class="pre">kinematics_improvement_binary64</span> <span class="pre">=</span> <span class="pre">true</span></code>.</p>
 <ul class="simple">
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">&quot;z-shift&quot;</span></code></strong> (default; MadLoop’s <code class="docutils literal notranslate"><span class="pre">ImprovePSPoint</span> <span class="pre">=</span> <span class="pre">2</span></code>, the “original”
-method of <code class="docutils literal notranslate"><span class="pre">improve_ps.inc</span></code>): every final state keeps $<span class="math notranslate nohighlight">\(E, p_x, p_y\)</span><span class="math notranslate nohighlight">\( and
-takes \)</span><span class="math notranslate nohighlight">\(p_z\)</span><span class="math notranslate nohighlight">\( on its shell, and the two massless initial states, which must
-lie along the \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( axis, take the closed-form \)</span><span class="math notranslate nohighlight">\(E/p_z\)</span><span class="math notranslate nohighlight">\( shifts that restore
-conservation. Where it refuses (beams off the \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( axis, massive or one
-initial state, a negative energy) MadLoop's own fallback runs
-`&quot;rescaling&quot;`. Where the point MadLoop's chain produces misses exactness or
-both variants refuse, the chain finishes with `&quot;projection&quot;`, continuing
-from MadLoop's point; only if the projection refuses too is the point
+method of <code class="docutils literal notranslate"><span class="pre">improve_ps.inc</span></code>): every final state keeps <span class="math notranslate nohighlight">\(E, p_x, p_y\)</span> and
+takes <span class="math notranslate nohighlight">\(p_z\)</span> on its shell, and the two massless initial states, which must
+lie along the <span class="math notranslate nohighlight">\(z\)</span> axis, take the closed-form <span class="math notranslate nohighlight">\(E/p_z\)</span> shifts that restore
+conservation. Where it refuses (beams off the <span class="math notranslate nohighlight">\(z\)</span> axis, massive or one
+initial state, a negative energy) MadLoop’s own fallback runs
+<code class="docutils literal notranslate"><span class="pre">&quot;rescaling&quot;</span></code>. Where the point MadLoop’s chain produces misses exactness or
+both variants refuse, the chain finishes with <code class="docutils literal notranslate"><span class="pre">&quot;projection&quot;</span></code>, continuing
+from MadLoop’s point; only if the projection refuses too is the point
 evaluated as given (typed), or, after a produced point, used with the
-`kinematics-inexact` record. So the default is exact in every frame: on
-points whose beams are along \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( it is MadLoop's z-shift bit for bit,
-elsewhere the projection of MadLoop's point. A final state of small
-\)</span><span class="math notranslate nohighlight">\(\lvert p_z\rvert\)</span><span class="math notranslate nohighlight">\( moves by about \)</span><span class="math notranslate nohighlight">\(\sqrt{2E\,\delta E}\)</span><span class="math notranslate nohighlight">\( rather than by the
-input's defect (up to about \)</span><span class="math notranslate nohighlight">\(10^{-8}\)</span>$ relative on values; MadLoop behaves
+<code class="docutils literal notranslate"><span class="pre">kinematics-inexact</span></code> record. So the default is exact in every frame: on
+points whose beams are along <span class="math notranslate nohighlight">\(z\)</span> it is MadLoop’s z-shift bit for bit,
+elsewhere the projection of MadLoop’s point. A final state of small
+<span class="math notranslate nohighlight">\(\lvert p_z\rvert\)</span> moves by about <span class="math notranslate nohighlight">\(\sqrt{2E\,\delta E}\)</span> rather than by the
+input’s defect (up to about <span class="math notranslate nohighlight">\(10^{-8}\)</span> relative on values; MadLoop behaves
 so), and one whose given energy lies below its transverse mass keeps a
 shell defect of the input’s order after the z-shift, which the finish
 removes.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">&quot;rescaling&quot;</span></code></strong> (MadLoop’s <code class="docutils literal notranslate"><span class="pre">ImprovePSPoint</span> <span class="pre">=</span> <span class="pre">1</span></code>; fallback <code class="docutils literal notranslate"><span class="pre">&quot;z-shift&quot;</span></code>,
 finish <code class="docutils literal notranslate"><span class="pre">&quot;projection&quot;</span></code>): the last particle balances the 3-momentum, every
-3-momentum is scaled (particle 1 by $<span class="math notranslate nohighlight">\(x^2\)</span><span class="math notranslate nohighlight">\(, the others by \)</span><span class="math notranslate nohighlight">\(x\)</span><span class="math notranslate nohighlight">\(, \)</span><span class="math notranslate nohighlight">\(x\)</span><span class="math notranslate nohighlight">\( from
+3-momentum is scaled (particle 1 by <span class="math notranslate nohighlight">\(x^2\)</span>, the others by <span class="math notranslate nohighlight">\(x\)</span>, <span class="math notranslate nohighlight">\(x\)</span> from
 Newton on the energy balance) and every energy is put on its shell. As
-MadLoop codes it, it leaves the 3-momentum residual \)</span><span class="math notranslate nohighlight">\((x^2 - x)\,\vec p_1\)</span><span class="math notranslate nohighlight">\(,
-of the input's order: on shell but not exactly conserving. In a frame whose
-beams are not along \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( the default's MadLoop step produces this point, and
+MadLoop codes it, it leaves the 3-momentum residual <span class="math notranslate nohighlight">\((x^2 - x)\,\vec p_1\)</span>,
+of the input’s order: on shell but not exactly conserving. In a frame whose
+beams are not along <span class="math notranslate nohighlight">\(z\)</span> the default’s MadLoop step produces this point, and
 near forward, backward or a threshold NinjaRS amplifies its residual by
 about the inverse box Gram determinant, where no rotation or rescaling
-check can see it: `g g &gt; z z` at \)</span><span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span><span class="math notranslate nohighlight">\(, rotated and boosted,
+check can see it: <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code> at <span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span>, rotated and boosted,
 was returned 5.3 off at double-double, met at estimate
-\)</span><span class="math notranslate nohighlight">\(1.6 \times 10^{-7}\)</span>$, without the finish. The finish removes it.</p></li>
+<span class="math notranslate nohighlight">\(1.6 \times 10^{-7}\)</span>, without the finish. The finish removes it.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">&quot;projection&quot;</span></code></strong>: the frame-independent minimal-norm projection of the
 external momenta onto the shells and the four conservation equations
-(Gauss-Newton $<span class="math notranslate nohighlight">\(x \leftarrow x - J^{T}(J J^{T})^{-1} c(x)\)</span>$, Euclidean on the
+(Gauss-Newton <span class="math notranslate nohighlight">\(x \leftarrow x - J^{T}(J J^{T})^{-1} c(x)\)</span>, Euclidean on the
 components), iterated until the residual is at the carrier’s rounding or
 stops decreasing (two to three steps from a binary64 input). Selected, it
 runs alone from the given point; it is also the finish of both MadLoop
 selections.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">&quot;off&quot;</span></code></strong>: no improvement in any carrier. Switched off above binary64, a
 near-forward binary64 point can be served far off without any flag
-(<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code> at $<span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span>$, double-double, <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: a relative
+(<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">z</span> <span class="pre">z</span></code> at <span class="math notranslate nohighlight">\(\theta = 10^{-4}\)</span>, double-double, <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: a relative
 error of 5.25, flagged by no check or guard; correct with the default),
 because the rotation checks and the fallback guard act on the same inexact
 point.</p></li>
 </ul>
 <p>The shells are the masses the evaluation binds for the external states (a
-leg without a bound mass keeps its own $<span class="math notranslate nohighlight">\(p^2\)</span>$). The improvement runs once per
+leg without a bound mass keeps its own <span class="math notranslate nohighlight">\(p^2\)</span>). The improvement runs once per
 point and carrier from the caller’s exact inputs, in the caller’s leg order,
 never on an already improved point: every rescue level and the per-point
 fallback start from the original inputs in their own carrier, and the
 stability checks rotate the improved point. An exactly physical input is
 evaluated unchanged.</p>
 <p><strong>MadLoop’s bounds.</strong> MadLoop’s input sanity test runs first for the two
-MadLoop variants (<code class="docutils literal notranslate"><span class="pre">IS_PHYSICAL</span></code>: a conservation defect above $<span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( of the
-summed energies, or a shell defect \)</span><span class="math notranslate nohighlight">\(\sqrt{\lvert p^2 - m^2\rvert}\)</span><span class="math notranslate nohighlight">\( above
-\)</span><span class="math notranslate nohighlight">\(10^{-2}\)</span><span class="math notranslate nohighlight">\( of a leg's \)</span><span class="math notranslate nohighlight">\(\lvert E\rvert + \lvert p_x\rvert + \lvert p_y\rvert + \lvert p_z\rvert\)</span><span class="math notranslate nohighlight">\(;
-the defect's magnitude is tested, where MadLoop's own test is signed): an
+MadLoop variants (<code class="docutils literal notranslate"><span class="pre">IS_PHYSICAL</span></code>: a conservation defect above <span class="math notranslate nohighlight">\(10^{-6}\)</span> of the
+summed energies, or a shell defect <span class="math notranslate nohighlight">\(\sqrt{\lvert p^2 - m^2\rvert}\)</span> above
+<span class="math notranslate nohighlight">\(10^{-2}\)</span> of a leg’s <span class="math notranslate nohighlight">\(\lvert E\rvert + \lvert p_x\rvert + \lvert p_y\rvert + \lvert p_z\rvert\)</span>;
+the defect’s magnitude is tested, where MadLoop’s own test is signed): an
 input failing it is evaluated as given with the typed warning (code 1), with
-no finish. Every variant refuses a move above \)</span><span class="math notranslate nohighlight">\(10^{-2}\)</span>$ of the summed
+no finish. Every variant refuses a move above <span class="math notranslate nohighlight">\(10^{-2}\)</span> of the summed
 components (<code class="docutils literal notranslate"><span class="pre">IS_CLOSE</span></code>, code 999). These bounds concern the input, not the
 carrier. They are overridable at the improvement’s own entry, not by an
 evaluation setting: <code class="docutils literal notranslate"><span class="pre">pyamplicol.kinematics.improve(points,</span> <span class="pre">n_initial,</span> <span class="pre">masses2,</span> <span class="pre">arithmetic,</span> <span class="pre">digits,</span> <span class="pre">variant,</span> <span class="pre">tolerances={&quot;fourmom&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;onshell&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;close&quot;:</span> <span class="pre">...})</span></code> (Rust: <code class="docutils literal notranslate"><span class="pre">kinematics_improvement::Tolerances</span></code>)
@@ -2140,12 +2136,12 @@ digits included) improve toward the exact executors’ external masses; the
 binary64 switch toward the binary64 masses of the native runtime’s external
 wavefunctions, the same code as the C ABI’s.</p>
 <p><strong>How far it moves a point.</strong> On 3000 profiling points each of <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span></code>,
-<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> and <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span></code>, in units of $<span class="math notranslate nohighlight">\(\sqrt{\hat s}\)</span><span class="math notranslate nohighlight">\( times binary64's
+<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">g</span> <span class="pre">g</span> <span class="pre">g</span></code> and <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">g</span></code>, in units of <span class="math notranslate nohighlight">\(\sqrt{\hat s}\)</span> times binary64’s
 unit roundoff, the double-double point lies a median 0.4 to 2 such units from
-the input, 99 % within 150, at most \)</span><span class="math notranslate nohighlight">\(5.3 \times 10^{3}\)</span><span class="math notranslate nohighlight">\( (a final-state leg
-nearly transverse to the beams, whose \)</span><span class="math notranslate nohighlight">\(p_z\)</span><span class="math notranslate nohighlight">\( the default re-solves from its
+the input, 99 % within 150, at most <span class="math notranslate nohighlight">\(5.3 \times 10^{3}\)</span> (a final-state leg
+nearly transverse to the beams, whose <span class="math notranslate nohighlight">\(p_z\)</span> the default re-solves from its
 shell); the projection stays within 1.5 units (invariants within 4.7 units of
-\)</span><span class="math notranslate nohighlight">\(\hat s\)</span><span class="math notranslate nohighlight">\(). Either is at most \)</span><span class="math notranslate nohighlight">\(6 \times 10^{-13}\)</span>$ relative.</p>
+<span class="math notranslate nohighlight">\(\hat s\)</span>). Either is at most <span class="math notranslate nohighlight">\(6 \times 10^{-13}\)</span> relative.</p>
 <section id="higher-accuracy-input-kinematics">
 <h3>Higher-accuracy input kinematics<a class="headerlink" href="#higher-accuracy-input-kinematics" title="Link to this heading">¶</a></h3>
 <p>A caller who has the point to more digits than binary64 can give it as such,
@@ -2187,7 +2183,7 @@ last digits.</p>
 <section id="the-shell-consistency-screen">
 <h3>The shell-consistency screen<a class="headerlink" href="#the-shell-consistency-screen" title="Link to this heading">¶</a></h3>
 <p>A one-loop amplitude binds every invariant that one external leg fixes to
-that leg’s bound squared mass, never to the $<span class="math notranslate nohighlight">\(p^2\)</span>$ of the given momenta: at a
+that leg’s bound squared mass, never to the <span class="math notranslate nohighlight">\(p^2\)</span> of the given momenta: at a
 point off those shells the value is no amplitude of consistent kinematics,
 and a stable reduction does not certify it. In the checked mode every
 virtual evaluation (summed, correlated, resolved and selected outputs, every
@@ -2203,8 +2199,8 @@ massive leg passes the first condition, a massless one the second:</p>
 \end{aligned}
 \end{split}\]</div>
 </div>
-<p>with $<span class="math notranslate nohighlight">\(t\)</span><span class="math notranslate nohighlight">\( the call's `reduction_target` and \)</span><span class="math notranslate nohighlight">\(u\)</span><span class="math notranslate nohighlight">\( the unit roundoff of the
-carrier each leg's components were supplied in (\)</span><span class="math notranslate nohighlight">\(2^{-53}\)</span>$ for a Python float;
+<p>with <span class="math notranslate nohighlight">\(t\)</span> the call’s <code class="docutils literal notranslate"><span class="pre">reduction_target</span></code> and <span class="math notranslate nohighlight">\(u\)</span> the unit roundoff of the
+carrier each leg’s components were supplied in (<span class="math notranslate nohighlight">\(2^{-53}\)</span> for a Python float;
 0 for an exact spelling: an integer, a decimal text or <code class="docutils literal notranslate"><span class="pre">Decimal</span></code>), or the
 evaluating carrier’s when coarser. A leg beyond it marks the point: its
 original value is served, its lane carries the reason in <code class="docutils literal notranslate"><span class="pre">uncertified</span></code> (“off
@@ -2223,64 +2219,64 @@ The native SDKs do not run the screen.</p>
 <section id="momenta-masses-and-units-in-the-loop-integrals">
 <h2>Momenta, masses and units in the loop integrals<a class="headerlink" href="#momenta-masses-and-units-in-the-loop-integrals" title="Link to this heading">¶</a></h2>
 <p><strong>External invariants.</strong> Every arithmetic takes each external leg’s invariant
-$<span class="math notranslate nohighlight">\(p^2\)</span><span class="math notranslate nohighlight">\( in the loop integrals to be the leg's squared mass at the evaluation's
-model parameters, exactly, rather than the \)</span><span class="math notranslate nohighlight">\(p^2\)</span><span class="math notranslate nohighlight">\( of the supplied momenta;
+<span class="math notranslate nohighlight">\(p^2\)</span> in the loop integrals to be the leg’s squared mass at the evaluation’s
+model parameters, exactly, rather than the <span class="math notranslate nohighlight">\(p^2\)</span> of the supplied momenta;
 everything else (trees, wavefunctions, loop-momentum shifts, invariants of
 several legs) uses the momenta as given. Momenta rounded to binary64 sit off
-their shells by about \)</span><span class="math notranslate nohighlight">\(10^{-16}\)</span><span class="math notranslate nohighlight">\( relative, so a point copied from a binary64
+their shells by about <span class="math notranslate nohighlight">\(10^{-16}\)</span> relative, so a point copied from a binary64
 evaluation gives the same finite part and poles in double-double and
 arbitrary precision, to the accuracy of the binary64 value; double-double and
 arbitrary precision agree with each other to double-double accuracy. A point
-off its shells by a relative \)</span><span class="math notranslate nohighlight">\(\delta\)</span><span class="math notranslate nohighlight">\( moves the result at order \)</span><span class="math notranslate nohighlight">\(\delta\)</span>$.</p>
+off its shells by a relative <span class="math notranslate nohighlight">\(\delta\)</span> moves the result at order <span class="math notranslate nohighlight">\(\delta\)</span>.</p>
 <p><strong>Light masses in binary64.</strong> The fast binary64 reduction compares squared
-masses and invariants with an absolute constant, $<span class="math notranslate nohighlight">\(10^{-9}\)</span><span class="math notranslate nohighlight">\( in the model's
-units. A `double` evaluation never applies these: a loop whose squared masses
+masses and invariants with an absolute constant, <span class="math notranslate nohighlight">\(10^{-9}\)</span> in the model’s
+units. A <code class="docutils literal notranslate"><span class="pre">double</span></code> evaluation never applies these: a loop whose squared masses
 or invariants at a point fall in that window (a keV-scale internal mass in
 GeV, the electron mass in TeV) is reduced by the exact generic binary64
 engine instead, so the comparisons do not depend on the units; only the cost
 of those loops changes. The generic engine uses Symbolica in the native code,
-under pyAmpliCol's package key. The artifact's generation filters list the
-masses this light at the generation parameters (`binary64_exact_engine`); a
+under pyAmpliCol’s package key. The artifact’s generation filters list the
+masses this light at the generation parameters (<code class="docutils literal notranslate"><span class="pre">binary64_exact_engine</span></code>); a
 parameter override is checked again at evaluation. Binary64 itself limits
 light loops far below the other scales: a box with three or four light lines
 can lose several digits, and one beside a massive leg can fail with a
-non-finite master integral. Such a loop is as accurate as binary64's master
+non-finite master integral. Such a loop is as accurate as binary64’s master
 integrals at its arguments, and the rotation and reduction-direction checks
-reuse those masters, so they do not see that error (`u u~ &gt; t t~` with a
-\)</span><span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( GeV top: \)</span><span class="math notranslate nohighlight">\(2.5 \times 10^{-6}\)</span><span class="math notranslate nohighlight">\( off with estimates of
-\)</span><span class="math notranslate nohighlight">\(4 \times 10^{-15}\)</span>$); only the rescaled check, which recomputes the masters,
+reuse those masters, so they do not see that error (<code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code> with a
+<span class="math notranslate nohighlight">\(10^{-6}\)</span> GeV top: <span class="math notranslate nohighlight">\(2.5 \times 10^{-6}\)</span> off with estimates of
+<span class="math notranslate nohighlight">\(4 \times 10^{-15}\)</span>); only the rescaled check, which recomputes the masters,
 does.</p>
 <p><strong>Units and the beam axis in binary64.</strong> The fast engine has no absolute
 constant tied to the beam axis or to the units: its light-like spinors are
-formed from the larger light-cone component, with no window around the $<span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\(
+formed from the larger light-cone component, with no window around the <span class="math notranslate nohighlight">\(z\)</span>
 axis (NinjaRS issue 10). With every momentum and dimensionful parameter
-scaled from GeV by factors from \)</span><span class="math notranslate nohighlight">\(10^{-6}\)</span><span class="math notranslate nohighlight">\( to \)</span><span class="math notranslate nohighlight">\(3 \times 10^{7}\)</span><span class="math notranslate nohighlight">\(
-(`g g &gt; t t~`, `u u~ &gt; d d~ g`, beams along \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( or rotated off it), a
+scaled from GeV by factors from <span class="math notranslate nohighlight">\(10^{-6}\)</span> to <span class="math notranslate nohighlight">\(3 \times 10^{7}\)</span>
+(<code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span></code>, <code class="docutils literal notranslate"><span class="pre">u</span> <span class="pre">u~</span> <span class="pre">&gt;</span> <span class="pre">d</span> <span class="pre">d~</span> <span class="pre">g</span></code>, beams along <span class="math notranslate nohighlight">\(z\)</span> or rotated off it), a
 binary64 virtual keeps its value and its estimate, and a final-state leg
-between \)</span><span class="math notranslate nohighlight">\(10^{-8}\)</span><span class="math notranslate nohighlight">\( and \)</span><span class="math notranslate nohighlight">\(10^{-3}\)</span><span class="math notranslate nohighlight">\( rad from the \)</span><span class="math notranslate nohighlight">\(z\)</span><span class="math notranslate nohighlight">\( axis loses no accuracy
+between <span class="math notranslate nohighlight">\(10^{-8}\)</span> and <span class="math notranslate nohighlight">\(10^{-3}\)</span> rad from the <span class="math notranslate nohighlight">\(z\)</span> axis loses no accuracy
 (the rotation and reduction-direction checks agree to about
-\)</span><span class="math notranslate nohighlight">\(2 \times 10^{-14}\)</span>$). Light internal masses are the exception above.</p>
+<span class="math notranslate nohighlight">\(2 \times 10^{-14}\)</span>). Light internal masses are the exception above.</p>
 </section>
 <section id="rank-beyond-n-2-tir-only-artifacts">
 <h2>Rank beyond N+2 (TIR-only artifacts)<a class="headerlink" href="#rank-beyond-n-2-tir-only-artifacts" title="Link to this heading">¶</a></h2>
 <p>Open, untested for correctness. NinjaRS reduces loop numerators of rank at
-most $<span class="math notranslate nohighlight">\(N+2\)</span><span class="math notranslate nohighlight">\( over \)</span><span class="math notranslate nohighlight">\(N\)</span><span class="math notranslate nohighlight">\( propagators; TIRust has no such limit (its own
-capability query decides). A family beyond \)</span><span class="math notranslate nohighlight">\(N+2\)</span><span class="math notranslate nohighlight">\(, which effective operators
+most <span class="math notranslate nohighlight">\(N+2\)</span> over <span class="math notranslate nohighlight">\(N\)</span> propagators; TIRust has no such limit (its own
+capability query decides). A family beyond <span class="math notranslate nohighlight">\(N+2\)</span>, which effective operators
 produce (in Feynman gauge each insertion of a dimension-five or -six operator
 with both loop legs raises the rank by at most one, so it takes three such
-insertions, e.g. `g g &gt; x0 x0 x0` in HC_NLO_X0), is generated when TIRust
+insertions, e.g. <code class="docutils literal notranslate"><span class="pre">g</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">x0</span> <span class="pre">x0</span> <span class="pre">x0</span></code> in HC_NLO_X0), is generated when TIRust
 reduces it, and the artifact is then TIR-only: it records
-`reductions = [&quot;tirust&quot;]`, `&quot;auto&quot;` takes TIRust for both process types in
+<code class="docutils literal notranslate"><span class="pre">reductions</span> <span class="pre">=</span> <span class="pre">[&quot;tirust&quot;]</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> takes TIRust for both process types in
 every arithmetic and on every rescue level (the reason says so), and an
-explicit `&quot;ninjars&quot;` (also as the cross-backend check or a rescue level's
-backend) is refused typed (`ReductionUnavailable`), as is a generation
-default `loop.reduction = &quot;ninjars&quot;`; a native extension without TIRust
+explicit <code class="docutils literal notranslate"><span class="pre">&quot;ninjars&quot;</span></code> (also as the cross-backend check or a rescue level’s
+backend) is refused typed (<code class="docutils literal notranslate"><span class="pre">ReductionUnavailable</span></code>), as is a generation
+default <code class="docutils literal notranslate"><span class="pre">loop.reduction</span> <span class="pre">=</span> <span class="pre">&quot;ninjars&quot;</span></code>; a native extension without TIRust
 refuses the artifact. Such results carry no correctness claim: the rational
-terms (R2) and counterterms of rank \)</span><span class="math notranslate nohighlight">\(&gt; N+2\)</span><span class="math notranslate nohighlight">\( numerators would need
+terms (R2) and counterterms of rank <span class="math notranslate nohighlight">\(&gt; N+2\)</span> numerators would need
 dimension-eight operators that no model provides, so the values are neither
 validated against a reference nor gauge invariant in general. The feature
-only runs (`tools/loop_v2_eft_execution.py`: the two backends agree on the
-families NinjaRS reduces). Artifacts whose families stay within \)</span><span class="math notranslate nohighlight">\(N+2\)</span>$ are
+only runs (<code class="docutils literal notranslate"><span class="pre">tools/loop_v2_eft_execution.py</span></code>: the two backends agree on the
+families NinjaRS reduces). Artifacts whose families stay within <span class="math notranslate nohighlight">\(N+2\)</span> are
 unaffected.</p>
 </section>
 <section id="what-a-loop-artifact-stores">
@@ -2461,7 +2457,7 @@ adjustment).</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

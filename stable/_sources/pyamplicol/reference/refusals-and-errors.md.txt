@@ -6,13 +6,9 @@ description: "Every exception type and every refusal key of pyAmpliCol: when it 
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Refusals and errors
-{: .no_toc }
 
 This page lists every exception pyAmpliCol raises and every refusal key, with
 when it is raised and what to do about it.
-
-1. TOC
-{:toc}
 
 The diagnostic codes that `pyamplicol model inspect` reports for a UFO model
 (`unsupported-spin`, `form-factors`, ...) are listed on
@@ -151,7 +147,7 @@ decided before any tree is built; a dry run reports them.
 | --- | --- | --- |
 | `loop-model-declaration` | The model has no loop declaration and is not a shipped loop model (a modified copy included). | Add `[loop.model]` and `[loop.model.scheme]` to the run card, or select `loop_sm`, `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` by name. |
 | `loop-model-corrections` | The corrections are not among those the declaration covers, for example `[QED]` on `loop_sm`. | Request covered corrections, or use `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` for QED and QCD+QED. |
-| `loop-model-completion` | The declaration does not state complete UV counterterms and complete $$R_2$$ rules. | Use a model and declaration with `uv_complete` and `model_r2_complete`. |
+| `loop-model-completion` | The declaration does not state complete UV counterterms and complete $R_2$ rules. | Use a model and declaration with `uv_complete` and `model_r2_complete`. |
 | `undeclared-corrections` | The model does not expand the requested coupling order perturbatively. | Request corrections the model's NLO UFO provides. |
 | `tree-only-model` | The model is a compiled tree model without its NLO UFO source. | Select the UFO source (`loop_sm`, `loop_qcd_qed_sm`, `loop_qcd_qed_sm_Gmu`, or your own). |
 | `scale-parameter` | The renormalization-scale parameter cannot be identified: it is fixed, or block `LOOP` does not hold exactly one adjustable parameter. | Keep the scale parameter adjustable: not in `fixed_parameters`, not fixed by the restriction. |
@@ -163,7 +159,7 @@ decided before any tree is built; a dry run reports them.
 | `colour-selectors` | Helicity or color selectors at generation (`selected_source_helicities`, `selected_color_sector_ids`, `max_color_sectors`, `reference_color_order`) at NLC or full color. | Use the selectors at LC, or select at evaluation. |
 | `fft-basis-trace` | `color.fft_basis = "trace"` for a one-loop request. | Keep `"adjoint"`, or set `color.contraction = "direct"`. |
 | `process-group-analysis` | `process.analyze_process_groups = "numerical"` for a one-loop request. | Set it to `"none"`; `process.flavor_blind` and permutation aliases serve equal processes ([Process grouping](../user/process-grouping.md)). |
-| `direct-r2` | `loop.r2_strategy = "direct"`. | Use `"model"`: the $$R_2$$ vertices of the model. |
+| `direct-r2` | `loop.r2_strategy = "direct"`. | Use `"model"`: the $R_2$ vertices of the model. |
 | `relation-discovery` | Numerical current relation discovery (`generation.relation_discovery`) for a one-loop request. | Set `generation.relation_discovery.mode = "off"`. |
 | `evaluator-backend` | `evaluator.backend` other than `"jit"` for a one-loop request. | Use `"jit"`. |
 | `evaluator-tuning` | Non-default evaluator tuning (`evaluator.jit`, `.optimization`, `.recurrence`, `output_chunk_size`) for a one-loop request. | Keep the default evaluator settings. |
@@ -200,12 +196,12 @@ takes widths through complex masses ([One-loop matrix elements](../user/one-loop
 | `mass-scheme` | `mass_scheme` is neither `"real-on-shell"` nor `"complex-mass"`. | Use one of the two. |
 | `complex-fixed-parameter` | A value in `[loop.preparation] fixed_parameters` has an imaginary part. | Give real values; complex masses come from the complex-mass scheme. |
 | `complex-mass-scheme` | Complex-mass scheme on a model that MG5_aMC's complex-mass transform cannot take (for example an external `CMSParam`). | Use the real on-shell scheme with zero widths, or a model within the transform's assumptions. |
-| `cms-internal-mass` | Complex-mass scheme: a particle with a width whose mass is derived, such as the $$W$$ mass of `loop_sm`. | Fix that width to zero (`WW = "0"` on `loop_sm`), or use a model whose mass is an input. |
+| `cms-internal-mass` | Complex-mass scheme: a particle with a width whose mass is derived, such as the $W$ mass of `loop_sm`. | Fix that width to zero (`WW = "0"` on `loop_sm`), or use a model whose mass is an input. |
 | `cms-yukawa-input` | Complex-mass scheme: the request fixes a Yukawa input. | Fix the mass instead, or use the real on-shell scheme. |
 | `cms-external-width` | Complex-mass scheme: an external particle with a nonzero width. | Set `[loop] external_widths = "zero"`, or fix its width to zero in `fixed_parameters`. |
 | `cms-revived-coupling` | Complex-mass scheme: the restriction removed a coupling that is zero at the card's values but not after the transform. | Compile the model with `simplify = false`, or choose another restriction. |
 | `cms-model-helper` | Complex-mass scheme: the request's counterterms evaluate a function without a complex-mass continuation, the `B0F` of the four- and three-flavor QCD+QED models. | Use the real on-shell scheme with zero widths. |
-| `cms-five-flavour-massive-b` | Complex-mass scheme on `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu`: the request's electroweak counterterms meet a nonzero bottom mass, where the model's author states they are not valid. Raised at the dry run and generation. | Use a massless $$b$$ (`MB = "0"`), the QCD corrections alone, or the real on-shell scheme ([One-loop QCD+QED (electroweak)](../user/electroweak-and-madloop.md)). |
+| `cms-five-flavour-massive-b` | Complex-mass scheme on `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu`: the request's electroweak counterterms meet a nonzero bottom mass, where the model's author states they are not valid. Raised at the dry run and generation. | Use a massless $b$ (`MB = "0"`), the QCD corrections alone, or the real on-shell scheme ([One-loop QCD+QED (electroweak)](../user/electroweak-and-madloop.md)). |
 
 ### Model structure
 
@@ -224,24 +220,24 @@ takes widths through complex masses ([One-loop matrix elements](../user/one-loop
 | Key | Raised when | Remedy |
 | --- | --- | --- |
 | `veto-unlabelled-counterterms` | `particle_veto` removes a loop species of a requested correction, on a model some of whose counterterms of that correction declare no loop content (`loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu`: photon-only QED corrections). | Request the complete corrections, without vetoing their loop species. |
-| `anomalous-veto` | `particle_veto` breaks an anomaly-free multiplet whose Levi-Civita counterterm a tree of the request can hold, for example vetoing `d s b` with a $$Z$$ and gluons. | Veto whole multiplets, or set `generation.allow_anomalous_veto = true` to keep those counterterms anyway. |
+| `anomalous-veto` | `particle_veto` breaks an anomaly-free multiplet whose Levi-Civita counterterm a tree of the request can hold, for example vetoing `d s b` with a $Z$ and gluons. | Veto whole multiplets, or set `generation.allow_anomalous_veto = true` to keep those counterterms anyway. |
 
 ### Color
 
 | Key | Raised when | Remedy |
 | --- | --- | --- |
-| `colour-accuracy-nc-exact` | LC or NLC over tree currents that are not exact in $$N_c$$. A guard: requests that reach generation are split so that it holds. | Use full color. |
+| `colour-accuracy-nc-exact` | LC or NLC over tree currents that are not exact in $N_c$. A guard: requests that reach generation are split so that it holds. | Use full color. |
 | `colour-declaration-coverage` | LC or NLC, and a counterterm or field factor the request can insert is not covered by the model's color declaration; `loop_sm` is covered. | Use full color, or a declaration that covers the vertex. |
 | `forced-seed-fft-unserved` | `color.contraction = "symmetric-group-fft"` where the FFT cannot serve: fewer than two permutable external gluons, LC, or declared correlations. | Use `color.contraction = "auto"` (the default) or `"direct"`. |
 | `selected-correlators` | Declared color or spin correlations together with helicity or color selectors at LC. | Generate the correlations in an artifact without selectors, and the selection in another. |
-| `subleading-colour-flows` | A color-flow selection at generation none of whose flows reaches the leading power of $$N_c$$; its LC value would be zero. | Add a leading flow to the selection, or select the flows at evaluation (`color_flows=`). |
+| `subleading-colour-flows` | A color-flow selection at generation none of whose flows reaches the leading power of $N_c$; its LC value would be zero. | Add a leading flow to the selection, or select the flows at evaluation (`color_flows=`). |
 | `interfering-colour-flows` | A color-flow selection at generation with a flow that interferes at leading power with an unselected flow (two tree-level orders, for example QCD and photon exchange in `u u~ > d d~`). | Select the interfering flows together, or select at evaluation. |
 
 ### External photons
 
 | Key | Raised when | Remedy |
 | --- | --- | --- |
-| `external-photon-scheme` | Photons tagged as on-shell (`[loop] external_photons`, MG5_aMC's `!a!`) with the electromagnetic correction, on a model or request that cannot couple them with $$\alpha(0)$$. | Leave the photons untagged (`external_photons = "none"`), or use `loop_qcd_qed_sm_Gmu` with `restriction = "a0"`. |
+| `external-photon-scheme` | Photons tagged as on-shell (`[loop] external_photons`, MG5_aMC's `!a!`) with the electromagnetic correction, on a model or request that cannot couple them with $\alpha(0)$. | Leave the photons untagged (`external_photons = "none"`), or use `loop_qcd_qed_sm_Gmu` with `restriction = "a0"`. |
 | `external-photon-legs` | The `external_photons` list names a leg that is not an on-shell external photon. | List the one-based legs of the photons, or use `"final"`, `"all"` or `"none"`. |
 
 ### Counterterm parameters

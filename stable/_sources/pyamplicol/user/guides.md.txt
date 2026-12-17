@@ -15,7 +15,7 @@ section, [One-loop matrix elements](one-loop.md); every setting and option is li
 
 <!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
 ```{toctree}
-:hidden:
+:maxdepth: 1
 
 models
 processes

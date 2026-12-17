@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Recurrence export format" href="recurrence-export.html"><link rel="prev" title="UFO model coverage" href="../user/ufo-model-coverage.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/reference/refusals-and-errors.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/reference/refusals-and-errors.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Refusals and errors - MadGraph7 0.9.9 documentation</title>
+        <title>Refusals and errors - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,13 +770,8 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="refusals-and-errors">
 <h1>Refusals and errors<a class="headerlink" href="#refusals-and-errors" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page lists every exception pyAmpliCol raises and every refusal key, with
 when it is raised and what to do about it.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <p>The diagnostic codes that <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">model</span> <span class="pre">inspect</span></code> reports for a UFO model
 (<code class="docutils literal notranslate"><span class="pre">unsupported-spin</span></code>, <code class="docutils literal notranslate"><span class="pre">form-factors</span></code>, …) are listed on
 <a class="reference internal" href="../user/ufo-model-coverage.html#preflight-diagnostic-codes"><span class="std std-ref">UFO model coverage</span></a>.
@@ -1054,7 +1050,7 @@ decided before any tree is built; a dry run reports them.</p>
 <td><p>Request covered corrections, or use <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> or <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> for QED and QCD+QED.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">loop-model-completion</span></code></p></td>
-<td><p>The declaration does not state complete UV counterterms and complete $<span class="math notranslate nohighlight">\(R_2\)</span>$ rules.</p></td>
+<td><p>The declaration does not state complete UV counterterms and complete <span class="math notranslate nohighlight">\(R_2\)</span> rules.</p></td>
 <td><p>Use a model and declaration with <code class="docutils literal notranslate"><span class="pre">uv_complete</span></code> and <code class="docutils literal notranslate"><span class="pre">model_r2_complete</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">undeclared-corrections</span></code></p></td>
@@ -1103,7 +1099,7 @@ decided before any tree is built; a dry run reports them.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">direct-r2</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">loop.r2_strategy</span> <span class="pre">=</span> <span class="pre">&quot;direct&quot;</span></code>.</p></td>
-<td><p>Use <code class="docutils literal notranslate"><span class="pre">&quot;model&quot;</span></code>: the $<span class="math notranslate nohighlight">\(R_2\)</span>$ vertices of the model.</p></td>
+<td><p>Use <code class="docutils literal notranslate"><span class="pre">&quot;model&quot;</span></code>: the <span class="math notranslate nohighlight">\(R_2\)</span> vertices of the model.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">relation-discovery</span></code></p></td>
 <td><p>Numerical current relation discovery (<code class="docutils literal notranslate"><span class="pre">generation.relation_discovery</span></code>) for a one-loop request.</p></td>
@@ -1198,7 +1194,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 <td><p>Use the real on-shell scheme with zero widths, or a model within the transform’s assumptions.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cms-internal-mass</span></code></p></td>
-<td><p>Complex-mass scheme: a particle with a width whose mass is derived, such as the $<span class="math notranslate nohighlight">\(W\)</span>$ mass of <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>.</p></td>
+<td><p>Complex-mass scheme: a particle with a width whose mass is derived, such as the <span class="math notranslate nohighlight">\(W\)</span> mass of <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>.</p></td>
 <td><p>Fix that width to zero (<code class="docutils literal notranslate"><span class="pre">WW</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code> on <code class="docutils literal notranslate"><span class="pre">loop_sm</span></code>), or use a model whose mass is an input.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cms-yukawa-input</span></code></p></td>
@@ -1219,7 +1215,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cms-five-flavour-massive-b</span></code></p></td>
 <td><p>Complex-mass scheme on <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm</span></code> or <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code>: the request’s electroweak counterterms meet a nonzero bottom mass, where the model’s author states they are not valid. Raised at the dry run and generation.</p></td>
-<td><p>Use a massless $<span class="math notranslate nohighlight">\(b\)</span>$ (<code class="docutils literal notranslate"><span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code>), the QCD corrections alone, or the real on-shell scheme (<a class="reference internal" href="../user/electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a>).</p></td>
+<td><p>Use a massless <span class="math notranslate nohighlight">\(b\)</span> (<code class="docutils literal notranslate"><span class="pre">MB</span> <span class="pre">=</span> <span class="pre">&quot;0&quot;</span></code>), the QCD corrections alone, or the real on-shell scheme (<a class="reference internal" href="../user/electroweak-and-madloop.html"><span class="std std-doc">One-loop QCD+QED (electroweak)</span></a>).</p></td>
 </tr>
 </tbody>
 </table>
@@ -1284,7 +1280,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 <td><p>Request the complete corrections, without vetoing their loop species.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">anomalous-veto</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">particle_veto</span></code> breaks an anomaly-free multiplet whose Levi-Civita counterterm a tree of the request can hold, for example vetoing <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">s</span> <span class="pre">b</span></code> with a $<span class="math notranslate nohighlight">\(Z\)</span>$ and gluons.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">particle_veto</span></code> breaks an anomaly-free multiplet whose Levi-Civita counterterm a tree of the request can hold, for example vetoing <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">s</span> <span class="pre">b</span></code> with a <span class="math notranslate nohighlight">\(Z\)</span> and gluons.</p></td>
 <td><p>Veto whole multiplets, or set <code class="docutils literal notranslate"><span class="pre">generation.allow_anomalous_veto</span> <span class="pre">=</span> <span class="pre">true</span></code> to keep those counterterms anyway.</p></td>
 </tr>
 </tbody>
@@ -1303,7 +1299,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">colour-accuracy-nc-exact</span></code></p></td>
-<td><p>LC or NLC over tree currents that are not exact in $<span class="math notranslate nohighlight">\(N_c\)</span>$. A guard: requests that reach generation are split so that it holds.</p></td>
+<td><p>LC or NLC over tree currents that are not exact in <span class="math notranslate nohighlight">\(N_c\)</span>. A guard: requests that reach generation are split so that it holds.</p></td>
 <td><p>Use full color.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">colour-declaration-coverage</span></code></p></td>
@@ -1319,7 +1315,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 <td><p>Generate the correlations in an artifact without selectors, and the selection in another.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">subleading-colour-flows</span></code></p></td>
-<td><p>A color-flow selection at generation none of whose flows reaches the leading power of $<span class="math notranslate nohighlight">\(N_c\)</span>$; its LC value would be zero.</p></td>
+<td><p>A color-flow selection at generation none of whose flows reaches the leading power of <span class="math notranslate nohighlight">\(N_c\)</span>; its LC value would be zero.</p></td>
 <td><p>Add a leading flow to the selection, or select the flows at evaluation (<code class="docutils literal notranslate"><span class="pre">color_flows=</span></code>).</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">interfering-colour-flows</span></code></p></td>
@@ -1342,7 +1338,7 @@ takes widths through complex masses (<a class="reference internal" href="../user
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">external-photon-scheme</span></code></p></td>
-<td><p>Photons tagged as on-shell (<code class="docutils literal notranslate"><span class="pre">[loop]</span> <span class="pre">external_photons</span></code>, MG5_aMC’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code>) with the electromagnetic correction, on a model or request that cannot couple them with $<span class="math notranslate nohighlight">\(\alpha(0)\)</span>$.</p></td>
+<td><p>Photons tagged as on-shell (<code class="docutils literal notranslate"><span class="pre">[loop]</span> <span class="pre">external_photons</span></code>, MG5_aMC’s <code class="docutils literal notranslate"><span class="pre">!a!</span></code>) with the electromagnetic correction, on a model or request that cannot couple them with <span class="math notranslate nohighlight">\(\alpha(0)\)</span>.</p></td>
 <td><p>Leave the photons untagged (<code class="docutils literal notranslate"><span class="pre">external_photons</span> <span class="pre">=</span> <span class="pre">&quot;none&quot;</span></code>), or use <code class="docutils literal notranslate"><span class="pre">loop_qcd_qed_sm_Gmu</span></code> with <code class="docutils literal notranslate"><span class="pre">restriction</span> <span class="pre">=</span> <span class="pre">&quot;a0&quot;</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">external-photon-legs</span></code></p></td>
@@ -1563,7 +1559,7 @@ structure. No setting lifts these refusals: report the request.</p>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

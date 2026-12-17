@@ -116,7 +116,7 @@ one handle per thread. The library refuses an artifact other than the one its
 tables were generated from, or one written by another pyAmpliCol build. Metadata (`umami_get_meta`) is available before
 initialization, since it is compiled into the library.
 
-Momenta are $$(E, p_x, p_y, p_z)$$ in GeV, in UMAMI's column-major layout:
+Momenta are $(E, p_x, p_y, p_z)$ in GeV, in UMAMI's column-major layout:
 
 ```text
 momenta[event + stride * (particle + particle_count * component)]
@@ -149,7 +149,7 @@ The inputs the library accepts:
 | `UMAMI_IN_CHANNEL_INDEX` | zero-based index into `channels`; default 0 |
 | `UMAMI_IN_FLAVOR_INDEX` | zero-based index into that channel's `processes`; default 0 |
 | `UMAMI_IN_ALPHA_S` | the strong coupling per event, only where the model declares it ([Parameters](#parameters)) |
-| `UMAMI_IN_RANDOM_HELICITY` | a number in $$[0, 1)$$ that picks the returned helicity index with probability proportional to its contribution |
+| `UMAMI_IN_RANDOM_HELICITY` | a number in $[0, 1)$ that picks the returned helicity index with probability proportional to its contribution |
 | `UMAMI_IN_HELICITY_INDEX` | evaluate only this helicity, an index into the metadata `helicities` |
 
 The matrix element sums the helicities the artifact contains, or gives the
@@ -186,7 +186,7 @@ libraries refuse the input with `UMAMI_ERROR_UNSUPPORTED_INPUT` and use the
 saved couplings; a suitable UFO model provides a running coupling. On the
 built-in models, change the fixed coupling with
 `umami_set_parameter("normalization.alpha_s_me_check", ...)`, their name for
-$$\alpha_s$$, which rescales each coupling order and refuses a value outside
+$\alpha_s$, which rescales each coupling order and refuses a value outside
 its range ([Models](models.md#limits)).
 
 `UMAMI_META_MASSES` holds the saved default masses of the external particles,

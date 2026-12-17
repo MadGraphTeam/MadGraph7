@@ -4,15 +4,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Correlation and color conventions" href="correlation-conventions.html"><link rel="prev" title="Run card" href="../user/configuration.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.9.9/pyamplicol/reference/command-line.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v1.0.0/pyamplicol/reference/command-line.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Command-line options - MadGraph7 0.9.9 documentation</title>
+        <title>Command-line options - MadGraph7 1.0.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../_static/pyamplicol.css?v=1d25b88d" />
     
     
 
@@ -164,7 +165,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.9.9 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 1.0.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +225,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.9.9";
+  var current = "v1.0.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -653,7 +654,7 @@
 </ul>
 <p class="caption" role="heading"><span class="caption-text">pyAmpliCol</span></p>
 <ul class="current">
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Fast tree-level and one-loop matrix elements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Overview</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../user/getting-started.html">Getting started</a><input aria-label="Toggle navigation of Getting started" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../user/installation.html">Installation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../user/quick-start.html">Quick start: tree level</a></li>
@@ -769,15 +770,10 @@
           <!-- SPDX-License-Identifier: 0BSD -->
 <section class="tex2jax_ignore mathjax_ignore" id="command-line-options">
 <h1>Command-line options<a class="headerlink" href="#command-line-options" title="Link to this heading">¶</a></h1>
-<p>{: .no_toc }</p>
 <p>This page lists every command of <code class="docutils literal notranslate"><span class="pre">pyamplicol</span></code> and every option, with the
 run-card field the option sets and its default. The workflow, with an
 example per command, is on <a class="reference internal" href="../user/command-line-interface.html"><span class="std std-doc">Command line</span></a>;
 the run-card fields are on <a class="reference internal" href="../user/configuration.html"><span class="std std-doc">Run card</span></a>.</p>
-<ol class="arabic simple">
-<li><p>TOC
-{:toc}</p></li>
-</ol>
 <section id="how-a-command-line-is-read">
 <h2>How a command line is read<a class="headerlink" href="#how-a-command-line-is-read" title="Link to this heading">¶</a></h2>
 <div class="table-wrapper colwidths-auto docutils container">
@@ -1083,7 +1079,7 @@ command line only.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--color-graded</span></code><br><code class="docutils literal notranslate"><span class="pre">color.graded</span></code></p></td>
 <td><p>off</p></td>
-<td><p>split tree-level values by power of $<span class="math notranslate nohighlight">\(N_c\)</span>$; implied by the strict modes</p></td>
+<td><p>split tree-level values by power of <span class="math notranslate nohighlight">\(N_c\)</span>; implied by the strict modes</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--color-contraction</span> <span class="pre">C</span></code><br><code class="docutils literal notranslate"><span class="pre">color.contraction</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code></p></td>
@@ -1211,7 +1207,7 @@ command line only.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--r2-strategy</span> <span class="pre">S</span></code><br><code class="docutils literal notranslate"><span class="pre">loop.r2_strategy</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code>, <code class="docutils literal notranslate"><span class="pre">model</span></code> (the model’s UV and $<span class="math notranslate nohighlight">\(R_2\)</span>$ rules) or <code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code>, <code class="docutils literal notranslate"><span class="pre">model</span></code> (the model’s UV and <span class="math notranslate nohighlight">\(R_2\)</span> rules) or <code class="docutils literal notranslate"><span class="pre">direct</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--loop-reduction</span> <span class="pre">B</span></code><br><code class="docutils literal notranslate"><span class="pre">loop.reduction</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code></p></td>
@@ -1364,7 +1360,7 @@ and <a class="reference internal" href="../user/one-loop-stability.html"><span c
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--delta-r-min</span> <span class="pre">DR</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.phase_space.delta_r_min</span></code></p></td>
 <td><p>no cut</p></td>
-<td><p>flat points: the least $<span class="math notranslate nohighlight">\(\Delta R\)</span>$ of each pair of them</p></td>
+<td><p>flat points: the least <span class="math notranslate nohighlight">\(\Delta R\)</span> of each pair of them</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--correlated-requests</span> <span class="pre">FILE</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.correlated_requests</span></code></p></td>
 <td><p>none</p></td>
@@ -1390,7 +1386,7 @@ them (<code class="docutils literal notranslate"><span class="pre">--set</span> 
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seed</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">1</span></code></p></td>
-<td><p>point $<span class="math notranslate nohighlight">\(i\)</span><span class="math notranslate nohighlight">\( is drawn from seed \)</span><span class="math notranslate nohighlight">\(\mathrm{seed} + i\)</span>$</p></td>
+<td><p>point <span class="math notranslate nohighlight">\(i\)</span> is drawn from seed <span class="math notranslate nohighlight">\(\mathrm{seed} + i\)</span></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sqrt_s</span></code></p></td>
 <td><p>massless beams: the larger of 1000 and the final-state masses plus 100</p></td>
@@ -1420,12 +1416,12 @@ nothing there, and <code class="docutils literal notranslate"><span class="pre">
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--mu-r2</span> <span class="pre">VALUE</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code></p></td>
-<td><p>required with <code class="docutils literal notranslate"><span class="pre">--momenta</span></code>; $<span class="math notranslate nohighlight">\(s\)</span>$ per flat point</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$, positive, read as exact text</p></td>
+<td><p>required with <code class="docutils literal notranslate"><span class="pre">--momenta</span></code>; <span class="math notranslate nohighlight">\(s\)</span> per flat point</p></td>
+<td><p><span class="math notranslate nohighlight">\(\mu_R^2\)</span>, positive, read as exact text</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--mu-r2-file</span> <span class="pre">FILE</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2_file</span></code></p></td>
 <td><p>none</p></td>
-<td><p>a JSON list of $<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$, one per point, as numbers or strings</p></td>
+<td><p>a JSON list of <span class="math notranslate nohighlight">\(\mu_R^2\)</span>, one per point, as numbers or strings</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--arithmetic</span> <span class="pre">A</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.arithmetic</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">double</span></code></p></td>
@@ -1437,7 +1433,7 @@ nothing there, and <code class="docutils literal notranslate"><span class="pre">
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--r2-strategy</span> <span class="pre">S</span></code><br><code class="docutils literal notranslate"><span class="pre">loop.r2_strategy</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">auto</span></code></p></td>
-<td><p>an $<span class="math notranslate nohighlight">\(R_2\)</span>$ strategy stored in the artifact</p></td>
+<td><p>an <span class="math notranslate nohighlight">\(R_2\)</span> strategy stored in the artifact</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--loop-reduction</span> <span class="pre">B</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.reduction</span></code></p></td>
 <td><p>the artifact’s</p></td>
@@ -1489,7 +1485,7 @@ nothing there, and <code class="docutils literal notranslate"><span class="pre">
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--stability-floor-weight</span> <span class="pre">W</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.stability_checks.floor_weight</span></code></p></td>
 <td><p>by loop size</p></td>
-<td><p>loop-induced estimates: the weight of the rounding floor; 1 up to pentagons, $<span class="math notranslate nohighlight">\(2^{-6}\)</span><span class="math notranslate nohighlight">\( for hexagons, \)</span><span class="math notranslate nohighlight">\(2^{-12}\)</span>$ from heptagons on</p></td>
+<td><p>loop-induced estimates: the weight of the rounding floor; 1 up to pentagons, <span class="math notranslate nohighlight">\(2^{-6}\)</span> for hexagons, <span class="math notranslate nohighlight">\(2^{-12}\)</span> from heptagons on</p></td>
 </tr>
 </tbody>
 </table>
@@ -1646,7 +1642,7 @@ and <a class="reference internal" href="../user/one-loop-stability.html"><span c
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--mu-r2</span> <span class="pre">VALUE</span></code><br><code class="docutils literal notranslate"><span class="pre">evaluation.mu_r2</span></code></p></td>
 <td><p>the squared invariant mass of the initial state, per point</p></td>
-<td><p>$<span class="math notranslate nohighlight">\(\mu_R^2\)</span>$</p></td>
+<td><p><span class="math notranslate nohighlight">\(\mu_R^2\)</span></p></td>
 </tr>
 </tbody>
 </table>
@@ -2038,7 +2034,7 @@ and leaves a higher arithmetic to you (<code class="docutils literal notranslate
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=be50ab7b"></script>
+</div><script src="../../_static/documentation_options.js?v=8d563738"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
