@@ -185,3 +185,95 @@ scale replacements. The one-loop option uses five flavours above
 10 GeV. The hard difference, remnant and signed sample are outside this
 Born-shower test. A shift in its probability is not a prediction of an
 equal shift in a matched cross section.
+
+## First-emission PDF evolution and the screening bound
+
+Re-use the nominal positive-Born records, their two lists and the Pythia
+trials from the previous sections. Run the following from the parent of
+the two checkouts. Each probe requires a new destination. The analysis
+compares the original three laws to the existing probability and
+integrated-rate arrays before using any new estimates.
+
+```sh
+W=local_radiation
+P=MadGraph7/tests/validation/deltar/local_emission/sudakov
+A=MadGraph7/dev/notes/amcatnlo_deltar/data/first_profile.txt
+B=$W/paired_check/extended
+for proc in dy higgs top
+do
+    src=$W/paired_sudakov/procs/$proc
+    python3 -I $P/transport_probe.py "$src" "$W/transport_test/$proc" pythia8 "$A"
+    python3 -I $P/density_probe.py "$src" "$W/density_test/$proc"
+done
+python3 -I $P/transport_analysis.py "$B" "$W/transport_test" "$W/build/transport_test" dy higgs top
+python3 -I $P/density_analysis.py "$B" "$W/density_test" "$W/build/density_test" dy higgs top
+python3 -I $P/transport_probe.py "$W/paired_sudakov/procs/top" "$W/mass_test/top" pythia8 "$A" --mass-cut
+python3 -I $P/transport_analysis.py "$B" "$W/mass_test" "$W/build/mass_test" top --compare-mass "$W/transport_test"
+```
+
+The transport probe holds the hard event, the recoil map and the
+competing histories fixed. `unbound` uses kernel 2 with the ISR regulator
+and the production screen. `one_loop` uses the running coupling inferred
+from the shower profile, including the ISR regulator in its argument.
+`transport13` and `transport15` also multiply the native MC intensity by
+
+    f_parent(x_R,t)/f_parent(x_R,mu_FR)
+    * f_daughter(x_B,mu_FB)/f_daughter(x_B,t).
+
+This factor **replaces** the corresponding hard-PDF evolution factor.
+The same Pythia PDF set enters all four evaluations. The hard-scale
+luminosity in the integrand remains native. `floor13` raises the PDF
+scale to at least 2 GeV. A ratio containing a nonpositive PDF falls
+back to one. The nominal Pythia PDF is internal set 13. Set 15 is
+a comparison using the NLO grid. Both use LHAGrid1. For these profiles
+the initial and final couplings use the same Lambda values and thresholds.
+
+`direct13` and `direct15` keep the hard PDF evaluations in the ratio on
+the hard set. They replace the full emitting-leg ratio, including its
+hard-scale value. `born13` additionally evaluates the Born coupling powers
+and spectator luminosity at the Born scales. These last three options
+probe probabilities only. A finite change of PDF set can survive a
+coupling scan at fixed PDFs. The additional massive-FSR cutoff applies
+to laws 4 through 11 only in the `--mass-cut` run. Every comparison to
+Pythia includes the higher of the plotted threshold and each event's
+own cutoff. `sv`, `isr` and `fsr` refer to competing outcomes. A name
+such as `transport13_py13` means the former minus the latter. The
+standard errors treat all replays at one Born point as a single draw.
+
+The density probe integrates the same **unscreened** kernel for each
+test. It compares the hazard lost at proposal intensities g, 2g and 4g.
+The cap uses the sum of all competing marks at one site before applying
+the threshold to individual marks. For each Born event let d_D be this
+missing integrated intensity above the threshold at density D. Then
+
+    0 <= Pi_D - Pi_infinity = Pi_D (1 - exp(-d_D)) <= Pi_1 d_D.
+
+Estimate Pi_1 on list one and d_D on list two, then swap and average.
+The same argument bounds the changes from one to two and two to four.
+These are sample estimates of upper bounds on **mean survival**. A
+finite dataset can miss rare large intensities. A zero observed excess
+does not prove global coverage. The inequality by itself gives no bound
+on a final showered spectrum or on the absolute integral.
+
+### Isolated scale changes in a full event run
+
+Use a fresh `generate.py --prepare-only` export for each choice.
+The reference settings for `rawmc` are mode 3, kernel 2, ordering 2,
+common ceiling, folding 2 2 1, the profile above and ISR projection.
+Run one of the following before compilation and integration. Confirm
+that the file exists at the indicated local path when compiling.
+
+```sh
+python3 -I $P/transport_export.py "$W/runs/higgs_bscale" --born
+python3 -I $P/transport_export.py "$W/runs/higgs_pscale" --alpha --pdf 13 --pythia pythia8 --profile "$A"
+```
+
+`bscale` changes only the Born coupling powers and spectator PDF factors
+in the hazard. For ISR the spectator uses the real momentum fraction at
+the Born factorization scale. For FSR both beams are spectators. `pscale`
+applies `transport13` without a hard-scale replacement. Neither changes
+the subtraction at fixed scales. Each test has its own grids, event file
+and `transport.json` with source and input checksums. The test uses a
+static Pythia library and export-local PDF grids. Recompile in place if
+the compiler or library is changed and regenerate the grids. Downstream
+tests are described in [continuation](../continuation/README.md).
