@@ -33,6 +33,10 @@ are separate experiments. They do not enter the event counts on page one.
 | Upper bound in signed spectra | [first_raw_bins.csv](first_raw_bins.csv), [first_raw_tests.csv](first_raw_tests.csv), [first_bound_signs.csv](first_bound_signs.csv) | Fresh samples at fixed folding. The `cap` and `rawmc` runs use ordering 2 and differ in the native counterterm bound. The `bound` comparisons use the coarser bins of the coupling study. |
 | G interpolation | [first_response_nog.csv](first_response_nog.csv), [first_response_nog_tests.csv](first_response_nog_tests.csv) | The two subtraction measurements share one independent shower recording. See the [control calculation](../../../../tests/validation/deltar/local_emission/born_response/COMPARISON.md). |
 | Input variations in the continuation | [first_input_bins.csv](first_input_bins.csv), [first_input_tests.csv](first_input_tests.csv), [first_input_samples.csv](first_input_samples.csv) | Each hard event supplies three correlated shower outcomes. The two hard samples entering a difference are independent. The [controls](../../../../tests/validation/deltar/local_emission/continuation/README.md) leave the hard events fixed. |
+| [Forward strip](first_strip.csv) | [Thinning the physical ISR sample](../../../../tests/validation/deltar/local_emission/log_limit/README.md). The shift is adaptive minus fixed. |
+| [Bound derivative](first_derivative.csv), [tests](first_derivative_tests.csv), [inputs](first_derivative.json) | Paired kernel difference and its derivative on common MINT draws. The analytic Drell–Yan coefficient is unstable on bottom Born states. |
+| [Threshold control](first_support.csv), [tests](first_support_tests.csv), [inputs](first_support.json) | Same Drell–Yan seeds, with the ordinary hazard removed for heavy incoming Born states below the forced branching threshold. |
+| [Projection](first_projection.csv), [tests](first_projection_tests.csv), [inputs](first_projection.json) | [Direct real integrals](../../../../tests/validation/deltar/local_emission/integrand/README.md). Low edges in GeV, rates in pb. Cumulative cuts overlap. |
 
 ## Earlier studies
 

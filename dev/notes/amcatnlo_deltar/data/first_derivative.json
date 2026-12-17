@@ -1,0 +1,173 @@
+{
+  "dy": {
+    "export": "dy_rawmc",
+    "groups": [
+      "P0_ddx_emep/GF1.0",
+      "P0_ddx_emep/GF2.0",
+      "P0_dxd_emep/GF1.0",
+      "P0_dxd_emep/GF2.0",
+      "P0_uux_emep/GF1.0",
+      "P0_uux_emep/GF2.0",
+      "P0_uxu_emep/GF1.0",
+      "P0_uxu_emep/GF2.0"
+    ],
+    "hashes": {
+      "Cards/param_card.dat": "63e53702a7349e39be8c3e2d4f9aef41766ef061c1d963c5d1e6ee10bb1b83df",
+      "Cards/run_card.dat": "6191ad3c215ed81c5c33e7a58b1c04e22f37d080509f015fcac1698b0152fb4e",
+      "Source/alfas_functions.f": "ffa6822ae3eb9de919e556a4e6afa85afa65451773269ef6e22b79f6616ef6c9",
+      "SubProcesses/P0_ddx_emep/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_ddx_emep/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_ddx_emep/GF1.0/mint_grids": "8f64249d3bf38bf7c557ebd1baaf6b427f3e80731c166325174c587c1ce6abfb",
+      "SubProcesses/P0_ddx_emep/GF1.0/randinit": "234f4d043e3511e1436f35978872ea07bfefe65acbf53cac07a7b3428f285ddf",
+      "SubProcesses/P0_ddx_emep/GF2.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_ddx_emep/GF2.0/input_app.txt": "29ef62fc6108a5432591a8f1f1b9d43854a0989cfba276de1608f4868e0b9f07",
+      "SubProcesses/P0_ddx_emep/GF2.0/mint_grids": "f9a1d66a822ecc8c417b6796457ef280e20a3f012ea14610bfb480ed33508b0d",
+      "SubProcesses/P0_ddx_emep/GF2.0/randinit": "28f45462e5b7738bbad158fa67c73d30186c0919180aa3fdcbc6cb1905baa15e",
+      "SubProcesses/P0_dxd_emep/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_dxd_emep/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_dxd_emep/GF1.0/mint_grids": "6458c2fbf36f1165e16e1294aa586e75b195f5da54e8aadc87100d51a2f0d7f8",
+      "SubProcesses/P0_dxd_emep/GF1.0/randinit": "221c5cb37542d3c84c90a566affc467a22254f7afd615f353c06cad987bdda2d",
+      "SubProcesses/P0_dxd_emep/GF2.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_dxd_emep/GF2.0/input_app.txt": "29ef62fc6108a5432591a8f1f1b9d43854a0989cfba276de1608f4868e0b9f07",
+      "SubProcesses/P0_dxd_emep/GF2.0/mint_grids": "b253e8720e7e752bf00a9b4d807c2007683b5227154c127647dfc3a0a543adf2",
+      "SubProcesses/P0_dxd_emep/GF2.0/randinit": "81fc87122bbcb099468b69cb4203de344798ee337117313861f451e1baf09315",
+      "SubProcesses/P0_uux_emep/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uux_emep/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_uux_emep/GF1.0/mint_grids": "6d32ebee9b28a0dabf5a095a7b92121f0ecbf98dedd076945f54b9b9c7e060f6",
+      "SubProcesses/P0_uux_emep/GF1.0/randinit": "5db4cd0d7180cd0f3cf91213bf75eb5bf5fff0d331197c1f1bb46ed26b490ffd",
+      "SubProcesses/P0_uux_emep/GF2.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uux_emep/GF2.0/input_app.txt": "29ef62fc6108a5432591a8f1f1b9d43854a0989cfba276de1608f4868e0b9f07",
+      "SubProcesses/P0_uux_emep/GF2.0/mint_grids": "743e1b107f77d9e57c67c4442b9d1b9dd1a3353746a29f9f0632064efd7483d6",
+      "SubProcesses/P0_uux_emep/GF2.0/randinit": "395a3c6bb6b97e36e909b0f99d07cfb9c7ca04f4b6544cd3082bd7edbbfebe98",
+      "SubProcesses/P0_uxu_emep/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uxu_emep/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_uxu_emep/GF1.0/mint_grids": "4f807fbc109e02a6f357c74a41bbbd7c41a35c0ec2218d579a54eaf686491d5e",
+      "SubProcesses/P0_uxu_emep/GF1.0/randinit": "b9572f7c78d1113a12fc3e7fcc17a177b5ebfed78736e3eb5ad365f143eef315",
+      "SubProcesses/P0_uxu_emep/GF2.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uxu_emep/GF2.0/input_app.txt": "29ef62fc6108a5432591a8f1f1b9d43854a0989cfba276de1608f4868e0b9f07",
+      "SubProcesses/P0_uxu_emep/GF2.0/mint_grids": "f91ce53d86a3229c2145f7f50855608984f23eff932cc3da99eb1fbc0271f67d",
+      "SubProcesses/P0_uxu_emep/GF2.0/randinit": "c63a11c1d250686404cfeac1f0ee2e5c4fe82f49f5870222d479c95efef9402b"
+    },
+    "instrumented": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "10b29e08ab18af03ba4eb37d1f0cf66971038e24782bb00a6bde9bd470c01b79",
+      "driver_mintMC.f": "1ad2ba7be00152f60063b4995a8057bcfe855cef7bd6fdc4a7e2b74cc8852a09",
+      "mint_module.f90": "5de9df2b88f6de11c0cd2c58996dac76d9c60b656d1cf1a279ac6fb1d30c38b7"
+    },
+    "iterations": 4,
+    "moments": {
+      "P0_ddx_emep/GF1.0": "74f9828dde56e9ad721e950198008f66344faac91ecce5e29d67faad2efa063e",
+      "P0_ddx_emep/GF2.0": "82c002d3bd7438d981983c9bcfc19ff5d48e3719a533ae22f01c6796e14ce8af",
+      "P0_dxd_emep/GF1.0": "5d135d5117ea7c5f7708399d7f781f3e406288c77c4fe54c5281f962220648e4",
+      "P0_dxd_emep/GF2.0": "3621860d9b02707bcea3304a31c1284e4d0ad0e9f8111cc26a463b794b53542d",
+      "P0_uux_emep/GF1.0": "80dba371e13d0ab079a46ba1f18d39e8d18f001500eb6e18fe0d2beffec2ba9c",
+      "P0_uux_emep/GF2.0": "de669cf182cdaa84cfe5f539d8b57d97dba9c217a34dcc4cfb3bc3fa11a448d7",
+      "P0_uxu_emep/GF1.0": "c4d8cbd610d5cc2087f4d0edd5f9416423782630a0cd478088dd66ec5b15a403",
+      "P0_uxu_emep/GF2.0": "f42a282c7d5d128c9e5d4d75494460a095bd2a400d92d3f4e2f31b12cf867922"
+    },
+    "plain": false,
+    "points": 6000,
+    "projection": false,
+    "seed": 60631,
+    "source": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "5fa553e7c99cbba238e91934dcb1b54835ef6f12ef1147ec25e85a825a9105a4",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f",
+      "mint_module.f90": "d6affd04123d1e83d9fc46cd188c2257b15996f2e85816a61b73b84417fc5367"
+    }
+  },
+  "higgs": {
+    "export": "higgs_rawmc",
+    "groups": [
+      "P0_gg_x0_no_ta/GF1.0"
+    ],
+    "hashes": {
+      "Cards/param_card.dat": "e54b3eca1a1f98a4689f66b0771b30cb31a49700cbd4dd493f78287774ec96a6",
+      "Cards/run_card.dat": "db0938bbee6712a07b80f4d16f6657422b9c454ee62e76d70732ff10233f461b",
+      "Source/alfas_functions.f": "ffa6822ae3eb9de919e556a4e6afa85afa65451773269ef6e22b79f6616ef6c9",
+      "SubProcesses/P0_gg_x0_no_ta/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_gg_x0_no_ta/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_gg_x0_no_ta/GF1.0/mint_grids": "d71a73dd02a83e9cf092ae019578967a938619b7e6f170df8c0b2a786bd7148e",
+      "SubProcesses/P0_gg_x0_no_ta/GF1.0/randinit": "374542614bce6e8122ae2bb5a7ed6e7d58e0588934e4731a1340d2581aa0d392"
+    },
+    "instrumented": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "10b29e08ab18af03ba4eb37d1f0cf66971038e24782bb00a6bde9bd470c01b79",
+      "driver_mintMC.f": "1ad2ba7be00152f60063b4995a8057bcfe855cef7bd6fdc4a7e2b74cc8852a09",
+      "mint_module.f90": "5de9df2b88f6de11c0cd2c58996dac76d9c60b656d1cf1a279ac6fb1d30c38b7"
+    },
+    "iterations": 4,
+    "moments": {
+      "P0_gg_x0_no_ta/GF1.0": "feb8b15dd26387541e632b1cd6c12006e887659d2a9d8eeac326a789fb6c95d0"
+    },
+    "plain": false,
+    "points": 6000,
+    "projection": false,
+    "seed": 60851,
+    "source": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "5fa553e7c99cbba238e91934dcb1b54835ef6f12ef1147ec25e85a825a9105a4",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f",
+      "mint_module.f90": "d6affd04123d1e83d9fc46cd188c2257b15996f2e85816a61b73b84417fc5367"
+    }
+  },
+  "top": {
+    "export": "top_rawmc",
+    "groups": [
+      "P0_gg_ttx/GF1.0",
+      "P0_gg_ttx/GF2.0",
+      "P0_gg_ttx/GF3.0",
+      "P0_uux_ttx/GF1.0",
+      "P0_uxu_ttx/GF1.0"
+    ],
+    "hashes": {
+      "Cards/param_card.dat": "63e53702a7349e39be8c3e2d4f9aef41766ef061c1d963c5d1e6ee10bb1b83df",
+      "Cards/run_card.dat": "b3bef28bd02e12667e0a8ade7b87048d73b700dd27319d5d1bfe036c87569d19",
+      "Source/alfas_functions.f": "ffa6822ae3eb9de919e556a4e6afa85afa65451773269ef6e22b79f6616ef6c9",
+      "SubProcesses/P0_gg_ttx/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_gg_ttx/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_gg_ttx/GF1.0/mint_grids": "f45cfa7842c7cfcdfbcda16ef27279b4e1ffce842f428795e3bbf3e4969e0d12",
+      "SubProcesses/P0_gg_ttx/GF1.0/randinit": "33c5989b8ca0cef3bcbf8ca84abbcfb78cc2db0c5ec25c33267f6e45ee8789c9",
+      "SubProcesses/P0_gg_ttx/GF2.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_gg_ttx/GF2.0/input_app.txt": "29ef62fc6108a5432591a8f1f1b9d43854a0989cfba276de1608f4868e0b9f07",
+      "SubProcesses/P0_gg_ttx/GF2.0/mint_grids": "cd1c62fbd1bab9bb40ff65b1317e5e559ded3372ffa17cc7a6d138705f005877",
+      "SubProcesses/P0_gg_ttx/GF2.0/randinit": "3789dfd9ad350131d10474ea1d4cbe6e2fbbb6b6a6e2893963dd606feb62ab66",
+      "SubProcesses/P0_gg_ttx/GF3.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_gg_ttx/GF3.0/input_app.txt": "6ec16ca2b5ef9e8cd13bc8e752cf88942279177881d4ad851c2003563cb54cc8",
+      "SubProcesses/P0_gg_ttx/GF3.0/mint_grids": "5edf45eaa69eeedd7b61721389bd2b19482557d6ab4d5ed6d2bd296d579474cb",
+      "SubProcesses/P0_gg_ttx/GF3.0/randinit": "645c562357f98fe42bc2bc4ac76f5cb8b9448ab462c9d7566fa3e189d81a38c5",
+      "SubProcesses/P0_uux_ttx/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uux_ttx/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_uux_ttx/GF1.0/mint_grids": "6db69b6718f6f3e030c78a42e2f9d240bc4cfc9d260c9988d81956d35e76bbc9",
+      "SubProcesses/P0_uux_ttx/GF1.0/randinit": "1140818c91e44ea126f8734e1b8da3c799985e6fc2ae41d225a0331de097a9cc",
+      "SubProcesses/P0_uxu_ttx/GF1.0/grid.MC_integer": "c5c1bb60aee98a88978d14448f2ccab1c13a37e910b7f66655eda21b9bc34274",
+      "SubProcesses/P0_uxu_ttx/GF1.0/input_app.txt": "a32da57eb8a194090a7aa18d84bad64da583c87a2b857bf67f05cd4bff24aa30",
+      "SubProcesses/P0_uxu_ttx/GF1.0/mint_grids": "f244e5113a1532b2d96f747cc5b4fafc07daa4ac9b9e1da977e81f56aa5791ae",
+      "SubProcesses/P0_uxu_ttx/GF1.0/randinit": "506b3c0b85d52f6f9702c08a55619f55ecbc943287ab694b69eab8336368ad1f"
+    },
+    "instrumented": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "10b29e08ab18af03ba4eb37d1f0cf66971038e24782bb00a6bde9bd470c01b79",
+      "driver_mintMC.f": "1ad2ba7be00152f60063b4995a8057bcfe855cef7bd6fdc4a7e2b74cc8852a09",
+      "mint_module.f90": "5de9df2b88f6de11c0cd2c58996dac76d9c60b656d1cf1a279ac6fb1d30c38b7"
+    },
+    "iterations": 4,
+    "moments": {
+      "P0_gg_ttx/GF1.0": "038dd9557c20362871cf518ccb9d53bc142014a54a352868b8fce4f444505d2b",
+      "P0_gg_ttx/GF2.0": "e5ca73856842236f0559deb72fee6f6a573561e810f1af6ba9b9cd0666687734",
+      "P0_gg_ttx/GF3.0": "eba1e9c63adce7a25df58cf045a882f7012af97dbb5cdee9678f4f63807460dd",
+      "P0_uux_ttx/GF1.0": "cbb96d8863a6795da0d748cb0a2d73dd047df1680b2d97db1b498d3d3f59a904",
+      "P0_uxu_ttx/GF1.0": "c286dc44bbe19b3b6af2f9ab5cf92055967ad33762a6f7ebb3baab861352591d"
+    },
+    "plain": false,
+    "points": 6000,
+    "projection": false,
+    "seed": 60471,
+    "source": {
+      "deltar_first.f90": "34601472d6f99ae82a382b309d5a2dc4c4ee7b64c1e0a04dbb9a9ae79d828fe7",
+      "deltar_local.f": "5fa553e7c99cbba238e91934dcb1b54835ef6f12ef1147ec25e85a825a9105a4",
+      "driver_mintMC.f": "9c7422978aa5bdd412aee99849c8018b9c0b1f1ecc2af51986768b39d156306f",
+      "mint_module.f90": "d6affd04123d1e83d9fc46cd188c2257b15996f2e85816a61b73b84417fc5367"
+    }
+  }
+}

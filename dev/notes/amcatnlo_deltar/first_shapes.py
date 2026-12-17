@@ -1011,6 +1011,98 @@ def input_response():
     axes[-1].set_xlabel('Transverse momentum of the produced system  [GeV]', fontsize=8.5, labelpad=2)
     save(fig, 'input_response')
 
+def paired_process_axes(labels, *, height=3.12, top=.80, bottom=.18, left=.111, gap=.33):
+    fig, axes = plt.subplots(1, 2, figsize=(7.1, height))
+    fig.subplots_adjust(top=top, left=left, bottom=bottom, right=.974, wspace=gap)
+    for ax, label in zip(axes, labels):
+        ax.set_title(label, loc='left', pad=6, fontsize=9.8)
+        ax.grid(axis='y')
+    for n, c, m in zip(NAMES[:3], (TEAL, RUST, BLUE), ('o', 's', '^')):
+        axes[0].plot([], [], color=c, marker=m, ms=3.7, label=n, lw=1.25)
+    fig.legend(loc='upper center', ncol=3, columnspacing=2)
+    return fig, axes
+
+
+def phys_strip():
+    src = get("strip")
+    fig, axes = paired_process_axes(("Missing integrated rate", "Change in no-emission probability"),
+                                    height=3.18, left=.098, gap=.31)
+    for ax, key, factor, limits in zip(axes, ('loss', 'shift'), (1., -1.),
+                                       ((1.e-11, .05), (1.e-11, 2.e-5))):
+        for p, c, m in zip(PROC[:3], (TEAL, RUST, BLUE), ('o', 's', '^')):
+            rows = [r for r in src if r['process'] == p and r['variant'] == 'damped'
+                    and r['kernel'] == 'positive' and float(r['cut']) <= 4]
+            x = [float(r['cut']) for r in rows]
+            y = np.array([factor*float(r[key]) for r in rows])
+            s = np.array([float(r[key+'_se']) for r in rows])
+            assert len(x) == 6 and np.all(y > 0)
+            ax.errorbar(x, y, yerr=s, marker=m, ms=3.6, lw=1.3, color=c,
+                        capsize=2, elinewidth=.8)
+        ax.set(yscale='log', xlim=(.88, 4.12), ylim=limits, xticks=[1, 1.5, 2, 2.5, 3, 4],
+               xlabel='Threshold  t  [GeV]')
+        ax.set_ylabel('Lost exponent' if key == 'loss' else 'Fixed − adaptive')
+        ax.yaxis.set_minor_locator(NullLocator())
+    save(fig, "strip")
+
+
+def projection_test():
+    data = get('projection')
+    fig, axes = paired_process_axes(('Projected ISR and massive FSR', 'Technical floor alone'),
+                                    left=.102, gap=.31)
+    for ax, key in zip(axes, ('loss_pct', 'floor_pct')):
+        for p, c, m in zip(PROC[:3], (TEAL, RUST, BLUE), ('o', 's', '^')):
+            a = [v for v in data if v['process'] == p and v['cumulative'] == '1']
+            x = [int(v['low']) for v in a]
+            y, err = [np.array([float(v[col]) for v in a]) for col in (key,key+'_se')]
+            assert x == [2, 5, 10, 20, 30, 50, 100]
+            if key == 'loss_pct':
+                ax.errorbar(x, y, yerr=err, ms=3.6, marker=m, lw=1.2, color=c, capsize=2)
+            else:
+                ax.errorbar(x, y, yerr=err, ms=3.8, marker=m, lw=1.15, color=c, capsize=2,
+                            markerfacecolor='white' if p != 'dy' else c, zorder=1+PROC.index(p))
+        ax.set_xscale('log')
+        ax.set_xticks(x, list(map(str, x)))
+        ax.set(xlim=(1.7, 119), xlabel='Recoil cut  [GeV]', ylabel='Fraction of real rate  [%]')
+        ax.xaxis.set_minor_locator(NullLocator())
+        if key == 'loss_pct':
+            ax.set(yscale='log', ylim=(.00003, 28.))
+        else:
+            ax.set_yscale('symlog', linthresh=.00001)
+            ax.set_yticks([0.,1.e-5,1.e-3,.1,1.], ['0', '10⁻⁵', '10⁻³', '0.1', '1'])
+            ax.set_ylim(-3.e-6, 4.5)
+    save(fig, 'projection')
+
+
+def bound_derivative():
+    src = get('derivative')
+    fig, axes = paired_process_axes(('Coefficient above 30 GeV', 'After removing the linear residual'),
+                                    height=3.1, left=.095, gap=.35)
+    for proc, c, mark in zip(PROC[:3], (TEAL, RUST, BLUE), ('o', 's', '^')):
+        table = get('support') if proc == 'dy' else src
+        row, = [r for r in table if r['process'] == proc and r['cumulative'] == '1' and r['low'] == '30']
+        den = np.array([2**n for n in range(8,-1,-1)])
+        for ix, (ax, prefix) in enumerate(zip(axes, ('D','rich'))):
+            d = den if not ix else den[1:6]
+            v = np.array([float(row[prefix+str(j)]) for j in d])/float(row['analytic'])
+            err = np.array([float(row[prefix+str(j)+'_se']) for j in d])/float(row['analytic'])
+            if ix:
+                assert np.all(v < 0)
+                ax.errorbar(1./d, -v, yerr=err, ms=3.5, lw=1.15, marker=mark, color=c, capsize=1.7)
+            else:
+                # D and the analytic prediction are measured on the very same points.
+                ax.plot(1./d, v, ms=3.5, lw=1.15, marker=mark, color=c)
+    for ax in axes:
+        ax.set_xscale('log', base=2)
+        ax.set_xlabel('Coupling multiplier  λ')
+    axes[0].axhline(1., color=NAVY, lw=.8, ls='--', zorder=-1)
+    axes[0].set_xticks([1./256,1./64,1./16,1./4,1.], ['1/256','1/64','1/16','1/4','1'])
+    axes[0].set(ylim=(.18,1.059), ylabel='D(λ) / D(0)')
+    axes[1].set(yscale='log', ylabel='|2 D(λ/2) − D(λ) − D(0)| / D(0)')
+    axes[1].set_xticks(1./den[1:6], [f'1/{x}' for x in den[1:6]])
+    axes[1].plot(1./den[1:5], .48/den[1:5]**2, lw=.9, color=NAVY, ls='--')
+    axes[1].text(.010,.000105,'λ²', ha='center', size=8.6)
+    save(fig, 'bound_derivative')
+
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -1036,3 +1128,6 @@ if __name__ == '__main__':
     bounded()
     input_response()
     dy_classes()
+    phys_strip()
+    projection_test()
+    bound_derivative()

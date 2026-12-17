@@ -223,8 +223,8 @@ passes a separate test of its perturbative order.]
  refbody("29–30", <direct>, [Independent rate predictions]),
  refbody("31–32", <betascan>, [Shower and threshold effects]),
  refbody("33–35", <offset>, [Reference at first order]),
- refbody("36–38", <large>, [Sudakov curvature and PDFs]),
- refbody("39–42", <compete>, [Competing emitters and recoil]))
+ refbody("36–39", <large>, [Sudakov curvature and PDFs]),
+ refbody("40–46", <compete>, [Recoil and perturbative checks]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -1708,7 +1708,42 @@ At $3 <= L <= 7.5$ the residual is $-0.0165 plus.minus 0.0068$
 #fine[#link(code+"genps_fks_radiation.f")[ISR map]   ·   #link(data+"first_angle_fit.csv")[Fit results]   ·   #link(data+"first_angle_slopes.csv")[Slopes and errors]   ·   #link(tests+"log_limit/angular.py")[Prediction]]
 
 #pagebreak()
-#chapter("39","Validation   /   Competing emitters",[Which emission wins in top production?],
+#chapter("39","Validation   /   Physical phase space",[The forward strip at 13 TeV],
+[The angular boundary matters in the large-logarithm test. How much radiation can it remove at the energy and scales of the differential comparison?]) <physical_strip>
+
+#headingline[Measure the missing rate on identical QCD points]
+Generate positive Born states with the adaptive ISR map. On each list,
+first keep every proposed point, then discard only the ISR marks at
+$y < epsilon = 5 times 10^(-7)$. For beam fraction $x$ and Born mass $Q$,
+$ t = Q (1-z) sqrt(y/z), quad z >= x
+  space ==> space t_"strip" <= sqrt(epsilon) Q (1-x)/sqrt(x) . $
+The global limit $sqrt(epsilon s)=9.19$ GeV follows from $Q^2=x_1 x_2 s$.
+The adaptive boundary uses the smaller of $epsilon$ and
+$x q_0^2/(Q^2(1-x)^2)$. It retains the resolved strip. The paired difference
+isolates the missing region at fixed proposal density on the overlap.
+
+#image("first_strip.svg",width:100%)
+#fine[Left, integrated rate in the strip above $t$. Right, increase in the
+no-emission probability on removing it. Both plots use the positive native
+MC kernel without the upper bound, evolution ordering and ISR damping.
+Errors use independent Born draws after averaging the two lists.]
+
+#table(columns:(1.3fr,.88fr,1fr,1.02fr,1.42fr),align:(left,right,right,right,right),inset:4.6pt,
+[At 1 GeV],[Born draws],[Strip marks],[Full $Pi$],[$10^6 (Pi_"fixed"-Pi)$],
+[Drell–Yan],[18,000],[18,705],[0.09555],[1.39 ± 0.06],
+[Gluon fusion],[10,000],[78,473],[0.00093],[6.92 ± 0.44],
+[Top pair],[12,000],[221,303],[0.00191],[1.82 ± 0.12])
+
+#panel[*What this rules out.* The strip changes the mean survival probability
+by less than seven parts per million in absolute terms at 1 GeV in these
+samples. It cannot account for the large inclusive shifts in no-emission
+probability. This test does not bound the effect on a bin selected for
+extreme rapidity, or the recoil after several emissions.]
+
+#fine[#link(data+"first_strip.csv")[All thresholds, both kernels and three choices of ordering and damping]   ·   #link(tests+"log_limit/strip.py")[Event-level subtraction]   ·   #link(tests+"log_limit/strip_probe.py")[Generator probe]]
+
+#pagebreak()
+#chapter("40","Validation   /   Competing emitters",[Which emission wins in top production?],
 [The first branching competes against all the others. Reducing the probability for one leg raises the probability that a different leg wins. The total alone can hide both effects.]) <compete>
 
 #image("first_competition.svg",width:100%)
@@ -1744,7 +1779,7 @@ production gives a specific test for the signed matched samples.]
 #fine[#link(data+"first_competition_rates.csv")[All thresholds and variants]   ·   #link(data+"first_competition_inputs.csv")[Input checks]   ·   #link(tests+"sudakov/response_analysis.py")[Paired analysis]]
 
 #pagebreak()
-#chapter("40","Validation   /   Top pairs",[The upper bound changes the recoil],
+#chapter("41","Validation   /   Top pairs",[The upper bound changes the recoil],
 [Infrared variation. Both Δr curves use evolution ordering, a common ceiling, ISR projection at 2 GeV and a massive FSR threshold of 0.5 GeV.]) <boundTop>
 
 #image("first_bound_top.svg",width:100%)
@@ -1769,7 +1804,7 @@ The reference has 9,675 in 100,000.]
 #fine[#link(data+"first_raw_bins.csv")[Signed bins]   ·   #link(data+"first_raw_tests.csv")[Fine-bin tests]   ·   #link(data+"first_bound_signs.csv")[Integrand signs]   ·   #link(data+"first_bound_inputs.csv")[Samples]]
 
 #pagebreak()
-#chapter("41","Validation   /   Colour singlets",[A different response in Drell–Yan and Higgs],
+#chapter("42","Validation   /   Colour singlets",[A different response in Drell–Yan and Higgs],
 [Infrared variation. Use evolution ordering, a common ceiling and the 2 GeV ISR projection. Both curves have a different first-order target from the front-page benchmark.]) <boundSing>
 
 #image("first_bound_singlet.svg",width:100%)
@@ -1792,7 +1827,7 @@ estimates for Higgs are $0.000010$% and $0.000327$%.]
 #fine[#link(data+"first_raw_signs.csv")[Signs by bin]   ·   #link(data+"first_raw_runs.csv")[Integrals and hashes]   ·   #link(data+"first_bound_comparisons.csv")[Coarser binning]   ·   #link(tests+"distributions.py")[Analysis]]
 
 #pagebreak()
-#chapter("42","Validation   /   Paired shower variations",[Why the low-recoil gap changes sign],
+#chapter("43","Validation   /   Paired shower variations",[Why the low-recoil gap changes sign],
 [Keep each hard event and its shower seed. Change Pythia’s PDF from set 13 to 15, then also change $alpha_s(m_Z)$ from 0.118 at one loop to 0.119 at two loops in ISR and FSR.]) <input_response>
 
 #image("first_input_response.svg",width:100%)
@@ -1814,3 +1849,126 @@ tests quantify sensitivity to the shower inputs. They leave significant shape
 differences and cannot establish their perturbative order.]
 
 #fine[#link(data+"first_input_bins.csv")[Signed changes and ratios]   ·   #link(data+"first_input_tests.csv")[Covariance tests]   ·   #link(data+"first_input_samples.csv")[Run identifiers]   ·   #link(tests+"continuation/response_inputs.py")[Estimator]]
+
+#pagebreak()
+#chapter("44","Validation   /   First-order terms",[How much real radiation is projected?],
+[Change only the infrared prescription on the same MINT points. The test measures the coefficient of the first resolved emission before further showering.]) <projection_cost>
+
+#headingline[Keep three effects distinct]
+The standard technical floor moves a real mark at $q <= q_0$ onto a
+passing Born. For a higher mark, the massive FSR option can do the same
+when the shower's gluon transverse momentum falls below 0.5 GeV.
+In ISR the smooth projection removes
+$ C_i=(1-rho_i) R_i^s, quad rho_i=q_i^2/(q_i^2+p_(T 0)^2),
+   quad p_(T 0)=2 "GeV" . $
+The rate stays in $N_X$. Its contribution to an observable changes by
+$integral C_i (O_B-O_R)$. This is a power correction at hard recoil and
+a change of the *leading real coefficient* at a fixed cut.
+
+#image("first_projection.svg",width:100%)
+#fine[Integrals above the plotted recoil cut, divided by the full real integral there.
+The left panel excludes the technical floor. The right panel is linear near zero.
+The observable is the pair or Higgs transverse momentum. It differs from the
+evolution variable. The heavy-flavour floor can exceed 1 GeV.]
+
+#table(columns:(1.38fr,1fr,1fr,1fr,1fr),align:(left,right,right,right,right),inset:4.8pt,
+ [Projected share], [2 GeV], [10 GeV], [30 GeV], [50 GeV],
+ [Drell–Yan],[12.78%],[0.961%],[0.091%],[0.011%],
+ [Gluon fusion],[13.07%],[0.969%],[0.126%],[0.036%],
+ [Top pair],[12.56%],[0.808%],[0.109%],[0.042%])
+#fine[Left-panel values. At 2 GeV the errors are 0.08, 0.12 and 0.12 percentage
+points. Massive FSR accounts for 1.39 points in top production, falling to
+$4.2 times 10^(-6)$ points at 30 GeV.]
+
+#panel[*Direct check.* Switch off these two projections and keep the ISR
+regulator in the hazard. On the native folds the leading contributions
+from $W$ and $F$ now sum to the resolved $R$ above the floor. The largest
+integrated absolute defect above 30 GeV is below $3 times 10^(-14)$ pb.
+The loss in the left panel is independent of the upper bound on $m_i$.]
+
+#fine[#link(data+"first_projection.csv")[Components and errors]  ·  #link(data+"first_projection_tests.csv")[Poisson versus fold estimates]  ·  #link(tests+"integrand/projection.inc")[Pointwise calculation]]
+
+#pagebreak()
+#chapter("45","Validation   /   Paired perturbative expansion",[What lifting the MC bound can change],
+[Evaluate the two kernels at identical Born states, folds and radiation sites. At fixed kinematics they have the same leading real coefficient. The first difference has four measurable sources.]) <analytic>
+
+#headingline[Differentiate the weights before unweighting]
+Freeze the Born coupling powers. Scale $R,M,N_X-B_X$ by $lambda$ and
+replace $L$ by $1+lambda(L-1)$. Recompute the rate screen and both
+survival products at each $lambda$. The two choices are
+$m_1=min(M^+,r R)$ and $m_2=M^+$. For $r>=1$,
+$ min(R,r m_1)=min(R,r m_2) . $
+Consequently the ISR projection and the hard complement have the same
+first-order coefficients in both calculations. Where $K/g$ stays finite
+the screen switches off at sufficiently small $lambda$.
+
+For one list let $k$ be the first-order site probability coefficient,
+$u$ the corresponding $W$ coefficient before the factor of one half and
+$tau$ the sum of harder rates on *other* sites. Let $a$ be the coefficient
+of $lambda$ in $A_l-B_X$, including debits from the opposite list.
+For each complement with coefficient $f$, let $overline(tau)$ use all sites
+of both lists, averaged. In one recoil bin the second-order coefficient is
+#panel[
+ $ c_2 = -sum_X overline(tau) f
+   + 1/2 sum_(l,p,i) [-tau u + k a + B_X k (L-1)] . $
+ The four terms distinguish survival of $F$, survival of $W$, the change
+ of the S weight and the running factor. The empty outcome enters the
+ separate signed sum check. The bin contains resolved radiation only.
+]
+
+#headingline[Above 30 GeV, in pb]
+#table(columns:(1.29fr,.95fr,.95fr,.83fr,.91fr,.91fr),align:(left,right,right,right,right,right),inset:4.8pt,
+[Kernel 2 − 1],[$F$ survival],[$W$ survival],[S weight],[Running],[Total],
+[Drell–Yan\*],[−0.005],[−0.050],[+1.404],[+0.007],[+1.356],
+[Gluon fusion],[−0.00004],[−0.01427],[+0.16918],[0],[+0.15487],
+[Top pair],[−0.512],[−14.281],[+77.781],[+8.376],[+71.365])
+#fine[\*Drell–Yan uses the #link(<uniform>)[heavy-flavour support control].
+The integrations use 192,000, 24,000 and 120,000 points. The three total errors are 0.017, 0.00179 and 0.352 pb. The numbers are
+coefficients at nominal input scales. They are specific to the projected,
+evolution-ordered calculation with a global debit.]
+
+#panel[*Physical interpretation.* For top pairs, a larger hazard increases
+the part of the radiative weight proportional to $A_l-B_X$. Harder
+competitors reduce the resulting increase. The surviving effect is large
+even though the first derivative of the difference vanishes.]
+
+#fine[#link(tests+"integrand/paired.inc")[Differentiated integrand]   ·   #link(data+"first_derivative.csv")[Original estimates]   ·   #link(data+"first_support.csv")[Threshold control]]
+
+#pagebreak()
+#chapter("46","Validation   /   Uniformity in the coupling",[A threshold can spoil the expansion],
+[For a recoil cut at 30 GeV, divide the paired difference in the resolved rate by $lambda^2$. Call the result $D(lambda)$. Its limit should equal the difference of the two analytic coefficients.]) <uniform>
+
+#headingline[The failure in bottom-initiated Drell–Yan]
+The original derivative integral gave $5.42 times 10^(10)$ pb, while
+$D(1/256)=1.361$ pb. Trace the channel with the largest contribution.
+Each kernel has 2,778 marks with $k>10^5$. All have a $b overline(b)$
+Born state and a Born factorization scale between 2 and 4.19 GeV.
+The Born PDF is tiny there, even when its real counterpart at the real
+scale is finite. The largest unscreened $k$ is $2.24 times 10^(15)$.
+Expanding the probability before integration now probes scales far below
+any of the finite coupling multipliers in the scan.
+
+#panel[*Control.* Where a heavy incoming Born leg has
+$mu_(F,B) <= sqrt(2) m_Q$, keep the resolved target in $F$ with no
+ordinary first-emission hazard on that row. Keep the same infrared
+projection and $N_X$. The analytic result becomes $1.356 plus.minus 0.017$
+pb and $D(1/256)=1.353$ pb. At $lambda=1$ the change in the difference
+is below 0.001 pb. This control uses the shower’s forced-flavour threshold.
+It is a change to the first-emission law.]
+
+#image("first_bound_derivative.svg",width:100%)
+#fine[Drell–Yan with the support control, Higgs and top with the original
+law. The left panel shows central values from the same draws. The right
+panel tests the rate of approach after cancellation of the term linear
+in $lambda$. Bars show the standard error of the numerator divided by the
+central analytic value. The dashed line has slope two in log coordinates.]
+
+#headingline[What the scan establishes]
+At $lambda=1$, $D$ is $0.776 plus.minus 0.010$, $0.0432 plus.minus 0.0008$
+and $19.15 plus.minus 0.09$ pb respectively. In the small-coupling region,
+halving $lambda$ reduces the residual on the right by about four. Its
+nonzero curvature is resolved statistically. This verifies the expansion
+on these points. A finite sample cannot prove a uniform bound near every
+Born zero. The scan holds the PDFs fixed and excludes later showering.
+
+#fine[#link(data+"first_derivative_tests.csv")[Bin tests]   ·   #link(data+"first_support_tests.csv")[Tests with the control]   ·   #link(tests+"integrand/support.inc")[Heavy-flavour prescription]   ·   #link(tests+"integrand/paired_analysis.py")[Covariances]]
