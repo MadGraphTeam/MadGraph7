@@ -93,13 +93,8 @@ struct KgTypes {
     using FOut = KgView<double, dim>;
     template <int dim>
     using IOut = KgView<me_int_t, dim>;
-    template <int dim>
-    using FSIn = const KgView<double, dim>;
-    template <int dim>
-    using ISIn = const KgView<me_int_t, dim>;
     using FVal = double;
     using IVal = me_int_t;
-    using BVal = bool;
 };
 
 // The type policy of the value functions (e.g. the activations of the fused
@@ -108,7 +103,6 @@ template <typename F>
 struct ValueTypes {
     using FVal = F;
     using IVal = me_int_t;
-    using BVal = bool;
 };
 
 namespace detail {

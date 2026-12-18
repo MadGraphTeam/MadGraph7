@@ -20,9 +20,9 @@ public:
     using SizeType = std::conditional_t<packed, std::size_t[_dim], std::size_t*>;
     static const int dim = _dim;
 
-    GpuTensorView(const TensorView<T, _dim>& view, bool atomic = false)
+    GpuTensorView(const TensorView<T, _dim>& view)
         requires(packed)
-        : _data(view.data()), _atomic(atomic) {
+        : _data(view.data()) {
         if constexpr (_dim > 0) {
             std::copy(view.shape(), view.shape() + _dim, std::begin(this->_shape));
             std::copy(view.stride(), view.stride() + _dim, std::begin(this->_stride));
@@ -33,20 +33,15 @@ public:
 
     __host__ __device__ GpuTensorView(const GpuTensorView<T, _dim, true>& view)
         requires(!packed)
-        :
-        _data(view._data),
-        _stride(&view._stride),
-        _shape(&view._shape),
-        _atomic(view._atomic) {}
+        : _data(view._data), _stride(&view._stride), _shape(&view._shape) {}
 
     GpuTensorView<T, _dim, packed>& operator=(GpuTensorView<T, _dim, packed>& value)
         requires(packed)
     = default;
 
-    __device__
-    GpuTensorView(T* data, std::size_t* stride, std::size_t* shape, bool atomic = false)
+    __device__ GpuTensorView(T* data, std::size_t* stride, std::size_t* shape)
         requires(!packed)
-        : _data(data), _stride(stride), _shape(shape), _atomic(atomic) {}
+        : _data(data), _stride(stride), _shape(shape) {}
 
     __device__ GpuTensorView(T& value)
         requires(!packed)
@@ -58,13 +53,13 @@ public:
     __device__ const GpuTensorView<T, _dim - 1> operator[](std::size_t index) const
         requires(_dim != 0)
     {
-        return {&_data[index * _stride[0]], &_stride[1], &_shape[1], _atomic};
+        return {&_data[index * _stride[0]], &_stride[1], &_shape[1]};
     }
 
     __device__ GpuTensorView<T, _dim - 1> operator[](std::size_t index)
         requires(_dim != 0)
     {
-        return {&_data[index * _stride[0]], &_stride[1], &_shape[1], _atomic};
+        return {&_data[index * _stride[0]], &_stride[1], &_shape[1]};
     }
 
     template <typename... I>
@@ -74,7 +69,7 @@ public:
         T* ptr = _data;
         int i = 0;
         ((ptr = &ptr[index * _stride[i++]]), ...);
-        return {ptr, &_stride[sizeof...(I)], &_shape[sizeof...(I)], _atomic};
+        return {ptr, &_stride[sizeof...(I)], &_shape[sizeof...(I)]};
     }
 
     template <typename... I>
@@ -84,7 +79,7 @@ public:
         T* ptr = _data;
         int i = 0;
         ((ptr = &ptr[index * _stride[i++]]), ...);
-        return {ptr, &_stride[sizeof...(I)], &_shape[sizeof...(I)], _atomic};
+        return {ptr, &_stride[sizeof...(I)], &_shape[sizeof...(I)]};
     }
 
     __device__ operator T() const
@@ -100,30 +95,11 @@ public:
         return value;
     }
 
-    // atomic only if the launch found a zero stride (broadcast gradient), where many
-    // threads accumulate into the same element
     __device__ T operator+=(T value)
         requires(_dim == 0)
     {
-        if constexpr (std::is_floating_point_v<T>) {
-            if (_atomic) {
-                atomicAdd(_data, value);
-                return value;
-            }
-        }
         *_data += value;
         return value;
-    }
-
-    __device__ T gather(me_int_t index) const
-        requires(_dim == 1)
-    {
-        return (*this)[index];
-    }
-    __device__ void scatter_add(me_int_t index, T value)
-        requires(_dim == 1)
-    {
-        (*this)[index] += value;
     }
 
     __host__ __device__ std::size_t size(std::size_t index = 0) const {
@@ -137,7 +113,6 @@ private:
     T* _data;
     SizeType _stride;
     SizeType _shape;
-    bool _atomic = false;
 };
 
 template <auto func, int dims, typename... V>

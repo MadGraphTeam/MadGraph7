@@ -197,7 +197,6 @@ add:
       desc: sum of the two inputs
   desc: Computes the sum of the two inputs.
   differentiable: True
-  dims: 0
 
 add_int:
   inputs:
@@ -212,7 +211,6 @@ add_int:
       type: [int, ...]
       desc: sum of the two inputs
   desc: Computes the sum of the two inputs.
-  dims: 0
 
 sub:
   inputs:
@@ -228,7 +226,6 @@ sub:
       desc: difference of the two inputs
   desc: Computes the difference of the two inputs.
   differentiable: True
-  dims: 0
 
 mul:
   precision: [float32, float64]
@@ -245,7 +242,6 @@ mul:
       desc: product of the two inputs
   desc: Computes the product of the two inputs.
   differentiable: True
-  dims: 0
 
 div:
   inputs:
@@ -261,7 +257,6 @@ div:
       desc: quotient of the two inputs
   desc: Computes the quotient of the two inputs.
   differentiable: True
-  dims: 0
 
 reduce_sum:
   inputs:
@@ -272,7 +267,6 @@ reduce_sum:
     - name: out
       type: [float, ...]
       desc: "sum over the last dimension"
-  dims: 0
   differentiable: generated
   desc: "Sums a tensor over its last dimension."
 
@@ -285,7 +279,6 @@ reduce_sum_vector:
     - name: out
       type: [float, ..., m]
       desc: "sum over the second-to-last dimension"
-  dims: 0
   differentiable: generated
   desc: "Sums a tensor over its second-to-last dimension."
 
@@ -350,7 +343,6 @@ sqrt:
       type: [float, ...]
       desc: "square root of the input"
   differentiable: True
-  dims: 0
   desc: "Element-wise square root."
 
 square:
@@ -363,7 +355,6 @@ square:
       type: [float, ...]
       desc: "square of the input"
   differentiable: True
-  dims: 0
   desc: "Element-wise square."
 
 log:
@@ -376,7 +367,6 @@ log:
       type: [float, ...]
       desc: "natural logarithm of the input"
   differentiable: True
-  dims: 0
   desc: "Element-wise natural logarithm. Non-positive inputs return zero, as
     `sqrt` does for negative ones."
 
@@ -393,7 +383,6 @@ pow:
       type: [float, ...]
       desc: "base raised to the exponent"
   differentiable: True
-  dims: 0
   desc: "Element-wise power. A non-positive base returns zero rather than a
     NaN, so that an endpoint of a sampling density cannot poison a whole
     batch."
@@ -412,7 +401,6 @@ min:
       desc: "element-wise minimum"
   differentiable: generated
   desc: "Element-wise minimum of two tensors."
-  dims: 0
 
 max:
   inputs:
@@ -428,7 +416,6 @@ max:
       desc: "element-wise maximum"
   differentiable: generated
   desc: "Element-wise maximum of two tensors."
-  dims: 0
 
 abs:
   inputs:
@@ -439,7 +426,6 @@ abs:
     - name: out
       type: [float, ...]
       desc: "absolute value of the input"
-  dims: 0
   differentiable: generated
   desc: "Element-wise absolute value."
 
@@ -467,7 +453,6 @@ obs_e:
     - name: obs
       type: [float, ...]
       desc: "energy"
-  dims: 0
   differentiable: generated
   desc: "Energy component of a four-momentum. See @ref Observable."
 
@@ -480,7 +465,6 @@ obs_px:
     - name: obs
       type: [float, ...]
       desc: "momentum x component"
-  dims: 0
   differentiable: generated
   desc: "x component of a four-momentum. See @ref Observable."
 
@@ -493,7 +477,6 @@ obs_py:
     - name: obs
       type: [float, ...]
       desc: "momentum y component"
-  dims: 0
   differentiable: generated
   desc: "y component of a four-momentum. See @ref Observable."
 
@@ -506,7 +489,6 @@ obs_pz:
     - name: obs
       type: [float, ...]
       desc: "momentum z component"
-  dims: 0
   differentiable: generated
   desc: "z component of a four-momentum. See @ref Observable."
 
@@ -519,7 +501,6 @@ obs_mass:
     - name: obs
       type: [float, ...]
       desc: "invariant mass"
-  dims: 0
   differentiable: generated
   desc: "Invariant mass of a four-momentum. See @ref Observable."
 
@@ -532,7 +513,6 @@ obs_pt:
     - name: obs
       type: [float, ...]
       desc: "transverse momentum"
-  dims: 0
   differentiable: generated
   desc: "Transverse momentum of a four-momentum. See @ref Observable."
 
@@ -545,7 +525,6 @@ obs_p_mag:
     - name: obs
       type: [float, ...]
       desc: "spatial momentum magnitude"
-  dims: 0
   differentiable: generated
   desc: "Magnitude of the spatial momentum. See @ref Observable."
 
@@ -558,7 +537,6 @@ obs_phi:
     - name: obs
       type: [float, ...]
       desc: "azimuthal angle"
-  dims: 0
   differentiable: generated
   desc: "Azimuthal angle of a four-momentum. See @ref Observable."
 
@@ -571,7 +549,6 @@ obs_theta:
     - name: obs
       type: [float, ...]
       desc: "polar angle in [0, pi]"
-  dims: 0
   differentiable: generated
   desc: "Polar angle of a four-momentum. See @ref Observable."
 
@@ -584,7 +561,6 @@ obs_y:
     - name: obs
       type: [float, ...]
       desc: "rapidity"
-  dims: 0
   differentiable: generated
   desc: "Rapidity of a four-momentum. See @ref Observable."
 
@@ -597,7 +573,6 @@ obs_y_abs:
     - name: obs
       type: [float, ...]
       desc: "absolute rapidity"
-  dims: 0
   differentiable: generated
   desc: "Absolute rapidity of a four-momentum. See @ref Observable."
 
@@ -610,7 +585,6 @@ obs_eta:
     - name: obs
       type: [float, ...]
       desc: "pseudorapidity"
-  dims: 0
   differentiable: generated
   desc: "Pseudorapidity of a four-momentum; 99 if the momentum is (nearly) zero. See @ref Observable."
 
@@ -623,7 +597,6 @@ obs_eta_abs:
     - name: obs
       type: [float, ...]
       desc: "absolute pseudorapidity"
-  dims: 0
   differentiable: generated
   desc: "Absolute pseudorapidity of a four-momentum; 99 if the momentum is (nearly) zero. See @ref Observable."
 
@@ -639,7 +612,6 @@ obs_delta_eta:
     - name: obs
       type: [float, ...]
       desc: "pseudorapidity difference"
-  dims: 0
   differentiable: generated
   desc: "Signed pseudorapidity difference eta(p1) - eta(p2). See @ref Observable."
 
@@ -655,7 +627,6 @@ obs_delta_phi:
     - name: obs
       type: [float, ...]
       desc: "azimuthal angle difference"
-  dims: 0
   differentiable: generated
   desc: "Azimuthal angle difference phi(p1) - phi(p2), wrapped to [-pi, pi). See @ref Observable."
 
@@ -671,7 +642,6 @@ obs_delta_r:
     - name: obs
       type: [float, ...]
       desc: "delta-R separation"
-  dims: 0
   differentiable: generated
   desc: "Angular separation in the eta-phi plane between two four-momenta. See @ref Observable."
 
@@ -687,7 +657,6 @@ obs_pair_mass:
     - name: obs
       type: [float, ...]
       desc: "invariant mass of the pair"
-  dims: 0
   differentiable: generated
   desc: "Invariant mass of the two-particle system. See @ref Observable."
 
@@ -2984,7 +2953,6 @@ merging_scale_kt_durham:
     - name: scale
       type: [float]
       desc: "smallest Durham kt of the merging legs"
-  vectorized: False
   desc: "CKKW-L ktdurham merging scale: the smallest pT to the beam and pairwise Durham kt of the merging legs. See @ref MergingScale."
 
 merging_scale_pt_lund:
@@ -3008,7 +2976,6 @@ merging_scale_pt_lund:
     - name: scale
       type: [float]
       desc: "smallest Pythia8 evolution pT of the merging legs"
-  vectorized: False
   desc: "CKKW-L ptlund merging scale: the smallest Pythia8 evolution pT over the ISR and FSR splittings of the merging legs. See @ref MergingScale."
 
 ---
@@ -3150,7 +3117,6 @@ mlm_clustering:
       type: [float, n-1]
       desc: momentum fraction of the beam line before each step's z, relative to the beam
 
-  vectorized: False
 
 ---
 title: Chili
@@ -3275,7 +3241,6 @@ interpolate_pdf:
     - name: pdf
       type: [float, n]
       desc: "PDF value per requested flavour"
-  vectorized: False
   differentiable: generated
   desc: "Evaluates parton densities by bicubic interpolation of a log-x / log-Q2 grid, and outside of it by the continuation extrapolator of LHAPDF (zero above the last x knot). See @ref PartonDensity."
 
@@ -3294,7 +3259,6 @@ interpolate_alpha_s:
     - name: alpha_s
       type: [float]
       desc: "the strong coupling at q"
-  vectorized: False
   differentiable: generated
   desc: "Evaluates the running coupling by cubic interpolation of a log-Q2 grid, and outside of it as the interpolated alpha_s of LHAPDF. See @ref RunningCoupling."
 
@@ -3310,8 +3274,6 @@ convert_float32:
     - name: out
       type: [float32, ...]
       desc: "the input rounded to single precision"
-  dims: 0
-  vectorized: False
   differentiable: True
   desc: "Converts a tensor to single precision. Used at the boundaries of single-precision @ref MLP networks."
 
@@ -3324,8 +3286,6 @@ convert_float64:
     - name: out
       type: [float64, ...]
       desc: "the input in double precision"
-  dims: 0
-  vectorized: False
   differentiable: True
   desc: "Converts a tensor to double precision. Used at the boundaries of single-precision @ref MLP networks."
 
@@ -3534,7 +3494,6 @@ relu:
     - name: out
       type: [float, ...]
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise ReLU activation. Building block of @ref MLP."
 
@@ -3548,7 +3507,6 @@ leaky_relu:
     - name: out
       type: [float, ...]
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise leaky ReLU activation with negative slope 0.01. Building block of @ref MLP."
 
@@ -3562,7 +3520,6 @@ elu:
     - name: out
       type: [float, ...]
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise ELU activation, x for x >= 0 and exp(x) - 1 otherwise. Building block of @ref MLP."
 
@@ -3576,7 +3533,6 @@ gelu:
     - name: out
       type: [float, ...]
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise GELU activation, x Phi(x) with the exact Gaussian CDF. Building block of @ref MLP."
 
@@ -3591,7 +3547,6 @@ sigmoid:
       type: [float, ...]
       backward_arg: True
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise sigmoid activation. Building block of @ref MLP."
 
@@ -3606,7 +3561,6 @@ scaled_tanh:
       type: [float, ...]
       backward_arg: True
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise scaled hyperbolic tangent activation, 4 tanh(x / 4). Building block of @ref MLP."
 
@@ -3620,7 +3574,6 @@ softplus:
     - name: out
       type: [float, ...]
       desc: "activated tensor"
-  dims: 0
   differentiable: True
   desc: "Element-wise softplus activation, log(1 + exp(x)). Building block of @ref MLP."
 
@@ -3722,7 +3675,6 @@ rqs_forward_with_float32:
       desc: "the transformed values in single precision"
   differentiable: True
   dims: 2
-  vectorized: False
   desc: "@ref rqs_forward that also returns its output in single precision, so that the conversion does not need a separate kernel. Produced by the GPU backend's lowering of @ref convert_float32 applied to the output of @ref rqs_forward."
 
 rqs_inverse_with_float32:
@@ -3745,7 +3697,6 @@ rqs_inverse_with_float32:
       desc: "the transformed values in single precision"
   differentiable: True
   dims: 2
-  vectorized: False
   desc: "@ref rqs_inverse that also returns its output in single precision, so that the conversion does not need a separate kernel. Produced by the GPU backend's lowering of @ref convert_float32 applied to the output of @ref rqs_inverse."
 
 softmax:
@@ -3759,7 +3710,6 @@ softmax:
       desc: "normalized probabilities"
       backward_arg: True
   differentiable: True
-  dims: 0
   desc: "Softmax over the last dimension. Building block of @ref DiscreteSampler."
 
 softmax_prior:
@@ -3908,7 +3858,6 @@ permute_momenta:
     - name: output
       type: [float, n, 4]
       desc: "permuted momenta"
-  vectorized: False
   differentiable: generated
   desc: "Reorders momenta according to a stored permutation selected per event. Building block of @ref MultiChannelMapping."
 
@@ -3954,7 +3903,6 @@ gather_vector:
     - name: output
       type: [float, m]
       desc: "the selected row"
-  vectorized: False
   differentiable: generated
   desc: "Selects one row per event from a matrix of choices."
 
@@ -4005,7 +3953,6 @@ select_with_float32:
       type: [float32, m]
       desc: "the gathered entries in single precision"
   differentiable: True
-  vectorized: False
   desc: "@ref select that also returns the gathered entries in single precision, so that the conversion does not need a separate kernel. Produced by the GPU backend's lowering of @ref convert_float32 applied to the output of @ref select."
 
 select_vector:
@@ -4020,7 +3967,6 @@ select_vector:
     - name: output
       type: [float, m, k]
       desc: "gathered rows"
-  vectorized: False
   differentiable: generated
   desc: "Gathers several rows from a matrix by index."
 
@@ -4033,7 +3979,6 @@ argsort:
     - name: indices
       type: [int, n]
       desc: "permutation that sorts the input"
-  vectorized: False
   desc: "Indices that sort a vector in ascending order."
 
 quantile:

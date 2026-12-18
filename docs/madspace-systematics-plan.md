@@ -36,7 +36,7 @@ dropped for `lhe`. Nobody consumes them.
 
 **The weight is a product with a known structure.** The nominal event weight is
 `INV_GEV2_TO_PB * |M|^2(alpha_s(mu_R)) * f1(x1, mu_F1) * f2(x2, mu_F2) / (2 s x1^2 x2^2)`
-([kinematics.hpp:476](../madspace/src/kernels/kinematics.hpp:476)), where the
+([kernelgen/kernels/kinematics.py](../madspace/kernelgen/kernels/kinematics.py)), where the
 matrix element takes `alpha_s` as an input and is a full sum over helicities
 and colours (the random colour/helicity/diagram inputs only pick the labels
 written to the event, [api.cpp:165](../madgraph/iolibs/template_files/mg7/api.cpp:165)).
@@ -51,8 +51,8 @@ z-flip of the written momenta ([integrand.cpp:544-560](../madspace/src/phasespac
 `PdfGrid` parses an LHAPDF `.dat` member file, `AlphaSGrid` parses the
 `AlphaS_Qs/Vals` of the `.info`, both build Hermite-spline coefficient tensors
 ([pdf.cpp](../madspace/src/phasespace/pdf.cpp)), evaluated by
-`kernel_interpolate_pdf` / `kernel_interpolate_alpha_s`
-([kernels/pdf.hpp](../madspace/src/kernels/pdf.hpp)). They reproduce LHAPDF
+the `interpolate_pdf` / `interpolate_alpha_s` kernels
+([kernelgen/kernels/pdf.py](../madspace/kernelgen/kernels/pdf.py)). They reproduce LHAPDF
 `xfxQ2` to about 1e-6 and `alphasQ` to about 1e-5 (see memory note
 "madspace PDF API"). The coefficient tensor for one member of
 `NNPDF23_lo_as_0130_qed` (100 x-nodes, 50 q-nodes, 14 flavours) is
@@ -139,7 +139,7 @@ R_pdf   = f^S_m(pdg1, x1, r_F * mu_F1) * f^S_m(pdg2, x2, r_F * mu_F2)
   the stored `ren_scale`/`fact_scale*` are the fixed values and get scaled.
 * Alternative dynamical-scale choices (`dyn` in systematics.py) recompute
   mu from the stored momenta with the four existing scale definitions
-  ([kernels/scale.hpp](../madspace/src/kernels/scale.hpp)); these are
+  ([kernelgen/kernels/scale.py](../madspace/kernelgen/kernels/scale.py)); these are
   invariant under the mirror z-flip. Phase 3.
 
 **Non-uniform QCD power (mixed QCD/QED orders).** Phase 1 keeps today's
