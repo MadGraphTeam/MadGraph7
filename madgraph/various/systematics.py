@@ -32,6 +32,8 @@ if __name__ == "__main__":
 from . import lhe_parser
 from . import banner
 from . import banner as banner_mod
+import array
+import collections
 import itertools
 from . import misc
 import math
@@ -47,7 +49,122 @@ root = os.path.dirname(__file__)
 class SystematicsError(Exception):
     pass
 
+class LazyPDF(object):
+    """A PDF member whose grid is in memory only while it is being used.
+
+    With LHAPDF, each member costs a few MB and the error sets add up to
+    hundreds of members, so holding them all takes several GB per process."""
+
+    methods = ('xfxQ', 'xfxQ2', 'alphasQ', 'alphasQ2')
+
+    def __init__(self, lhapdf, setname, memberID, lhapdfID):
+        self.lhapdf = lhapdf
+        self.setname = setname
+        self.memberID = memberID
+        self.lhapdfID = lhapdfID
+
+    @classmethod
+    def mk(cls, lhapdf, *args):
+        """same arguments as lhapdf.mkPDF"""
+        pdf = lhapdf.mkPDF(*args)
+        return cls(lhapdf, pdf.set().name, pdf.memberID, pdf.lhapdfID)
+
+    def set(self):
+        return self.lhapdf.getPDFSet(self.setname)
+
+    def __getattr__(self, name):
+        # only reached while the grid is not loaded
+        if name not in self.methods:
+            raise AttributeError(name)
+        pdf = self.lhapdf.mkPDF(self.setname, self.memberID)
+        for method in self.methods:
+            setattr(self, method, getattr(pdf, method))
+        return getattr(self, name)
+
+    def release(self):
+        for method in self.methods:
+            self.__dict__.pop(method, None)
+
+# The Slim classes keep only what get_lo_wgt / get_nlo_wgt read from an event.
+# They are much smaller than a parsed lhe_parser.Event, so a block can be held.
+SlimParticle = collections.namedtuple('SlimParticle', 'pid helicity')
+
+class SlimLOEvent(object):
+    __slots__ = ('loweight', 'incoming', 'et', 'ht', 'sqrts')
+
+    def __init__(self, event, dyns, **lo_opts):
+        self.loweight = event.parse_lo_weight(**lo_opts)
+        # the EVA branches of get_lo_wgt look at the two incoming particles
+        self.incoming = [SlimParticle(p.pid, p.helicity) for p in event[:2]]
+        if 1 in dyns:
+            self.et = event.get_et_scale(1.)
+        if 2 in dyns or 3 in dyns:
+            self.ht = event.get_ht_scale(1.)
+        if 4 in dyns:
+            self.sqrts = event.get_sqrts_scale(1.)
+
+    def parse_lo_weight(self, **lo_opts):
+        return self.loweight
+
+    def __getitem__(self, i):
+        return self.incoming[i]
+
+    def get_et_scale(self, prefactor=1):
+        return prefactor * self.et
+
+    def get_ht_scale(self, prefactor=1):
+        return prefactor * self.ht
+
+    def get_sqrts_scale(self, prefactor=1):
+        return self.sqrts
+
+class SlimWgt(object):
+    __slots__ = ('pwgt', 'pdgs', 'bjks', 'scales2', 'qcdpower', 'ref_wgt')
+
+    def __init__(self, wgt):
+        self.pwgt = tuple(wgt.pwgt)
+        self.pdgs = tuple(wgt.pdgs[:2])
+        self.bjks = tuple(wgt.bjks)
+        self.scales2 = tuple(wgt.scales2)
+        self.qcdpower = wgt.qcdpower
+        self.ref_wgt = wgt.ref_wgt
+
+class SlimCEvent(object):
+    __slots__ = ('wgts', 'et', 'ht', 'sqrts')
+
+    def __init__(self, cevent, event, dyns):
+        self.wgts = [SlimWgt(w) for w in cevent.wgts]
+        if 1 in dyns:
+            self.et = cevent.get_et_scale(1.)
+        if 2 in dyns or 3 in dyns:
+            self.ht = cevent.get_ht_scale(1.)
+        if 4 in dyns:
+            self.sqrts = cevent.get_sqrts_scale(event, 1)
+
+    def get_et_scale(self, prefactor=1):
+        return prefactor * self.et
+
+    def get_ht_scale(self, prefactor=1):
+        return prefactor * self.ht
+
+    def get_sqrts_scale(self, event, prefactor=1):
+        return self.sqrts
+
+class SlimNLOEvent(object):
+    __slots__ = ('cevents',)
+
+    def __init__(self, event, dyns):
+        nloinfo = event.parse_nlo_weight(real_type=(1,11,12,13))
+        self.cevents = [SlimCEvent(c, event, dyns) for c in nloinfo.cevents]
+
+    def parse_nlo_weight(self, **opts):
+        return self
+
 class Systematics(object):
+
+    # number of events read, reweighted and written together. Memory grows with
+    # this (10-40 kB per event) and each PDF member is read once per block.
+    events_per_block = 5000
     
     def __init__(self, input_file, output_file,
                  start_event=0, stop_event=sys.maxsize, write_banner=False,
@@ -266,23 +383,24 @@ class Systematics(object):
                     name, arg = data.rsplit('@',1)
                     if int(arg) == 0:
                         if name.isdigit():
-                            self.pdf.append(lhapdf.mkPDF(int(name)))
+                            self.pdf.append(LazyPDF.mk(lhapdf, int(name)))
                         else:
-                            self.pdf.append(lhapdf.mkPDF(name))
+                            self.pdf.append(LazyPDF.mk(lhapdf, name))
                     elif name.isdigit():
                         try:
-                            self.pdf.append(lhapdf.mkPDF(int(name)+int(arg)))
+                            self.pdf.append(LazyPDF.mk(lhapdf, int(name)+int(arg)))
                         except:
                             raise Exception('Individual error sets need to be called with LHAPDF NAME not with LHAGLUE NUMBER')
                     else:
-                        self.pdf.append(lhapdf.mkPDF(name, int(arg)))
+                        self.pdf.append(LazyPDF.mk(lhapdf, name, int(arg)))
                 else:
                     if data.isdigit():
-                        pdfset = lhapdf.mkPDF(int(data)).set()
+                        pdfset = LazyPDF.mk(lhapdf, int(data)).set()
                     else:
-                        pdfset = lhapdf.mkPDF(data).set()
+                        pdfset = LazyPDF.mk(lhapdf, data).set()
                     self.pdfsets[pdfset.lhapdfID] = pdfset 
-                    self.pdf += pdfset.mkPDFs()
+                    self.pdf += [LazyPDF(lhapdf, pdfset.name, i, pdfset.lhapdfID+i)
+                                 for i in range(pdfset.size)]
         else:
             self.pdf = pdf
             
@@ -293,7 +411,7 @@ class Systematics(object):
                 self.orig_pdf = p
                 break
         else:  
-            self.orig_pdf = lhapdf.mkPDF(self.orig_pdf)
+            self.orig_pdf = LazyPDF.mk(lhapdf, self.orig_pdf)
         if not self.b1 == 0 == self.b2 and not isEVA and not isEVAxDIS: 
             self.log( "# Events generated with PDF: %s (%s)" %(self.orig_pdf.set().name,self.orig_pdf.lhapdfID ))
         elif isEVAxDIS:
@@ -422,49 +540,26 @@ class Systematics(object):
         all_cross = [0 for i in range(len(self.args))]
         
         self.input.parsing = False
-        for nb_event,event in enumerate(self.input):
+        block = []
+        stopped = False
+        for nb_event,text in enumerate(self.input):
             if nb_event < self.start_event:
                 continue
-            elif nb_event == self.start_event:
-                self.input.parsing = True
-                event = lhe_parser.Event(event)
             elif nb_event >= self.stop_event:
-                if self.force_write_banner:
-                    self.output.write('</LesHouchesEvents>\n')
+                stopped = True
                 break
-            
-            if self.is_lo:
-                if (nb_event-self.start_event)>=0 and (nb_event-self.start_event) % 2500 ==0:
-                    self.log( '# Currently at event %s [elapsed time: %.2g s]' % (nb_event, time.time()-start_time))
-            else:
-                if (nb_event-self.start_event)>=0 and (nb_event-self.start_event) % 1000 ==0:
-                    self.log( '# Currently at event %i [elapsed time: %.2g s]' % (nb_event, time.time()-start_time))
-                    
-            self.new_event() #re-init the caching of alphas/pdf
-            self.remove_old_wgts(event)
-            if self.is_lo:
-#                print(self.args)
-                wgts = [self.get_lo_wgt(event, *arg) for arg in self.args]
-#                print(wgts)
-            else:
-                wgts = [self.get_nlo_wgt(event, *arg) for arg in self.args]
-            
-            if wgts[0] == 0:
-                print(wgts)
-                print(event)
-                raise Exception
-            
-            wgt = [event.wgt*wgts[i]/wgts[0] for i in range(1,len(wgts))]
-            all_cross = [(all_cross[j] + event.wgt*wgts[j]/wgts[0]) for j in range(len(wgts))]
-            
-            rwgt_data = event.parse_reweight()
-            rwgt_data.update(list(zip(ids, wgt)))
-            event.reweight_order += ids
-            # order the 
-            self.output.write(str(event))
-        else:
-            if not self.no_closing_tag:
+            block.append(text)
+            if len(block) == self.events_per_block:
+                self.reweight_block(block, ids, all_cross)
+                self.log('# %i events done [elapsed time: %.3g s]' % (nb_event+1-self.start_event, time.time()-start_time))
+                block = []
+        if block:
+            self.reweight_block(block, ids, all_cross)
+        if stopped:
+            if self.force_write_banner:
                 self.output.write('</LesHouchesEvents>\n')
+        elif not self.no_closing_tag:
+            self.output.write('</LesHouchesEvents>\n')
         self.output.close()
         self.print_cross_sections(all_cross, min(nb_event,self.stop_event)-self.start_event+1, stdout)
         
@@ -484,6 +579,66 @@ class Systematics(object):
         
         return all_cross
         
+    def parse_event(self, text):
+        event = lhe_parser.Event(text)
+        if not len(event) and not self.input.allow_empty_event:
+            raise SystematicsError('empty event: %s' % ''.join(text))
+        return event
+
+    def reweight_block(self, block, ids, all_cross):
+        """compute the weights of a list of events (given as text), write the
+        events and add their weights to all_cross"""
+        for text, wgts in zip(block, self.get_block_wgts(block)):
+            event = self.parse_event(text)
+            self.remove_old_wgts(event)
+            if wgts[0] == 0:
+                print(list(wgts))
+                print(event)
+                raise Exception
+            wgt = [event.wgt*wgts[i]/wgts[0] for i in range(1,len(wgts))]
+            all_cross[:] = [all_cross[j] + event.wgt*wgts[j]/wgts[0] for j in range(len(wgts))]
+            rwgt_data = event.parse_reweight()
+            rwgt_data.update(list(zip(ids, wgt)))
+            event.reweight_order += ids
+            self.output.write(str(event))
+
+    def get_block_wgts(self, block):
+        """get_lo_wgt or get_nlo_wgt for every event and every entry of
+        self.args, with the loop over PDF members outermost, so that only the
+        central PDF and one other member are loaded at any time."""
+        dyns = set(arg[3] for arg in self.args)
+        if self.is_lo:
+            get_wgt = self.get_lo_wgt
+            events = [SlimLOEvent(self.parse_event(text), dyns, nqcd=self.lo_nqcd,
+                                  ebeam=self.lo_ebeam) for text in block]
+        else:
+            get_wgt = self.get_nlo_wgt
+            events = [SlimNLOEvent(self.parse_event(text), dyns) for text in block]
+
+        # the entries of self.args grouped by PDF. The first group is the
+        # central PDF, as self.args[0] belongs to it.
+        groups = collections.OrderedDict()
+        for i, arg in enumerate(self.args):
+            groups.setdefault(arg[4], []).append(i)
+
+        wgts = [array.array('d', [0.]) * len(self.args) for _ in events]
+        # what the central PDF leaves in the cache for get_nlo_wgt to use when
+        # another PDF evaluates to zero
+        zero_fallback = [None] * len(events)
+        for pdf, indices in groups.items():
+            for n, event in enumerate(events):
+                self.new_event()
+                if zero_fallback[n]:
+                    self.pdfQ2.update(zero_fallback[n])
+                for i in indices:
+                    wgts[n][i] = get_wgt(event, *self.args[i])
+                if pdf is self.orig_pdf:
+                    zero_fallback[n] = dict((k, v) for k, v in self.pdfQ2.items()
+                                            if isinstance(k[0], int))
+            if pdf is not self.orig_pdf and isinstance(pdf, LazyPDF):
+                pdf.release()
+        return wgts
+
     def print_cross_sections(self, all_cross, nb_event, stdout):
         """print the cross-section."""
         
