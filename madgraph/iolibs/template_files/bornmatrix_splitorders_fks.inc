@@ -1117,12 +1117,13 @@ C ----------
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,nFKSprocess) ) then
-              GOODHEL(IHEL,nFKSprocess)=.TRUE.
-            endif
-            if ( borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess) ) then
-              GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=.TRUE.
-            endif
+c A zero coherent Born can still contribute to the diagram squares
+c in AMP2. All integration channels need the same partition even if
+c these diagrams cancel exactly on the first helicity test point.
+            if (borns(1,0).ne.0d0.or.any(ret_saveamp(:,ihel).ne.(0d0,0d0)))
+     $           GOODHEL(IHEL,nFKSprocess)=.TRUE.
+            if (borns(2,0).ne.0d0.or.any(ret_saveamp(:,ihel+skip(nFKSprocess)).ne.(0d0,0d0)))
+     $           GOODHEL(IHEL+SKIP(nFKSprocess),nFKSprocess)=.TRUE.
 	  ENDIF
         ENDIF
       ENDDO
@@ -1258,12 +1259,11 @@ C      endif
                 ANS(1,I)=ANS(1,I)+T(1,I)
                 ANS(2,I)=ANS(2,I)+T(2,I)
             ENDDO
-            if ( borns(1,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL,ifks) ) then
-              GOODHEL(IHEL,ifks)=.TRUE.
-            endif
-            if ( borns(2,0).ne.0d0 .AND. .NOT. GOODHEL(IHEL+SKIP(ifks),ifks) ) then
-              GOODHEL(IHEL+SKIP(ifks),ifks)=.TRUE.
-            endif
+c Keep the same diagram support as the scalar helicity filter.
+            if (borns(1,0).ne.0d0.or.any(ret_saveamp(:,ihel).ne.(0d0,0d0)))
+     $           GOODHEL(IHEL,ifks)=.TRUE.
+            if (borns(2,0).ne.0d0.or.any(ret_saveamp(:,ihel+skip(ifks)).ne.(0d0,0d0)))
+     $           GOODHEL(IHEL+SKIP(ifks),ifks)=.TRUE.
 	  ENDIF
         ENDIF
       ENDDO
