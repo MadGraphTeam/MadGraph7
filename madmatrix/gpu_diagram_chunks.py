@@ -55,6 +55,9 @@ DIAGRAM = re.compile(r'^\s*// \*\*\* DIAGRAM \d+ OF')
 JAMP = re.compile(r'\bjamp_sv\[')
 HELAS = re.compile(r'\b[A-Za-z]\w*_\d+\s*<')
 BRANCH = re.compile(r'\bif\s*\(')
+# --hel_recycling GPU zero guards: true unless HelZeroAmps.inc, written only
+# under HR_GPU_MAX_CALLS calls, far below any cut subprocess: never a branch here
+HR_GUARD = re.compile(r'\bif\s*\(\s*MG_HR_(?:WF|AMP)\s*\(\s*\d+\s*\)\s*\)\s*')
 
 # Every local of calculate_jamps that diagram calls may read: the member of
 # DiagramState that carries it ('{}' the name), and whether the kernel passes
@@ -137,7 +140,7 @@ def split(text, size):
     preamble = lines[:first]
     chunks, current, used, straight = [], [], 0, 0
     for statement in statements(lines[first:]):
-        code = '\n'.join(line.split('//')[0] for line in statement)
+        code = HR_GUARD.sub('', '\n'.join(line.split('//')[0] for line in statement))
         cost = code_size(code)
         branch = bool(BRANCH.search(code))
         full = used + cost > size or not branch and straight + cost > size // STRAIGHT
@@ -183,7 +186,8 @@ def statements(lines):
 def opens_run(statement):
     """Whether a run may start at this statement: a diagram, or a HELAS call."""
     code = [line for line in statement if line.split('//')[0].strip()]
-    return any(DIAGRAM.match(line) for line in statement) or bool(code and HELAS.match(code[0].strip()))
+    return any(DIAGRAM.match(line) for line in statement) or \
+        bool(code and HELAS.match(HR_GUARD.sub('', code[0].strip())))
 
 
 def state_names(chunks):
