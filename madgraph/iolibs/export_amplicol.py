@@ -257,20 +257,25 @@ def max_matched_jets(proc_defs, model):
     return count
 
 
+def model_restriction(model):
+    """The restriction of the model for pyamplicol: the name of a standard one or
+    the path of its card."""
+    # the suffix after the UFO directory name, which may itself contain '-'
+    suffix = model.get('restrict_name')
+    if not suffix:
+        return 'default'
+    if suffix == 'full':
+        return 'none'
+    return pjoin(model.get('modelpath'), 'restrict_%s.dat' % suffix)
+
+
 def model_job(model, cache_path, pyamplicol=None):
     """The UFO model of the output with its restriction, compiled for
     pyamplicol once per output and again when the model, its restriction or
     pyamplicol change: the cache is keyed by a sidecar json file."""
     path = model.get('modelpath')
     reference = model.get('name')
-    # the suffix after the UFO directory name, which may itself contain '-'
-    suffix = model.get('restrict_name')
-    if not suffix:
-        restriction = 'default'
-    elif suffix == 'full':
-        restriction = 'none'
-    else:
-        restriction = pjoin(path, 'restrict_%s.dat' % suffix)
+    restriction = model_restriction(model)
     sources = {'model': os.path.realpath(path), 'restriction': restriction,
                'restriction_card': file_hash(pjoin(path, 'restrict_default.dat')
                                              if restriction == 'default' else restriction),

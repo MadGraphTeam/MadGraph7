@@ -701,6 +701,16 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_single_qcd_order_mg7 -pA -t0 -l INFO
 
+      # ---- acceptancetest_mg7_loop_induced ----
+      # The MadLoop workers of loop-induced processes called directly, and a
+      # gridpack of g g > h h. The tests with pyAmpliCol are in pyamplicol.yml.
+      - name: "acceptancetest_mg7_loop_induced"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            export PATH="$HOME/.cache/HEPtools/bin:$PATH"
+            ./tests/test_manager.py 'test_madloop_worker_.*' -pA -t0 -l INFO
+
       # ---- acceptancetest_mg7_relaunch_defaults ----
       # Re-launching an mg7 output must not default every tool to ON: the launch
       # question prunes the cards of the unselected tools. Output-level (drives the

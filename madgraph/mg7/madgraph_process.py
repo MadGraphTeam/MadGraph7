@@ -1,6 +1,7 @@
 """The run of one process directory: cards, integration, events and output."""
 
 import contextlib
+import ctypes
 import glob
 import json
 import math
@@ -41,13 +42,14 @@ from madgraph.mg7.observables import CutItem, HistItem, build_observable, clean_
 from madgraph.mg7.options import lhapdf_paths
 from madgraph.mg7.postprocess import _find_event_file
 from madgraph.mg7.model_widths import _proc_characteristic
+from madgraph.mg7.loop_gridpack import copy_loop_induced
 from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
 )
 from madgraph.mg7.subprocess_madmatrix import (
-    MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
-    check_unique_channel_names,
+    LOOP_PROVIDER_NAMES, MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data,
+    check_unique_channel_names, is_loop_induced,
 )
 
 # From this many subprocess directories to compile, the standard headers are
@@ -647,6 +649,8 @@ class MadgraphProcess:
         # the helicity choice of each madmatrix library (by path format), see
         # helicity_choice()
         self.helicity_choices = {}
+        # the libraries of the loop providers in this run, see compile_loop_induced()
+        self.loop_libraries = []
         self.device_types = []
         self.devices = []
         self.pool_sizes = []
@@ -710,6 +714,9 @@ class MadgraphProcess:
         beamstrahlung, and in the partonic centre-of-mass and lab frames. None
         if the library cannot choose so: each instance then chooses on its
         first events."""
+        # the library of a loop-induced process makes its own choice
+        if path_format in self.loop_libraries:
+            return None
         if path_format not in self.helicity_choices:
             backend, fptype = self.helicity_choice_build
             spread = not self.is_decay and (
@@ -1961,8 +1968,10 @@ class MadgraphProcess:
         # FPTYPE is part of the library names ({fptype} in me_path)
         fptype = self.fptype = fptype_of(self.run_card["run"]["precision"])
         self.compile_amplicol()
+        self.compile_loop_induced()
         madmatrix_data = [
-            meta for meta in self.subprocess_data if not is_amplicol(meta)
+            meta for meta in self.subprocess_data
+            if not is_amplicol(meta) and not is_loop_induced(meta)
         ]
         self.helicity_choice_build = None
         self.precision_check_builds = None
@@ -2058,6 +2067,74 @@ class MadgraphProcess:
             madmatrix_data, subproc_path, cpu_backends, fptype, builds,
             hr_args, hr_flags, nb_core, log_path)
         return resolved
+
+    def compile_loop_induced(self) -> None:
+        """Build the libraries of the loop-induced subprocesses, and the workers
+        of MadLoop (make skips those that are up to date)."""
+        metas = [meta for meta in self.subprocess_data if is_loop_induced(meta)]
+        self.loop_libraries = []
+        if not metas or self.run_card["run"]["dummy_matrix_element"]:
+            return
+        devices = self.run_card["run"]["device"]
+        for device in devices if isinstance(devices, list) else [devices]:
+            if backend_of(device, "scalar") != "scalar":
+                raise RuntimeError(
+                    "the matrix elements of loop-induced processes run on a CPU only, "
+                    f"not on the device '{device}'")
+        if (self.run_card["gridpack"]["save_gridpack"]
+                and self.run_card["gridpack"]["include_source"]):
+            raise RuntimeError(
+                "a gridpack of a loop-induced process has the compiled libraries only: "
+                "it needs include_source = false in [gridpack]")
+        # an output has one loop provider
+        (provider,) = {meta["backend"] for meta in metas}
+        self.loop_provider = LOOP_PROVIDER_NAMES[provider]
+        if (provider == "pyamplicol_loop"
+                and self.run_card["phasespace"]["sde_strategy"] != "denominators"):
+            raise RuntimeError(
+                "the loop-induced matrix elements of pyAmpliCol have no diagrams: they "
+                "need sde_strategy = \"denominators\" in [phasespace]")
+        nb_core = self.run_card["run"]["cpu_thread_pool_size"]
+        if not nb_core or nb_core < 0:
+            nb_core = os.cpu_count() or 1
+        log_path = os.path.join(self.run_path, f"compile_{provider}.log")
+        logger.info("Compiling the %s matrix elements, see %s", self.loop_provider, log_path)
+        start_time = time.time()
+        self.loop_libraries = sorted({meta["me_path"] for meta in metas})
+        self.make_subprocesses(
+            os.path.dirname(os.path.dirname(self.loop_libraries[0])),
+            ["-f", "makefile_pyamplicol" if provider == "pyamplicol_loop"
+             else "makefile_workers"], nb_core, log_path)
+        logger.info("Compilation of %s done in %.1f s", self.loop_provider,
+                    time.time() - start_time)
+        # the counts go on from one run of this process to the next
+        self.loop_statistics_start = self.loop_statistics()
+
+    def loop_statistics(self) -> list[int]:
+        """The number of points the loop provider found stable, rescued at higher
+        precision, of unknown accuracy and unstable (weight 0), see
+        loop_worker.h."""
+        total = [0] * 4
+        for path in self.loop_libraries:
+            counts = (ctypes.c_longlong * len(total))()
+            ctypes.CDLL(os.path.abspath(path)).loop_statistics(counts)
+            total = [a + b for a, b in zip(total, counts)]
+        return total
+
+    def report_loop_statistics(self) -> None:
+        """The stability of the loop evaluations of this run."""
+        if not self.loop_libraries:
+            return
+        counts = [now - start for now, start in zip(
+            self.loop_statistics(), self.loop_statistics_start)]
+        total = sum(counts)
+        logger.info(
+            "%s evaluated %d points: %d stable, %d rescued at higher precision, "
+            "%d of unknown accuracy, %d unstable", self.loop_provider, total, *counts)
+        if counts[3]:
+            log = logger.warning if counts[3] > 1e-3 * total else logger.info
+            log("%d unstable points (%.2g of all) have weight 0",
+                counts[3], counts[3] / total)
 
     def precision_check_enabled(self, fptype: str) -> bool:
         """Whether this run checks the precision of its matrix elements on a
@@ -2601,6 +2678,7 @@ class MadgraphProcess:
             self.event_generator.generate()
             control.armed = False
             self.write_events(output_format)
+        self.report_loop_statistics()
         precision_check.run(self)
 
     def write_events(self, output_format) -> None:
@@ -3126,6 +3204,8 @@ class MadgraphProcess:
             # loaded before the matrix elements, as in the run
             "custom_functions": self.gridpack_custom_paths(self.custom_function_paths),
             "me_parameters": me_parameters(self.run_card),
+            # reported by gridpack_setup.report_loop_statistics
+            "loop_libraries": self.loop_libraries,
             "source_hash": ms.SOURCE_HASH,
             # where the MLM shower of the non-jet particles starts (set in init_beam)
             "mlm_shower_start": {
@@ -3265,6 +3345,9 @@ class MadgraphProcess:
                 os.path.join(artifact_dir, "reweight", "flavor_switch_*.json")
             ):
                 shutil.copy(switch, os.path.join(gridpack_path, artifact_dir, "reweight"))
+
+        copy_loop_induced(
+            [meta for meta in subprocess_data if is_loop_induced(meta)], gridpack_path)
 
         cards_path = os.path.join(gridpack_path, "Cards")
         os.mkdir(cards_path)

@@ -1,0 +1,12 @@
+# Build the model and the workers and UMAMI libraries of all P* directories
+DIRS := $(patsubst %/loop_worker_process.h,%,$(wildcard P*/loop_worker_process.h))
+
+all: $(DIRS)
+
+source:
+	$(MAKE) -C ../Source
+
+$(DIRS): source
+	$(MAKE) -C $@ -f makefile_worker loop
+
+.PHONY: all source $(DIRS)
