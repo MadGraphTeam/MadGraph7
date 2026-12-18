@@ -666,17 +666,21 @@ class AmplicolSubprocess(MadgraphSubprocess):
             )
         flavors = self.meta["flavors"]
         particle_count = len(self.incoming_masses) + len(self.outgoing_masses)
+        phasespace_args = self.process.run_card["phasespace"]
         mappings = []
         for topology, color_order, _ in channel_topologies(self.meta, self.process):
             mappings.append(ms.PhaseSpaceMapping(
                 topology,
                 self.process.e_cm,
                 leptonic=self.process.leptonic,
-                invariant_power=self.process.run_card["phasespace"]["invariant_power"],
+                invariant_power=phasespace_args["invariant_power"],
                 t_channel_mode=ms.PhaseSpaceMapping.color_ordered,
                 cuts=self.cuts,
                 permutations=[list(range(particle_count))],
-                color_ordered=ms.ColorOrderedMapping.Options(color_order),
+                color_ordered=ms.ColorOrderedMapping.Options(
+                    color_order,
+                    mass_invariant_power=phasespace_args["color_ordered_mass_invariant_power"],
+                ),
                 beam_rapidity=self.process.beam_rapidity,
                 mirror_beams=self.mirror_beams,
             ))

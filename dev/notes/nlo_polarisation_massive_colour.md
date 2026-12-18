@@ -23,7 +23,7 @@ the polarised leg (the top has none — see section 3).
 
 Both limitations that survive the narrowing are recorded in the guard's own
 comment in `madgraph/interface/madgraph_interface.py` and in
-`docs/nlo_polarisation_boost_plan.md`, M6.
+`dev/plans/nlo_polarisation_boost_plan.md`, M6.
 
 ## A prerequisite the study did not exercise: the real must keep the polarisation
 

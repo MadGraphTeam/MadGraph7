@@ -949,6 +949,7 @@ void EventGenerator::combine_to_compact_npy(
     EventBuffer buffer_out(0, particle_count, out_layout);
     EventFile event_file(file_name, out_layout, particle_count, EventFile::create);
     std::vector<double> syst_weights;
+    EventHistograms::BatchSums histogram_sums;
     std::size_t event_count = 0;
     std::size_t last_update_count = 0;
     print_combine_init();
@@ -959,7 +960,10 @@ void EventGenerator::combine_to_compact_npy(
             break;
         }
         event_count += buffer.event_count();
-        process_combined_batch(buffer, syst_weights);
+        process_combined_batch(buffer, syst_weights, histogram_sums);
+        if (_event_histograms) {
+            _event_histograms->add(histogram_sums);
+        }
         buffer_out.resize(buffer.event_count());
         for (std::size_t i = 0; i < buffer.event_count(); ++i) {
             copy_event_fields(buffer, i, buffer_out, i, syst_weights);
@@ -1001,6 +1005,7 @@ void EventGenerator::combine_to_lhe_npy(
         file_name, out_layout, lhe_completer.max_particle_count(), EventFile::create
     );
     std::vector<double> syst_weights;
+    EventHistograms::BatchSums histogram_sums;
     std::size_t event_count = 0;
     std::size_t last_update_count = 0;
     LHEEvent lhe_event;
@@ -1012,7 +1017,10 @@ void EventGenerator::combine_to_lhe_npy(
             break;
         }
         event_count += buffer.event_count();
-        process_combined_batch(buffer, syst_weights);
+        process_combined_batch(buffer, syst_weights, histogram_sums);
+        if (_event_histograms) {
+            _event_histograms->add(histogram_sums);
+        }
         buffer_out.resize(buffer.event_count());
         for (std::size_t i = 0; i < buffer.event_count(); ++i) {
             fill_lhe_event(
@@ -1064,12 +1072,13 @@ void EventGenerator::combine_to_lhe(
         EventBuffer in_buffer;
         std::string out_buffer;
         std::vector<double> syst_weights;
+        EventHistograms::BatchSums histogram_sums;
     };
     std::vector<CombineBuffers> buffers;
     std::vector<std::size_t> idle_buffers;
     DataLayout layout = combined_layout();
     for (std::size_t i = 0; i < 2 * pool.thread_count(); ++i) {
-        buffers.push_back({{0, particle_count, layout}, {}, {}});
+        buffers.push_back({{0, particle_count, layout}, {}, {}, {}});
         idle_buffers.push_back(i);
     }
     std::vector<int> syst_ids;
@@ -1101,7 +1110,8 @@ void EventGenerator::combine_to_lhe(
         _abort_check_function();
         while (idle_buffers.size() > 0 && !done) {
             std::size_t slot = idle_buffers.back();
-            auto& [in_buffer, out_buffer, syst_weights] = buffers.at(slot);
+            auto& [in_buffer, out_buffer, syst_weights, histogram_sums] =
+                buffers.at(slot);
             read_and_combine(channel_data, in_buffer, norm_factors, select_rng);
             if (in_buffer.event_count() == 0) {
                 done = true;
@@ -1118,6 +1128,7 @@ void EventGenerator::combine_to_lhe(
                  &in_buffer,
                  &out_buffer,
                  &syst_weights,
+                 &histogram_sums,
                  &lhe_completer,
                  &syst_ids] {
                     MixMaxRandom rand_gen(
@@ -1125,7 +1136,7 @@ void EventGenerator::combine_to_lhe(
                     );
                     LHEEvent lhe_event;
                     out_buffer.clear();
-                    process_combined_batch(in_buffer, syst_weights);
+                    process_combined_batch(in_buffer, syst_weights, histogram_sums);
                     for (std::size_t i = 0; i < in_buffer.event_count(); ++i) {
                         fill_lhe_event(
                             lhe_completer,
@@ -1154,8 +1165,13 @@ void EventGenerator::combine_to_lhe(
         for (auto it = ready_slots.find(write_cursor); it != ready_slots.end();
              it = ready_slots.find(write_cursor)) {
             std::size_t slot = it->second;
-            auto& [in_buffer, out_buffer, syst_weights] = buffers.at(slot);
+            auto& [in_buffer, out_buffer, syst_weights, histogram_sums] =
+                buffers.at(slot);
             event_file.write_string(out_buffer);
+            // Merged in write order: histograms independent of thread timing.
+            if (_event_histograms) {
+                _event_histograms->add(histogram_sums);
+            }
             event_count += in_buffer.event_count();
             idle_buffers.push_back(slot);
             ready_slots.erase(it);
@@ -1303,7 +1319,9 @@ void EventGenerator::fill_systematics(
 }
 
 void EventGenerator::process_combined_batch(
-    EventBuffer& buffer, std::vector<double>& syst_weights
+    EventBuffer& buffer,
+    std::vector<double>& syst_weights,
+    EventHistograms::BatchSums& histogram_sums
 ) {
     std::size_t weight_count = 0;
     if (_systematics) {
@@ -1314,7 +1332,7 @@ void EventGenerator::process_combined_batch(
         syst_weights.clear();
     }
     if (_event_histograms) {
-        _event_histograms->fill(buffer, syst_weights, weight_count);
+        _event_histograms->fill(buffer, syst_weights, weight_count, histogram_sums);
     }
 }
 

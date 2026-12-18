@@ -557,6 +557,7 @@ def t_inv_value(
 # Convention chosen to match the kernels' m1/m2 mass labels:
 #   particle 1 == recoil system    "ir"  (mass^2 m1_2, ETmin floor etmin_1)
 #   particle 2 == single peeled jet "i"  (mass^2 m2_2, ETmin floor etmin_2)
+# (the colour-ordered first peel swaps the two; each ETmin floor stays a valid bound.)
 # t is measured w.r.t. beam a: t = (pa - p1)^2 = (pb - p2)^2, so the angle->|t|
 # offset carries the recoil mass^2 (m1).
 def t_cut_bounds_etmin(p_tot, pa, m1_2, m2_2, etmin_1, etmin_2):
@@ -642,8 +643,8 @@ def rapidity_bound_on(y_max):
 
 # Narrows the |t| range of a 2 -> 2 scattering pa pb -> p1 p2 whose incoming
 # momenta are the two (massless) beams in the partonic centre-of-mass frame,
-# given bounds on the absolute lab rapidities of the outgoing p1 (y_max1, the
-# recoil) and p2 (y_max2, the peeled particle); negative means no bound.
+# given bounds on the absolute lab rapidities of the outgoing p1 (y_max1) and p2
+# (y_max2); negative means no bound.
 # With P = pa + pb and t = (pa - p1)^2 = (pb - p2)^2:
 #   w = pb.p2 = (m2^2 + |t|) / 2,   pa.p2 = A - w,  A = P.p2 = (s + m2^2 - m1^2)/2,
 # and the rapidity of a momentum q along pa is log(pb.q / pa.q) / 2, so

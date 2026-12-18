@@ -513,7 +513,7 @@ their own names, being an ordering and a check rather than modes:
 
 The scheme is forced back to `joint` when the spinmode carries no density
 matrix, when `fixed_order` is on, when the decays are grouped with `@` tags
-(`doc/madspin_decay_groups.md`), under `pure_interference` (13.4) and under
+(`dev/notes/madspin_decay_groups.md`), under `pure_interference` (13.4) and under
 `decay_output = weighted` (13.18).
 
 The other two options this document is about are

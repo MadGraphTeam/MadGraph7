@@ -4474,9 +4474,12 @@ print(json.dumps(out))
               pabs * math.sin(theta) * math.sin(phi), pabs * math.cos(theta)]
         p4 = [energy] + [-x for x in p3[1:]]
         point = [energy, 0., 0., energy] + [energy, 0., 0., -energy] + p3 + p4
-        # repeated 8 times: perf mode needs a multiple of the SIMD width
+        # perf mode needs whole SIMD pages: 32 events fill them on any vector
+        # width and precision (up to 16 floats per page with AVX-512, two
+        # pages in mixed precision), not only in the FPTYPE=d build above
+        nevt = 32
         with open(pjoin(proc_dir, 'pts.bin'), 'wb') as fsock:
-            array.array('d', point * 8).tofile(fsock)
+            array.array('d', point * nevt).tofile(fsock)
 
         s = 4 * energy**2
         tau1 = 2 * energy * (p3[0] - p3[3]) / s   # 2 p1.p3 / s
@@ -4490,14 +4493,14 @@ print(json.dumps(out))
         def perf_mes(tag):
             dump = 'me_%s.bin' % tag
             subprocess.call(['./check_sa.exe', 'perf', '--momenta', 'pts.bin',
-                             '--dump-me', dump, '1', '8', '1'],
+                             '--dump-me', dump, '1', str(nevt), '1'],
                             stdout=devnull, stderr=devnull, cwd=proc_dir)
             self.assertTrue(os.path.exists(pjoin(proc_dir, dump)),
                             'check_sa.exe perf wrote no %s' % dump)
             mes = array.array('d')
             with open(pjoin(proc_dir, dump), 'rb') as fsock:
                 mes.frombytes(fsock.read())
-            self.assertEqual(len(mes), 8)
+            self.assertEqual(len(mes), nevt)
             return mes
 
         alpha_s = card['sminputs'].get(3).value
@@ -4961,8 +4964,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         couplings are *dependent* (SUSY-QCD, running-alphas): the squark-quark-
         gluino coupling GC_106/GC_110 ~ g_s changes per event. These are not
         addressable as fixed value[] pointers, so they are gathered event-by-
-        event into cDPF_* / flvCOUPs_dep (Step 3 of
-        docs/mg7_merged_flavor_mssm_design.md). This is the dependent-coupling
+        event into cDPF_* / flvCOUPs_dep. This is the dependent-coupling
         counterpart of test_madmatrix_mssm_single_leg (independent flavored
         couplings) and the consistency check matching test_madevent_mssm_gogo.
 
@@ -8146,7 +8148,7 @@ C
         Every ALOHA writer refused a custom denominator with a complex mass,
         including the axial gauge denominator of a massless vector that has
         none; `check gauge` stopped there. With the width of an external
-        particle the gauges differ by O(width/mass) (docs/auto-fd-gauge.md),
+        particle the gauges differ by O(width/mass) (dev/notes/auto-fd-gauge.md),
         so the card sets it to zero."""
 
         import aloha

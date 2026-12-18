@@ -107,7 +107,7 @@ def backend_of(device_name: str, cpu_mode: str) -> str:
     return cpu_mode if device_type == "cpu" else device_type
 
 
-_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v"}
+_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v", "doubledouble": "dd"}
 
 
 def fptype_of(precision: str) -> str:

@@ -77,6 +77,7 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
     single precision throughout. ``color32`` evaluates the color algebra in single precision
     and everything else in double precision. ``denom64``, the default, keeps the momenta and
     propagator denominators in double precision and uses single precision elsewhere.
+    ``doubledouble`` is a double-double reference, built for ``cpu``, ``cuda`` and ``hip`` devices.
 
 ``precision_check`` (``0``)
     Fraction of the events evaluated again with the matrix elements in ``all64``, to check
@@ -452,6 +453,11 @@ changed (``set`` takes them as any other).
 ``adaptive_symmetry_sampling`` (``true``)
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
+
+``color_ordered_mass_invariant_power`` (``0.5``)
+    Colour-ordered mapping of the ``[amplicol]`` subprocesses: exponent :math:`p` of the
+    :math:`1/s^p` sampling of the masses of the groups of particles of each side. ``0.5``
+    is flat in the mass, as in AmpliCol; ``1`` flattens a :math:`1/s` propagator.
 
 [merging]
 ---------

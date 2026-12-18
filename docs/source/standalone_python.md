@@ -1,4 +1,4 @@
-# Standalone matrix elements: the flavor-aware API and Python linking
+# Standalone matrix elements from Python
 
 This note covers the flavor-aware **standalone** output and how to call it from
 Python through the generated `f2py` module.

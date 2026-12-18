@@ -55,7 +55,7 @@ checkout; it does not follow an upstream development branch. `--force` is an
 alias. Local overrides are copied before patching; the TIRust files touched by
 the patch must match its reviewed inputs. Rebuilding an existing installation
 with source overrides requires `--update`. Installed metadata records source, lockfile, patch and
-native-artifact hashes. See [the bridge contract](../vendor/tirust/README.md)
+native-artifact hashes. See [the bridge contract](https://github.com/MadGraphTeam/MadGraph7/blob/main/vendor/tirust/README.md)
 for ABI and dependency details.
 
 In the exported process's `Cards/MadLoopParams.dat`, replace the value after
@@ -169,9 +169,9 @@ classified by `tools/tirust_provenance.py`, and timed per-call cohorts by
 every phase-space point, so a point's route deltas are complete.
 
 The optional local validation checklist (`LOCAL_FINAL_VALIDATION_TODO.md` in
-the [benchmark workspace](tirust-benchmarks.md)) describes paired warmed
+the [benchmark workspace](tirust_benchmarks.md)) describes paired warmed
 measurements with natural stability/rescue behavior. It is not a merge
-condition. The [benchmark report](tirust-benchmarks.md) keeps such
+condition. The [benchmark report](tirust_benchmarks.md) keeps such
 measurements separate from stock profile timings.
 
 ## Partial pole diagnostics
@@ -182,17 +182,35 @@ residues. Supported requests have one through six propagators, ranks zero
 through six and no dotted propagators. Unsupported requests fail explicitly.
 
 Use the standalone pole diagnostic (`POLES.md` in the
-[benchmark workspace](tirust-benchmarks.md)) with
+[benchmark workspace](tirust_benchmarks.md)) with
 `TIRustComputeFinite=.FALSE.`, backend 9 and at least one pole selected. It
 marks the finite coefficient as unevaluated (`NaN`). Ordinary amplitude and
 Monte Carlo entrypoints reject partial requests; their outputs require a
 complete finite coefficient. Skipping finite work does not imply a speedup
 for every topology.
 
+Generated subprocesses expose `<prefix>TIRUST_TENSOR_DIAGNOSTIC` and its
+`MP_TIRUST_TENSOR_DIAGNOSTIC` counterpart. With `TIRustComputeFinite=.FALSE.`
+they return the selected simple/double-pole tensor coefficients and report
+success through `STABLE`. They perform no numerator contraction or
+counterterm addition.
+
+## Exports
+
+Standalone and NLO exporters include the Fortran adapter and an isolated
+TIRust shared library. `set output_dependencies internal` copies the
+required artifacts into the generated output and uses relative runtime
+library paths. Keep these artifacts together when moving an output.
+
+The installation manifest records source revisions, patch and native-artifact
+hashes, ABI version, precision capabilities, compiler and runtime link flags.
+Its dependency pins intentionally remain separate from the existing NinjaRS
+installation. Upstream dependency licensing requirements still apply.
+
 ## Qualification and reproduction
 
-The benchmark workspace is distributed as a release bundle; see
-[`tirust-benchmarks.md`](tirust-benchmarks.md) for the download, its checksum
+The benchmark workspace is distributed as a release bundle; see the
+[benchmark report page](tirust_benchmarks.md) for the download, its checksum
 and `tools/tirust_benchmark_bundle.py restore`. Its `README.md` provides the
 pinned models, saved points, build commands and acceptance protocol. The
 report distinguishes completed numerical checks, failed or unqualified stress
@@ -224,3 +242,9 @@ precision (a lane refused there on Gram conditioning is evaluated once more at
 512 bits from the same inputs) and contracts with QP numerator coefficients
 when enabled. Higher
 working precision alone is not a guarantee of accuracy at singular kinematics.
+
+```{toctree}
+:hidden:
+
+tirust_benchmarks
+```

@@ -31,7 +31,7 @@ study (`+0.03 sigma`, `check_poles` 20/20 everywhere, `test_ME` clean on the
 FKS configurations whose emitter *is* the polarised top). A **massless**
 coloured one — a gluon, a light quark, and hence `p` and `j` — is still
 refused, because it was never tested. See M6 and
-`docs/nlo_polarisation_massive_colour.md`.
+`dev/notes/nlo_polarisation_massive_colour.md`.
 
 **NLO+PS works too**, not only fixed order: `generate_events` on
 `p p > z{0} j [QCD]` with `me_frame=[3]` gives 2.189e+03 +- 8.2e+00 pb with all
@@ -1647,7 +1647,7 @@ in all four top-helicity combinations plus the unpolarised reference, at
 fixed order and at NLO+PS, `me_frame = [3,4]` (the `t t~` rest frame,
 `FRAME_ID = 24`, read back out of `Source/run_card.inc` after every run).
 `check_poles` and `test_ME` ran exactly as shipped, at shipped tolerances.
-The full write-up is `docs/nlo_polarisation_massive_colour.md`.
+The full write-up is `dev/notes/nlo_polarisation_massive_colour.md`.
 
 The top is spin-1/2, so `{+}`/`{-}` on each of `t` and `t~` is the complete
 spin sum and `sum(4) = unpolarised` is an exact identity up to Monte Carlo.
@@ -1701,7 +1701,7 @@ on `test_ME` with `Soft test FAILED, fraction 1.00`. Fixed by
 `fks_common.carry_polarization`, which puts the mother's polarisation on leg
 `j` and **raises** when `j` is not the same particle as the mother — the
 massless case. Details and the before/after numbers:
-`docs/nlo_polarisation_massive_colour.md`. `p p > t t~ [QCD]` generates the
+`dev/notes/nlo_polarisation_massive_colour.md`. `p p > t t~ [QCD]` generates the
 identical reals and the identical amplitude sharing before and after, so every
 number in this section stands.
 
