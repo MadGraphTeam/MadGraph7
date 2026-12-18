@@ -223,7 +223,7 @@ generation cost. Gains for individual analysis bins can differ.]
  refbody("40–46", <compete>, [Recoil and perturbative checks]),
  refbody("47–49", <screening>, [Screening and shower inputs]),
  refbody("50–52", <restore>, [Restoration and independent repeats]),
- refbody("53–54", <inputmoves>, [Sensitivity to the shower inputs]))
+ refbody("53–55", <inputmoves>, [Sensitivity to the shower inputs]))
 
 #pagebreak()
 #chapter("01", "From the toy model to QCD", [The weight that MINT must see],
@@ -2305,3 +2305,40 @@ Agreement at high recoil leaves the first-emission kernel, its support
 and the recoil map to be tested at small scales.]
 
 #fine[#link("https://github.com/ValentinHirschi/pythia8/blob/8a2dd2c089eaedf77683eeaf5232cae76537ffc5/include/Pythia8Plugins/DeltaREvolution.h")[Shower inputs]   ·   #link(code+"deltar_shower.cc")[C interface]   ·   #link(data+"first_evolution_replay.json")[Channel replay]   ·   #link(data+"first_live_dy_events.csv")[Counts]   ·   #link(data+"first_live_dy_bins.csv")[Spectra]   ·   #link(data+"first_live_dy_tests.csv")[Tests]   ·   #link(data+"first_live_dy_samples.json")[Samples]]
+
+#pagebreak()
+#chapter("55","Validation   /   Rapidity and the Sudakov",[Why forward pairs radiate less],
+[On 15,000 identical Drell–Yan Born states, the first-emission law alone predicts a forward excess of quiet events. It persists for light quarks.]) <ysud>
+
+#image("first_rapid_sudakov.svg",width:100%)
+#fine[Difference in no-emission probabilities. On the left the last bin includes $abs(y_B)>=3.5$.
+On the right each event uses $max(t,q_0(B))$. The grey strip lies below
+1 GeV, where MG stops evolving. Errors use the paired difference per Born
+state. Pythia supplies 120 showers per state for set 13 and 48 for set 15.]
+
+#headingline[Separate the high-scale ratio from its evolution]
+Write $r_P(t)=f_a^P(x_R,t) \/ f_b^P(x_B,t)$ and use the corresponding
+real and Born factorization scales in $r_P(mu_F)$. Denote the hard set
+by $H$ and the shower set by $P$. Apart from the spectator factor,
+the two prescriptions for the relative luminosity are
+$ underbrace(r_H(mu_F) (r_P(t))/(r_P(mu_F)), "evolution only")
+   quad "and" quad underbrace(r_P(t), "full ratio") . $
+The two agree if the sets give the same high-scale ratio. A forward pair probes a small momentum fraction on one side and a large one on the other.
+
+#table(columns:(2fr,1fr,1fr,1.3fr),align:(left,right,right,right),inset:3.5pt,
+ [Forward at 2 GeV],[Pythia],[MG],[Gap (pp)],
+ [Set 13, evolution],[16.60%],[20.99%],[$+4.39 plus.minus 0.31$],
+ [Set 13, full ratio],[16.60%],[17.30%],[$+0.70 plus.minus 0.30$],
+ [Set 15, evolution],[23.51%],[23.91%],[$+0.40 plus.minus 0.35$])
+#fine[1,466 forward Born events. All rows use one-loop shower running.
+Set 15 is Pythia’s NLO set. Changing the reference changes the absolute
+probability. The set-13 evolution gap is $+4.43 plus.minus 0.31$ pp on
+1,460 light-flavour events and $+0.46 plus.minus 0.19$ pp for all central pairs.]
+
+#panel(warn:true)[*Interpretation.* The set-13 evolution gap reaches 6.0 points at 5 GeV
+and remains 5.1 points at 10 GeV. A continuation chosen below 1 GeV cannot
+repair this gap. The full-ratio curve is a rate diagnostic. Changing the
+hard PDF ratio only in the hazard can spoil the fixed-PDF cancellation.
+Later emissions and signed matching terms also affect the final recoil.]
+
+#fine[#link(data+"first_rapidity_survival.csv")[All flavours, scales and inputs]   ·   #link(<bornpair>)[Born sample]   ·   #link(<transport>)[Rate definitions]   ·   #link(tests+"sudakov/transport_analysis.py")[Paired estimator]]

@@ -91,7 +91,7 @@ def instrument(text, coupling, fsr_cut=0.):
     def change(before, after):
         nonlocal text
         text = rp.probe.once(text, before, after, "transport control")
-    change("      subroutine local_combine()", coupling+"      subroutine local_combine()")
+    change("      subroutine local_combine(", coupling+"      subroutine local_combine(")
     anchor = ("                  if (deltar_running.and.deltar_pdf.and.fks_j_d(s).le.nincoming) then\n"
               "                     fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)\n"
               "                  endif\n")

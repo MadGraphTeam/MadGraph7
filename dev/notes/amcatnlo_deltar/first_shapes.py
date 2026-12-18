@@ -1340,6 +1340,54 @@ def input_shifts():
                bbox_to_anchor=(.5, 1.01), fontsize=8.9, handlelength=1.25)
     save(fig, "input_shifts")
 
+def rapid_sudakov():
+    """Same Born draws, two different conditionings. The gaps are paired."""
+    rows = [r for r in get("rapidity_survival")
+            if r["process"] == "dy" and r["subset"] == "all"]
+    opt = (("transport13", "py13", "Evolution only, set 13", RUST, "o"),
+           ("direct13", "py13", "Full ratio, set 13", BLUE, "s"),
+           ("transport15", "py15", "Evolution only, set 15", TEAL, "^"))
+    fig, axes = plt.subplots(1, 2, figsize=(7.18, 2.94))
+    fig.subplots_adjust(top=.76, bottom=.169, left=.081, right=.976, wspace=.26)
+    for j, ax in enumerate(axes):
+        ax.axhline(0, lw=.86, color=GRAY, zorder=1)
+        ax.grid(axis='y')
+        ax.set_title([r"At $t=2$ GeV", r"Forward pairs, $|y_B|\geq 3.5$"][j],
+                     fontsize=9.5, loc="left", pad=5)
+        for n, (key, base, _, color, marker) in enumerate(opt):
+            selected = [r for r in rows if r["reference"] == base and r["choice"] == key and
+                        (float(r["low"]) == 3.5 and float(r["t"]) <= 50
+                         if j else float(r["t"]) == 2)]
+            x, y, err = np.array([[float(r[k]) for r in selected]
+                                  for k in ("t" if j else "low", "gap", "gap_se")])
+            if j:
+                assert x[0] == 0 and x[-1] == 50 and np.all(np.diff(x) > 0)
+                ax.plot(x, y*100, lw=1.38, color=color)
+                ax.fill_between(x, (y-err)*100, (y+err)*100, color=color, alpha=.16, lw=0)
+            else:
+                assert np.array_equal(x, np.arange(8)*.5)
+                bars(ax, np.r_[x,4], 100*y, 100*err, color, marker, .23+.27*n, logx=False)
+        ax.tick_params(labelsize=8, pad=2)
+        if j:
+            ax.set_xscale("symlog", linthresh=1, linscale=.58)
+            ticks = [0, 1, 2, 5, 10, 20, 50]
+            ax.set_xlim(0, 50)
+            ax.axvspan(0, 1, color=GRAY, alpha=.08, lw=0)
+            ax.set_xlabel(r"Minimum scale $t$   [GeV]", size=8.6, labelpad=1)
+        else:
+            ax.set_ylabel("MG − Pythia   [percentage points]", size=8.4, labelpad=2)
+            ax.set_xlim(0, 4)
+            ax.set_xlabel(r"Born rapidity $|y_B|$", size=8.6, labelpad=1)
+            ticks = [0, 1, 2, 3, 4]
+        ax.set_ylim(-1.6, 7)
+        ax.set_yticks([-1, 0, 1, 2, 3, 4, 5, 6])
+        ax.set_xticks(ticks, labels=list(map(str, ticks)))
+        ax.xaxis.set_minor_locator(NullLocator())
+    items = [Line2D([], [], marker=m, color=c, label=label, ms=3.3, lw=1.1)
+             for _,_,label,c,m in opt]
+    fig.legend(handles=items, loc="upper center", ncol=3, columnspacing=1.28,
+               bbox_to_anchor=(.5, 1.01), fontsize=8.6, handlelength=1.12)
+    save(fig, "rapid_sudakov")
 if __name__ == '__main__':
     recoil()
     rapidity()
@@ -1374,3 +1422,4 @@ if __name__ == '__main__':
     restore_recoil()
     repeat_spectra()
     input_shifts()
+    rapid_sudakov()

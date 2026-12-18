@@ -109,13 +109,55 @@ def mass_displacements(initial, cut):
     return displacements
 
 
-def analyse(root, proc, replay, nref, ncontrol, partial=False, baseline=None):
+def by_rapidity(y, fl, cuts, stats, proc):
+    """Conditional no-emission fractions on a common sample of Born events.
+
+    Each object in a mean is an independent underlying event. The Pythia
+    replications and the two MG lists stay together when forming each
+    difference. The extra light-flavour selection excludes raised floors.
+    """
+    y = np.abs(y)
+    py = stats["py13"]["sv"]
+    if (not np.isfinite(y).all() or y.shape != (len(fl),)
+            or np.shape(cuts) != (py.shape[1],) or len(py) != len(y)):
+        raise ValueError("invalid rapidity data")
+    light = ~np.isin(np.abs(fl), (4, 5)).any(axis=1)
+    for subset, selected in (("all", np.ones_like(light)), ("light", light), ("heavy", ~light)):
+        for i in range(8):
+            mask = selected & (np.minimum(np.floor(2*y), 7) == i)
+            if mask.sum() < 2:
+                continue
+            choices = [(key, "py13") for key in
+                       ("unbound", "one_loop", "transport13", "direct13", "born13")]
+            choices += [("unbound", "py15nlo"), ("one_loop", "py15"),
+                        ("transport15", "py15"), ("direct15", "py15")]
+            for which, ref_key in choices:
+                actual = stats[which]["sv"][mask]
+                ref = stats[ref_key]["sv"][mask]
+                if (not np.isfinite([actual, ref]).all() or min(actual.min(), ref.min()) < -1.e-10
+                        or max(actual.max(), ref.max()) > 1.+1.e-10):
+                    raise ValueError("invalid survival probability")
+                data = {key: average(v) for key, v in {
+                    "ref": ref, "mg": actual, "gap": actual-ref,
+                    "vs_hard": actual-stats["unbound"]["sv"][mask],
+                    "vs_one_loop": actual-stats["one_loop"]["sv"][mask]}.items()}
+                for j, cut in enumerate(cuts):
+                    row = dict(process=proc, reference=ref_key, subset=subset, low=i/2, high=(i+1)/2 if i < 7 else "",
+                               choice=which, n=int(mask.sum()), t=cut)
+                    for key, (x, se) in data.items():
+                        row[key], row[key+"_se"] = float(x[j]), float(se[j])
+                    yield row
+
+
+def analyse(root, proc, replay, nref, ncontrol, partial=False, baseline=None, rapidity=None):
     tag = proc+'_probe'
     base = root/'data'/tag
     checks = json.loads(base.with_name(tag+'_checks.json').read_text())
     with np.load(base.with_suffix('.npz')) as z:
         grid, sv, q0, ids, fl, ex = [z[k] for k in ('tgrid', 'SV', 'q0', 'ids', 'idin', 'EX')]
         validate(checks, sv, q0, z['empty'], grid, ids)
+        if rapidity is not None:
+            y = z["yx"]
     use = grid <= 300
     x = grid[use]
     table, used, info = read_replay(replay, ids, grid, use, False, sv, ex, partial)
@@ -149,6 +191,8 @@ def analyse(root, proc, replay, nref, ncontrol, partial=False, baseline=None):
     out = []
     for label, mask in selections(proc, fl[used]):
         out.extend(summary(proc, label, mask, x, stats))
+    if rapidity is not None:
+        rapidity.extend(by_rapidity(y[used], fl[used], x, stats, proc))
     return out, info
 
 
@@ -156,15 +200,21 @@ def main(args):
     base = args.dest
     base.mkdir(parents=True, exist_ok=True)
     data, logs = [], []
+    rapidity = [] if args.rapidity else None
     for proc in args.processes:
         sub, info = analyse(args.root, proc, args.source/proc, args.nref, args.controls,
-                            baseline=args.compare_mass/proc if args.compare_mass else None)
+                            baseline=args.compare_mass/proc if args.compare_mass else None, rapidity=rapidity)
         data.extend(sub)
         logs.append(info)
         print(proc, info['events'], 'maximum deviation of stored probabilities and rates',
               info['prob_error'], info['rate_error'], flush=True)
     if any(x['profile'] != logs[0]['profile'] for x in logs):
         raise ValueError("inconsistent sources or PDF grids")
+    if rapidity:
+        with (base/'first_rapidity_survival.csv').open("w", newline="") as fp:
+            wr = csv.DictWriter(fp, fieldnames=rapidity[0].keys(), lineterminator="\n")
+            wr.writeheader()
+            wr.writerows(rapidity)
     with (base/'first_transport.csv').open("w", newline="") as fp:
         wr = csv.DictWriter(fp, fieldnames=data[0].keys(), lineterminator="\n")
         wr.writeheader()
@@ -179,5 +229,6 @@ if __name__ == '__main__':
     p.add_argument('processes', nargs='+', choices=('dy', 'higgs', 'top', 'jet'))
     p.add_argument('--nref', type=int, default=120)
     p.add_argument('--controls', type=int, default=48)
+    p.add_argument("--rapidity", action="store_true", help="condition on absolute Born rapidity")
     p.add_argument("--compare-mass", type=Path, help="corresponding uncut source for the 0.5 GeV test")
     main(p.parse_args())

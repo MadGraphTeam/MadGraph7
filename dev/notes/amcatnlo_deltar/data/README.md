@@ -46,6 +46,7 @@ are separate experiments. They do not enter the event counts on page one.
 | [First-emission inputs](first_transport_bins.csv), [tests](first_transport_tests.csv), [samples](first_transport_samples.json) | The restored samples use hard or shower evolution. The projection controls use the same two input choices. Each absolute spectrum shares its process-specific Δ denominator. |
 | [Evolution replay](first_evolution_replay.json) and [Drell–Yan spectra](first_live_dy_bins.csv), [tests](first_live_dy_tests.csv), [samples](first_live_dy_samples.json) | The replay uses one fixed training grid and seed with four input choices. The spectra use separate full exports, a common 420,000-event Δ reference and the nominal shower. |
 | [Drell–Yan events](first_live_dy_events.csv) and [signed audit](first_live_dy_signed.csv) | Raw merged counts by class and sign, extracted from `events.csv` and `compare.csv` of the `dy_live` audit. |
+| [Survival by Born rapidity](first_rapidity_survival.csv) | `gap` is MG survival minus Pythia as a fraction, paired on each Born event. `low` and `high` give absolute Born rapidity with an open final bin. Each event tests the larger of `t` and its own resolution floor. Use `transport_analysis.py --rapidity` for all input choices. |
 
 ## Earlier studies
 

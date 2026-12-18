@@ -63,7 +63,7 @@ def test_validate_profile(key):
         tp.profile(bad.encode())
 
 
-@pytest.mark.parametrize("born,alpha,pdf", itertools.product([False, True], [False, True], [0, 13, 15]))
+@pytest.mark.parametrize("born,alpha,pdf", list(itertools.product([False, True], [False, True], [0, 13, 15])))
 def test_independent_scales(born, alpha, pdf):
     native = TEMPLATE.read_text()
     if not (born or alpha or pdf):
@@ -81,6 +81,19 @@ def test_independent_scales(born, alpha, pdf):
     for anchor in ("call split_real(", "call combine_first(", "deltar_screen,pt0,deltar_project"):
         assert text.count(anchor) == native.count(anchor) == 1
     assert max(map(len, text.splitlines())) <= 132
+
+
+@pytest.mark.parametrize("arg", ["", "history_flavours"])
+def test_probes_preserve_combine_signature(arg):
+    # The original study had no argument. Current exports pass the KL map.
+    entry = f"      subroutine local_combine({arg})"
+    native = TEMPLATE.read_text().replace("      subroutine local_combine(history_flavours)", entry)
+    assert native.count(entry) == 1
+    controls = tp.rp.instrument(native)
+    profile = PROFILE.read_bytes()
+    for patched in (controls, tp.instrument(controls, tp.profile(profile)),
+                    ex.patch(native, profile, True, True, 13)):
+        assert patched.count(entry) == 1
 
 
 def test_prepare_isolates_exports(tmp_path):
@@ -147,3 +160,26 @@ def test_mass_paired_by_state_and_kind():
         bad[0, j, 3, k] += 1.e-9
         with pytest.raises(ValueError):
             ta.mass_displacements(original, bad)
+
+
+def test_absolute_rapidity_and_paired_error():
+    # The signed rapidity reaches both edges and includes the upper overflow.
+    y = np.array([-.25, .22, -.5, .58, 3.5, -4.4, 1., -1.2])
+    fl = np.tile([1, -1], (len(y), 1))
+    fl[-2:, 0] = 5
+    t = np.array([2., 5.])
+    same = np.arange(16).reshape(8, 2)/100.
+    stats = {key: dict(sv=same) for key in (*tp.NAMES, "py13", "py15", "py15nlo")}
+    stats["transport13"] = dict(sv=same + .05)
+    stats["py15"] = dict(sv=same + .1)
+    rows = list(ta.by_rapidity(y, fl, t, stats, "dy"))
+    central = [r for r in rows if r["subset"] == "all" and r["choice"] == "transport13"
+               and r["t"] == 2.]
+    assert [r["low"] for r in central] == [0., .5, 1., 3.5]
+    assert all(r["n"] == 2 and abs(r["gap"]-.05)<1.e-12 and r["gap_se"]<1.e-12 for r in central)
+    assert central[-1]["high"] == "" and np.isclose(central[-1]["ref"], .09)
+    assert {r["subset"] for r in rows if r["low"] == 1.} == {"all", "heavy"}
+    assert all(np.isclose(r["gap"], -.1) for r in rows if r["reference"] == "py15")
+    y[0] = np.nan
+    with pytest.raises(ValueError, match="rapidity"):
+        list(ta.by_rapidity(y, fl, t, stats, "dy"))

@@ -106,7 +106,7 @@ def instrument(orig):
     change("probe_ord(probe_nv)=[0,1,1]", "probe_ord(probe_nv)=[0" + ",1"*(len(NAMES)-1) + "]")
     change("probe_pt0(probe_nv)=[0d0,0d0,2d0]", "probe_pt0(probe_nv)=[0d0,0d0" +
            ",2d0"*(len(NAMES)-2) + "]")
-    change("      subroutine local_combine()", SPECTATOR+"      subroutine local_combine()")
+    change("      subroutine local_combine(", SPECTATOR+"      subroutine local_combine(")
     change("      double precision,external :: alphas\n",
            "      double precision testal,testmu\n      double precision,external :: alphas\n")
     anchor = "                     fac(a)=fac(a)*evolution(fks_j_d(s),max(2d0,res(a)),i,j,is,jb)\n                  endif\n               enddo"

@@ -47,7 +47,7 @@ def patch(text, data, born, alpha, pdf):
         code = tp.profile(data)
         pos = code.index("      double precision function profile_alpha")
         defs += (code[:pos] if pdf else "") + (code[pos:] if alpha else "")
-    entry = "      subroutine local_combine()"
+    entry = "      subroutine local_combine("
     text = once(text, entry, defs+entry)
     update = GUARD
     if alpha or pdf:
