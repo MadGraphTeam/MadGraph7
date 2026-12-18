@@ -156,7 +156,7 @@ CI keys:
 | K11 | Flavour masks above 64 groups need several words | `madmatrix/model_handling.py:4924` | Cover with a large-group process in L10. |
 | K12 | Stale docstring: `test_calculate_xsect_nlo_dy_vs_mg5` says grouping is the default | `tests/acceptance_tests/test_cmd_amcatnlo.py:779` | Trivial. |
 | K13 | A grouped P dir makes each physical real flavour its own FKS configuration. The physical exporter instead evaluates one real ME per FKS pair and sums the flavours with identical MEs through the PDF luminosity (`IPROC`). Grouped `gg_ttx` has 44 FKS configurations against 12, and grouped tt̄ sends about twice the real requests of physical. | grouped FKS export (`REAL_FLAVOR_INDEX_D`, `FKS_FLAVOR_CLASS_D` in `fks_info.inc`) | Not a correctness issue. Measure in Phase 4 (cost at fixed precision). Investigate merging real flavour classes whose real ME, FKS pair and couplings are identical, keeping them apart where masses or charges differ. |
-| K14 | The grouped CPU SIMD oracle tests skip on macOS and on arm64: `_host_simd_backends` reads only `/proc/cpuinfo` and knows only x86 flags, although `simd_128` (NEON) works there | `tests/acceptance_tests/test_nlo_real_offload_contract.py:833-850` | Detect arm64 (`simd_128`, width 2) and macOS x86 (`sysctl machdep.cpu`). Needed for the SIMD-first validation. |
+| K14 | **Fixed on this branch (2026-12-18).** The grouped CPU SIMD oracle tests skipped on macOS and on arm64: `_host_simd_backends` read only `/proc/cpuinfo` and knew only x86 flags, although `simd_128` (NEON) works there | `tests/acceptance_tests/test_nlo_real_offload_contract.py` `_host_simd_backends`, `_host_cpu_flags` | arm64 and aarch64 now give `simd_128` (width 2), as `madmatrix.mk` does; macOS x86 reads `sysctl machdep.cpu`. The three tests run and pass on macOS arm64. |
 
 ## Reactivation plan
 
@@ -195,7 +195,7 @@ Exit: a list of what breaks on main with the switch on, and a decision on whethe
 - K1: emit the flavour-seeded loop chain once, or prove the DP-terminal batch rewriter is correct with the duplicate.
 - K2: add the scalar row-flavour check and the output-time manifest check.
 - K5: done (per-Born-class explicit sum).
-- K14: detect arm64 and macOS SIMD in the acceptance tests.
+- K14: done (arm64 and macOS SIMD detection in the acceptance tests).
 - K6: check the backend and `--nocompile` for FO too.
 - K7: verify, and stage the bridge library if it is needed.
 - K12: fix the docstring.

@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -830,14 +831,29 @@ class TestNLORealFortranOracle(unittest.TestCase):
         return bridge
 
     @staticmethod
-    def _host_simd_backends():
-        """Exercise every available split SIMD width, including odd batches."""
-        flags = ''
+    def _host_cpu_flags():
+        """Lower-case x86 feature flags of the host, empty if unknown."""
         try:
             with open('/proc/cpuinfo') as stream:
-                flags = stream.read()
+                return stream.read().lower()
         except IOError:
             pass
+        if sys.platform == 'darwin':
+            # macOS has no /proc: AVX2 and AVX512F are leaf-7 features.
+            result = subprocess.run(
+                ['sysctl', '-n', 'machdep.cpu.features',
+                 'machdep.cpu.leaf7_features'],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            return result.stdout.lower().replace('sse4.2', 'sse4_2')
+        return ''
+
+    @classmethod
+    def _host_simd_backends(cls):
+        """Exercise every available split SIMD width, including odd batches."""
+        if platform.machine().lower() in ('arm64', 'aarch64'):
+            # NEON: madmatrix.mk builds only simd_128 on ARM (two doubles).
+            return [('simd_128', 2)]
+        flags = cls._host_cpu_flags()
         backends = []
         if 'avx2' in flags:
             backends.append(('simd_256', 4))
