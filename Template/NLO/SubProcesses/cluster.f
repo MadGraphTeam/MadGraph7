@@ -2380,8 +2380,17 @@ c***************************************************************************
            endif
            p1a = dsqrt(pt1+p1(3)**2)
            p2a = dsqrt(pt2+p2(3)**2)
-           eta1 = 0.5d0*log((p1a+p1(3))/(p1a-p1(3)))
-           eta2 = 0.5d0*log((p2a+p2(3))/(p2a-p2(3)))
+c At finite pT, |p| can round to |pz| on a highly boosted
+c inverse history. The logarithm then divides by zero or takes
+c log(0), and even the only allowed clustering can be lost.
+c Keep the original arithmetic for all nonsingular pairs.
+           if (p1a.le.abs(p1(3)).or.p2a.le.abs(p2(3))) then
+              eta1 = asinh(p1(3)/dsqrt(pt1))
+              eta2 = asinh(p2(3)/dsqrt(pt2))
+           else
+              eta1 = 0.5d0*log((p1a+p1(3))/(p1a-p1(3)))
+              eta2 = 0.5d0*log((p2a+p2(3))/(p2a-p2(3)))
+           endif
            dj_clus = max(m1,m2)**2+min(pt1,pt2)*2d0*(cosh(eta1-eta2)-
      &          (p1(1)*p2(1)+p1(2)*p2(2))/dsqrt(pt1*pt2))/D**2
            if (dj_clus.lt.0d0 .or. dj_clus.ne.dj_clus)
