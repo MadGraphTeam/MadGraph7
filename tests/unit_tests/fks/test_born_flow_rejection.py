@@ -28,6 +28,7 @@ class NativeIntegrandFixture(unittest.TestCase):
                        'common/test_run/ickkw,mcatnlo_delta\n'
                        'integer,parameter :: deltar_mode=0,deltar_ordering=0\n'
                        'double precision,parameter :: deltar_qcut=1d0\n'
+                       'logical,parameter :: fxfx_delta=.false.\n'
                        'logical delta_scalar_h\ncommon/c_delta_scalar_h/delta_scalar_h\n'
                        'double precision q2fact(2),xbk(2),scale\n'
                        'common/test_scales/q2fact,xbk,scale',
@@ -49,6 +50,7 @@ class NativeIntegrandFixture(unittest.TestCase):
         # fixture below supplies the Born proposals and contribution records.
         noops = ('find_iproc_map', 'setup_event_attributes',
                  'init_process_module_nbody_wrapper', 'select_native_recoil',
+                 'check_fxfx_delta_rows',
                  'set_FxFx_scale', 'set_cms_stuff', 'set_born_spread_point',
                  'set_alphaS', 'include_multichannel_enhance', 'compute_ewsudakov',
                  'copy_scale', 'reset_copy_scales', 'save_shower_scale_nbody',

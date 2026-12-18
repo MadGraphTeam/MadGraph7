@@ -43,7 +43,8 @@
      $             [deltar_strength,deltar_cap].le.1d0))
      $   error stop 'DeltaR: invalid run parameters'
       if (.not.mcatnlo_delta.or.shower_mc.ne.'PYTHIA8'.or.
-     $    any(lpp.ne.1).or.ickkw.ne.0.or.qed_matching.or.
+     $    any(lpp.ne.1).or.qed_matching.or.
+     $    (ickkw.ne.0.and..not.(fxfx_delta.and.ickkw.eq.3.and.deltar_mode.eq.3)).or.
      $    any(nb_proton.ne.1).or.any(nb_neutron.ne.0))
      $   error stop 'DeltaR needs unmerged pp QCD MC@NLO-Delta with PYTHIA8'
       if (.not.MCSubtractionAtFixedFlow)

@@ -590,9 +590,18 @@ c
 ! write the ptclusstring that knows about which partons should be
 ! considered in the MLM-like matching
 
-      if (ickkw.eq.3) then
+      if (fxfx_delta) then
+c Stable W+ plus partons only. No resonance insertions or permutations.
+c Keep the selected matching labels in LHE order. write_events_lhe sets
+c the scalar reference only after deciding the continuation scales.
+         if (nincoming.ne.2.or.nres.ne.0.or.nexpart.gt.6)
+     $        error stop 'FxFx Delta: unsupported resonance or multiplicity'
+         do i=1,nexpart
+            if (ito(i).ne.i) error stop 'FxFx Delta: reordered event'
+         enddo
+         ptclusstring=' '
+      elseif (ickkw.eq.3) then
          if (ndelS.ne.1 .or. ndelH.ne.1) then
-            ! TODO : IMPLEMENT FXFX-DELTA.
             write (*,*) 'FxFx only implemented for non-Delta matching.'
             stop 1
          endif

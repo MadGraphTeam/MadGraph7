@@ -19,6 +19,7 @@ class TestFxFxFixedOrder(unittest.TestCase):
                                  'parameter(nexternal=7,nincoming=2)',
                 'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=1)',
                 'run.inc': 'integer ickkw,ktscheme\n'
+                           'logical,parameter :: fxfx_delta=.false.\n'
                            'logical do_rwgt_scale,do_rwgt_pdf\n'
                            'common/test_run/ickkw,ktscheme,do_rwgt_scale,do_rwgt_pdf',
                 'orders.inc': 'integer amp_split_size,maxchannels\n'
@@ -39,7 +40,8 @@ class TestFxFxFixedOrder(unittest.TestCase):
             (work / 'driver.f').write_text(fortran_routine(
                 TEMPLATE / 'driver_mintFO.f', 'sigint'))
             (work / 'fxfx.f').write_text(fortran_routine(
-                TEMPLATE / 'fks_singular.f', 'set_FxFx_scale'))
+                TEMPLATE / 'fks_singular.f', 'set_FxFx_scale') + fortran_routine(
+                TEMPLATE / 'fks_singular.f', 'check_fxfx_delta_projection'))
             # These operations do not participate in selecting the scales.
             # The fixture supplies Born/real process metadata and records the
             # scales received by every contribution, including counterevents

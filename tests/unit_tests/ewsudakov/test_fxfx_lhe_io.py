@@ -62,8 +62,45 @@ class TestFxFxLheIO(unittest.TestCase):
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
 
+    def test_joint_fxfx_delta_contract(self):
+        """The physical scalar, labels, directed starts and picked history survive I/O."""
+        from xml.etree import ElementTree
+        for n in range(3):
+            for mode, typ, kind in ((0, 1, 0), (0, 2, 0),
+                                    (3, 1, 0), (3, 2, 1), (3, 2, 2)):
+                with self.subTest(mode=mode, n=n, typ=typ, kind=kind):
+                    records = []
+                    for scalar in (1., 80.987999, 80.988001, 9999.543219):
+                        result, text = self.run_io(
+                            'joint', joint=mode, extra_args=(n, typ, scalar, kind))
+                        self.assert_success(result)
+                        event_xml = ElementTree.fromstring(text)
+                        self.assertEqual(int(event_xml.get('npNLO')), n)
+                        self.assertEqual(int(event_xml.get('npLO')), -1)
+                        self.assertEqual(len(event_xml.findall('scales')), 1)
+                        self.assertEqual(len(event_xml.findall('clustering')), 1)
+                        fields = event_xml.find('scales').attrib
+                        ref = float(text.splitlines()[1].split()[3])
+                        self.assertLess(ref, 10000.)
+                        self.assertAlmostEqual(float(fields['pt_clust_3']), ref - .001, places=8)
+                        self.assertEqual(sum(k.startswith('pt_clust_') for k in fields), n + typ)
+                        self.assertEqual(sum(k.startswith('scalup_') for k in fields), 2 * (n + typ))
+                        records.append(text)
+                    text = ''.join(records)
+                    for reader in ('normal', 'catch'):
+                        result, output = self.run_io('queue', reader, text,
+                                                     count=len(records), joint=mode)
+                        self.assert_success(result)
+                        self.assertEqual(output, text)
+                        bad = records[0].replace('pt_clust_3', 'pt_clust_4')
+                        result, _ = self.run_io('rewrite', reader, bad, joint=mode)
+                        self.assertNotEqual(result.returncode, 0)
+                        bad = records[0].replace('></scales>', '></scales>\n<scales></scales>')
+                        result, _ = self.run_io('rewrite', reader, bad, joint=mode)
+                        self.assertNotEqual(result.returncode, 0)
+
     def run_io(self, action, reader='normal', text='', metadata=SCALES,
-               ickkw=3, delta=False, count=1, info_line=INFO):
+               ickkw=3, delta=False, count=1, info_line=INFO, joint=None, extra_args=()):
         with tempfile.TemporaryDirectory(dir=self.path) as temporary:
             root = Path(temporary)
             (root / 'input.lhe').write_text(text + '</LesHouchesEvents>\n')
@@ -71,7 +108,8 @@ class TestFxFxLheIO(unittest.TestCase):
             (root / 'info.txt').write_text(info_line + '\n')
             result = subprocess.run(
                 [str(self.path / 'check'), action, reader, str(ickkw),
-                 'delta' if delta else 'plain', str(count)],
+                 ('joint%d' % joint if joint is not None else 'delta' if delta else 'plain'),
+                 str(count), *map(str, extra_args)],
                 cwd=root, capture_output=True, text=True, timeout=10)
             output = (root / 'output.lhe').read_text()
         return result, output
@@ -252,7 +290,8 @@ DRIVER = '''\
       common /rwgt_count/ mg_rwgt_count
       common /event_attributes/ nattr,npNLO,npLO
       common /c_nFKSprocess/ nFKSprocess
-      integer count,i,j
+      integer count,i,j,jt,kind,match(500)
+      logical fxfx_delta_connected
       type(native_event_record),allocatable :: records(:)
       integer event_unit
       character*16 action,reader,argument
@@ -261,7 +300,10 @@ DRIVER = '''\
       call get_command_argument(3,argument)
       read(argument,*) ickkw
       call get_command_argument(4,argument)
-      mcatnlo_delta=argument.eq.'delta'
+      mcatnlo_delta=argument.ne.'plain'
+      fxfx_delta=argument(1:5).eq.'joint'
+      deltar_mode=0
+      if (argument.eq.'joint3') deltar_mode=3
       call get_command_argument(5,argument)
       read(argument,*) count
       do_rwgt_scale=.false.
@@ -297,7 +339,53 @@ c Seed a valid old value to detect stale metadata when reading an event.
       ptclusstring='<scales pt_clust_3="123"></scales>'
       open(unit=12,file='input.lhe',status='old')
       open(unit=13,file='output.lhe',status='replace')
-      if(action.eq.'write')then
+      if (action.eq.'joint') then
+         fxfx_delta=.true.
+         call get_command_argument(6,argument)
+         read(argument,*) npNLO
+         call get_command_argument(7,argument)
+         read(argument,*) jt
+         call get_command_argument(8,argument)
+         read(argument,*) scalup
+         call get_command_argument(9,argument)
+         read(argument,*) kind
+         nup=npNLO+2+jt
+         nattr=2
+         nFKSprocess=2
+         idup(1:3)=[2,-1,24]
+         idup(4:nup)=21
+         istup(1:2)=-1
+         istup(3:nup)=1
+         mothup(:,1:2)=0
+         mothup(1,3:nup)=1
+         mothup(2,3:nup)=2
+         icolup(1,1)=501
+         icolup(2,2)=501+nup-3
+         do j=4,nup
+            icolup(1,j)=501+j-4
+            icolup(2,j)=501+j-3
+         enddo
+         match=1
+         match(3)=-1
+         if (nup.ge.4) match(4)=-1
+         do i=1,nup
+            do j=1,nup
+               scalup_a(i,j)=12345678d0
+               if (.not.fxfx_delta_connected(i,j,icolup)) cycle
+               scalup_a(i,j)=scalup
+               if (deltar_mode.eq.0.and.i.ne.1) scalup_a(i,j)=.4d0*scalup
+            enddo
+         enddo
+         write(buff,'(a,i1,a)') '#aMCatNLO ',jt,' 0 0 0 0 0.0 0.0 0 0 0 1 1 1 1 1'
+         if (deltar_mode.eq.3) write(buff(len_trim(buff)+1:),'(a,i1,1x,es22.14)') ' DR3 ',kind,scalup
+         if (jt.eq.1) clusterstrings(0)='<clustering type="born" iproc="0" step_1="1,3;80;mom=2"></clustering>'
+         if (jt.eq.2) clusterstrings(2)='<clustering type="real" iproc="2" step_1="1,3;80;mom=2"></clustering>'
+         if (deltar_mode.eq.0) scalup=-1d0
+         call make_fxfx_delta_scales(nup,icolup,scalup,scalup_a,match,deltar_mode.eq.3)
+         call write_lhef_event(13,nup,idprup,xwgtup,scalup,
+     &        aqedup,aqcdup,idup,istup,mothup,icolup,pup,vtimup,
+     &        spinup,buff,scalup_a)
+      elseif(action.eq.'write')then
          open(unit=14,file='metadata.txt',status='old')
          read(14,'(a)') ptclusstring
          close(14)

@@ -1,4 +1,4 @@
-! Adapter for the scalar, unmerged, nominal QCD path of the local
+! Adapter for the scalar nominal QCD path of the local
 ! first-emission prescription. X is the original folded radiation
 ! integral. Append two independent Poisson lists at the *same Born*.
 ! Only the radiation coordinates change. MINT's draw and grid stay put.
@@ -164,6 +164,31 @@
       if (f.le.naux) sites(:,f)=z
       end subroutine
 
+! In the joint mode the type-2 prefactor already includes D_B. Only the
+! auxiliary radiation measure goes into Z_X. Keep D_B on the injected
+! Born, in the B_X/Z_X denominator and on the untouched virtual term.
+      subroutine fxfx_deposit(isr,raw,db,flat,vol,weighted,z)
+      logical,intent(in) :: isr
+      double precision,intent(in) :: raw,db,flat,vol
+      double precision,intent(inout) :: weighted,z
+      double precision dz
+      if (.not.all(ieee_is_finite([raw,db,flat,vol,weighted,z])).or.
+     $    raw.lt.0d0.or.db.lt.0d0.or.db.gt.1d0.or.flat.le.0d0.or.vol.lt.0d0)
+     $   error stop 'FxFx Delta: invalid Born prefactor'
+      if (weighted.ne.raw*db) error stop 'FxFx Delta: inconsistent Born reweighting'
+      if (raw.eq.0d0.or.db.eq.0d0) return
+      if (weighted.le.0d0) error stop 'FxFx Delta: Born prefactor underflow'
+      if (isr) then
+         dz=vol
+         weighted=flat*vol*db
+      else
+         dz=raw/flat
+      endif
+      z=z+dz
+      if (.not.all(ieee_is_finite([z,dz,weighted])).or.dz.le.0d0.or.weighted.le.0d0)
+     $   error stop 'FxFx Delta: degenerate Born deposit'
+      end subroutine
+
 ! The regulated Born contribution is deposited with an auxiliary
 ! radiation Jacobian. Recover the common factor Z_X such that the
 ! type-2 sum per flavour is Z_X b_j. Both multichannel enhancement
@@ -179,11 +204,20 @@
       type(fks_born_point),intent(in) :: born
       integer,intent(in) :: sector,f
       double precision f_b,f_nb,sym,born_sym,deg,flat,casimir,c,pt,pi
+      double precision raw_b,db
+      common /c_fxfx_delta_born/ raw_b,db
       integer ngluons,nquarks(-6:6),nphotons,i,r,rep
       common /factor_nbody/ f_b,f_nb
       common /numberofparticles/ sym,born_sym,deg,ngluons,nquarks,nphotons
       if (.not.born%event_projection) error stop 'DeltaR mode 3 requires event projection'
-      if (f_b.le.0d0) return
+      if (fxfx_delta) then
+         if (raw_b.eq.0d0.or.db.eq.0d0) then
+            if (f_b.ne.0d0) error stop 'FxFx Delta: nonzero carrier for zero Born'
+            return
+         endif
+      elseif (f_b.le.0d0) then
+         return
+      endif
       flat=plain_born_measure(born)*born_sym
       if (.not.(flat.gt.0d0)) error stop 'DeltaR: invalid underlying Born density'
 ! The auxiliary ISR chart for a passing endpoint integrates to the
@@ -191,11 +225,16 @@
 ! original cube. The subtracted NLO terms retain the native Jacobians.
 ! An FSR endpoint can depend on the radiation, so keep its normalized
 ! native deposit (compute_prefactors_nbody removes its cutoff factor).
-      if (fks_j_d(sector).le.nincoming) then
-         flat=flat*(1d0-isr_stiny)*(1d0-isr_ctiny)
-         f_b=flat*volume(f)
+      if (fxfx_delta) then
+         if (fks_j_d(sector).le.nincoming) flat=flat*(1d0-isr_stiny)*(1d0-isr_ctiny)
+         call fxfx_deposit(fks_j_d(sector).le.nincoming,raw_b,db,flat,volume(f),f_b,deposit)
+      else
+         if (fks_j_d(sector).le.nincoming) then
+            flat=flat*(1d0-isr_stiny)*(1d0-isr_ctiny)
+            f_b=flat*volume(f)
+         endif
+         deposit=deposit+f_b/flat
       endif
-      deposit=deposit+f_b/flat
       if (hard.gt.0d0) return
 ! A single hard reference. A Born jet supplies a lower radiation
 ! scale than the partonic collision energy. Massive quarks have no
@@ -426,6 +465,10 @@
          endif
          if (f.lt.1.or.f.gt.nfold.or.niproc(i).ne.iproc_save(s))
      $        error stop 'DeltaR: invalid sector or flavour map'
+         if (fxfx_delta) then
+            if (f.gt.naux.and..not.H_event(i)) error stop 'FxFx Delta: unexpected S term on first-emission list'
+            if (H_event(i).and.event_owner(i).ne.s) error stop 'FxFx Delta: wrong H owner'
+         endif
          if (itype(i).eq.11.or.itype(i).eq.14)
      $        error stop 'DeltaR: unexpected damped real or separate virtual'
          if (f.le.naux) then
@@ -441,7 +484,14 @@
          endif
 ! The FKS-subtracted real of every X fold and Poisson site. The MC
 ! (12 against 13) and G (4-6 against 8-10) records cancel between S
-! and H at the same point. With deltar_shared > 0 fks_singular keeps the
+! and H in the unmerged case. FxFx can give unequal S and H terms.
+! Native KL rows enter the hazard only, never N_X. The signed X
+! estimate includes ALL outer native terms, even for KL summation.
+! Keep the entire X sum above, including this difference, and use the
+! real-state H subtraction only for M on both X and Y below. Its G
+! replacements carry the same real Sudakov. No extra FxFx factor goes
+! on a hazard, a restored credit or its matching debit.
+! With deltar_shared > 0 fks_singular keeps the
 ! S records on the sites; their own event weight remains zero.
          if (share) then
             select case (itype(i))

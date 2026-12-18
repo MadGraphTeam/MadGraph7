@@ -469,6 +469,7 @@ c Avoid overloading read_lhef_header, meant to be used in utilities
       include 'run.inc'
       logical already_found
       integer ifile,nevents,i,ii,ii2,iistr,ipart,itempsc,itempPDF
+      integer banner_mode,banner_ickkw
       character*10 MonteCarlo
       character*180 string,string0
       character*3 event_norm
@@ -482,6 +483,9 @@ c Scales
       integer mg_rwgt_count
       common/rwgt_count/mg_rwgt_count
       mg_rwgt_count=0
+      fxfx_delta=.false.
+      banner_mode=0
+      banner_ickkw=0
         
       ipart=-1000000
       nevents = -1
@@ -494,6 +498,12 @@ c
         string0=string
         if (index(string,'</header>').ne.0) return
         read(ifile,'(a)')string
+        if (fxfx_delta.and.index(string,'<MCatNLOMatching>').ne.0) then
+           do while (index(string,'</MCatNLOMatching>').eq.0)
+              read(ifile,'(a)') string
+           enddo
+           cycle
+        endif
         if(index(string,'= nevents').ne.0)
      #    read(string,*)nevents,string0
         if(index(string,'parton_shower').ne.0)then
@@ -505,6 +515,13 @@ c
         if(index(string,'event_norm').ne.0)then
            ii=iistr(string)
            event_norm=string(ii:ii+2)
+        endif
+        if(index(string,'= fxfx_delta').ne.0) read(string,*) fxfx_delta
+        if(index(string,'= deltar_mode').ne.0) read(string,*) banner_mode
+        if(index(string,'= ickkw').ne.0) read(string,*) banner_ickkw
+        if (fxfx_delta) then
+           ickkw=banner_ickkw
+           deltar_mode=banner_mode
         endif
         if(index(string,'MCatNLO_DELTA').ne.0 .or.
      &       index(string,'mcatnlo_delta').ne.0) then
@@ -734,6 +751,7 @@ c
       character*16 nFKSstr
       character*20 event_type_str
       logical do_rwgt, printed_real, do_print, match_real
+      logical wrote_cluster
       logical is_fxfx_ptclusstring
 c Matching scales also encode which FxFx partons need jet matching.
 c Check before writing any part of the event; an omitted or truncated
@@ -748,6 +766,8 @@ c record would silently lose that information in the shower interface.
             stop 1
          endif
       endif
+      if (fxfx_delta) call check_fxfx_delta_event(.false.,nup,idup,istup,mothup,icolup,
+     $     scalup,scalup_a,buff)
 c     if event_id is zero or positive (that means that there was a call
 c     to write_lhef_header_banner) update it and write it
 c RF: don't use the event_id:
@@ -898,6 +918,7 @@ c
          endif
       endif
       printed_real = .false.
+      wrote_cluster=.false.
 c FxFx: ptclusstring holds the <scales ...> line with pt_clust_*,
 c clusterstrings(iproc) one <clustering ...> line per iproc (0 = Born).
 c Matching scales were validated before writing the event. Clustering
@@ -981,6 +1002,7 @@ c event_type and nFKS attributes are added when absent.
                                        ipos2 = ipos2+ipos_evt+11+qend_evt
                                     endif
                                  endif
+                                 if (fxfx_delta) ipos2=ipos2-1
                                  tmpstr = tmpstr(1:ipos2)//
      &                                 ' nFKS="'//trim(adjustl(nFKSstr))//'"'//
      &                                 tmpstr(ipos2+1:)
@@ -989,13 +1011,19 @@ c event_type and nFKS attributes are added when absent.
                         endif
                      endif
                   endif
+                   if (fxfx_delta) then
+                      if (wrote_cluster.or.index(tmpstr,'</clustering>').eq.0)
+     $                   error stop 'FxFx Delta: invalid clustering history'
+                      wrote_cluster=.true.
+                   endif
                    call emit_event_line(ifile,trim(adjustl(tmpstr)))
                   if (iproc_val.ne.0) printed_real = .true.
                 endif
              endif
           enddo
       endif
-      if (mcatnlo_delta) then
+      if (fxfx_delta.and..not.wrote_cluster) error stop 'FxFx Delta: missing selected clustering'
+      if (mcatnlo_delta.and..not.fxfx_delta) then
 c Write the <scales> block only for scales related to valid colour lines
          scale_str="<scales muf='-.1E+01' mur='-.1E+01'"
          do i=1,NUP
@@ -1036,6 +1064,180 @@ c
       return
       end
 
+
+c Joint FxFx/Delta interface for direct W+ production. Keep the raw
+c directed starts and encode matching flags relative to the *serialized*
+c scalar reference. Never infer these flags from shower starting scales.
+      logical function fxfx_delta_connected(i,j,col)
+      implicit none
+      integer i,j,col(2,*)
+      fxfx_delta_connected=i.ne.j.and.(
+     $    (col(1,i).gt.0.and.any(col(1,i).eq.col(:,j))).or.
+     $    (col(2,i).gt.0.and.any(col(2,i).eq.col(:,j))))
+      end
+
+      double precision function fxfx_delta_header(scale)
+      implicit none
+      double precision scale
+      character*14 s
+      write(s,'(e14.8)') scale
+      read(s,*) fxfx_delta_header
+      end
+
+      subroutine make_fxfx_delta_scales(n,col,scale,starts,match,is_first)
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      implicit none
+      integer n,col(2,*),match(*),i,j
+      double precision scale,starts(500,*),ref,v,fxfx_delta_header
+      logical is_first,fxfx_delta_connected
+      character*1000 labels
+      common /c_ptclusstring/ labels
+      character*48 part
+      character*24 num
+      if (n.lt.3.or.n.gt.6) error stop 'FxFx Delta: unsupported multiplicity'
+      if (.not.is_first) then
+         scale=-1d0
+         do i=1,n
+            do j=1,n
+               if (fxfx_delta_connected(i,j,col)) scale=max(scale,starts(i,j))
+            enddo
+         enddo
+      endif
+      if (.not.ieee_is_finite(scale).or.scale.le.1d-3) error stop 'FxFx Delta: invalid SCALUP'
+      ref=fxfx_delta_header(scale)
+      labels='<scales'
+      do i=3,n
+         v=ref
+         if (match(i).eq.-1) v=v-1d-3
+         write(num,'(es24.16)') v
+         write(part,'(a,i1,3a)') ' pt_clust_',i,'="',trim(adjustl(num)),'"'
+         call append(part)
+      enddo
+      do i=1,n
+         do j=1,n
+            if (.not.fxfx_delta_connected(i,j,col)) cycle
+            v=starts(i,j)
+            if (.not.ieee_is_finite(v).or.v.le.0d0) error stop 'FxFx Delta: invalid directed start'
+            write(part,'(a,i1,a,i1,a,e14.8,a)') ' scalup_',i,'_',j,'="',v,'"'
+            call append(part)
+         enddo
+      enddo
+      call append('></scales>')
+      contains
+      subroutine append(s)
+      character*(*) s
+      if (len_trim(labels)+len_trim(s).gt.len(labels)) error stop 'FxFx Delta: scales record overflow'
+      labels=trim(labels)//trim(s)
+      end subroutine
+      end
+
+c Both native readers and the writer use the same strict single-tag
+c contract. Parsing keys in writer order also rejects missing, unknown,
+c duplicate and out-of-range entries. Reading never changes the labels.
+      subroutine check_fxfx_delta_event(reading,n,id,st,mother,col,reference,starts,buff)
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      implicit none
+      include 'run.inc'
+      logical reading,fxfx_delta_connected
+      integer n,id(*),st(*),mother(2,*),col(2,*),i,j,k,typ,kind,ios,ptr
+      integer nattr,npNLO,npLO
+      common/event_attributes/nattr,npNLO,npLO
+      double precision reference,starts(500,*),v,ref,hi,fxfx_delta_header
+      character*(*) buff
+      character*1000 labels,s
+      common /c_ptclusstring/ labels
+      character*16 key
+      character*9 info
+      character extra
+
+      if (.not.mcatnlo_delta.or.ickkw.ne.3.or.(deltar_mode.ne.0.and.deltar_mode.ne.3))
+     $     error stop 'FxFx Delta: inconsistent run parameters'
+      if (nattr.ne.2.or.npLO.ne.-1.or.npNLO.lt.0.or.npNLO.gt.2)
+     $     error stop 'FxFx Delta: invalid multiplicity attributes'
+      read(buff,*,iostat=ios) info,typ
+      if (ios.ne.0.or.info.ne.'#aMCatNLO'.or.(typ.ne.1.and.typ.ne.2))
+     $     error stop 'FxFx Delta: invalid event type'
+      if (n.ne.npNLO+typ+2) error stop 'FxFx Delta: inconsistent event multiplicity'
+      if (any(st(1:2).ne.-1).or.any(st(3:n).ne.1).or.any(mother(:,1:2).ne.0)
+     $    .or.any(mother(1,3:n).ne.1).or.any(mother(2,3:n).ne.2).or.count(id(3:n).eq.24).ne.1)
+     $     error stop 'FxFx Delta: need direct stable W+ production'
+      do i=1,n
+         select case (id(i))
+         case (24)
+            if (i.le.2.or.any(col(:,i).ne.0)) error stop 'FxFx Delta: invalid W+'
+         case (1:5)
+            if (col(1,i).le.0.or.col(2,i).ne.0) error stop 'FxFx Delta: invalid quark'
+         case (-5:-1)
+            if (col(2,i).le.0.or.col(1,i).ne.0) error stop 'FxFx Delta: invalid antiquark'
+         case (21)
+            if (any(col(:,i).le.0).or.col(1,i).eq.col(2,i)) error stop 'FxFx Delta: invalid gluon'
+         case default
+            error stop 'FxFx Delta: unsupported particle'
+         end select
+         do k=1,2
+            if (col(k,i).eq.0) cycle
+            if (count(col(:,1:n).eq.col(k,i)).ne.2.or.
+     $          count(col(k,1:2).eq.col(k,i))+count(col(3-k,3:n).eq.col(k,i)).ne.1)
+     $         error stop 'FxFx Delta: invalid colour line'
+         enddo
+      enddo
+      if (.not.ieee_is_finite(reference).or.reference.le.1d-3) error stop 'FxFx Delta: invalid reference'
+      ref=fxfx_delta_header(reference)
+      k=index(buff,' DR3 ')
+      if ((deltar_mode.eq.3).neqv.(k.ne.0)) error stop 'FxFx Delta: inconsistent DR3 marker'
+      if (k.ne.0) then
+         read(buff(k+5:),*,iostat=ios) kind,v
+         if (ios.ne.0) error stop 'FxFx Delta: malformed DR3 marker'
+         if (kind.lt.0.or.kind.gt.2.or.((kind.eq.0).neqv.(typ.eq.1)))
+     $        error stop 'FxFx Delta: wrong DR3 event type'
+         if (.not.ieee_is_finite(v).or.v.le.1d-3) error stop 'FxFx Delta: invalid DR3 ceiling'
+         if (abs(v-ref).gt.5.1d-8*ref) error stop 'FxFx Delta: inconsistent DR3 ceiling'
+         read(buff(k+5:),*,iostat=ios) kind,v,extra
+         if (ios.ge.0) error stop 'FxFx Delta: extra DR3 data'
+      endif
+      s=adjustl(labels)
+      if (s(:7).ne.'<scales') error stop 'FxFx Delta: missing combined scales'
+      ptr=8
+      do i=3,n
+         write(key,'(a,i1,a)') ' pt_clust_',i,'="'
+         call number(trim(key),v)
+         if (min(abs(v-ref),abs(v-ref+1d-3)).gt.1d-8) error stop 'FxFx Delta: invalid matching label'
+      enddo
+      if (reading) starts(:n,:n)=-1d0
+      hi=-1d0
+      do i=1,n
+         do j=1,n
+            if (.not.fxfx_delta_connected(i,j,col)) cycle
+            write(key,'(a,i1,a,i1,a)') ' scalup_',i,'_',j,'="'
+            call number(trim(key),v)
+            if (reading) then
+               starts(i,j)=v
+            else
+               if (v.ne.fxfx_delta_header(starts(i,j))) error stop 'FxFx Delta: altered directed start'
+            endif
+            if (deltar_mode.eq.3.and.v.ne.ref) error stop 'FxFx Delta: inconsistent D2 start'
+            hi=max(hi,v)
+         enddo
+      enddo
+      if (hi.ne.ref.or.s(ptr:).ne.'></scales>') error stop 'FxFx Delta: inconsistent scales record'
+      contains
+      subroutine number(prefix,x)
+      character*(*) prefix
+      double precision x
+      integer q,err
+      if (ptr+len(prefix).gt.len(s)) error stop 'FxFx Delta: truncated scales record'
+      if (s(ptr:ptr+len(prefix)-1).ne.prefix) error stop 'FxFx Delta: missing or unexpected key'
+      ptr=ptr+len(prefix)
+      q=index(s(ptr:),'"')+ptr-1
+      if (q.le.ptr.or.q.ge.len(s)) error stop 'FxFx Delta: missing number'
+      if (verify(adjustl(trim(s(ptr:q-1))),' 0123456789.eE+-').ne.0)
+     $     error stop 'FxFx Delta: invalid number'
+      if (index(trim(adjustl(s(ptr:q-1))),' ').ne.0) error stop 'FxFx Delta: multiple values'
+      read(s(ptr:q-1),*,iostat=err) x
+      if (err.ne.0.or..not.ieee_is_finite(x).or.x.le.0d0) error stop 'FxFx Delta: invalid scale'
+      ptr=q+1
+      end subroutine
+      end
 
       subroutine require_lhef_fxfx_info(buff,routine)
 c FxFx history selection needs the S/H information in this record.
@@ -1117,6 +1319,12 @@ c
          read(string(index(string,'npNLO')+7:),*) npNLO
       endif
       read(ifile,*)NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP
+      if (fxfx_delta) then
+         if (nup.lt.3.or.nup.gt.6.or.npNLO.lt.0.or.npNLO.gt.2)
+     $      error stop 'FxFx Delta: invalid particle count'
+         if (trim(adjustl(string)).ne."<event npLO=' -1 ' npNLO=' "//achar(48+npNLO)//" '>")
+     $      error stop 'FxFx Delta: invalid event attributes'
+      endif
       do i=1,nup
         read(ifile,*)IDUP(I),ISTUP(I),MOTHUP(1,I),MOTHUP(2,I),
      #                  ICOLUP(1,I),ICOLUP(2,I),
@@ -1223,11 +1431,17 @@ c
                 endif
                 ptclusstring=string
                 read(ifile,'(a)') string
+             else if (fxfx_delta) then
+                error stop 'FxFx Delta: missing scales record'
              endif
+             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,
+     $            scalup,scalup_a,buff)
              ! Consume one or more <clustering ...> lines
              do i=0,FKS_CONFIGS
                 clusterstrings(i) = ''
              enddo
+             if (fxfx_delta.and.index(string,'<clustering').eq.0)
+     $          error stop 'FxFx Delta: missing clustering history'
              do while (index(string,'<clustering').ne.0)
                 ! slot = iproc attribute (0 if absent or out of range)
                 ii = 0
@@ -1244,7 +1458,14 @@ c
                 else
                    clusterstrings(0) = trim(adjustl(string))
                 endif
+                if (fxfx_delta) then
+                   if (index(string,'</clustering>').eq.0.or.index(string,'iproc="').eq.0.or.
+     $                ii.lt.0.or.ii.gt.fks_configs.or.((ii.eq.0).neqv.(iSorH_lhe.eq.1)))
+     $                error stop 'FxFx Delta: inconsistent clustering history'
+                endif
                 read(ifile,'(a)') string
+                if (fxfx_delta.and.index(string,'<clustering').ne.0)
+     $             error stop 'FxFx Delta: duplicate clustering history'
              enddo
              ! re-read the first non-<clustering> line
              backspace(ifile)
@@ -1261,7 +1482,7 @@ c
          buff=' '
          backspace(ifile)
       endif
-      if (mcatnlo_delta) then
+      if (mcatnlo_delta.and..not.fxfx_delta) then
 c Read the <scales> block
          do i=1,NUP
             do j=1,NUP
@@ -1289,6 +1510,7 @@ c Read the <scales> block
       ! a <scales> block not read above is read here (SCALUP_a);
       ! otherwise the </event> check below would fail
       if(index(string,'<scales').ne.0) then
+         if (fxfx_delta) error stop 'FxFx Delta: duplicate scales record'
          do i=1,NUP
             do j=1,NUP
                SCALUP_a(i,j)=-1d0
@@ -1382,6 +1604,12 @@ c
          read(string(index(string,'npNLO')+7:),*) npNLO
       endif
       read(ifile,*)NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP
+      if (fxfx_delta) then
+         if (nup.lt.3.or.nup.gt.6.or.npNLO.lt.0.or.npNLO.gt.2)
+     $      error stop 'FxFx Delta: invalid particle count'
+         if (trim(adjustl(string)).ne."<event npLO=' -1 ' npNLO=' "//achar(48+npNLO)//" '>")
+     $      error stop 'FxFx Delta: invalid event attributes'
+      endif
       do i=1,nup
         read(ifile,*)IDUP(I),ISTUP(I),MOTHUP(1,I),MOTHUP(2,I),
      #                  ICOLUP(1,I),ICOLUP(2,I),
@@ -1472,11 +1700,17 @@ c
                 endif
                 ptclusstring=string
                 read(ifile,'(a)') string
+             else if (fxfx_delta) then
+                error stop 'FxFx Delta: missing scales record'
              endif
+             if (fxfx_delta) call check_fxfx_delta_event(.true.,nup,idup,istup,mothup,icolup,
+     $            scalup,scalup_a,buff)
              ! Consume one or more <clustering ...> lines
              do i=0,fks_configs
                 clusterstrings(i) = ''
              enddo
+             if (fxfx_delta.and.index(string,'<clustering').eq.0)
+     $          error stop 'FxFx Delta: missing clustering history'
              do while (index(string,'<clustering').ne.0)
                 ! slot = iproc attribute (0 if absent or out of range)
                 ii = 0
@@ -1493,7 +1727,14 @@ c
                 else
                    clusterstrings(0) = trim(adjustl(string))
                 endif
+                if (fxfx_delta) then
+                   if (index(string,'</clustering>').eq.0.or.index(string,'iproc="').eq.0.or.
+     $                ii.lt.0.or.ii.gt.fks_configs.or.((ii.eq.0).neqv.(iSorH_lhe.eq.1)))
+     $                error stop 'FxFx Delta: inconsistent clustering history'
+                endif
                 read(ifile,'(a)') string
+                if (fxfx_delta.and.index(string,'<clustering').ne.0)
+     $             error stop 'FxFx Delta: duplicate clustering history'
              enddo
              backspace(ifile)
           endif
@@ -1502,7 +1743,7 @@ c
          buff=' '
          backspace(ifile)
       endif
-      if (mcatnlo_delta) then
+      if (mcatnlo_delta.and..not.fxfx_delta) then
 c Read the <scales> block
          do i=1,NUP
             do j=1,NUP
@@ -1530,6 +1771,7 @@ c Read the <scales> block
       ! a <scales> block not read above is read here (SCALUP_a);
       ! otherwise the </event> check below would fail
       if(index(string,'<scales').ne.0) then
+         if (fxfx_delta) error stop 'FxFx Delta: duplicate scales record'
          do i=1,NUP
             do j=1,NUP
                SCALUP_a(i,j)=-1d0

@@ -142,6 +142,10 @@ c get info on beam and PDFs
       common /c_deltar_dipoles/ deltar_dipoles
       logical delta_scalar_h
       common /c_delta_scalar_h/ delta_scalar_h
+      logical fxfx_delta
+      common /c_fxfx_delta/ fxfx_delta
+      integer need_matching(nexternal)
+      common /c_need_matching_to_write/ need_matching
       INTEGER MAXNUP,i
       PARAMETER (MAXNUP=500)
       INTEGER NUP,IDPRUP,IDUP(MAXNUP),ISTUP(MAXNUP),
@@ -281,6 +285,8 @@ c********************************************************************
          SPINUP(i)=dfloat(ic(7,i))
       enddo
 
+      if (fxfx_delta) call make_fxfx_delta_scales(nup,icolup,scalup,scalup_a,
+     $      need_matching,allocated(first_scale))
       call write_lhef_event(lunlhe,
      #    NUP,IDPRUP,XWGTUP,SCALUP,AQEDUP,AQCDUP,
      #    IDUP,ISTUP,MOTHUP,ICOLUP,PUP,VTIMUP,SPINUP,buff,SCALUP_a)

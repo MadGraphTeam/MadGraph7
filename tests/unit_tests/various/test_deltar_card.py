@@ -239,6 +239,45 @@ class ProcCharac(dict):
 
 class TestDeltarRunCard(unittest.TestCase):
 
+    def test_fxfx_delta_opt_in(self):
+        for mode in (0, 3):
+            c = bannermod.RunCardNLO()
+            self.assertFalse(c['fxfx_delta'])
+            opts = dict(ickkw=3, fxfx_delta=True, mcatnlo_delta=True, deltar_mode=mode,
+                        maxjetflavor=5, pdlabel='nn23nlo', ptj=10., jetalgo=1., jetradius=1.,
+                        ebeam1=6500., ebeam2=6500., parton_shower='PYTHIA8',
+                        vector_size=1, nlo_gen_vector_size=1, systematics_program='none',
+                        reweight_scale=[False], reweight_pdf=[False], store_rwgt_info=False,
+                        folding=[4, 4, 2] if mode else [2, 2, 1])
+            if mode:
+                opts.update(deltar_ratio=1.5, deltar_kernel=2, deltar_screen=1,
+                            deltar_qcut=1., deltar_pt0=2., deltar_dipoles=False,
+                            deltar_pdf=True, deltar_ordering=2, deltar_shared=0.,
+                            deltar_isr_cover=True, deltar_isr_restore=True,
+                            deltar_hf_guard=True, deltar_evolution=3, deltar_isr_shape=2,
+                            deltar_running=True, deltar_lattice=True,
+                            deltar_label_average=True, deltar_isr_control=3)
+            for name, value in opts.items():
+                c.set(name, value, user=True)
+            c.check_validity()
+            c.check_deltar_run('noshower', ProcCharac())
+            self.assertTrue(fortran_value('logical', include_lines(c)['fxfx_delta']))
+            text = io.StringIO()
+            c.write(text)
+            restored = bannermod.RunCardNLO(text.getvalue(), consistency=False)
+            self.assertTrue(restored['fxfx_delta'])
+            restored.check_validity()
+            with self.assertRaises(bannermod.InvalidRunCard):
+                restored.check_deltar_run('NLO', ProcCharac())
+            for name, value in (('ickkw', 0), ('vector_size', 2), ('maxjetflavor', 4),
+                                ('folding', [1, 1, 1]), ('mcatnlo_delta', False),
+                                ('store_rwgt_info', True), ('deltar_mode', 1)):
+                old = c[name]
+                c[name] = value
+                with self.assertRaises(bannermod.InvalidRunCard):
+                    c.check_deltar()
+                c[name] = old
+
     def test_delta_scalar_h(self):
         card = enabled_card(0)
         self.assertIs(card['delta_scalar_h'], False)

@@ -172,6 +172,29 @@ c
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
       history_options=MCGroupHistoryRows.or.MCSumHistoryFlows.or.MCHistoryScaleFolds.gt.1
+c Explicitly gate both the Delta control and mode 3, including step 0.
+      if (mcatnlo_delta.and.ickkw.eq.3.and..not.fxfx_delta)
+     $     error stop 'FxFx Delta: set fxfx_delta only for the W+ benchmark'
+      if (fxfx_delta) then
+         if (.not.mcatnlo_delta.or.ickkw.ne.3.or.delta_scalar_h.or.
+     $      (deltar_mode.ne.0.and.deltar_mode.ne.3).or..not.nlo_ps)
+     $      error stop 'FxFx Delta: need NLO+PS, ickkw=3 and Delta or mode 3'
+         if (.not.MCVirtualInS.or..not.MCSumVirtualHelicities.or.
+     $       .not.FKSExplicitSum.or..not.MCSubtractionAtFixedFlow.or.
+     $       history_options.or.MCSFoldCopies.ne.1.or.
+     $       separate_flavour_configs.or.ini_fin_fks.ne.0.or.born_spreading.or.
+     $       native_mc_capacity.ne.1.or.event_norm.ne.'average')
+     $      error stop 'FxFx Delta: need scalar fixed-flow explicit FKS sum, nominal weights and virtual in S'
+         if (MCExplicitKLSum.neqv.(deltar_mode.eq.3))
+     $      error stop 'FxFx Delta: require KL disabled for Delta, enabled for mode 3'
+         if (imode.ge.1) then
+            if (deltar_mode.eq.0.and.any([ixi_i,iy_ij,iphi_i].ne.[2,2,1]))
+     $         error stop 'FxFx Delta: the control requires folding 2 2 1'
+            if (deltar_mode.eq.3.and.any([ixi_i,iy_ij,iphi_i].ne.[4,4,2]))
+     $         error stop 'FxFx Delta: mode 3 requires folding 4 4 2'
+         endif
+         call check_fxfx_delta_settings()
+      endif
       if (history_options.and.deltar_mode.eq.3)
      $     error stop 'DeltaR: only default history flow, grouping and scale options supported'
       if (history_options.and..not.MCExplicitKLSum)
@@ -198,7 +221,7 @@ c ordinary MC@NLO control can use the same virtual estimator. Keep
 c history changes, extra S copies and Delta-r restricted to Delta.
          if (.not.mcatnlo_delta.and.(history_options.or.MCSFoldCopies.gt.1.or.deltar_mode.ne.0))
      $       error stop 'S-fold copies, history options and DeltaR require MC@NLO-Delta'
-         if (abrv.ne.'all'.or.ickkw.ne.0.or.
+         if (abrv.ne.'all'.or.(ickkw.ne.0.and..not.fxfx_delta).or.
      $       shower_mc.ne.'PYTHIA8'.or.store_rwgt_info.or.
      $       any(lpp.ne.1).or.any(nb_proton.ne.1).or.
      $       any(nb_neutron.ne.0).or.has_ewsudakov.or.
@@ -910,6 +933,8 @@ c     Older native event jobs continue directly with the integer pair.
      $     calibrating_spread,folded
       save folded
       double precision raw_total,raw_split(amp_split_size)
+      logical have_projection
+      common /c_fxfx_delta_projection/ have_projection
       integer kl_outer
       integer i,ifl,proc_map(0:fks_configs,0:fks_configs),nFKS_picked_nbody,nFKS_in,nFKS_out,izero,mohdr,iFKS,sum,
      $     first_native_H,
@@ -1059,6 +1084,7 @@ c "npNLO".
             born_wgt_mint(0:amp_split_size)=0d0
             virtual_over_born=0d0
             call vs_begin_point
+            if (fxfx_delta) have_projection=.false.
             call reset_folded_virtual
             born_flow_picked=0
          endif
@@ -1309,8 +1335,12 @@ c Check the sampled Born before native H histories change active data.
 
 ! fill the valid_dipole array and fill the H-event shower scale array            
             call init_process_module_n1body_wrapper(born_flow_picked)
-            call compute_shower_scale_n1body(p,i_fks,j_fks,
-     $           mc_shower_scale_mass())
+            if (fxfx_delta.and.p(0,1).le.0d0) then
+               shower_scale_n1body=-1d0
+            else
+               call compute_shower_scale_n1body(p,i_fks,j_fks,
+     $              mc_shower_scale_mass())
+            endif
 ! The shower scale to be used in the event file (if it's an H-event and
 ! fks_picked will be iFKS). If the emission is hard, we take the dipole
 ! scale as upper boundary for the next emissions. On the other hand, to
@@ -1352,7 +1382,7 @@ c Include the FxFx Sudakovs into the prefactors
                call set_FxFx_scale(0,p) ! reset the FxFx scales
                call set_cms_stuff(izero)
                call set_FxFx_scale(2,p1_cnt(0,1,0))
-               call set_cms_stuff(mohdr)
+               if (.not.fxfx_delta.or.p(0,1).gt.0d0) call set_cms_stuff(mohdr)
                if (p(0,1).gt.0d0) call set_FxFx_scale(3,p)
 c Keep this fold's real clustering record with its owner (as the H
 c colours): the common one is overwritten by later folds.
@@ -1370,9 +1400,13 @@ c check if event or counter-event passes cuts
                stop 1
             endif
             
-            call set_cms_stuff(mohdr)
-            if (ickkw.eq.3) call set_FxFx_scale(-3,p)
-            passcuts_n1body=passcuts(p,rwgt)
+            if (fxfx_delta.and.p(0,1).le.0d0) then
+               passcuts_n1body=.false.
+            else
+               call set_cms_stuff(mohdr)
+               if (ickkw.eq.3) call set_FxFx_scale(-3,p)
+               passcuts_n1body=passcuts(p,rwgt)
+            endif
 ! Another native Born projection can pass cuts even if this one does
 ! not. The complete H sum must still be evaluated in that case.
             if (.not.(passcuts_nbody.or.passcuts_n1body) .and.
@@ -1498,6 +1532,7 @@ c Include the weight from the bias_function
      $           nonfinite_contribution=.true.
          enddo
          if(nonfinite_contribution)goto 900
+         if (fxfx_delta) call check_fxfx_delta_rows()
 c Sum the contributions that can be summed before taking the ABS value
          if (local_enabled) then
             call local_combine(history_flavours)
@@ -2557,6 +2592,37 @@ c 1/(proc_map(0,0)*vol1) is one and each real sector also has unit weight.
 c
 
 
+      subroutine check_fxfx_delta_settings()
+      implicit none
+      include 'run.inc'
+      include '../../Source/PDF/pdf.inc'
+      include 'cuts.inc'
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      integer marker(4)
+      common /c_fxfx_delta_marker/ marker
+      if (pdlabel.ne.'nn23nlo') error stop 'FxFx Delta: require nn23nlo'
+      if (nincoming.ne.2.or.nexternal.lt.4.or.nexternal.gt.6.or.fks_configs.gt.512)
+     $    error stop 'FxFx Delta: need W+ and zero, one or two Born partons'
+      if (fixed_ren_scale.or.fixed_fac_scale.or.fixed_QES_scale.or.dynamical_scale_choice.ne.-1.or.
+     $    jetalgo.ne.1d0.or.jetradius.ne.1d0.or.maxjetflavor.ne.5.or..not.(ptj.gt.0d0.and.ptj.le.10d0).or.
+     $    shower_scale_factor.ne.1d0.or.any(ebeam.ne.6500d0))
+     $    error stop 'FxFx Delta: need 13 TeV pp, five flavours, kT R=1, ptj <= 10 GeV and default FxFx scales'
+      if (deltar_mode.eq.3) then
+         if (.not.deltar_lattice.or..not.deltar_label_average.or.deltar_isr_control.ne.3.or.deltar_kernel.ne.2.or.
+     $       deltar_ratio.ne.1.5d0.or.deltar_qcut.ne.1d0.or.deltar_density.ne.1d0.or.
+     $       deltar_run_hard.or..not.deltar_running.or..not.deltar_sudakov_remnant.or.
+     $       deltar_screen.ne.1.or.deltar_pt0.ne.2d0.or.deltar_project.or.deltar_dipoles.or.
+     $       .not.deltar_pdf.or.deltar_ordering.ne.2.or.deltar_shared.ne.0d0.or.
+     $       deltar_ordered.or.deltar_fsr_ptmin.ne.0d0.or..not.deltar_isr_cover.or.
+     $       .not.deltar_isr_restore.or..not.deltar_hf_guard.or.deltar_born_scales.or.
+     $       deltar_evolution.ne.3.or.deltar_isr_shape.ne.2)
+     $       error stop 'FxFx Delta: mode 3 requires the v11 regulated D2 lattice, label average and ISR control 3'
+      endif
+      marker=[deltar_mode,nexternal-4,transfer(ptj,[0,0])]
+      write(*,*) 'MG7_FXFX_DELTA mode, Born jets, ptj:',marker(1:2),ptj
+      end
+
       subroutine setup_event_attributes
 c For FxFx matching with pythia8, set the correct attributes
 c for the <event> tag in the LHEF file. "npNLO" are the number of Born
@@ -2591,6 +2657,16 @@ c     include all quarks (except top quark) and the gluon.
      &           npNLO=npNLO+1
          enddo
          npNLO=npNLO-1
+         if (fxfx_delta) then
+            if (npNLO.ne.nexternal-4.or.niprocs.lt.1)
+     $         error stop 'FxFx Delta: incorrect Born multiplicity'
+            do i=1,niprocs
+               if (count(idup(3:nexternal,i).eq.24).ne.1.or.
+     $            any((abs(idup(:,i)).lt.1.or.abs(idup(:,i)).gt.5).and.
+     $            idup(:,i).ne.21.and.idup(:,i).ne.24))
+     $            error stop 'FxFx Delta: need one stable W+ and QCD partons'
+            enddo
+         endif
          if (npNLO.gt.99) then
             write (*,*) 'Too many partons',npNLO
             stop

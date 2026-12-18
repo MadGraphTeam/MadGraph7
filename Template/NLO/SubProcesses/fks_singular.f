@@ -1172,11 +1172,13 @@ c Other consumers, including flow sums, drain this same staged calculation.
       gfactazi=0d0
       if (passcuts_nbody .and. abrv.ne.'real') then
          pass_cuts_check=.true.
-         call set_cms_stuff(-100)
-         if (ickkw.eq.3) call set_FxFx_scale(-3,p)
-         call set_alphaS(p)
-         call include_multichannel_enhance(4)
-         call compute_MC_subt_term(p,p_cms,probne)
+         if (.not.fxfx_delta.or.p(0,1).gt.0d0) then
+            call set_cms_stuff(-100)
+            if (ickkw.eq.3) call set_FxFx_scale(-3,p)
+            call set_alphaS(p)
+            call include_multichannel_enhance(4)
+            call compute_MC_subt_term(p,p_cms,probne)
+         endif
 
 ! Exactly one G replacement for this native history, with the same P
 ! used for its raw MC term and its real-emission H/S split.
@@ -1190,6 +1192,12 @@ c Other consumers, including flow sums, drain this same staged calculation.
          ncounter_passes=1
          if (ickkw.eq.3.and..not.(mc_H_only.or.mc_S_only))
      $        ncounter_passes=2
+c No real point means no H or MC replacement. Preserve every native
+c counterevent with its Born-state scales and multichannel factor.
+         if (fxfx_delta.and.p(0,1).le.0d0) then
+            ncounter_passes=1
+            mc_S_only=.true.
+         endif
          do counter_pass=1,ncounter_passes
             if (ncounter_passes.eq.2) then
                mc_S_only=counter_pass.eq.1
@@ -1605,6 +1613,10 @@ c Each suspended MINT point owns its two Sudakov cache entries.
      $     ,need_matching_izero
       common /native_fxfx_valid_cache/ rewgt_mohdr_calculated
      $     ,rewgt_izero_calculated
+c Scalar joint mode only. local_born consumes this pair immediately,
+c before any other sector, fold, lane or multichannel operation.
+      double precision raw_b,db
+      common /c_fxfx_delta_born/ raw_b,db
       if(timing_sampled)call timing_enter(timing_clustering)
       ktscheme=1
       if (iterm.eq.0) then
@@ -1628,6 +1640,8 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
      $           ,nFxFx_ren_scales,FxFx_ren_scales(0)
      $           ,fxfx_fac_scale(1),need_matching,.false.)
             fxfx_fac_scale(2)=fxfx_fac_scale(1)
+            if (fxfx_delta.and..not.(rewgt_izero.ge.0d0.and.rewgt_izero.le.huge(1d0)))
+     $           error stop 'FxFx Delta: invalid Born Sudakov'
             rewgt_izero=min(rewgt_izero,1d0)
             fxfx_exp_rewgt=min(rewgt_exp_izero,0d0)
             need_matching_S(1:nexternal)=need_matching(1:nexternal)
@@ -1636,6 +1650,8 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
             need_matching_izero(1:nexternal)=
      $           need_matching_S(1:nexternal)
          endif
+         if (fxfx_delta) call check_fxfx_delta_projection(rewgt_izero,need_matching_S,
+     $        nfxfx_ren_scales,fxfx_ren_scales,fxfx_fac_scale(1))
          rewgt_izero_calculated=.true.
          iterm_last_izero=iterm
          do i=1,nexternal
@@ -1644,6 +1660,10 @@ c n-body momenta FxFx Sudakov factor (i.e. for S-events)
             enddo
          enddo
          if (iterm.eq.1) then
+            if (fxfx_delta) then
+               raw_b=f_b
+               db=rewgt_izero
+            endif
             f_b =f_b *rewgt_izero
             f_nb=f_nb*rewgt_izero
          elseif(iterm.eq.2) then
@@ -1691,6 +1711,8 @@ c the outer real cache, including its momentum ordering, unchanged.
      $           ,rewgt_exp_mohdr,nFxFx_ren_scales,FxFx_ren_scales(0)
      $           ,fxfx_fac_scale(1),need_matching,.false.)
             fxfx_fac_scale(2)=fxfx_fac_scale(1)
+            if (fxfx_delta.and..not.(rewgt_mohdr.ge.0d0.and.rewgt_mohdr.le.huge(1d0)))
+     $           error stop 'FxFx Delta: invalid real Sudakov'
             rewgt_mohdr=min(rewgt_mohdr,1d0)
             need_matching_H(1:nexternal)=need_matching(1:nexternal)
             nFxFx_ren_scales_mohdr=nFxFx_ren_scales
@@ -1730,6 +1752,8 @@ c Restore scales for the n-body FxFx terms
             FxFx_fac_scale(i)=FxFx_fac_scale_izero(i)
          enddo
       elseif (iterm.eq.-3) then
+         if (fxfx_delta.and..not.rewgt_mohdr_calculated)
+     $      error stop 'FxFx Delta: missing real Sudakov cache'
 c Restore scales for the n+1-body FxFx terms
          need_matching_cuts(1:nexternal)=need_matching_H(1:nexternal)
          nFxFx_ren_scales=nFxFx_ren_scales_mohdr
@@ -1749,6 +1773,92 @@ c Restore scales for the n+1-body FxFx terms
       end
       
       
+c Compare the physical projected Born across X folds, Poisson sites
+c and sectors. Its zero-momentum FKS slot is already removed here.
+      subroutine check_fxfx_delta_projection(db,flags,nsc,ren,fac)
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      implicit none
+      include 'nexternal.inc'
+      integer flags(nexternal),nsc
+      double precision db,ren(0:nexternal),fac
+      logical have_projection
+      common /c_fxfx_delta_projection/ have_projection
+      character*2000 clusterstrings(0:512)
+      common /c_clusterstrings/ clusterstrings
+      logical,save :: weak(nexternal-1)
+      integer,save :: nsc0
+      double precision,save :: db0,fac0,ren0(0:nexternal)
+      character*2000,save :: line
+      if (nsc.lt.0.or.nsc.gt.nexternal) error stop 'FxFx Delta: invalid number of scales'
+      if (.not.all(ieee_is_finite([db,fac,ren(0:nsc)]))) error stop 'FxFx Delta: invalid Born scales'
+      if (.not.have_projection) then
+         line=clusterstrings(0)
+         if (index(line,'iproc="0"').eq.0) error stop 'FxFx Delta: missing Born clustering'
+         nsc0=nsc
+         db0=db
+         fac0=fac
+         ren0(0:nsc)=ren(0:nsc)
+         weak=flags(1:nexternal-1).eq.-1
+         have_projection=.true.
+      else
+         if (any(weak(3:).neqv.(flags(3:nexternal-1).eq.-1)).or.nsc0.ne.nsc)
+     $      error stop 'FxFx Delta: incompatible projected matching labels'
+         if (abs(db-db0).gt.1d-9*max(db,db0).or.abs(fac-fac0).gt.1d-9*max(1d0,fac0).or.
+     $       any(abs(ren(0:nsc)-ren0(0:nsc)).gt.1d-9*max(1d0,ren0(0:nsc))))
+     $      error stop 'FxFx Delta: incompatible projected Born scales or Sudakov'
+c The same Born state can have roundoff in the last digits of the
+c printed clustering. The first owner supplies the common S history.
+         clusterstrings(0)=line
+      endif
+      end
+
+c Each real event has one owner and fold. R, MC and G must all carry
+c that owner's real matching labels, independently of the projected S.
+      subroutine check_fxfx_delta_rows()
+      use weight_lines
+      use FKSParams, only: MCExplicitKLSum
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'mc_histories.inc'
+      integer i,j,s,k,last(fks_configs),first_s,real_fold(fks_configs)
+      real_fold=0
+      last=0
+      first_s=0
+      do i=1,icontr
+         if (H_event(i)) then
+            s=event_owner(i)
+            if (s.lt.1.or.s.gt.fks_integrated) error stop 'FxFx Delta: invalid H owner'
+            k=native_ids(3,i)
+            if (k.gt.0) then
+c The inner density keeps its native PDF and ME history, possibly
+c outside the integrated sectors. advance_native_histories maps the
+c event, weak labels and clustering back to the physical outer owner.
+               if (.not.MCExplicitKLSum.or.k.gt.MC_HIST_COUNT.or.k.lt.MC_HIST_FIRST(s).or.k.gt.MC_HIST_LAST(s))
+     $            error stop 'FxFx Delta: KL history outside its owner range'
+               if (MC_HIST_NATIVE(k).ne.nFKS(i).or..not.any(itype(i).eq.[8,9,10,13]).or.
+     $             real_fold(s).ne.ifold_cnt(i)) error stop 'FxFx Delta: invalid KL subtraction or real owner'
+            elseif (s.ne.nFKS(i)) then
+               error stop 'FxFx Delta: incompatible H owner'
+            elseif (itype(i).eq.1) then
+               real_fold(s)=ifold_cnt(i)
+            endif
+            j=last(s)
+            if (j.ne.0) then
+               if (ifold_cnt(i).lt.ifold_cnt(j)) error stop 'FxFx Delta: nonmonotone fold'
+               if (ifold_cnt(i).eq.ifold_cnt(j).and.any(need_match(:,i).ne.need_match(:,j)))
+     $            error stop 'FxFx Delta: inconsistent H labels'
+            endif
+            last(s)=i
+         else
+            if (native_ids(3,i).gt.0) error stop 'FxFx Delta: unexpected KL S record'
+            if (first_s.eq.0) first_s=i
+            if (any((need_match(3:nexternal-1,i).eq.-1).neqv.(need_match(3:nexternal-1,first_s).eq.-1)))
+     $         error stop 'FxFx Delta: inconsistent S labels'
+         endif
+      enddo
+      end
+
       subroutine compute_prefactors_nbody(vegas_wgt)
       use fks_phase_space_data,only: resonance_mass2,resonance_recoil,jac_cnt,xinorm_ev,xiimax_ev,shat
       use fks_radiation_maps,only: fsr_born_cutoff_factor
@@ -3782,6 +3892,8 @@ c various FKS configurations can be summed together.
       include 'fks_info.inc'
       integer i,j,ii,jj,i_soft,nfolds,ifold_sample
       logical momenta_equal,pdg_equal,equal,found_S,colour_con_equal
+      logical fxfx_delta
+      common /c_fxfx_delta/ fxfx_delta
       logical collect_born_spread
       external momenta_equal,pdg_equal,colour_con_equal
       integer iproc_save(fks_configs),eto(maxproc,fks_configs),
@@ -3834,6 +3946,11 @@ c while for the S-events we can sum it to the 'i_soft' one.
 c H-event. Equal flavours, colours, shower scales and momenta can be
 c summed before taking the ABS value.
                if (niproc(ii).ne.niproc(i)) cycle
+c The matching label and clustering owner are part of this event.
+               if (fxfx_delta) then
+                  if (event_owner(ii).ne.event_owner(i).or.ifold_cnt(ii).ne.ifold_cnt(i)) cycle
+                  if (any(need_match(:,ii).ne.need_match(:,i))) cycle
+               endif
                if (any(emsca_H(event_owner(ii),ifold_cnt(ii),
      $              1:ndelH,1:ndelH).ne.emsca_H(event_owner(i),
      $              ifold_cnt(i),1:ndelH,1:ndelH)))

@@ -75,6 +75,7 @@ c only selected explicitly, never by a missing line.
       deltar_evolution=0
       deltar_isr_shape=0
       deltar_lattice=.false.
+      fxfx_delta=.false.
       deltar_label_average=.false.
       deltar_isr_control=0
 c Include all the parameters set in the run_card.dat

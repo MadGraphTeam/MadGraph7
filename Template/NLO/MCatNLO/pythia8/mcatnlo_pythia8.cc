@@ -18,6 +18,10 @@
 
 #include "Pythia8/Pythia.h"
 #include "Pythia8Plugins/CombineMatchingInput.h"
+#include "fxfx_delta.h"
+#ifdef MG5_FXFX_OBSERVER
+#include "fxfx_observer.h"
+#endif
 
 #include <cmath>
 #include <cstdlib>
@@ -59,11 +63,17 @@ public:
   bool setEvent(int process = 0) override {
     if (nRead_ >= limit_) return false;
     if (!LHAupLHEF::setEvent(process)) return false;
+#if PYTHIA_VERSION_INTEGER >= 8318
+    if (joint) joint->read(*infoPtr, particles, scaleProc, weightProc);
+#endif
     ++nRead_;
     return true;
   }
 
   long nRead() const { return nRead_; }
+#if PYTHIA_VERSION_INTEGER >= 8318
+  std::shared_ptr<mg5fxfx::DeltaMatching> joint;
+#endif
 
 private:
   long limit_, nRead_;
@@ -252,7 +262,7 @@ static int verifyLocked(Pythia& pythia, const std::string& file) {
 
 //==========================================================================
 
-int main(int argc, char* argv[]) {
+int main(int argc, char* argv[]) try {
 
   if (argc < 2) {
     std::cerr << "Usage: " << argv[0]
@@ -297,6 +307,15 @@ int main(int argc, char* argv[]) {
 
   // FxFx merging.
   bool isFxFx = pythia.flag("JetMatching:doFxFx");
+  const bool useDipoles = pythia.settings.isFlag("Beams:setDipoleShowerStartingScalesFromLHEF")
+    && pythia.flag("Beams:setDipoleShowerStartingScalesFromLHEF");
+#if PYTHIA_VERSION_INTEGER >= 8318
+  std::shared_ptr<mg5fxfx::DeltaMatching> joint;
+#endif
+#ifdef MG5_FXFX_OBSERVER
+  if (!isFxFx || !useDipoles)
+    throw mg5fxfx::Error("observer needs both FxFx and directed scales");
+#endif
   CombineMatchingInput combined;
   if (isFxFx) {
     double qCut  = pythia.parm("JetMatching:qCut");
@@ -306,27 +325,43 @@ int main(int argc, char* argv[]) {
                 << " must be larger than ptj (run card) = " << qCutME << "\n";
       return 1;
     }
-#if PYTHIA_VERSION_INTEGER >= 8300
-    combined.setHook(pythia);
+    if (useDipoles) {
+#if PYTHIA_VERSION_INTEGER >= 8318
+#ifdef MG5_FXFX_OBSERVER
+      if (lockedFile.empty()) throw mg5fxfx::Error("missing locked settings");
+      joint = std::make_shared<mg5fxfx::ObserverHook>(pythia);
 #else
-    UserHooks* matching = combined.getHook(pythia);
-    if (!matching) {
-      std::cerr << "Error: could not set up the FxFx jet matching\n";
-      return 1;
-    }
-    pythia.setUserHooksPtr(matching);
+      joint = std::make_shared<mg5fxfx::DeltaMatching>();
 #endif
+      pythia.setUserHooksPtr(joint);
+#else
+      throw mg5fxfx::Error("FxFx/Delta requires Pythia 8.318 or later");
+#endif
+    } else {
+#if PYTHIA_VERSION_INTEGER >= 8300
+      combined.setHook(pythia);
+#else
+      UserHooks* matching = combined.getHook(pythia);
+      if (!matching) {
+        std::cerr << "Error: could not set up the FxFx jet matching\n";
+        return 1;
+      }
+      pythia.setUserHooksPtr(matching);
+#endif
+    }
   }
 
   const std::string eventFile = pythia.word("Beams:LHEF");
   const std::string headerFile = pythia.word("Beams:LHEFheader");
   bool setScales = pythia.flag("Beams:setProductionScalesFromLHEF")
-    || (pythia.settings.isFlag("Beams:setDipoleShowerStartingScalesFromLHEF")
-        && pythia.flag("Beams:setDipoleShowerStartingScalesFromLHEF"));
+    || useDipoles;
   std::shared_ptr<LimitedLHEF> lheInput(new LimitedLHEF(
     const_cast<Info*>(&pythia.info), eventFile.c_str(),
     headerFile == "void" ? nullptr : headerFile.c_str(),
     pythia.flag("Beams:readLHEFheaders"), setScales, nShower));
+#if PYTHIA_VERSION_INTEGER >= 8318
+  lheInput->joint = joint;
+#endif
 #if PYTHIA_VERSION_INTEGER >= 8300
   pythia.setLHAupPtr(lheInput);
 #else
@@ -384,7 +419,11 @@ int main(int argc, char* argv[]) {
   // the FxFx merging) or lost in errors still count, so that the sum of the
   // normalised weights of the accepted events estimates the cross section.
   while (lheInput->nRead() < nShower) {
-    if (!pythia.next()) {
+    bool accepted = pythia.next();
+#if PYTHIA_VERSION_INTEGER >= 8318
+    if (joint) joint->result(accepted);
+#endif
+    if (!accepted) {
       if (pythia.info.atEndOfFile()) break;
       if (++nErrors > maxErrors) {
         std::cerr << "Error: too many failed events (" << nErrors
@@ -500,11 +539,29 @@ int main(int argc, char* argv[]) {
 #endif
   }
 #endif
+#if PYTHIA_VERSION_INTEGER >= 8318
+  if (joint) {
+    std::cout.precision(16);
+    if (joint->nRead != nRead || joint->nAccepted != nAccepted
+        || nRead != nAccepted + joint->nProcessVeto + joint->nPartonVeto + joint->nLost
+        || nRead != nShower)
+      throw mg5fxfx::Error("incomplete FxFx/Delta input or event accounting");
+  }
+#endif
   std::cout << "MG5_MCATNLO_SUMMARY read=" << nRead << " showered=" << nAccepted
-            << " failed=" << nErrors << " sigma=" << sigma << std::endl;
+            << " failed=" << nErrors << " sigma=" << sigma;
+#if PYTHIA_VERSION_INTEGER >= 8318
+  if (joint)
+    std::cout << " veto_process=" << joint->nProcessVeto
+              << " veto_parton=" << joint->nPartonVeto << " lost=" << joint->nLost;
+#endif
+  std::cout << std::endl;
   if (isFxFx) {
     std::cout << "\nCross section, including FxFx merging is: "
               << sigma << "\n";
   }
   return status;
+} catch (const mg5fxfx::Error& error) {
+  std::cerr << "\nMG5_MCATNLO_CONTRACT mismatch: " << error.what() << std::endl;
+  return 3;
 }

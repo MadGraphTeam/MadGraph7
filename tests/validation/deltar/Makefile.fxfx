@@ -1,0 +1,11 @@
+# Optional validation instrument. Invoke from an empty build directory.
+HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+TEMPLATE ?= $(abspath $(HERE)/../../../Template/NLO)
+FJCORE ?= $(TEMPLATE)/Source/FJCORE
+EXTRA_CXXFLAGS += -DMG5_FXFX_OBSERVER -I$(HERE) -I$(FJCORE) -I$(TEMPLATE)/MCatNLO/pythia8
+EXTRA_LDFLAGS += fxfx_fjcore.o
+include $(TEMPLATE)/MCatNLO/pythia8/Makefile
+mcatnlo_pythia8.o: $(HERE)/fxfx_observer.h $(FJCORE)/fjcore.hh
+fxfx_fjcore.o: $(FJCORE)/fjcore.cc $(FJCORE)/fjcore.hh
+	$(CXX) $(CXXSTD) -O2 -I$(FJCORE) -c $< -o $@
+Pythia8.exe: fxfx_fjcore.o

@@ -2140,7 +2140,8 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         """MC@NLO-Delta-r (deltar_mode > 0) is refused for anything but
         NLO+PS event generation of a pure NLO QCD process; the card itself
         stays reusable for fixed-order runs with deltar_mode = 0."""
-        if not 'deltar_mode' in self.run_card or not self.run_card['deltar_mode']:
+        if not (self.run_card.get('deltar_mode', 0) or
+                self.run_card.get('fxfx_delta', False)):
             return
         proc_charac = getattr(self, 'proc_characteristics', None)
         try:
@@ -2772,6 +2773,10 @@ RESTART = %(mint_mode)s
                     # sum in quadrature
                     write_string = [math.sqrt(sum([err**2 for err in floatgrp])) for floatgrp in floatgrps]
                 elif 'IDE' in action:
+                    if any(values and values[0] == 19 for values in floatsbyfile):
+                        if (any(values != floatsbyfile[0] for values in floatsbyfile[1:])
+                                or any(not value.is_integer() for value in floatsbyfile[0])):
+                            raise aMCatNLOError('Inconsistent FxFx Delta settings (IDE 19) in split grids.')
                     # IDE 18 records the local first-emission distribution.
                     # Combining different settings would publish bounds for
                     # one law with the marker from a different law. The
@@ -4201,6 +4206,8 @@ RESTART = %(mint_mode)s
             mcatnlo_shower.add_contract_to_banner_file(banner, contract)
             logger.debug('MC@NLO matching contract:\n%s' % contract.to_text())
         except Exception as error:
+            if self.run_card.get('fxfx_delta', False):
+                raise
             logger.warning('Could not record the MC@NLO matching information '
                            'in the event file: %s' % error)
 

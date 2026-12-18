@@ -33,10 +33,12 @@ class TestMCHistoryWeights(unittest.TestCase):
                               'common/test_amplitudes/amp_split',
                 'pmass.inc': 'pmass=0d0\npmass(3)=test_mass',
                 'run.inc': 'integer ickkw,lpp(2)\n'
+                           'logical,parameter :: fxfx_delta=.false.\n'
+                           'real(8),parameter :: deltar_shared=0d0\n'
                            'double precision scale,q2fact(2),xbk(2)\n'
                            'double precision real_channels_x0\nparameter(real_channels_x0=0d0)\n'
                            'integer,parameter :: deltar_mode=0,deltar_isr_control=0\n'
-                           'double precision,parameter :: deltar_qcut=1d0,deltar_shared=0d0\n'
+                           'double precision,parameter :: deltar_qcut=1d0\n'
                            'common/test_run/scale,q2fact,xbk,ickkw,lpp',
                 'cuts.inc': 'double precision,parameter :: ptj=0d0',
                 'q_es.inc': 'double precision QES2\ncommon/test_qes/QES2',

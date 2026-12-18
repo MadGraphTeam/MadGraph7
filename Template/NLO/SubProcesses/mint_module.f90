@@ -2557,6 +2557,10 @@ contains
     integer :: deltar_marker(deltar_marker_len)
     integer :: deltar3_marker(deltar3_marker_len)
     logical :: deltar_active,deltar3_active
+    logical :: fxfx_delta
+    integer :: fxfx_marker(4)
+    common /c_fxfx_delta/ fxfx_delta
+    common /c_fxfx_delta_marker/ fxfx_marker
     ! Refuse settings that the IDE 18 schema cannot represent before the
     ! file is truncated, so that earlier grids survive.
     if (imode.ge.1.and..not.fixed_order) call require_valid_deltar3_settings
@@ -2607,6 +2611,8 @@ contains
        call deltar3_grid_marker(deltar3_active,deltar3_marker)
        if (deltar3_active) write(12,'(a,*(1x,i0))') 'IDE 18',deltar3_marker
     endif
+    ! Both merged methods mark step 0 as well as the envelope.
+    if (fxfx_delta.and..not.fixed_order) write(12,'(a,4(1x,i0))') 'IDE 19 2',fxfx_marker
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
@@ -2623,6 +2629,10 @@ contains
     character(len=4096) :: marker
     logical :: saved_surrogate,saved_virtual_in_s,saved_hel_sum,saved_group_rows,saved_flow_sum
     logical :: saved_deltar,saved_deltar3
+    logical :: fxfx_delta,saved_fxfx_delta
+    integer :: fxfx_marker(4),saved_fxfx_marker(5)
+    common /c_fxfx_delta/ fxfx_delta
+    common /c_fxfx_delta_marker/ fxfx_marker
     integer :: saved_deltar_marker(deltar_marker_len)
     integer :: saved_deltar3_marker(deltar3_marker_len)
     integer :: saved_copies(4)
@@ -2639,6 +2649,7 @@ contains
     saved_deltar=.false.
     saved_deltar_marker=0
     saved_deltar3=.false.
+    saved_fxfx_delta=.false.
     saved_deltar3_marker=0
     copy_marker=.false.
     saved_copies=0
@@ -2680,8 +2691,24 @@ contains
        ! Validated at every imode; only generation compares it below.
        if (marker(1:7)=='IDE 18 ') &
             call read_deltar3_grid_marker(marker(8:),saved_deltar3,saved_deltar3_marker)
+       if (marker(:6)=='IDE 19') then
+          if (saved_fxfx_delta) error stop 'Duplicate FxFx Delta marker in mint_grids'
+          saved_fxfx_delta=.true.
+          if (marker(7:7)/=' '.or.verify(marker(8:),' 0123456789+-'//achar(9))/=0) &
+               error stop 'Malformed FxFx Delta marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_fxfx_marker
+          if (ios/=0) error stop 'Invalid FxFx Delta marker in mint_grids'
+          read(marker(8:),*,iostat=ios) saved_fxfx_marker,extra_field
+          if (ios>=0) error stop 'Extra fields in FxFx Delta marker in mint_grids'
+       endif
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
     enddo
+    if (saved_fxfx_delta.neqv.(fxfx_delta.and..not.fixed_order)) &
+         error stop 'FxFx Delta (IDE 19) differs from mint_grids, rerun integration'
+    if (saved_fxfx_delta) then
+       if (any(saved_fxfx_marker/=[2,fxfx_marker])) &
+            error stop 'FxFx Delta mode, multiplicity or jet cut changed since integration'
+    endif
     if (imode.eq.2.and..not.fixed_order.and.(saved_virtual_in_s.neqv.MCVirtualInS)) &
          error stop 'MCVirtualInS differs from mint_grids, rerun integration'
     if (imode.eq.2.and..not.fixed_order.and.(saved_hel_sum.neqv.MCSumVirtualHelicities)) &
@@ -2754,6 +2781,7 @@ contains
     if (saved_deltar) read(12,*) dummy
     if (copy_marker) read(12,*) dummy
     if (saved_deltar3) read(12,*) dummy
+    if (saved_fxfx_delta) read(12,*) dummy
     ! polyfit stuff:
     if (use_poly_virtual) then
        do kchan=1,nchans

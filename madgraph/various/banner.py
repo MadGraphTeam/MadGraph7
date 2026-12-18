@@ -6444,6 +6444,8 @@ class RunCardNLO(RunCard):
         self.add_param('parton_shower', 'PYTHIA8', fortran_name='shower_mc')        
         self.add_param('shower_scale_factor',1.0)
         self.add_param('mcatnlo_delta', False)
+        self.add_param('fxfx_delta', False, hidden=True,
+                       comment='Experimental joint W+ FxFx with Delta or regulated mode 3')
         self.add_param('delta_scalar_h', False,
                        comment='Unmerged MC@NLO-Delta only. True uses the ordinary '
                                'MC@NLO scalar H-event shower start. False keeps the '
@@ -7114,17 +7116,54 @@ class RunCardNLO(RunCard):
                              'deltar_screen', 'deltar_ordering', 'deltar_evolution',
                              'deltar_isr_shape', 'deltar_isr_control')
 
+    def check_fxfx_delta(self):
+        """Small opt-in domain for the joint W+ MC@NLO benchmark."""
+        if not self['fxfx_delta']:
+            if self['mcatnlo_delta'] and self['ickkw'] == 3 and not self['deltar_mode']:
+                raise InvalidRunCard('MC@NLO-Delta with ickkw = 3 requires the explicit fxfx_delta benchmark')
+            return
+        mode = self['deltar_mode']
+        if mode not in (0, 3):
+            raise InvalidRunCard("fxfx_delta supports only deltar_mode = 0 or 3")
+        required = dict(ickkw=3, mcatnlo_delta=True, delta_scalar_h=False,
+                        born_spreading=False, maxjetflavor=5,
+                        jetalgo=1., jetradius=1., fixed_ren_scale=False,
+                        fixed_fac_scale=False, fixed_qes_scale=False,
+                        dynamical_scale_choice=[-1], shower_scale_factor=1.,
+                        vector_size=1, nlo_gen_vector_size=1,
+                        ebeam1=6500., ebeam2=6500., event_norm='average',
+                        pdlabel='nn23nlo',
+                        folding=[4, 4, 2] if mode == 3 else [2, 2, 1])
+        if not 0 < self['ptj'] <= 10:
+            raise InvalidRunCard("fxfx_delta requires 0 < ptj <= 10 GeV")
+        if mode == 3:
+            required.update(deltar_qcut=1., deltar_ratio=1.5, deltar_density=1.,
+                            deltar_kernel=2, deltar_sudakov_remnant=True,
+                            deltar_run_hard=False, deltar_screen=1, deltar_pt0=2.,
+                            deltar_project=False, deltar_dipoles=False, deltar_pdf=True,
+                            deltar_ordering=2, deltar_shared=0., deltar_ordered=False,
+                            deltar_fsr_ptmin=0., deltar_isr_cover=True,
+                            deltar_isr_restore=True, deltar_hf_guard=True,
+                            deltar_born_scales=False, deltar_evolution=3,
+                            deltar_isr_shape=2, deltar_running=True, deltar_lattice=True,
+                            deltar_label_average=True, deltar_isr_control=3)
+        wrong = ['%s = %s' % (k, value) for k, value in required.items()
+                 if self[k] != value]
+        if wrong:
+            raise InvalidRunCard('fxfx_delta requires %s' % ', '.join(wrong))
+
     def check_deltar(self):
         """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
 
         The ranges of the settings are always checked. Once enabled,
-        the method is defined only for nominal-only, unmerged, unbiased
+        the method requires nominal weights and unbiased
         MC@NLO-Delta events from two protons matched to Pythia8: the H/S
         transfer acts on the central weight alone, so no scale, PDF or
         stored reweighting information may be produced alongside it.
         What depends on the run mode or on the process (fixed order, pure
         QCD) is checked by check_deltar_run, when they are known. The
-        Fortran driver enforces the main settings again.
+        Fortran driver enforces the main settings again. Only the explicit
+        fxfx_delta benchmark supports a merged sample.
 
         deltar_mode = 3 is a separate prescription (first emission
         generated in MG7 from two independent lists). It shares the
@@ -7145,11 +7184,12 @@ class RunCardNLO(RunCard):
         if self['deltar_profile'] not in (0, 1):
             raise InvalidRunCard("'deltar_profile' must be 0 or 1")
         self.check_deltar_mode3_ranges()
-        if self['deltar_mode'] == 0:
+        self.check_fxfx_delta()
+        if self['deltar_mode'] == 0 and not self['fxfx_delta']:
             return
         if self['deltar_mode'] == 3:
             self.check_deltar_mode3()
-        else:
+        elif self['deltar_mode']:
             self.check_deltar_forward()
 
         def refuse(reason):
@@ -7161,7 +7201,7 @@ class RunCardNLO(RunCard):
             refuse('requires MC@NLO-Delta matching (mcatnlo_delta = True)')
         if self['parton_shower'].lower() != 'pythia8':
             refuse('requires parton_shower = PYTHIA8')
-        if self['ickkw'] != 0:
+        if self['ickkw'] != 0 and not self['fxfx_delta']:
             refuse('is unmerged only and requires ickkw = 0')
         if self['lpp1'] != 1 or self['lpp2'] != 1:
             refuse('requires two proton beams (lpp1 = lpp2 = 1)')
@@ -7336,7 +7376,7 @@ class RunCardNLO(RunCard):
         here, when it is used for anything but NLO+PS event generation
         (aMC@NLO, or noshower, which writes the same events unshowered).
         proc_characteristics, when given, must describe pure NLO QCD."""
-        if self['deltar_mode'] == 0:
+        if self['deltar_mode'] == 0 and not self['fxfx_delta']:
             return
         self.check_deltar()
         if mode not in ('aMC@NLO', 'noshower'):
