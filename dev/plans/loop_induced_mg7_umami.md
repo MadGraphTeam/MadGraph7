@@ -140,7 +140,7 @@ madspace thread -> libmadloop_umami.so -> shared memory -> worker process (MadLo
 
 One executable per directory keeps the build, the resources and the symbols of a subprocess where they are today, for both kinds of output.
 
-This replaces the lock in the MadLoop section of the NLO plan. That section should be updated once this design is agreed.
+This replaces the lock in the MadLoop section of the [NLO plan](NLO_matrix_elements_through_UMAMI.md), which describes the workers since December 18.
 
 ### 9. pyAmpliCol in process
 
