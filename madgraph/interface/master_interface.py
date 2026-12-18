@@ -522,15 +522,12 @@ class Switcher(object):
         
     def do_launch(self, line, *argss, **opts):
         args = cmd.Cmd.split_arg(line)
-        # check if a path is given
-        path = None
-        if args and not args[0].startswith('-'):
-            if os.path.isdir(args[0]):
-                path = os.path.realpath(args[0])
-            elif os.path.isdir(pjoin(MG5DIR,args[0])):
-                path = pjoin(MG5DIR,args[0])
-            elif  MG4DIR and os.path.isdir(pjoin(MG4DIR,args[0])):
-                path = pjoin(MG4DIR,args[0])
+        # check if a path is given, also after options ('launch -f DIR'):
+        # looking at the first argument only left the interface of the last
+        # generation in charge, so that 'launch -f DIR' after a [QCD]
+        # generation ran a full aMC@NLO job on an 'output standalone_fortran
+        # --fks --limits' directory instead of its FKS standalone check
+        path = MGcmd.find_launch_dir(args)
         if not path and not any(not a.startswith('-') for a in args) \
                                             and getattr(self, '_done_export', None):
             # no directory on the line: reuse the directory of the last output

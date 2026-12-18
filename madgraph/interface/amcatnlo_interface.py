@@ -1340,11 +1340,32 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
             aloha_model.get_info(info, lorentz, outgoing, tag, cached=True)
 
 
+    def is_fks_standalone(self, path):
+        """True if path is an 'output standalone_fortran --fks' directory."""
+        try:
+            return self.find_output_type(path) == 'amcatnlo_fks_sa'
+        except self.InvalidCmd:
+            return False
+
     def do_launch(self, line):
         """Main commands: Ask for editing the parameters and then execute the code (NLO or aMC@(N)LO)
         """
         old_cwd = os.getcwd()
         argss = self.split_arg(line)
+        # An 'output standalone_fortran --fks [--limits]' directory is not an
+        # aMC@NLO run directory, even if a --limits output ships bin/aMCatNLO
+        # and Events/: launch its FKS standalone check (FKSSALauncher) through
+        # the MadGraph launch, as a session that did not generate an NLO
+        # process does. Decide this before parsing the line, since that check
+        # takes options (--points, --energy, ...) unknown to the aMC@NLO launch.
+        path = mg_interface.find_launch_dir(argss)
+        if not path and self._done_export and \
+                                     all(a.startswith('-') for a in argss):
+            path = self._done_export[0]
+            line = ('%s %s' % (path, line)).strip()
+        if path and self.is_fks_standalone(path):
+            self.do_switch('MadGraph')
+            return mg_interface.MadGraphCmd.do_launch(self, line)
         # check argument validity and normalise argument
         (options, argss) = _launch_parser.parse_args(argss)
         options = options.__dict__

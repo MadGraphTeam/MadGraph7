@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: launch of an 'output standalone_fortran DIR --fks [--limits]' directory: in the session
+       that generated the NLO process, 'launch -f DIR' ran a full aMC@NLO job (test_ME,
+       check_poles and a fixed-order run) on a --limits output instead of its FKS standalone
+       check; options written before the directory hid it from the choice of interface, and
+       the aMC@NLO launch did not know this output type. 'launch DIR' without -f failed with
+       KeyError: 'switch' when the run_card question of a --limits output was closed. Options
+       before the directory now choose the interface as after it, for every output type.
    TH: pyamplicol: the pre-compiled wheels of a release were refused by the [amplicol] output
        ("source hash mismatch"), since they recorded the hash of the sdist they are built
        from, where maturin rewrites Cargo.toml files. The sdist now carries the hash of the

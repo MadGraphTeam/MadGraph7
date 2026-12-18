@@ -389,6 +389,25 @@ def _fd_gauge_criterion_one(amp, decayed, decay):
     return False
 
 
+def find_launch_dir(args):
+    """The directory named on a 'launch' line, or None if there is none.
+
+    It is the first argument that is not an option and names a directory, as
+    given or relative to MG5DIR (or MG4DIR). Options may come before it, as in
+    'launch -f DIR', and an option value (e.g. the run name of '-n NAME') is
+    passed over as long as it is not itself a directory."""
+
+    for arg in args:
+        if arg.startswith('-'):
+            continue
+        if os.path.isdir(arg):
+            return os.path.realpath(arg)
+        for root in (MG5DIR, MG4DIR):
+            if root and os.path.isdir(pjoin(root, arg)):
+                return pjoin(root, arg)
+    return None
+
+
 def split_backend_line(line):
     """(line without the bracket, backend) for a process with a matrix-element
     backend bracket like '[amplicol]', (line, '') for any other line."""
