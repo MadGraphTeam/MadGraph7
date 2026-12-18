@@ -7,7 +7,7 @@ project (
 
 option(ENABLE_CUDA "Enable CUDA GPU backend" OFF)
 option(ENABLE_HIP "Enable HIP/ROCm GPU backend" OFF)
-option(ENABLE_SIMD "Enable SIMD CPU acceleration" OFF)
+option(ENABLE_SIMD "Enable SIMD CPU acceleration" ON)
 # Extract API docstrings from the Doxygen comments (needs doxygen) and generate
 # the .pyi type stubs. Off for internal MadGraph use; on for the wheels
 # published to PyPI.
@@ -119,6 +119,16 @@ if(COMPILE_HIP)
     find_package(hipcub REQUIRED)
 endif()
 
+# SIMD builds (on by default) exist for ARM64 (NEON) and x86-64 (AVX2, AVX-512)
+list(LENGTH CMAKE_OSX_ARCHITECTURES madspace_osx_arch_count)
+if(ENABLE_SIMD AND madspace_osx_arch_count GREATER 1)
+    message(STATUS "SIMD backend disabled: not supported in macOS universal builds")
+    set(ENABLE_SIMD OFF)
+elseif(ENABLE_SIMD AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES
+       "^(arm64|aarch64|ARM64|x86_64|AMD64|amd64)$")
+    message(STATUS "SIMD backend disabled: no SIMD kernels for ${CMAKE_SYSTEM_PROCESSOR}")
+    set(ENABLE_SIMD OFF)
+endif()
 # Vector math auto: Apple's simd/math.h on Apple ARM, libm on other ARM, sleef
 # on x86
 set(kernelgen_vector_math ${KERNELGEN_VECTOR_MATH})

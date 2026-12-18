@@ -59,7 +59,7 @@ _PLATFORM_SOURCE_DEFAULTS: dict = {
     "cuda": False,
     "hip": False,
     "openblas": not _IS_APPLE,
-    "simd": False,
+    "simd": True,
     "build_type": "Release",
 }
 
@@ -196,7 +196,7 @@ def ask_compile_options(
         blas_entry,
         (
             "simd",
-            "Build SIMD backend (experimental — not required to run SIMD matrix elements)",
+            "Build SIMD backend (vectorized phase-space kernels; not required to run SIMD matrix elements)",
             "simd",
             False,
         ),
@@ -842,10 +842,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--simd",
         dest="simd",
         action="store_true",
-        help="Enable SIMD backend (experimental).",
+        help="Enable SIMD backend (default).",
     )
     simd_grp.add_argument(
-        "--no-simd", dest="simd", action="store_false", help="Disable SIMD backend."
+        "--no-simd",
+        dest="simd",
+        action="store_false",
+        help="Disable SIMD backend (only the scalar CPU kernels).",
     )
 
     docs_grp = parser.add_mutually_exclusive_group()
@@ -1056,7 +1059,7 @@ def main(argv: list[str] | None = None) -> None:
             enable_openblas = menu_defaults.get(
                 "openblas", _PLATFORM_SOURCE_DEFAULTS["openblas"]
             )
-            enable_simd = menu_defaults.get("simd", False)
+            enable_simd = menu_defaults.get("simd", True)
             build_type = _saved_build_type(menu_defaults)
 
     # Docs/.pyi generation: explicit flag wins, else reuse saved value under
