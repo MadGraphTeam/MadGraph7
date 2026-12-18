@@ -512,3 +512,48 @@ def test_label_average_grids_are_analysed(tmp_path):
         assert [c[1] for c in valid] == [state], checks
         assert shown in valid[0][2] and valid[0][3] == detail
         assert ('label_average=' in valid[0][2]) is (values[0] >= 10)
+
+
+def test_isr_control_and_kl_sum_grids_are_analysed(tmp_path):
+    """deltar_isr_control is a reference setting and, with kl_sum, part of
+    the IDE 18 summary. Version 11 rows of every control with either KL sum
+    (with the label average on the lattice) analyse; a control without its
+    needs is invalid; version 10 rows imply the control off and still need
+    kl_sum off."""
+    from types import SimpleNamespace
+    assert 'deltar_isr_control' in signs.RUN_KEYS
+    assert 'deltar_isr_control' in signs.EXPECTED_DIFFERENCES
+    assert 'MCExplicitKLSum' in signs.FKS_KEYS
+    base = 'SUM 1.0 0.9 0 0 0\nQSM 0.1 0.1 0 0 0\n'
+    control = {**grid18_tools.SETTINGS, 'kernel': 2, 'isr_cover': True, 'isr_shape': 2,
+               'isr_restore': True, 'pt0': 1.75, 'label_average': True, 'lattice': True,
+               'folds': (4, 4, 2)}
+    rule = grid18_tools.CONTROL_RULE
+    rows = [(grid18_tools.encode({**control, 'isr_control': c, 'kl_sum': kl}), 'ok',
+             f'isr_control={c}', f'kl_sum={kl}', '')
+            for c in (0, 1, 2, 3) for kl in (False, True)]
+    rows += [(grid18_tools.encode({**control, 'isr_control': 3, **broken}), 'fail',
+              'isr_control=3', 'kl_sum=False', rule)
+             for broken in ({'kernel': 1}, {'shared': 0.25}, {'isr_cover': False},
+                            {'isr_shape': 1})]
+    rows += [(grid18_tools.encode(control, version=10), 'ok', 'label_average=True',
+              'kl_sum=False', ''),
+             (grid18_tools.encode({**control, 'kl_sum': True}, version=10), 'fail',
+              'label_average=True', 'kl_sum=True', 'deltar_mode=3 requires kl_sum=False')]
+    for k, (values, state, shown, kl, detail) in enumerate(rows):
+        path = tmp_path / f'grid{k}'
+        path.write_text(base + 'IDE 18 ' + ' '.join(map(str, values)) + '\n')
+        grid = signs.read_grid(path)
+        assert grid['marker'] == values
+        checks = []
+        ex = SimpleNamespace(jobs=[SimpleNamespace(rel='P0/GF1.0', channel='P0/GF1.0')],
+                             grids={'P0/GF1.0': grid}, mode=3,
+                             check=lambda scope, name, st, value='', detail='':
+                                 checks.append((name, st, value, detail)))
+        signs.grid_checks(ex)
+        valid = [c for c in checks if c[0] == 'ide18_valid']
+        assert [c[1] for c in valid] == [state], checks
+        assert shown in valid[0][2] and kl in valid[0][2] and valid[0][3] == detail
+        assert ('isr_control=' in valid[0][2]) is (values[0] >= 11)
+        if values[0] < 11:
+            assert grid18_tools.implied(values)['isr_control'] == 0

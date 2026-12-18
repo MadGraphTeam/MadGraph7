@@ -225,6 +225,14 @@ c mean, reduces label fluctuations. Needs deltar_screen=1,
 c deltar_sudakov_remnant and not deltar_ordered.
       logical                   deltar_label_average
       common /c_deltar_label_average/ deltar_label_average
+c Centred ISR collinear counterterms for variance reduction.
+c Bit 0 uses the derivative of the regulated angular logarithm.
+c Bit 1 uses recoil across the jet cut for massless coloured legs.
+c 0 off (default), 1 angular, 2 recoil, 3 both. A nonzero value
+c requires deltar_kernel=2, deltar_shared=0,
+c deltar_isr_cover and deltar_isr_shape=2 (hence deltar_isr_restore).
+      integer                   deltar_isr_control
+      common /c_deltar_isr_control/ deltar_isr_control
 
 c Born spreading of the Born contribution in S events
       logical                 born_spreading

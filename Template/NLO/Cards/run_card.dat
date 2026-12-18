@@ -114,7 +114,7 @@ $ion_pdf
                     ! (reference), 1 closure (live trials, weights kept),
                     ! 2 controlled H/S transfer, 3 first emission made by
                     ! MG7 from two independent lists (another prescription:
-                    ! reads only the deltar_qcut to deltar_label_average
+                    ! reads only the deltar_qcut to deltar_isr_control
                     ! lines
                     ! below and needs the lines up to deltar_guard at their
                     ! defaults and born_spreading off). Needs Pythia8, no
@@ -236,6 +236,13 @@ $ion_pdf
                     ! fluctuations. Needs deltar_screen 1,
                     ! deltar_sudakov_remnant True and deltar_ordered False.
                     ! False keeps the drawn assignment (default).
+ %(deltar_isr_control)s = deltar_isr_control ! mode 3 only. Integration
+                    ! variance control with unchanged mean. Use
+                    ! centred ISR collinear counterterms. 0 off (default),
+                    ! 1 angular, 2 recoil across the jet cut for massless
+                    ! coloured legs, 3 both. The IR profile stays fixed.
+                    ! Nonzero needs deltar_kernel 2, deltar_shared 0,
+                    ! deltar_isr_cover True and deltar_isr_shape 2.
 #***********************************************************************
 # Renormalization and factorization scales                             *
 # (Default functional form for the non-fixed scales is the sum of      *

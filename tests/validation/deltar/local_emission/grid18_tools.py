@@ -8,9 +8,9 @@ The row is written by write_grids_to_file for deltar_mode=3 stage-1 grids
            kernel sudakov_remnant run_hard
            screen pt0(2) project dipoles pdf ordering
            shared(2) ordered fsr_ptmin(2) isr_cover isr_restore hf_guard born_scales
-           evolution isr_shape lattice label_average
+           evolution isr_shape lattice label_average isr_control
 
-This is version 10. Version 1 rows (written before deltar_kernel,
+This is version 11. Version 1 rows (written before deltar_kernel,
 deltar_sudakov_remnant and deltar_run_hard existed) stop at fold_phi,
 version 2 rows (written before deltar_screen, deltar_pt0, deltar_project,
 deltar_dipoles, deltar_pdf and deltar_ordering existed) stop at run_hard, and
@@ -23,7 +23,13 @@ Version 9 ends at lattice and implies label_average=0 (the drawn assignment
 of the pooled sites to the two lists; label_average=1 needs screen=1,
 sudakov_remnant=1 and ordered=0, and allows any folds, lattice, shared and
 isr_restore).
-The Fortran reader refuses all nine, so such grids never generate with a newer build, but read_marker,
+Version 10 ends at label_average, implies isr_control=0 and requires
+kl_sum=0. Version 11 adds deltar_isr_control (0 to 3, an integration
+variance control with unchanged mean; nonzero needs kernel=2, shared=0,
+isr_cover=1 and isr_shape=2, hence isr_restore) and accepts kl_sum (word 11,
+MCExplicitKLSum) 0 or 1, compared like any other word at generation and by
+the split-grid combiner.
+The Fortran reader refuses all ten, so such grids never generate with a newer build, but read_marker,
 decode and problem still accept them for offline analysis of historical runs
 (signs.py); problem(values, current=True) mirrors the Fortran reader of this
 build instead. implied() gives the settings an older row stands for, with
@@ -47,9 +53,9 @@ import subprocess
 import sys
 
 TAG = 'IDE 18'
-VERSION = 10
+VERSION = 11
 # Row length (integers after the tag) of every schema version so far.
-LENGTHS = {1: 15, 2: 18, 3: 25, 4: 30, 5: 31, 6: 34, 7: 35, 8: 36, 9: 37, 10: 38}
+LENGTHS = {1: 15, 2: 18, 3: 25, 4: 30, 5: 31, 6: 34, 7: 35, 8: 36, 9: 37, 10: 38, 11: 39}
 LENGTH = LENGTHS[VERSION]
 FIELDS = ('version', 'qcut', 'ratio', 'density', 'running', 'virtual_in_s',
           'explicit_sum', 'kl_sum', 'copies', 'fold_xi', 'fold_y', 'fold_phi',
@@ -57,12 +63,12 @@ FIELDS = ('version', 'qcut', 'ratio', 'density', 'running', 'virtual_in_s',
           'screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering',
           'shared', 'ordered', 'fsr_ptmin', 'isr_cover',
           'isr_restore', 'hf_guard', 'born_scales', 'evolution', 'isr_shape', 'lattice',
-          'label_average')
+          'label_average', 'isr_control')
 # Fields of each version (version 1 stops at fold_phi, version 2 at
 # run_hard, version 3 at ordering, version 4 at fsr_ptmin).
 VERSION_FIELDS = {1: FIELDS[:12], 2: FIELDS[:15], 3: FIELDS[:21], 4: FIELDS[:24],
                   5: FIELDS[:25], 6: FIELDS[:28], 7: FIELDS[:29], 8: FIELDS[:30],
-                  9: FIELDS[:31], 10: FIELDS}
+                  9: FIELDS[:31], 10: FIELDS[:32], 11: FIELDS}
 # Index of each field in the row (0-based; Fortran values(k) is k-1 here).
 # A double takes the two words at its index and the next one.
 POSITIONS = {'version': 0, 'qcut': 1, 'ratio': 3, 'density': 5, 'running': 7,
@@ -72,7 +78,7 @@ POSITIONS = {'version': 0, 'qcut': 1, 'ratio': 3, 'density': 5, 'running': 7,
              'project': 21, 'dipoles': 22, 'pdf': 23, 'ordering': 24, 'shared': 25,
              'ordered': 27, 'fsr_ptmin': 28, 'isr_cover': 30,
              'isr_restore': 31, 'hf_guard': 32, 'born_scales': 33, 'evolution': 34,
-             'isr_shape': 35, 'lattice': 36, 'label_average': 37}
+             'isr_shape': 35, 'lattice': 36, 'label_average': 37, 'isr_control': 38}
 DOUBLES = ('qcut', 'ratio', 'density', 'pt0', 'shared', 'fsr_ptmin')
 LOGICALS = ('running', 'virtual_in_s', 'explicit_sum', 'kl_sum', 'sudakov_remnant', 'run_hard',
             'project', 'dipoles', 'pdf', 'ordered', 'isr_cover',
@@ -82,16 +88,22 @@ SCREENS = (0, 1, 2)
 ORDERINGS = (0, 1, 2)
 # Allowed values of the integer choices.
 CHOICES = {'kernel': KERNELS, 'screen': SCREENS, 'ordering': ORDERINGS,
-           'evolution': (0, 1, 2, 3), 'isr_shape': (0, 1, 2)}
+           'evolution': (0, 1, 2, 3), 'isr_shape': (0, 1, 2),
+           'isr_control': (0, 1, 2, 3)}
 # Settings each version adds to the previous one.
 ADDED = {2: ('kernel', 'sudakov_remnant', 'run_hard'),
          3: ('screen', 'pt0', 'project', 'dipoles', 'pdf', 'ordering'),
          4: ('shared', 'ordered', 'fsr_ptmin'),
          5: ('isr_cover',), 6: ('isr_restore', 'hf_guard', 'born_scales'),
          7: ('evolution',), 8: ('isr_shape',), 9: ('lattice',),
-         10: ('label_average',)}
-# Settings mode 3 requires; anything else is an invalid row.
+         10: ('label_average',), 11: ('isr_control',)}
+# Settings mode 3 requires; anything else is an invalid row. Version 11
+# allows either kl_sum (MCExplicitKLSum); earlier versions require it off.
 REQUIRED = {'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1}
+FREE_KL_SUM = 11
+# What a nonzero isr_control (version 11) needs.
+CONTROL_NEEDS = {'kernel': 2, 'shared': 0.0, 'isr_cover': True, 'isr_shape': 2}
+CONTROL_RULE = 'isr_control requires kernel=2, shared=0, isr_cover, isr_shape=2'
 # The only folds (xi, y, phi) of the radiation lattice (version 9).
 # label_average (version 10) needs screen=1, sudakov_remnant and not ordered
 # and allows any folds.
@@ -121,9 +133,9 @@ INPUTS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'delta
           'deltar_ordering', 'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin',
           'deltar_isr_cover', 'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales',
           'deltar_evolution', 'deltar_isr_shape', 'deltar_lattice',
-          'deltar_label_average')
+          'deltar_label_average', 'deltar_isr_control')
 
-# The settings of versions 2 to 10 (kernel to label_average) at their run card
+# The settings of versions 2 to 11 (kernel to isr_control) at their run card
 # defaults; those of version 4 are off, which is what a version 3 row means.
 SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': True,
             'virtual_in_s': True, 'explicit_sum': True, 'kl_sum': False, 'copies': 1,
@@ -131,11 +143,12 @@ SETTINGS = {'qcut': 1.0, 'ratio': 1.5, 'density': 1.0, 'running': True,
             'screen': 1, 'pt0': 0.0, 'project': False, 'dipoles': True, 'pdf': True,
             'ordering': 0, 'shared': 0.0, 'ordered': False, 'fsr_ptmin': 0.0,
             'isr_cover': False, 'isr_restore': False, 'hf_guard': False, 'born_scales': False,
-            'evolution': 0, 'isr_shape': 0, 'lattice': False, 'label_average': False}
+            'evolution': 0, 'isr_shape': 0, 'lattice': False, 'label_average': False,
+            'isr_control': 0}
 # Settings the run card sets (the others come from FKS_params.dat and the
 # channel's folds).
 CARD = ('qcut', 'ratio', 'density', 'running', *ADDED[2], *ADDED[3], *ADDED[4],
-        *ADDED[5], *ADDED[6], *ADDED[7], *ADDED[8], *ADDED[9], *ADDED[10])
+        *ADDED[5], *ADDED[6], *ADDED[7], *ADDED[8], *ADDED[9], *ADDED[10], *ADDED[11])
 
 
 def words(x):
@@ -179,6 +192,8 @@ def encode(s, version=VERSION):
         row.append(int(s['lattice']))
     if version >= 10:
         row.append(int(s['label_average']))
+    if version >= 11:
+        row.append(s['isr_control'])
     assert len(row) == LENGTHS[version]
     return row
 
@@ -214,12 +229,15 @@ def decode(values):
         s['lattice'] = bool(v[36])
     if v[0] >= 10:
         s['label_average'] = bool(v[37])
+    if v[0] >= 11:
+        s['isr_control'] = v[38]
     return s
 
 
 # What a row of an older version means for the settings it does not store:
 # the later settings at the values that reproduce that build. Only the
-# version 4 through 10 settings are implied (all off). Versions 1 and 2 also
+# version 4 through 11 settings are implied (all off; an older row thus
+# decodes offline with isr_control=0). Versions 1 and 2 also
 # lack settings whose earlier behaviour no single later value reproduces.
 IMPLIED = {v: {k: SETTINGS[k] for j in range(v+1, VERSION+1) for k in ADDED[j]}
            for v in range(3, VERSION)}
@@ -287,6 +305,8 @@ def problem(values, current=False):
     if version >= 8 and s['isr_shape'] and not s['isr_restore']:
         return 'isr_shape requires isr_restore'
     for name, required in REQUIRED.items():
+        if name == 'kl_sum' and version >= FREE_KL_SUM:
+            continue
         if s[name] != required:
             return f'deltar_mode=3 requires {name}={required}'
     if min(values[12:15]) < 1:
@@ -296,6 +316,9 @@ def problem(values, current=False):
     if version >= 10 and s['label_average'] and (
             s['screen'] != 1 or not s['sudakov_remnant'] or s['ordered']):
         return 'label_average requires screen=1, sudakov_remnant, not ordered'
+    if version >= 11 and s['isr_control'] and any(
+            s[k] != v for k, v in CONTROL_NEEDS.items()):
+        return CONTROL_RULE
     return ''
 
 
@@ -478,12 +501,14 @@ program grid18_harness
 !        strength cap kernel sudakov_remnant run_hard
 !        screen pt0 project dipoles pdf ordering shared ordered fsr_ptmin isr_cover
 !        isr_restore hf_guard born_scales evolution isr_shape lattice label_average
+!        isr_control
 ! (older mint_module.f90 versions ignore the settings they do not know)
   use mint_module
   implicit none
   character(len=8) :: action
   integer :: deltar_mode,deltar_trials,deltar_profile,folds(3),deltar_kernel
   integer :: deltar_screen,deltar_ordering,deltar_evolution,deltar_isr_shape
+  integer :: deltar_isr_control
   double precision :: deltar_strength,deltar_cap,deltar_qfactor
   double precision :: deltar_qcut,deltar_ratio,deltar_density,deltar_pt0
   double precision :: deltar_shared,deltar_fsr_ptmin
@@ -524,6 +549,7 @@ program grid18_harness
   common /c_deltar_isr_shape/ deltar_isr_shape
   common /c_deltar_lattice/ deltar_lattice
   common /c_deltar_label_average/ deltar_label_average
+  common /c_deltar_isr_control/ deltar_isr_control
   deltar_qfactor=2.5d0
   deltar_trials=4
   deltar_damping=.true.
@@ -535,7 +561,7 @@ program grid18_harness
        deltar_screen,deltar_pt0,deltar_project,deltar_dipoles,deltar_pdf,deltar_ordering, &
        deltar_shared,deltar_ordered,deltar_fsr_ptmin,deltar_isr_cover, &
        deltar_isr_restore,deltar_hf_guard,deltar_born_scales,deltar_evolution,deltar_isr_shape, &
-       deltar_lattice,deltar_label_average
+       deltar_lattice,deltar_label_average,deltar_isr_control
   ifold(ndim-2)=folds(1)*MCSFoldCopies
   ifold(ndim-1)=folds(2)
   ifold(ndim)=folds(3)
@@ -600,7 +626,8 @@ def run_harness(binary, directory, action, imode, mode, s=SETTINGS, fixed_order=
               repr(float(s['shared'])), fortran_logical(s['ordered']),
               repr(float(s['fsr_ptmin'])), fortran_logical(s['isr_cover']),
               *(fortran_logical(s[k]) for k in ADDED[6]), s['evolution'], s['isr_shape'],
-              fortran_logical(s['lattice']), fortran_logical(s['label_average'])]
+              fortran_logical(s['lattice']), fortran_logical(s['label_average']),
+              s['isr_control']]
     text = ' '.join(str(f) for f in fields) + '\n'
     return subprocess.run([str(binary)], cwd=directory, input=text, capture_output=True,
                           text=True, timeout=60)

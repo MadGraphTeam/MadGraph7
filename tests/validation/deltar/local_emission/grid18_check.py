@@ -9,11 +9,12 @@ The helper checks the channel's mint_grids row against them, then runs
 channel files are never modified: each run uses a temporary sibling
 directory, removed afterwards (check_deltar_grid.scratch_copy).
 
-For deltar_mode=3 every row alteration, a missing row, the version 1 to 9
+For deltar_mode=3 every row alteration, a missing row, the version 1 to 10
 rows of the same settings (as older builds wrote them) and changed
 fold counts must stop generation with the matching message, and the unchanged
 grid must generate. For other modes a valid foreign IDE 18 row must stop
-generation. With --integrate, steps 0 and 1 are first rerun in a temporary
+generation. MCExplicitKLSum (row word 11, free from version 11) is read
+from the FKS_params.dat the channel uses (default .false.). With --integrate, steps 0 and 1 are first rerun in a temporary
 directory.
 """
 import argparse
@@ -53,10 +54,35 @@ def run_card_settings(text):
             'isr_shape': int(found.get('isr_shape', '0')),
             'lattice': logical('lattice', '.FALSE.'),
             'label_average': logical('label_average', '.FALSE.'),
+            'isr_control': int(found.get('isr_control', '0')),
             **{k: logical(k, '.FALSE.') for k in g.ADDED[6]}}
 
 
 CARD_KEYS = g.CARD
+
+
+def fks_kl_sum(channel):
+    """MCExplicitKLSum of the FKS_params.dat madevent_mintMC reads in the
+    channel (the channel, its process directory, SubProcesses, then Cards),
+    False when none is found."""
+    channel = Path(channel)
+    export = channel.parent.parent.parent
+    for path in (channel / 'FKS_params.dat', channel.parent / 'FKS_params.dat',
+                 export / 'SubProcesses/FKS_params.dat', export / 'Cards/FKS_params.dat'):
+        if path.is_file():
+            lines = [ln.strip() for ln in path.read_text(errors='replace').splitlines()]
+            if '#MCExplicitKLSum' not in lines:
+                return False
+            i = lines.index('#MCExplicitKLSum') + 1
+            while i < len(lines) and (not lines[i] or lines[i].startswith('!')):
+                i += 1
+            if i == len(lines):
+                return False
+            value = lines[i].split()[0].lower()
+            if value not in ('.true.', '.false.', 't', 'f'):
+                raise ValueError(f'{path}: MCExplicitKLSum is {lines[i]!r}')
+            return value in ('.true.', 't')
+    return False
 
 
 def request_folds(request):
@@ -66,8 +92,9 @@ def request_folds(request):
     return tuple(int(v) for v in match.groups())
 
 
-def expected_marker(card, folds):
-    return g.encode({**g.SETTINGS, **{k: card[k] for k in CARD_KEYS}, 'folds': folds})
+def expected_marker(card, folds, kl_sum=False):
+    return g.encode({**g.SETTINGS, **{k: card[k] for k in CARD_KEYS}, 'folds': folds,
+                     'kl_sum': kl_sum})
 
 
 def lattice_other_folds(folds):
@@ -105,7 +132,11 @@ def cases(grid, request, mode):
     # A valid label average without ISR restoration, which also needs the
     # remnant, to isolate the label average rules.
     averaged = dict(g.decode(saved), label_average=True, screen=1, sudakov_remnant=True,
-                    ordered=False, isr_restore=False, isr_shape=0)
+                    ordered=False, isr_restore=False, isr_shape=0, isr_control=0)
+    # A valid ISR control row (mode 3) to isolate each of its rules.
+    controlled = dict(g.decode(saved), isr_control=3, kernel=2, shared=0.0, isr_cover=True,
+                      isr_shape=2, isr_restore=True, pt0=2., project=False,
+                      sudakov_remnant=True)
     result += [('duplicate row', grid + 'IDE 18 ' + ' '.join(map(str, saved)) + '\n',
                 request, g.DUPLICATE),
                ('trailing token', row(saved + [0]), request, g.MALFORMED),
@@ -153,7 +184,7 @@ def cases(grid, request, mode):
                # other folds is invalid.
                ('lattice without its folds', row(g.encode({**g.decode(saved), 'lattice': True,
                      'folds': lattice_other_folds(folds)})), request, g.INVALID),
-               ('label_average 2', row(saved[:37] + [2]), request, g.INVALID),
+               ('label_average 2', row(saved[:37] + [2] + saved[38:]), request, g.INVALID),
                # The label average needs screen 1, the remnant and no
                # ordered debit; each row breaks one of them alone.
                ('label_average with screen 2', row(g.encode({**averaged, 'screen': 2})),
@@ -162,6 +193,19 @@ def cases(grid, request, mode):
                      'sudakov_remnant': False})), request, g.INVALID),
                ('label_average and ordered', row(g.encode({**averaged, 'ordered': True})),
                 request, g.INVALID),
+               # Range checks with the needs met, so that only the range refuses.
+               ('isr_control 4', row(g.encode({**controlled, 'isr_control': 4})), request,
+                g.INVALID),
+               ('isr_control -1', row(g.encode({**controlled, 'isr_control': -1})), request,
+                g.INVALID),
+               ('isr_control with kernel 1', row(g.encode({**controlled, 'kernel': 1})),
+                request, g.INVALID),
+               ('isr_control and shared', row(g.encode({**controlled, 'shared': 0.25})),
+                request, g.INVALID),
+               ('isr_control without isr_cover', row(g.encode({**controlled,
+                     'isr_cover': False})), request, g.INVALID),
+               ('isr_control with isr_shape 1', row(g.encode({**controlled, 'isr_shape': 1})),
+                request, g.INVALID),
                ('unchanged', grid, request, None)]
     return result
 
@@ -169,6 +213,7 @@ def cases(grid, request, mode):
 def verify(channel, events=2, timeout=600, integrate_first=False, keep_going=False):
     channel = channel.resolve()
     card = run_card_settings((channel.parent.parent.parent / 'Source/run_card.inc').read_text())
+    kl_sum = fks_kl_sum(channel)
     request = (channel / 'input_app.txt').read_text()
     if 'MINT imode' in request and 'number of events requested' not in request and len(request.splitlines()) < 12:
         raise ValueError('select a step-2 channel with a process label and event count '
@@ -185,7 +230,7 @@ def verify(channel, events=2, timeout=600, integrate_first=False, keep_going=Fal
         if saved[0] != g.VERSION:
             raise ValueError(f'IDE 18 row of version {saved[0]}, this build writes version '
                              f'{g.VERSION}: integrate with this build (or use --integrate)')
-        expected = expected_marker(card, request_folds(request))
+        expected = expected_marker(card, request_folds(request), kl_sum)
         if saved != expected:
             raise ValueError(f'IDE 18 row {g.decode(saved)} differs from the channel settings '
                              f'{g.decode(expected)}')

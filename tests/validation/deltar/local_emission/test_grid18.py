@@ -5,7 +5,13 @@ stub harness (grid18_tools.build_harness) and drive write_grids_to_file and
 read_grids_from_file. The split-grid combination uses the real
 amcatnlo_run_interface.combine_split_order_grids.
 
-Schema 10 adds deltar_label_average, the analytic average of the event
+Schema 11 adds deltar_isr_control (word 39), an integration variance
+control with unchanged mean. Values are 0 off, 1 a centred angular correction
+on the ISR collinear counterevents, 2 a centred recoil correction for massless
+coloured Born legs at the jet cut, and 3 both. Nonzero needs pp beams, kernel
+2, no sharing, isr_cover and isr_shape 2 (hence ISR restoration). Schema 11
+also accepts MCExplicitKLSum (word 11) on and compares it like any other word.
+Earlier schemas require it off. Schema 10 added deltar_label_average, the analytic average of the event
 weights over fair assignments of the pooled sites to the two lists (word 38;
 needs screen 1, the remnant and no ordered debit, any folds, lattice, sharing
 and ISR restoration). Schema 9 added deltar_lattice, the shifted rank-one
@@ -22,9 +28,9 @@ and deltar_ordering, version 4 appended deltar_shared, deltar_ordered and
 deltar_fsr_ptmin (all off by default; deltar_ordered needs
 deltar_sudakov_remnant, deltar_fsr_ptmin > 0 needs deltar_ordering=1 or 2). Grids
 of different versions cannot be used together. This reader refuses versions
-1 to 9, and the corresponding readers (built from COMMITS when the git
-history is available) refuse version 10. The Python helpers still read
-versions 1 to 9 for offline analysis (signs.py).
+1 to 10, and the corresponding readers (built from COMMITS when the git
+history is available) refuse version 11. The Python helpers still read
+versions 1 to 10 for offline analysis (signs.py), with isr_control implied 0.
 
 The split-grid tests run the real combiner of this checkout (madgraph is
 imported from it), so a row length the combiner mishandles fails them rather
@@ -65,10 +71,15 @@ LATTICE = {'lattice': True, 'folds': g.LATTICE_FOLDS}
 # The label average needs screen 1, the remnant and no ordered debit (ODD
 # has screen 2 and no remnant).
 AVERAGE = {'label_average': True, 'screen': 1, 'sudakov_remnant': True, 'ordered': False}
+# What a nonzero ISR control needs (kernel 2, no sharing, the covered angular
+# range, isr_shape 2), with the ISR restoration isr_shape 2 needs in turn.
+CONTROL_NEEDS = dict(g.CONTROL_NEEDS)
+CONTROL = {**CONTROL_NEEDS, 'isr_restore': True, 'pt0': 1.75, 'project': False,
+           'sudakov_remnant': True}
 # Commits whose mint_module.f90 writes and reads the rows of each older version.
 COMMITS = {1: '9709044fd8', 2: '09e7045f0d', 3: 'c83353e304', 4: '13463185c0',
            5: '6b99a80a85', 6: '3de909a9da', 7: '1862b14c31', 8: 'fcec216e04',
-           9: 'b00f144e09'}
+           9: 'b00f144e09', 10: '8cc77ac9e4'}
 V4_NOTE = ' grids do not record deltar_shared, deltar_ordered and deltar_fsr_ptmin'
 # What this reader says about a row of each older version.
 NOTES = {1: ['Version 1 grids do not record deltar_kernel',
@@ -81,7 +92,8 @@ NOTES = {1: ['Version 1 grids do not record deltar_kernel',
          6: ['Version 6 grids do not record deltar_evolution'],
          7: ['Version 7 grids do not record deltar_isr_shape'],
          8: ['Version 8 grids do not record deltar_lattice'],
-         9: ['Version 9 grids do not record deltar_label_average']}
+         9: ['Version 9 grids do not record deltar_label_average'],
+         10: ['Version 10 grids do not record deltar_isr_control']}
 OLD = tuple(range(1, g.VERSION))
 V1_NOTE = NOTES[1][0]
 PT0 = 1.75
@@ -107,7 +119,10 @@ def consistent(s):
             and (not s.get('label_average') or
                  (s['screen'] == 1 and s['sudakov_remnant'] and not s['ordered']))
             and (not s.get('isr_restore') or
-                 (s['pt0'] > 0 and not s['project'] and s['sudakov_remnant'])))
+                 (s['pt0'] > 0 and not s['project'] and s['sudakov_remnant']))
+            and (not s.get('isr_control') or
+                 all(s[k] == v for k, v in CONTROL_NEEDS.items()))
+            and (not s.get('kl_sum') or s.get('version', g.VERSION) >= g.FREE_KL_SUM))
 
 
 # Every valid combination of the version 4 settings with the two they depend
@@ -137,8 +152,23 @@ V10_SETTINGS = [dict(AVERAGE, label_average=on, folds=folds, lattice=lattice, sh
                     (False, True), (((4, 2, 1), False), (g.LATTICE_FOLDS, False),
                                     (g.LATTICE_FOLDS, True)),
                     (0.0, SHARED), (False, True))]
+# Every ISR control with both KL sums, with and without the label average,
+# on the 4 4 2 folds with and without the lattice (the label average needs
+# screen 1, the remnant and no ordered debit; CONTROL has the remnant).
+V11_SETTINGS = [dict(CONTROL, isr_control=c, kl_sum=kl, folds=g.LATTICE_FOLDS, lattice=lattice,
+                     screen=1, ordered=False, label_average=avg)
+                for c, kl, avg, lattice in itertools.product(
+                    g.CHOICES['isr_control'], (False, True), (False, True), (False, True))]
+# Every subset of the four needs broken, for each control (the broken value
+# of each need is valid on its own: kernel 1, sharing on, no cover, shape 1).
+BROKEN = {'kernel': 1, 'shared': SHARED, 'isr_cover': False, 'isr_shape': 1}
+V11_GUARDS = [(dict(CONTROL, isr_control=c, **{k: BROKEN[k] for k in broken}),
+               not broken or c == 0)
+              for c in g.CHOICES['isr_control']
+              for n in range(len(BROKEN) + 1)
+              for broken in itertools.combinations(BROKEN, n)]
 ALL_NEW = (NEW_SETTINGS + V3_SETTINGS + V4_SETTINGS + V5_SETTINGS + V6_SETTINGS
-           + V7_SETTINGS + V8_SETTINGS + V9_SETTINGS + V10_SETTINGS)
+           + V7_SETTINGS + V8_SETTINGS + V9_SETTINGS + V10_SETTINGS + V11_SETTINGS)
 
 
 @pytest.fixture(scope='module')
@@ -200,7 +230,7 @@ def rejected_with(result, message):
 # --------------------------------------------------------------- format ---
 
 def test_python_encoding_round_trip_is_exact():
-    assert (g.VERSION, g.LENGTH) == (10, 38)
+    assert (g.VERSION, g.LENGTH) == (11, 39)
     assert all(consistent(s) for s in (g.SETTINGS, ODD, ODD_ORDERED))
     assert len(V4_SETTINGS) == 30
     for s in (g.SETTINGS, ODD, ODD_ORDERED):
@@ -263,6 +293,34 @@ def test_python_encoding_round_trip_is_exact():
             assert g.problem(g.encode(s)) == rule
     for n in V10_SETTINGS:
         assert consistent({**ODD, **n}) and g.problem(g.encode({**ODD, **n}), current=True) == ''
+    # The ISR control is the last word, takes 0 to 3, and nonzero needs
+    # kernel 2, no sharing, isr_cover and isr_shape 2, in any subset.
+    assert g.encode(g.SETTINGS)[38] == 0 and g.POSITIONS['isr_control'] == 38
+    for n in V11_SETTINGS:
+        s = {**ODD, **n}
+        assert consistent(s) and g.problem(g.encode(s), current=True) == ''
+        assert g.encode(s)[38] == n['isr_control'] and g.encode(s)[10] == int(n['kl_sum'])
+        assert g.decode(g.encode(s)) == {'version': g.VERSION, **s}
+    assert len(V11_GUARDS) == 64 and sum(ok for _, ok in V11_GUARDS) == 16 + 3
+    for n, ok in V11_GUARDS:
+        for base in (g.SETTINGS, ODD):
+            s = {**base, **n}
+            assert consistent(s) is ok
+            assert (g.problem(g.encode(s), current=True) == '') is ok, n
+            if not ok:
+                assert g.problem(g.encode(s)) == g.CONTROL_RULE
+    for control in (-1, 4, 2**31 - 1):
+        row = g.encode({**g.SETTINGS, **CONTROL})[:38] + [control]
+        assert g.problem(row, current=True) == 'isr_control not 0, 1, 2 or 3'
+    # isr_shape 2 needs the restoration even with the control on.
+    assert g.problem(g.encode({**g.SETTINGS, **CONTROL, 'isr_control': 1,
+                               'isr_restore': False})) == 'isr_shape requires isr_restore'
+    # Version 11 accepts either KL sum; version 10 and earlier require it off.
+    for kl in (False, True):
+        assert g.problem(g.encode({**g.SETTINGS, 'kl_sum': kl}), current=True) == ''
+    for version in range(1, g.VERSION):
+        assert g.problem(g.encode({**g.SETTINGS, 'kl_sum': True}, version=version)) == \
+            'deltar_mode=3 requires kl_sum=False'
 
 
 def test_field_positions_cover_the_row():
@@ -304,13 +362,15 @@ def test_each_version_appends_to_the_previous_layout():
         assert v8 == [8, *v7[1:], s['isr_shape']]
         v9 = g.encode(s, version=9)
         assert v9 == [9, *v8[1:], int(s['lattice'])]
-        assert g.encode(s) == [10, *v9[1:], int(s['label_average'])]
+        v10 = g.encode(s, version=10)
+        assert v10 == [10, *v9[1:], int(s['label_average'])]
+        assert g.encode(s) == [11, *v10[1:], s['isr_control']]
     # Run card defaults from version 4 onwards are all off.
-    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0] + [0] * 13
+    assert g.encode(g.SETTINGS)[15:] == [1, 1, 0, 1, 0, 0, 0, 1, 1, 0] + [0] * 14
     assert {k: g.SETTINGS[k] for k in g.ADDED[4]} == {'shared': 0.0, 'ordered': False,
                                                        'fsr_ptmin': 0.0}
     for new in (NEW_SETTINGS, V3_SETTINGS, V4_SETTINGS, V5_SETTINGS, V6_SETTINGS,
-                V7_SETTINGS, V8_SETTINGS, V9_SETTINGS, V10_SETTINGS):
+                V7_SETTINGS, V8_SETTINGS, V9_SETTINGS, V10_SETTINGS, V11_SETTINGS):
         assert len({tuple(g.encode({**g.SETTINGS, **n})) for n in new}) == len(new)
 
 
@@ -328,8 +388,9 @@ def written_old_row_cases():
 
 def test_older_rows_remain_readable_offline(tmp_path):
     """Historical grids keep their analysis: read_marker, decode and problem
-    accept version 1 to 9 rows. The current-build mirror refuses them.
-    A version 3 row stands for the version 4 settings off (implied)."""
+    accept version 1 to 10 rows. The current-build mirror refuses them.
+    A version 3 row stands for the version 4 settings off (implied), and
+    every older row for isr_control 0."""
     base = written_grid_text()
     for version, s in written_old_row_cases():
         old = g.encode(s, version=version)
@@ -377,6 +438,23 @@ def test_older_rows_remain_readable_offline(tmp_path):
         with pytest.raises(ValueError):
             g.read_marker(g.with_row(base, wrong))
         assert g.problem(wrong)
+    # A version 10 row stands for the ISR control off, even with settings
+    # that would allow it, needs kl_sum off, and a version 11 row of version
+    # 10 length (or the reverse) is refused.
+    controlled = {**ODD, **LATTICE, **AVERAGE, **CONTROL}
+    v10 = g.encode(controlled, version=10)
+    assert g.problem(v10) == '' and 'isr_control' not in g.decode(v10)
+    assert g.implied(v10) == {**g.SETTINGS, **controlled, 'isr_control': 0, 'version': 10}
+    assert g.problem(v10, current=True) == 'unsupported schema version'
+    v10_kl = g.encode({**controlled, 'kl_sum': True}, version=10)
+    assert g.problem(v10_kl) == 'deltar_mode=3 requires kl_sum=False'
+    assert g.implied(v10_kl)['kl_sum'] is True and g.implied(v10_kl)['isr_control'] == 0
+    for wrong in (v10 + [0, 0], [11, *v10[1:]], [10, *g.encode(g.SETTINGS)[1:]]):
+        with pytest.raises(ValueError):
+            g.read_marker(g.with_row(base, wrong))
+        assert g.problem(wrong)
+    for version in OLD[2:]:
+        assert g.implied(g.encode(controlled, version=version))['isr_control'] == 0
     # A version 3 row of settings that version 4 forbids together with
     # deltar_ordered or fsr_ptmin is still valid (those were off then).
     assert g.problem(g.encode({**ODD, 'ordering': 0}, version=3)) == ''
@@ -485,7 +563,7 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
 
 
 @pytest.mark.parametrize('change', [{'copies': 2}, {'virtual_in_s': False},
-                                    {'explicit_sum': False}, {'kl_sum': True},
+                                    {'explicit_sum': False},
                                     {'ratio': 0.5}, {'qcut': -1.0}, {'qcut': 0.0},
                                     {'density': 0.5}, {'density': float('inf')},
                                     {'kernel': 3}, {'kernel': -1}, {'screen': 3},
@@ -508,7 +586,20 @@ def test_fixed_order_writes_no_row(harness, tmp_path):
                                     {'lattice': True}, {'lattice': True, 'folds': (4, 2, 1)},
                                     {'lattice': True, 'folds': (2, 4, 2)},
                                     {'lattice': True, 'folds': (4, 4, 1)},
-                                    {**LATTICE, 'copies': 2}])
+                                    {**LATTICE, 'copies': 2},
+                                    {**CONTROL, 'isr_control': 4},
+                                    {**CONTROL, 'isr_control': -1},
+                                    {'isr_control': 1}, {'isr_control': 3},
+                                    {**CONTROL, 'isr_control': 2, 'kernel': 1},
+                                    {**CONTROL, 'isr_control': 2, 'kernel': 0},
+                                    {**CONTROL, 'isr_control': 3, 'shared': SHARED},
+                                    {**CONTROL, 'isr_control': 3, 'shared': 5e-324},
+                                    {**CONTROL, 'isr_control': 1, 'isr_cover': False},
+                                    {**CONTROL, 'isr_control': 3, 'isr_shape': 1},
+                                    {**CONTROL, 'isr_control': 3, 'isr_shape': 0},
+                                    {**CONTROL, 'isr_control': 3, 'isr_restore': False},
+                                    {**CONTROL, 'isr_control': 3, 'kl_sum': True,
+                                     'kernel': 1}])
 def test_writer_refuses_invalid_settings_and_keeps_old_grid(harness, tmp_path, change):
     (tmp_path / 'mint_grids').write_text('previous grid\n')
     result = g.run_harness(harness, tmp_path, 'write', 1, 3, {**g.SETTINGS, **change})
@@ -522,7 +613,10 @@ def test_invalid_settings_ignored_outside_mode3(harness, tmp_path):
                                                          'shared': -1.0, 'fsr_ptmin': FSR,
                                                          'ordered': True,
                                                          'sudakov_remnant': False,
-                                                         'lattice': True})
+                                                         'lattice': True,
+                                                         'isr_control': 4})
+    assert g.read_marker(grid) is None
+    grid = written(harness, tmp_path / 'c', mode=0, settings={**g.SETTINGS, 'isr_control': 3})
     assert g.read_marker(grid) is None
 
 
@@ -602,6 +696,7 @@ def away(field):
            'isr_shape': {**ODD, **V8_SETTINGS[-1]},
            'lattice': {**ODD, **LATTICE},
            'label_average': {**ODD, **AVERAGE},
+           'isr_control': {**ODD, **CONTROL, 'isr_control': 3},
            'isr_restore': {**ODD, 'sudakov_remnant': True, 'project': False,
                            'isr_restore': True}}.get(field, ODD)
     default = {**odd, field: g.SETTINGS[field]}
@@ -611,7 +706,7 @@ def away(field):
 
 def test_split_combination_of_every_new_setting(harness, tmp_path):
     """Fortran writer -> combiner -> Fortran reader for every combination of
-    settings introduced in versions 2 to 10."""
+    settings introduced in versions 2 to 11."""
     failures = []
     for k, new in enumerate(ALL_NEW):
         s = {**ODD, **new}
@@ -624,7 +719,7 @@ def test_split_combination_of_every_new_setting(harness, tmp_path):
 
 
 def test_combiner_refuses_splits_of_different_versions(harness, old_harness, tmp_path):
-    """An older split cannot be combined with a version 10 grid, even at the defaults."""
+    """An older split cannot be combined with a version 11 grid, even at the defaults."""
     g.combiner()
     from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
     version, old = old_harness
@@ -740,8 +835,8 @@ def guard_cases(grid):
         ('repeat count', row([1, '2*0'] + v[3:]), 3, s, g.MALFORMED),
         ('real field', row(v[:-1] + ['1.0']), 3, s, g.MALFORMED),
         ('overflow', row(v[:-1] + ['99999999999']), 3, s, g.MALFORMED),
-        ('version 11', row([11] + v[1:]), 3, s, g.VERSIONED),
-        ('version 11 short', row([11]), 3, s, g.VERSIONED),
+        ('version 12', row([12] + v[1:]), 3, s, g.VERSIONED),
+        ('version 12 short', row([12]), 3, s, g.VERSIONED),
         ('version 0', row([0] + v[1:]), 3, s, g.VERSIONED),
         ('NaN qcut', row(v[:1] + g.words(math.nan) + v[3:]), 3, s, g.INVALID),
         ('Inf density', row(v[:5] + g.words(math.inf) + v[7:]), 3, s, g.INVALID),
@@ -787,16 +882,50 @@ def guard_cases(grid):
         ('current lattice', grid, 3, {**s, 'lattice': True}, g.DIFFERENT),
         # The grid is at the defaults (screen 1, remnant, not ordered), so
         # the label average alone is a valid but different row.
-        ('label_average 2', row(v[:37] + [2]), 3, s, g.INVALID),
-        ('label_average -1', row(v[:37] + [-1]), 3, s, g.INVALID),
-        ('label_average on', row(v[:37] + [1]), 3, s, g.DIFFERENT),
+        ('label_average 2', row(v[:37] + [2] + v[38:]), 3, s, g.INVALID),
+        ('label_average -1', row(v[:37] + [-1] + v[38:]), 3, s, g.INVALID),
+        ('label_average on', row(v[:37] + [1] + v[38:]), 3, s, g.DIFFERENT),
         ('current label_average', grid, 3, {**s, 'label_average': True}, g.DIFFERENT),
-        ('label_average with screen 0', row(v[:18] + [0] + v[19:37] + [1]), 3, s, g.INVALID),
-        ('label_average with screen 2', row(v[:18] + [2] + v[19:37] + [1]), 3, s, g.INVALID),
-        ('label_average without remnant', row(v[:16] + [0] + v[17:37] + [1]), 3, s, g.INVALID),
-        ('label_average and ordered', row(v[:27] + [1] + v[28:37] + [1]), 3, s, g.INVALID),
-        ('label_average with lattice', row(v[:12] + [4, 4, 2] + v[15:36] + [1, 1]), 3, s,
-         g.DIFFERENT),
+        ('label_average with screen 0', row(v[:18] + [0] + v[19:37] + [1] + v[38:]), 3, s,
+         g.INVALID),
+        ('label_average with screen 2', row(v[:18] + [2] + v[19:37] + [1] + v[38:]), 3, s,
+         g.INVALID),
+        ('label_average without remnant', row(v[:16] + [0] + v[17:37] + [1] + v[38:]), 3, s,
+         g.INVALID),
+        ('label_average and ordered', row(v[:27] + [1] + v[28:37] + [1] + v[38:]), 3, s,
+         g.INVALID),
+        ('label_average with lattice', row(v[:12] + [4, 4, 2] + v[15:36] + [1, 1] + v[38:]),
+         3, s, g.DIFFERENT),
+        # The grid is at the defaults: a nonzero ISR control alone is invalid
+        # there, and valid but different with its needs met.
+        ('isr_control 4', row(g.encode({**s, **CONTROL, 'isr_control': 4})), 3, s, g.INVALID),
+        ('isr_control -1', row(g.encode({**s, **CONTROL, 'isr_control': -1})), 3, s, g.INVALID),
+        ('isr_control on without its needs', row(v[:38] + [1]), 3, s, g.INVALID),
+        ('current isr_control', grid, 3, {**s, 'isr_control': 2}, g.DIFFERENT),
+        ('kl_sum on', row(v[:10] + [1] + v[11:]), 3, s, g.DIFFERENT),
+        ('kl_sum 2', row(v[:10] + [2] + v[11:]), 3, s, g.INVALID),
+        ('kl_sum on with the control', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                     'kl_sum': True})), 3, s, g.DIFFERENT),
+        ('version 10 row with kl_sum', row(g.encode({**s, 'kl_sum': True}, version=10)), 3, s,
+         g.VERSIONED),
+        ('isr_control 1 with its needs', row(g.encode({**s, **CONTROL, 'isr_control': 1})),
+         3, s, g.DIFFERENT),
+        ('isr_control 2 with its needs', row(g.encode({**s, **CONTROL, 'isr_control': 2})),
+         3, s, g.DIFFERENT),
+        ('isr_control 3 with its needs', row(g.encode({**s, **CONTROL, 'isr_control': 3})),
+         3, s, g.DIFFERENT),
+        ('isr_control with kernel 1', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'kernel': 1})), 3, s, g.INVALID),
+        ('isr_control with kernel 0', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'kernel': 0})), 3, s, g.INVALID),
+        ('isr_control with shared SHARED', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'shared': SHARED})), 3, s, g.INVALID),
+        ('isr_control with isr_cover False', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'isr_cover': False})), 3, s, g.INVALID),
+        ('isr_control with isr_shape 1', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'isr_shape': 1})), 3, s, g.INVALID),
+        ('isr_control with isr_shape 0', row(g.encode({**s, **CONTROL, 'isr_control': 3,
+                                                       'isr_shape': 0})), 3, s, g.INVALID),
         ('isr_shape -1', row(g.encode(dict(V8_SETTINGS[0], isr_shape=-1))), 3, s, g.INVALID),
         ('isr_shape 3', row(g.encode(dict(V8_SETTINGS[0], isr_shape=3))), 3, s, g.INVALID),
         ('isr_shape without restoration', row(g.encode(dict(s, isr_shape=2))), 3, s, g.INVALID),
@@ -865,14 +994,20 @@ def test_python_validator_matches_fortran(harness, tmp_path):
         assert bool(g.problem(g.read_marker(trial), current=True)) is (expected == g.INVALID), name
 
 
-@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 11', 'copies 2',
+@pytest.mark.parametrize('name', ['duplicate row', 'trailing token', 'version 12', 'copies 2',
                                   'version 1 row', 'version 2 row', 'version 3 row', 'kernel 3',
                                   'screen 3', 'NaN pt0', 'ordering 3', 'NaN shared', 'ordered 2',
                                   'ordered without remnant', 'fsr_ptmin without evolution ordering',
-                                  'version 3 row with version 10', 'version 4 row', 'version 5 row',
-                                  'version 6 row', 'version 7 row', 'version 7 row with version 10',
-                                  'version 8 row', 'version 8 row with version 10',
-                                  'version 9 row', 'version 9 row with version 10', 'lattice 2',
+                                  'version 3 row with version 11', 'version 4 row', 'version 5 row',
+                                  'version 6 row', 'version 7 row', 'version 7 row with version 11',
+                                  'version 8 row', 'version 8 row with version 11',
+                                  'version 9 row', 'version 9 row with version 11',
+                                  'version 10 row', 'version 10 row with version 11',
+                                  'version 10 row with kl_sum', 'isr_control 4',
+                                  'isr_control on without its needs', 'isr_control with kernel 1',
+                                  'isr_control with shared SHARED',
+                                  'isr_control with isr_cover False',
+                                  'isr_control with isr_shape 1', 'kl_sum 2', 'lattice 2',
                                   'label_average 2', 'label_average with screen 2',
                                   'label_average without remnant', 'label_average and ordered',
                                   'lattice without its folds', 'lattice with folds 4 4 1',
@@ -1090,6 +1225,78 @@ def test_partially_changed_split_grids_are_refused(harness, tmp_path):
                 g.combine(order, tmp_path / f'{k}/all_G1')
 
 
+def test_isr_control_guards_at_the_writer(harness, tmp_path):
+    """Every control with every subset of its four needs broken: the writer
+    stores exactly the valid combinations (the control off accepts any) and
+    refuses the others before touching the previous grid; the reader takes a
+    valid one back."""
+    failures = []
+    for k, (n, ok) in enumerate(V11_GUARDS):
+        s = {**g.SETTINGS, **n}
+        directory = tmp_path / f'w{k}'
+        directory.mkdir()
+        (directory / 'mint_grids').write_text('previous grid\n')
+        result = g.run_harness(harness, directory, 'write', 1, 3, s)
+        grid = (directory / 'mint_grids').read_text()
+        if ok:
+            if result.returncode or g.read_marker(grid) != g.encode(s) or \
+                    not accepted(read(harness, tmp_path / f'r{k}', grid, settings=s)):
+                failures.append((n, 'valid', g.stops(result)))
+        elif not (result.returncode and g.stops(result) == [g.SETTINGS_INVALID]
+                  and grid == 'previous grid\n' and CONTROL_RULE_TEXT in result.stdout):
+            failures.append((n, 'invalid', g.stops(result), result.stdout[-300:]))
+    assert not failures, failures
+
+
+CONTROL_RULE_TEXT = 'deltar_isr_control requires kernel=2, shared=0, isr_cover, isr_shape=2'
+
+
+def test_isr_control_and_kl_changes_are_caught_both_ways(harness, tmp_path):
+    """On the 4 4 2 folds with and without the lattice and the label average,
+    a grid of each ISR control and KL sum generates with its own settings
+    only: another control or the other KL sum is refused, in both directions
+    (every ordered pair is tried)."""
+    grids = {k: written(harness, tmp_path / f'w{k}', settings={**ODD, **n})
+             for k, n in enumerate(V11_SETTINGS)}
+    failures = []
+    for (a, grid), (b, other) in itertools.product(grids.items(), enumerate(V11_SETTINGS)):
+        saved = V11_SETTINGS[a]
+        if any(saved[k] != other[k] for k in ('lattice', 'label_average')):
+            continue
+        result = read(harness, tmp_path / f'r{a}_{b}', grid, settings={**ODD, **other})
+        ok = accepted(result) if a == b else rejected_with(result, g.DIFFERENT)
+        if not ok:
+            failures.append((saved, other, g.stops(result)))
+        elif a != b and saved['isr_control'] != other['isr_control']:
+            assert f"isr_control={saved['isr_control']}" in result.stdout
+            assert f"isr_control={other['isr_control']}" in result.stdout
+    assert not failures, failures
+
+
+def test_combiner_refuses_splits_of_different_control_or_kl(harness, tmp_path):
+    """Splits that differ in the ISR control or the KL sum alone are not
+    combined, whichever comes first; equal splits are, keeping both words."""
+    g.combiner()
+    from madgraph.interface.amcatnlo_run_interface import aMCatNLOError
+    base = {**ODD, **CONTROL, **AVERAGE, **LATTICE, 'isr_control': 1}
+    for kl in (False, True):
+        combined, split = combined_splits(harness, tmp_path / f'same{int(kl)}',
+                                          {**base, 'kl_sum': kl})
+        assert g.read_marker(combined) == g.encode({**base, 'kl_sum': kl})
+        assert g.read_marker(combined)[10] == int(kl) and g.read_marker(combined)[38] == 1
+        assert accepted(read(harness, tmp_path / f'same{int(kl)}/r', combined,
+                             settings={**base, 'kl_sum': kl}))
+    changes = [{'kl_sum': True}, {'isr_control': 0}, {'isr_control': 2}, {'isr_control': 3},
+               {'isr_control': 3, 'kl_sum': True}]
+    for k, change in enumerate(changes):
+        a, b = tmp_path / f'{k}/all_G1_1', tmp_path / f'{k}/all_G1_2'
+        written(harness, a, settings=base)
+        written(harness, b, settings={**base, **change})
+        for order in ([a, b], [b, a]):
+            with pytest.raises(aMCatNLOError, match='Inconsistent DeltaR settings'):
+                g.combine(order, tmp_path / f'{k}/all_G1')
+
+
 # ------------------------------------------------- run.inc contract ---
 
 def test_fortran_commons_match_run_inc():
@@ -1149,7 +1356,10 @@ settings.update({{k: logical(k) for k in g.ADDED[6] if k in card}})
 settings.update(evolution=int(card.get('evolution', '0')),
                 isr_shape=int(card.get('isr_shape', '0')),
                 lattice=logical('lattice') if 'lattice' in card else False,
-                label_average=logical('label_average') if 'label_average' in card else False)
+                label_average=logical('label_average') if 'label_average' in card else False,
+                isr_control=int(card.get('isr_control', '0')))
+import grid18_check
+settings['kl_sum'] = grid18_check.fks_kl_sum(Path('.').resolve())
 result = g.run_harness({binary!r}, '.', 'read', imode, int(card['mode']), settings)
 print(result.stdout + result.stderr)
 sys.exit(result.returncode)
@@ -1165,9 +1375,16 @@ def card_value(x):
     return str(x)
 
 
-def fake_channel(root, binary, mode=3, grid=None, new=None, folds=(4, 2, 1)):
+def fks_params(kl_sum):
+    """An FKS_params.dat excerpt as the template writes MCExplicitKLSum."""
+    return ('! comment\n#MCVirtualInS\n.true.\n!\n#MCExplicitKLSum\n! comment\n'
+            f'{g.fortran_logical(kl_sum)}\n! Default :: .false.\n')
+
+
+def fake_channel(root, binary, mode=3, grid=None, new=None, folds=(4, 2, 1), kl_sum=None):
     """A step-2 channel of a fake export; new overrides run card settings
-    (doubles as rounded by run_card.inc), folds those of the request."""
+    (doubles as rounded by run_card.inc), folds those of the request, and
+    kl_sum (when given) is written into the process FKS_params.dat."""
     card = {k: g.SETTINGS[k] for k in g.CARD}
     card.update({k: float(card_value(v).replace('D', 'E')) if isinstance(v, float) else v
                  for k, v in (new or {}).items()})
@@ -1183,9 +1400,11 @@ def fake_channel(root, binary, mode=3, grid=None, new=None, folds=(4, 2, 1)):
     stand_in.write_text(STAND_IN.format(tools=str(HERE), binary=str(binary)))
     stand_in.chmod(0o755)
     (channel / 'input_app.txt').write_text(REQUEST.replace('\n4 2 1 ', '\n%d %d %d ' % folds))
+    if kl_sum is not None:
+        (process / 'FKS_params.dat').write_text(fks_params(kl_sum))
     if grid is None:
         grid = written(binary, root / 'step1', mode=mode,
-                       settings={**g.SETTINGS, **card, 'folds': folds})
+                       settings={**g.SETTINGS, **card, 'folds': folds, 'kl_sum': bool(kl_sum)})
     (channel / 'mint_grids').write_text(grid)
     return channel
 
@@ -1202,7 +1421,10 @@ CARD_ODD = {k: ODD[k] for k in g.CARD}
 CARD_ORDERED = {k: ODD_ORDERED[k] for k in g.CARD}
 
 
-@pytest.mark.parametrize('mode,new,folds', [
+CARD_CONTROL = {**CARD_ODD, **CONTROL, **AVERAGE, 'lattice': True}
+
+
+@pytest.mark.parametrize('mode,new,folds,kl_sum', [(*c, None)[:4] for c in [
     (3, {}, (4, 2, 1)), (3, NEW_SETTINGS[-1], (4, 2, 1)), (3, V3_SETTINGS[-1], (4, 2, 1)),
     (3, V4_SETTINGS[-1], (4, 2, 1)), (3, CARD_ODD, (4, 2, 1)), (3, CARD_ORDERED, (4, 2, 1)),
     (3, V8_SETTINGS[1], (4, 2, 1)), (3, V8_SETTINGS[2], (4, 2, 1)), (3, {}, g.LATTICE_FOLDS),
@@ -1210,20 +1432,28 @@ CARD_ORDERED = {k: ODD_ORDERED[k] for k in g.CARD}
     (3, {'label_average': True}, (4, 2, 1)),
     (3, {**CARD_ODD, **AVERAGE, **V8_SETTINGS[2], 'lattice': True, 'shared': SHARED},
      g.LATTICE_FOLDS),
-    (0, {}, (4, 2, 1)), (0, {**CARD_ODD, 'label_average': True}, (4, 2, 1))],
+    (0, {}, (4, 2, 1)), (0, {**CARD_ODD, 'label_average': True}, (4, 2, 1)),
+    (3, {}, (4, 2, 1), True),
+    *((3, {**CARD_CONTROL, 'isr_control': c}, g.LATTICE_FOLDS, kl)
+      for c in (1, 2, 3) for kl in (False, True)),
+    (0, {**CARD_ODD, 'isr_control': 3}, (4, 2, 1), True)]],
     ids=['mode3', 'mode3-v2-settings', 'mode3-v3-settings', 'mode3-v4-settings', 'mode3-odd',
          'mode3-ordered', 'mode3-shape1', 'mode3-shape2', 'mode3-442', 'mode3-lattice',
          'mode3-odd-lattice', 'mode3-average', 'mode3-odd-average-lattice-shared-restore',
-         'mode0', 'mode0-ignores-average'])
-def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new, folds):
+         'mode0', 'mode0-ignores-average', 'mode3-kl',
+         *(f'mode3-control{c}-average-lattice-kl{int(kl)}' for c in (1, 2, 3)
+           for kl in (False, True)),
+         'mode0-ignores-control'])
+def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, new, folds,
+                                              kl_sum):
     import grid18_check
-    channel = fake_channel(tmp_path, harness, mode, new=new, folds=folds)
+    channel = fake_channel(tmp_path, harness, mode, new=new, folds=folds, kl_sum=kl_sum)
     before = snapshot(tmp_path / 'export')
     grid18_check.verify(channel, timeout=60)
     assert snapshot(tmp_path / 'export') == before
     out = capsys.readouterr().out
     assert 'unchanged: generated' in out
-    assert out.count(': rejected') == (len(g.FIELDS) + 48 if mode == 3 else 1)
+    assert out.count(': rejected') == (len(g.FIELDS) + 55 if mode == 3 else 1)
     if mode == 3:
         for version in OLD:
             assert f'version {version} row: rejected ({g.VERSIONED})' in out
@@ -1234,7 +1464,9 @@ def test_check_driver_accepts_the_real_reader(harness, tmp_path, capsys, mode, n
                      'isr_shape 3', 'isr_shape without restoration', 'lattice 2',
                      'lattice without its folds', 'label_average 2',
                      'label_average with screen 2', 'label_average without remnant',
-                     'label_average and ordered'):
+                     'label_average and ordered', 'isr_control 4', 'isr_control -1',
+                     'isr_control with kernel 1', 'isr_control and shared',
+                     'isr_control without isr_cover', 'isr_control with isr_shape 1'):
             assert f'{name}: rejected ({g.INVALID})' in out
         for field in g.FIELDS[1:]:
             assert f'grid {field}: rejected' in out
@@ -1244,10 +1476,10 @@ def test_card_parser_reads_every_setting():
     """grid18_check.run_card_settings on a run_card.inc as banner.py writes it,
     with every setting away from its default (the parser does not check the
     cross-setting rules), and its defaults for a card written before the
-    version 3 to 10 settings existed."""
+    version 3 to 11 settings existed."""
     import grid18_check
     every = {**CARD_ODD, 'ordered': True, 'isr_restore': True, 'evolution': 3, 'isr_shape': 2,
-             'lattice': True, 'label_average': True}
+             'lattice': True, 'label_average': True, 'isr_control': 3}
     card = ''.join(f'      DELTAR_{k.upper()} = {card_value(v)}\n' for k, v in every.items())
     parsed = grid18_check.run_card_settings('      DELTAR_MODE = 3\n' + card)
     expected = {k: float(card_value(v).replace('D', 'E')) if isinstance(v, float) else v
@@ -1329,6 +1561,20 @@ def test_card_parser_reads_every_setting():
     ('values(17)/=1.or.values(28)/=0)) then', 'values(17)/=1)) then'),
     ('    if (version/=deltar3_schema_version) then\n',
      '    if (version/=deltar3_schema_version.and.version/=9) then\n'),
+    ('    values(39)=deltar_isr_control\n', '    values(39)=0\n'),
+    ("    if (saved.and.any(values/=saved_values)) then\n       write(*,*) 'ERROR: deltar_mode=3",
+     "    if (saved.and.any(values(1:38)/=saved_values(1:38))) then\n       write(*,*) 'ERROR: deltar_mode=3"),
+    ("    elseif (values(39)<0.or.values(39)>3) then\n       problem='deltar_isr_control is not 0, 1, 2 or 3'\n", ''),
+    ('values(39)/=0.and.(values(16)/=2.or.', 'values(39)/=0.and.('),
+    ('x(5)/=0d0.or.values(31)/=1', 'values(31)/=1'),
+    ('values(31)/=1.or. &\n         values(36)/=2)', 'values(31)/=1.or. &\n         values(36)<1)'),
+    ('x(5)/=0d0.or.values(31)/=1.or. &', 'x(5)/=0d0.or. &'),
+    ('    if (version/=deltar3_schema_version) then\n',
+     '    if (version/=deltar3_schema_version.and.version/=10) then\n'),
+    ('    elseif (values(12)/=1) then\n',
+     "    elseif (values(11)/=0) then\n       problem='deltar_mode=3 requires MCExplicitKLSum=.false.'\n"
+     '    elseif (values(12)/=1) then\n'),
+    ('    values(11)=merge(1,0,MCExplicitKLSum)\n', '    values(11)=0\n'),
 ], ids=['no stage-2 check', 'no trailing check', 'no duplicate check', 'phi fold ignored',
         'only doubles compared', 'version 2 fields not compared', 'kernel range unchecked',
         'version 1 let through', 'version 3 fields not compared', 'screen range unchecked',
@@ -1344,7 +1590,11 @@ def test_card_parser_reads_every_setting():
         'label_average not compared', 'label_average range unchecked',
         'label_average rule unchecked', 'label_average screen unchecked',
         'label_average remnant unchecked', 'label_average ordered unchecked',
-        'version 9 let through'])
+        'version 9 let through', 'isr_control not written', 'isr_control not compared',
+        'isr_control range unchecked', 'isr_control kernel unchecked',
+        'isr_control shared unchecked', 'isr_control shape 1 accepted',
+        'isr_control cover unchecked', 'version 10 let through', 'kl_sum refused again',
+        'kl_sum not written'])
 def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
     import grid18_check
     source = g.MINT.read_text()
@@ -1368,7 +1618,12 @@ def test_check_driver_catches_a_broken_reader(tmp_path, mutation, request):
         card, folds = {**CARD_ODD, 'lattice': True}, g.LATTICE_FOLDS
     if case.startswith('label_average not'):
         card = {**CARD_ODD, **AVERAGE}
-    channel = fake_channel(tmp_path, binary, new=card, folds=folds)
+    kl_sum = None
+    if case.startswith('isr_control not'):
+        card, folds = {**CARD_CONTROL, 'isr_control': 2}, g.LATTICE_FOLDS
+    if case == 'kl_sum not written':
+        kl_sum = True
+    channel = fake_channel(tmp_path, binary, new=card, folds=folds, kl_sum=kl_sum)
     # AssertionError: a case went wrong; ValueError: the row the mutated
     # writer stored differs from the card.
     with pytest.raises((AssertionError, ValueError)):
@@ -1397,10 +1652,18 @@ def test_check_driver_needs_a_consistent_channel(harness, tmp_path):
                                          new={'run_hard': not g.SETTINGS['run_hard']}), timeout=60)
     for k, change in enumerate(({'screen': 2}, {'pt0': PT0}, {'project': True},
                                 {'dipoles': False}, {'pdf': False}, {'ordering': 1},
-                                {'shared': SHARED}, {'ordered': True}, {'fsr_ptmin': FSR})):
+                                {'shared': SHARED}, {'ordered': True}, {'fsr_ptmin': FSR},
+                                {'isr_control': 1})):
         with pytest.raises(ValueError, match='differs from the channel settings'):
             grid18_check.verify(fake_channel(tmp_path / f'e{k}', harness, grid=good, new=change),
                                 timeout=60)
+    # The KL sum of the channel's FKS_params.dat must match the grid, both ways.
+    good_kl = written(harness, tmp_path / 'w3', settings={**g.SETTINGS, 'folds': (4, 2, 1),
+                                                          'kl_sum': True})
+    for k, (grid, kl_sum) in enumerate(((good, True), (good_kl, False), (good_kl, None))):
+        with pytest.raises(ValueError, match='differs from the channel settings'):
+            grid18_check.verify(fake_channel(tmp_path / f'kl{k}', harness, grid=grid,
+                                             kl_sum=kl_sum), timeout=60)
 
 
 # ------------------------------------------------ radiation lattice ---

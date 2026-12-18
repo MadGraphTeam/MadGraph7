@@ -807,12 +807,24 @@ c This subroutine computes the collinear counter term and adds its value
 c to the list of weights using the add_wgt subroutine
       use extra_weights
       use weight_lines, only: mc_H_only
+      use fks_phase_space_data,only: shat_cnt,xbjrk_cnt
+      use fks_radiation_maps,only: isr_angle_floor
+      use mint_module,only: imode,ndim,ndimmax,max_fold
       implicit none
       include 'nexternal.inc'
       include 'coupl.inc'
       include 'fks_powers.inc'
       include 'timing_variables.inc'
       include 'orders.inc'
+      include 'run.inc'
+      include 'cuts.inc'
+      double precision ctl_a0,ctl_phi,ctl_shape
+      integer fold,ifold_counter,ifold_picked
+      double precision x_save(ndimmax,max_fold)
+      common /cfl/fold,ifold_counter
+      common /c_vegas_x_fold/x_save,ifold_picked
+      integer fks_j_from_i(nexternal,0:nexternal),particle_type(nexternal),pdg_type(nexternal)
+      common /c_fks_inc/fks_j_from_i,particle_type,pdg_type
       integer orders(nsplitorders)
       integer iamp
       double precision amp_split_wgtdegrem_xi(amp_split_size),
@@ -891,6 +903,17 @@ c to the list of weights using the add_wgt subroutine
      $         (amp_split_wgtdegrem_lxi(iamp)+amp_split_wgtpsch_l(iamp))
      $           *log(xi_i_fks_cnt(1)))*f_dc/g22
           wgt3=amp_split_wgtdegrem_muF(iamp)*f_dc/g22
+! The signed X estimate alone receives this zero-integral term.
+! No angular correction belongs in native KL histories (H only).
+          if (deltar_mode.eq.3.and.imode.ge.1.and.deltar_isr_control.ne.0.and.j_fks.le.nincoming
+     $        .and.wgt3.ne.0d0.and..not.mc_H_only) then
+             ctl_a0=2d0*isr_angle_floor(shat_cnt(0),xbjrk_cnt(j_fks,0))
+             ctl_phi=8d0*atan(1d0)*x_save(ndim,ifold_counter)
+             ctl_shape=isr_control(deltar_isr_control,j_fks,i_fks,nexternal,p1_cnt(:,:,0),pmass,particle_type,
+     $                 shat_cnt(0),shat_cnt(1),xi_i_fks_cnt(1),q2fact(j_fks),ctl_phi,1d0-y_ij_fks_ev,
+     $                 ctl_a0,deltaS,x_save(ndim-1,ifold_counter),deltar_qcut,ptj)
+             wgt1=wgt1-wgt3*deltaS*ctl_shape
+          endif
         else
           wgt3=0d0
         endif
@@ -900,6 +923,88 @@ c to the list of weights using the add_wgt subroutine
  9909 continue
       if(timing_sampled)call timing_leave(timing_fks_local)
       return
+      contains
+! Centred ISR counterterm on the asymmetric angular chart
+! a=1-y=amin+(2-amin)*v**2.  At fixed energy and azimuth the AP
+! coefficient -wgt3 has angular density da/d.  Neither term below
+! changes its integral.  The recoil window approximates migration
+! through a jet cut, but its analytic subtraction is exact.
+      pure double precision function isr_control(mask,leg,emitted,nb,p,mass,colour,
+     $                        sb,sr,xi,muf2,phi,a,amin,d,v,q0,cut) result(c)
+      implicit none
+      integer,intent(in) :: mask,leg,emitted,nb,colour(nb)
+      double precision,intent(in) :: p(0:3,nb),mass(nb),sb,sr,xi,muf2,phi,a,amin,d,v,q0,cut
+      double precision r,span,x,average,pt,h,disc,lam,kmax,k(2),edge(2),b(2,nb),tmp(2)
+      double precision l,u,area,az(2),gap
+      integer i,j,n
+      c=0d0
+      if (mask.eq.0.or.d.le.amin.or.xi.le.0d0.or.sr.le.0d0) return
+      r=0d0
+      if (btest(mask,0).and.muf2.gt.0d0) then
+! d log(1+t_evol**2/muf**2)/da, with t_evol**2=sr*xi**2*a/2.
+         r=0.5d0*sr*xi**2/muf2
+         span=d-amin
+         x=r*span/(1d0+r*amin)
+         if (x.lt.sqrt(epsilon(1d0))) then
+            average=x*(1d0-0.5d0*x)/span
+         else
+            average=log(1d0+x)/span
+         endif
+         c=r/(1d0+r*a)-average
+      endif
+      if (.not.btest(mask,1).or.cut.le.q0.or.sb.le.0d0.or.v.le.0d0.or.d.gt.1d0) return
+! A kick k shifts a final transverse momentum by -lambda*k along
+! the emission azimuth at first order. Solve the quadratic for k.
+      kmax=0.5d0*sqrt(sr)*xi
+      if (kmax.le.q0) return
+      n=0
+      az=[cos(phi),sin(phi)]
+      do i=3,nb
+         if (i.eq.emitted.or.mass(i).ne.0d0) cycle
+         if (abs(colour(i)).ne.3.and.colour(i).ne.8) cycle
+         pt=norm2(p(1:2,i))
+         if (pt.le.cut) cycle
+         h=dot_product(p(1:2,i),az)
+         gap=(pt-cut)*(pt+cut)
+         disc=h**2-gap
+         if (h.le.0d0.or.disc.le.0d0) cycle
+         lam=(p(0,i)+(3-2*leg)*p(3,i))/sqrt(sb)
+         if (lam.le.0d0) cycle
+         k(1)=max(q0,gap/((h+sqrt(disc))*lam))
+         k(2)=min(cut,(h+sqrt(disc))/lam,kmax)
+         if (k(1).ge.k(2)) cycle
+! k**2/kmax**2=a*(2-a), monotone for the FKS ISR cone d<=1.
+         edge=min(1d0,k/kmax)**2
+         tmp=max(amin,min(d,edge/(1d0+sqrt(1d0-edge))))
+         if (tmp(1).ge.tmp(2)) cycle
+         j=n
+         do while(j.gt.0)
+            if (b(1,j).le.tmp(1)) exit
+            b(:,j+1)=b(:,j)
+            j=j-1
+         enddo
+         b(:,j+1)=tmp
+         n=n+1
+      enddo
+      if (n.eq.0) return
+! Restore 1/a on the union only. Its difference from the first
+! term is 1/[a*(1+r*a)]. Subtract the integral uniformly in v.
+      area=0d0
+      i=1
+      do while(i.le.n)
+         l=b(1,i)
+         u=b(2,i)
+         i=i+1
+         do while(i.le.n)
+            if (b(1,i).gt.u) exit
+            u=max(u,b(2,i))
+            i=i+1
+         enddo
+         area=area+log(1d0+(u-l)/(l*(1d0+r*u)))
+         if (a.ge.l.and.a.lt.u) c=c+1d0/(a*(1d0+r*a))
+      enddo
+      c=c-area/(2d0*v*sqrt((d-amin)*(2d0-amin)))
+      end function isr_control
       end
 
       subroutine compute_soft_collinear_counter_term(replace_MC_subt)
@@ -1786,6 +1891,7 @@ c At fixed real momenta the real weights use one common projection;
 c MC and G counterterms use the Born of this recoil group. Both are
 c partitions of unity at their respective phase-space points.
       implicit none
+      include 'run.inc'
       include 'genps.inc'
       include 'nexternal.inc'
       integer group,group_of(lmaxconfigs)
@@ -1798,7 +1904,8 @@ c partitions of unity at their respective phase-space points.
       common /factor_n1body_NLOPS/f_s_MC_S,f_s_MC_H,f_c_MC_S,
      $     f_c_MC_H,f_sc_MC_S,f_sc_MC_H,f_MC_S,f_MC_H
       wb=native_recoil_weight(p_born,group,group_of)
-      wr=native_recoil_weight(p_born_ev,group,group_of)
+      wr=1d0
+      if(deltar_mode.ne.3)wr=native_recoil_weight(p_born_ev,group,group_of)
       f_r=f_r*wr
       f_s=f_s*wb
       f_c=f_c*wb

@@ -72,7 +72,7 @@ RUN_KEYS = ('deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_density', 'del
             'deltar_screen', 'deltar_pt0', 'deltar_project', 'deltar_dipoles', 'deltar_pdf', 'deltar_ordering',
             'deltar_shared', 'deltar_ordered', 'deltar_fsr_ptmin', 'deltar_isr_cover',
             'deltar_isr_restore', 'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution', 'deltar_isr_shape',
-            'deltar_lattice', 'deltar_label_average', 'mcatnlo_delta', 'parton_shower', 'folding', 'pdlabel', 'lhaid', 'ebeam1', 'ebeam2',
+            'deltar_lattice', 'deltar_label_average', 'deltar_isr_control', 'mcatnlo_delta', 'parton_shower', 'folding', 'pdlabel', 'lhaid', 'ebeam1', 'ebeam2',
             'mll_sf', 'ptj', 'shower_scale_factor', 'born_spreading', 'nevents', 'nevt_job')
 FKS_KEYS = ('MCVirtualInS', 'FKSExplicitSum', 'MCExplicitKLSum', 'MCSumVirtualHelicities',
             'MCSubtractionAtFixedFlow', 'MCSFoldCopies', 'MCGroupHistoryRows',
@@ -86,7 +86,8 @@ EXPECTED_DIFFERENCES = {'deltar_mode', 'deltar_qcut', 'deltar_ratio', 'deltar_de
                         'deltar_pdf', 'deltar_ordering', 'deltar_shared', 'deltar_ordered',
                         'deltar_fsr_ptmin', 'deltar_isr_cover', 'deltar_isr_restore',
                         'deltar_hf_guard', 'deltar_born_scales', 'deltar_evolution', 'deltar_isr_shape',
-                        'deltar_lattice', 'deltar_label_average', 'nevents', 'nevt_job'}
+                        'deltar_lattice', 'deltar_label_average', 'deltar_isr_control',
+                        'nevents', 'nevt_job'}
 
 
 # ----------------------------------------------------------------------------
@@ -1112,11 +1113,12 @@ def grid_checks(ex):
             problem = grid18_tools.problem(values)
             ex.check('grids', 'ide18_valid', 'fail' if problem else 'ok',
                      ' '.join(f'{k}={v}' for k, v in grid18_tools.decode(values).items()
-                              if k in ('qcut', 'ratio', 'density', 'running', 'folds', 'kernel',
+                              if k in ('qcut', 'ratio', 'density', 'running', 'kl_sum', 'folds',
+                                       'kernel',
                                        'sudakov_remnant', 'run_hard', 'screen', 'pt0', 'project',
                                        'dipoles', 'pdf', 'ordering', 'shared', 'ordered', 'fsr_ptmin', 'isr_cover',
                                        'isr_restore', 'hf_guard', 'born_scales', 'evolution', 'isr_shape',
-                                       'lattice', 'label_average')), problem)
+                                       'lattice', 'label_average', 'isr_control')), problem)
 
 
 def analyse(ex, opt, tables):

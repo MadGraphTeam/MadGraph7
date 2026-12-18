@@ -97,3 +97,38 @@ c have more diagrams than the local Born routine's to_amps COMMON.
       if(total.gt.0d0)native_recoil_weight=numerator/total
       call set_alphas(p_ev)
       end
+
+      subroutine kl_recoil_groups(sector,j_fks,ng,cfg,group_of)
+! Fixed-card workers only. A sector fixes its Born context, FKS pair,
+! mass, width and cuts. The caller reselects every representative.
+      use FKSParams,only:FKSFinalRecoil
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      include 'born_conf.inc'
+      include 'recoil_selection.inc'
+      integer sector,j_fks,ng,cfg(lmaxconfigs),group_of(lmaxconfigs)
+      type group_entry
+        integer,allocatable :: representatives(:),assignment(:)
+      end type
+      type(group_entry),save :: cached(fks_configs)
+      if(j_fks.le.nincoming)then
+         ng=1
+         cfg(1)=1
+         group_of=0
+         group_of(1:mapconfig(0))=1
+      else if(fks_recoil_requested.or.FKSFinalRecoil.ne.0)then
+         call native_recoil_groups(ng,cfg,group_of)
+      else if(allocated(cached(sector)%representatives))then
+         ng=size(cached(sector)%representatives)
+         cfg(1:ng)=cached(sector)%representatives
+         group_of=0
+         if(size(cached(sector)%assignment).ne.mapconfig(0)) error stop 'changed KL chart'
+         group_of(1:mapconfig(0))=cached(sector)%assignment
+      else
+         call native_recoil_groups(ng,cfg,group_of)
+         cached(sector)%representatives=cfg(1:ng)
+         cached(sector)%assignment=group_of(1:mapconfig(0))
+      endif
+      end

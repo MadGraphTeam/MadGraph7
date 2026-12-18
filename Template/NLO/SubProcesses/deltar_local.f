@@ -89,9 +89,9 @@
       include 'run.inc'
       include 'nexternal.inc'
       integer,intent(in) :: capacity,split
-      if (.not.MCVirtualInS.or..not.FKSExplicitSum.or.MCExplicitKLSum.or.
+      if (.not.MCVirtualInS.or..not.FKSExplicitSum.or.
      $    .not.MCSubtractionAtFixedFlow.or.MCSFoldCopies.ne.1)
-     $    error stop 'DeltaR mode 3 requires MCVirtualInS, FKSExplicitSum, fixed flow, MCExplicitKLSum off, MCSFoldCopies=1'
+     $    error stop 'DeltaR mode 3 requires MCVirtualInS, FKSExplicitSum, fixed flow, MCSFoldCopies=1'
       if (capacity.ne.1.or.split.ne.0.or.born_spreading.or.separate_flavour_configs)
      $    error stop 'DeltaR mode 3 requires scalar, combined ISR/FSR and flavours, no Born spreading'
       if (.not.all(ieee_is_finite([deltar_qcut,deltar_ratio,deltar_density])).or.
@@ -121,6 +121,11 @@
 ! site labels of the two lists given their union (deltar_label.f90).
       if (deltar_label_average.and.(deltar_screen.ne.1.or.deltar_ordered.or..not.deltar_sudakov_remnant))
      $    error stop 'DeltaR mode 3: label averaging needs screen 1, no ordered debit and remnant survival'
+      if (deltar_isr_control.lt.0.or.deltar_isr_control.gt.3)
+     $    error stop 'DeltaR mode 3: invalid ISR quadrature control'
+      if (deltar_isr_control.ne.0.and.(deltar_kernel.ne.2.or.deltar_shared.ne.0d0.or.
+     $    .not.deltar_isr_cover.or.deltar_isr_shape.ne.2.or.any(lpp.ne.1)))
+     $    error stop 'DeltaR mode 3: ISR controls need pp, kernel 2, full ISR coverage, shape 2 and no sharing'
       if (deltar_evolution.ne.0) call initialize_inputs()
       enabled=imode.ge.1
       call set_isr_resolution(merge(deltar_qcut,0d0,enabled.and.deltar_isr_cover))
@@ -137,6 +142,8 @@
       write(*,*) 'MG7_DR3 isr_cover:',deltar_isr_cover
       if (deltar_label_average) write(*,*) 'MG7_DR3 label_average:',deltar_label_average
       if (deltar_isr_shape.ne.0) write(*,*) 'MG7_DR3 isr_shape:',deltar_isr_shape
+      if (deltar_isr_control.ne.0) write(*,*) 'MG7_DR3 isr_control:',deltar_isr_control
+      if (MCExplicitKLSum) write(*,*) 'MG7_DR3 explicit KL anchor'
       write(*,*) 'MG7_DR3 isr_restore hf_guard born_scales:',deltar_isr_restore,deltar_hf_guard,deltar_born_scales
       end subroutine
 
@@ -322,9 +329,11 @@
       enddo
       end function
 
-      subroutine local_combine()
+      subroutine local_combine(history_flavours)
       use weight_lines
+      use FKSParams,only: MCExplicitKLSum
       implicit none
+      integer,intent(in) :: history_flavours(:,:)
       include 'nexternal.inc'
       include 'genps.inc'
       include 'nFKSconfigs.inc'
@@ -393,12 +402,28 @@
       allocate(first_scale(icontr))
       first_scale=0d0
       first_aux=naux
-! No KL sum: one distinct event per (fold, FKS map, real flavour).
+! One outer event carrier per (fold, FKS map, real flavour).
+! The native KL lines supply only the radiation kernel. The outer
+! H records cancel the outer S records exactly in N_X and in rmc.
 ! Include every order, every luminosity and every G replacement.
 ! Only X supplies Born, virtual, remnant and projected NLO terms.
       do i=1,icontr
          f=ifold_cnt(i)
          s=nFKS(i)
+         if (MCExplicitKLSum.and.native_ids(3,i).gt.0) then
+            s=event_owner(i)
+            if (s.lt.1.or.s.gt.fks_integrated.or.f.lt.1.or.f.gt.nfold)
+     $           error stop 'DeltaR: invalid KL owner'
+            if (.not.H_event(i).or..not.any(itype(i).eq.[8,9,10,13]))
+     $           error stop 'DeltaR: unexpected native KL line'
+            do j=1,niproc(i)
+               if (parton_iproc(j,i).eq.0d0) cycle
+               js=event_flavour(i,j,history_flavours)
+               if (js.lt.1.or.js.gt.iproc_save(s)) error stop 'DeltaR: invalid KL flavour'
+               mc(js,s,f)=mc(js,s,f)-parton_iproc(j,i)
+            enddo
+            cycle
+         endif
          if (f.lt.1.or.f.gt.nfold.or.niproc(i).ne.iproc_save(s))
      $        error stop 'DeltaR: invalid sector or flavour map'
          if (itype(i).eq.11.or.itype(i).eq.14)
@@ -453,7 +478,8 @@
             endif
             rw(1:niproc(i),s,f)=rw(1:niproc(i),s,f)+parton_iproc(1:niproc(i),i)
          case (8,9,10,13)
-            mc(1:niproc(i),s,f)=mc(1:niproc(i),s,f)-parton_iproc(1:niproc(i),i)
+            if (.not.MCExplicitKLSum)
+     $           mc(1:niproc(i),s,f)=mc(1:niproc(i),s,f)-parton_iproc(1:niproc(i),i)
          case default
             error stop 'DeltaR: unknown H contribution'
          end select
@@ -559,7 +585,8 @@
 ! Reject only the ordinary history. A positive Born row whose hard
 ! PDF lies in the forced region cannot normalize an ordinary hazard.
 ! A heavy backward parent must also exist at the branching scale.
-! The resolved real weight is carried in full by the complement.
+! Such a history contributes only through the complement, including
+! its separate low-scale restoration if that profile is enabled.
                if (is.eq.0) error stop 'DeltaR: positive Born without carrier'
                if (deltar_hf_guard) then
                   unavailable(a)=no_history
@@ -686,7 +713,11 @@
 ! If only real lines exist, the failed Born has no empty event.
 ! F already contains those lines. A different summation order in
 ! N_X - F_X can leave a rounding residual with no physical carrier.
-         if (.not.average_labels.and.is.eq.0.and.all(itype(1:icontr).eq.1)) base=0d0
+         if (.not.average_labels.and.is.eq.0.and.all(itype(1:icontr).eq.1.or.
+     $        (MCExplicitKLSum.and.native_ids(3,1:icontr).gt.0))) then
+            if (abs(base).gt.1d-9*max(norm,tiny(1d0))) error stop 'DeltaR: finite empty rate without a Born'
+            base=0d0
+         endif
 ! Shared folding, rho = deltar_shared. For each coloured leg l split the
 ! S part u = R - C - F of N_X - F_X with a = g_l/(g_l+rho). In the
 ! projected Born A_L of list L, replace the X estimate of int a u by
@@ -738,7 +769,11 @@
             first_norms(21)=first_norms(21)+empty_debit
             empty=e0
             neg_survival=0d0
-            if (is.eq.0.and.all(itype(1:icontr).eq.1)) w0=0d0
+            if (is.eq.0.and.all(itype(1:icontr).eq.1.or.
+     $           (MCExplicitKLSum.and.native_ids(3,1:icontr).gt.0))) then
+               if (abs(w0).gt.1d-9*max(norm,tiny(1d0))) error stop 'DeltaR: finite empty rate without a Born'
+               w0=0d0
+            endif
             do idx=1,nx
                if (xfin(idx).eq.0d0) cycle
                i=leader(sec(xa(idx)),xf(idx))

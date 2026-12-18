@@ -172,6 +172,8 @@ c
      &     ixi_i,iphi_i,iy_ij,SHsep,nevts,p_label,event_weight)
       call mc_real_profile_open(imode)
       history_options=MCGroupHistoryRows.or.MCSumHistoryFlows.or.MCHistoryScaleFolds.gt.1
+      if (history_options.and.deltar_mode.eq.3)
+     $     error stop 'DeltaR: only default history flow, grouping and scale options supported'
       if (history_options.and..not.MCExplicitKLSum)
      $     error stop 'History options require MCExplicitKLSum'
       if (history_options.and.separate_flavour_configs)
@@ -886,6 +888,7 @@ c     Older native event jobs continue directly with the integer pair.
      $     generate_born_contribution,generate_real_phase_space
       use mc_native_context, only: mc_begin_real_point,mc_end_real_point
       use mc_native_context, only: history_flavours
+      use deltar_first, only: kl_resolution=>resolution
       use FKSParams, only: MCSubtractionAtFixedFlow,MCGroupHistoryRows,MCSFoldCopies
       use weight_lines
       use mint_module
@@ -907,6 +910,7 @@ c     Older native event jobs continue directly with the integer pair.
      $     calibrating_spread,folded
       save folded
       double precision raw_total,raw_split(amp_split_size)
+      integer kl_outer
       integer i,ifl,proc_map(0:fks_configs,0:fks_configs),nFKS_picked_nbody,nFKS_in,nFKS_out,izero,mohdr,iFKS,sum,
      $     first_native_H,
      $     born_group_count,igroup
@@ -1382,7 +1386,7 @@ c check if event or counter-event passes cuts
 ! replacements, but omit H records and the complete inner H-history sum.
 ! Outside calibration, suppress outer H only when it will be rebuilt.
             mc_S_only=calibrating_spread.or.
-     $           (MCExplicitKLSum.and.abrv.ne.'real'.and.
+     $           (MCExplicitKLSum.and.deltar_mode.ne.3.and.abrv.ne.'real'.and.
      $           p(0,1).gt.0d0.and.jacPS.gt.0d0.and.MC_HIST_COUNT.gt.0)
  218        continue
             call advance_native_flows(point%flow,point%emission,p,p_cms,
@@ -1396,6 +1400,18 @@ c check if event or counter-event passes cuts
             endif
             if(.not.MCExplicitKLSum.or.calibrating_spread.or.
      $           abrv.eq.'real')goto 224
+! Keep the original projected S+H, and sum only counterterms
+! of histories that can contribute to the resolved real partition.
+            if (deltar_mode.eq.3) then
+               if (.not.local_enabled.or..not.passcuts_n1body) goto 224
+               do kl_outer=first_native_H,icontr
+                  if (itype(kl_outer).ne.1) cycle
+                  if (kl_resolution(momenta(:,:,kl_outer),fks_i_d(nFKS(kl_outer)),fks_j_d(nFKS(kl_outer)),
+     $                 deltar_ordering).gt.deltar_qcut) exit
+               enddo
+               if (kl_outer.gt.icontr) goto 224
+               if (MC_HIST_COUNT.eq.0) error stop 'DeltaR: KL requested without native histories'
+            endif
  222        continue
                call advance_native_histories(point%history,point%flow,
      $              point%emission,first_native_H,p,p_lab,
@@ -1484,7 +1500,7 @@ c Include the weight from the bias_function
          if(nonfinite_contribution)goto 900
 c Sum the contributions that can be summed before taking the ABS value
          if (local_enabled) then
-            call local_combine()
+            call local_combine(history_flavours)
          else
             call sum_identical_contributions
          endif
@@ -1602,6 +1618,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       use mc_counterterms, only: fksfather,gfactsf,gfactcl,gfactazi,
      $     prepare_mc_kinematics,mc_shower_scale_mass
       use scale_module
+      use process_module,only:qed_matching
       implicit none
       include 'nexternal.inc'
       include 'nFKSconfigs.inc'
@@ -1628,6 +1645,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/factor_pdfsch/pdf_factors
       logical passcuts,passcuts_native_born,
      $     native_valid
+      logical kl_scalar
       character(len=48) rejection_reason
       double precision fks_Sij
       external fks_Sij,passcuts,passcuts_native_born
@@ -1655,6 +1673,12 @@ c and virtual-only runs never reach the real-emission sector loop.
       common/colour_connections/icolup_s,icolup_h
 
       weights_valid=.true.
+! In unmerged scalar mode 3 the inner histories only contribute M.
+! Reuse the recoil partition of the native sector. The Born damping
+! draw must still be made. There is no inner event to shower.
+      kl_scalar=deltar_mode.eq.3.and.imode.ge.1.and.ickkw.eq.0.and.
+     $  mcatnlo_delta.and.MCSubtractionAtFixedFlow.and..not.MCSumHistoryFlows.and.
+     $  MCHistoryScaleFolds.eq.1.and.pythia8_S_scales().and..not.qed_matching
       if(h%waiting)goto 430
       if (p(0,1).le.0d0 .or. jacPS.le.0d0) return
       if (MC_HIST_COUNT.eq.0) return
@@ -1677,7 +1701,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       h%sector_weight=fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)
       last_native=icontr
       do ict=first_native,last_native
-         if (H_event(ict)) wgt(:,ict)=0d0
+         if (deltar_mode.ne.3.and.H_event(ict)) wgt(:,ict)=0d0
       enddo
       if (h%sector_weight.eq.0d0) return
 
@@ -1750,8 +1774,11 @@ c and virtual-only runs never reach the real-emission sector loop.
 ! Sum the recoil histories as well as the FKS histories. A native FKS
 ! sector may have both production and decay Born diagrams; its own
 ! diagram partition supplies their weights at their Born projections.
-         call native_recoil_groups(h%nrecoil,h%recoil_configs,
-     $        h%group_of)
+         if(kl_scalar)then
+            call kl_recoil_groups(h%sector,j_fks,h%nrecoil,h%recoil_configs,h%group_of)
+         else
+            call native_recoil_groups(h%nrecoil,h%recoil_configs,h%group_of)
+         endif
          h%recoil=1
          h%scale_slice=0
  420     if(h%recoil.gt.h%nrecoil)goto 450
@@ -1811,8 +1838,10 @@ c and virtual-only runs never reach the real-emission sector loop.
      $          .not.(MCSumHistoryFlows.and.imode.ge.1))
      $           call include_born_flow_weight(flow_factor_native,
      $           flow_factor_native)
-            call init_process_module_n1body_wrapper(born_flow_picked)
-            if (ickkw.eq.3) then
+            if(.not.kl_scalar)call init_process_module_n1body_wrapper(born_flow_picked)
+            if(kl_scalar)then
+               call compute_shower_scale_nbody(p_born,-fksfather,mc_shower_scale_mass())
+            else if(ickkw.eq.3)then
 ! Keep the common H event's dipole scales with its labels permuted.
 ! The native Born starting scale and damping bounds are set below from
 ! the same Born clustering that supplies the subtraction cuts.
@@ -1843,7 +1872,8 @@ c and virtual-only runs never reach the real-emission sector loop.
      $           native_born_ref_scale)
             call set_cms_stuff(-100)
             if (ickkw.eq.3) call set_FxFx_scale(-3,h%pn)
-            h%cuts_real=passcuts(h%pn,rwgt)
+            h%cuts_real=.false.
+            if (deltar_mode.ne.3) h%cuts_real=passcuts(h%pn,rwgt)
             h%first_alt=icontr+1
  430        continue
             call advance_native_flows(flow,emission,h%pn,h%pn_cms,h%cuts_born,

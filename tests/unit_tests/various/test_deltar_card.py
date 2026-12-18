@@ -62,7 +62,8 @@ SETTINGS = {'deltar_mode': ('integer', 0),
             'deltar_evolution': ('integer', 0),
             'deltar_isr_shape': ('integer', 0),
             'deltar_lattice': ('logical', False),
-            'deltar_label_average': ('logical', False)}
+            'deltar_label_average': ('logical', False),
+            'deltar_isr_control': ('integer', 0)}
 
 # read by the forward-trial modes 1 and 2 only, with a non-default value
 FORWARD = {'deltar_strength': 0.5, 'deltar_cap': 0.25,
@@ -80,7 +81,9 @@ MODE3 = {'deltar_qcut': 2.5, 'deltar_ratio': 1.0, 'deltar_density': 4.0,
          'deltar_ordered': True, 'deltar_fsr_ptmin': 5.0,
          'deltar_isr_cover': True, 'deltar_isr_restore': True,
          'deltar_hf_guard': True, 'deltar_born_scales': True, 'deltar_evolution': 3,
-         'deltar_isr_shape': 2, 'deltar_lattice': True, 'deltar_label_average': True}
+         'deltar_isr_shape': 2, 'deltar_lattice': True, 'deltar_label_average': True,
+         'deltar_isr_control': 3}
+MODE3_V11 = ('deltar_isr_control',)
 MODE3_V10 = ('deltar_label_average',)
 MODE3_V9 = ('deltar_lattice',)
 MODE3_V8 = ('deltar_isr_shape',)
@@ -101,7 +104,7 @@ STRICT = {'deltar_mode': (4, 5, -1, 10),
           'deltar_kernel': (3, -1, 7),
           'deltar_screen': (3, -1),
           'deltar_ordering': (3, -1), 'deltar_evolution': (4, -1),
-          'deltar_isr_shape': (3, -1)}
+          'deltar_isr_shape': (3, -1), 'deltar_isr_control': (4, -1, 9)}
 # the settings added afterwards for the Eq. 49 controls of deltar_mode = 3
 MODE3_EQ49 = ('deltar_screen', 'deltar_pt0', 'deltar_project',
               'deltar_dipoles', 'deltar_pdf', 'deltar_ordering')
@@ -131,6 +134,19 @@ MODE3_NEEDS = {'deltar_ordered': (False, 'deltar_sudakov_remnant', (True,)),
 # entry each), all needed together: (required setting, required value)
 LABEL_AVERAGE_NEEDS = (('deltar_screen', (1,)), ('deltar_sudakov_remnant', (True,)),
                        ('deltar_ordered', (False,)))
+# so has a nonzero deltar_isr_control (an integration variance control, not
+# an IR profile): the unbounded anchored kernel, no sharing, the covered ISR
+# angular range and the rapidity-aware restored shape (which in turn needs
+# deltar_isr_restore, the implicit restore guard)
+ISR_CONTROL_NEEDS = (('deltar_kernel', (2,)), ('deltar_shared', (0.0,)),
+                     ('deltar_isr_cover', (True,)), ('deltar_isr_shape', (2,)))
+# settings with several DELTAR_MODE3_NEEDS entries
+MULTI_NEEDS = ('deltar_label_average', 'deltar_isr_control')
+# the ISR control values and a valid mode 3 card meeting their needs
+ISR_CONTROLS = (0, 1, 2, 3)
+ISR_CONTROL_SETUP = dict(deltar_kernel=2, deltar_shared=0.0, deltar_isr_cover=True,
+                         deltar_isr_shape=2, deltar_isr_restore=True, deltar_pt0=3.5,
+                         deltar_project=False, deltar_sudakov_remnant=True)
 # a valid mode 3 card with the label average and every setting it
 # allows away from its default: any folding (here the lattice), sharing,
 # ISR restoration with a shape, and the other MODE3 values that do not
@@ -138,7 +154,7 @@ LABEL_AVERAGE_NEEDS = (('deltar_screen', (1,)), ('deltar_sudakov_remnant', (True
 LABEL_AVERAGE_ODD = dict(MODE3, deltar_screen=1, deltar_sudakov_remnant=True,
                          deltar_ordered=False, deltar_project=False,
                          deltar_running=True, deltar_pdf=True,
-                         folding=[4, 4, 2])
+                         deltar_isr_control=0, folding=[4, 4, 2])
 # the only folding of the radiation lattice, and others it refuses
 LATTICE_FOLDING = [4, 4, 2]
 OTHER_FOLDINGS = ([1, 1, 1], [4, 2, 1], [2, 4, 2], [4, 4, 1], [8, 4, 2],
@@ -177,6 +193,7 @@ def mode3_card(**changes):
     card['deltar_isr_shape'] = 0
     card['deltar_lattice'] = False
     card['deltar_label_average'] = False
+    card['deltar_isr_control'] = 0
     card.update(changes)
     return card
 
@@ -610,7 +627,8 @@ class TestDeltarRunCard(unittest.TestCase):
         are kept."""
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
-                         if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10))
+                         if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10
+                         + MODE3_V11))
         output = io.StringIO()
         card.write(output)
         text = '\n'.join(l for l in output.getvalue().split('\n')
@@ -623,7 +641,8 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertEqual(card2[name], value, name)
             self.assertIs(type(card2[name]), type(value), name)
         for name in MODE3:
-            if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10:
+            if name not in MODE3_NEXT + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10 \
+                    + MODE3_V11:
                 self.assertEqual(card2[name], MODE3[name], name)
         self.assertEqual(card2['deltar_mode'], 3)
         card2.check_validity()
@@ -811,7 +830,8 @@ class TestDeltarRunCard(unittest.TestCase):
         mass-aware Durham ordering) and keeps its other mode 3 settings,
         those of the previous variant included."""
         # such a card predates the MODE3_V4 settings as well
-        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10
+        missing = MODE3_EQ49 + MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10 \
+            + MODE3_V11
         card = enabled_card(3)
         card.update(dict((name, MODE3[name]) for name in MODE3
                          if name not in missing))
@@ -1111,6 +1131,10 @@ class TestDeltarRunCard(unittest.TestCase):
                           ('deltar_hf_guard', 0), ('deltar_hf_guard', 'T'),
                           ('deltar_lattice', 1), ('deltar_lattice', 0),
                           ('deltar_lattice', 'T'), ('deltar_lattice', None),
+                          ('deltar_isr_control', 4), ('deltar_isr_control', -1),
+                          ('deltar_isr_control', True), ('deltar_isr_control', False),
+                          ('deltar_isr_control', 1.0), ('deltar_isr_control', '1'),
+                          ('deltar_isr_control', None),
                           ('deltar_fsr_ptmin', -0.1),
                           ('deltar_fsr_ptmin', -1e-12),
                           ('deltar_fsr_ptmin', float('inf')),
@@ -1656,7 +1680,7 @@ class TestDeltarRunCard(unittest.TestCase):
         for name in SETTINGS:
             if name not in ('deltar_mode', 'deltar_screen', 'deltar_sudakov_remnant',
                             'deltar_ordered', 'deltar_project', 'deltar_running',
-                            'deltar_pdf') and name not in FORWARD:
+                            'deltar_pdf', 'deltar_isr_control') and name not in FORWARD:
                 self.assertNotEqual(card[name], SETTINGS[name][1], name)
         card.check_validity()
         card.check_deltar_run('aMC@NLO', ProcCharac())
@@ -1679,6 +1703,155 @@ class TestDeltarRunCard(unittest.TestCase):
             self.assertEqual(deltar(again.getvalue()), deltar(output.getvalue()))
             self.assertEqual(len(deltar(output.getvalue())), len(SETTINGS))
 
+    def test_isr_control_default_off(self):
+        """deltar_isr_control is 0 in the card, the include file and
+        setrun.f, in every mode, a card written before it reads as 0, and
+        the template documents it as a mode 3 variance control."""
+        self.assertIn(('deltar_isr_control', 0),
+                      bannermod.RunCardNLO.DELTAR_MODE3_SETTINGS)
+        self.assertEqual(bannermod.RunCardNLO.DELTAR_ISR_CONTROLS, ISR_CONTROLS)
+        self.assertIn('deltar_isr_control', bannermod.RunCardNLO.DELTAR_STRICT_CHOICES)
+        with open(SETRUN) as f:
+            self.assertEqual(len(re.findall(r'(?m)^\s+deltar_isr_control=0\s*$', f.read())), 1)
+        with open(RUN_CARD) as f:
+            template = f.read()
+        self.assertIn('%(deltar_isr_control)s = deltar_isr_control ! mode 3 only', template)
+        control_help = template.split('%(deltar_isr_control)s', 1)[1].split('#***', 1)[0]
+        for phrase in ('unchanged mean', '1 angular', '2 recoil', '3 both',
+                       'The IR profile stays fixed'):
+            self.assertIn(phrase, ' '.join(control_help.split()))
+        for mode in (0, 1, 2, 3):
+            card = enabled_card(mode)
+            self.assertEqual(card['deltar_isr_control'], 0)
+            self.assertIs(type(card['deltar_isr_control']), int)
+            self.assertEqual(include_lines(card)['deltar_isr_control'], '0')
+            card.check_validity()
+        for control in ISR_CONTROLS[1:]:
+            card = enabled_card(3)
+            card.update(ISR_CONTROL_SETUP, deltar_isr_control=control)
+            output = io.StringIO()
+            card.write(output)
+            current = output.getvalue()
+            old = '\n'.join(l for l in current.splitlines()
+                            if '= deltar_isr_control' not in l)
+            self.assertNotEqual(old, current)
+            for source, expected in ((current, control), (old, 0)):
+                for consistency in (False, True):
+                    parsed = bannermod.RunCardNLO(source, consistency=consistency)
+                    self.assertEqual(parsed['deltar_isr_control'], expected)
+                    self.assertEqual(include_lines(parsed)['deltar_isr_control'],
+                                     str(expected))
+                    for name, value in ISR_CONTROL_SETUP.items():
+                        self.assertEqual(parsed[name], value, name)
+                    parsed.check_validity()
+                    parsed.check_deltar_run('aMC@NLO', ProcCharac())
+
+    def test_isr_control_needs(self):
+        """Every ISR control with every combination of its requirements
+        (deltar_kernel = 2, deltar_shared = 0, deltar_isr_cover = True,
+        deltar_isr_shape = 2) and of deltar_isr_restore: in mode 3 a nonzero
+        control needs all four, refused by check_validity and at run time
+        naming the first missing one, and deltar_isr_shape = 2 still needs
+        the restoration (its own rule, checked first). The control off
+        accepts any of them. Modes 0, 1 and 2 ignore the control and its
+        requirements (1 and 2 with a warning naming it)."""
+        message = r'deltar_mode = 3.*deltar_isr_control = %d needs %s'
+        names = [name for name, _ in ISR_CONTROL_NEEDS]
+        for control, kernel, shared, cover, shape, restore in itertools.product(
+                ISR_CONTROLS, (0, 1, 2), (0.0, 0.75), (False, True), (0, 1, 2),
+                (False, True)):
+            setting = dict(ISR_CONTROL_SETUP, deltar_isr_control=control,
+                           deltar_kernel=kernel, deltar_shared=shared,
+                           deltar_isr_cover=cover, deltar_isr_shape=shape,
+                           deltar_isr_restore=restore)
+            broken = [name for name, value in ISR_CONTROL_NEEDS
+                      if setting[name] not in value]
+            with self.subTest(**setting):
+                card = enabled_card(3)
+                card.update(setting)
+                if shape and not restore:
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                                'deltar_isr_shape.*deltar_isr_restore'):
+                        card.check_validity()
+                elif control and broken:
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard,
+                                                message % (control, broken[0])):
+                        card.check_validity()
+                    with self.assertRaisesRegex(bannermod.InvalidRunCard, broken[0]):
+                        card.check_deltar_run('aMC@NLO', ProcCharac())
+                    # meeting the requirements (with the restoration that
+                    # deltar_isr_shape = 2 needs), or switching it off, is enough
+                    for fix in (dict(((n, v[0]) for n, v in ISR_CONTROL_NEEDS),
+                                     deltar_isr_restore=True),
+                                {'deltar_isr_control': 0}):
+                        card = enabled_card(3)
+                        card.update(setting, **fix)
+                        card.check_validity()
+                else:
+                    self.assertTrue(control == 0 or not broken)
+                    card.check_validity()
+                    card.check_deltar_run('aMC@NLO', ProcCharac())
+                    card.check_deltar_run('noshower')
+                    self.assertEqual(include_lines(card)['deltar_isr_control'], str(control))
+                for mode in (0, 1, 2):
+                    card = enabled_card(mode)
+                    card.update(setting)
+                    if mode == 0:
+                        card.check_validity()
+                        continue
+                    with self.assertLogs(bannermod.logger, level='WARNING') as logs:
+                        card.check_validity()
+                    if control:
+                        self.assertIn('deltar_isr_control', '\n'.join(logs.output))
+        self.assertEqual(names, ['deltar_kernel', 'deltar_shared', 'deltar_isr_cover',
+                                 'deltar_isr_shape'])
+        # the other requirements of mode 3 still apply with the control on
+        for name, bad, text in (('born_spreading', True, 'born_spreading'),
+                                ('deltar_trials', 3, 'deltar_trials'),
+                                ('deltar_pt0', 0.0, 'deltar_isr_restore'),
+                                ('deltar_project', True, 'deltar_isr_restore'),
+                                ('deltar_sudakov_remnant', False,
+                                 'deltar_label_average|deltar_isr_restore')):
+            with self.subTest(name=name):
+                card = enabled_card(3)
+                card.update(ISR_CONTROL_SETUP, deltar_isr_control=3,
+                            deltar_label_average=True)
+                dict.__setitem__(card, name, bad)
+                with self.assertRaisesRegex(bannermod.InvalidRunCard, text):
+                    card.check_validity()
+
+    def test_isr_control_with_label_average_and_lattice_round_trip(self):
+        """Each ISR control with and without the label average, on the 4 4 2
+        folding with and without the lattice, survives writing, reading
+        (with and without consistency), the include file and writing again,
+        keeping every other setting."""
+        for control, average, lattice in itertools.product(
+                ISR_CONTROLS, (False, True), (False, True)):
+            setting = dict(ISR_CONTROL_SETUP, deltar_isr_control=control,
+                           deltar_label_average=average, deltar_lattice=lattice,
+                           deltar_screen=1, deltar_ordered=False, folding=LATTICE_FOLDING)
+            with self.subTest(control=control, average=average, lattice=lattice):
+                card = enabled_card(3)
+                card.update(setting)
+                card.check_validity()
+                card.check_deltar_run('aMC@NLO', ProcCharac())
+                output = io.StringIO()
+                card.write(output)
+                for consistency in (False, True):
+                    card2 = bannermod.RunCardNLO(output.getvalue(), consistency=consistency)
+                    for name in SETTINGS:
+                        self.assertEqual(card2[name], card[name], name)
+                        self.assertIs(type(card2[name]), type(SETTINGS[name][1]), name)
+                    self.assertEqual(card2['folding'], LATTICE_FOLDING)
+                    card2.check_validity()
+                    lines = include_lines(card2)
+                    for name, (ftype, _) in SETTINGS.items():
+                        self.assertEqual(fortran_value(ftype, lines[name]), card[name], name)
+                    again = io.StringIO()
+                    card2.write(again)
+                    deltar = lambda text: [l for l in text.splitlines() if '= deltar_' in l]
+                    self.assertEqual(deltar(again.getvalue()), deltar(output.getvalue()))
+
     def test_v4_defaults_off(self):
         """deltar_shared, deltar_ordered and deltar_fsr_ptmin are mode 3
         settings, off by default in the card, the include file and
@@ -1691,8 +1864,13 @@ class TestDeltarRunCard(unittest.TestCase):
         needs = bannermod.RunCardNLO.DELTAR_MODE3_NEEDS
         self.assertEqual(
             dict((name, (inactive, needed, value)) for name, inactive,
-                 needed, value in needs if name != 'deltar_label_average'),
+                 needed, value in needs if name not in MULTI_NEEDS),
             MODE3_NEEDS)
+        self.assertEqual(tuple((needed, value) for name, inactive, needed, value in needs
+                               if name == 'deltar_isr_control'),
+                         ISR_CONTROL_NEEDS)
+        self.assertTrue(all(inactive == 0 for name, inactive, _, _ in needs
+                            if name == 'deltar_isr_control'))
         self.assertEqual(tuple((needed, value) for name, inactive, needed, value in needs
                                if name == 'deltar_label_average'),
                          LABEL_AVERAGE_NEEDS)
@@ -1716,6 +1894,12 @@ class TestDeltarRunCard(unittest.TestCase):
         for needed, value in LABEL_AVERAGE_NEEDS:
             card = enabled_card(3)
             card[needed] = 0 if needed == 'deltar_screen' else not value[0]
+            card.check_validity()
+            card.check_deltar_run('aMC@NLO', ProcCharac())
+        for needed, broken in (('deltar_kernel', 0), ('deltar_shared', 0.75),
+                               ('deltar_isr_cover', False), ('deltar_isr_shape', 0)):
+            card = enabled_card(3)
+            card[needed] = broken
             card.check_validity()
             card.check_deltar_run('aMC@NLO', ProcCharac())
 
@@ -1841,7 +2025,8 @@ class TestDeltarRunCard(unittest.TestCase):
         # test_label_average_non_default_combination_round_trip)
         setting = dict(MODE3, deltar_sudakov_remnant=True, deltar_isr_restore=False,
                        deltar_isr_shape=0, deltar_running=True, deltar_pdf=True,
-                       folding=LATTICE_FOLDING, deltar_label_average=False)
+                       folding=LATTICE_FOLDING, deltar_label_average=False,
+                       deltar_isr_control=0)
         card = enabled_card(3)
         card.update(setting)
         card.check_validity()
@@ -1892,7 +2077,8 @@ class TestDeltarRunCard(unittest.TestCase):
         MODE3_NEEDS if the new settings were on (no survival, beam pT
         ordering), and for mode 0 and 2 cards, which stay silent."""
         v3 = dict((name, MODE3[name]) for name in MODE3
-                  if name not in MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10)
+                  if name not in MODE3_V4 + MODE3_V6 + MODE3_V7 + MODE3_V8 + MODE3_V9 + MODE3_V10
+                  + MODE3_V11)
         cases = [('default', 3, {}), ('mode3', 3, v3),
                  ('mode3 beam pT', 3, dict(v3, deltar_ordering=0)),
                  ('mode3 survival', 3, dict(v3, deltar_sudakov_remnant=True)),

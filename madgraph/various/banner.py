@@ -6461,8 +6461,8 @@ class RunCardNLO(RunCard):
         # deltar_dipoles, deltar_pdf, deltar_ordering, deltar_shared,
         # deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, deltar_isr_restore,
         # deltar_hf_guard, deltar_born_scales, deltar_evolution,
-        # deltar_isr_shape, deltar_lattice and deltar_label_average, which
-        # modes 0, 1 and 2 ignore in turn.
+        # deltar_isr_shape, deltar_lattice, deltar_label_average and
+        # deltar_isr_control, which modes 0, 1 and 2 ignore in turn.
         # See check_deltar_mode3 for dependencies between settings.
         # The defaults of deltar_kernel (1),
         # deltar_sudakov_remnant (True) and deltar_run_hard (False) are the
@@ -6483,7 +6483,7 @@ class RunCardNLO(RunCard):
                                'deltar_ordered, deltar_fsr_ptmin, deltar_isr_cover, '
                                'deltar_isr_restore, deltar_hf_guard, deltar_born_scales, '
                                'deltar_evolution, deltar_isr_shape, deltar_lattice, '
-                               'deltar_label_average)')
+                               'deltar_label_average, deltar_isr_control)')
         self.add_param('deltar_strength', 1.0,
                        comment='MC@NLO-Delta-r: fraction r in [0,1] of the '
                                'marked opposite-sign H/S overlap transferred')
@@ -6656,6 +6656,15 @@ class RunCardNLO(RunCard):
                                '(including deltar_lattice), deltar_shared and '
                                'deltar_isr_restore. False keeps the drawn '
                                'assignment.')
+        self.add_param('deltar_isr_control', 0, allowed=[0, 1, 2, 3],
+                       comment='MC@NLO-Delta-r mode 3 integration variance '
+                               'control with unchanged mean. 0 off. 1 centred '
+                               'angular correction on ISR collinear counterevents. '
+                               '2 centred recoil correction across the jet cut '
+                               'for massless coloured Born legs. 3 both. '
+                               'Nonzero requires proton beams, deltar_kernel = 2, '
+                               'deltar_shared = 0, deltar_isr_cover = True and '
+                               'deltar_isr_shape = 2 (hence deltar_isr_restore).')
         self.add_param('fixed_ren_scale', False)
         self.add_param('fixed_fac_scale', False)
         self.add_param('fixed_extra_scale', True, hidden=True) # False: the extra (EFT) running scale follows muR event by event
@@ -7043,7 +7052,8 @@ class RunCardNLO(RunCard):
                              ('deltar_evolution', 0),
                              ('deltar_isr_shape', 0),
                              ('deltar_lattice', False),
-                             ('deltar_label_average', False))
+                             ('deltar_label_average', False),
+                             ('deltar_isr_control', 0))
     # Entries (setting, its inactive value, required setting, required
     # value):
     # in mode 3, a setting away from its inactive value needs the required
@@ -7055,7 +7065,11 @@ class RunCardNLO(RunCard):
     # be shaped. The radiation lattice is defined for the 4 x 4 x 2 folds
     # only. The label average is defined for the bounded positive screen
     # with the survival on the explicit real complement and without the
-    # ordered debit. Modes 0, 1 and 2 ignore these dependencies.
+    # ordered debit. The ISR integration control acts on the unbounded
+    # anchored kernel without sharing, with the covered angular range and
+    # the rapidity-aware restored shape (deltar_isr_shape = 2, which in
+    # turn needs deltar_isr_restore). Modes 0, 1 and 2 ignore these
+    # dependencies.
     # A setting may appear in several entries; all are required.
     DELTAR_MODE3_NEEDS = (('deltar_ordered', False,
                            'deltar_sudakov_remnant', (True,)),
@@ -7065,7 +7079,11 @@ class RunCardNLO(RunCard):
                           ('deltar_label_average', False, 'deltar_screen', (1,)),
                           ('deltar_label_average', False,
                            'deltar_sudakov_remnant', (True,)),
-                          ('deltar_label_average', False, 'deltar_ordered', (False,)))
+                          ('deltar_label_average', False, 'deltar_ordered', (False,)),
+                          ('deltar_isr_control', 0, 'deltar_kernel', (2,)),
+                          ('deltar_isr_control', 0, 'deltar_shared', (0.0,)),
+                          ('deltar_isr_control', 0, 'deltar_isr_cover', (True,)),
+                          ('deltar_isr_control', 0, 'deltar_isr_shape', (2,)))
     # The earlier experimental mode 3: guided kernel, no survival on the
     # explicit real complement, running coupling and PDF factor on the
     # whole radiative weight.
@@ -7085,12 +7103,16 @@ class RunCardNLO(RunCard):
     # 1 virtuality and momentum-sharing evolution pT, 2 the same ordering
     # with an additional beam-pT ceiling for the ISR complement only.
     DELTAR_ORDERINGS = (0, 1, 2)
+    # Centred ISR counterterms for integration variance reduction.
+    # Set bit 0 for angular compensation, bit 1 for the union of
+    # recoil intervals across the jet cut on massless coloured legs.
+    DELTAR_ISR_CONTROLS = (0, 1, 2, 3)
     # Choices whose value outside the allowed ones is refused when a card
     # is read or edited, instead of keeping the previous value: that would
     # silently run another prescription or variant (see __setitem__).
     DELTAR_STRICT_CHOICES = ('deltar_mode', 'deltar_kernel',
                              'deltar_screen', 'deltar_ordering', 'deltar_evolution',
-                             'deltar_isr_shape')
+                             'deltar_isr_shape', 'deltar_isr_control')
 
     def check_deltar(self):
         """Run card requirements of MC@NLO-Delta-r (deltar_mode > 0).
@@ -7247,6 +7269,10 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("'deltar_isr_shape' must be 0 (unchanged), "
                                  "1 (local double logarithm) or 2 (also use "
                                  "the available Born rapidity range)")
+        if not choice('deltar_isr_control', self.DELTAR_ISR_CONTROLS):
+            raise InvalidRunCard("'deltar_isr_control' must be 0 (off), 1 "
+                                 "(centred angular correction), 2 (centred "
+                                 "jet recoil correction) or 3 (both)")
         if not choice('deltar_ordering', self.DELTAR_ORDERINGS):
             raise InvalidRunCard("'deltar_ordering' must be 0 (beam pT and "
                                  "mass-aware Durham), 1 (evolution pT) or 2 "
@@ -7261,7 +7287,9 @@ class RunCardNLO(RunCard):
         1 or 2 respectively. A nonzero deltar_isr_shape requires
         deltar_isr_restore, deltar_lattice folding = 4, 4, 2, and
         deltar_label_average deltar_screen = 1, deltar_sudakov_remnant =
-        True and deltar_ordered = False (DELTAR_MODE3_NEEDS)."""
+        True and deltar_ordered = False, and a nonzero deltar_isr_control
+        deltar_kernel = 2, deltar_shared = 0, deltar_isr_cover = True and
+        deltar_isr_shape = 2 (DELTAR_MODE3_NEEDS)."""
         changed = [name for name, inactive in self.DELTAR_FORWARD_SETTINGS
                    if self[name] != inactive]
         if changed:
